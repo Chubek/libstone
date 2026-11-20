@@ -1,4 +1,4 @@
-# shylock-core
+# bounded-text
 
 [Manuals](README.md) · [Web/pricing integration](web-primitives.md)
 
@@ -19,11 +19,11 @@ rejecting hexadecimal, nonfinite, malformed and unrepresentable values.
 
 ## Integration and ownership
 
-Include `include/mulib-shylock-core.h`. Define the following switches in exactly one C11
+Include `include/mulib-bounded-text.h`. Define the following switches in exactly one C11
 translation unit, before including the module; do not enable implementations in
 every consumer:
 
-`MULIB_IMPL_SHYLOCK_CORE`, `MULIB_IMPL_UTF8`.
+`MULIB_IMPL_BOUNDED_TEXT`, `MULIB_IMPL_UTF8`.
 
 Only MuLIB and the C standard library are used (link libm where required).
 Lengths/offsets are bytes unless explicitly stated above. Public structs must
@@ -34,7 +34,7 @@ borrowed views, allocation failure and reentrancy requirements.
 
 ## Example and verification
 
-The complete [offline example](../examples/modules/shylock-core.c) checks results and
+The complete [offline example](../examples/modules/bounded-text.c) checks results and
 releases owned state. Behavioral coverage is in
 [`tests/test_web_extraction.c`](../tests/test_web_extraction.c), with moving-allocation
 failure coverage in [test_web_alloc.c](../tests/test_web_alloc.c) and bounded
@@ -43,21 +43,21 @@ malformed-input coverage in [test_web_hostile.c](../tests/test_web_hostile.c).
 <!-- manual-interface -->
 ## Public header reference
 
-Verbatim declaration section from [`include/mulib-shylock-core.h`](../include/mulib-shylock-core.h).
+Verbatim declaration section from [`include/mulib-bounded-text.h`](../include/mulib-bounded-text.h).
 Include the header in application code; dependency types come from its includes.
 
 <details>
 <summary>Types, constants, and declarations</summary>
 
 ```c
-/** @file mulib-shylock-core.h
+/** @file mulib-bounded-text.h
  * @brief Bounded owned byte buffers, slices, validated parsing, hashing and
  * serialization helpers. C11 single-header module. Define
- * MULIB_IMPL_SHYLOCK_CORE in exactly one C translation unit.
+ * MULIB_IMPL_BOUNDED_TEXT in exactly one C translation unit.
  *
  */
-#ifndef MULIB_SHYLOCK_CORE_H
-#define MULIB_SHYLOCK_CORE_H
+#ifndef MULIB_BOUNDED_TEXT_H
+#define MULIB_BOUNDED_TEXT_H
 #include "mulib-utf8.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -67,49 +67,49 @@ extern "C"
 {
 #endif
 
-  typedef struct mulib_shylock_buffer
+  typedef struct mulib_bounded_text_buffer
   {
     char *data;
     size_t len, cap, limit;
-  } mulib_shylock_buffer_t;
-  typedef struct mulib_shylock_span
+  } mulib_bounded_text_buffer_t;
+  typedef struct mulib_bounded_text_span
   {
     const char *data;
     size_t len;
-  } mulib_shylock_span_t;
+  } mulib_bounded_text_span_t;
   /** @brief Reserve payload bytes (terminator excluded); zero limit is
    * unlimited. */
-  int mulib_shylock_reserve (mulib_shylock_buffer_t *b, size_t n);
+  int mulib_bounded_text_reserve (mulib_bounded_text_buffer_t *b, size_t n);
   /** @brief Append copied bytes, including self-slices; failure preserves
    * contents. */
-  int mulib_shylock_append (mulib_shylock_buffer_t *b, const void *data,
+  int mulib_bounded_text_append (mulib_bounded_text_buffer_t *b, const void *data,
                             size_t n);
-  /** @brief See manual/mulib-shylock-core.md for this operation's contract. */
-  int mulib_shylock_text (mulib_shylock_buffer_t *b, const char *s);
-  /** @brief See manual/mulib-shylock-core.md for this operation's contract. */
-  int mulib_shylock_json_string (mulib_shylock_buffer_t *b, const char *s,
+  /** @brief See manual/mulib-bounded-text.md for this operation's contract. */
+  int mulib_bounded_text_text (mulib_bounded_text_buffer_t *b, const char *s);
+  /** @brief See manual/mulib-bounded-text.md for this operation's contract. */
+  int mulib_bounded_text_json_string (mulib_bounded_text_buffer_t *b, const char *s,
                                  size_t n);
-  /** @brief See manual/mulib-shylock-core.md for this operation's contract. */
-  void mulib_shylock_buffer_free (mulib_shylock_buffer_t *b);
-  /** @brief See manual/mulib-shylock-core.md for this operation's contract. */
-  char *mulib_shylock_dup (const char *s, size_t n);
-  /** @brief See manual/mulib-shylock-core.md for this operation's contract. */
-  int mulib_shylock_copy (char *dst, size_t cap, const char *s);
-  /** @brief See manual/mulib-shylock-core.md for this operation's contract. */
-  uint64_t mulib_shylock_hash (const void *data, size_t len);
-  /** @brief See manual/mulib-shylock-core.md for this operation's contract. */
-  int mulib_shylock_equal_ci (const char *a, const char *b);
-  /** @brief See manual/mulib-shylock-core.md for this operation's contract. */
-  int mulib_shylock_contains_ci (const char *s, const char *needle);
-  /** @brief See manual/mulib-shylock-core.md for this operation's contract. */
-  int mulib_shylock_contains_span_ci (const char *s, size_t n,
+  /** @brief See manual/mulib-bounded-text.md for this operation's contract. */
+  void mulib_bounded_text_buffer_free (mulib_bounded_text_buffer_t *b);
+  /** @brief See manual/mulib-bounded-text.md for this operation's contract. */
+  char *mulib_bounded_text_dup (const char *s, size_t n);
+  /** @brief See manual/mulib-bounded-text.md for this operation's contract. */
+  int mulib_bounded_text_copy (char *dst, size_t cap, const char *s);
+  /** @brief See manual/mulib-bounded-text.md for this operation's contract. */
+  uint64_t mulib_bounded_text_hash (const void *data, size_t len);
+  /** @brief See manual/mulib-bounded-text.md for this operation's contract. */
+  int mulib_bounded_text_equal_ci (const char *a, const char *b);
+  /** @brief See manual/mulib-bounded-text.md for this operation's contract. */
+  int mulib_bounded_text_contains_ci (const char *s, const char *needle);
+  /** @brief See manual/mulib-bounded-text.md for this operation's contract. */
+  int mulib_bounded_text_contains_span_ci (const char *s, size_t n,
                                       const char *needle);
-  /** @brief See manual/mulib-shylock-core.md for this operation's contract. */
-  int mulib_shylock_parse_decimal (const char *s, double *out);
+  /** @brief See manual/mulib-bounded-text.md for this operation's contract. */
+  int mulib_bounded_text_parse_decimal (const char *s, double *out);
 #ifdef __cplusplus
 }
 #endif
-#endif /* MULIB_SHYLOCK_CORE_H */
+#endif /* MULIB_BOUNDED_TEXT_H */
 ```
 
 </details>
@@ -122,10 +122,10 @@ extern "C"
 
 | Resource | Location |
 | --- | --- |
-| Header | [`include/mulib-shylock-core.h`](../include/mulib-shylock-core.h) |
-| Implementation switch | `MULIB_IMPL_SHYLOCK_CORE` |
+| Header | [`include/mulib-bounded-text.h`](../include/mulib-bounded-text.h) |
+| Implementation switch | `MULIB_IMPL_BOUNDED_TEXT` |
 | Repository-local includes | [mulib-utf8](mulib-utf8.md) |
-| Complete example | [`examples/modules/shylock-core.c`](../examples/modules/shylock-core.c) |
+| Complete example | [`examples/modules/bounded-text.c`](../examples/modules/bounded-text.c) |
 
 The include list includes conditional and implementation-only includes;
 it is not a minimal link recipe. Use the example (and any setup header it
@@ -135,6 +135,6 @@ for dependency placement and platform-specific linking.
 Compile the example from the repository root on Linux:
 
 ```sh
-cc -std=c11 -Wall -Wextra -Wpedantic -Werror -UNDEBUG -Iinclude examples/modules/shylock-core.c -pthread -lm -ldl -o mulib-example
+cc -std=c11 -Wall -Wextra -Wpedantic -Werror -UNDEBUG -Iinclude examples/modules/bounded-text.c -pthread -lm -ldl -o mulib-example
 ```
 <!-- /manual-reference -->

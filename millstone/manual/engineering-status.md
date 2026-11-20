@@ -1,8 +1,11 @@
-# Amb3r engineering status — M0 repair log
+# Engineering kernel status — M0 repair log
+
+This is a historical repair/verification record. Reproduction commands use
+current repository names; renaming them is not a new execution claim.
 
 ## Baseline and scope
 
-Baseline: `b6f240d440e20683698ee5ee525a86ec833b49ff`, initially clean.
+MuLIB baseline: `b6f240d440e20683698ee5ee525a86ec833b49ff`, initially clean.
 Environment: Linux x86-64, kernel `7.2.6-arch2-1`, glibc 2.44,
 GCC `16.2.1 20260810`, Clang `22.1.8`, CMake `4.4.3`.
 The checkout contains 1,085 `include/mulib-*.h`, 375 `tests/test_*.c`
@@ -25,7 +28,7 @@ Machine-readable change inventory (runtime results are detailed under Evidence):
   "regressions": ["failed-init destination mutation", "premature final-generation retirement"],
   "evidence_sizes": {
     "model_operations": 4096, "allocation_failure_positions": 6,
-    "amb3r_c_suites": 87, "sanitizer_ctests": 649,
+    "engineering_c_suites": 87, "sanitizer_ctests": 649,
     "module_examples": 917, "composition_examples": 187,
     "focused_suites": 591, "combined_builds": 10, "isolated_header_builds": 3246
   },
@@ -37,7 +40,7 @@ Machine-readable change inventory (runtime results are detailed under Evidence):
     "include/mulib-eda-ids.h",
     "tests/test_eda_ids.c", "tests/test_eda_alloc.c", "tests/test_cpp_link.cpp",
     "examples/modules/eda-ids.c", "manual/mulib-eda-ids.md",
-    "tools/audit_amb3r.py", "manual/amb3r-inventory.json", "manual/amb3r-status.md",
+    "tools/audit_engineering.py", "manual/engineering-inventory.json", "manual/engineering-status.md",
     "MANIFEST.yaml", "manual/strata.md", "tests/declarations.c",
     "tests/implementation.c", "tests/test_hardening.c", "tools/check.py",
     "mudsl/mull/bridge/Mulib/Generated.inc",
@@ -49,8 +52,8 @@ Machine-readable change inventory (runtime results are detailed under Evidence):
 }
 ```
 
-[Machine-readable source inventory](amb3r-inventory.json) records the 83 modules
-included by `tests/amb3r_implementation.c`, plus the legacy ImGTK host. It records
+[Machine-readable source inventory](engineering-inventory.json) records the 83 modules
+included by `tests/engineering_implementation.c`, plus the legacy ImGTK host. It records
 source hashes, dependency edges, public type references, documented profiles,
 source-level bounds and test references. These are extracted facts, not inferred
 standards conformance or proof that every branch has been exercised. All 84 are
@@ -58,8 +61,8 @@ present with partial roadmap capabilities; no missing-module claims are inferred
 from filenames. Regenerate/check with:
 
 ```sh
-python3 tools/audit_amb3r.py --write
-python3 tools/audit_amb3r.py --check
+python3 tools/audit_engineering.py --write
+python3 tools/audit_engineering.py --check
 ```
 
 ## Reviewed changes
@@ -155,7 +158,7 @@ it is not an adaptive-transient or mesh-refinement validation.
 
 ## Evidence
 
-Before source changes, `bash tests/run_amb3r_tests.sh` passed **87 C suites**,
+Before source changes, the engineering runner passed **87 C suites**,
 C++ declarations and C/C++ linkage. The initial complete checker timed out at
 120 seconds after reporting 917/917 module examples; a longer checker and CTest
 run were interrupted by a server/host restart. Their temporary artifacts were
@@ -187,11 +190,11 @@ cc -std=c11 -Wall -Wextra -Wpedantic -Werror -Iinclude \
 CC=clang CXX=clang++ \
 CFLAGS='-std=c11 -O1 -Wall -Wextra -Wpedantic -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer' \
 CXXFLAGS='-std=c++17 -O1 -Wall -Wextra -Wpedantic -Werror -fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer' \
-TMPDIR=/tmp/opencode bash tests/run_amb3r_tests.sh
+TMPDIR=/tmp/opencode bash tests/run_engineering_tests.sh
 ```
 
 Results: all six focused suites pass with GCC and Clang ASan/UBSan; the example
-passes with both compilers; the sanitizer Amb3r runner passes **87 C suites** and
+passes with both compilers; the sanitizer engineering runner passes **87 C suites** and
 both C++ gates. Allocation tests end with zero tracked live allocations.
 
 Regeneration/check commands:
@@ -223,10 +226,10 @@ expected output to include the harness's standard `=> ` display prefix.
 Full CMake verification:
 
 ```sh
-cmake -S . -B /tmp/opencode/mulib-build-amb3r -DMULIB_SANITIZERS=ON \
+cmake -S . -B /tmp/opencode/mulib-build-engineering -DMULIB_SANITIZERS=ON \
   -DCMAKE_C_COMPILER=clang
-cmake --build /tmp/opencode/mulib-build-amb3r -j 2
-ctest --test-dir /tmp/opencode/mulib-build-amb3r --output-on-failure -j 2
+cmake --build /tmp/opencode/mulib-build-engineering -j 2
+ctest --test-dir /tmp/opencode/mulib-build-engineering --output-on-failure -j 2
 ```
 
 After fixing the feature-test macro ordering described above, build succeeded
@@ -298,7 +301,7 @@ to transaction begin and focused coverage of existing commit/rollback behavior.
   "validation": {
     "state": "passed",
     "sanitizer_ctests": 649,
-    "amb3r_c_suites": 87,
+    "engineering_c_suites": 87,
     "mull_fixtures_per_mode": 81,
     "mull_hosts": ["C++", "D"],
     "module_examples": 917,
@@ -321,8 +324,8 @@ to transaction begin and focused coverage of existing commit/rollback behavior.
     "mudsl/tests/mull/mulib/eda-transaction.expected",
     "MANIFEST.yaml",
     "mudsl/mull/bridge/Mulib/Inventory.json",
-    "manual/amb3r-inventory.json",
-    "manual/amb3r-status.md"
+    "manual/engineering-inventory.json",
+    "manual/engineering-status.md"
   ]
 }
 ```
@@ -355,7 +358,7 @@ allocations return to zero.
 The focused transaction suite additionally verifies grouped update/delete/insert,
 rollback/reuse, preserved old snapshots, external-write and two-snapshot conflicts,
 empty/unedited commit invalidation, invalid source shape, NULL arguments and
-UINT64_MAX epoch exhaustion. The **87-suite** Clang sanitizer Amb3r runner and
+UINT64_MAX epoch exhaustion. The **87-suite** Clang sanitizer engineering runner and
 its C11-object/C++17-consumer gate passed. The updated C++ fixture verifies
 self-target rejection plus scalar rollback and publication.
 
@@ -376,10 +379,10 @@ python3 tools/stratify.py
 python3 tools/manuals.py --write
 python3 mudsl/scripts/generate_mulib.py --include include
 python3 mudsl/scripts/check_mulib_inventory.py --include include
-python3 tools/audit_amb3r.py --write
+python3 tools/audit_engineering.py --write
 # Reuse the first slice's sanitizer-enabled CMake configuration:
-cmake --build /tmp/opencode/mulib-build-amb3r -j 2
-ctest --test-dir /tmp/opencode/mulib-build-amb3r --output-on-failure -j 2
+cmake --build /tmp/opencode/mulib-build-engineering -j 2
+ctest --test-dir /tmp/opencode/mulib-build-engineering --output-on-failure -j 2
 cmake --build /tmp/opencode/mulib-mudsl --target mull_tests mull_d_test_build -j 2
 ctest --test-dir /tmp/opencode/mulib-mudsl \
   -R 'mull_(host|conformance|mulib_inventory)' --output-on-failure

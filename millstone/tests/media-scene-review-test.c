@@ -1,6 +1,6 @@
 /* New scene kernels only; no production/foreign ABI admission implied.
  * cc -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined \
- *   -Iinclude tests/joltfx-scene-review-test.c -lm -o /tmp/opencode/scene-test
+ *   -Iinclude tests/media-scene-review-test.c -lm -o /tmp/opencode/scene-test
  */
 #include "mulib-mesh-primitives.h"
 #include "mulib-mesh-subdivide.h"
@@ -291,6 +291,6 @@ int main(void)
     test_animation();
     test_physics();
     test_bvh();
-    puts("JoltFX scene review regressions passed");
+    puts("Scene review regressions passed");
     return 0;
 }

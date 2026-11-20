@@ -1,7 +1,7 @@
 /* Restricted new-kernel regression suite. No native GPU/audio device is used.
  * cc -std=c11 -Wall -Wextra -Werror -pedantic -Iinclude \
  *   -fsanitize=address,undefined -fno-omit-frame-pointer -g \
- *   tests/joltfx-compute-audio-review-test.c -lm -o /tmp/opencode/jfx-ca-test
+ *   tests/media-compute-audio-review-test.c -lm -o /tmp/opencode/media-ca-test
  */
 #include "mulib-audio.h" /* Canonical PCM declaration coexistence. */
 #include "mulib-glx-shaderir.h"
@@ -262,6 +262,6 @@ static void test_mutations(void){
 
 int main(void){
  test_compute();test_ir();test_audio();test_mutations();
- puts("JoltFX restricted compute/kernel/audio review tests passed");
+ puts("Restricted compute/kernel/audio review tests passed");
  return 0;
 }

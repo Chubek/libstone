@@ -1,15 +1,15 @@
 {
   "schema": 1,
-  "baseline_sha": "b6f240d440e20683698ee5ee525a86ec833b49ff",
-  "scope_fixture": "tests/amb3r_implementation.c",
+  "baseline_sha": "8a2c380e2866835e0812178c94b8689d317a9219",
+  "scope_fixture": "tests/engineering_implementation.c",
   "slice_module_count": 83,
   "additional_modules": [
     "immgtk"
   ],
   "repository_counts": {
-    "include/mulib-*.h": 1085,
-    "tests/test_*.c": 375,
-    "manual/mulib-*.md": 1086
+    "include/mulib-*.h": 1964,
+    "tests/test_*.c": 391,
+    "manual/mulib-*.md": 1417
   },
   "interpretation": "Extracted dependency/type/profile map. No inferred adapters, runtime results, standards conformance, or missing-module claims.",
   "modules": [
@@ -36,9 +36,9 @@
         "tests/test_eda_extended.c"
       ],
       "example": "examples/modules/asic-floorplan.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "asic-sta",
@@ -76,9 +76,9 @@
         "tests/test_eda_extended.c"
       ],
       "example": "examples/modules/asic-sta.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "dsim-bitvec",
@@ -112,9 +112,9 @@
         "tests/test_eda_extended.c"
       ],
       "example": "examples/modules/dsim-bitvec.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "dsim-logic4",
@@ -134,16 +134,16 @@
       "test_sources": [
         "tests/test_all_headers.c",
         "tests/test_all_headers_cpp.cpp",
-        "tests/test_amb3r_vertical.c",
         "tests/test_cpp_link.cpp",
         "tests/test_dsim_logic4.c",
         "tests/test_eda_alloc.c",
-        "tests/test_eda_extended.c"
+        "tests/test_eda_extended.c",
+        "tests/test_engineering_vertical.c"
       ],
       "example": "examples/modules/dsim-logic4.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "dsim-scheduler",
@@ -181,9 +181,9 @@
         "tests/test_eda_extended.c"
       ],
       "example": "examples/modules/dsim-scheduler.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "ecad-connect",
@@ -219,9 +219,9 @@
         "tests/test_eda_extended.c"
       ],
       "example": "examples/modules/ecad-connect.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "ecad-erc",
@@ -249,9 +249,9 @@
         "tests/test_eda_extended.c"
       ],
       "example": "examples/modules/ecad-erc.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "ecad-netlist",
@@ -278,15 +278,15 @@
       "test_sources": [
         "tests/test_all_headers.c",
         "tests/test_all_headers_cpp.cpp",
-        "tests/test_amb3r_vertical.c",
         "tests/test_ecad_netlist.c",
         "tests/test_eda_alloc.c",
-        "tests/test_eda_extended.c"
+        "tests/test_eda_extended.c",
+        "tests/test_engineering_vertical.c"
       ],
       "example": "examples/modules/ecad-netlist.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "ecad-pcb-sync",
@@ -317,9 +317,9 @@
         "tests/test_eda_extended.c"
       ],
       "example": "examples/modules/ecad-pcb-sync.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "ecad-schematic",
@@ -353,15 +353,15 @@
       "test_sources": [
         "tests/test_all_headers.c",
         "tests/test_all_headers_cpp.cpp",
-        "tests/test_amb3r_vertical.c",
         "tests/test_ecad_schematic.c",
         "tests/test_eda_alloc.c",
-        "tests/test_eda_extended.c"
+        "tests/test_eda_extended.c",
+        "tests/test_engineering_vertical.c"
       ],
       "example": "examples/modules/ecad-schematic.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "ecad-symbol",
@@ -401,9 +401,9 @@
         "tests/test_eda_extended.c"
       ],
       "example": "examples/modules/ecad-symbol.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "eda-attributes",
@@ -443,9 +443,9 @@
         "tests/test_eda_extended.c"
       ],
       "example": "examples/modules/eda-attributes.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "eda-constraints",
@@ -471,9 +471,9 @@
         "tests/test_eda_extended.c"
       ],
       "example": "examples/modules/eda-constraints.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "eda-design-db",
@@ -516,9 +516,9 @@
         "tests/test_eda_extended.c"
       ],
       "example": "examples/modules/eda-design-db.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "eda-hierarchy",
@@ -573,9 +573,9 @@
         "tests/test_eda_hierarchy.c"
       ],
       "example": "examples/modules/eda-hierarchy.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "eda-ids",
@@ -643,9 +643,9 @@
         "tests/test_eda_ids.c"
       ],
       "example": "examples/modules/eda-ids.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "eda-incremental",
@@ -675,9 +675,9 @@
         "tests/test_eda_incremental.c"
       ],
       "example": "examples/modules/eda-incremental.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "eda-library",
@@ -712,9 +712,9 @@
         "tests/test_eda_library.c"
       ],
       "example": "examples/modules/eda-library.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "eda-netgraph",
@@ -761,9 +761,9 @@
         "tests/test_eda_netgraph.c"
       ],
       "example": "examples/modules/eda-netgraph.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "eda-object",
@@ -800,9 +800,9 @@
         "tests/test_eda_object.c"
       ],
       "example": "examples/modules/eda-object.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "eda-project",
@@ -832,9 +832,9 @@
         "tests/test_eda_project.c"
       ],
       "example": "examples/modules/eda-project.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "eda-quantity",
@@ -862,9 +862,9 @@
         "tests/test_eda_quantity.c"
       ],
       "example": "examples/modules/eda-quantity.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "eda-status",
@@ -896,9 +896,9 @@
         "tests/test_eda_status.c"
       ],
       "example": "examples/modules/eda-status.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "eda-transaction",
@@ -932,9 +932,9 @@
         "tests/test_eda_transaction.c"
       ],
       "example": "examples/modules/eda-transaction.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "eda-undo",
@@ -968,9 +968,9 @@
         "tests/test_eda_undo.c"
       ],
       "example": "examples/modules/eda-undo.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "eda-units",
@@ -1009,9 +1009,9 @@
         "tests/test_eda_units.c"
       ],
       "example": "examples/modules/eda-units.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "field-poisson",
@@ -1034,9 +1034,9 @@
         "tests/test_field_poisson.c"
       ],
       "example": "examples/modules/field-poisson.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "field-thermal",
@@ -1059,9 +1059,9 @@
         "tests/test_field_thermal.c"
       ],
       "example": "examples/modules/field-thermal.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "flow-graph",
@@ -1103,9 +1103,9 @@
         "tests/test_flow_graph.c"
       ],
       "example": "examples/modules/flow-graph.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "fmt-aiger",
@@ -1128,15 +1128,15 @@
       "test_sources": [
         "tests/test_all_headers.c",
         "tests/test_all_headers_cpp.cpp",
-        "tests/test_amb3r_vertical.c",
         "tests/test_eda_alloc.c",
         "tests/test_eda_extended.c",
+        "tests/test_engineering_vertical.c",
         "tests/test_fmt_aiger.c"
       ],
       "example": "examples/modules/fmt-aiger.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "fmt-sv",
@@ -1145,7 +1145,7 @@
       "presence": "present",
       "capability": "partial",
       "header": "include/mulib-fmt-sv.h",
-      "source_sha256": "661bc7bada0039f55fd4f2a05044c8bebfa4d0a486598331947ac2dd8dc25297",
+      "source_sha256": "33b9084b914ade8fd1325223f59fed29d255d1b0268594c8cd75e545de8eaff5",
       "manual": "manual/mulib-fmt-sv.md",
       "documented_profile": "Structural synthesizable Verilog module emitter for one-bit HWIL combinational nodes, one output and generated port names. No source-level SystemVerilog, signedness, hierarchy or register support.",
       "dependencies": [
@@ -1163,15 +1163,15 @@
       "test_sources": [
         "tests/test_all_headers.c",
         "tests/test_all_headers_cpp.cpp",
-        "tests/test_amb3r_vertical.c",
         "tests/test_eda_alloc.c",
         "tests/test_eda_extended.c",
+        "tests/test_engineering_vertical.c",
         "tests/test_fmt_sv.c"
       ],
       "example": "examples/modules/fmt-sv.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "formal-cec",
@@ -1203,9 +1203,9 @@
         "tests/test_formal_cec.c"
       ],
       "example": "examples/modules/formal-cec.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "formal-cnf",
@@ -1252,9 +1252,9 @@
         "tests/test_formal_cnf.c"
       ],
       "example": "examples/modules/formal-cnf.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "formal-sat",
@@ -1307,9 +1307,9 @@
         "tests/test_formal_sat.c"
       ],
       "example": "examples/modules/formal-sat.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "fpga-lut",
@@ -1337,9 +1337,9 @@
         "tests/test_fpga_lut.c"
       ],
       "example": "examples/modules/fpga-lut.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "fpga-route",
@@ -1385,9 +1385,9 @@
         "tests/test_fpga_route.c"
       ],
       "example": "examples/modules/fpga-route.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "hdl-source",
@@ -1412,9 +1412,9 @@
         "tests/test_hdl_source.c"
       ],
       "example": "examples/modules/hdl-source.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "hdl-verilog-lex",
@@ -1441,9 +1441,9 @@
         "tests/test_hdl_verilog_lex.c"
       ],
       "example": "examples/modules/hdl-verilog-lex.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "hls-schedule",
@@ -1481,9 +1481,9 @@
         "tests/test_hls_schedule.c"
       ],
       "example": "examples/modules/hls-schedule.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "hwil-module",
@@ -1513,16 +1513,16 @@
       "test_sources": [
         "tests/test_all_headers.c",
         "tests/test_all_headers_cpp.cpp",
-        "tests/test_amb3r_vertical.c",
         "tests/test_cpp_link.cpp",
         "tests/test_eda_alloc.c",
         "tests/test_eda_extended.c",
+        "tests/test_engineering_vertical.c",
         "tests/test_hwil_module.c"
       ],
       "example": "examples/modules/hwil-module.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "hwil-types",
@@ -1548,9 +1548,9 @@
         "tests/test_hwil_types.c"
       ],
       "example": "examples/modules/hwil-types.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "hwil-verify",
@@ -1572,15 +1572,15 @@
       "test_sources": [
         "tests/test_all_headers.c",
         "tests/test_all_headers_cpp.cpp",
-        "tests/test_amb3r_vertical.c",
         "tests/test_eda_alloc.c",
         "tests/test_eda_extended.c",
+        "tests/test_engineering_vertical.c",
         "tests/test_hwil_verify.c"
       ],
       "example": "examples/modules/hwil-verify.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "immgtk",
@@ -1591,7 +1591,7 @@
       "header": "include/mulib-immgtk.h",
       "source_sha256": "8e1f646092b12f48eb6aa6366a784f74ce951a8451557a31a86883abe25eaf29",
       "manual": "manual/mulib-immgtk.md",
-      "documented_profile": "See host manual; not part of the 83-module slice.",
+      "documented_profile": "See host manual; not part of the implementation fixture.",
       "dependencies": [
         "glx",
         "mune"
@@ -1674,9 +1674,9 @@
         "tests/test_immgtk.c"
       ],
       "example": "examples/modules/immgtk.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "immgtk-canvas",
@@ -1701,9 +1701,9 @@
         "tests/test_immgtk_canvas.c"
       ],
       "example": "examples/modules/immgtk-canvas.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "immgtk-drawlist",
@@ -1712,10 +1712,12 @@
       "presence": "present",
       "capability": "partial",
       "header": "include/mulib-immgtk-drawlist.h",
-      "source_sha256": "66e78f8f8d7e65e44bdb58f9e17633452b6056b331ff5e80a69eb996a4e135b4",
+      "source_sha256": "f6f8bb02a1b3f70c6077255a7cffa92dc37ebe4a32ce093ebc11f4d2925cc50b",
       "manual": "manual/mulib-immgtk-drawlist.md",
       "documented_profile": "Backend-neutral owned draw-command array for lines, rectangles and circles; renderer retains clipping and rasterization responsibilities. Can be consumed by native MuLIB GLX or software renderer.",
-      "dependencies": [],
+      "dependencies": [
+        "immgtk-drawlist-bridge"
+      ],
       "public_types": [
         "mulib_immgtk_drawcmd_t",
         "mulib_immgtk_drawlist_t",
@@ -1723,7 +1725,11 @@
       ],
       "resource_limit_source": [
         {
-          "line": 53,
+          "line": 54,
+          "text": "d->count == SIZE_MAX || c.type < MULIB_IMMGTK_LINE || c.type > MULIB_IMMGTK_CIRCLE || !isfinite(c.x1) ||"
+        },
+        {
+          "line": 59,
           "text": "if (n <= d->cap || n > SIZE_MAX / sizeof *d->cmds)"
         }
       ],
@@ -1735,9 +1741,9 @@
         "tests/test_immgtk_drawlist.c"
       ],
       "example": "examples/modules/immgtk-drawlist.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "immgtk-plot",
@@ -1760,9 +1766,9 @@
         "tests/test_immgtk_plot.c"
       ],
       "example": "examples/modules/immgtk-plot.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "num-csc",
@@ -1811,9 +1817,9 @@
         "tests/test_num_csc.c"
       ],
       "example": "examples/modules/num-csc.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "num-csr",
@@ -1822,10 +1828,11 @@
       "presence": "present",
       "capability": "partial",
       "header": "include/mulib-num-csr.h",
-      "source_sha256": "39d92a9e3b4e02285d8b141d14eb9b3901ab410543b8844ec3f15dc492c09670",
+      "source_sha256": "1531cdfd53afd353d2e8dbad3f38f8e818fceeae142d76d0313185e271106485",
       "manual": "manual/mulib-num-csr.md",
-      "documented_profile": "Compressed sparse row conversion, validation, matvec and transpose. Columns within each row are sorted; duplicate coordinates remain additive unless the COO input is canonicalized first. Matvec permits aliased input/output and preserves output on failure.",
+      "documented_profile": "Compressed sparse row conversion, validation, matvec and transpose. Triplet\nconversion and transpose return rows sorted by column index. The CSR validator\nalso accepts unsorted rows, repeated column indices, and explicit zero\ncoefficients. Matvec accumulates all stored entries in row storage order, permits\naliased input/output, and preserves output on failure. It takes `cols` readable\nand `rows` writable `double` elements for `x` and `y`, respectively (neither\npointer may be null, even for an empty dimension).",
       "dependencies": [
+        "num-core",
         "num-sparse"
       ],
       "public_types": [
@@ -1834,32 +1841,28 @@
       ],
       "resource_limit_source": [
         {
-          "line": 50,
-          "text": "if (!mulib_num_sparse_validate(s) || !out || s->count > SIZE_MAX / sizeof(double) ||"
+          "line": 71,
+          "text": "if (rows > SIZE_MAX / sizeof(size_t) - 1 ||"
         },
         {
-          "line": 51,
-          "text": "s->rows == SIZE_MAX || s->count > SIZE_MAX / sizeof(size_t) ||"
+          "line": 72,
+          "text": "nnz > SIZE_MAX / sizeof(size_t) || nnz > SIZE_MAX / sizeof(double))"
         },
         {
-          "line": 52,
-          "text": "s->rows > SIZE_MAX / sizeof(size_t) - 1)"
+          "line": 99,
+          "text": "return s && s->rows < offset_count && offset_count <= SIZE_MAX / sizeof *s->ptr &&"
+        },
+        {
+          "line": 100,
+          "text": "s->nnz <= column_count && column_count <= SIZE_MAX / sizeof *s->idx &&"
         },
         {
           "line": 102,
+          "text": "s->nnz <= value_count && value_count <= SIZE_MAX / sizeof *s->val &&"
+        },
+        {
+          "line": 169,
           "text": "if (!mulib_num_csr_validate(s) || !x || !y || s->rows > SIZE_MAX / sizeof(double))"
-        },
-        {
-          "line": 123,
-          "text": "if (!s || !s->offset || s->rows == SIZE_MAX || (s->nnz && (!s->column || !s->values)) ||"
-        },
-        {
-          "line": 136,
-          "text": "if (!out || s == out || !mulib_num_csr_validate(s) || s->cols > SIZE_MAX / sizeof(size_t) - 1 ||"
-        },
-        {
-          "line": 137,
-          "text": "s->nnz > SIZE_MAX / sizeof(double) || s->nnz > SIZE_MAX / sizeof(size_t))"
         }
       ],
       "test_sources": [
@@ -1871,9 +1874,9 @@
         "tests/test_num_csr.c"
       ],
       "example": "examples/modules/num-csr.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "num-dense",
@@ -1902,15 +1905,15 @@
       "test_sources": [
         "tests/test_all_headers.c",
         "tests/test_all_headers_cpp.cpp",
-        "tests/test_amb3r_vertical.c",
         "tests/test_eda_alloc.c",
         "tests/test_eda_extended.c",
+        "tests/test_engineering_vertical.c",
         "tests/test_num_dense.c"
       ],
       "example": "examples/modules/num-dense.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "num-integration",
@@ -1942,9 +1945,9 @@
         "tests/test_num_integration.c"
       ],
       "example": "examples/modules/num-integration.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "num-rootfind",
@@ -1967,9 +1970,9 @@
         "tests/test_num_rootfind.c"
       ],
       "example": "examples/modules/num-rootfind.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "num-sparse",
@@ -2006,12 +2009,13 @@
         "tests/test_cpp_link.cpp",
         "tests/test_eda_alloc.c",
         "tests/test_eda_extended.c",
+        "tests/test_num_csr.c",
         "tests/test_num_sparse.c"
       ],
       "example": "examples/modules/num-sparse.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "num-statistics",
@@ -2045,9 +2049,9 @@
         "tests/test_num_statistics.c"
       ],
       "example": "examples/modules/num-statistics.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "pcb-board",
@@ -2080,9 +2084,9 @@
         "tests/test_pcb_board.c"
       ],
       "example": "examples/modules/pcb-board.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "pcb-bom",
@@ -2121,9 +2125,9 @@
         "tests/test_pcb_bom.c"
       ],
       "example": "examples/modules/pcb-bom.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "pcb-drc",
@@ -2155,15 +2159,15 @@
       "test_sources": [
         "tests/test_all_headers.c",
         "tests/test_all_headers_cpp.cpp",
-        "tests/test_amb3r_vertical.c",
         "tests/test_eda_alloc.c",
         "tests/test_eda_extended.c",
+        "tests/test_engineering_vertical.c",
         "tests/test_pcb_drc.c"
       ],
       "example": "examples/modules/pcb-drc.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "pcb-excellon",
@@ -2188,9 +2192,9 @@
         "tests/test_pcb_excellon.c"
       ],
       "example": "examples/modules/pcb-excellon.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "pcb-geometry",
@@ -2211,15 +2215,15 @@
       "test_sources": [
         "tests/test_all_headers.c",
         "tests/test_all_headers_cpp.cpp",
-        "tests/test_amb3r_vertical.c",
         "tests/test_eda_alloc.c",
         "tests/test_eda_extended.c",
+        "tests/test_engineering_vertical.c",
         "tests/test_pcb_geometry.c"
       ],
       "example": "examples/modules/pcb-geometry.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "pcb-gerber",
@@ -2228,7 +2232,7 @@
       "presence": "present",
       "capability": "partial",
       "header": "include/mulib-pcb-gerber.h",
-      "source_sha256": "e4c133f340e1e5ea63e183abda22455e6cdd13dd07557a2722329eec166b6bec",
+      "source_sha256": "c28c71d26e87d318c32c1a4a662dc8814e61b8bb4cc7c0c72ef93f6cd4e9f110",
       "manual": "manual/mulib-pcb-gerber.md",
       "documented_profile": "Restricted RS-274X Gerber trace layer output: millimetres, leading-absolute 4.6 coordinates, circular D-code apertures, straight tracks only. No X2 file functions, polarity/regions, arc interpolation, macros, drill files or soldermask. Output must be validated by a Gerber viewer before manufacture.",
       "dependencies": [
@@ -2241,15 +2245,15 @@
       "test_sources": [
         "tests/test_all_headers.c",
         "tests/test_all_headers_cpp.cpp",
-        "tests/test_amb3r_vertical.c",
         "tests/test_eda_alloc.c",
         "tests/test_eda_extended.c",
+        "tests/test_engineering_vertical.c",
         "tests/test_pcb_gerber.c"
       ],
       "example": "examples/modules/pcb-gerber.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "pcb-impedance",
@@ -2274,9 +2278,9 @@
         "tests/test_pcb_impedance.c"
       ],
       "example": "examples/modules/pcb-impedance.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "pcb-pnp",
@@ -2306,9 +2310,9 @@
         "tests/test_pcb_pnp.c"
       ],
       "example": "examples/modules/pcb-pnp.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "qa-corpus",
@@ -2343,9 +2347,9 @@
         "tests/test_qa_corpus.c"
       ],
       "example": "examples/modules/qa-corpus.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "qa-repro",
@@ -2379,9 +2383,9 @@
         "tests/test_qa_repro.c"
       ],
       "example": "examples/modules/qa-repro.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "rf-microstrip",
@@ -2404,9 +2408,9 @@
         "tests/test_rf_microstrip.c"
       ],
       "example": "examples/modules/rf-microstrip.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "rf-smith",
@@ -2433,9 +2437,9 @@
         "tests/test_rf_smith.c"
       ],
       "example": "examples/modules/rf-smith.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "rf-sparams",
@@ -2461,9 +2465,9 @@
         "tests/test_rf_sparams.c"
       ],
       "example": "examples/modules/rf-sparams.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "soc-memorymap",
@@ -2498,9 +2502,9 @@
         "tests/test_soc_memorymap.c"
       ],
       "example": "examples/modules/soc-memorymap.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "spice-ac",
@@ -2565,9 +2569,9 @@
         "tests/test_spice_ac.c"
       ],
       "example": "examples/modules/spice-ac.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "spice-c",
@@ -2589,15 +2593,15 @@
       "test_sources": [
         "tests/test_all_headers.c",
         "tests/test_all_headers_cpp.cpp",
-        "tests/test_amb3r_vertical.c",
         "tests/test_eda_alloc.c",
         "tests/test_eda_extended.c",
+        "tests/test_engineering_vertical.c",
         "tests/test_spice_c.c"
       ],
       "example": "examples/modules/spice-c.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "spice-dc",
@@ -2633,9 +2637,9 @@
         "tests/test_spice_dc.c"
       ],
       "example": "examples/modules/spice-dc.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "spice-independent",
@@ -2657,15 +2661,15 @@
       "test_sources": [
         "tests/test_all_headers.c",
         "tests/test_all_headers_cpp.cpp",
-        "tests/test_amb3r_vertical.c",
         "tests/test_eda_alloc.c",
         "tests/test_eda_extended.c",
+        "tests/test_engineering_vertical.c",
         "tests/test_spice_independent.c"
       ],
       "example": "examples/modules/spice-independent.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "spice-lexer",
@@ -2696,15 +2700,15 @@
       "test_sources": [
         "tests/test_all_headers.c",
         "tests/test_all_headers_cpp.cpp",
-        "tests/test_amb3r_vertical.c",
         "tests/test_eda_alloc.c",
         "tests/test_eda_extended.c",
+        "tests/test_engineering_vertical.c",
         "tests/test_spice_lexer.c"
       ],
       "example": "examples/modules/spice-lexer.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "spice-measure",
@@ -2731,9 +2735,9 @@
         "tests/test_spice_measure.c"
       ],
       "example": "examples/modules/spice-measure.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "spice-netlist",
@@ -2789,15 +2793,15 @@
       "test_sources": [
         "tests/test_all_headers.c",
         "tests/test_all_headers_cpp.cpp",
-        "tests/test_amb3r_vertical.c",
         "tests/test_eda_alloc.c",
         "tests/test_eda_extended.c",
+        "tests/test_engineering_vertical.c",
         "tests/test_spice_netlist.c"
       ],
       "example": "examples/modules/spice-netlist.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "spice-op",
@@ -2828,9 +2832,9 @@
         "tests/test_spice_op.c"
       ],
       "example": "examples/modules/spice-op.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "spice-r",
@@ -2852,15 +2856,15 @@
       "test_sources": [
         "tests/test_all_headers.c",
         "tests/test_all_headers_cpp.cpp",
-        "tests/test_amb3r_vertical.c",
         "tests/test_eda_alloc.c",
         "tests/test_eda_extended.c",
+        "tests/test_engineering_vertical.c",
         "tests/test_spice_r.c"
       ],
       "example": "examples/modules/spice-r.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "spice-stamp",
@@ -2885,15 +2889,15 @@
       "test_sources": [
         "tests/test_all_headers.c",
         "tests/test_all_headers_cpp.cpp",
-        "tests/test_amb3r_vertical.c",
         "tests/test_eda_alloc.c",
         "tests/test_eda_extended.c",
+        "tests/test_engineering_vertical.c",
         "tests/test_spice_stamp.c"
       ],
       "example": "examples/modules/spice-stamp.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "spice-tran",
@@ -2925,15 +2929,15 @@
       "test_sources": [
         "tests/test_all_headers.c",
         "tests/test_all_headers_cpp.cpp",
-        "tests/test_amb3r_vertical.c",
         "tests/test_eda_alloc.c",
         "tests/test_eda_extended.c",
+        "tests/test_engineering_vertical.c",
         "tests/test_spice_tran.c"
       ],
       "example": "examples/modules/spice-tran.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "synth-aig",
@@ -2964,15 +2968,15 @@
       "test_sources": [
         "tests/test_all_headers.c",
         "tests/test_all_headers_cpp.cpp",
-        "tests/test_amb3r_vertical.c",
         "tests/test_eda_alloc.c",
         "tests/test_eda_extended.c",
+        "tests/test_engineering_vertical.c",
         "tests/test_synth_aig.c"
       ],
       "example": "examples/modules/synth-aig.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "synth-truthtable",
@@ -2997,9 +3001,9 @@
         "tests/test_synth_truthtable.c"
       ],
       "example": "examples/modules/synth-truthtable.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "wave-decimate",
@@ -3027,9 +3031,9 @@
         "tests/test_wave_decimate.c"
       ],
       "example": "examples/modules/wave-decimate.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "wave-measure",
@@ -3051,15 +3055,15 @@
       "test_sources": [
         "tests/test_all_headers.c",
         "tests/test_all_headers_cpp.cpp",
-        "tests/test_amb3r_vertical.c",
         "tests/test_eda_alloc.c",
         "tests/test_eda_extended.c",
+        "tests/test_engineering_vertical.c",
         "tests/test_wave_measure.c"
       ],
       "example": "examples/modules/wave-measure.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "wave-signal",
@@ -3086,15 +3090,15 @@
       "test_sources": [
         "tests/test_all_headers.c",
         "tests/test_all_headers_cpp.cpp",
-        "tests/test_amb3r_vertical.c",
         "tests/test_eda_alloc.c",
         "tests/test_eda_extended.c",
+        "tests/test_engineering_vertical.c",
         "tests/test_wave_signal.c"
       ],
       "example": "examples/modules/wave-signal.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     },
     {
       "module": "wave-vcd",
@@ -3103,7 +3107,7 @@
       "presence": "present",
       "capability": "partial",
       "header": "include/mulib-wave-vcd.h",
-      "source_sha256": "1331adbc62380b91bdbcf7fcc86a2fb50297f84c7d79c17361766cd332336877",
+      "source_sha256": "9393757316c526aa13c21d477163327586f3a86f72c023b3fb52d2254778480c",
       "manual": "manual/mulib-wave-vcd.md",
       "documented_profile": "VCD writer for one scalar four-state signal with a fixed identifier (!) and 1ns timescale. Multiple signals, scopes, and variable-width vectors not supported. FILE is caller-owned.",
       "dependencies": [
@@ -3122,9 +3126,9 @@
         "tests/test_wave_vcd.c"
       ],
       "example": "examples/modules/wave-vcd.c",
-      "acceptance_gate": "M0 baseline smoke only; see amb3r-status.md",
+      "acceptance_gate": "M0 baseline smoke only; see engineering-status.md",
       "unverified_behavior": "Full roadmap profile; source references are not runtime evidence",
-      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in amb3r-status.md"
+      "next_dependency": "Complete M0 behavioral audit; see reviewed owner map in engineering-status.md"
     }
   ]
 }

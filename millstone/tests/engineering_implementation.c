@@ -1,4 +1,4 @@
-/* Standalone C11 object providing all 83 module implementations to C++ clients. */
+/* Standalone C11 object providing engineering implementations to C++ clients. */
 /* Compile all implementation switches in one C11 translation unit. */
 #define MULIB_IMPL_ASIC_FLOORPLAN
 #define MULIB_IMPL_ASIC_STA

@@ -400,6 +400,6 @@ main(void)
     test_timeline();
     test_projects();
     test_parsers();
-    puts("JoltFX media/NLE/asset/project review tests passed");
+    puts("Media/NLE/asset/project review tests passed");
     return 0;
 }

@@ -15,7 +15,7 @@ The APIs implement the bounded profiles in their individual manuals. The origina
 
 ## Verification
 
-`sh tests/run_amb3r_tests.sh` runs 83 module tests, the aggregate C implementation, the vertical integration scenario, the extension/hostile-input suite and allocation-failure suite: 87 C tests, plus C++ declarations and linkage against a C-compiled implementation. The same suite passes with Clang ASan/UBSan and leak detection enabled.
+`sh tests/run_engineering_tests.sh` runs 83 module tests, the aggregate C implementation, the vertical integration scenario, the extension/hostile-input suite and allocation-failure suite: 87 C tests, plus C++ declarations and linkage against a C-compiled implementation. The historical suite passed with Clang ASan/UBSan and leak detection enabled; the command here uses the current runner name.
 
 The extended tests exercise sparse-representation agreement, aliased matvec, failed-output preservation, numerical convergence, exhaustive scalar four-state operations, cofactors, SAT gate truth tables, stale transactions, deep and cyclic hierarchy paths, final-address memory maps, malformed netlists and modules, and injected allocation failures.
 

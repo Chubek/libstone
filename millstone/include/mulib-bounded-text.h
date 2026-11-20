@@ -1,11 +1,11 @@
-/** @file mulib-shylock-core.h
+/** @file mulib-bounded-text.h
  * @brief Bounded owned byte buffers, slices, validated parsing, hashing and
  * serialization helpers. C11 single-header module. Define
- * MULIB_IMPL_SHYLOCK_CORE in exactly one C translation unit.
+ * MULIB_IMPL_BOUNDED_TEXT in exactly one C translation unit.
  *
  */
-#ifndef MULIB_SHYLOCK_CORE_H
-#define MULIB_SHYLOCK_CORE_H
+#ifndef MULIB_BOUNDED_TEXT_H
+#define MULIB_BOUNDED_TEXT_H
 #include "mulib-utf8.h"
 #include <stddef.h>
 #include <stdint.h>
@@ -15,52 +15,52 @@ extern "C"
 {
 #endif
 
-  typedef struct mulib_shylock_buffer
+  typedef struct mulib_bounded_text_buffer
   {
     char *data;
     size_t len, cap, limit;
-  } mulib_shylock_buffer_t;
-  typedef struct mulib_shylock_span
+  } mulib_bounded_text_buffer_t;
+  typedef struct mulib_bounded_text_span
   {
     const char *data;
     size_t len;
-  } mulib_shylock_span_t;
+  } mulib_bounded_text_span_t;
   /** @brief Reserve payload bytes (terminator excluded); zero limit is
    * unlimited. */
-  int mulib_shylock_reserve (mulib_shylock_buffer_t *b, size_t n);
+  int mulib_bounded_text_reserve (mulib_bounded_text_buffer_t *b, size_t n);
   /** @brief Append copied bytes, including self-slices; failure preserves
    * contents. */
-  int mulib_shylock_append (mulib_shylock_buffer_t *b, const void *data,
+  int mulib_bounded_text_append (mulib_bounded_text_buffer_t *b, const void *data,
                             size_t n);
-  /** @brief See manual/mulib-shylock-core.md for this operation's contract. */
-  int mulib_shylock_text (mulib_shylock_buffer_t *b, const char *s);
-  /** @brief See manual/mulib-shylock-core.md for this operation's contract. */
-  int mulib_shylock_json_string (mulib_shylock_buffer_t *b, const char *s,
+  /** @brief See manual/mulib-bounded-text.md for this operation's contract. */
+  int mulib_bounded_text_text (mulib_bounded_text_buffer_t *b, const char *s);
+  /** @brief See manual/mulib-bounded-text.md for this operation's contract. */
+  int mulib_bounded_text_json_string (mulib_bounded_text_buffer_t *b, const char *s,
                                  size_t n);
-  /** @brief See manual/mulib-shylock-core.md for this operation's contract. */
-  void mulib_shylock_buffer_free (mulib_shylock_buffer_t *b);
-  /** @brief See manual/mulib-shylock-core.md for this operation's contract. */
-  char *mulib_shylock_dup (const char *s, size_t n);
-  /** @brief See manual/mulib-shylock-core.md for this operation's contract. */
-  int mulib_shylock_copy (char *dst, size_t cap, const char *s);
-  /** @brief See manual/mulib-shylock-core.md for this operation's contract. */
-  uint64_t mulib_shylock_hash (const void *data, size_t len);
-  /** @brief See manual/mulib-shylock-core.md for this operation's contract. */
-  int mulib_shylock_equal_ci (const char *a, const char *b);
-  /** @brief See manual/mulib-shylock-core.md for this operation's contract. */
-  int mulib_shylock_contains_ci (const char *s, const char *needle);
-  /** @brief See manual/mulib-shylock-core.md for this operation's contract. */
-  int mulib_shylock_contains_span_ci (const char *s, size_t n,
+  /** @brief See manual/mulib-bounded-text.md for this operation's contract. */
+  void mulib_bounded_text_buffer_free (mulib_bounded_text_buffer_t *b);
+  /** @brief See manual/mulib-bounded-text.md for this operation's contract. */
+  char *mulib_bounded_text_dup (const char *s, size_t n);
+  /** @brief See manual/mulib-bounded-text.md for this operation's contract. */
+  int mulib_bounded_text_copy (char *dst, size_t cap, const char *s);
+  /** @brief See manual/mulib-bounded-text.md for this operation's contract. */
+  uint64_t mulib_bounded_text_hash (const void *data, size_t len);
+  /** @brief See manual/mulib-bounded-text.md for this operation's contract. */
+  int mulib_bounded_text_equal_ci (const char *a, const char *b);
+  /** @brief See manual/mulib-bounded-text.md for this operation's contract. */
+  int mulib_bounded_text_contains_ci (const char *s, const char *needle);
+  /** @brief See manual/mulib-bounded-text.md for this operation's contract. */
+  int mulib_bounded_text_contains_span_ci (const char *s, size_t n,
                                       const char *needle);
-  /** @brief See manual/mulib-shylock-core.md for this operation's contract. */
-  int mulib_shylock_parse_decimal (const char *s, double *out);
+  /** @brief See manual/mulib-bounded-text.md for this operation's contract. */
+  int mulib_bounded_text_parse_decimal (const char *s, double *out);
 #ifdef __cplusplus
 }
 #endif
-#endif /* MULIB_SHYLOCK_CORE_H */
-#ifdef MULIB_IMPL_SHYLOCK_CORE
-#ifndef MULIB_IMPL_SHYLOCK_CORE_ONCE
-#define MULIB_IMPL_SHYLOCK_CORE_ONCE
+#endif /* MULIB_BOUNDED_TEXT_H */
+#ifdef MULIB_IMPL_BOUNDED_TEXT
+#ifndef MULIB_IMPL_BOUNDED_TEXT_ONCE
+#define MULIB_IMPL_BOUNDED_TEXT_ONCE
 #include <ctype.h>
 #include <errno.h>
 #include <limits.h>
@@ -70,7 +70,7 @@ extern "C"
 #include <string.h>
 
 int
-mulib_shylock_reserve (mulib_shylock_buffer_t *b, size_t n)
+mulib_bounded_text_reserve (mulib_bounded_text_buffer_t *b, size_t n)
 {
   if (!b || (b->cap && b->len >= b->cap) || (b->len && !b->cap)
       || (b->cap && !b->data) || n == SIZE_MAX || (b->limit && n > b->limit))
@@ -98,7 +98,7 @@ mulib_shylock_reserve (mulib_shylock_buffer_t *b, size_t n)
   return 1;
 }
 int
-mulib_shylock_append (mulib_shylock_buffer_t *b, const void *p, size_t n)
+mulib_bounded_text_append (mulib_bounded_text_buffer_t *b, const void *p, size_t n)
 {
   if (!b || (!p && n) || b->len > SIZE_MAX - n)
     return 0;
@@ -112,7 +112,7 @@ mulib_shylock_append (mulib_shylock_buffer_t *b, const void *p, size_t n)
         return 0;
       alias = 1;
     }
-  if (!mulib_shylock_reserve (b, b->len + n))
+  if (!mulib_bounded_text_reserve (b, b->len + n))
     return 0;
   if (alias)
     p = b->data + offset;
@@ -125,22 +125,22 @@ mulib_shylock_append (mulib_shylock_buffer_t *b, const void *p, size_t n)
   return 1;
 }
 int
-mulib_shylock_text (mulib_shylock_buffer_t *b, const char *s)
+mulib_bounded_text_text (mulib_bounded_text_buffer_t *b, const char *s)
 {
-  return s && mulib_shylock_append (b, s, strlen (s));
+  return s && mulib_bounded_text_append (b, s, strlen (s));
 }
 int
-mulib_shylock_json_string (mulib_shylock_buffer_t *out, const char *s,
+mulib_bounded_text_json_string (mulib_bounded_text_buffer_t *out, const char *s,
                            size_t n)
 {
   if (!out || (!s && n)
       || (n && !mulib_utf8_validate ((const unsigned char *)s, n)))
     return 0;
-  mulib_shylock_buffer_t tmp = { 0 };
+  mulib_bounded_text_buffer_t tmp = { 0 };
   tmp.limit = out->limit;
-  mulib_shylock_buffer_t *b = &tmp;
+  mulib_bounded_text_buffer_t *b = &tmp;
   int ok = 0;
-  if (!mulib_shylock_text (b, "\""))
+  if (!mulib_bounded_text_text (b, "\""))
     goto done;
   for (size_t i = 0; i < n; i++)
     {
@@ -148,27 +148,27 @@ mulib_shylock_json_string (mulib_shylock_buffer_t *out, const char *s,
       if (c == '"' || c == '\\')
         {
           char x[2] = { '\\', (char)c };
-          if (!mulib_shylock_append (b, x, 2))
+          if (!mulib_bounded_text_append (b, x, 2))
             goto done;
         }
       else if (c < 32)
         {
           char esc[7];
           int k = snprintf (esc, sizeof esc, "\\u%04x", (unsigned)c);
-          if (k != 6 || !mulib_shylock_append (b, esc, 6))
+          if (k != 6 || !mulib_bounded_text_append (b, esc, 6))
             goto done;
         }
-      else if (!mulib_shylock_append (b, &c, 1))
+      else if (!mulib_bounded_text_append (b, &c, 1))
         goto done;
     }
-  if (mulib_shylock_text (b, "\""))
-    ok = mulib_shylock_append (out, b->data, b->len);
+  if (mulib_bounded_text_text (b, "\""))
+    ok = mulib_bounded_text_append (out, b->data, b->len);
 done:
-  mulib_shylock_buffer_free (b);
+  mulib_bounded_text_buffer_free (b);
   return ok;
 }
 void
-mulib_shylock_buffer_free (mulib_shylock_buffer_t *b)
+mulib_bounded_text_buffer_free (mulib_bounded_text_buffer_t *b)
 {
   if (b)
     {
@@ -177,7 +177,7 @@ mulib_shylock_buffer_free (mulib_shylock_buffer_t *b)
     }
 }
 char *
-mulib_shylock_dup (const char *s, size_t n)
+mulib_bounded_text_dup (const char *s, size_t n)
 {
   if ((!s && n) || n == SIZE_MAX)
     return NULL;
@@ -190,7 +190,7 @@ mulib_shylock_dup (const char *s, size_t n)
   return p;
 }
 int
-mulib_shylock_copy (char *d, size_t cap, const char *s)
+mulib_bounded_text_copy (char *d, size_t cap, const char *s)
 {
   if (!d || !s)
     return 0;
@@ -201,7 +201,7 @@ mulib_shylock_copy (char *d, size_t cap, const char *s)
   return 1;
 }
 uint64_t
-mulib_shylock_hash (const void *p, size_t n)
+mulib_bounded_text_hash (const void *p, size_t n)
 {
   uint64_t h = UINT64_C (14695981039346656037);
   const unsigned char *s = p;
@@ -215,7 +215,7 @@ mulib_shylock_hash (const void *p, size_t n)
   return h;
 }
 int
-mulib_shylock_equal_ci (const char *a, const char *b)
+mulib_bounded_text_equal_ci (const char *a, const char *b)
 {
   if (!a || !b)
     return 0;
@@ -229,7 +229,7 @@ mulib_shylock_equal_ci (const char *a, const char *b)
   return !*a && !*b;
 }
 int
-mulib_shylock_contains_ci (const char *s, const char *n)
+mulib_bounded_text_contains_ci (const char *s, const char *n)
 {
   if (!s || !n)
     return 0;
@@ -246,7 +246,7 @@ mulib_shylock_contains_ci (const char *s, const char *n)
   return !k;
 }
 int
-mulib_shylock_contains_span_ci (const char *s, size_t n, const char *needle)
+mulib_bounded_text_contains_span_ci (const char *s, size_t n, const char *needle)
 {
   if ((!s && n) || !needle)
     return 0;
@@ -268,7 +268,7 @@ mulib_shylock_contains_span_ci (const char *s, size_t n, const char *needle)
   return 0;
 }
 int
-mulib_shylock_parse_decimal (const char *s, double *out)
+mulib_bounded_text_parse_decimal (const char *s, double *out)
 {
   if (!s || !out)
     return 0;

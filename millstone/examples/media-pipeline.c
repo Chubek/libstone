@@ -1,7 +1,7 @@
 /*
  * Synthetic CPU image pipeline: no video decoder, GUI, GPU or On1x binding.
  * cc -std=c11 -Wall -Wextra -Werror -pedantic -Iinclude \
- *    examples/joltfx-pipeline.c -lm -o /tmp/opencode/joltfx-pipeline
+ *    examples/media-pipeline.c -lm -o /tmp/opencode/media-pipeline
  */
 #include "mulib-media-timebase.h"
 #include "mulib-img-blur.h"

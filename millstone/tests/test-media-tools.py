@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Regression tests for additive JoltFX inventory generation; no repository writes."""
+"""Regression tests for additive media inventory generation; no repository writes."""
 import importlib.util
 from pathlib import Path
 import re
@@ -8,7 +8,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
-spec = importlib.util.spec_from_file_location("joltfx_inventory", ROOT / "tools/joltfx_inventory.py")
+spec = importlib.util.spec_from_file_location("media_inventory", ROOT / "tools/media_inventory.py")
 inventory = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(inventory)
 

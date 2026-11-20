@@ -1,6 +1,6 @@
 /* Regression coverage for restricted image/color/nodegraph review candidates.
  * cc -std=c11 -Wall -Wextra -Werror -pedantic -fsanitize=address,undefined,float-cast-overflow
- *    -Iinclude tests/joltfx-image-review-test.c -lm -o /tmp/opencode/image-review
+ *    -Iinclude tests/media-image-review-test.c -lm -o /tmp/opencode/image-review
  */
 #include "mulib-img-blend.h"
 #include "mulib-img-blur.h"
@@ -366,6 +366,6 @@ int main(void){
     test_color();
     test_graphs();
     test_graph_oracle();
-    puts("JoltFX image/color/nodegraph review regressions passed");
+    puts("Image/color/nodegraph review regressions passed");
     return 0;
 }

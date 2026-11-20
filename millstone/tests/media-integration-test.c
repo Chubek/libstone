@@ -135,6 +135,6 @@ int main(void)
     test_frames_and_edits();
     test_image_color();
     test_graph_compute_audio_ir();
-    puts("JoltFX CPU integration oracles passed");
+    puts("Media CPU integration oracles passed");
     return 0;
 }

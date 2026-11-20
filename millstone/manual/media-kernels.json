@@ -1309,7 +1309,7 @@
   {
     "header": "mulib-compute-vulkan.h",
     "scope": "Checked Vulkan queue provider attachment and dispatch.",
-    "limitations": "Adapter only; no native vulkan device, command creation or driver code. Wire JoltFX backend before advertising support.",
+    "limitations": "Adapter only; no native vulkan device, command creation or driver code. Wire a native backend before advertising support.",
     "dependencies": [
       "mulib-compute-core.h",
       "mulib-compute-dispatch.h"
@@ -1318,7 +1318,7 @@
   {
     "header": "mulib-compute-metal.h",
     "scope": "Checked Metal command queue provider attachment and dispatch.",
-    "limitations": "Adapter only; no native metal device, command creation or driver code. Wire JoltFX backend before advertising support.",
+    "limitations": "Adapter only; no native metal device, command creation or driver code. Wire a native backend before advertising support.",
     "dependencies": [
       "mulib-compute-core.h",
       "mulib-compute-dispatch.h"
@@ -1327,7 +1327,7 @@
   {
     "header": "mulib-compute-d3d12.h",
     "scope": "Checked D3D12 command queue provider attachment and dispatch.",
-    "limitations": "Adapter only; no native d3d12 device, command creation or driver code. Wire JoltFX backend before advertising support.",
+    "limitations": "Adapter only; no native d3d12 device, command creation or driver code. Wire a native backend before advertising support.",
     "dependencies": [
       "mulib-compute-core.h",
       "mulib-compute-dispatch.h"
@@ -1336,7 +1336,7 @@
   {
     "header": "mulib-compute-webgpu.h",
     "scope": "Checked WebGPU queue provider attachment and dispatch.",
-    "limitations": "Adapter only; no native webgpu device, command creation or driver code. Wire JoltFX backend before advertising support.",
+    "limitations": "Adapter only; no native webgpu device, command creation or driver code. Wire a native backend before advertising support.",
     "dependencies": [
       "mulib-compute-core.h",
       "mulib-compute-dispatch.h"

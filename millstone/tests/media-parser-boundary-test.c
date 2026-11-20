@@ -122,6 +122,6 @@ int main(void)
     test_valid_and_truncated();
     test_journal();
     test_bounded_parser_probes();
-    puts("JoltFX parser boundaries and 2048 deterministic probes passed");
+    puts("Media parser boundaries and 2048 deterministic probes passed");
     return 0;
 }

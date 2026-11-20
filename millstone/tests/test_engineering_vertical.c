@@ -87,6 +87,6 @@ int main(void){
   assert(mulib_synth_aig_input(&aig,&bb));
   assert(mulib_synth_aig_and(&aig,aa,bb,&and_lit));
   f=tmpfile();assert(f);assert(mulib_fmt_aiger_write_ascii(f,&aig,and_lit));fclose(f);
-  puts("PASS Amb3r vertical integration: schematic / transient / wave / PCB / HWIL / AIG");
+  puts("PASS engineering vertical integration: schematic / transient / wave / PCB / HWIL / AIG");
   return 0;
 }
