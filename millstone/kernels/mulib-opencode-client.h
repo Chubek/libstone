@@ -82,5 +82,5 @@ mulib_mune_status_t mulib_cdd_opencode_bind(mulib_mune_state_t *,
 #include "mulib-buffer.h"
 #include "mulib-uri.h"
 #include "mulib-utf8.h"
-#include "mune-opencode-client.h"
+#include "detail/mune-opencode-client.h"
 #endif
