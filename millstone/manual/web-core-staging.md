@@ -1,8 +1,11 @@
 # Web-core staging audit
 
-Scope: the Web-core entries in `MANIFEST.md.additions`, audited against
-`a370cd51`. These headers are tracked C11 static-inline staging mechanisms
-outside the base manifest inventory at that revision; they are distinct from
+Scope: the Web-core entries in the
+[browser kernel staging inventory](browser-kernel-additions.md), audited
+against `a370cd51`. These headers are tracked C11 static-inline staging
+mechanisms that were outside the
+base manifest inventory at that revision and are now registered as bounded
+engineering-profile modules in `MANIFEST.yaml`; they are distinct from
 the registered [web primitives](web-primitives.md) and from browser renderer
 event streams. No ECMAScript binding, provider trust, or standards conformance
 is implied.

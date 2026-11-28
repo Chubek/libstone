@@ -1,13 +1,18 @@
 # Native headless browser integration status
 
 Baseline: `a370cd51a843683b8d44500040274f58f5ea8681`. The checked-out
-source, not the older comparison SHA in `MANIFEST.md.additions`, is the
-integration baseline. The ledger describes required work, not supported APIs.
+source, not the older comparison SHA in the
+[browser kernel staging inventory](browser-kernel-additions.md), is the
+integration baseline. That inventory describes required work, not supported
+APIs.
 
-The checkout has 2,283 public headers; `MANIFEST.yaml` lists 2,059. All 224
-ledger headers exist and none have canonical entries, dedicated manuals, or
-standard-path standalone examples. Consequently, an upstream build or test
-pass is not evidence that those headers are integrated. The existing-kernel
+The checkout has 2,283 public headers. At `a370cd51` the manifest listed 2,059
+and all 224 staging headers existed without canonical entries, dedicated
+manuals, or standard-path standalone examples. Those headers are now registered
+in `MANIFEST.yaml` as bounded engineering-profile modules sharing the staging
+inventory; dedicated manuals and standalone examples remain outstanding.
+Consequently, an upstream build or test pass is not evidence that those headers
+are integrated. The existing-kernel
 table maps to 64 named headers and manuals; the MicroJS collector is an
 additional internal audit item, not a separately named public header.
 
@@ -58,7 +63,7 @@ dependency changes, supported and unsupported cases, and exact test results.
 
 ## Initial verification
 
-From the repository root, with the staging ledger available:
+From the repository root, with the staging inventory available:
 
 ```sh
 CC=gcc sh kernels/detail/mulib-browser-additions-check.sh
@@ -71,7 +76,7 @@ headers, the combined translation unit and nine behavioral groups. Each also
 ran the Clang ASan/UBSan smoke test with leak detection. The upstream web
 primitives target passed its six suites and 10,378 exact money-reference cases.
 These are separate checks, not end-to-end browser evidence. The smoke checker
-accepts the ledger path as its first argument when the ledger is supplied
+accepts an inventory path as its first argument when the inventory is supplied
 outside the checkout.
 
 ## Integrated P0 fixes
@@ -152,14 +157,17 @@ strata, MuLL inventory, manual inventory, generated ArchML profiles, and
 embedded unit profiles. After the three-worker follow-up, the integrated
 GCC build passed and full CTest passed **815/816** with `TMPDIR` set to the
 workspace's temporary directory. Only `mulib_manual_inventory` failed: all
-224 staging headers remain unregistered. The MuLL inventory now includes them
-for discovery without adding legacy callable exports. The full Clang suite
-has not been rerun on this final revision.
+224 staging headers remain unregistered at that revision. The MuLL inventory
+now includes them for discovery without adding legacy callable exports. The
+full Clang suite has not been rerun on this final revision. The manifest merge
+later registered all 224 staging headers; that registration does not change the
+historical test result above.
 
 Dependency strata, ArchML generation, and embedded unit checks now pass.
-Do not treat a regeneration as approval of every staged header:
-registration requires validating the dependency and implementation contracts
-and supplying the corresponding manuals and examples.
+Do not treat a regeneration as approval of every staged header: registration in
+`MANIFEST.yaml` does not replace validating the dependency and implementation
+contracts and supplying the corresponding manuals and examples before full
+integration.
 
 No Test262, WPT, html5lib, official WebAssembly, or official Unicode
 conformance result is established here. Untrusted script, network and device

@@ -1,8 +1,8 @@
 #!/bin/sh
-# Run from any directory. The optional argument points to the staging ledger.
+# Run from any directory. The optional argument points to the staging inventory.
 set -eu
 K=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-ledger=${1:-"$K/../MANIFEST.md.additions"}
+ledger=${1:-"$K/../manual/browser-kernel-additions.md"}
 T=$(mktemp -d "${TMPDIR:-/tmp}/mulib-browser-check.XXXXXXXX")
 trap 'rm -rf "$T"' EXIT HUP INT TERM
 CC=${CC:-cc}

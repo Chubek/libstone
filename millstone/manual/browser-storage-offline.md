@@ -1,6 +1,7 @@
 # Offline browser storage kernels
 
-This is the storage-specific update to the browser additions staging ledger.
+This is the storage-specific update to the
+[browser kernel staging inventory](browser-kernel-additions.md).
 These mechanisms are for controlled offline inputs, not a storage broker,
 authorization policy, OS isolation, or a browser conformance claim. They do not
 enable script exposure or untrusted content. CacheStorage below is separate from
