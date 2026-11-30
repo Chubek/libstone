@@ -205,10 +205,51 @@ void recorded_iteration() {
         "recorder did not retry and publish a verified trace");
 }
 
+void observe_cesk_execution() {
+  using cesk::Opcode;
+  const cesk::Program program{
+    {Opcode::Constant, 4}, {Opcode::Lambda, 4}, {Opcode::Apply1}, {Opcode::Stop},
+    {Opcode::Load}, {Opcode::Constant, 1}, {Opcode::Sub}, {Opcode::Store},
+    {Opcode::Load}, {Opcode::Print}, {Opcode::Load}, {Opcode::Test},
+    {Opcode::Branch, 4, 13}, {Opcode::Load}, {Opcode::Return},
+  };
+  ir::TraceRecorder recorder({1, 20, 4, 4});
+  std::optional<cesk::MachineState> entry, first_iteration, last_entry, guard_state;
+  bool saw_prebound_replay = false;
+  cesk::ExecutionOptions options;
+  options.hot_threshold = 1;
+  options.step_observer = [&](const cesk::StepObservation& step) {
+    recorder.observe(step);
+    check(step.state && step.state->pc == step.successor, "observer did not provide committed state");
+    saw_prebound_replay |= step.traced;
+    if (step.successor == 4 && step.instruction.opcode != Opcode::Stop) {
+      if (!entry) entry = *step.state;
+      else if (!first_iteration) first_iteration = *step.state;
+      last_entry = *step.state;
+    }
+    if (step.successor == 12 && !step.state->flag) guard_state = *step.state;
+  };
+  const auto full = cesk::execute(program, {}, options);
+  check(full && saw_prebound_replay && recorder.traces().size() == 1 &&
+        entry && first_iteration && last_entry && guard_state, "real CESK trace observation failed");
+  const auto& trace = recorder.traces().front();
+  const auto completed = ir::run(trace, *entry);
+  check(completed && completed.value().kind == ir::RunKind::Completed && *entry == *first_iteration,
+        "structured replay disagrees with committed CESK iteration");
+  const auto exited = ir::run(trace, *last_entry);
+  check(exited && exited.value().kind == ir::RunKind::GuardExit && *last_entry == *guard_state,
+        "structured guard disagrees with pre-branch CESK state");
+
+  first_iteration->typed_closures = true;
+  const auto tagged = ir::run(trace, *first_iteration);
+  check(!tagged && tagged.error().code == Error::Code::Unsupported, "typed CESK closure mode accepted");
+}
+
 } // namespace
 
 int main() {
   optimizer_preserves_effects();
   verifier_and_traps();
   recorded_iteration();
+  observe_cesk_execution();
 }

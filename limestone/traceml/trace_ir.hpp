@@ -110,7 +110,8 @@ Result<int> verify(const Trace&);
 std::string print(const Trace&);
 
 // Folds constant expressions, propagates copies, removes unused total
-// operations and proven passing guards. Invalid traces are left unchanged.
+// operations and proven passing guards. Invalid traces and traces ending in
+// an in-trace Jump are left unchanged.
 struct OptimizationReport {
   size_t constants_folded = 0;
   size_t copies_propagated = 0;
@@ -143,6 +144,9 @@ struct TraceRun {
   std::string message;
 };
 
+// True for raw integer state without heap, active exception or typed closures.
+bool supports_state(const cesk_theta::MachineState&);
+
 // Verify first, then run against live raw red state. A failed guard applies its
 // recovery writes (after checking all bounds) and updates state.pc to resume_pc.
 // Execution faults return Result::err; preceding effects remain committed.
@@ -152,8 +156,9 @@ Result<TraceRun> run(const Trace&, cesk_theta::MachineState&, const TraceRuntime
 // Builds a trace from a closed recorded path. `steps` must begin at `header`
 // and end with a branch/jump back to `header`. One invocation of the resulting
 // trace executes one iteration, or exits before a mismatched branch. The caller
-// supplies the matching header state and its stack limit; other CESK operations
-// and states with heap values are outside the recorder's supported subset.
+// supplies the matching header state and its stack limit. The supported subset
+// is raw-cell constants, lexical loads/stores, integer arithmetic and compares,
+// Test, Print, Drop, Branch and Jump.
 Result<Trace> build_trace(uint32_t id, size_t header,
                           std::span<const cesk_theta::StepObservation> steps);
 

@@ -35,11 +35,11 @@ std::optional<Op> arithmetic(Opcode opcode) {
 bool supported(Opcode opcode) {
   return arithmetic(opcode).has_value() || opcode == Opcode::Constant || opcode == Opcode::Load ||
          opcode == Opcode::Store || opcode == Opcode::Test || opcode == Opcode::Print ||
-         opcode == Opcode::Branch || opcode == Opcode::Jump;
+         opcode == Opcode::Drop || opcode == Opcode::Branch || opcode == Opcode::Jump;
 }
 
 bool raw(const StepObservation& step) {
-  return !step.state || (step.state->heap.empty() && !step.state->exception);
+  return !step.state || supports_state(*step.state);
 }
 
 bool loop_edge(const StepObservation& step) {
@@ -113,6 +113,7 @@ void lower_step(Trace& trace, const StepObservation& step) {
         emit(opcode == Opcode::Test ? Op::SetFlag : Op::SetOutput, {emit(Op::LoadOperand)});
         emit(Op::DropOperands, {}, 1);
         break;
+      case Opcode::Drop: emit(Op::DropOperands, {}, 1); break;
       case Opcode::Branch: {
         if (trace.guards.size() == std::numeric_limits<uint32_t>::max())
           invalid(step.pc, "too many guards", Code::ResourceLimit);
