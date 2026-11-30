@@ -6,6 +6,21 @@ if(LIMESTONE_BUILD_TESTS)
   libstone_warnings(traceml-w6-tape)
   add_test(NAME traceml-w6-tape-differential COMMAND traceml-w6-tape)
 
+  # These implementation units arrive in separate worker slices. A declaration
+  # in a public header alone is not enough to register the corresponding test.
+  get_target_property(w6_traceml_sources traceml SOURCES)
+  if(w6_traceml_sources MATCHES "(^|/)trace_ir\\.cpp(;|$)")
+    add_executable(traceml-w6-trace-ir "${w6_dir}/tests/w6_trace_ir.cpp")
+    target_link_libraries(traceml-w6-trace-ir PRIVATE traceml)
+    libstone_warnings(traceml-w6-trace-ir)
+    add_test(NAME traceml-w6-optimized-trace-differential COMMAND traceml-w6-trace-ir)
+    if(w6_traceml_sources MATCHES "(^|/)jit\\.cpp(;|$)")
+      target_compile_definitions(traceml-w6-trace-ir PRIVATE TRACEML_W6_HAS_JIT)
+      add_test(NAME traceml-w6-amd64-differential COMMAND traceml-w6-trace-ir --amd64)
+      set_tests_properties(traceml-w6-amd64-differential PROPERTIES SKIP_RETURN_CODE 77)
+    endif()
+  endif()
+
   if(NOT CMAKE_CROSSCOMPILING)
     add_executable(traceml-w6-source "${w6_dir}/tests/w6_source.cpp")
     target_link_libraries(traceml-w6-source PRIVATE traceml)
