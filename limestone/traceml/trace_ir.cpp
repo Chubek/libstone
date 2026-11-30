@@ -227,6 +227,18 @@ TraceRun execute_code(const Trace& trace, cesk_theta::MachineState& state, const
   TraceRun result;
   for (size_t i = 0;;) {
     const auto& inst = trace.code[i];
+    if (trace.recorded_steps && (i == 0 || trace.code[i - 1].op == Op::Advance)) {
+      // Never interrupt a lowered guest transition between its first effect
+      // and the Advance that commits its successor.
+      auto remaining = runtime.step_limit - result.steps;
+      for (size_t end = i; end < trace.code.size(); ++end) {
+        const auto& part = trace.code[end];
+        const auto part_cost = part.skipped_before + 1;
+        if (part_cost > remaining) fail(Code::ResourceLimit, i, "trace instruction budget exhausted");
+        remaining -= part_cost;
+        if (part.op == Op::Advance) break;
+      }
+    }
     const size_t cost = inst.skipped_before + 1;
     if (cost > runtime.step_limit - result.steps)
       fail(Code::ResourceLimit, i, "trace instruction budget exhausted");
