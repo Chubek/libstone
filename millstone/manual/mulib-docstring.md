@@ -378,7 +378,7 @@ embedded default modules; edit their Lua sources, not the generated include.
 | --- | --- |
 | Header | [`kernels/mulib-docstring.h`](../kernels/mulib-docstring.h) |
 | Implementation switch | `MULIB_IMPL_DOCSTRING` |
-| Repository-local includes | [mulib-css](mulib-css.md), [`kernels/mulib-docstring-data.inc`](../kernels/mulib-docstring-data.inc), [mulib-dsdom](mulib-dsdom.md), [mulib-dyegram](mulib-dyegram.md), [mulib-mune](mulib-mune.md), [mulib-pandocast](mulib-pandocast.md), [mulib-tas](mulib-tas.md), [mulib-tbl](mulib-tbl.md), [mulib-termsyn](mulib-termsyn.md), [mulib-yaml](mulib-yaml.md) |
+| Repository-local includes | [mulib-css](mulib-css.md), [`kernels/data/mulib-docstring-data.inc`](../kernels/data/mulib-docstring-data.inc), [mulib-dsdom](mulib-dsdom.md), [mulib-dyegram](mulib-dyegram.md), [mulib-mune](mulib-mune.md), [mulib-pandocast](mulib-pandocast.md), [mulib-tas](mulib-tas.md), [mulib-tbl](mulib-tbl.md), [mulib-termsyn](mulib-termsyn.md), [mulib-yaml](mulib-yaml.md) |
 | Complete example | [`examples/modules/docstring.c`](../examples/modules/docstring.c) |
 
 The include list includes conditional and implementation-only includes;

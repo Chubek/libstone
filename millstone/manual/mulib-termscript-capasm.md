@@ -24,7 +24,7 @@ continues to write a C translation unit by default.
 | --- | --- |
 | Header | [`kernels/mulib-termscript-capasm.h`](../kernels/mulib-termscript-capasm.h) |
 | Implementation switch | `MULIB_IMPL_TERMSCRIPT_CAPASM` |
-| Repository-local includes | [`kernels/detail/mulib-termscript-capsule.inc`](../kernels/detail/mulib-termscript-capsule.inc), [mulib-capasm](mulib-capasm.md), [mulib-strbuf](mulib-strbuf.md), [mulib-termscript-ast](mulib-termscript-ast.md) |
+| Repository-local includes | [`kernels/data/mulib-termscript-capsule.inc`](../kernels/data/mulib-termscript-capsule.inc), [mulib-capasm](mulib-capasm.md), [mulib-strbuf](mulib-strbuf.md), [mulib-termscript-ast](mulib-termscript-ast.md) |
 | Complete example | [`library/termscript/main.c`](../library/termscript/main.c) |
 
 The include list includes conditional and implementation-only includes;

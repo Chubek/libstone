@@ -4,7 +4,7 @@
 
 C11 kernels; no ICU installation is required for PrettyPrint. Use the MuLIB
 planner for one implementation TU. Standalone examples use
-`kernels/mulib-pretty-standalone.inc` to select the switches. On Linux link
+`kernels/data/mulib-pretty-standalone.inc` to select the switches. On Linux link
 with `-lm -ldl`.
 
 Unlike MuLIB's glyph-oriented `mulib-layout.h`, this kernel operates on *code structure*: `Text`, `SoftLine`, `HardLine`, `Concat`, `Group`, `Nest`, `Align`, `Choice`, `Annotate`, `Fill`, `Region` (local algorithm selection), and `ParagraphRegion` (local paragraph-strategy selection).

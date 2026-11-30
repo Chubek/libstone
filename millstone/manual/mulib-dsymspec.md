@@ -14,7 +14,7 @@ Define `MULIB_IMPL_DSYMSPEC`, `MULIB_IMPL_JSON`, `MULIB_IMPL_PARSEC`,
 `MULIB_IMPL_STRBUF`, and `MULIB_IMPL_UTF8` before MuLIB includes in exactly one
 C11 translation unit. Other units include `mulib-dsymspec.h` without switches.
 Declarations support C++17. No implementation switch enables another module.
-Ship `kernels/mulib-dsymspec-data.inc` beside the header. No runtime filesystem,
+Ship `kernels/data/mulib-dsymspec-data.inc` in the header's `data/` subdirectory. No runtime filesystem,
 Python, YAML library, third-party C library, or architecture database is needed.
 
 ## Generation and provenance
@@ -113,7 +113,7 @@ checked-in snapshot still matches all real source files.
 | --- | --- |
 | Header | [`kernels/mulib-dsymspec.h`](../kernels/mulib-dsymspec.h) |
 | Implementation switch | `MULIB_IMPL_DSYMSPEC` |
-| Repository-local includes | [`kernels/mulib-dsymspec-data.inc`](../kernels/mulib-dsymspec-data.inc), [mulib-json](mulib-json.md) |
+| Repository-local includes | [`kernels/data/mulib-dsymspec-data.inc`](../kernels/data/mulib-dsymspec-data.inc), [mulib-json](mulib-json.md) |
 | Complete example | [`examples/modules/dsymspec.c`](../examples/modules/dsymspec.c) |
 
 The include list includes conditional and implementation-only includes;

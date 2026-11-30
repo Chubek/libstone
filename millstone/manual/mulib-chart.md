@@ -94,7 +94,7 @@ with `python3 tools/embed_notation.py --check`.
 | --- | --- |
 | Header | [`kernels/mulib-chart.h`](../kernels/mulib-chart.h) |
 | Implementation switch | `MULIB_IMPL_CHART` |
-| Repository-local includes | [`kernels/mulib-chart-data.inc`](../kernels/mulib-chart-data.inc), [mulib-json](mulib-json.md), [`kernels/mulib-mune-markup.inc`](../kernels/mulib-mune-markup.inc), [mulib-mune](mulib-mune.md), [mulib-xml](mulib-xml.md) |
+| Repository-local includes | [`kernels/data/mulib-chart-data.inc`](../kernels/data/mulib-chart-data.inc), [mulib-json](mulib-json.md), [`kernels/data/mulib-mune-markup.inc`](../kernels/data/mulib-mune-markup.inc), [mulib-mune](mulib-mune.md), [mulib-xml](mulib-xml.md) |
 | Complete example | [`examples/modules/chart.c`](../examples/modules/chart.c) |
 
 The include list includes conditional and implementation-only includes;

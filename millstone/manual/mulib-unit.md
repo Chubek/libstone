@@ -189,7 +189,7 @@ mulib_archml_result mulib_unit_emit (const mulib_unit_t *, mulib_emitter_t *,
 | --- | --- |
 | Header | [`kernels/mulib-unit.h`](../kernels/mulib-unit.h) |
 | Implementation switch | `MULIB_IMPL_UNIT` |
-| Repository-local includes | [mulib-archml](mulib-archml.md), [mulib-emitter](mulib-emitter.md), [`kernels/mulib-unit-data.inc`](../kernels/mulib-unit-data.inc) |
+| Repository-local includes | [mulib-archml](mulib-archml.md), [mulib-emitter](mulib-emitter.md), [`kernels/data/mulib-unit-data.inc`](../kernels/data/mulib-unit-data.inc) |
 | Complete example | [`examples/modules/unit.c`](../examples/modules/unit.c) |
 
 The include list includes conditional and implementation-only includes;

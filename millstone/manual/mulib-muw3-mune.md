@@ -145,7 +145,7 @@ enforcement, binary strings, data conversion, persistent state and cleanup.
 | --- | --- |
 | Header | [`kernels/mulib-muw3-mune.h`](../kernels/mulib-muw3-mune.h) |
 | Implementation switch | `MULIB_IMPL_MUW3_MUNE` |
-| Repository-local includes | [`kernels/detail/mulib-lmuw3.inc`](../kernels/detail/mulib-lmuw3.inc), [mulib-microchan](mulib-microchan.md), [mulib-mune](mulib-mune.md), [mulib-muw3](mulib-muw3.md), [mulib-yaml](mulib-yaml.md) |
+| Repository-local includes | [`kernels/data/mulib-lmuw3.inc`](../kernels/data/mulib-lmuw3.inc), [mulib-microchan](mulib-microchan.md), [mulib-mune](mulib-mune.md), [mulib-muw3](mulib-muw3.md), [mulib-yaml](mulib-yaml.md) |
 | Complete example | [`examples/modules/muw3-mune.c`](../examples/modules/muw3-mune.c) |
 
 The include list includes conditional and implementation-only includes;

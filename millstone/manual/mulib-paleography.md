@@ -124,7 +124,7 @@ Evidence: [functional/native callback tests](../tests/test_notation.c),
 | --- | --- |
 | Header | [`kernels/mulib-paleography.h`](../kernels/mulib-paleography.h) |
 | Implementation switch | `MULIB_IMPL_PALEOGRAPHY` |
-| Repository-local includes | [mulib-base64](mulib-base64.md), [mulib-json](mulib-json.md), [`kernels/mulib-mune-markup.inc`](../kernels/mulib-mune-markup.inc), [mulib-mune](mulib-mune.md), [`kernels/mulib-paleography-data.inc`](../kernels/mulib-paleography-data.inc), [mulib-svg](mulib-svg.md), [mulib-tex](mulib-tex.md) |
+| Repository-local includes | [mulib-base64](mulib-base64.md), [mulib-json](mulib-json.md), [`kernels/data/mulib-mune-markup.inc`](../kernels/data/mulib-mune-markup.inc), [mulib-mune](mulib-mune.md), [`kernels/data/mulib-paleography-data.inc`](../kernels/data/mulib-paleography-data.inc), [mulib-svg](mulib-svg.md), [mulib-tex](mulib-tex.md) |
 | Complete example | [`examples/modules/paleography.c`](../examples/modules/paleography.c) |
 
 The include list includes conditional and implementation-only includes;

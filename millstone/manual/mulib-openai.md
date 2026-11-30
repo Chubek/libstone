@@ -27,7 +27,7 @@ properties, permissions, model inference, resource storage and event sequences.
 Realtime WebSocket/WebRTC media transport is separate from the REST call/session
 setup operations covered here; it is not implemented by these headers.
 
-The generated catalog lives in `kernels/detail/mulib-openai-operations.inc` and
+The generated catalog lives in `kernels/data/mulib-openai-operations.inc` and
 records the source SHA-256. Regenerate/check it without dependencies:
 
 ```sh
@@ -88,7 +88,7 @@ construction/routing and the dependent client/server workflows.
 | --- | --- |
 | Header | [`kernels/mulib-openai.h`](../kernels/mulib-openai.h) |
 | Implementation switch | `MULIB_IMPL_OPENAI` |
-| Repository-local includes | [`kernels/detail/mulib-openai-operations.inc`](../kernels/detail/mulib-openai-operations.inc), [mulib-http](mulib-http.md), [mulib-json](mulib-json.md), [mulib-utf8](mulib-utf8.md) |
+| Repository-local includes | [`kernels/data/mulib-openai-operations.inc`](../kernels/data/mulib-openai-operations.inc), [mulib-http](mulib-http.md), [mulib-json](mulib-json.md), [mulib-utf8](mulib-utf8.md) |
 | Complete example | [`examples/modules/openai.c`](../examples/modules/openai.c) |
 
 The include list includes conditional and implementation-only includes;
