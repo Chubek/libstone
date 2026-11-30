@@ -103,6 +103,19 @@ struct SideExit {
   bool operator==(const SideExit&) const = default;
 };
 
+// One committed guest transition, reported to a synchronous observer. The
+// machine state is borrowed, read-only and valid only for the call. This is the
+// stable hook through which the metatracing layer (W3) records traces without
+// reaching into the engine.
+struct StepObservation {
+  size_t pc = 0;
+  size_t successor = 0;
+  Instruction instruction;
+  std::optional<Guard> guard;
+  const MachineState* state = nullptr;
+  bool traced = false; // true when the step was executed by a portable trace
+};
+
 struct ExecutionOptions {
   size_t step_limit = 100000;
   size_t hot_threshold = 3;     // Interpreted backward arrivals before recording.
@@ -133,6 +146,9 @@ struct ExecutionOptions {
     std::function<Result<Cell>(std::span<const Cell>, MachineState&)> apply;
   };
   std::vector<ForeignOp> foreigns;
+  // Called after each committed guest instruction, in both tiers. Exceptions
+  // thrown by the observer abort execution with Internal.
+  std::function<void(const StepObservation&)> step_observer;
 };
 
 enum class SuspendReason : uint8_t { Budget = 0, Cancellation = 1, ForeignCall = 2 };

@@ -20,6 +20,11 @@
 
 #include "lang/value.hpp"
 
+namespace limestone::traceml::cesk_theta {
+struct MachineState;
+struct StepObservation;
+} // namespace limestone::traceml::cesk_theta
+
 namespace limestone::traceml::trace_ir {
 
 using lang::TypeRef;
@@ -104,5 +109,36 @@ struct OptimizationReport {
   size_t redundant_guards = 0;
 };
 OptimizationReport optimize(Trace&);
+
+// --- portable trace execution (contract) --------------------------------
+//
+// The trace IR has its own reference interpreter. It is the semantic baseline
+// for the native tier: a native trace must agree with `run()` on the resulting
+// machine state, or report Unsupported.
+
+struct TraceRuntime {
+  // Foreign operation dispatch, indexed by Inst::imm for Op::Call.
+  std::function<Result<int64_t>(uint32_t foreign, std::span<const int64_t>)> call;
+  size_t step_limit = 100000;
+};
+
+enum class RunKind { Completed, GuardExit, Error };
+struct TraceRun {
+  RunKind kind = RunKind::Completed;
+  uint32_t guard_id = 0;
+  size_t resume_pc = 0;
+  size_t steps = 0;
+  int64_t result = 0;
+  std::string message;
+};
+
+// Runs `trace` against live red state. On GuardExit the guarded instruction has
+// not been executed; `resume_pc` is the interpreter pc to continue from.
+Result<TraceRun> run(const Trace&, cesk_theta::MachineState&, const TraceRuntime& = {});
+
+// Builds a trace from a closed recorded path. `steps` must begin at `header`
+// and the last step must branch back to `header`.
+Result<Trace> build_trace(uint32_t id, size_t header,
+                          std::span<const cesk_theta::StepObservation> steps);
 
 } // namespace limestone::traceml::trace_ir
