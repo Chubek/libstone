@@ -1,0 +1,8 @@
+print("10" + 5)
+print(10 + 5.0)
+print("0x10" + 0)
+print("3.5" * 2)
+print(math.type(10))
+print(math.type(10.0))
+print(10 / 2)
+print(math.type(10 / 2))

@@ -1,0 +1,16 @@
+# Upstream Lua 5.4 official-suite differential manifest.
+#
+# CCAMR never vendors the PUC-Rio test suite. Point CCAMR_LUA_TESTS_DIR at a
+# copy you obtained legally (the suite is distributed under the Lua MIT
+# license; keep its copyright notice). Files are run by both the reference
+# interpreter and CCAMR and compared with the same rules as the local corpus.
+#
+# Only list files whose observable output is stable and that exercise the
+# currently shipped executable subset. A listed file that is absent from the
+# user's suite copy is reported as SKIP; a file whose CCAMR run raises an
+# explicit "unsupported" error is reported as SKIP. Any other difference is a
+# failure. Keep this list sorted and expand it only after the matching local
+# corpus case exists.
+#
+# Suggested candidates once the language surface grows: nextvar.lua, closure.lua,
+# strings.lua, math.lua, vararg.lua, goto.lua, tpack.lua.

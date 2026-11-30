@@ -1,0 +1,2 @@
+# Preserve the component guide despite the repository-wide AGENTS.md ignore.
+!AGENTS.md

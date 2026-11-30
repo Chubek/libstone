@@ -1,0 +1,7 @@
+print(1 + 2 * 3)
+print((1 + 2) * 3)
+print(2 ^ 3 ^ 2)
+print(-2 ^ 2)
+print(1 .. 2 .. 3)
+print(not nil, not 0, not "")
+print(1 < 2 and 2 < 3, 1 == 1.0)

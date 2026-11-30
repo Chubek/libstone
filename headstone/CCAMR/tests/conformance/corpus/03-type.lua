@@ -1,0 +1,1 @@
+-- ccamr-eval: type('hello')

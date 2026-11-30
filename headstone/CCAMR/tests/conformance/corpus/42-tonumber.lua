@@ -1,0 +1,6 @@
+print(tonumber("42"), tonumber("42.5"), tonumber("0x10"), tonumber("  7  "))
+print(tonumber("abc"), tonumber("1e2"), tonumber("0b101"))
+print(tonumber("ff", 16), tonumber("z", 36), tonumber("10", 2))
+print(tonumber(12))
+print(tostring(42), tostring(-0.0), tostring(1.5), tostring(true), tostring(nil))
+print(math.tointeger(8.0), math.tointeger(8.5))

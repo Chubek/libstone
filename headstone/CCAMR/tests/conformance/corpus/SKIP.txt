@@ -1,0 +1,19 @@
+# Corpus skip list.
+#
+# Every corpus program that is expected to differ from reference Lua 5.4 must
+# be listed here with a non-empty reason. The runner reports each entry as
+# SKIP and counts it, so a skip can never be mistaken for a passing program.
+# Entries must name an existing *.lua file in this directory and must not be
+# duplicated. Remove the entry (and keep the program) once the gap is fixed:
+# the program then runs in the default differential gate.
+#
+# Known unsupported facilities and reported divergences, in program order.
+
+49-error-unsupported.lua  collectgarbage("generational") is explicitly unsupported; reference Lua accepts it (documented refusal)
+51-sort-comparator.lua    table.sort comparator functions need the VM call seam (documented refusal)
+52-gsub-function.lua      string.gsub function replacements need the VM call seam (documented refusal)
+53-loop-capture.lua       for-loop closures capture the shared control variable instead of a per-iteration copy (known divergence, reported to the VM owner)
+54-float-for-step.lua     numeric for with a float step prints integral values without the float type (known divergence, reported to the VM owner)
+55-tonumber-nonnumber.lua tonumber/math.type reject non-number non-string values instead of returning nil (known divergence, reported to the stdlib owner)
+56-tostring-metamethod.lua __tostring is not dispatched when formatting a heap object (documented refusal)
+58-error-text.lua	runtime messages now carry Lua-style position prefixes, but Lua also appends variable annotations such as "(local 'x')" and qualifies library names ('math.floor'), which this runtime does not; documented divergence

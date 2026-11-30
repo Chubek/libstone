@@ -1,0 +1,12 @@
+local min, max = math.mininteger, math.maxinteger
+print(min, max)
+print(max + 1 == min, min - 1 == max)
+print(max * 2 == -2, min * -1 == min)
+print(7 // 2, -7 // 2, 7 // -2, -7 // -2)
+print(7 % 3, -7 % 3, 7 % -3, -7 % -3)
+print(1 << 62, 1 << 63, -1 >> 1, 1 << 64)
+print(~0, ~5, 6 & 3, 6 | 3, 6 ~ 3)
+print(3 == 3.0, 3 < 3.5, math.maxinteger + 0.0 == math.maxinteger)
+print(math.type(1), math.type(1.0), math.type(2^63))
+print(2^53, 2^53 + 1)
+print(0 // 0.0 == 0 // 0.0)

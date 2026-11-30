@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.20)
+project(ccamr_consumer_smoke LANGUAGES CXX)
+find_package(CCAMR CONFIG REQUIRED)
+add_executable(ccamr_consumer main.cpp)
+target_link_libraries(ccamr_consumer PRIVATE Headstone::CCAMR)

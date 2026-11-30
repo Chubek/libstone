@@ -1,0 +1,42 @@
+#pragma once
+// CCAMR umbrella header.
+//
+// Includes every installed public C++ header in dependency order. Each header
+// is also self-contained, so consumers may include just the one they need.
+// `ccamr_c.h` is deliberately not included: it is a dual-language C11 header
+// with its own single-translation-unit implementation switch.
+#include "diagnostic.hpp"
+#include "number.hpp"
+#include "source.hpp"
+#include "lexer.hpp"
+#include "value.hpp"
+#include "ast.hpp"
+#include "table.hpp"
+#include "object.hpp"
+#include "state.hpp"
+#include "metamethod.hpp"
+#include "gc.hpp"
+#include "parser.hpp"
+#include "ir.hpp"
+#include "ir_verify.hpp"
+#include "serialize.hpp"
+#include "generated_opcodes.hpp"
+#include "bytecode.hpp"
+#include "callframe.hpp"
+#include "stdlib.hpp"
+#include "stdlib_base.hpp"
+#include "stdlib_math.hpp"
+#include "stdlib_string.hpp"
+#include "stdlib_table.hpp"
+#include "stdlib_utf8.hpp"
+#include "host_policy.hpp"
+#include "stdlib_io.hpp"
+#include "stdlib_os.hpp"
+#include "stdlib_package.hpp"
+#include "stdlib_coroutine.hpp"
+#include "stdlib_debug.hpp"
+#include "vm.hpp"
+#include "tape.hpp"
+#include "vmweave_runtime.hpp"
+#include "backends.hpp"
+#include "embed.hpp"

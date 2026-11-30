@@ -1,0 +1,5 @@
+cmake_minimum_required(VERSION 3.20)
+project(Headstone LANGUAGES CXX)
+include(CTest)
+add_subdirectory(SMTLIB2)
+add_subdirectory(CCAMR)
