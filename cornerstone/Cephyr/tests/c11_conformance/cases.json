@@ -1,0 +1,682 @@
+{
+  "schema": "cephyr-c11-conformance/1",
+  "standard": "ISO/IEC 9899:2011",
+  "notes": [
+    "Positive cases are compiled with `cephyr -std=c11 -fsyntax-only` and must exit 0.",
+    "Type-level expectations inside positive cases use _Static_assert and _Generic.",
+    "Negative cases must exit nonzero and emit the cited stable diagnostic code and message fragment.",
+    "Unsupported cases document an explicit implementation limit; the driver must still reject them with the cited diagnostic."
+  ],
+  "cases": [
+    {
+      "file": "declaration_specifiers/pos_decl_types.c",
+      "clause": "6.7.2p2, 6.2.5p4-5",
+      "kind": "positive",
+      "description": "Permitted type-specifier multisets, LP64 rank and size of integer types.",
+      "ast": [
+        {
+          "path": [
+            "ast",
+            "items",
+            0,
+            "children",
+            "type",
+            "attributes",
+            "rank"
+          ],
+          "equals": 4
+        },
+        {
+          "path": [
+            "ast",
+            "items",
+            0,
+            "children",
+            "type",
+            "attributes",
+            "signed"
+          ],
+          "equals": true
+        },
+        {
+          "path": [
+            "ast",
+            "items",
+            0,
+            "children",
+            "type",
+            "attributes",
+            "alignment"
+          ],
+          "equals": 8
+        },
+        {
+          "path": [
+            "ast",
+            "items",
+            1,
+            "children",
+            "type",
+            "attributes",
+            "rank"
+          ],
+          "equals": 1
+        },
+        {
+          "path": [
+            "ast",
+            "items",
+            1,
+            "children",
+            "type",
+            "attributes",
+            "signed"
+          ],
+          "equals": false
+        },
+        {
+          "path": [
+            "ast",
+            "items",
+            1,
+            "children",
+            "type",
+            "attributes",
+            "alignment"
+          ],
+          "equals": 1
+        }
+      ],
+      "id": "declaration_specifiers/pos_decl_types"
+    },
+    {
+      "file": "declaration_specifiers/pos_typedef_redeclaration.c",
+      "clause": "6.7p3",
+      "kind": "positive",
+      "description": "A typedef name may be redefined to denote the same type.",
+      "id": "declaration_specifiers/pos_typedef_redeclaration"
+    },
+    {
+      "file": "declaration_specifiers/pos_bool_object.c",
+      "clause": "6.2.5p6, 6.3.1.2p1",
+      "kind": "positive",
+      "description": "_Bool is a 1-byte unsigned integer type; conversion yields 0 or 1.",
+      "id": "declaration_specifiers/pos_bool_object"
+    },
+    {
+      "file": "declaration_specifiers/neg_duplicate_int.c",
+      "clause": "6.7.2p2",
+      "kind": "negative",
+      "description": "`int int` is not a permitted type-specifier multiset.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.parse",
+        "message": "duplicate int specifier"
+      },
+      "id": "declaration_specifiers/neg_duplicate_int"
+    },
+    {
+      "file": "declaration_specifiers/neg_signed_unsigned.c",
+      "clause": "6.7.2p2",
+      "kind": "negative",
+      "description": "signed and unsigned shall not both appear.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.parse",
+        "message": "both signed and unsigned were specified"
+      },
+      "id": "declaration_specifiers/neg_signed_unsigned"
+    },
+    {
+      "file": "declaration_specifiers/neg_long_long_long.c",
+      "clause": "6.7.2p2",
+      "kind": "negative",
+      "description": "`long long long` is not a permitted type-specifier multiset.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.parse",
+        "message": "invalid type specifier combination"
+      },
+      "id": "declaration_specifiers/neg_long_long_long"
+    },
+    {
+      "file": "declaration_specifiers/neg_void_object.c",
+      "clause": "6.2.5p19",
+      "kind": "negative",
+      "description": "void is an incomplete object type; no object may have void type.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.parse.semantic",
+        "message": "object cannot have void type"
+      },
+      "id": "declaration_specifiers/neg_void_object"
+    },
+    {
+      "file": "integer_conversions/pos_integer_promotions.c",
+      "clause": "6.3.1.1p2",
+      "kind": "positive",
+      "description": "Integer types of rank <= int are promoted to int in arithmetic.",
+      "id": "integer_conversions/pos_integer_promotions"
+    },
+    {
+      "file": "integer_conversions/pos_usual_arithmetic_conversions.c",
+      "clause": "6.3.1.8p1",
+      "kind": "positive",
+      "description": "Usual arithmetic conversions by rank and signedness.",
+      "id": "integer_conversions/pos_usual_arithmetic_conversions"
+    },
+    {
+      "file": "integer_conversions/pos_integer_constant_types.c",
+      "clause": "6.4.4.1p5",
+      "kind": "positive",
+      "description": "Integer constant type is the first representable type in its list.",
+      "id": "integer_conversions/pos_integer_constant_types"
+    },
+    {
+      "file": "integer_conversions/pos_shift_result_type.c",
+      "clause": "6.5.7p3",
+      "kind": "positive",
+      "description": "The type of a shift result is that of the promoted left operand.",
+      "id": "integer_conversions/pos_shift_result_type"
+    },
+    {
+      "file": "integer_conversions/neg_division_by_zero_ice.c",
+      "clause": "6.6p4",
+      "kind": "negative",
+      "description": "A constant expression must evaluate to a representable value.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.constant",
+        "message": "division by zero in integer constant expression"
+      },
+      "id": "integer_conversions/neg_division_by_zero_ice"
+    },
+    {
+      "file": "integer_conversions/neg_static_assert_nonconstant.c",
+      "clause": "6.6p6",
+      "kind": "negative",
+      "description": "_Static_assert requires an integer constant expression.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.static_assert",
+        "message": "_Static_assert requires an integer constant expression"
+      },
+      "id": "integer_conversions/neg_static_assert_nonconstant"
+    },
+    {
+      "file": "qualifiers/pos_duplicate_qualifier.c",
+      "clause": "6.7.3p5",
+      "kind": "positive",
+      "description": "Repeating the same qualifier is the same as writing it once.",
+      "id": "qualifiers/pos_duplicate_qualifier"
+    },
+    {
+      "file": "qualifiers/pos_qualifier_addition.c",
+      "clause": "6.5.16.1p1",
+      "kind": "positive",
+      "description": "A pointer to an unqualified type converts to a pointer to a qualified type.",
+      "id": "qualifiers/pos_qualifier_addition"
+    },
+    {
+      "file": "qualifiers/pos_atomic_object.c",
+      "clause": "6.7.2.4p1, 6.7.3p1",
+      "kind": "positive",
+      "description": "_Atomic type specifier and qualifier declare atomic objects.",
+      "id": "qualifiers/pos_atomic_object"
+    },
+    {
+      "file": "qualifiers/neg_discard_qualifier.c",
+      "clause": "6.5.16.1p1",
+      "kind": "negative",
+      "description": "Assignment must not discard a qualifier from the pointed-to type.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.semantic",
+        "message": "incompatible object-pointer conversion"
+      },
+      "id": "qualifiers/neg_discard_qualifier"
+    },
+    {
+      "file": "qualifiers/neg_assign_const_object.c",
+      "clause": "6.3.2.1p1",
+      "kind": "negative",
+      "description": "A modifiable lvalue may not have a const-qualified type.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.semantic",
+        "message": "assignment requires a modifiable scalar lvalue"
+      },
+      "id": "qualifiers/neg_assign_const_object"
+    },
+    {
+      "file": "qualifiers/neg_restrict_nonpointer.c",
+      "clause": "6.7.3p2",
+      "kind": "negative",
+      "description": "restrict shall be applied only to pointers to object types.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.parse",
+        "message": "restrict requires a pointer to an object type"
+      },
+      "id": "qualifiers/neg_restrict_nonpointer"
+    },
+    {
+      "file": "qualifiers/neg_address_of_bitfield.c",
+      "clause": "6.5.3.2p1",
+      "kind": "negative",
+      "description": "The operand of unary & may not designate a bit-field.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.type",
+        "message": "cannot take the address of a bit-field"
+      },
+      "id": "qualifiers/neg_address_of_bitfield"
+    },
+    {
+      "file": "storage_linkage/pos_extern_definition.c",
+      "clause": "6.2.2p4",
+      "kind": "positive",
+      "description": "extern in scope of a prior declaration keeps that declaration's linkage.",
+      "id": "storage_linkage/pos_extern_definition"
+    },
+    {
+      "file": "storage_linkage/pos_static_internal.c",
+      "clause": "6.2.2p3",
+      "kind": "positive",
+      "description": "A file-scope static declaration has internal linkage.",
+      "id": "storage_linkage/pos_static_internal"
+    },
+    {
+      "file": "storage_linkage/pos_tentative_definition.c",
+      "clause": "6.9.2p2",
+      "kind": "positive",
+      "description": "Several tentative definitions of the same object are permitted.",
+      "id": "storage_linkage/pos_tentative_definition"
+    },
+    {
+      "file": "storage_linkage/pos_static_local.c",
+      "clause": "6.2.4p3",
+      "kind": "positive",
+      "description": "A static block-scope object has static storage duration.",
+      "id": "storage_linkage/pos_static_local"
+    },
+    {
+      "file": "storage_linkage/neg_auto_file_scope.c",
+      "clause": "6.9p2",
+      "kind": "negative",
+      "description": "auto shall not appear in an external declaration.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.parse",
+        "message": "auto and register are not allowed at file scope"
+      },
+      "id": "storage_linkage/neg_auto_file_scope"
+    },
+    {
+      "file": "storage_linkage/neg_register_file_scope.c",
+      "clause": "6.9p2",
+      "kind": "negative",
+      "description": "register shall not appear in an external declaration.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.parse",
+        "message": "auto and register are not allowed at file scope"
+      },
+      "id": "storage_linkage/neg_register_file_scope"
+    },
+    {
+      "file": "storage_linkage/neg_static_local_nonconstant.c",
+      "clause": "6.7.9p4",
+      "kind": "negative",
+      "description": "A static-storage initializer must be a constant expression.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.global.initializer",
+        "message": "static initializer is not a supported arithmetic constant expression"
+      },
+      "id": "storage_linkage/neg_static_local_nonconstant"
+    },
+    {
+      "file": "storage_linkage/unsupported_thread_local.c",
+      "clause": "6.7.1p1, 6.2.4p4",
+      "kind": "unsupported",
+      "description": "_Thread_local thread storage duration is documented as unsupported.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.parse",
+        "message": "_Thread_local storage is unsupported"
+      },
+      "id": "storage_linkage/unsupported_thread_local"
+    },
+    {
+      "file": "sequencing/pos_logical_and_shortcircuit.c",
+      "clause": "6.5.13p3",
+      "kind": "positive",
+      "description": "&& does not evaluate its right operand when the left is zero.",
+      "id": "sequencing/pos_logical_and_shortcircuit"
+    },
+    {
+      "file": "sequencing/pos_logical_or_shortcircuit.c",
+      "clause": "6.5.14p3",
+      "kind": "positive",
+      "description": "|| does not evaluate its right operand when the left is nonzero.",
+      "id": "sequencing/pos_logical_or_shortcircuit"
+    },
+    {
+      "file": "sequencing/pos_conditional_unevaluated.c",
+      "clause": "6.5.15p4",
+      "kind": "positive",
+      "description": "Only the selected arm of ?: is evaluated.",
+      "id": "sequencing/pos_conditional_unevaluated"
+    },
+    {
+      "file": "sequencing/pos_comma_operator.c",
+      "clause": "6.5.17p2",
+      "kind": "positive",
+      "description": "The comma operator is accepted; evaluation order is a runtime property.",
+      "id": "sequencing/pos_comma_operator"
+    },
+    {
+      "file": "sequencing/neg_goto_into_vla_scope.c",
+      "clause": "6.8.6.1p1",
+      "kind": "negative",
+      "description": "goto shall not jump into the scope of a variable-length array.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.statement.goto",
+        "message": "goto enters the scope of a variable-length array"
+      },
+      "id": "sequencing/neg_goto_into_vla_scope"
+    },
+    {
+      "file": "sequencing/neg_duplicate_case.c",
+      "clause": "6.8.4.2p2",
+      "kind": "negative",
+      "description": "Two case labels in one switch may not have the same value.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.statement.case",
+        "message": "duplicate case value after conversion to switch type"
+      },
+      "id": "sequencing/neg_duplicate_case"
+    },
+    {
+      "file": "sequencing/neg_duplicate_default.c",
+      "clause": "6.8.4.2p3",
+      "kind": "negative",
+      "description": "At most one default label may appear in a switch.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.parse.semantic",
+        "message": "duplicate default label in switch"
+      },
+      "id": "sequencing/neg_duplicate_default"
+    },
+    {
+      "file": "pointer_compatibility/pos_void_pointer_conversion.c",
+      "clause": "6.3.2.3p1",
+      "kind": "positive",
+      "description": "void* converts to and from any object pointer.",
+      "id": "pointer_compatibility/pos_void_pointer_conversion"
+    },
+    {
+      "file": "pointer_compatibility/pos_array_decay.c",
+      "clause": "6.3.2.1p3",
+      "kind": "positive",
+      "description": "Array-to-pointer decay, and its suppression by unary &.",
+      "id": "pointer_compatibility/pos_array_decay"
+    },
+    {
+      "file": "pointer_compatibility/pos_null_pointer_constant.c",
+      "clause": "6.3.2.3p3",
+      "kind": "positive",
+      "description": "An integer constant expression with value 0 is a null pointer constant.",
+      "id": "pointer_compatibility/pos_null_pointer_constant"
+    },
+    {
+      "file": "pointer_compatibility/pos_function_pointer_compatible.c",
+      "clause": "6.5.16.1p1",
+      "kind": "positive",
+      "description": "Assignment between pointers to compatible function types is permitted.",
+      "id": "pointer_compatibility/pos_function_pointer_compatible"
+    },
+    {
+      "file": "pointer_compatibility/neg_object_pointer_incompatible.c",
+      "clause": "6.5.16.1p1",
+      "kind": "negative",
+      "description": "Pointers to incompatible object types may not be assigned.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.semantic",
+        "message": "incompatible object-pointer conversion"
+      },
+      "id": "pointer_compatibility/neg_object_pointer_incompatible"
+    },
+    {
+      "file": "pointer_compatibility/neg_pointer_to_array_incompatible.c",
+      "clause": "6.5.16.1p1",
+      "kind": "negative",
+      "description": "A pointer to an array is incompatible with a pointer to its element type.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.semantic",
+        "message": "incompatible object-pointer conversion"
+      },
+      "id": "pointer_compatibility/neg_pointer_to_array_incompatible"
+    },
+    {
+      "file": "pointer_compatibility/neg_function_object_pointer.c",
+      "clause": "6.5.16.1p1",
+      "kind": "negative",
+      "description": "A function pointer may not convert to or from void*.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.semantic",
+        "message": "conversion between function and object pointers is not supported"
+      },
+      "id": "pointer_compatibility/neg_function_object_pointer"
+    },
+    {
+      "file": "pointer_compatibility/neg_nonzero_int_to_pointer.c",
+      "clause": "6.3.2.3p3",
+      "kind": "negative",
+      "description": "Only a zero integer constant expression converts implicitly to a pointer.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.semantic",
+        "message": "only an integer constant expression equal to zero converts implicitly to a pointer"
+      },
+      "id": "pointer_compatibility/neg_nonzero_int_to_pointer"
+    },
+    {
+      "file": "pointer_compatibility/neg_pointer_to_int.c",
+      "clause": "6.3.2.3p6",
+      "kind": "negative",
+      "description": "A pointer converts to an integer type only with an explicit cast.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.semantic",
+        "message": "pointer to integer conversion requires an explicit cast"
+      },
+      "id": "pointer_compatibility/neg_pointer_to_int"
+    },
+    {
+      "file": "composite_types/pos_array_composite.c",
+      "clause": "6.2.7p3",
+      "kind": "positive",
+      "description": "An incomplete array and a complete array compose to the complete type.",
+      "id": "composite_types/pos_array_composite"
+    },
+    {
+      "file": "composite_types/pos_extern_array_composite.c",
+      "clause": "6.2.7p3",
+      "kind": "positive",
+      "description": "extern incomplete array composes with a later complete definition.",
+      "id": "composite_types/pos_extern_array_composite"
+    },
+    {
+      "file": "composite_types/pos_function_no_prototype_compat.c",
+      "clause": "6.7.6.3p15",
+      "kind": "positive",
+      "description": "A no-prototype function type is compatible with a promoted prototype.",
+      "id": "composite_types/pos_function_no_prototype_compat"
+    },
+    {
+      "file": "composite_types/pos_nested_composite.c",
+      "clause": "6.2.7p3",
+      "kind": "positive",
+      "description": "Composite types are formed recursively for pointer/function types.",
+      "id": "composite_types/pos_nested_composite"
+    },
+    {
+      "file": "composite_types/neg_array_bound_conflict.c",
+      "clause": "6.2.7p2",
+      "kind": "negative",
+      "description": "Arrays of different known size are not compatible.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.semantic",
+        "message": "conflicting types for 'a'"
+      },
+      "id": "composite_types/neg_array_bound_conflict"
+    },
+    {
+      "file": "composite_types/neg_function_type_conflict.c",
+      "clause": "6.2.7p2",
+      "kind": "negative",
+      "description": "Function declarations must have compatible types.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.semantic",
+        "message": "conflicting types for 'f'"
+      },
+      "id": "composite_types/neg_function_type_conflict"
+    },
+    {
+      "file": "composite_types/neg_typedef_conflict.c",
+      "clause": "6.7p3",
+      "kind": "negative",
+      "description": "A typedef name may not be redefined to a different type.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.parse.semantic",
+        "message": "type name 'T' already exists with a different declaration"
+      },
+      "id": "composite_types/neg_typedef_conflict"
+    },
+    {
+      "file": "composite_types/neg_tag_redefinition.c",
+      "clause": "6.7.2.3p1",
+      "kind": "negative",
+      "description": "A specific type shall have its content defined at most once.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.parse.semantic",
+        "message": "tag 'S' is already defined"
+      },
+      "id": "composite_types/neg_tag_redefinition"
+    },
+    {
+      "file": "initialization/pos_scalar_braces.c",
+      "clause": "6.7.9p11",
+      "kind": "positive",
+      "description": "A scalar initializer is one expression, optionally brace-enclosed.",
+      "id": "initialization/pos_scalar_braces"
+    },
+    {
+      "file": "initialization/pos_string_initializer.c",
+      "clause": "6.7.9p14",
+      "kind": "positive",
+      "description": "A character array may be initialized by a string literal.",
+      "id": "initialization/pos_string_initializer"
+    },
+    {
+      "file": "initialization/pos_brace_elision.c",
+      "clause": "6.7.9p20",
+      "kind": "positive",
+      "description": "Inner braces may be elided for subaggregate initializers.",
+      "id": "initialization/pos_brace_elision"
+    },
+    {
+      "file": "initialization/pos_designated_struct.c",
+      "clause": "6.7.9p17",
+      "kind": "positive",
+      "description": "Designators select structure members in any order.",
+      "id": "initialization/pos_designated_struct"
+    },
+    {
+      "file": "initialization/pos_designated_array.c",
+      "clause": "6.7.9p17, 6.7.9p19",
+      "kind": "positive",
+      "description": "Array designators select elements; later initializers override earlier ones.",
+      "id": "initialization/pos_designated_array"
+    },
+    {
+      "file": "initialization/pos_union_designated.c",
+      "clause": "6.7.9p19",
+      "kind": "positive",
+      "description": "A union member may be selected by designator.",
+      "id": "initialization/pos_union_designated"
+    },
+    {
+      "file": "initialization/neg_excess_elements.c",
+      "clause": "6.7.9p2",
+      "kind": "negative",
+      "description": "No initializer may provide a value for an object not contained in the entity.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.aggregate.initializer",
+        "message": "too many elements in aggregate initializer"
+      },
+      "id": "initialization/neg_excess_elements"
+    },
+    {
+      "file": "initialization/neg_string_too_long.c",
+      "clause": "6.7.9p14",
+      "kind": "negative",
+      "description": "There must be room for the string bytes and the terminator.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.aggregate.initializer",
+        "message": "string literal is too long for character array"
+      },
+      "id": "initialization/neg_string_too_long"
+    },
+    {
+      "file": "initialization/neg_designator_out_of_range.c",
+      "clause": "6.7.9p2, 6.7.9p6",
+      "kind": "negative",
+      "description": "An array designator must lie within the array bound.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.aggregate.initializer",
+        "message": "array designator index is outside the array bound"
+      },
+      "id": "initialization/neg_designator_out_of_range"
+    },
+    {
+      "file": "initialization/neg_scalar_two_expressions.c",
+      "clause": "6.7.9p11",
+      "kind": "negative",
+      "description": "A scalar initializer shall be a single expression.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.local.initializer",
+        "message": "scalar initializer must contain exactly one expression"
+      },
+      "id": "initialization/neg_scalar_two_expressions"
+    },
+    {
+      "file": "initialization/neg_static_initializer_nonconstant.c",
+      "clause": "6.7.9p7",
+      "kind": "negative",
+      "description": "A static-storage initializer must be a constant expression.",
+      "expect": {
+        "exit_nonzero": true,
+        "code": "cephyr.global.initializer",
+        "message": "static initializer is not a supported arithmetic constant expression"
+      },
+      "id": "initialization/neg_static_initializer_nonconstant"
+    }
+  ]
+}

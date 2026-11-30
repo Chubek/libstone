@@ -4,6 +4,31 @@ See [FactIR](docs/FactIR.md) for the verified MIR rewrite, RV64 scheduler hints,
 and the CLI/TOML controls.
 Cephyr lowers via its [Sea-of-Nodes MIR](docs/MIRModel.md) before emitting
 Archon MachineIR. Use `--mir-opt` to enable its local integer optimizations.
+The `-O` levels select the pass bundles that exist today; see
+[optimization levels](docs/OPTIMIZATION.md) and
+[profiling and cost model boundaries](docs/PROFILING.md).
+
+## Optimization levels
+
+`-O0`, `-O1`, `-O2`, `-O3`, `-Os`, `-Oz`, and `-Overify` are accepted and map
+onto the MIR and Blackstone pass bundles:
+
+| Level | MIR | Blackstone | SandSLAB | FactIR |
+| --- | --- | --- | --- | --- |
+| `-O0` | off | off | off | default |
+| `-O1` | on | on | off | default |
+| `-O2`, `-O3` | on | on | on | default |
+| `-Os`, `-Oz` | on | on | off | default |
+| `-Overify` | on | on | off | forced on |
+
+The default (no `-O`) is not `-O0`: FactIR and Blackstone are on, MIR is off.
+An explicit `--mir-opt`, `--[no-]blackstone`, `--[no-]sandslab`, or
+`--[no-]factir` overrides the level. `-Os` and `-Oz` are aliases for `-O1`
+because no size cost model exists yet. `-Olearn`, `-Osuper`, and `-Ocustom`
+are rejected with `cephyr.option` rather than silently downgraded, because the
+machinery they imply (learned cost models, bounded synthesis, user pipelines)
+is not implemented. There is no inliner, loop optimizer, vectorizer, PGO, or
+cost model behind any level.
 
 Cephyr is a Unix-style C compiler driver for Archon. It currently implements a
 subset of ISO C11 for **AMD64 / SysV LP64**, **AArch64 / AAPCS64 LP64**, and
@@ -377,7 +402,11 @@ they emit instructions (`CQO`/`IDIV`) that it does not support.
   including volatile accesses, are supported outside by-value ABI boundaries.
   [Automatic VLAs](docs/C11_VLA.md) are supported on all three bundled targets;
   [scalar atomics](docs/C11_ATOMICS.md) are supported on AMD64 and AArch64.
-  See [C11 status](C11.md) for the limits of each feature.
+  See [C11 status](C11.md) for the limits of each feature, the
+  [C11 conformance suite](docs/C11_CONFORMANCE.md) for clause-indexed positive
+  and negative tests, the [ABI notes](docs/ABI.md) for aggregate
+  classification, and the [C11 library inventory](stdlib/README.md) for the
+  clause-by-clause runtime status.
   `-fsyntax-only` checks the implemented frontend subset, not all of ISO C11.
 - The default `stdlib = "cephyr"` builds a self-contained **static** Linux
   executable with Cephyr's CRT and libc. Use `-nostdlib` or `stdlib = "none"`

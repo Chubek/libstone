@@ -500,6 +500,97 @@ static void test_invalid_callbacks(void)
     CHECK(ctx.step == 4);
 }
 
+/* A persistent context can select a compilation profile without the caller
+ * formatting driver options. The driver resolves the name on every compile, so
+ * selection is observable through target resolution. */
+static void test_context_profile(void)
+{
+    char path[] = "cephyr-sdk-profile.XXXXXX";
+    const int fd = mkstemp(path);
+    CHECK(fd >= 0);
+    const char config[] = "target = \"x86_64-linux-gnu\"\n"
+                          "[profiles.badtarget]\n"
+                          "target = \"zzz-nope\"\n";
+    CHECK(write(fd, config, sizeof(config) - 1) == (ssize_t)(sizeof(config) - 1));
+    CHECK(close(fd) == 0);
+
+    char config_option[sizeof(path) + sizeof("--config=")];
+    CHECK(snprintf(config_option, sizeof(config_option), "--config=%s", path) > 0);
+    const char *args[] = {config_option, "--no-cache", "--emit-mir", "-o", "-", "-x", "c", "-"};
+    const size_t argc = sizeof(args) / sizeof(args[0]);
+    const char source[] = "unsigned long f(void) { return 6UL * 7UL; }\n";
+
+    cephyr_context_options options = {
+        sizeof(options), argc, args, resource_root, archon_root, NULL
+    };
+    cephyr_context *context = NULL;
+    cephyr_result *result = NULL;
+    CHECK(cephyr_context_create(&options, &context) == CEPHYR_OK);
+    CHECK(context);
+    CHECK(cephyr_context_compile(context, source, sizeof(source) - 1, NULL, &result) == CEPHYR_OK);
+    CHECK(result && strstr(cephyr_result_output(result, NULL), "const 0 42"));
+    cephyr_result_destroy(result);
+
+    /* The selected profile replaces the configuration's default target. */
+    options.profile = "badtarget";
+    cephyr_context *selected = NULL;
+    CHECK(cephyr_context_create(&options, &selected) == CEPHYR_OK);
+    result = NULL;
+    CHECK(cephyr_context_compile(selected, source, sizeof(source) - 1, NULL, &result) ==
+          CEPHYR_COMPILE_ERROR);
+    CHECK(result);
+    failed(result, "invalid target triple 'zzz-nope'");
+    cephyr_context_destroy(selected);
+
+    /* An unresolvable name is a compile error, not a silent default. */
+    options.profile = "missing";
+    selected = NULL;
+    CHECK(cephyr_context_create(&options, &selected) == CEPHYR_OK);
+    result = NULL;
+    CHECK(cephyr_context_compile(selected, source, sizeof(source) - 1, NULL, &result) ==
+          CEPHYR_COMPILE_ERROR);
+    CHECK(result);
+    failed(result, "unknown compilation profile 'missing'");
+    cephyr_context_destroy(selected);
+
+    /* Names are validated when the context is created. */
+    options.profile = "";
+    selected = (cephyr_context *)&options;
+    CHECK(cephyr_context_create(&options, &selected) == CEPHYR_INVALID_ARGUMENT);
+    CHECK(!selected);
+    options.profile = "bad\nname";
+    selected = (cephyr_context *)&options;
+    CHECK(cephyr_context_create(&options, &selected) == CEPHYR_INVALID_ARGUMENT);
+    CHECK(!selected);
+
+    /* An ABI v1 descriptor ends before `profile` and selects no profile. */
+    struct context_options_v1 {
+        size_t struct_size;
+        size_t argc;
+        const char *const *argv;
+        const char *resource_root;
+        const char *archon_root;
+    } v1 = {sizeof(v1), argc, args, resource_root, archon_root};
+    CHECK(sizeof(v1) == offsetof(cephyr_context_options, profile));
+    selected = NULL;
+    CHECK(cephyr_context_create((const cephyr_context_options *)(const void *)&v1, &selected) ==
+          CEPHYR_OK);
+    result = NULL;
+    CHECK(cephyr_context_compile(selected, source, sizeof(source) - 1, NULL, &result) == CEPHYR_OK);
+    cephyr_result_destroy(result);
+    cephyr_context_destroy(selected);
+
+    /* A descriptor shorter than the v1 prefix is rejected. */
+    v1.struct_size = offsetof(cephyr_context_options, argv);
+    selected = NULL;
+    CHECK(cephyr_context_create((const cephyr_context_options *)(const void *)&v1, &selected) ==
+          CEPHYR_INVALID_ARGUMENT);
+    CHECK(!selected);
+
+    cephyr_context_destroy(context);
+    CHECK(unlink(path) == 0);
+}
+
 static uint32_t custom_backend(const cephyr_sdk_input *in, const cephyr_sdk_output *out,
                                void *user)
 {
@@ -856,6 +947,7 @@ int main(int argc, char **argv)
     test_pipeline();
     test_invalid_registration();
     test_invalid_callbacks();
+    test_context_profile();
     test_custom_object();
     test_directives();
     test_directive_errors();

@@ -1,0 +1,36 @@
+# Native QML phase `guarded_reduce` plus its postcondition phase `guarded_check`.
+#
+# Both phases are *analysis-guarded*: every rule below relies on the
+# block-local known-bits facts that the native host derives from earlier
+# definitions in the same block (the same Weighstone-derived transfer
+# functions that back `integer_reduce`).  A phase that contains a guard is
+# marked `has_guards` by the host, which enables known-bit propagation through
+# AND/OR/XOR; without a guard the host only tracks literal constants, copies,
+# truncations and sign-extensions.
+#
+# The fact used here is the *reverse* direction of the one `integer_reduce`
+# already exploits.  `integer_reduce` proves "every bit of ?x is a known-one
+# bit of ?mask" (`masked_by(?x, ?mask)`), i.e. the value is narrower than the
+# mask.  These rules prove "every bit of ?mask is a known-one bit of ?x",
+# i.e. the mask is narrower than the value, so `x & mask == mask` and
+# `x | mask == x`.
+#
+# `guarded_reduce` performs the fold; `guarded_check` states the resulting
+# invariant as a rejection rule.  A pipeline that runs `guarded_check` without
+# `guarded_reduce` is therefore rejected by the driver with
+# `cephyr.qml.reject` whenever the analysis can prove such a site exists.
+# That is the explicit analysis requirement: the check only fails on sites the
+# known-bits analysis has actually proved, so it can never reject code it
+# cannot reason about.
+
+# ?x has all of ?mask's possibly-set bits known to be one, so ?x & ?mask is ?mask.
+rewrite guarded_reduce masked_and_absorb : and(?x, masked_by(?mask, ?x)) => ?mask;
+
+# Same fact, OR form: ?x already has every bit ?mask can set.
+rewrite guarded_reduce masked_or_absorb : or(?x, masked_by(?mask, ?x)) => ?x;
+
+# Postcondition: after guarded_reduce no provably-redundant masked AND survives.
+reject guarded_check residual_masked_and : and(?x, masked_by(?mask, ?x));
+
+# Postcondition: after guarded_reduce no provably-redundant masked OR survives.
+reject guarded_check residual_masked_or : or(?x, masked_by(?mask, ?x));

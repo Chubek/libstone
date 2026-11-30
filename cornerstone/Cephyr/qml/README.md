@@ -68,6 +68,30 @@ runtime or Boost dependency to Cephyr.
 
 From the repository root:
 
+## Analysis-guarded phase and the `guarded` profile
+
+`NativeGuardedReduce.qpass` defines two extra native phases:
+
+- `guarded_reduce` folds `and(?x, masked_by(?mask, ?x))` to `?mask` and
+  `or(?x, masked_by(?mask, ?x))` to `?x`. The guard proves that every bit the
+  mask can set is already a known-one bit of the value, which is the reverse
+  direction of `integer_reduce`'s `masked_by(?x, ?mask)` fact.
+- `guarded_check` states the same fact as `reject` rules, so a pipeline that
+  runs it without `guarded_reduce` fails with `cephyr.qml.reject` on exactly
+  the sites the block-local known-bits analysis proved.
+
+`profiles/guarded.toml` composes them with the shipped phases:
+
+```sh
+cephyr --config cornerstone/Cephyr/qml/profiles/guarded.toml ...
+# equivalent: --profile=guarded, or --profile=reduce-only for the unchecked form
+```
+
+`tests/test_qml_pipeline.py` drives the built binary through these phases.
+`docs/OPTIMIZATION.md` records the full pipeline for every `-O` level.
+
+From the repository root:
+
 ```sh
 perl cornerstone/LLSynth/scripts/llsynth.pl --mode=interpret -T python3 \
   -o qml_frontend.py cornerstone/Cephyr/QML.llsynth

@@ -92,3 +92,68 @@ To inspect FactIR's add-zero proof in isolation, disable
 [Blackstone](../README.md#blackstone-mir-optimization) and omit QML passes.
 An earlier pass may already have simplified the addition, leaving no FactIR
 candidate.
+
+## Typed relations
+
+`FactIR.hpp` also publishes typed relations over the verified Archon MIR. Each
+row carries an explicit `ProofStatus`, and the three classes are never merged:
+
+| Status | Meaning | May authorize a rewrite? |
+| --- | --- | --- |
+| `proven` | An exact structural consequence of the verified MIR. | Yes. |
+| `conservative` | A sound over-approximation. | No. It may only be consumed in the direction where the over-approximation is safe. |
+| `statistical` | Measured profile evidence, not a proof. | No. It may only influence a heuristic. |
+
+`authorizes_rewrite(status)` is true only for `proven`. Rows are stored sorted
+by status first and then by the relation's key fields, so an export can never
+be read as one undifferentiated set. Every row also has a `stable_id()`: an
+FNV-1a content hash over the relation name, the status and the row fields. It
+depends only on content, never on insertion order.
+
+`build_relations(const ArchonMIRModule &)` is the producer. It consumes the
+same module struct that the verified MIR visitor (`cephyr_visit_mir`) hands out,
+and `run()` stores the result in `Result::relations` and appends it to the
+`--factir-facts` dump.
+
+| Relation | Row | Meaning | Producer | Status | Consumers |
+| --- | --- | --- | --- | --- | --- |
+| `loop_header` | `LoopHeaderRow` | A block that dominates one of its predecessors and is the target of that back edge. `latches` is the number of back edges, `body_size` the size of the union of their natural loops, `depth` the nesting depth. | Exact iterative dominator fixed point over the function CFG. If the bounded fixed point does not converge, **no** loop rows are emitted for that function. | `proven` | Loop optimisation, LICM, unrolling, scheduling, QML pass requirements. |
+| `induction_variable` | `InductionVariableRow` | A loop-header block parameter whose unique latch updates it with `add`/`sub` of a value. `step` is set only when `constant_step` holds. | The same loop analysis. `proven` requires one latch, one preheader and a same-block constant step; any other additive recurrence is `conservative`. | `proven` / `conservative` | Strength reduction, trip-count analysis, vectorisation legality, unrolling. |
+| `call_target` | `CallTargetRow` | A call site. `callee` is non-empty only for a direct call. | Instruction scan of `ARCHON_MIR_CALL` / `ARCHON_MIR_CALL_INDIRECT`. | `proven` for a direct call, `conservative` for an indirect call (the target set is unknown, so no callee is claimed). | Interprocedural analysis, inlining, effect summaries, devirtualisation. |
+| `function_effect` | `FunctionEffectRow` | Whole-function may-properties: reads/writes memory, may trap, direct/indirect calls, returns a value, and `pure`. | Instruction and terminator scan. `pure` requires every opcode to be in the known-pure set and no call or `trap` terminator. | `conservative` only. | Scheduling, motion and speculation legality, alias and memory analyses. |
+| `escaping_value` | `EscapingValueRow` | An SSA value that leaves the function's local scope: returned, stored, or passed as a call argument. | Instruction and terminator scan. | `conservative` only (the value escapes, but no aliasing claim is made). | Escape analysis, stack promotion, register allocation, frame layout. |
+| `branch_probability` | `BranchProbabilityRow` | A per-edge probability in `[0, 1]`. | **Unproduced.** FactIR has no profile input, so `build_relations` never emits this relation. Rows can only be attached from measured profile data through `RelationSetBuilder::add`. | `statistical` only; any other status, or a non-finite or out-of-range probability, throws `std::invalid_argument`. | Block layout, if-conversion, inlining heuristics. |
+
+### Limitations that are reported, not hidden
+
+* `induction_variable` matches block-parameter phis only. The native MIR
+  lowering keeps most loop-carried values in locals, so ordinary C loops
+  currently produce `loop_header` rows but no `induction_variable` rows. This is
+  a real gap in the producer, not a claim that such loops have no induction
+  variable.
+* `branch_probability` is defined but unproduced. Nothing in FactIR populates it.
+* `loop_header` and `induction_variable` are derived from the CFG only. They do
+  not claim anything about trip counts, memory dependence or termination.
+
+### Snapshot semantics
+
+`RelationSet` is an immutable snapshot. Copies share one `const` payload, so an
+iterator obtained from a snapshot stays valid for as long as any copy of that
+snapshot is alive. Adding facts never mutates a snapshot:
+
+* `RelationSetBuilder` is a mutable accumulator; its state is not a snapshot.
+* `RelationSetBuilder::freeze()` returns a new immutable snapshot. Freezing
+  twice yields equal snapshots.
+* `RelationSet::extended(other)` returns a new snapshot and leaves both inputs,
+  and every iterator into them, untouched.
+
+`Relation` construction sorts by status and key fields and removes duplicates,
+so the export order and the `stable_id` values are deterministic and independent
+of insertion order.
+
+### Tests
+
+`tests/test_factir_relations.py` compiles a consumer against `FactIR.hpp` with
+`-std=c++20 -I cornerstone/Cephyr` (plus the project's include directories) and
+asserts status-first ordering, stable identifiers, proof-status separation,
+rejection of non-statistical branch probabilities, and snapshot immutability.

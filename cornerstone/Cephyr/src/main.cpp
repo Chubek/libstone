@@ -92,6 +92,8 @@ struct Options {
     bool verbose = false, sarif = false, werror = false, help = false, version = false;
     bool allow_native_plugins = false;
     std::optional<bool> moonstone_analysis, optimize_mir;
+    // Selected by -O0/-O1/-O2/-O3/-Os/-Oz/-Overify. Empty means "unset".
+    std::string optimization_level;
 };
 
 struct Invocation {
@@ -117,6 +119,11 @@ Compile C11 for an Archon target (default: x86_64-linux-gnu).
   --emit-interface=sexp     Resolve and write one C11 declaration interface (default: stdout)
   --emit-mir                Write Archon MachineIR text (.mir per input; -o - for stdout)
   --mir-opt, --no-mir-opt    Enable or disable the Sea-of-Nodes optimizer (default: off)
+  -O0                       Disable MIR and Blackstone optimization
+  -O1                       Enable MIR and Blackstone optimization
+  -O2, -O3                  As -O1 plus late native constant shortening
+  -Os, -Oz                  As -O1 (no size-specific cost model exists yet)
+  -Overify                  As -O1 with verified FactIR enabled
   -S                        Compile to assembly
   -c                        Compile/assemble to a relocatable object
   -o FILE                   Write the result to FILE (default link: a.out)
@@ -479,9 +486,19 @@ bool parse_options(std::size_t argc, const char *const *argv, bool embedding,
             opts.trigraphs = token == "-trigraphs";
         } else if (token == "-Werror" || token == "-Wno-error") {
             opts.werror = token == "-Werror";
-        } else if (token == "-Wall" || token == "-Wextra" || token == "-pedantic" || token == "-O0") {
+        } else if (token == "-Wall" || token == "-Wextra" || token == "-pedantic") {
             // The frontend always enables its full set of diagnostic checks;
-            // no extra optimization pass is requested at -O0.
+            // these options do not add passes.
+        } else if (token == "-O0" || token == "-O1" || token == "-O2" || token == "-O3" ||
+                   token == "-Os" || token == "-Oz" || token == "-Overify") {
+            opts.optimization_level = std::string(token);
+        } else if (token == "-Olearn" || token == "-Osuper" || token == "-Ocustom") {
+            // These profiles require machinery Cephyr does not have (learned
+            // cost models, bounded synthesis, user-supplied pipelines). Reject
+            // them explicitly instead of silently selecting a different level.
+            diag.error("cephyr.option",
+                       "optimization profile '" + std::string(token) +
+                           "' is not implemented; use -O0, -O1, -O2, -O3, -Os, -Oz or -Overify");
         } else if (token.starts_with("-I")) {
             opts.preprocess.include_dirs.emplace_back(argument("-I"));
         } else if (token.starts_with("-isystem")) {
@@ -693,6 +710,22 @@ std::optional<Config> configure(const Options &opts, const cephyr_request &reque
         config.sysroot = fs::absolute(opts.sysroot);
     if (opts.use_cache)
         config.cache_enabled = *opts.use_cache;
+    // -O levels select the real pass bundles that exist today. Explicit
+    // --mir-opt/--blackstone/--sandslab/--moonstone-analyze options below
+    // still override the selected level.
+    if (!opts.optimization_level.empty()) {
+        const auto &level = opts.optimization_level;
+        const bool optimized = level != "-O0";
+        config.mir = PassSelection{optimized};
+        config.blackstone = PassSelection{optimized};
+        config.sandslab = PassSelection{level == "-O2" || level == "-O3"};
+        if (level == "-Overify") {
+            config.factir = PassSelection{true};
+#ifdef CEPHYR_WITH_MOONSTONE_ANALYSIS
+            config.moonstone = true;
+#endif
+        }
+    }
     if (opts.factir_enabled)
         config.factir = PassSelection{*opts.factir_enabled};
     if (opts.optimize_mir)

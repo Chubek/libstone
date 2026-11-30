@@ -46,6 +46,17 @@ function(cephyr_native_tools)
   target_link_libraries(cephyr_qobjld PRIVATE qobjld::qobjld)
   set_target_properties(cephyr_qobjld PROPERTIES OUTPUT_NAME qobjld RUNTIME_OUTPUT_DIRECTORY "${tools}")
   add_dependencies(cephyr_compiler cephyr_sandas cephyr_qobjld)
-  install(TARGETS cephyr_sandas cephyr_qobjld RUNTIME DESTINATION "${cephyr_data_dir}/native-packages/tools")
+  # Install the built executables as plain programs rather than via
+  # install(TARGETS). CMake only rewrites the install RPATH in place when it
+  # knows the executable format; otherwise it emits a relink rule whose output
+  # lives in CMakeFiles/CMakeRelink.dir and is produced only by the `install`
+  # build target (make/ninja install). `cmake --install` does not run that
+  # relink, so install(TARGETS) fails with
+  #   file INSTALL cannot find ".../CMakeFiles/CMakeRelink.dir/sandstone-as".
+  # These tools link only static libraries, so they carry no build RPATH and
+  # need no install-time RPATH rewriting; copying the built file keeps the
+  # destination and executable permissions and works for every generator.
+  install(PROGRAMS "$<TARGET_FILE:cephyr_sandas>" "$<TARGET_FILE:cephyr_qobjld>"
+    DESTINATION "${cephyr_data_dir}/native-packages/tools")
 endfunction()
 cephyr_native_tools()

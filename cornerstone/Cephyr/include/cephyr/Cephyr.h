@@ -133,6 +133,18 @@ typedef struct cephyr_context_options {
     const char *const *argv;     /* Fixed driver arguments, including "-" to compile source bytes. */
     const char *resource_root;  /* As in cephyr_request. */
     const char *archon_root;    /* As in cephyr_request. */
+    /*
+     * Optional compilation profile name, or NULL for the driver default.
+     * This is the typed form of appending "--profile=NAME" to argv: the
+     * context owns a copy, the name is validated here, and it takes
+     * precedence over any "--profile" already present in argv. Profiles are
+     * resolved from the driver configuration on every compile, so an unknown
+     * or invalid profile is reported by cephyr_context_compile, not here.
+     * An empty name or one containing control characters is rejected with
+     * CEPHYR_INVALID_ARGUMENT. A descriptor that ends before this field
+     * selects no profile, so ABI v1 callers keep working unchanged.
+     */
+    const char *profile;
 } cephyr_context_options;
 
 /*

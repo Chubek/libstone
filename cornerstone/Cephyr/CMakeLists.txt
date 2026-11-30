@@ -1,6 +1,17 @@
 cmake_minimum_required(VERSION 3.20)
 project(Cephyr VERSION 0.1.0 LANGUAGES C CXX)
 
+# CMake rewrites install RPATHs by relinking into CMakeFiles/CMakeRelink.dir,
+# which `cmake --install` cannot perform. A cache created before the platform
+# module detected the executable format keeps it as "Unknown" and therefore
+# breaks installation with a confusing missing-file error. Warn once, here.
+if(CMAKE_EXECUTABLE_FORMAT STREQUAL "Unknown")
+  message(WARNING
+    "Cephyr: CMAKE_EXECUTABLE_FORMAT is 'Unknown' (stale build cache). "
+    "'cmake --install' will fail while relinking installed targets. "
+    "Reconfigure with -DCMAKE_EXECUTABLE_FORMAT=ELF or use a fresh build directory.")
+endif()
+
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
 option(CEPHYR_BUILD_TESTS "Build and register Cephyr tests" ON)
@@ -629,4 +640,45 @@ if(CEPHYR_BUILD_TESTS)
     "-DTEST_PYTHON_BINDINGS=${CEPHYR_INSTALL_PYTHON}"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_installed_api.cmake")
   set_tests_properties(cephyr.installed-api PROPERTIES TIMEOUT 180)
+
+  # Session integration: worker-owned regression suites. Each entry is guarded
+  # so an absent file cannot break configure.
+  set(cephyr_worker_suites
+    "c11-conformance|test_c11_conformance.py|--cephyr|$<TARGET_FILE:cephyr>"
+    "mir-passes-new|test_mir_passes_new.py|--cephyr|$<TARGET_FILE:cephyr>"
+    "profile-flags|test_profile_flags.py|$<TARGET_FILE:cephyr>"
+    "vectorize-boundary|test_vectorize_rejection.py|--cephyr|$<TARGET_FILE:cephyr>"
+    "incremental-cache|test_incremental_cache.py|--cephyr|$<TARGET_FILE:cephyr>"
+    "abi-aggregates|test_cephyr_abi_aggregates.py|--cephyr|$<TARGET_FILE:cephyr>"
+    "optimization-levels|test_optimization_levels.py|--cephyr|$<TARGET_FILE:cephyr>"
+    "qml-pipeline|test_qml_pipeline.py|$<TARGET_FILE:cephyr>"
+    "mir-contracts|test_mir_verify_contracts.py|--cephyr|$<TARGET_FILE:cephyr>"
+    "libc-gaps|test_cephyr_libc_gaps.py|--cephyr|$<TARGET_FILE:cephyr>")
+  if(cephyr_has_moonstone_analysis)
+    list(APPEND cephyr_worker_suites
+      "moonstone-checks|test_moonstone_analysis_checks.py|$<TARGET_FILE:cephyr>")
+  endif()
+  foreach(entry IN LISTS cephyr_worker_suites)
+    string(REPLACE "|" ";" parts "${entry}")
+    list(GET parts 0 worker_test_name)
+    list(GET parts 1 worker_test_script)
+    list(REMOVE_AT parts 0 1)
+    if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/${worker_test_script}")
+      add_test(NAME "cephyr.${worker_test_name}" COMMAND "${Python3_EXECUTABLE}" -B
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/${worker_test_script}" ${parts})
+      set_tests_properties("cephyr.${worker_test_name}" PROPERTIES TIMEOUT 300)
+    endif()
+  endforeach()
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_install_packaging.py")
+    add_test(NAME cephyr.install-packaging COMMAND "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_install_packaging.py"
+      --build-dir "${CMAKE_CURRENT_BINARY_DIR}")
+    set_tests_properties(cephyr.install-packaging PROPERTIES TIMEOUT 300)
+  endif()
+  if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_factir_relations.py")
+    add_test(NAME cephyr.factir-relations COMMAND "${CMAKE_COMMAND}" -E env
+      "CXX=${CMAKE_CXX_COMPILER}" "${Python3_EXECUTABLE}" -B
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_factir_relations.py")
+    set_tests_properties(cephyr.factir-relations PROPERTIES TIMEOUT 300)
+  endif()
 endif()

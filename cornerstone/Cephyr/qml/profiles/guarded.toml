@@ -1,0 +1,30 @@
+# Data-driven QML orchestration profile `guarded`.
+#
+# It composes the two shipped native phases (`canonicalize`,
+# `strength_reduce`) with the analysis-guarded `guarded_reduce` phase and its
+# `guarded_check` postcondition.  Load it with
+#
+#   cephyr --config <repo>/cornerstone/Cephyr/qml/profiles/guarded.toml ...
+#
+# or select it explicitly with `--profile=guarded` / `--profile=reduce-only`.
+# `files` paths are resolved relative to this file.
+#
+# `fuel` is the module-wide rewrite budget; `parameters.<phase>.fuel` caps one
+# phase.  The cap is an explicit analysis budget: when it is exhausted the
+# driver fails with `cephyr.qml.fuel` instead of silently stopping.
+
+[qml]
+profile = "guarded"
+
+[profiles.guarded]
+passes = ["canonicalize", "strength_reduce", "guarded_reduce", "guarded_check"]
+files = ["../NativeGuardedReduce.qpass"]
+fuel = 64
+parameters = { guarded_reduce = { fuel = 16 }, guarded_check = { fuel = 16 } }
+
+# Same composition without the postcondition phase.  Useful for comparing the
+# rewrite against the checked pipeline; it is not a substitute for `guarded`.
+[profiles.reduce-only]
+passes = ["canonicalize", "strength_reduce", "guarded_reduce"]
+files = ["../NativeGuardedReduce.qpass"]
+fuel = 64

@@ -130,6 +130,39 @@ in `stdin_data`. C++ and Python clients pass the same arguments to `compile`.
 precedence, dependencies, and trust requirements. The request and SDK ABI are
 unchanged.
 
+### Selecting a profile from a persistent context
+
+A [persistent context](EMBEDDING.md#reusing-a-context-and-loading-trusted-code-c-api)
+can name its compilation profile directly instead of formatting a driver
+option. Set `cephyr_context_options.profile` when creating the context:
+
+```c
+const char *args[] = {"--config", "cephyr.toml", "--emit-mir", "-o", "-", "-"};
+const cephyr_context_options options = {
+    .struct_size = sizeof(options),
+    .argc = 5,
+    .argv = args,
+    .resource_root = NULL,
+    .archon_root = NULL,
+    .profile = "release-qml",
+};
+cephyr_context *context = NULL;
+if (cephyr_context_create(&options, &context) != CEPHYR_OK)
+    return 1; /* An empty name or one with control characters. */
+```
+
+The context copies the name, so the caller's storage is not borrowed. The
+driver resolves it on every `cephyr_context_compile`, exactly as for
+`--profile=NAME`, and the value takes precedence over a `--profile` already
+present in `argv` (repeated driver options resolve to the last occurrence).
+An unknown or invalid profile is therefore a per-call compile error with the
+driver's own diagnostic (`cephyr.config.profile`, or the selected target's
+error), not a creation failure. `NULL` selects the driver default.
+`profile` is appended after the ABI v1 fields: a descriptor whose
+`struct_size` ends before it selects no profile, so existing callers keep
+their current behaviour without recompiling. The request ABI and the SDK hook
+ABI are unchanged.
+
 Analysis callbacks see MIR before QML. Changed QML output is structurally
 verified before any SDK rewrite callback runs. This is not an equivalence proof.
 

@@ -64,6 +64,14 @@ freestanding objects only; none of its runtime libraries are linked.
   format. The archive supplies them on all three targets. Cephyr's headers
   expose only the supported return types for its native ABI.
   See [range and rounding details](RUNTIME.md#floating-text-conversion).
+- §7.12 `<math.h>`: the exactly-representable subset. Classification
+  (`fpclassify`, `isfinite`, `isinf`, `isnan`, `isnormal`, `signbit`), sign
+  manipulation, rounding, exponent decomposition and exact remainder are
+  implemented for `float` and `double`. Transcendental and inexactly-rounded
+  functions are absent rather than approximated; see the
+  [clause inventory](#c11-library-clause-inventory) for the exact list.
+- `strerror` describes every value that `<errno.h>` defines, not just the
+  subset the runtime itself can produce.
 - §7.21 narrow streams: standard streams, `fopen`, `freopen`, `fclose`, file
   positioning, one byte of `ungetc`, and character, line, and block I/O.
   The Linux text and binary modes both transfer bytes without translation.
@@ -130,6 +138,126 @@ before consuming input for a malformed or unsupported directive. Fixed-width
 character fields and wide fields stage input so that a failed field does not
 write its destination; staging large fields can fail with `ENOMEM`.
 
+## C11 library clause inventory
+
+This is the per-clause audit of the mandatory library (C11 §7.2–7.31). The
+status column uses three values only:
+
+- **implemented** — every function the clause requires is present and exercised.
+- **partial** — the listed subset is present; the omitted parts are named.
+- **unsupported** — the clause is deliberately absent. No stub is provided.
+
+`<complex.h>` (§7.3), `<tgmath.h>` (§7.25) and `<threads.h>` (§7.26) have no
+header at all, so a program that includes them fails at preprocessing rather
+than silently binding to something that does not work.
+
+| Clause | Facility | Status | Notes |
+| --- | --- | --- | --- |
+| §7.2 | `<assert.h>` | implemented | `assert` reports expression, file, line and function; `NDEBUG` disables it. `static_assert` is a language keyword. |
+| §7.3 | `<complex.h>` | **unsupported** | No complex type support in the backend and no complex arithmetic library. |
+| §7.4 | `<ctype.h>` | implemented | All 14 functions, ASCII `C` locale. Arguments outside `EOF`/`unsigned char` are undefined, as the standard permits. |
+| §7.5 | `<errno.h>` | implemented | `errno`, `EDOM`, `EILSEQ`, `ERANGE` plus the 133 Linux generic values. |
+| §7.6 | `<fenv.h>` | partial | Full on AMD64 and little-endian AArch64. RV64IM exposes only `FE_TONEAREST` and `FE_ALL_EXCEPT == 0`. `#pragma STDC FENV_ACCESS` is not honoured by the frontend. |
+| §7.7 | `<float.h>` | implemented | Per-target `FLT_*`/`DBL_*`/`LDBL_*`. Reported formats are not a code-generation guarantee. |
+| §7.8 | `<inttypes.h>` | implemented | `imaxabs`, `strtoimax`, `strtoumax`, `wcstoimax`, `wcstoumax`, all `PRI*`/`SCN*` macros. `imaxdiv` is gated on the struct-value ABI. |
+| §7.9 | `<iso646.h>` | implemented | All eleven alternative spellings. |
+| §7.10 | `<limits.h>` | implemented | LP64 values; `MB_LEN_MAX == 1`. |
+| §7.11 | `<locale.h>` | partial | `setlocale`/`localeconv` accept only `"C"`, `"POSIX"` and `""`. No other locale exists. |
+| §7.12 | `<math.h>` | **partial** | See the [§7.12 detail](#712-mathh-detail) below. |
+| §7.13 | `<setjmp.h>` | partial | `setjmp`/`longjmp` are in the archive and work for external compilers. Native Cephyr callers get `__CEPHYR_NONLOCAL_JUMPS_UNAVAILABLE` because MIR calls do not model returns-twice. No `sigsetjmp`. |
+| §7.14 | `<signal.h>` | implemented | `signal`, `raise`, the six ISO signals, `sig_atomic_t`. No POSIX signal API. |
+| §7.15 | `<stdalign.h>` | implemented | `alignas`, `alignof`. |
+| §7.16 | `<stdarg.h>` | implemented | Native on SysV AMD64, little-endian AAPCS64 and RV64IM LP64. |
+| §7.17 | `<stdatomic.h>` | partial | Integer and object-pointer subset on AMD64 and AArch64. Absent on RV64IM (no A extension). |
+| §7.18 | `<stdbool.h>` | implemented | |
+| §7.19 | `<stddef.h>` | implemented | `size_t`, `ptrdiff_t`, `wchar_t`, `max_align_t`, `offsetof`, `NULL`. |
+| §7.20 | `<stdint.h>` | implemented | Exact/least/fast widths, limits, `*_C` macros, `SIZE_MAX`, `WCHAR_*`, `WINT_*`. |
+| §7.21 | `<stdio.h>` | partial | See the [§7.21 detail](#721-stdioh-detail) below. |
+| §7.22 | `<stdlib.h>` | implemented | All of §7.22.1–7.22.8. See the [§7.22 note](#722-stdlibh-notes) on `qsort`/`bsearch`. |
+| §7.23 | `<stdnoreturn.h>` | implemented | `noreturn`. |
+| §7.24 | `<string.h>` | implemented | All 22 functions, plus the POSIX `strnlen` extension. `strcoll`/`strxfrm` are the `C`-locale identity. |
+| §7.25 | `<tgmath.h>` | **unsupported** | Requires `<math.h>` and `<complex.h>` coverage that does not exist. |
+| §7.26 | `<threads.h>` | **unsupported** | No thread runtime: `errno` is a process global, there is no TLS, and the startup code is single-threaded. Providing `thrd_create` without those would be a stub. |
+| §7.27 | `<time.h>` | implemented | `clock`, `mktime`, `time`, `timespec_get`, `asctime`, `ctime`, `gmtime`, `localtime`, `strftime`. `difftime` is gated on native scalar FP. Local time is UTC; no `TZ` database. |
+| §7.28 | `<uchar.h>` | implemented | `mbrtoc16`, `c16rtomb`, `mbrtoc32`, `c32rtomb` over the single-byte `C` locale. |
+| §7.29 | `<wchar.h>` | partial | All of §7.29.2–7.29.6 is implemented. `wcstold` is gated on the `long double` return ABI; the `v` wide `printf`/`scanf` forms are declared only for callers whose `va_list` ABI is supported. |
+| §7.30 | `<wctype.h>` | implemented | All classification, `wctype`/`iswctype`, `towlower`/`towupper`, `wctrans`/`towctrans` in the `C` locale. |
+| §7.31 | Future library directions | not applicable | Reserves names only; no functions are required. |
+
+### §7.12 `<math.h>` detail
+
+Implemented for both `float` and `double` (the `f` suffix names are listed
+separately where they exist). Every one of these is exact in IEEE-754: it
+rearranges sign/exponent/mantissa bits or performs integer arithmetic on the
+significand, so no approximation and no double rounding is involved.
+
+| Group | Functions |
+| --- | --- |
+| Classification (§7.12.3.1) | `fpclassify`, `isfinite`, `isinf`, `isnan`, `isnormal`, `signbit` |
+| Constants (§7.12.3) | `HUGE_VAL`, `HUGE_VALF`, `INFINITY`, `NAN`, `FP_*`, `FP_ILOGB0`, `FP_ILOGBNAN`, `math_errhandling` |
+| Absolute value and sign (§7.12.7) | `fabs`, `fabsf`, `copysign`, `copysignf` |
+| Maximum, minimum, positive difference (§7.12.12) | `fmax`, `fmaxf`, `fmin`, `fminf`, `fdim`, `fdimf` |
+| Rounding (§7.12.9) | `trunc`, `truncf`, `floor`, `floorf`, `ceil`, `ceilf`, `round`, `roundf`, `rint`, `rintf`, `nearbyint`, `nearbyintf`, `lround`, `lroundf`, `llround`, `llroundf`, `lrint`, `lrintf`, `llrint`, `llrintf` |
+| Exponent manipulation (§7.12.6) | `frexp`, `frexpf`, `ldexp`, `ldexpf`, `scalbn`, `scalbnf`, `ilogb`, `ilogbf`, `logb`, `logbf` |
+| Remainder and next value (§7.12.12) | `fmod`, `fmodf`, `modf`, `modff`, `nextafter`, `nextafterf` |
+
+`rint`, `nearbyint`, `lrint` and `llrint` honour the current rounding direction
+through `fegetround()` on targets that have more than one. `lround`/`llround`
+raise `FE_INVALID` and set `EDOM` on overflow. `scalbn` sets `ERANGE` on
+overflow or underflow to zero. `fmod(x, 0)` and `fmod(inf, y)` raise
+`FE_INVALID` and set `EDOM`.
+
+**Unsupported in §7.12** (no declaration is provided, so use is a compile-time
+error rather than a wrong answer):
+
+- Inexactly-rounded algebraic functions: `sqrt`, `cbrt`, `hypot`, `pow`, `fma`,
+  `remainder`, `remquo`, `nan`, `nanf`, `nanl`.
+- All transcendental functions: `exp*`, `exp2*`, `expm1*`, `log*`, `log2*`,
+  `log10*`, `log1p*`, `logb`-family `scalbln*`, `sin*`, `cos*`, `tan*`,
+  `asin*`, `acos*`, `atan*`, `atan2*`, `sinh*`, `cosh*`, `tanh*`, `asinh*`,
+  `acosh*`, `atanh*`, `erf*`, `erfc*`, `tgamma*`, `lgamma*`.
+- Every `long double` entry point (`fabsl`, `sqrtl`, `isnan` on a `long double`
+  operand, ...). `_Generic` classification of a `long double` operand falls back
+  to the `double` classifier, which is only correct when the value is
+  representable as a `double`.
+- `fma` and the `FP_FAST_FMA*` macros.
+
+Under Cephyr, `HUGE_VAL`, `INFINITY` and `NAN` expand to calls on library
+functions rather than to constant expressions, because the frontend rejects
+out-of-range floating constants. External compilers get the standard constant
+forms. `math_errhandling` is `MATH_ERRNO | MATH_ERREXCEPT`.
+
+### §7.21 `<stdio.h>` detail
+
+Implemented: `remove`, `rename`, `tmpfile`, `tmpnam`; `fopen`, `freopen`,
+`fclose`, `fflush`, `setbuf`, `setvbuf`; `fprintf`, `fscanf`, `printf`,
+`scanf`, `snprintf`, `sprintf`, `sscanf`; `fgetc`, `fgets`, `fputc`, `fputs`,
+`getc`, `getchar`, `putc`, `putchar`, `puts`, `ungetc`; `fread`, `fwrite`;
+`fgetpos`, `fseek`, `fsetpos`, `ftell`, `rewind`; `clearerr`, `feof`, `ferror`,
+`perror`.
+
+Omitted:
+
+- `vfprintf`, `vprintf`, `vsprintf`, `vsnprintf`, `vscanf`, `vfscanf`,
+  `vsscanf` are compiled into the archive but declared only when the caller's
+  `va_list` ABI is supported. Native Cephyr callers see
+  `__CEPHYR_VARIADIC_IO_UNAVAILABLE` instead of an incompatible prototype.
+- `long double` conversions (`%Lf` and friends) in formatted output.
+- `gets` is correctly absent: C11 removed it.
+
+### §7.22 `<stdlib.h>` notes
+
+`qsort` is an in-place heapsort. It is **not stable**: equal elements may be
+reordered. C11 §7.22.5 does not require stability, so this is conforming, but
+code that depends on the relative order of equal keys must add a tie-break to
+its comparison function. `bsearch` requires the array to be sorted with a
+comparison function consistent with the one passed to `qsort`; when several
+elements compare equal it returns an unspecified one of them.
+
+`div`, `ldiv`, `lldiv` and `imaxdiv` return aggregates by value and are
+therefore gated on the target's struct-value ABI
+(`__CEPHYR_STRUCT_VALUE_API_UNAVAILABLE`).
+
 ## Remaining C11 conformance blockers
 
 This inventory is not a conformance claim. In particular:
@@ -138,11 +266,12 @@ This inventory is not a conformance claim. In particular:
 | --- | --- |
 | §4¶6, §§5.2.4.2.2, 7.7, 7.16 | The bundled tree contains all nine freestanding headers. Native `<stdarg.h>` supports promoted integer, pointer and `double` arguments on SysV AMD64, little-endian AAPCS64 and RV64IM LP64. AMD64 supports `long double` scalar arithmetic, fixed parameters, and return values. RV64IM binary32/binary64 arithmetic and conversions use compiler-runtime helpers. `<float.h>` ABI format limits do not imply native compiler support. |
 | §5.1.2.2, §7.22.4 | The Linux CRT supports ordinary hosted `main` and normal termination; it is not a general platform CRT. `system` invokes `/bin/sh` if available. See [startup details](RUNTIME.md). |
-| §§7.3, 7.12, 7.25 | No complex arithmetic library, math library, or type-generic math. |
+| §§7.3, 7.25 | No complex arithmetic library and no type-generic math. |
+| §7.12 | `<math.h>` provides only the exactly-representable subset; every transcendental and inexactly-rounded function is unsupported. See the [clause inventory](#c11-library-clause-inventory). |
 | §§7.8, 7.22 | APIs returning `imaxdiv_t`, `div_t`, `ldiv_t`, and `lldiv_t` by value are also exposed to native Cephyr callers on bundled RV64IM LP64. Other Cephyr targets lack the required aggregate ABI. The runtime implements `strtold` and `wcstold`; direct calls require a compiler that supports the target's `long double` return ABI. |
 | §7.13 | The runtime contains `setjmp` and `longjmp`, but Cephyr still lacks the returns-twice call semantics required to expose these to native callers. |
 | §7.17 | [Atomics](../docs/C11_ATOMICS.md) are available as an integer and object-pointer subset on Linux AMD64 and AArch64. |
-| §7.26 | Threads are outside the advertised C11 conditional feature set. |
+| §7.26 | Threads are outside the advertised C11 conditional feature set: there is no thread runtime, no TLS, and `errno` is a process global. |
 | §§7.21.6, 7.29.2 | Narrow and wide formatted output still lack `long double` conversions. Wide `v` interfaces are declared for external callers and native AMD64 and RV64IM LP64 callers; AAPCS64 would require passing its `va_list` structure by value. |
 
 ## Variadic ABI boundary
@@ -203,3 +332,11 @@ targets, or `--external-dir /path/to/build-dir` to test binaries built by
 floating text conversion from native AMD64 and AArch64 callers and checks
 declaration gating for RV64IM. Pass `--qemu-aarch64` and `--qemu` for the cross
 targets. The external-compiler suite tests the actual conversions on RV64IM.
+
+`python3 ../tests/test_cephyr_libc_gaps.py --cephyr /path/to/cephyr` builds the
+runtime with `build.sh`, compiles a Cephyr program against that fresh archive,
+runs it, and compares 114 results against values computed in the test. It covers
+the §7.12 exact-operations subset (classification, rounding, decomposition,
+`fmod`, `nextafter`), the `strerror` text for every value `<errno.h>` defines,
+and the `float`/`double` split of the classification macros. Pass
+`--libc-dir /path/to/build-dir` to reuse an existing `build.sh` output.

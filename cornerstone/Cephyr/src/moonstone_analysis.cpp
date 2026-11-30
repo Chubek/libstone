@@ -27,6 +27,10 @@ using moonstone::Status;
 
 constexpr std::size_t function_limit = 128, instruction_limit = 16384, diagnostic_limit = 32;
 constexpr std::size_t cfg_limit = 128, frame_limit = 64, chisel_work = 32768, sequent_limit = 64;
+// Independent budget for the null-dereference check. It is counted in
+// instruction visits across fixpoint rounds, so a pathological function
+// exhausts the budget instead of running unbounded.
+constexpr std::size_t null_work = 65536, null_rounds = 16;
 
 struct Failure {
     Status status;
@@ -163,6 +167,99 @@ struct Access {
     bool store;
     const Instruction *instruction;
 };
+
+// ---------------------------------------------------------------------------
+// Definite null-pointer dereference.
+//
+// Soundness boundary. A value is classified `null` only when its unique SSA
+// definition is `int_to_ptr` applied to a value classified `zero`, and `zero`
+// only when the value is a literal `const 0` or a `copy`/`sext`/`zext`/`trunc`
+// of such a value. MIR values are single-assignment (Function::value allocates
+// a fresh Id per definition), so a `null` operand of a memory-access
+// instruction is the null pointer at that point on every execution path.
+// Everything else -- block parameters, loads, calls, pointer arithmetic,
+// frame addresses, globals, function addresses, and every opcode not listed
+// below -- is `other` and can never produce a diagnostic.
+//
+// Consequently the check is deliberately incomplete: it does not follow
+// values through frame slots (`int *p = 0; return *p;`), through pointer
+// arithmetic, or through phi/block parameters. It never reports a "maybe".
+// ---------------------------------------------------------------------------
+enum class Nullness : std::uint8_t { other, zero, null };
+
+bool memory_access(std::string_view op)
+{
+    constexpr std::array<std::string_view, 17> accesses = {
+        "load",      "load_ptr",  "load_func_ptr", "load_s8",  "load_s16", "load_s32",
+        "load_u8",   "load_u16",  "load_u32",      "store",    "store_ptr", "store_func_ptr",
+        "store8",    "store16",   "store32",       "fload",    "fstore",
+    };
+    return std::find(accesses.begin(), accesses.end(), op) != accesses.end();
+}
+
+template<class Findings>
+std::optional<Failure> check_null_derefs(const Function &function, const CFG &cfg, Findings finding)
+{
+    std::vector<Nullness> state(function.values.size(), Nullness::other);
+    // Findings are collected during the fixpoint and reported once afterwards,
+    // so a site is never reported twice by successive rounds.
+    std::vector<Node *> sites;
+    std::size_t work = 0;
+    for (std::size_t round = 0; round < null_rounds; ++round) {
+        bool changed = false;
+        for (const Id id : cfg.order) {
+            for (const auto &inst : function.blocks[id].instructions) {
+                if (++work > null_work)
+                    return Failure{Status::BudgetExhausted, "null-dereference propagation work limit"};
+                const Operands operands(inst.operands);
+                const auto operand = [&](std::size_t i) {
+                    const auto value = operands.number<Id>(i);
+                    return value && *value < state.size() ? *value : no_value;
+                };
+                if (memory_access(inst.opcode)) {
+                    // Every modeled access takes its address as operand 0.
+                    const auto address = operand(0);
+                    if (address != no_value && state[address] == Nullness::null &&
+                        std::find(sites.begin(), sites.end(), inst.origin) == sites.end())
+                        sites.push_back(inst.origin);
+                    continue; // A loaded value is never definitely null.
+                }
+                if (inst.result == no_value || inst.result >= state.size())
+                    continue;
+                auto next = Nullness::other;
+                if (inst.opcode == "const") {
+                    const auto raw = operands.number<std::uint64_t>(0);
+                    if (operands.count == 1 && raw && *raw == 0)
+                        next = Nullness::zero;
+                } else if (inst.opcode == "copy" || inst.opcode == "sext" ||
+                           inst.opcode == "zext" || inst.opcode == "trunc") {
+                    const auto source = operand(0);
+                    if (source != no_value && state[source] == Nullness::zero)
+                        next = Nullness::zero;
+                } else if (inst.opcode == "int_to_ptr") {
+                    const auto source = operand(0);
+                    if (source != no_value && state[source] == Nullness::zero)
+                        next = Nullness::null;
+                }
+                // Monotone: a definition only ever moves other -> zero -> null.
+                if (next > state[inst.result]) {
+                    state[inst.result] = next;
+                    changed = true;
+                }
+            }
+        }
+        if (!changed)
+            break;
+        if (round + 1 == null_rounds) {
+            for (Node *site : sites)
+                finding(site);
+            return Failure{Status::BudgetExhausted, "null-dereference propagation round limit"};
+        }
+    }
+    for (Node *site : sites)
+        finding(site);
+    return std::nullopt;
+}
 
 template<class Findings>
 std::optional<Failure> check_frames(const Function &function, const CFG &cfg, Findings finding)
@@ -508,6 +605,17 @@ void MoonstoneAnalysis::inspect(const Function &function)
         return;
     }
     instructions_ += count;
+
+    // Independent of the frame model below: a dereference of a value whose only
+    // definition is a null constant is definite undefined behaviour, so it is
+    // reported as a warning rather than a heuristic note.
+    if (const auto failure = check_null_derefs(function, cfg, [&](Node *origin) {
+            report(true, "cephyr.moonstone.null-deref",
+                   "Definite null-pointer dereference in '" + function.source_name +
+                       "': memory access through a pointer whose only definition is a null constant",
+                   where(origin));
+        }))
+        note("cephyr.moonstone.null-deref", describe(*failure), failure->origin);
 
     if (const auto failure = check_frames(function, cfg, [&](Id slot, Node *origin) {
             report(true, "cephyr.moonstone.chisel.uninitialized",

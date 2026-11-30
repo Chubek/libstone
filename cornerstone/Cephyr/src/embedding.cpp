@@ -6,6 +6,7 @@
 
 #include <dlfcn.h>
 #include <atomic>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <memory>
@@ -47,6 +48,24 @@ cephyr_request context_request(const cephyr_context &context, const char *source
             context.resource_root ? context.resource_root->c_str() : nullptr,
             context.archon_root ? context.archon_root->c_str() : nullptr, sdk, nullptr};
 }
+
+// The original ABI v1 prefix ends immediately before `profile`. A caller that
+// allocates only that prefix selects no profile.
+constexpr auto context_options_v1_size = offsetof(cephyr_context_options, profile);
+
+// Mirror the driver's configuration rules for profile names: nonempty and free
+// of control characters. The name is only resolved during compilation.
+bool valid_profile(const char *profile)
+{
+    if (!profile || !*profile)
+        return false;
+    for (const char *cursor = profile; *cursor; ++cursor) {
+        const auto value = static_cast<unsigned char>(*cursor);
+        if (value < 0x20 || value == 0x7f)
+            return false;
+    }
+    return true;
+}
 }
 
 int cephyr_context_create(const cephyr_context_options *options, cephyr_context **context)
@@ -54,7 +73,7 @@ int cephyr_context_create(const cephyr_context_options *options, cephyr_context 
     if (!context)
         return CEPHYR_INVALID_ARGUMENT;
     *context = nullptr;
-    if (!options || options->struct_size < sizeof(cephyr_context_options) ||
+    if (!options || options->struct_size < context_options_v1_size ||
         (options->argc && !options->argv) ||
         (options->resource_root && !*options->resource_root) ||
         (options->archon_root && !*options->archon_root))
@@ -62,13 +81,22 @@ int cephyr_context_create(const cephyr_context_options *options, cephyr_context 
     for (std::size_t i = 0; i < options->argc; ++i)
         if (!options->argv[i])
             return CEPHYR_INVALID_ARGUMENT;
+    const char *profile = nullptr;
+    if (options->struct_size >= context_options_v1_size + sizeof(options->profile))
+        profile = options->profile;
+    if (profile && !valid_profile(profile))
+        return CEPHYR_INVALID_ARGUMENT;
 
     try {
         auto storage = std::make_unique<cephyr_context>();
-        storage->arguments.reserve(options->argc);
-        storage->argv.reserve(options->argc);
+        storage->arguments.reserve(options->argc + 1);
+        storage->argv.reserve(options->argc + 1);
         for (std::size_t i = 0; i < options->argc; ++i)
             storage->arguments.emplace_back(options->argv[i]);
+        // Appended last so it wins over an earlier "--profile" in argv, exactly
+        // as the driver resolves repeated options.
+        if (profile)
+            storage->arguments.emplace_back(std::string("--profile=") + profile);
         for (const auto &arg : storage->arguments)
             storage->argv.push_back(arg.c_str());
         if (options->resource_root)
