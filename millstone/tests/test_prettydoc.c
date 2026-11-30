@@ -3,7 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 #ifndef PRETTYPRINT_TEST_SEPARATE
-#include "mulib-pretty-standalone.inc"
+#include "data/mulib-pretty-standalone.inc"
 #else
 #include "mulib-prettysexpr.h"
 #endif

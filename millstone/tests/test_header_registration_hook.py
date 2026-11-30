@@ -1,5 +1,4 @@
 """Integration tests for the header-registration hook in disposable Git repos."""
-import json
 import os
 from pathlib import Path
 import shutil
@@ -10,7 +9,6 @@ import unittest
 
 
 ROOT = Path(__file__).resolve().parent.parent
-CATALOG = 'on1x/contracts-exotract/kernel-auto.json'
 HEADER = 'kernels/mulib-added.h'
 MANUAL = 'manual/mulib-added.md'
 OLD_HEADER = 'kernels/mulib-base.h'
@@ -41,12 +39,13 @@ class HeaderRegistrationHook(unittest.TestCase):
         self.git('config', 'user.email', 'hook-test@example.test')
         self.git('config', 'core.autocrlf', 'false')
         for name in ('.githooks/pre-commit', 'tools/install_hooks.py',
-                     'tools/header_registration_hook.py', 'tools/sync_inventory.py',
-                     'tools/extend-kernelbind.py', 'on1x/tools/on1x-contracts.py'):
+                     'tools/header_registration_hook.py', 'tools/sync_inventory.py'):
             destination = self.repo / name
             destination.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(ROOT / name, destination)
-        (self.repo / '.githooks/pre-commit').chmod(0o755)
+        hook = self.repo / '.githooks/pre-commit'
+        hook.write_text('#!/bin/sh\nexec python3 -I -B tools/header_registration_hook.py\n')
+        hook.chmod(0o755)
         self.put(OLD_HEADER, '#if defined(MULIB_IMPL_BASE)\n#endif\n')
         self.put(OLD_MANUAL, '# Base API\n\nBase module contract.\n')
         self.put('MANIFEST.yaml',
@@ -55,7 +54,6 @@ class HeaderRegistrationHook(unittest.TestCase):
                  '  macro: MULIB_IMPL_BASE\n  status: implemented\n'
                  '  purpose: Base module.\n  manual: manual/mulib-base.md\n  dependencies: []\n'
                  'project_files:\n')
-        self.put(CATALOG, '{}\n')
         self.put('notes.txt', 'committed notes\n')
         self.put(IMPLEMENTATION, '/* baseline implementation */\n')
         self.put(DECLARATIONS, 'int main(void) { return 0; }\n')
@@ -97,13 +95,10 @@ class HeaderRegistrationHook(unittest.TestCase):
                    .stdout.splitlines())
 
     def verify_registration(self, extra=()):
-        self.assertEqual(self.changed(), {HEADER, MANUAL, 'MANIFEST.yaml', CATALOG, *extra})
+        self.assertEqual(self.changed(), {HEADER, MANUAL, 'MANIFEST.yaml', *extra})
         manifest = self.git('show', 'HEAD:MANIFEST.yaml').stdout
         self.assertIn('- name: added\n  header: kernels/mulib-added.h\n', manifest)
         self.assertIn('  dependencies: [base]\n', manifest)
-        catalog = json.loads(self.git('show', f'HEAD:{CATALOG}').stdout)
-        self.assertEqual(catalog['modules']['added']['macro'], 'MULIB_IMPL_ADDED')
-        self.assertEqual(catalog['modules']['added']['dependencies'], ['base'])
         self.assertEqual(self.git('diff', '--cached', '--name-only').stdout, '')
 
     def test_real_commit_uses_staged_bytes_and_leaves_local_edits_unstaged(self):
@@ -127,7 +122,7 @@ class HeaderRegistrationHook(unittest.TestCase):
         self.assertEqual(self.git('show', f'HEAD:{HEADER}').stdout, NEW_API)
         self.assertIn('Contract written by the maintainer.', self.git('show', f'HEAD:{MANUAL}').stdout)
         self.assertEqual({path: self.read(path) for path in local}, local)
-        self.assertEqual(self.git('diff', '--name-only', '--', 'MANIFEST.yaml', CATALOG).stdout, '')
+        self.assertEqual(self.git('diff', '--name-only', '--', 'MANIFEST.yaml').stdout, '')
 
     def test_unrelated_commit_skips_generator_even_with_unstaged_new_header(self):
         self.install()
@@ -140,27 +135,23 @@ class HeaderRegistrationHook(unittest.TestCase):
         self.git('commit', '--quiet', '-m', 'no public header addition')
         self.assertEqual(self.changed(), {'notes.txt', OLD_HEADER})
 
-    def test_refuses_unstaged_edit_to_either_changed_output(self):
+    def test_refuses_unstaged_edit_to_changed_output(self):
         self.install()
         self.add_api()
-        for path in ('MANIFEST.yaml', CATALOG):
-            with self.subTest(path=path):
-                other = CATALOG if path == 'MANIFEST.yaml' else 'MANIFEST.yaml'
-                original = self.read(path)
-                staged = original + '\n'
-                self.put(path, staged)
-                self.git('add', '--', path)
-                local = staged + '# local edits\n'
-                self.put(path, local)
-                other_before = self.read(other)
-                index = self.git('write-tree').stdout
-                result = self.git('commit', '--quiet', '-m', 'partial output', ok=False)
-                self.assertIn(f'{path} differs from the staged snapshot', result.stderr)
-                self.assertEqual(self.read(path), local)
-                self.assertEqual(self.read(other), other_before)
-                self.assertEqual(self.git('write-tree').stdout, index)
-                self.put(path, original)
-                self.git('add', '--', path)
+        path = 'MANIFEST.yaml'
+        original = self.read(path)
+        staged = original + '\n'
+        self.put(path, staged)
+        self.git('add', '--', path)
+        local = staged + '# local edits\n'
+        self.put(path, local)
+        index = self.git('write-tree').stdout
+        result = self.git('commit', '--quiet', '-m', 'partial output', ok=False)
+        self.assertIn(f'{path} differs from the staged snapshot', result.stderr)
+        self.assertEqual(self.read(path), local)
+        self.assertEqual(self.git('write-tree').stdout, index)
+        self.put(path, original)
+        self.git('add', '--', path)
 
     def test_unstaged_manual_is_not_authoritative(self):
         self.install()
@@ -202,11 +193,12 @@ class HeaderRegistrationHook(unittest.TestCase):
         self.put(placeholder, '/* No API yet. */\n')
         self.git('add', '--', 'MANIFEST.yaml', placeholder)
         self.git('commit', '--quiet', '-m', 'add internal linkage headers and reservation')
-        catalog = json.loads(self.git('show', f'HEAD:{CATALOG}').stdout)['modules']
-        self.assertEqual(catalog['added-inline']['implementation'], 'static-inline')
-        self.assertEqual(catalog['added-data']['implementation'], 'static-data')
-        self.assertNotIn('added-reservation', catalog)
-        self.assertIn(f'header: {placeholder}', self.git('show', 'HEAD:MANIFEST.yaml').stdout)
+        manifest = self.git('show', 'HEAD:MANIFEST.yaml').stdout
+        self.assertIn('name: added-inline', manifest)
+        self.assertIn('  implementation: static-inline', manifest)
+        self.assertIn('name: added-data', manifest)
+        self.assertIn('  implementation: static-data', manifest)
+        self.assertIn(f'header: {placeholder}', manifest)
         self.assertEqual(self.git('diff', '--cached', '--name-only').stdout, '')
 
     def test_refuses_staged_additions_fragment_without_consuming_it(self):
@@ -229,12 +221,10 @@ class HeaderRegistrationHook(unittest.TestCase):
         self.add_api()
         index = self.git('write-tree').stdout
         manifest = self.read('MANIFEST.yaml')
-        catalog = self.read(CATALOG)
         result = self.git('commit', '--quiet', '-m', 'only these paths', '--only', '--',
                           HEADER, MANUAL, ok=False)
         self.assertIn('path-limited commit', result.stderr)
         self.assertEqual(self.read('MANIFEST.yaml'), manifest)
-        self.assertEqual(self.read(CATALOG), catalog)
         self.assertEqual(self.git('write-tree').stdout, index)
         self.git('commit', '--quiet', '-m', 'normal commit')
         self.verify_registration()
@@ -249,11 +239,9 @@ class HeaderRegistrationHook(unittest.TestCase):
         index = self.git('write-tree').stdout
         alternative = self.git('write-tree', env=env).stdout
         manifest = self.read('MANIFEST.yaml')
-        catalog = self.read(CATALOG)
         result = self.git('commit', '--quiet', '-m', 'alternate', env=env, ok=False)
         self.assertIn('alternate Git index', result.stderr)
         self.assertEqual(self.read('MANIFEST.yaml'), manifest)
-        self.assertEqual(self.read(CATALOG), catalog)
         self.assertEqual(self.git('write-tree').stdout, index)
         self.assertEqual(self.git('write-tree', env=env).stdout, alternative)
 

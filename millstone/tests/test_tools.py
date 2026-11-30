@@ -356,7 +356,7 @@ class Tools(unittest.TestCase):
     def test_snapshot(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / 'kernels').mkdir()
+            (root / 'kernels/data').mkdir(parents=True)
             (root / 'library/dsymspec/schema').mkdir(parents=True)
             source, schema = b'schema: 1\n', b'{}\n'
             (root / 'library/dsymspec/test.dsymspec.yaml').write_bytes(source)
@@ -372,7 +372,7 @@ class Tools(unittest.TestCase):
                                  for i in range(0, len(wire), 23))
             text = ('static const char *const mulib_dsymspec_chunks_0_[] = {\n'
                     + literals + ',\n  NULL\n};\n')
-            path = root / 'kernels/mulib-dsymspec-data.inc'
+            path = root / 'kernels/data/mulib-dsymspec-data.inc'
             path.write_text(text)
             self.assertEqual(snapshot.verify(root), 1)
             for invalid in (text.replace('  NULL\n', ''),
