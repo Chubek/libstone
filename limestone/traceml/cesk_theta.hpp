@@ -30,8 +30,13 @@ enum class Opcode : uint8_t {
   Throw,       // pops a value and raises it as a guest exception
   // Cooperative suspension point. operand = reason code (see SuspendReason).
   Suspend,
+  // Apply0 consumes a callee without binding an argument. Swap and Drop
+  // manipulate operands inside the current continuation's stack frame.
   Apply0, Swap, Drop,
+  // Unlike the wrapping arithmetic instructions, these trap on overflow.
   CheckedAdd, CheckedSub, CheckedMul, CheckedNeg,
+  // Consume arguments/callee, discard the current frame's remaining operands,
+  // and enter the callee with the caller's existing continuation.
   TailApply0, TailApply1, TailApply2, TailApply3,
 };
 
@@ -138,16 +143,19 @@ struct ExecutionOptions {
   // Called once before each guest instruction, regardless of execution tier.
   std::function<bool()> cancelled;
   // --- v2 ---------------------------------------------------------------
-  // Dynamic storage limits. Zero means "unlimited" (bounded by the host);
-  // exceeding a non-zero limit is a ResourceLimit error, never a crash.
+  // Dynamic storage limits, in entries. Zero means "unlimited" (bounded by
+  // the host). The environment bound applies per environment; an out-of-range
+  // lexical instruction is invalid even if that instruction is unreachable.
   struct Limits {
     size_t stack = 512, store = 256, environment = 64, closures = 64,
            continuations = 128, heap = 0;
   } limits;
-  // Cooperative suspension: stop cleanly after this many guest steps and
-  // return an owning checkpoint. Zero disables budget suspension.
+  // Stop before the next instruction after this many commits in this
+  // execution segment. Stop and explicit suspension take priority on their
+  // own commit. Zero disables budget suspension.
   size_t suspend_after_steps = 0;
-  // Request reclamation on storage pressure (requires typed closures).
+  // Retry a store/closure/heap allocation once after compacting typed state.
+  // Requires typed closures and no foreign callbacks.
   bool collect_on_pressure = false;
   // Foreign operations, indexed by Opcode::CallForeign's operand. Inputs and
   // outputs are integers. A callback may inspect state during the call. An
@@ -193,9 +201,11 @@ struct ExecutionResult {
 Result<ExecutionResult> execute(const Program&, std::span<const Cell> initial_stack = {},
                                 const ExecutionOptions& = {});
 
-// Continue from an owning checkpoint. State, tape, and the closure value mode
-// come from the checkpoint; limits, foreign callbacks and observers come from
-// options. Counters and traces describe only the new execution segment.
+// Continue from an owning checkpoint, unaffected by edits to result.state or
+// the original Program. State, tape, and the closure value mode come from the
+// checkpoint; limits, foreign callbacks and observers come from options.
+// Counters and traces describe only the new execution segment. Reusing a
+// checkpoint runs that segment again, including any foreign effects.
 Result<ExecutionResult> resume(const ExecutionResult&, const ExecutionOptions& = {});
 
 // Compact unreachable entries in typed state, tracing references from the
