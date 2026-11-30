@@ -17,6 +17,9 @@ if(LIMESTONE_BUILD_TESTS)
   add_test(NAME python-bindings COMMAND "${Python3_EXECUTABLE}"
     "${PROJECT_SOURCE_DIR}/tests/python_bindings.py" "${PROJECT_SOURCE_DIR}/tests/fixtures")
   set_tests_properties(python-bindings PROPERTIES ENVIRONMENT "PYTHONPATH=${CMAKE_SWIG_OUTDIR}")
+  add_test(NAME traceml-python-tape COMMAND "${Python3_EXECUTABLE}"
+    "${PROJECT_SOURCE_DIR}/traceml/tests/python_tape.py")
+  set_tests_properties(traceml-python-tape PROPERTIES ENVIRONMENT "PYTHONPATH=${CMAKE_SWIG_OUTDIR}")
   set_source_files_properties("${PROJECT_SOURCE_DIR}/tests/optimization_python.i" PROPERTIES
     CPLUSPLUS ON USE_TARGET_INCLUDE_DIRECTORIES TRUE
     DEPENDS "${PROJECT_SOURCE_DIR}/limestone/optimization.h;${PROJECT_SOURCE_DIR}/limestone/limestone.h")

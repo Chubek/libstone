@@ -92,14 +92,44 @@
   }
   $1 = items.data(); $2 = items.size();
 }
-%include "limestone/traceml.h"
-%typemap(in, numinputs=0) uint64_t *OUTPUT (uint64_t temp=0) { $1 = &temp; }
-%typemap(argout) uint64_t *OUTPUT { $result = SWIG_AppendOutput($result, PyLong_FromUnsignedLongLong(*$1)); }
-%apply uint64_t *OUTPUT {uint64_t *address};
+%typemap(in) (const limestone_traceml_tape_instruction_v1 *instructions, size_t count)
+    (std::vector<limestone_traceml_tape_instruction_v1> items) {
+  if (!PyList_Check($input) && !PyTuple_Check($input))
+    SWIG_exception_fail(SWIG_TypeError, "expected a list or tuple of CESK instructions");
+  const auto length = PySequence_Fast_GET_SIZE($input);
+  if (length > LIMESTONE_TRACEML_TAPE_MAX_INSTRUCTIONS_V1)
+    SWIG_exception_fail(SWIG_ValueError, "CESK instruction count exceeds tape ABI v1 limit");
+  try { items.resize(static_cast<size_t>(length)); }
+  catch (const std::bad_alloc&) { SWIG_exception_fail(SWIG_MemoryError, "CESK instruction allocation failed"); }
+  for (Py_ssize_t k = 0; k < length; ++k) {
+    auto *item = PySequence_Fast_GET_ITEM($input, k);
+    if (!PyTuple_Check(item) || PyTuple_GET_SIZE(item) != 3)
+      SWIG_exception_fail(SWIG_TypeError, "each CESK instruction must be an (opcode, operand, alternative) tuple");
+    auto *opcode = PyTuple_GET_ITEM(item, 0);
+    auto *operand = PyTuple_GET_ITEM(item, 1);
+    auto *alternative = PyTuple_GET_ITEM(item, 2);
+    if (!PyLong_Check(opcode) || !PyLong_Check(operand) || !PyLong_Check(alternative))
+      SWIG_exception_fail(SWIG_TypeError, "CESK opcode and operands must be integers");
+    const auto op = PyLong_AsUnsignedLongLong(opcode);
+    const auto arg = PyLong_AsLongLong(operand);
+    const auto other = PyLong_AsLongLong(alternative);
+    if (PyErr_Occurred()) SWIG_fail;
+    if (op > UINT32_MAX) SWIG_exception_fail(SWIG_OverflowError, "CESK opcode exceeds uint32_t");
+    items[static_cast<size_t>(k)] = {static_cast<uint32_t>(op), static_cast<int64_t>(arg), static_cast<int64_t>(other)};
+  }
+  $1 = items.data(); $2 = items.size();
+}
 %typemap(in) (const uint8_t *bytes, size_t size) (char *data=0, Py_ssize_t length=0) {
   if (PyBytes_AsStringAndSize($input, &data, &length) < 0) SWIG_fail;
   $1 = reinterpret_cast<uint8_t *>(data); $2 = static_cast<size_t>(length);
 }
+%ignore limestone_traceml_tape_serialize_v1;
+%ignore limestone_traceml_tape_run_v1;
+%ignore limestone_traceml_tape_result_stack_v1;
+%include "limestone/traceml.h"
+%typemap(in, numinputs=0) uint64_t *OUTPUT (uint64_t temp=0) { $1 = &temp; }
+%typemap(argout) uint64_t *OUTPUT { $result = SWIG_AppendOutput($result, PyLong_FromUnsignedLongLong(*$1)); }
+%apply uint64_t *OUTPUT {uint64_t *address};
 %typemap(in) (const limestone_object *const *objects, size_t count) (std::vector<limestone_object *> items) {
   if (!PyList_Check($input) && !PyTuple_Check($input)) SWIG_exception_fail(SWIG_TypeError, "expected object handles in a list or tuple");
   Py_ssize_t length = PySequence_Size($input);
@@ -159,6 +189,11 @@
   if (!$result) SWIG_fail;
 }
 %typemap(in) PyObject *callback { $1=$input; }
+%typemap(in) PyObject *stack { $1=$input; }
+%exception limestone_python_traceml_tape_run {
+  $action
+  if (PyErr_Occurred()) SWIG_fail;
+}
 %ignore limestone_python_selection_release;
 %ignore limestone_python_selection_proof;
 %inline %{
@@ -192,6 +227,59 @@ static PyObject *limestone_module_bytes_copy(const limestone_module *module) {
 static PyObject *limestone_buffer_bytes_copy(const limestone_buffer *buffer) {
   return PyBytes_FromStringAndSize((const char *)limestone_buffer_data(buffer),
     (Py_ssize_t)limestone_buffer_size(buffer));
+}
+static PyObject *limestone_traceml_tape_bytes_copy(const limestone_traceml_tape_v1 *tape) {
+  auto size = limestone_traceml_tape_serialized_size_v1(tape);
+  if (!size) {
+    PyErr_SetString(PyExc_ValueError, "null CESK tape");
+    return NULL;
+  }
+  auto *bytes = PyBytes_FromStringAndSize(NULL, static_cast<Py_ssize_t>(size));
+  if (!bytes) return NULL;
+  limestone_error error;
+  auto *data = reinterpret_cast<uint8_t *>(PyBytes_AS_STRING(bytes));
+  if (limestone_traceml_tape_serialize_v1(tape, data, size, &error) != LIMESTONE_OK) {
+    Py_DECREF(bytes);
+    PyErr_SetString(PyExc_ValueError, error.message);
+    return NULL;
+  }
+  return bytes;
+}
+static limestone_traceml_tape_result_v1 *limestone_python_traceml_tape_run(
+    const limestone_traceml_tape_v1 *tape, PyObject *stack,
+    const limestone_traceml_tape_options_v1 *options, limestone_error *error) {
+  if (!PyList_Check(stack) && !PyTuple_Check(stack)) {
+    PyErr_SetString(PyExc_TypeError, "expected a list or tuple of CESK stack cells");
+    return NULL;
+  }
+  const auto count = PySequence_Fast_GET_SIZE(stack);
+  int64_t cells[LIMESTONE_TRACEML_TAPE_STACK_LIMIT_V1];
+  if (count > LIMESTONE_TRACEML_TAPE_STACK_LIMIT_V1) {
+    PyErr_SetString(PyExc_ValueError, "CESK stack exceeds tape ABI v1 limit");
+    return NULL;
+  }
+  for (Py_ssize_t i = 0; i < count; ++i) {
+    auto *cell = PySequence_Fast_GET_ITEM(stack, i);
+    if (!PyLong_Check(cell)) {
+      PyErr_SetString(PyExc_TypeError, "CESK stack cells must be integers");
+      return NULL;
+    }
+    cells[i] = static_cast<int64_t>(PyLong_AsLongLong(cell));
+    if (PyErr_Occurred()) return NULL;
+  }
+  return limestone_traceml_tape_run_v1(tape, cells, static_cast<size_t>(count), options, error);
+}
+static PyObject *limestone_traceml_tape_stack_copy(const limestone_traceml_tape_result_v1 *result) {
+  size_t count;
+  const auto *cells = limestone_traceml_tape_result_stack_v1(result, &count);
+  auto *stack = PyTuple_New(static_cast<Py_ssize_t>(count));
+  if (!stack) return NULL;
+  for (size_t i = 0; i < count; ++i) {
+    auto *cell = PyLong_FromLongLong(cells[i]);
+    if (!cell) { Py_DECREF(stack); return NULL; }
+    PyTuple_SET_ITEM(stack, static_cast<Py_ssize_t>(i), cell);
+  }
+  return stack;
 }
 static PyObject *limestone_object_data_bytes_copy(const limestone_object_data *data) {
   return PyBytes_FromStringAndSize((const char *)limestone_object_data_bytes(data), (Py_ssize_t)limestone_object_data_size(data));
@@ -288,6 +376,38 @@ class _Handle:
 
     def __deepcopy__(self, memo):
         raise TypeError("Limestone handles have unique ownership")
+
+
+class TraceTape(_Handle):
+    """Owning portable CESK-Theta integer tape (ABI v1)."""
+    def __init__(self, instructions):
+        handle = _checked_create(limestone_traceml_tape_create_v1, instructions)
+        super().__init__(handle, limestone_traceml_tape_destroy_v1)
+
+    @classmethod
+    def from_bytes(cls, data):
+        tape = cls.__new__(cls)
+        handle = _checked_create(limestone_traceml_tape_deserialize_v1, data)
+        _Handle.__init__(tape, handle, limestone_traceml_tape_destroy_v1)
+        return tape
+
+    def to_bytes(self):
+        return limestone_traceml_tape_bytes_copy(self._pointer())
+
+    def run(self, stack=(), *, step_limit=None):
+        """Return (final stack tuple, last PRINT value, committed steps)."""
+        options = None
+        if step_limit is not None:
+            options = limestone_traceml_tape_options_v1()
+            limestone_traceml_tape_options_default_v1(options)
+            options.step_limit = step_limit
+        result = _checked_create(limestone_python_traceml_tape_run, self._pointer(), stack, options)
+        try:
+            return (limestone_traceml_tape_stack_copy(result),
+                    limestone_traceml_tape_result_output_v1(result),
+                    limestone_traceml_tape_result_steps_v1(result))
+        finally:
+            limestone_traceml_tape_result_destroy_v1(result)
 
 
 class SelectionPredicate(_Handle):
