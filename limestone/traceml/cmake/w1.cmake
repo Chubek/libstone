@@ -1,6 +1,13 @@
 # Worker 1 source fragment. Owned exclusively by worker 1.
-# Add sources with: target_sources(traceml PRIVATE ${TRACEML_SOURCES}/...)
-# Add tests with:   add_executable(...) + add_test(...) inside
-#                   if(LIMESTONE_BUILD_TESTS) ... endif()
-# Do not modify any other worker's fragment or the parent CMakeLists.txt.
 set(TRACEML_SOURCES "${CMAKE_CURRENT_SOURCE_DIR}/traceml")
+target_sources(traceml PRIVATE
+  "${TRACEML_SOURCES}/lang/tracelambda.cpp"
+  "${TRACEML_SOURCES}/lang/typecheck.cpp"
+  "${TRACEML_SOURCES}/lang/lower.cpp")
+
+if(LIMESTONE_BUILD_TESTS)
+  add_executable(limestone-tracelambda-test "${TRACEML_SOURCES}/tests/trace_lambda.cpp")
+  target_link_libraries(limestone-tracelambda-test PRIVATE traceml)
+  libstone_warnings(limestone-tracelambda-test)
+  add_test(NAME traceml-tracelambda COMMAND limestone-tracelambda-test)
+endif()
