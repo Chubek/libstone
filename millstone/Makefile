@@ -6,7 +6,7 @@ TESTS := $(patsubst tests/%.c,build/%,$(wildcard tests/test-*.c)) build/cdd-test
 TESTS += $(patsubst tests/%.c,build/%,$(wildcard tests/media-*-test.c)) build/media-link
 # These fixtures need additional TUs, arguments, or a private Xvfb.
 TESTS := $(filter-out build/test-notebook-headless build/test-wl-headless-private build/test-x11-nested-live,$(TESTS))
-HEADERS := $(wildcard kernels/*.h kernels/detail/*.h kernels/detail/*.inc)
+HEADERS := $(wildcard kernels/*.h kernels/detail/*.h kernels/data/*.inc)
 TEST_FIXTURES := $(wildcard tests/fixtures/*.h)
 EXAMPLES := $(patsubst examples/%.c,build/%,$(wildcard examples/mulib-*.c)) build/fontshape-native build/docir-publication
 EXAMPLES += build/cdd-pipeline

@@ -485,9 +485,6 @@ if(MULIB_BUILD_TESTS)
   endif()
   foreach(source_file IN LISTS focused_tests)
     get_filename_component(test_name "${source_file}" NAME_WE)
-    if(test_name STREQUAL "test_prettybridge")
-      continue() # Historical fixture for the removed On1x PrettyPrint runtime.
-    endif()
     if(test_name MATCHES "^test_ssh_" AND NOT MULIB_BUILD_SSH_OPENSSL)
       continue() # OpenSSL-backed SSH kernels are opt-in.
     endif()
