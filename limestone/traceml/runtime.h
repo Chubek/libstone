@@ -60,6 +60,9 @@ typedef struct traceml_module_v1 {
   const uint32_t *forms;
   size_t form_count;
 } traceml_module_v1;
+/* Verifies structure and lexical closure of each form without executing it.
+ * On success, diagnostics (if requested) contain zero source location/steps. */
+traceml_status traceml_verify_v1(const traceml_module_v1 *, traceml_error *);
 traceml_status traceml_run_v1(const traceml_module_v1 *, const int64_t *args, size_t count,
   const traceml_options *, int64_t *result, traceml_error *);
 

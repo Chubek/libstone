@@ -42,16 +42,18 @@ const char *traceml_status_message(traceml_status status) {
   return "unknown TraceML status";
 }
 
-static int validate(machine *m) {
-  const traceml_module_v1 *p = m->program;
+static int validate_structure(const traceml_module_v1 *p, size_t *site) {
   size_t i, j;
   if (p->abi != TRACEML_ABI_V1 || !p->node_count || !p->form_count ||
       p->node_count > UINT32_MAX || p->edge_count > UINT32_MAX || p->form_count > UINT32_MAX ||
+      p->node_count > SIZE_MAX / sizeof(*p->nodes) ||
+      p->edge_count > SIZE_MAX / sizeof(*p->edges) ||
+      p->form_count > SIZE_MAX / sizeof(*p->forms) ||
       !p->nodes || !p->forms || (p->edge_count && !p->edges)) return 0;
   for (i = 0; i < p->node_count; ++i) {
     const traceml_node_v1 *n = p->nodes + i;
     size_t first, count;
-    m->site = i;
+    *site = i;
     if (n->first_edge > p->edge_count || n->edge_count > p->edge_count - n->first_edge ||
         (n->opcode != TRACEML_LOCAL && n->lexical_index) ||
         (n->opcode != TRACEML_CONST && n->integer)) return 0;
@@ -71,9 +73,60 @@ static int validate(machine *m) {
     }
     for (j = 0; j < count; ++j) if (p->edges[first + j] >= i) return 0;
   }
-  m->site = NONE;
+  *site = NONE;
   for (i = 0; i < p->form_count; ++i) if (p->forms[i] >= p->node_count) return 0;
   return 1;
+}
+
+static traceml_status validate(const traceml_module_v1 *p, size_t *site) {
+  uint64_t *required;
+  size_t i, j;
+  if (!p) return TRACEML_INVALID_ARGUMENT;
+  if (!validate_structure(p, site)) return TRACEML_INVALID_PROGRAM;
+
+  /* A shared node can be reached at multiple lexical depths. Compute its
+   * minimum required enclosing depth once, bottom-up in DAG order. */
+  if (p->node_count > SIZE_MAX / sizeof(*required)) return TRACEML_LIMIT;
+  required = malloc(p->node_count * sizeof(*required));
+  if (!required) return TRACEML_OUT_OF_MEMORY;
+  for (i = 0; i < p->node_count; ++i) {
+    const traceml_node_v1 *n = p->nodes + i;
+    uint64_t depth = n->opcode == TRACEML_LOCAL ? (uint64_t)n->lexical_index + 1 : 0;
+    for (j = 0; j < n->edge_count; ++j) {
+      uint64_t child_depth = required[p->edges[(size_t)n->first_edge + j]];
+      if (child_depth > depth) depth = child_depth;
+    }
+    if (n->opcode == TRACEML_LAMBDA && depth) --depth;
+    required[i] = depth;
+  }
+  for (i = 0; i < p->form_count; ++i) {
+    if (required[p->forms[i]]) {
+      *site = p->forms[i];
+      free(required);
+      return TRACEML_INVALID_PROGRAM;
+    }
+  }
+  free(required);
+  return TRACEML_OK;
+}
+
+static void report(const traceml_module_v1 *p, size_t site, size_t steps,
+                   traceml_status status, traceml_error *error) {
+  if (!error) return;
+  *error = (traceml_error){status, 0, 0, 0, steps};
+  if (status != TRACEML_OK && site != NONE) {
+    const traceml_node_v1 *n = p->nodes + site;
+    error->offset = n->offset;
+    error->line = n->line;
+    error->column = n->column;
+  }
+}
+
+traceml_status traceml_verify_v1(const traceml_module_v1 *program, traceml_error *error) {
+  size_t site = NONE;
+  const traceml_status status = validate(program, &site);
+  report(program, site, 0, status, error);
+  return status;
 }
 
 static void *reserve_record(void *data, size_t count, size_t *capacity,
@@ -94,7 +147,7 @@ static void *reserve_record(void *data, size_t count, size_t *capacity,
 
 static traceml_status add_link(link **arena, size_t *count, size_t *capacity,
                               size_t limit, closure value, size_t *head) {
-  traceml_status status;
+  traceml_status status = TRACEML_OK;
   link *records = reserve_record(*arena, *count, capacity, sizeof(*records), limit, &status);
   if (!records) return status;
   *arena = records;
@@ -104,7 +157,7 @@ static traceml_status add_link(link **arena, size_t *count, size_t *capacity,
 }
 
 static traceml_status push_frame(machine *m, frame value) {
-  traceml_status status;
+  traceml_status status = TRACEML_OK;
   frame *records = reserve_record(m->frames, m->frame_count, &m->frame_capacity,
                                   sizeof(*records), m->options.state_limit, &status);
   if (!records) return status;
@@ -230,14 +283,15 @@ traceml_status traceml_run_v1(const traceml_module_v1 *program,
                              int64_t *result, traceml_error *error) {
   machine m = {0};
   traceml_status status = TRACEML_INVALID_ARGUMENT;
-  closure value;
+  closure value = {0};
   size_t i, pending = NONE;
   m.program = program;
   m.site = NONE;
   if (!program || !result || (count && !args)) goto done;
   if (options) m.options = *options;
   else traceml_options_default(&m.options);
-  if (!validate(&m)) { status = TRACEML_INVALID_PROGRAM; goto done; }
+  status = validate(program, &m.site);
+  if (status != TRACEML_OK) goto done;
   if (count > m.options.state_limit) { status = TRACEML_LIMIT; goto done; }
   for (i = 0; i < program->form_count; ++i) {
     if (i == program->form_count - 1) {
@@ -256,15 +310,7 @@ traceml_status traceml_run_v1(const traceml_module_v1 *program,
   if (value.node != NONE) { status = TRACEML_TYPE_ERROR; goto done; }
   *result = value.integer;
 done:
-  if (error) {
-    *error = (traceml_error){status, 0, 0, 0, m.steps};
-    if (status != TRACEML_OK && m.site != NONE) {
-      const traceml_node_v1 *n = program->nodes + m.site;
-      error->offset = n->offset;
-      error->line = n->line;
-      error->column = n->column;
-    }
-  }
+  report(program, m.site, m.steps, status, error);
   free(m.bindings);
   free(m.args);
   free(m.frames);
