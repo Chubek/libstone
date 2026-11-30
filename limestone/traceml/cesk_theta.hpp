@@ -3,6 +3,9 @@
 #include "../limestone/foundation.hpp"
 #include "lang/value.hpp"
 
+#include <map>
+#include <memory>
+
 namespace limestone::traceml::cesk_theta {
 
 // Typed instruction tape, not TraceLambda: closures and store cells are
@@ -14,7 +17,7 @@ enum class Opcode : uint8_t {
   // --- v2, append-only ---------------------------------------------------
   // Integer bit operations. Operands as for Add.
   Mod, BitAnd, BitOr, BitXor, Shl, Shr,
-  // Heap aggregates. Handles are negative cells: -(index + 1) into the heap.
+  // Heap aggregates. Handles carry provenance separate from integer bits.
   MakeTuple,   // operand = arity: pops N cells, pushes a tuple handle
   TupleGet,    // operand = index: pops a handle, pushes the element
   MakeRecord,  // operand = arity: pops N cells, pushes a record handle
@@ -27,6 +30,9 @@ enum class Opcode : uint8_t {
   Throw,       // pops a value and raises it as a guest exception
   // Cooperative suspension point. operand = reason code (see SuspendReason).
   Suspend,
+  Apply0, Swap, Drop,
+  CheckedAdd, CheckedSub, CheckedMul, CheckedNeg,
+  TailApply0, TailApply1, TailApply2, TailApply3,
 };
 
 struct Instruction {
@@ -60,17 +66,24 @@ struct MachineState {
   std::vector<Cell> stack;
   bool flag = false;
   Cell output = 0; // Last Print; initially zero.
-  // v2: heap aggregates. A handle is -(index + 1), so 0 and positive cells
-  // remain plain integers and existing tapes keep their meaning.
+  // Missing tags denote integers. Reference cells contain zero-based indices
+  // into this execution's heap or closure table.
+  enum class ValueKind : uint8_t { Integer, Heap, Closure };
+  using Tags = std::map<size_t, ValueKind>;
   struct HeapObject {
     enum class Kind : uint8_t { Tuple, Record, Variant } kind = Kind::Tuple;
     std::vector<Cell> fields;
     Cell tag = 0;
+    Tags field_tags;
     bool operator==(const HeapObject&) const = default;
   };
   std::vector<HeapObject> heap;
-  // v2: pending guest exception, set by Throw and cleared by the host.
+  // Pending unhandled guest exception, set by Throw.
   std::optional<Cell> exception;
+  Tags stack_tags, store_tags;
+  ValueKind output_kind = ValueKind::Integer;
+  ValueKind exception_kind = ValueKind::Integer;
+  bool typed_closures = false;
   bool operator==(const MachineState&) const = default;
 };
 
@@ -128,30 +141,38 @@ struct ExecutionOptions {
   // Dynamic storage limits. Zero means "unlimited" (bounded by the host);
   // exceeding a non-zero limit is a ResourceLimit error, never a crash.
   struct Limits {
-    size_t stack = 0, store = 0, environment = 0, closures = 0,
-           continuations = 0, heap = 0;
+    size_t stack = 512, store = 256, environment = 64, closures = 64,
+           continuations = 128, heap = 0;
   } limits;
   // Cooperative suspension: stop cleanly after this many guest steps and
-  // return a resumable MachineState. Zero disables suspension.
+  // return an owning checkpoint. Zero disables budget suspension.
   size_t suspend_after_steps = 0;
-  // Reclaim unreachable store cells, closures and heap objects when a limit is
-  // approached. Disabled by default so that cell identities stay stable.
+  // Request reclamation on storage pressure (requires typed closures).
   bool collect_on_pressure = false;
-  // Foreign operations, indexed by Opcode::CallForeign's operand.
+  // Foreign operations, indexed by Opcode::CallForeign's operand. Inputs and
+  // outputs are integers. A callback may inspect state during the call. An
+  // operation declared may_throw can raise GuestThrow to terminate the guest.
+  struct GuestThrow { Cell value; };
   struct ForeignOp {
     std::string name;
     size_t arity = 0;
     bool may_throw = false;
-    bool observable = true; // never reordered or eliminated by a trace
-    std::function<Result<Cell>(std::span<const Cell>, MachineState&)> apply;
+    bool observable = true; // all foreign calls are current trace barriers
+    std::function<Result<Cell>(std::span<const Cell>, const MachineState&)> apply;
   };
   std::vector<ForeignOp> foreigns;
   // Called after each committed guest instruction, in both tiers. Exceptions
   // thrown by the observer abort execution with Internal.
   std::function<void(const StepObservation&)> step_observer;
+  // In this mode only Lambda can produce a callable closure reference.
+  bool typed_closures = false;
+  // Make cancellation resumable instead of returning Interrupted.
+  bool suspend_on_cancellation = false;
 };
 
-enum class SuspendReason : uint8_t { Budget = 0, Cancellation = 1, ForeignCall = 2 };
+enum class SuspendReason : uint8_t { Budget = 0, Cancellation = 1, ForeignCall = 2, GuestException = 3 };
+
+class Suspension;
 
 struct ExecutionResult {
   MachineState state;
@@ -159,9 +180,12 @@ struct ExecutionResult {
   size_t trace_entries = 0, completed_trace_iterations = 0, abandoned_recordings = 0;
   std::vector<LoopTrace> traces;
   std::vector<SideExit> side_exits;
-  // v2: set when execution stopped at a suspension point instead of Stop.
+  // Set on a suspension or unhandled guest exception rather than Stop. An
+  // unhandled guest exception does not carry a resumable checkpoint.
   std::optional<SuspendReason> suspended;
   size_t collections = 0, reclaimed_cells = 0;
+  // Immutable, reusable continuation of a budget/cancellation/Suspend exit.
+  std::shared_ptr<const Suspension> checkpoint;
 };
 
 // Starts at pc 0 with an empty CESK state except for the supplied operand stack
@@ -169,19 +193,18 @@ struct ExecutionResult {
 Result<ExecutionResult> execute(const Program&, std::span<const Cell> initial_stack = {},
                                 const ExecutionOptions& = {});
 
-// v2: continue a suspended execution. The state is copied, so the caller keeps
-// ownership of the suspension record. Trace caches are not preserved across a
-// suspension boundary; the interpreter restarts tracing from the resumed pc.
-Result<ExecutionResult> resume(const MachineState&, const ExecutionOptions& = {});
+// Continue from an owning checkpoint. State, tape, and the closure value mode
+// come from the checkpoint; limits, foreign callbacks and observers come from
+// options. Counters and traces describe only the new execution segment.
+Result<ExecutionResult> resume(const ExecutionResult&, const ExecutionOptions& = {});
 
-// v2: mark-sweep reclamation over the documented root set (operand stack, store
-// cells reachable from environments and continuations, closures, heap objects).
-// Store cells are compacted and every environment/continuation index is
-// remapped. Returns the number of reclaimed cells. Semantics are preserved.
+// Compact unreachable entries in typed state, tracing references from the
+// operand stack, environments, continuations, output and pending exception.
+// External copies of raw indices are not roots. Returns entries reclaimed.
 Result<size_t> collect(MachineState&, const ExecutionOptions& = {});
 
-// v2: structural verifier for the extended tape (arity, handle use, foreign
-// indices). `foreign_count` bounds CallForeign operands.
+// Structural verifier with unrestricted lexical indices; runtime checks value
+// provenance and bound slots. `foreign_count` bounds CallForeign operands.
 Result<int> verify_extended(std::span<const Instruction>, size_t foreign_count);
 
 } // namespace limestone::traceml::cesk_theta
