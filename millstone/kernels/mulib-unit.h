@@ -73,7 +73,7 @@ typedef struct mulib_unit_builtin_ {
   mulib_unit_family family;
   const char *const *source;
 } mulib_unit_builtin_;
-#include "mulib-unit-data.inc"
+#include "data/mulib-unit-data.inc"
 static mulib_archml_result
 mulib_unit_error_ (mulib_archml_error_t *e, mulib_archml_result code,
                    const char *message)

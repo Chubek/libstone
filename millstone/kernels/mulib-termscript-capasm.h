@@ -67,7 +67,7 @@ int mulib_termscript_compile_c11(const char *source, size_t length, const char *
 #include "mulib-strbuf.h"
 #include <stdlib.h>
 #include <string.h>
-#include "detail/mulib-termscript-capsule.inc"
+#include "data/mulib-termscript-capsule.inc"
 #ifdef __cplusplus
 extern "C" {
 #endif

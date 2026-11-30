@@ -16,7 +16,7 @@ extern "C" {
 enum { moc_url_cap_ = 8192, moc_fields_ = 64, moc_event_cap_ = 1048576,
        moc_body_cap_ = 8388608, moc_wire_cap_ = moc_body_cap_ + 262144 };
 static const mulib_cdd_opencode_operation_t moc_operations_[] = {
-#include "detail/mulib-opencode-operations.inc"
+#include "data/mulib-opencode-operations.inc"
 };
 
 size_t mulib_cdd_opencode_operation_count(void)

@@ -1987,7 +1987,7 @@ mulib_termscript_run(mulib_termscript_vm_t *vm, const mulib_termscript_program_t
   return ok;
 }
 
-#include "detail/mulib-termscript-capsule.inc"
+#include "data/mulib-termscript-capsule.inc"
 
 int
 mulib_termscript_run_capsule(mulib_termscript_vm_t *vm, mulib_termscript_error_t *err,

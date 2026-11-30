@@ -60,7 +60,7 @@ const char *mulib_openai_strerror (int);
 #include <stdint.h>
 #include "mulib-utf8.h"
 static const mulib_openai_operation_t mulib_openai_operations_[] = {
-#include "detail/mulib-openai-operations.inc"
+#include "data/mulib-openai-operations.inc"
 };
 size_t mulib_openai_operation_count (void)
 { return sizeof mulib_openai_operations_ / sizeof mulib_openai_operations_[0]; }

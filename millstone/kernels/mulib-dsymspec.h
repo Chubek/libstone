@@ -91,7 +91,7 @@ extern "C"
     const char *name;
     const char *const *chunks;
   } mulib_dsymspec_builtin_;
-#include "mulib-dsymspec-data.inc"
+#include "data/mulib-dsymspec-data.inc"
   static void
   mulib_dsymspec_error_ (mulib_dsymspec_error_t *e, size_t at,
                          const char *message)

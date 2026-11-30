@@ -70,8 +70,8 @@ char *mulib_paleography_latex(mulib_paleography_t *,const char *,size_t,const ch
 #endif
 #if defined(MULIB_IMPL_PALEOGRAPHY) && !defined(MULIB_PALEOGRAPHY_IMPLEMENTED)
 #define MULIB_PALEOGRAPHY_IMPLEMENTED
-#include "mulib-mune-markup.inc"
-#include "mulib-paleography-data.inc"
+#include "data/mulib-mune-markup.inc"
+#include "data/mulib-paleography-data.inc"
 #ifdef __cplusplus
 extern "C" {
 #endif

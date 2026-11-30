@@ -36,7 +36,7 @@ mulib_mune_status_t mulib_muw3_engine_run_file (mulib_muw3_engine_t *, const cha
 #endif
 #if defined(MULIB_IMPL_MUW3_MUNE) && !defined(MULIB_MUW3_MUNE_IMPLEMENTED)
 #define MULIB_MUW3_MUNE_IMPLEMENTED
-#include "detail/mulib-lmuw3.inc"
+#include "data/mulib-lmuw3.inc"
 #include <stdio.h>
 typedef struct mulib_muw3_channel_ { mulib_microchan_client_t *client; int64_t id; } mulib_muw3_channel_;
 struct mulib_muw3_engine {

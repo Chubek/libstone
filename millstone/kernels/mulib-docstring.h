@@ -121,7 +121,7 @@ char *mulib_docstrings_render(const mulib_docstril_t *document, const char *form
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include "mulib-docstring-data.inc"
+#include "data/mulib-docstring-data.inc"
 #ifdef __cplusplus
 extern "C" {
 #endif

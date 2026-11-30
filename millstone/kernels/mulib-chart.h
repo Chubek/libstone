@@ -33,8 +33,8 @@ mulib_mune_state_t *mulib_chart_lua(mulib_chart_t *);
 #endif
 #if defined(MULIB_IMPL_CHART) && !defined(MULIB_CHART_IMPLEMENTED)
 #define MULIB_CHART_IMPLEMENTED
-#include "mulib-mune-markup.inc"
-#include "mulib-chart-data.inc"
+#include "data/mulib-mune-markup.inc"
+#include "data/mulib-chart-data.inc"
 #ifdef __cplusplus
 extern "C" {
 #endif

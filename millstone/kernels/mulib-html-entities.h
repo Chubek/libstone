@@ -7,7 +7,7 @@
 #ifndef MULIB_HTML_ENTITIES_H
 #define MULIB_HTML_ENTITIES_H
 #include "detail/mulib-browser-additions-common.h"
-#include "detail/mulib-html-named-data.inc"
+#include "data/mulib-html-named-data.inc"
 static inline const char *mulib_html_entities_lookup(muba_span name,uint32_t *a,uint32_t *b)
 {
     size_t lo=0, hi=sizeof muba_html_named/sizeof *muba_html_named;
