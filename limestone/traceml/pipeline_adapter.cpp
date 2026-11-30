@@ -1,4 +1,6 @@
 #include "traceml.hpp"
+#include "integer_ops.h"
+#include "primitives.hpp"
 #include <map>
 
 namespace limestone::traceml {
@@ -17,6 +19,8 @@ Result<PortableLowering> lower_trace(const ExecutionResult& execution) {
   for(auto& event:execution.trace)if(event.value)next=std::max(next,uint64_t(*event.value)+1);
   auto identity=[&]()->Result<uint32_t>{if(next>UINT32_MAX)return Result<uint32_t>::err({Error::Code::ResourceLimit,"trace graph identity overflow"});return Result<uint32_t>::ok(static_cast<uint32_t>(next++));};
   for(auto& event:execution.trace) {
+    if (static_cast<unsigned>(event.kind) > static_cast<unsigned>(TraceEvent::Kind::Return))
+      return Result<PortableLowering>::err({Error::Code::Conflict, "unknown execution event kind"});
     unisel::Node node{};node.type="i64";node.origin="TraceML "+std::to_string(event.line)+":"+std::to_string(event.column)+", step "+std::to_string(event.step);
     for(auto input:event.inputs)if(!values.contains(input))return Result<PortableLowering>::err({Error::Code::Conflict,"trace references an undefined value"});
     if(event.kind==TraceEvent::Kind::Integer||event.kind==TraceEvent::Kind::Primitive) {
@@ -24,12 +28,17 @@ Result<PortableLowering> lower_trace(const ExecutionResult& execution) {
       node.id=*event.value;values[node.id]=*event.result;
       if(event.kind==TraceEvent::Kind::Integer){if(!event.inputs.empty())return Result<PortableLowering>::err({Error::Code::Conflict,"trace literal has inputs"});node.op="const";node.constant=event.result;}
       else {
-        const std::map<std::string,size_t> arities{{"add",2},{"sub",2},{"mul",2},{"neg",1},{"eq",2},{"lt",2}};
-        if(!arities.contains(event.operation)||arities.at(event.operation)!=event.inputs.size())return Result<PortableLowering>::err({Error::Code::Conflict,"invalid trace primitive"});
-        // Reuse the language evaluator to verify externally constructed traces.
-        std::string expression="("+event.operation;for(auto input:event.inputs)expression+=" "+std::to_string(values.at(input));expression+=")";
-        auto program=compile(expression);if(!program)return Result<PortableLowering>::err(program.error());auto result=evaluate(program.value());if(!result)return Result<PortableLowering>::err(result.error());
-        if(result.value()!=*event.result)return Result<PortableLowering>::err({Error::Code::Conflict,"trace primitive result disagrees with language semantics"});
+        const auto* primitive = detail::primitive(event.operation);
+        if (!primitive || primitive->arity != event.inputs.size())
+          return Result<PortableLowering>::err({Error::Code::Conflict, "invalid trace primitive"});
+        // Validate data directly with the same checked arithmetic as both source
+        // evaluators, without reparsing synthesized source for every operation.
+        int64_t result = 0;
+        const auto first = values.at(event.inputs[0]);
+        const auto second = primitive->arity == 2 ? values.at(event.inputs[1]) : 0;
+        if (traceml_integer_op(primitive->opcode, first, second, &result) != TRACEML_OK ||
+            result != *event.result)
+          return Result<PortableLowering>::err({Error::Code::Conflict, "trace primitive result disagrees with language semantics"});
         node.op=event.operation;node.inputs=event.inputs;node.may_trap=event.operation!="eq"&&event.operation!="lt";
       }
     }else if(event.kind==TraceEvent::Kind::Branch) {
@@ -44,7 +53,9 @@ Result<PortableLowering> lower_trace(const ExecutionResult& execution) {
   lowering.program.nodes.back().control=schedrow::ControlFlow::Return;
   if(ordered)lowering.program.dependencies.push_back({*ordered,id.value(),schedrow::DepKind::Ordering,0});lowering.program.outputs={*execution.result_value};
   uint32_t rule=0;
-  const std::map<std::string,size_t> operators{{"const",0},{"add",2},{"sub",2},{"mul",2},{"neg",1},{"eq",2},{"lt",2},{"guard_zero",1},{"guard_nonzero",1},{"ret",1}};
+  std::map<std::string,size_t> operators{{"const",0},{"guard_zero",1},{"guard_nonzero",1},{"ret",1}};
+  for (const auto& primitive : detail::primitives)
+    operators.emplace(primitive.name, primitive.arity);
   for(auto& [op,arity]:operators) {
     auto instruction=op=="const"?"const.i64":op=="ret"?"ret":op.starts_with("guard_")?op:"checked."+op+".i64";
     lowering.patterns.push_back({rule++,op,op,instruction,std::vector<std::string>(arity,"i64"),1,{},true});

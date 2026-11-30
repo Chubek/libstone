@@ -1,6 +1,8 @@
 #include "value.hpp"
 
 #include <cmath>
+#include <limits>
+#include <locale>
 #include <sstream>
 
 namespace limestone::traceml::lang {
@@ -13,16 +15,17 @@ std::shared_ptr<Type> make_type(TypeKind kind, std::string name = {}) {
   return type;
 }
 
-ValueRef make_value(TypeRef type) {
+std::shared_ptr<Value> make_value(TypeRef type) {
   auto value = std::make_shared<Value>();
   value->type = std::move(type);
   return value;
 }
 
-ValueRef make_value_owned(std::shared_ptr<Type> type) {
-  auto value = std::make_shared<Value>();
-  value->type = std::move(type);
-  return value;
+bool valid_labels(const std::vector<std::string>& labels) {
+  std::unordered_set<std::string_view> seen;
+  for (const auto& label : labels)
+    if (label.empty() || !seen.insert(label).second) return false;
+  return true;
 }
 
 } // namespace
@@ -79,6 +82,9 @@ Result<TypeRef> record_type(std::string name, std::vector<std::string> labels,
   if (labels.size() != fields.size())
     return Result<TypeRef>::err({Error::Code::InvalidArgument,
                                  "record labels and fields disagree"});
+  if (!valid_labels(labels))
+    return Result<TypeRef>::err({Error::Code::InvalidArgument,
+                                 "record labels must be nonempty and unique"});
   for (const auto& field : fields)
     if (!field) return Result<TypeRef>::err({Error::Code::InvalidArgument,
                                              "record field has no type"});
@@ -94,6 +100,9 @@ Result<TypeRef> union_type(std::string name, std::vector<std::string> tags,
   if (tags.empty() || tags.size() != payloads.size())
     return Result<TypeRef>::err({Error::Code::InvalidArgument,
                                  "union tags and payloads disagree"});
+  if (!valid_labels(tags))
+    return Result<TypeRef>::err({Error::Code::InvalidArgument,
+                                 "union tags must be nonempty and unique"});
   for (const auto& payload : payloads)
     if (!payload) return Result<TypeRef>::err({Error::Code::InvalidArgument,
                                                "union payload has no type"});
@@ -155,7 +164,8 @@ std::string type_signature(const TypeRef& type) {
       std::string out = "r(" + type->name + ":";
       for (size_t i = 0; i < type->fields.size(); ++i) {
         if (i) out += ",";
-        out += type->labels[i] + "=" + type_signature(type->fields[i]);
+        out += (i < type->labels.size() ? type->labels[i] : "?") +
+               "=" + type_signature(type->fields[i]);
       }
       return out + ")";
     }
@@ -163,7 +173,8 @@ std::string type_signature(const TypeRef& type) {
       std::string out = "u(" + type->name + ":";
       for (size_t i = 0; i < type->fields.size(); ++i) {
         if (i) out += ",";
-        out += type->labels[i] + "=" + type_signature(type->fields[i]);
+        out += (i < type->labels.size() ? type->labels[i] : "?") +
+               "=" + type_signature(type->fields[i]);
       }
       return out + ")";
     }
@@ -176,32 +187,32 @@ bool Value::operator==(const Value& other) const { return equal(*this, other); }
 ValueRef make_void() { return make_value(void_type()); }
 ValueRef make_bool(bool value) {
   auto result = make_value(bool_type());
-  const_cast<Value&>(*result).boolean = value;
+  result->boolean = value;
   return result;
 }
 ValueRef make_int(int64_t value) {
   auto result = make_value(int_type());
-  const_cast<Value&>(*result).integer = value;
+  result->integer = value;
   return result;
 }
 ValueRef make_float(double value) {
   auto result = make_value(float_type());
-  const_cast<Value&>(*result).real = value;
+  result->real = value;
   return result;
 }
 ValueRef make_string(std::string value) {
   auto result = make_value(string_type());
-  const_cast<Value&>(*result).text = std::move(value);
+  result->text = std::move(value);
   return result;
 }
 ValueRef make_function(std::string name, uint64_t handle) {
   auto result = make_value(function_type(std::move(name)));
-  const_cast<Value&>(*result).handle = handle;
+  result->handle = handle;
   return result;
 }
 ValueRef make_handle(std::string name, uint64_t handle) {
   auto result = make_value(handle_type(std::move(name)));
-  const_cast<Value&>(*result).handle = handle;
+  result->handle = handle;
   return result;
 }
 Result<ValueRef> make_tuple(std::vector<ValueRef> items) {
@@ -215,7 +226,7 @@ Result<ValueRef> make_tuple(std::vector<ValueRef> items) {
   auto type = tuple_type(std::move(fields));
   if (!type) return Result<ValueRef>::err(type.error());
   auto value = make_value(type.value());
-  const_cast<Value&>(*value).items = std::move(items);
+  value->items = std::move(items);
   return Result<ValueRef>::ok(value);
 }
 Result<ValueRef> make_record(std::string name, std::vector<std::string> labels,
@@ -230,7 +241,7 @@ Result<ValueRef> make_record(std::string name, std::vector<std::string> labels,
   auto type = record_type(std::move(name), std::move(labels), std::move(fields));
   if (!type) return Result<ValueRef>::err(type.error());
   auto value = make_value(type.value());
-  const_cast<Value&>(*value).items = std::move(items);
+  value->items = std::move(items);
   return Result<ValueRef>::ok(value);
 }
 Result<ValueRef> make_union(std::string name, uint32_t tag, ValueRef payload) {
@@ -240,8 +251,19 @@ Result<ValueRef> make_union(std::string name, uint32_t tag, ValueRef payload) {
   auto type = union_type(std::move(name), std::move(labels), {payload->type});
   if (!type) return Result<ValueRef>::err(type.error());
   auto value = make_value(type.value());
-  const_cast<Value&>(*value).tag = tag;
-  const_cast<Value&>(*value).items.push_back(std::move(payload));
+  value->tag = tag;
+  value->items.push_back(std::move(payload));
+  return Result<ValueRef>::ok(value);
+}
+
+Result<ValueRef> make_union(TypeRef type, uint32_t tag, ValueRef payload) {
+  if (!type || type->kind != TypeKind::Union || tag >= type->fields.size() ||
+      !type->fields[tag] || !payload || !same_type(type->fields[tag], payload->type))
+    return Result<ValueRef>::err({Error::Code::InvalidArgument,
+                                  "invalid union tag or payload type"});
+  auto value = make_value(std::move(type));
+  value->tag = tag;
+  value->items.push_back(std::move(payload));
   return Result<ValueRef>::ok(value);
 }
 
@@ -290,8 +312,11 @@ bool equal(const Value& a, const Value& b) {
       break;
   }
   for (size_t i = 0; i < a.items.size(); ++i) {
-    if (!a.items[i] || !b.items[i]) return a.items[i] == b.items[i];
-    if (!equal(*a.items[i], *b.items[i])) return false;
+    if (!a.items[i] || !b.items[i]) {
+      if (a.items[i] != b.items[i]) return false;
+    } else if (!equal(*a.items[i], *b.items[i])) {
+      return false;
+    }
   }
   return true;
 }
@@ -303,10 +328,12 @@ std::string print(const Value& value) {
     case ValueKind::Int: return std::to_string(value.integer);
     case ValueKind::Float: {
       std::ostringstream out;
-      out.precision(17);
+      out.imbue(std::locale::classic());
+      out.precision(std::numeric_limits<double>::max_digits10);
       out << value.real;
       std::string text = out.str();
-      if (text.find_first_of(".eE") == std::string::npos) text += ".0";
+      if (std::isfinite(value.real) && text.find_first_of(".eE") == std::string::npos)
+        text += ".0";
       return text;
     }
     case ValueKind::String: return value.text;

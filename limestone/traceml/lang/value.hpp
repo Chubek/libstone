@@ -10,9 +10,8 @@
 // Design rules:
 //   * Types are immutable and shared; values are immutable and shared.
 //   * Every value carries its type. There is no untyped cell at this level.
-//   * Representation is explicit and serializable: no pointers in the data
-//     model, only indices and shared owners.
-//   * Numeric widths are those of the declared type, not of the host.
+//   * Runtime identities are opaque, and must not be serialized as live handles.
+//   * Int is signed 64-bit; Float uses the host C++ double representation.
 
 #include "../../limestone/foundation.hpp"
 
@@ -85,6 +84,9 @@ Result<ValueRef> make_tuple(std::vector<ValueRef> items);
 Result<ValueRef> make_record(std::string name, std::vector<std::string> labels,
                              std::vector<ValueRef> items);
 Result<ValueRef> make_union(std::string name, uint32_t tag, ValueRef payload);
+// Constructs a variant of a declared union. The zero-based tag selects one
+// payload type; every variant of that union retains the same TypeRef.
+Result<ValueRef> make_union(TypeRef type, uint32_t tag, ValueRef payload);
 
 ValueKind kind_of(const Value& value);
 bool is_truthy(const Value& value);

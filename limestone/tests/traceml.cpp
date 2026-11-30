@@ -1,5 +1,6 @@
 #include "test.hpp"
 #include "traceml.hpp"
+#include "traceml/lang/value.hpp"
 
 int main(){return test_main([]{
   using namespace limestone;
@@ -35,6 +36,19 @@ int main(){return test_main([]{
   CHECK(std::count_if(lowering.program.nodes.begin(),lowering.program.nodes.end(),[](auto& n){return n.op=="add";})==0);
   auto false_path=take(traceml::execute(take(traceml::compile("(if 0 100 (add 2 3))"))));CHECK(false_path.value==5);take(traceml::lower_trace(false_path));
   auto corrupt=execution;for(auto& event:corrupt.trace)if(event.kind==traceml::TraceEvent::Kind::Primitive){event.result=1000;break;}fails(traceml::lower_trace(corrupt),Error::Code::Conflict);
+  corrupt=execution;
+  corrupt.trace.front().kind=static_cast<traceml::TraceEvent::Kind>(255);
+  fails(traceml::lower_trace(corrupt),Error::Code::Conflict);
+  namespace lang = traceml::lang;
+  const auto choice = take(lang::union_type("Number", {"integer", "floating"},
+                                            {lang::int_type(), lang::float_type()}));
+  const auto integer = take(lang::make_union(choice, 0, lang::make_int(42)));
+  const auto floating = take(lang::make_union(choice, 1, lang::make_float(42.0)));
+  CHECK(lang::same_type(integer->type, floating->type));
+  CHECK(!lang::equal(*integer, *floating));
+  fails(lang::make_union(choice, 1, lang::make_int(42)), Error::Code::InvalidArgument);
+  fails(lang::record_type("Duplicate", {"x", "x"}, {lang::int_type(), lang::int_type()}),
+        Error::Code::InvalidArgument);
   traceml::ExecutionOptions trace_options;trace_options.event_limit=1;fails(traceml::execute(traced,trace_options),Error::Code::ResourceLimit);
   trace_options.event_limit=100;trace_options.cancelled=[] {return true;};fails(traceml::execute(traced,trace_options),Error::Code::ResourceLimit);
   trace_options.cancelled={};trace_options.record_trace=false;size_t observed=0;trace_options.observer=[&](auto&){++observed;};CHECK(take(traceml::execute(traced,trace_options)).trace.empty()&&observed>0);
