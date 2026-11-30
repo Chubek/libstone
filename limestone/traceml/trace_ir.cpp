@@ -1,6 +1,7 @@
 #include "trace_ir.hpp"
 
 #include "cesk_theta.hpp"
+#include "integer_ops.h"
 
 #include <bit>
 #include <limits>
@@ -21,8 +22,9 @@ constexpr const char* names[]{
   "guard_type", "call", "jump", "return", "exit", "load_operand", "push_operand",
   "drop_operands", "load_local", "store_local", "load_flag", "set_flag",
   "set_output", "advance", "finish", "replace_operands",
+  "checked_add", "checked_sub", "checked_mul", "checked_neg",
 };
-static_assert(std::size(names) == static_cast<size_t>(Op::ReplaceOperands) + 1);
+static_assert(std::size(names) == static_cast<size_t>(Op::CheckedNeg) + 1);
 
 constexpr bool is_guard(Op op) { return op == Op::Guard || op == Op::GuardTrue; }
 constexpr bool is_exit(Op op) { return is_guard(op) || op == Op::Exit; }
@@ -31,15 +33,17 @@ uint32_t exit_id(const Inst& inst) {
   return inst.op == Op::Exit ? static_cast<uint32_t>(inst.imm) : inst.aux;
 }
 
-bool is_arithmetic(Op op) { return op >= Op::Add && op <= Op::Shr; }
+bool is_checked(Op op) { return op >= Op::CheckedAdd && op <= Op::CheckedNeg; }
+bool is_arithmetic(Op op) { return (op >= Op::Add && op <= Op::Shr) || is_checked(op); }
 
 bool is_total(Op op) {
   return op == Op::Nop || op == Op::ConstInt || op == Op::ConstBool || op == Op::Copy ||
-         (is_arithmetic(op) && op != Op::Div && op != Op::Mod && op != Op::Shl && op != Op::Shr);
+         (is_arithmetic(op) && !is_checked(op) &&
+          op != Op::Div && op != Op::Mod && op != Op::Shl && op != Op::Shr);
 }
 
 size_t arity(Op op) {
-  if (is_arithmetic(op)) return op == Op::Neg || op == Op::Not ? 1 : 2;
+  if (is_arithmetic(op)) return op == Op::Neg || op == Op::Not || op == Op::CheckedNeg ? 1 : 2;
   switch (op) {
     case Op::Copy: case Op::StoreSlot: case Op::StoreStack: case Op::Guard:
     case Op::GuardTrue: case Op::Return: case Op::PushOperand: case Op::StoreLocal:
@@ -176,6 +180,13 @@ GuardMap verify_code(const Trace& trace) {
 std::optional<Cell> evaluate(Op op, Cell a, Cell b) {
   const auto ua = static_cast<uint64_t>(a), ub = static_cast<uint64_t>(b);
   switch (op) {
+    case Op::CheckedAdd: case Op::CheckedSub: case Op::CheckedMul: case Op::CheckedNeg: {
+      constexpr uint32_t operations[]{TRACEML_ADD, TRACEML_SUB, TRACEML_MUL, TRACEML_NEG};
+      Cell result;
+      const auto index = static_cast<unsigned>(op) - static_cast<unsigned>(Op::CheckedAdd);
+      if (traceml_integer_op(operations[index], a, b, &result) != TRACEML_OK) return {};
+      return result;
+    }
     case Op::Add: return std::bit_cast<Cell>(ua + ub);
     case Op::Sub: return std::bit_cast<Cell>(ua - ub);
     case Op::Mul: return std::bit_cast<Cell>(ua * ub);
@@ -275,7 +286,8 @@ TraceRun execute_code(const Trace& trace, cesk_theta::MachineState& state, const
 
     if (is_arithmetic(inst.op)) {
       const auto value = evaluate(inst.op, input(0), inst.inputs.size() == 2 ? input(1) : 0);
-      if (!value) fail(Code::InvalidArgument, i, "invalid division, remainder or shift");
+      if (!value) fail(Code::InvalidArgument, i, is_checked(inst.op)
+                        ? "signed integer overflow" : "invalid division, remainder or shift");
       put(*value);
     } else if (is_exit(inst.op)) {
       if (inst.op == Op::Exit || !guard_passes(inst, input(0))) {
@@ -347,7 +359,7 @@ bool is_terminator(Op op) {
 }
 
 bool has_result(Op op) {
-  return (op >= Op::ConstInt && op <= Op::LoadSlot) || op == Op::LoadStack ||
+  return is_checked(op) || (op >= Op::ConstInt && op <= Op::LoadSlot) || op == Op::LoadStack ||
          op == Op::Call || op == Op::LoadOperand || op == Op::LoadLocal || op == Op::LoadFlag;
 }
 

@@ -8,6 +8,35 @@ traceml_ast_document_t traceml_parse_source(const char*,traceml_ast_arena*,size_
 
 namespace limestone::traceml::detail {
 namespace {
+constexpr bool decimal(char c) {return c>='0'&&c<='9';}
+}
+
+// Keep decimal forms as atoms for the typed frontend. The legacy frontend
+// still sees the original spelling, as it does for other symbols.
+bool float_spelling(std::string_view text) {
+  if (text.starts_with('-') || text.starts_with('+')) text.remove_prefix(1);
+  const auto consume_digits = [&] {
+    size_t count = 0;
+    while (count < text.size() && decimal(text[count])) ++count;
+    text.remove_prefix(count);
+    return count;
+  };
+  size_t digits = consume_digits();
+  const bool point = text.starts_with('.');
+  if (point) {
+    text.remove_prefix(1);
+    digits += consume_digits();
+  }
+  if (digits == 0) return false;
+  if (text.starts_with('e') || text.starts_with('E')) {
+    text.remove_prefix(1);
+    if (text.starts_with('-') || text.starts_with('+')) text.remove_prefix(1);
+    return consume_digits() != 0 && text.empty();
+  }
+  return point && text.empty();
+}
+
+namespace {
 struct Arena {
   traceml_ast_arena data;
   Arena() {traceml_ast_arena_init(&data);}
@@ -24,7 +53,6 @@ struct Locations {
     return {code,"TraceML "+std::to_string(line)+":"+std::to_string(column)+": "+std::move(message)};
   }
 };
-constexpr bool decimal(char c) {return c>='0'&&c<='9';}
 std::shared_ptr<Expr> convert(const traceml_ast_expr_node* node,const Locations& locations) {
   auto expr=std::make_shared<Expr>();
   expr->offset=node->offset;
@@ -45,7 +73,8 @@ std::shared_ptr<Expr> convert(const traceml_ast_expr_node* node,const Locations&
       if(parsed.ec!=std::errc{})
         throw locations.error(node->offset,"integer out of range");
     }else {
-      if(decimal(text.front()))throw locations.error(node->offset,"invalid symbol");
+      if(decimal(text.front())&&!float_spelling(text))
+        throw locations.error(node->offset,"invalid symbol");
       expr->kind=Expr::Kind::Symbol;
       expr->atom=text;
     }

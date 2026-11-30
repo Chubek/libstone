@@ -9,6 +9,33 @@ workers developed in separate Git worktrees. The [baseline audit](COORDINATION/B
 [implementation ledger](COORDINATION/STATUS.md), and
 [IPC record](COORDINATION/messages.jsonl) describe the work and its boundaries.
 
+## Follow-up: automatic native replay and bridges
+
+The tape engine can now execute recorded AMD64 scalar segments automatically
+(`native_loops`) and record alternate paths from repeated side exits
+(`bridge_threshold`). Native and prebound segments can alternate inside one
+recorded path. Native guard exits publish the exact committed guest prefix:
+live operand cells and depth, lexical store updates, flag, output, and resume
+PC. The rest of the machine state stays live across the native boundary,
+including caller stack cells and tags, environments, continuations, heap and
+closure records. Native calls, allocation, and tagged-value arithmetic are
+outside the scalar emitter; those steps still run through the CESK kernel.
+
+The typed frontend now lowers booleans, floats, tuples, records and tagged
+unions to CESK and converts their completed results to language values. It
+also checks recursive lambda bindings, mutation of evaluated bindings,
+and exhaustive match arms. The legacy source evaluator and pure C99
+path retain their prior contract.
+
+The new differential test compares entire states, side-exit records, GC
+counts, and guest steps across interpreter, prebound replay, and native
+replay. It also checks precise suspension, callback timing, and fault
+diagnostics. See the [runtime documentation](README.md#cesk-theta-loop-metatracing)
+for the options and fallback rules. The follow-up build passed all 19
+TraceML tests; the full Limestone run passed 92 of 93 tests, with the same
+installed Wasm consumer failure. The sections below describe the original
+six-worker integration and its measured benchmark.
+
 ## Implemented and verified
 
 | Area | What is executable |

@@ -58,6 +58,7 @@ enum class Op : uint8_t {
   Advance,      // pc = imm after the preceding operations commit one CESK step
   Finish,       // complete with no result (result field is zero)
   ReplaceOperands, // replace imm top frame operands with inputs[0] (imm > 0)
+  CheckedAdd, CheckedSub, CheckedMul, CheckedNeg,
 };
 
 const char* op_name(Op op);

@@ -28,7 +28,8 @@ install(TARGETS ${limestone_install_targets} EXPORT LimestoneTargets
 foreach(component IN ITEMS limestone metacode schedrow regtl limeburg unisel bin2bin tunah traceml exolayer parsers wasmutils)
   set(private_headers)
   if(component STREQUAL "traceml")
-    set(private_headers PATTERN "runtime.h" EXCLUDE PATTERN "integer_ops.h" EXCLUDE PATTERN "primitives.hpp" EXCLUDE)
+    set(private_headers PATTERN "runtime.h" EXCLUDE PATTERN "integer_ops.h" EXCLUDE
+      PATTERN "primitives.hpp" EXCLUDE PATTERN "native_loop.hpp" EXCLUDE)
   elseif(component STREQUAL "wasmutils")
     set(private_headers PATTERN "CLI.hpp" EXCLUDE PATTERN "WASM-Operations.hpp" EXCLUDE
       PATTERN "WASM-SIMD.hpp" EXCLUDE)

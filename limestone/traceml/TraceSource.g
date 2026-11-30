@@ -21,7 +21,7 @@ traceml_source: forms { $$ = traceml_ast_make_document(trace_arena, trace_items(
 forms: forms expression { $$ = trace_append($1, $2); }
      | expression { $$ = trace_append(NULL, $1); };
 expression: '(' forms ')' { $$ = traceml_ast_List(trace_arena, trace_items($2), trace_offset(save)); }
-          | /[A-Za-z0-9_+*\/=<>!?-]+/ { $$ = trace_atom($1, trace_offset(save)); };
+          | /[A-Za-z0-9_+*\/=<>!?#.-]+/ { $$ = trace_atom($1, trace_offset(save)); };
 %%
 static size_t trace_offset(GLRParser p) {
   glr_skip(&p);

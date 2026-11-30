@@ -75,13 +75,14 @@ static_assert(sizeof(size_t) == 8 && sizeof(int64_t*) == 8);
 constexpr int64_t bounds_fault = -1;
 constexpr int64_t division_fault = -2;
 constexpr int64_t shift_fault = -3;
+constexpr int64_t overflow_fault = -4;
 
 // The lowering uses only volatile registers: rdi is TraceContext*, rsi is
 // the private spill frame, rax/rcx are operands, rdx is a temporary (or the
 // implicit high dividend/remainder). There are no native calls or stack pushes.
 enum Reg : uint8_t { rax = 0, rcx = 1, rdx = 2, rsi = 6, rdi = 7 };
 enum Condition : uint8_t {
-  equal = 4, not_equal = 5, below_equal = 6, above = 7,
+  overflow = 0, equal = 4, not_equal = 5, below_equal = 6, above = 7,
   less = 12, greater_equal = 13, less_equal = 14, greater = 15
 };
 
@@ -196,11 +197,12 @@ public:
     emit_fault(bounds_, bounds_fault, "bounds fault");
     emit_fault(division_, division_fault, "division fault");
     emit_fault(shift_, shift_fault, "shift fault");
+    emit_fault(overflow_, overflow_fault, "overflow fault");
   }
 
 private:
   std::unordered_map<uint32_t, const GuardInfo*> guards_;
-  Label bounds_, division_, shift_;
+  Label bounds_, division_, shift_, overflow_;
 
   void address_cell(bool store, uint64_t index, bool check) {
     constexpr auto max_index = (std::numeric_limits<std::ptrdiff_t>::max() / sizeof(int64_t)) - 1;
@@ -305,10 +307,10 @@ private:
       case Op::ConstInt: out.immediate(rax, inst.imm); break;
       case Op::ConstBool: out.immediate(rax, inst.imm != 0); break;
       case Op::Copy: break;
-      case Op::Add: out.reg(0x01, rcx, rax); break;
-      case Op::Sub: out.reg(0x29, rcx, rax); break;
-      case Op::Mul: out.emit({0x48, 0x0f, 0xaf, 0xc1}); break; // imul rax, rcx
-      case Op::Neg: out.emit({0x48, 0xf7, 0xd8}); break; // neg rax
+      case Op::Add: case Op::CheckedAdd: out.reg(0x01, rcx, rax); break;
+      case Op::Sub: case Op::CheckedSub: out.reg(0x29, rcx, rax); break;
+      case Op::Mul: case Op::CheckedMul: out.emit({0x48, 0x0f, 0xaf, 0xc1}); break; // imul
+      case Op::Neg: case Op::CheckedNeg: out.emit({0x48, 0xf7, 0xd8}); break; // neg
       case Op::Div: case Op::Mod: divide(inst.op == Op::Mod); break;
       case Op::Eq: case Op::Ne: case Op::Lt: case Op::Le: case Op::Gt: case Op::Ge: {
         constexpr Condition cc[]{equal, not_equal, less, less_equal, greater, greater_equal};
@@ -343,6 +345,8 @@ private:
         throw Error{Error::Code::Unsupported,
                     std::string("TraceML JIT cannot lower ") + trace_ir::op_name(inst.op)};
     }
+    if (inst.op >= Op::CheckedAdd && inst.op <= Op::CheckedNeg)
+      out.branch(overflow, overflow_);
     out.save(inst.dst);
   }
 };
@@ -479,6 +483,8 @@ Result<Outcome> run(const CompiledTrace& compiled, TraceContext& context) {
       return Result<Outcome>::err({Error::Code::InvalidArgument, "TraceML JIT invalid signed division or remainder"});
     case shift_fault:
       return Result<Outcome>::err({Error::Code::InvalidArgument, "TraceML JIT shift count is outside [0, 63]"});
+    case overflow_fault:
+      return Result<Outcome>::err({Error::Code::InvalidArgument, "TraceML JIT signed integer overflow"});
     default: break;
   }
   if (status > 0 && status <= std::numeric_limits<uint32_t>::max()) {

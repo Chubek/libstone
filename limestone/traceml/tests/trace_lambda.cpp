@@ -50,6 +50,8 @@ void execution() {
   result_is("((lambda x 42) (add 9223372036854775807 1))", 42);
   result_is("(if (eq (neg -2) 2) 42 (neg -9223372036854775808))", 42);
   result_is("(if (lt 4 3) (neg -9223372036854775808) 42)", 42);
+  result_is("((lambda n (if n 42 0)) 5)", 42);
+  result_is("((lambda n (add (if n 40 0) n)) 2)", 42);
   result_is("((if 1 (lambda a 42) (lambda strict a 0)) (neg -9223372036854775808))",
             42, false);
   result_is("((lambda strict f (f 40)) (lambda x (add x 2)))", 42, false);
@@ -140,12 +142,28 @@ void verification() {
   broken.nodes.back().operands[0] = broken.nodes.size() - 1;
   require(!tl::verify(broken), "accepted cyclic operand reference");
   broken = module;
-  broken.function_types.front().result = 1;
+  // Every derived type must only reference earlier entries.
+  const auto derived = std::find_if(broken.types.begin() + 4, broken.types.end(),
+                                    [](const tl::TypeNode& type) {
+                                      return type.kind == tl::TypeKind::Function;
+                                    });
+  require(derived != broken.types.end(), "module has no function type");
+  derived->result = static_cast<tl::TypeId>(derived - broken.types.begin());
   require(!tl::verify(broken), "accepted cyclic function type");
 
-  const auto function = lang::lower_to_cesk(take(tl::compile("(lambda x x)")));
-  require(!function && function.error().code == Error::Code::Unsupported,
-          "function-valued main must be Unsupported");
+  broken = take(tl::compile("(lambda strict x (set! x 42))"));
+  broken.nodes.back().evaluation = tl::Evaluation::ByName;
+  require(!tl::verify(broken), "accepted assignment to a by-name IR binding");
+  broken = take(tl::compile("(let f 1 f)"));
+  broken.nodes.back().op = tl::Op::LetRec;
+  require(!tl::verify(broken), "accepted non-lambda letrec initializer in IR");
+
+  // A function-valued entry is legal: the typed result exposes the closure.
+  const auto function_module = take(tl::compile("(lambda x x)"));
+  const auto function = take(lang::lower_to_cesk(function_module));
+  const auto closure = take(lang::execute_typed(function_module, function));
+  require(lang::kind_of(*closure) == lang::ValueKind::Function,
+          "function-valued main did not produce a closure");
 }
 
 } // namespace

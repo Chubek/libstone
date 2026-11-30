@@ -1,6 +1,7 @@
 #pragma once
 
 #include "../cesk_theta.hpp"
+#include "value.hpp"
 #include "tracelambda.hpp"
 
 namespace limestone::traceml::lang {
@@ -24,15 +25,24 @@ public:
   std::span<const TapeOrigin> source_map() const { return source_map_; }
 };
 
-// Verifies both IR boundaries. All top-level forms are evaluated in order;
-// the final form must produce an integer. No source code is run at lowering
-// time. Each emitted instruction has one entry in the source map.
+// Verifies both IR boundaries. All top-level forms are evaluated in order and
+// the final form supplies the result. No source code is run at lowering time.
+// Each emitted instruction has one entry in the source map.
 Result<LoweredTape> lower_to_cesk(const tracelambda::Module&);
 
 // Executes with typed closure identities and a fresh stack. A finished
-// execution leaves one integer on the operand stack. Source locations are
+// execution leaves one value on the operand stack. Source locations are
 // prepended to errors carrying a CESK PC; the underlying error code survives.
 Result<cesk_theta::ExecutionResult> execute(const LoweredTape&,
                                            const cesk_theta::ExecutionOptions& = {});
+
+// Converts the single final machine value back into the typed value model.
+Result<lang::ValueRef> result_value(const tracelambda::Module&,
+                                    const cesk_theta::ExecutionResult&);
+
+// Executes and converts the result. Aggregates, floats and closures are
+// reconstructed from the live heap and closure tables.
+Result<lang::ValueRef> execute_typed(const tracelambda::Module&, const LoweredTape&,
+                                     const cesk_theta::ExecutionOptions& = {});
 
 } // namespace limestone::traceml::lang

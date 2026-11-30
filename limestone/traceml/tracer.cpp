@@ -28,6 +28,10 @@ std::optional<Op> arithmetic(Opcode opcode) {
     case Opcode::BitXor: return Op::BitXor;
     case Opcode::Shl: return Op::Shl;
     case Opcode::Shr: return Op::Shr;
+    case Opcode::CheckedAdd: return Op::CheckedAdd;
+    case Opcode::CheckedSub: return Op::CheckedSub;
+    case Opcode::CheckedMul: return Op::CheckedMul;
+    case Opcode::CheckedNeg: return Op::CheckedNeg;
     default: return std::nullopt;
   }
 }
@@ -96,7 +100,7 @@ void lower_step(Trace& trace, const StepObservation& step) {
   };
 
   if (const auto op = arithmetic(opcode)) {
-    const auto count = opcode == Opcode::Neg ? 1 : 2;
+    const auto count = opcode == Opcode::Neg || opcode == Opcode::CheckedNeg ? 1 : 2;
     std::vector<uint32_t> inputs{emit(Op::LoadOperand, {}, count - 1)};
     if (count == 2) inputs.push_back(emit(Op::LoadOperand));
     const auto result = emit(*op, std::move(inputs));

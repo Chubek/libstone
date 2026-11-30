@@ -1,10 +1,12 @@
 #include "cesk_theta.hpp"
+#include "native_loop.hpp"
 #include "integer_ops.h"
 
 #include <algorithm>
 #include <bit>
 #include <limits>
 #include <map>
+#include <utility>
 
 namespace limestone::traceml::cesk_theta {
 class Suspension {
@@ -72,7 +74,7 @@ void verify_tape(std::span<const Instruction> tape, size_t lexical_limit, size_t
       if (value < 0 || static_cast<uint64_t>(value) >= tape.size())
         fail(pc, "control target outside instruction tape");
     };
-    if (op > Opcode::TailApply3)
+    if (op > Opcode::Dup)
       fail(pc, "unknown opcode");
     if (op != Opcode::Branch && alternative != 0)
       fail(pc, "unexpected alternative operand");
@@ -147,6 +149,27 @@ Value stack_at(const MachineState& state, size_t index) {
 Cell as_integer(const MachineState& state, Value value) {
   if (value.kind != Kind::Integer) fail(state.pc, "expected integer operand");
   return value.cell;
+}
+
+double as_float(const MachineState& state, Value value) {
+  if (value.kind != Kind::Heap || value.cell < 0 ||
+      static_cast<uint64_t>(value.cell) >= state.heap.size())
+    fail(state.pc, "expected float operand");
+  const auto& object = state.heap[static_cast<size_t>(value.cell)];
+  if (object.kind != MachineState::HeapObject::Kind::Float || object.fields.size() != 1)
+    fail(state.pc, "expected float operand");
+  return std::bit_cast<double>(object.fields[0]);
+}
+
+static_assert(sizeof(double) == sizeof(Cell) && std::numeric_limits<double>::is_iec559);
+
+Value allocate_float(MachineState& state, Cell bits) {
+  MachineState::HeapObject object;
+  object.kind = MachineState::HeapObject::Kind::Float;
+  object.fields.push_back(bits);
+  const auto handle = static_cast<Cell>(state.heap.size());
+  state.heap.push_back(std::move(object));
+  return {handle, Kind::Heap};
 }
 
 struct Transition {
@@ -339,6 +362,62 @@ Transition transition(MachineState& state, const Instruction& ins, const TraceSt
     return {replay ? replay->successor : static_cast<size_t>(ins.operand)};
   } else if constexpr (Op == Opcode::Stop) {
     return {next};
+  } else if constexpr (Op == Opcode::Bind) {
+    require_inputs(state, 1);
+    check_limit(state.store.size(), 1, limits.store, "store limit reached", true);
+    check_limit(state.environment.size(), 1, limits.environment, "environment limit reached");
+    const auto value = stack_at(state, state.stack.size() - 1);
+    const auto address = state.store.size();
+    if (value.kind != Kind::Integer) state.store_tags.emplace(address, value.kind);
+    state.store.push_back(value.cell);
+    state.environment.push_back(address);
+    truncate(state, state.stack.size() - 1);
+  } else if constexpr (Op == Opcode::Unbind) {
+    if (state.environment.empty()) fail(state.pc, "unbind without a live binding");
+    state.environment.pop_back();
+  } else if constexpr (Op == Opcode::Dup) {
+    require_inputs(state, 1);
+    push(state, stack_at(state, state.stack.size() - 1), limits.stack);
+  } else if constexpr (Op == Opcode::BoxFloat) {
+    require_inputs(state, 1);
+    check_limit(state.heap.size(), 1, limits.heap, "heap limit reached", true);
+    const auto index = state.stack.size() - 1;
+    const auto bits = as_integer(state, stack_at(state, index));
+    set_value(state.stack, state.stack_tags, index, allocate_float(state, bits));
+  } else if constexpr (Op == Opcode::FNeg) {
+    require_inputs(state, 1);
+    check_limit(state.heap.size(), 1, limits.heap, "heap limit reached", true);
+    const auto index = state.stack.size() - 1;
+    const auto operand = as_float(state, stack_at(state, index));
+    set_value(state.stack, state.stack_tags, index, allocate_float(state, std::bit_cast<Cell>(-operand)));
+  } else if constexpr (Op == Opcode::FAdd || Op == Opcode::FSub || Op == Opcode::FMul ||
+                       Op == Opcode::FDiv || Op == Opcode::FEq || Op == Opcode::FLt ||
+                       Op == Opcode::FLe || Op == Opcode::FGt || Op == Opcode::FGe) {
+    require_inputs(state, 2);
+    const auto lhs = state.stack.size() - 2;
+    const auto a = as_float(state, stack_at(state, lhs));
+    const auto b = as_float(state, stack_at(state, lhs + 1));
+    if constexpr (Op == Opcode::FEq || Op == Opcode::FLt || Op == Opcode::FLe ||
+                  Op == Opcode::FGt || Op == Opcode::FGe) {
+      Cell result = 0;
+      if constexpr (Op == Opcode::FEq) result = a == b;
+      else if constexpr (Op == Opcode::FLt) result = a < b;
+      else if constexpr (Op == Opcode::FLe) result = a <= b;
+      else if constexpr (Op == Opcode::FGt) result = a > b;
+      else result = a >= b;
+      truncate(state, lhs + 1);
+      set_value(state.stack, state.stack_tags, lhs, {result});
+    } else {
+      check_limit(state.heap.size(), 1, limits.heap, "heap limit reached", true);
+      double result = 0;
+      if constexpr (Op == Opcode::FAdd) result = a + b;
+      else if constexpr (Op == Opcode::FSub) result = a - b;
+      else if constexpr (Op == Opcode::FMul) result = a * b;
+      else result = a / b;
+      const auto boxed = allocate_float(state, std::bit_cast<Cell>(result));
+      truncate(state, lhs + 1);
+      set_value(state.stack, state.stack_tags, lhs, boxed);
+    }
   } else {
     require_inputs(state, 2);
     const auto lhs = state.stack.size() - 2;
@@ -395,15 +474,21 @@ Handler dispatch(Opcode opcode) {
     CESK_HANDLER(Apply0); CESK_HANDLER(Swap); CESK_HANDLER(Drop);
     CESK_HANDLER(CheckedAdd); CESK_HANDLER(CheckedSub); CESK_HANDLER(CheckedMul); CESK_HANDLER(CheckedNeg);
     CESK_HANDLER(TailApply0); CESK_HANDLER(TailApply1); CESK_HANDLER(TailApply2); CESK_HANDLER(TailApply3);
+    CESK_HANDLER(BoxFloat); CESK_HANDLER(FAdd); CESK_HANDLER(FSub); CESK_HANDLER(FMul);
+    CESK_HANDLER(FDiv); CESK_HANDLER(FNeg); CESK_HANDLER(FEq); CESK_HANDLER(FLt);
+    CESK_HANDLER(FLe); CESK_HANDLER(FGt); CESK_HANDLER(FGe);
+    CESK_HANDLER(Bind); CESK_HANDLER(Unbind);
+    CESK_HANDLER(Dup);
 #undef CESK_HANDLER
   }
   throw Error{Error::Code::Internal, "CESK-Theta opcode was not verified"};
 }
 
-// Compile a closed recorded path to a predecoded array of handlers. Guards
+// Compile a recorded path to a predecoded array of handlers. Guards
 // are mandatory for exactly the control transfers that depend on red state.
 // Keep verification here so a recorder bug cannot install a partial trace.
-std::vector<Handler> compile_loop(const LoopTrace& trace, std::span<const Instruction> tape) {
+std::vector<Handler> compile_path(const LoopTrace& trace, std::span<const Instruction> tape,
+                                  size_t target) {
   std::vector<Handler> code;
   code.reserve(trace.steps.size());
   size_t pc = trace.header;
@@ -428,8 +513,8 @@ std::vector<Handler> compile_loop(const LoopTrace& trace, std::span<const Instru
     pc = step.successor;
     code.push_back(dispatch(op));
   }
-  if (code.empty() || pc != trace.header)
-    fail(trace.header, "trace does not close at its header", Error::Code::Internal);
+  if (code.empty() || pc != target)
+    fail(trace.header, "trace does not reach its target", Error::Code::Internal);
   return code;
 }
 
@@ -491,7 +576,7 @@ size_t compact(MachineState& state) {
     }
   }
 
-  const auto assign_indices = [dead](std::vector<size_t>& live) {
+  const auto assign_indices = [](std::vector<size_t>& live) {
     size_t size = 0;
     for (auto& index : live)
       if (index != dead) index = size++;
@@ -572,11 +657,67 @@ ExecutionResult run(std::shared_ptr<const Program> code, MachineState initial,
   verify_storage(state, options);
 
   const bool tracing = options.hot_threshold && options.max_trace_length && options.max_traces;
+  const bool native = options.native_loops && !options.cancelled && !options.step_observer;
+  using BridgeKey = std::tuple<size_t, size_t, size_t>; // root index, guard step, observed value
+  struct NativeSegment {
+    size_t length;
+    detail::NativeLoop code;
+  };
+  struct Replay {
+    std::vector<Handler> handlers;
+    std::map<size_t, NativeSegment> native;
+  };
+  struct Bridge {
+    LoopTrace path;
+    Replay replay;
+  };
+  struct Recording {
+    LoopTrace path;
+    size_t target;
+    std::optional<BridgeKey> bridge;
+    std::vector<size_t> depths;
+  };
   std::map<size_t, Header> headers;
-  std::optional<LoopTrace> recording;
-  std::vector<std::vector<Handler>> cache; // Parallel to result.traces.
+  std::optional<Recording> recording;
+  std::vector<Replay> cache; // Parallel to result.traces.
+  std::map<BridgeKey, size_t> bridge_hits;
+  std::map<BridgeKey, Bridge> bridges;
   std::optional<size_t> active_trace;
+  const Bridge* active_bridge = nullptr;
   size_t cursor = 0;
+  bool entering_bridge = false;
+
+  const auto install = [&](const Recording& entry) {
+    Replay replay{compile_path(entry.path, tape, entry.target), {}};
+    if (native) {
+      const std::span<const TraceStep> instructions = entry.path.steps;
+      for (size_t first = 0; first < instructions.size();) {
+        if (!detail::NativeLoop::supports(instructions[first].instruction.opcode)) {
+          ++first;
+          continue;
+        }
+        size_t end = first + 1;
+        while (end < instructions.size() &&
+               detail::NativeLoop::supports(instructions[end].instruction.opcode))
+          ++end;
+        auto compiled = detail::NativeLoop::compile(instructions[first].pc,
+          instructions.subspan(first, end - first), entry.depths[first]);
+        if (compiled) {
+          replay.native.emplace(first, NativeSegment{end - first, std::move(compiled.value())});
+          ++result.native_compilations;
+        } else {
+          ++result.native_rejections;
+        }
+        first = end;
+      }
+    }
+    return replay;
+  };
+  const auto finish_trace = [&] {
+    ++result.completed_trace_iterations;
+    active_bridge = nullptr;
+    active_trace.reset();
+  };
 
   const auto suspend = [&](SuspendReason reason, bool resumable = true) {
     result.suspended = reason;
@@ -613,7 +754,7 @@ ExecutionResult run(std::shared_ptr<const Program> code, MachineState initial,
   };
 
   for (;;) {
-    const auto pc = state.pc;
+    auto pc = state.pc;
     if (options.suspend_after_steps && result.steps == options.suspend_after_steps) {
       suspend(SuspendReason::Budget);
       return result;
@@ -621,7 +762,10 @@ ExecutionResult run(std::shared_ptr<const Program> code, MachineState initial,
     if (pc >= tape.size()) fail(pc, "fell off instruction tape without Stop");
     if (result.steps == options.step_limit)
       fail(pc, "execution step limit reached", Error::Code::ResourceLimit);
-    if (options.cancelled && options.cancelled()) {
+    // A bridge begins at the failed guard instruction, which has already
+    // been polled but has not committed. A native exit may have committed
+    // earlier steps, but native replay is disabled when callbacks are set.
+    if (!std::exchange(entering_bridge, false) && options.cancelled && options.cancelled()) {
       if (options.suspend_on_cancellation) {
         suspend(SuspendReason::Cancellation);
         return result;
@@ -638,23 +782,63 @@ ExecutionResult run(std::shared_ptr<const Program> code, MachineState initial,
     }
     if (active_trace) {
       const auto index = *active_trace;
-      const auto& recorded = result.traces[index].steps[cursor];
-      const auto outcome = step(cache[index][cursor], recorded.instruction, &recorded);
-      if (!outcome.side_exit) {
-        commit(pc, recorded.instruction, outcome, true);
-        if (++cursor == cache[index].size()) {
-          ++result.completed_trace_iterations;
-          active_trace.reset();
+      const auto& path = active_bridge ? active_bridge->path : result.traces[index];
+      const auto& replay = active_bridge ? active_bridge->replay : cache[index];
+      std::optional<Guard> actual;
+      size_t budget = options.step_limit - result.steps;
+      if (options.suspend_after_steps)
+        budget = std::min(budget, options.suspend_after_steps - result.steps);
+      if (const auto segment = replay.native.find(cursor);
+          segment != replay.native.end() && segment->second.length <= budget) {
+        if (const auto outcome = segment->second.code.run(state, options.limits.stack)) {
+          ++result.native_entries;
+          result.native_steps += outcome->committed;
+          result.traced_steps += outcome->committed;
+          result.steps += outcome->committed;
+          cursor += outcome->committed;
+          if (!outcome->actual) {
+            if (cursor == path.steps.size()) finish_trace();
+            continue;
+          }
+          actual = outcome->actual;
+          pc = state.pc;
         }
-        continue;
       }
-      result.side_exits.push_back({index, pc, result.steps, *recorded.guard, outcome.observed->expected});
+      const auto& recorded = path.steps[cursor];
+      if (!actual) {
+        const auto outcome = step(replay.handlers[cursor], recorded.instruction, &recorded);
+        if (!outcome.side_exit) {
+          commit(pc, recorded.instruction, outcome, true);
+          if (++cursor == path.steps.size()) finish_trace();
+          continue;
+        }
+        actual = outcome.observed;
+      }
+      result.side_exits.push_back({index, pc, result.steps, *recorded.guard, actual->expected});
+      if (!active_bridge && options.bridge_threshold) {
+        const BridgeKey key{index, cursor, actual->expected};
+        if (const auto it = bridges.find(key); it != bridges.end()) {
+          active_bridge = &it->second;
+          cursor = 0;
+          ++result.bridge_entries;
+          entering_bridge = true;
+          continue;
+        }
+        if (bridges.size() < options.max_bridges &&
+            (bridge_hits.contains(key) || bridge_hits.size() < options.max_bridges)) {
+          auto& hits = bridge_hits[key];
+          if (hits < options.bridge_threshold && ++hits == options.bridge_threshold)
+            recording.emplace(Recording{{pc, {}}, result.traces[index].header, key, {}});
+        }
+      }
+      active_bridge = nullptr;
       active_trace.reset();
       // The guard did not commit this instruction. Fall through to the
       // interpreter once at the same pc, without rechecking the guest budget.
     }
 
     const auto& ins = tape[pc];
+    if (native && recording) recording->depths.push_back(stack_inputs(state));
     const auto outcome = step(dispatch(ins.opcode), ins, nullptr);
     commit(pc, ins, outcome, false);
     if (outcome.suspended) {
@@ -670,13 +854,19 @@ ExecutionResult run(std::shared_ptr<const Program> code, MachineState initial,
       ++result.abandoned_recordings;
       recording.reset();
     } else if (recording) {
-      recording->steps.push_back({pc, state.pc, ins, outcome.observed});
-      if (state.pc == recording->header) {
-        cache.push_back(compile_loop(*recording, tape));
-        headers.at(recording->header).trace_index = result.traces.size();
-        result.traces.push_back(std::move(*recording));
+      recording->path.steps.push_back({pc, state.pc, ins, outcome.observed});
+      if (state.pc == recording->target) {
+        auto replay = install(*recording);
+        if (recording->bridge) {
+          bridges.emplace(*recording->bridge, Bridge{std::move(recording->path), std::move(replay)});
+          ++result.installed_bridges;
+        } else {
+          cache.push_back(std::move(replay));
+          headers.at(recording->path.header).trace_index = result.traces.size();
+          result.traces.push_back(std::move(recording->path));
+        }
         recording.reset();
-      } else if (recording->steps.size() == options.max_trace_length) {
+      } else if (recording->path.steps.size() == options.max_trace_length) {
         ++result.abandoned_recordings;
         recording.reset();
       }
@@ -687,7 +877,7 @@ ExecutionResult run(std::shared_ptr<const Program> code, MachineState initial,
       // within the budget remains interpreted rather than repeatedly retracing.
       if (!header.attempted && ++header.hits == options.hot_threshold) {
         header.attempted = true;
-        recording = LoopTrace{state.pc, {}};
+        recording.emplace(Recording{{state.pc, {}}, state.pc, {}, {}});
       }
     }
   }

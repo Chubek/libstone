@@ -128,10 +128,11 @@ wire format. The C ABI exposes its supported subset through feature discovery.
 `cesk_theta.hpp` adds a separate, typed instruction-tape runtime in
 `limestone::traceml::cesk_theta`. Link the same `Limestone::traceml` target.
 The original lazy evaluator remains available. The separate, verified
-[TraceLambda frontend and lowering](lang/TraceLambda.md) can emit CESK tapes
-for its checked integer and function subset, including explicit strict lambdas
-and call-by-name argument thunks. Tape instructions retain source provenance
-through a PC-to-source map.
+[TraceLambda frontend and lowering](lang/TraceLambda.md) emits CESK tapes
+for checked integers, booleans, binary64 floats, tuples, records, tagged
+unions and functions. It supports explicit strict lambdas, call-by-name
+argument thunks, recursive functions, and assignment to evaluated lexical
+bindings. Tape instructions retain a PC-to-source map.
 
 The instruction semantics follow the archived VMWeave
 [CESK description](../../.decomissioned/lapislazuli/VMCollection/CESK/CESK.vmw):
@@ -201,11 +202,40 @@ counts. The same budget and cancellation policy applies to both tiers; a guard
 that fails and falls back consumes only one guest step. A zero threshold, trace
 length limit, or trace-count limit disables metatracing.
 
-The automatic CESK tier has one recording attempt and at most one trace per
-header. Foreign calls, guest exceptions, and suspension instructions are trace
-barriers. For separately verified and executable structured traces, see
-`trace_ir.hpp` and `tracer.hpp`; those interfaces use pre-exit guards and their
-own operation budget.
+The automatic CESK tier records at most one primary path per header. Set
+`ExecutionOptions::bridge_threshold` to record an alternate path after that
+many failures at the same guard with the same observed outcome. A bridge
+starts before the failed instruction and ends at the original loop header.
+`max_bridges` bounds bridge candidates and installed bridges per run; a bridge
+that cannot close within the trace budget stays interpreted. Foreign calls,
+guest exceptions and explicit suspension instructions remain trace barriers.
+
+Set `ExecutionOptions::native_loops` to compile the scalar portions of recorded
+loops and bridges on supported AMD64 hosts. Calls, allocations and operations on
+tagged values can continue through prebound handlers within the same path.
+Native code runs one bounded segment at a time. At each successful handoff or
+failed guard, the tape PC, active stack depth and cells, touched lexical store
+cells, condition flag and output are published from a private frame. The
+environments, caller stack, tags, closures, heap and continuation records
+remain in the live CESK state. A guard exit can enter a bridge or resume the
+interpreter before the failed instruction. No executable memory is patched.
+
+Cancellation and step observers use prebound replay for exact per-instruction
+callback timing. A segment that would cross the execution or suspension budget,
+or cannot use the live operand frame, also uses prebound replay. A native
+arithmetic fault discards only private writes and uses portable replay for the
+guest diagnostic. `ExecutionResult` reports native steps, native entries and
+bridge entries independently of the portable path counters.
+
+```cpp
+cesk::ExecutionOptions options;
+options.native_loops = true;
+options.bridge_threshold = 2;
+auto run = cesk::execute(code, {}, options);
+```
+
+For externally constructed structured traces, see `trace_ir.hpp` and
+`tracer.hpp`; those interfaces have their own operation budget.
 
 ## Structured traces and native code
 
@@ -256,9 +286,10 @@ int main() {
 }
 ```
 
-The native compiler rejects loops, foreign calls, typed cells and recorded CESK
-paths that access hidden machine state. Guard recovery in the raw scalar ABI
-does not rebuild arbitrary closure, heap or continuation state.
+The standalone `jit::compile` interface rejects cyclic control flow, foreign
+calls, and IR that directly depends on hidden CESK state. Automatic tape
+execution lowers recorded scalar segments into this ABI; the engine retains
+the other components of the CESK state across native entry and exit.
 
 See [validation and benchmarks](docs/validation.md) for commands and
 [the implementation report](REPORT.md) for test results and capability boundaries.

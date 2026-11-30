@@ -38,6 +38,17 @@ enum class Opcode : uint8_t {
   // Consume arguments/callee, discard the current frame's remaining operands,
   // and enter the callee with the caller's existing continuation.
   TailApply0, TailApply1, TailApply2, TailApply3,
+  // --- v3, append-only ---------------------------------------------------
+  // Boxed IEEE-754 binary64 values. A float literal is emitted as Constant
+  // (its bit pattern) followed by BoxFloat; float arithmetic consumes and
+  // produces boxed handles so that floats stay distinct from integers.
+  BoxFloat, FAdd, FSub, FMul, FDiv, FNeg, FEq, FLt, FLe, FGt, FGe,
+  // Lexical binding without a call. Bind pops one value, allocates a store
+  // cell for it and pushes that address onto the environment; Unbind removes
+  // the innermost binding. They make let/letrec lowering direct.
+  Bind, Unbind,
+  // Duplicate the top operand inside the current frame.
+  Dup,
 };
 
 struct Instruction {
@@ -76,7 +87,7 @@ struct MachineState {
   enum class ValueKind : uint8_t { Integer, Heap, Closure };
   using Tags = std::map<size_t, ValueKind>;
   struct HeapObject {
-    enum class Kind : uint8_t { Tuple, Record, Variant } kind = Kind::Tuple;
+    enum class Kind : uint8_t { Tuple, Record, Variant, Float } kind = Kind::Tuple;
     std::vector<Cell> fields;
     Cell tag = 0;
     Tags field_tags;
@@ -176,6 +187,13 @@ struct ExecutionOptions {
   bool typed_closures = false;
   // Make cancellation resumable instead of returning Interrupted.
   bool suspend_on_cancellation = false;
+  // Try native AMD64 code for supported recorded paths. Per-step callbacks
+  // select prebound replay so callback timing is identical to interpretation.
+  bool native_loops = false;
+  // Record an alternate path after this many matching side exits. Zero
+  // disables bridging. Each bridge returns to its parent loop's header.
+  size_t bridge_threshold = 0;
+  size_t max_bridges = 32;
 };
 
 enum class SuspendReason : uint8_t { Budget = 0, Cancellation = 1, ForeignCall = 2, GuestException = 3 };
@@ -194,6 +212,9 @@ struct ExecutionResult {
   size_t collections = 0, reclaimed_cells = 0;
   // Immutable, reusable continuation of a budget/cancellation/Suspend exit.
   std::shared_ptr<const Suspension> checkpoint;
+  size_t native_steps = 0, native_entries = 0;
+  size_t native_compilations = 0, native_rejections = 0;
+  size_t installed_bridges = 0, bridge_entries = 0;
 };
 
 // Starts at pc 0 with an empty CESK state except for the supplied operand stack
