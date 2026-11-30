@@ -7,7 +7,7 @@ import sys
 cli, compiler, specs, build = sys.argv[1:]
 build = Path(build)
 build.mkdir(parents=True, exist_ok=True)
-profiles = sorted(p for p in Path(specs).iterdir() if p.suffix in (".am", ".aml"))
+documents = sorted(p for p in Path(specs).glob("*.am") if p.is_file())
 includes, checks = [], []
 # Punctuation in profile names and embedded NUL in strings must survive codegen.
 edge = b'''(archml 1 -test (target -test (bits 8) (endian little))
@@ -17,7 +17,7 @@ edge = b'''(archml 1 -test (target -test (bits 8) (endian little))
 (build / "edge.hpp").write_bytes(subprocess.check_output([cli, "-"], input=edge))
 includes.append('#include "edge.hpp"')
 checks.append('require(archml_x_2d74657374::find("nop")->assembly == std::string("a\\0b", 3));')
-for profile in profiles:
+for profile in documents:
     args = [cli, "--target", "cpp", str(profile)]
     text = subprocess.check_output(args)
     assert text == subprocess.check_output(args), "nondeterministic generation"
@@ -61,6 +61,8 @@ int main() {
     const std::array<std::string, 3> names{"%r0", "%r1", "%r2"};
     require(archml_nvptx::render("add.s32", names) == "add.s32 %r0, %r1, %r2;");
     require(archml_riscv64::metadata_json.find("selection") != std::string_view::npos);
+    require(archml_banks::instructions.empty());
+    require(archml_banks::metadata_json.find("LLVM-Target") != std::string_view::npos);
 }
 ''')
 executable = build / "generated-test"
@@ -71,12 +73,12 @@ subprocess.run([str(executable)], check=True)
 # Errors must not truncate an existing output. stdin and explicit namespaces work.
 output = build / "preserved.hpp"
 output.write_text("preserve me")
-invalid = subprocess.run([cli, "--namespace", "class", "-o", str(output), str(profiles[0])], capture_output=True)
+invalid = subprocess.run([cli, "--namespace", "class", "-o", str(output), str(documents[0])], capture_output=True)
 assert invalid.returncode and output.read_text() == "preserve me"
-invalid = subprocess.run([cli, "--target", "unknown", str(profiles[0])], capture_output=True)
+invalid = subprocess.run([cli, "--target", "unknown", str(documents[0])], capture_output=True)
 assert invalid.returncode
-invalid = subprocess.run([cli, "--check", "--target", "json", str(profiles[0])], capture_output=True)
+invalid = subprocess.run([cli, "--check", "--target", "json", str(documents[0])], capture_output=True)
 assert invalid.returncode
-result = subprocess.check_output([cli, "--namespace", "custom_profile", "-"], input=profiles[0].read_bytes())
+result = subprocess.check_output([cli, "--namespace", "custom_profile", "-"], input=documents[0].read_bytes())
 assert b"namespace custom_profile {" in result
-print(f"Compiled and exercised {len(profiles)} standalone generated profiles")
+print(f"Compiled and exercised standalone headers for {len(documents)} stdspec documents")

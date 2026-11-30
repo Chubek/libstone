@@ -1,19 +1,18 @@
 # ArchML compiler profiles
 
-Load these version-1 S-expression descriptions using `mulib_archml_load`.
-The canonical RV64 RISC-V filename is **`riscv64.aml`**.
-The sixteen additional profiles use the requested **`.am`** filenames;
-the loader does not depend on the filename extension.
+Load these version-1 S-expression descriptions with `sandstone_archml_load`,
+`sandstone::archml::Document::load`, or the `archml` CLI. All shipped profiles
+use `.am`; the loader accepts ArchML documents regardless of filename extension.
 
 | File | Default compiler profile | Concrete forms |
 |---|---|---:|
-| `amd64.aml` | Long-mode little-endian, SysV AMD64, integer + SSE/SSE2 | 124 |
-| `arm64.aml` | A64 little-endian EL0, AAPCS64, integer + scalar FP/selected NEON | 80 |
-| `riscv64.aml` | RV64 little-endian LP64D, I/M/A plus selected D/C and FENCE.I | 92 |
-| `ppc64.aml` | Big-endian PowerPC64, selected non-recording integer forms | 23 |
-| `mips.aml` | Big-endian pre-R6 MIPS32, selected integer forms and delayed branches | 29 |
-| `avr32.aml` | Big-endian AVR32A, selected 16-bit forms; **not AVR8** | 9 |
-| `wasm.aml` | WebAssembly MVP wasm32, selected stack operations and SLEB7 constants | 36 |
+| `amd64.am` | Long-mode little-endian, SysV AMD64, integer + SSE/SSE2 | 124 |
+| `arm64.am` | A64 little-endian EL0, AAPCS64, integer + scalar FP/selected NEON | 80 |
+| `riscv64.am` | RV64 little-endian LP64D, I/M/A plus selected D/C and FENCE.I | 92 |
+| `ppc64.am` | Big-endian PowerPC64, selected non-recording integer forms | 23 |
+| `mips.am` | Big-endian pre-R6 MIPS32, selected integer forms and delayed branches | 29 |
+| `avr32.am` | Big-endian AVR32A, selected 16-bit forms; **not AVR8** | 9 |
+| `wasm.am` | WebAssembly MVP wasm32, selected stack operations and SLEB7 constants | 36 |
 | `amdgpu.am` | GCN gfx600 wave64, ordinary-SGPR SALU and wave termination | 8 |
 | `arm.am` | Little-endian ARMv7 A32, AL-only integer subset; not Thumb/AArch64 | 19 |
 | `nvptx.am` | NVPTX64 virtual scalar integer ISA, PTX text only | 0 (15 operations) |
@@ -68,8 +67,8 @@ The additional profiles preserve important target distinctions:
   `OpUnreachable` denotes undefined execution, not a guaranteed hardware trap.
 * NVPTX and DirectX use validated **`operation`** records with `value` operands
   and P-code. They have no invented machine opcodes or finite physical register
-  banks. Query these records with `mulib_archml_find(doc, "operation", name)`;
-  `encode`/`decode` return `MULIB_ARCHML_INVALID` without changing outputs.
+  banks. Query these records by kind `operation`; they cannot be encoded and the
+  binary decoder skips them.
   Consumers emit the PTX text/DXIL LLVM IR templates and supply valid module
   context. A DXIL opcode is an IR call argument, not a byte instruction encoding.
 * DEX uses 16-bit little-endian code units and **virtual frame indices**, not a
@@ -82,7 +81,7 @@ The additional profiles preserve important target distinctions:
 * LoongArch fixes LA64 and models r0 discard writes, masked variable shifts,
   naturally aligned LD.D/ST.D, PC-relative branches without delay slots, BL's
   link write and JIRL's pre-state source/link behavior.
-* AVR8 is distinct from `avr32.aml`. Its FRdRr register fields are five bits,
+* AVR8 is distinct from `avr32.am`. Its FRdRr register fields are five bits,
   while FRdK uses an encoded 0..15 view of r16..r31. MSP430 ordinary operands
   intentionally exclude r0..r3 so PC, SR and constant-generator interpretations
   cannot be selected accidentally.
@@ -166,12 +165,13 @@ backend data foundation, not a claim of a complete production compiler target.
    signed displacements, or translate assembly templates into the chosen dialect.
 8. Apply machine rewrites only after discharging their flags/memory/trap guards.
 
-The public schema and ownership contracts are in
-[`manual/mulib-archml.md`](../../manual/mulib-archml.md).
-The AML is generated deterministically from
-[`tools/generate_archml.py`](../../tools/generate_archml.py),
-[`tools/archml_extra.py`](../../tools/archml_extra.py) and
-[`tools/archml_targets.py`](../../tools/archml_targets.py), and
-[`tools/archml_android.py`](../../tools/archml_android.py); use `--check` in CI.
-Tests load these actual files, roundtrip every form, and compare representative
-forms with independent LLVM MC encodings.
+See the [ArchML guide](../README.md) for the public interfaces and ownership
+contracts. The [bank catalog](banks.am) is a standalone ArchML document with
+queryable `x-bank` records and no instruction forms.
+[Profile supplements](metadata/profile-supplements.json) record the historical
+provenance and descriptive metadata already present in the shipped `.am` files.
+Loading a profile requires only that file. The supplements supply no instruction
+encodings or measured timing.
+
+ArchML tests load the catalog and every profile, check that metadata survives
+generation, and roundtrip all concrete forms.

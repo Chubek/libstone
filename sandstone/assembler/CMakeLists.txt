@@ -54,7 +54,7 @@ if(SANDSTONE_BUILD_TESTS)
   target_link_libraries(sandstone-assembler-test PRIVATE sandstone_assembler)
   if(TARGET sandstone-archml)
     target_compile_definitions(sandstone-assembler-test PRIVATE
-      ARCHML_PROFILE="${CMAKE_CURRENT_SOURCE_DIR}/../archml/stdspec/amd64.aml")
+      ARCHML_PROFILE="${CMAKE_CURRENT_SOURCE_DIR}/../archml/stdspec/amd64.am")
   endif()
   libstone_warnings(sandstone-assembler-test)
   add_test(NAME sandstone-assembler-sdk COMMAND sandstone-assembler-test)

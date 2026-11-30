@@ -74,5 +74,5 @@ and compiler metadata. It also emits JSON and canonical ArchML.
 Build with `SANDSTONE_BUILD_ARCHML=ON` (default; requires Perl).
 
 ```sh
-./build/archml/archml --target cpp -o riscv64.hpp archml/stdspec/riscv64.aml
+./build/archml/archml --target cpp -o riscv64.hpp archml/stdspec/riscv64.am
 ```

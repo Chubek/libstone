@@ -1,8 +1,9 @@
 # ArchML
 
 ArchML compiles version-1 architecture descriptions into reusable code-generator
-data and standalone C++20 encoding libraries. The 23 profiles in [`stdspec/`](stdspec/)
-contain 764 concrete instruction forms and 23 text/IR operations.
+data and standalone C++20 encoding libraries. The 23 `.am` profiles in
+[`stdspec/`](stdspec/) contain 764 concrete instruction forms and 23 text/IR
+operations. The directory also ships `banks.am`, a queryable provenance catalog.
 
 ## Build and run
 
@@ -13,10 +14,10 @@ cmake -S sandstone/archml -B build-archml -DCMAKE_BUILD_TYPE=Release
 cmake --build build-archml -j
 ctest --test-dir build-archml --output-on-failure
 
-build-archml/archml --check sandstone/archml/stdspec/riscv64.aml
-build-archml/archml --target cpp -o riscv64.hpp sandstone/archml/stdspec/riscv64.aml
-build-archml/archml --target json -o riscv64.json sandstone/archml/stdspec/riscv64.aml
-build-archml/archml --target archml -o normalized.aml sandstone/archml/stdspec/riscv64.aml
+build-archml/archml --check sandstone/archml/stdspec/riscv64.am
+build-archml/archml --target cpp -o riscv64.hpp sandstone/archml/stdspec/riscv64.am
+build-archml/archml --target json -o riscv64.json sandstone/archml/stdspec/riscv64.am
+build-archml/archml --target archml -o normalized.am sandstone/archml/stdspec/riscv64.am
 ```
 
 Requirements: CMake 3.20+, Perl 5.14+, C11 and C++20 compilers; tests also use
@@ -103,7 +104,7 @@ also imports `Sandstone::ArchML` when ArchML was enabled.
 #include <ArchML.hpp>
 #include <Target.hpp>
 
-auto doc = sandstone::archml::Document::load("riscv64.aml");
+auto doc = sandstone::archml::Document::load("riscv64.am");
 const auto *abi = doc.find("abi", "lp64d");
 const auto *form = doc.instruction("add");
 auto source = sandstone::archml::generate(doc, "cpp", {"my_riscv"});
@@ -123,7 +124,7 @@ on failure. See [`tests/CAPI.c`](tests/CAPI.c) for a complete example. Instructi
 enumeration includes text-only operations.
 
 Installation places the library in `lib`, headers in `include/sandstone/archml`,
-the CLI in `bin`, and profiles in `share/sandstone/archml/stdspec` (subject to
+the CLI in `bin`, and the profiles and provenance data in `share/sandstone/archml/stdspec` (subject to
 CMake's standard installation-directory settings).
 
 ## Syntax, AST and validation

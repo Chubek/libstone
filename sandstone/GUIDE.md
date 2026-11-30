@@ -46,7 +46,7 @@ directives: `.text` `.data` `.rodata` `.bss` `.section`, `.globl`
 Source macros, defaults/variadics, conditional/repeated assembly, structures,
 enums, inline Lua and extension callbacks are described in
 [`docs/assembler.md`](docs/assembler.md). With an ArchML profile, `.insn nop`
-can be assembled directly using `--archml archml/stdspec/amd64.aml`.
+can be assembled directly using `--archml archml/stdspec/amd64.am`.
 
 ## 3. Assemble
 

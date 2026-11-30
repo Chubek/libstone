@@ -9,7 +9,7 @@ static int value(void *user, const char *args, sandstone_source_sink emit,
 }
 
 int main(int argc, char **argv) {
-    if (argc != 2) return 2; /* path to installed amd64.aml */
+    if (argc != 2) return 2; /* path to installed amd64.am */
     sandstone_asm_t *as = NULL;
     char error[1024] = {0};
     if (sandstone_asm_new_archml(&as, argv[1], error, sizeof error)) {

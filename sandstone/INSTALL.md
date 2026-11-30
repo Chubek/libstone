@@ -82,7 +82,7 @@ P=/tmp/opencode/sandstone-install
 cc -std=c11 -Wall -Wextra -Werror -I"$P/include" -c examples/assembler-sdk.c -o "$P/example.o"
 c++ "$P/example.o" -L"$P/lib" -lsandstone_assembler -lsandstone -lsandstone-archml \
     -llibstone_script_lua -lz -lzstd -ldl -lm -pthread -o "$P/example"
-"$P/example" "$P/share/sandstone/archml/stdspec/amd64.aml"
+"$P/example" "$P/share/sandstone/archml/stdspec/amd64.am"
 ```
 
 ## Verify

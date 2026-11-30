@@ -312,7 +312,7 @@ any existing output file untouched. `sandstone_asm_preprocess` never calls
 ## ArchML
 
 ```sh
-sandstone-as --archml archml/stdspec/amd64.aml -o out.bin program.s
+sandstone-as --archml archml/stdspec/amd64.am -o out.bin program.s
 ```
 
 Use `.insn nop` or `.insn NAME, CONSTANT...`, with operand order and range

@@ -111,19 +111,29 @@ int main() {
         }));
         for (auto &future : futures) future.get();
         std::mt19937_64 random(0x415243484d4c);
-        std::size_t files = 0, forms = 0, text_ops = 0;
+        std::size_t profiles = 0, forms = 0, text_ops = 0;
+        bool saw_catalog = false;
         for (const auto &entry : std::filesystem::directory_iterator(ARCHML_STDSPEC)) {
-            if (entry.path().extension() != ".am" && entry.path().extension() != ".aml") continue;
+            if (!entry.is_regular_file() || entry.path().extension() != ".am") continue;
             const auto doc = Document::load(entry.path().string());
-            ++files;
+            check(doc.name() == entry.path().stem().string(), "stdspec filename and document name differ");
             const auto regenerated = generate(doc, "archml");
             check(json(Document::parse(regenerated).root()) == json(doc.root()), "profile metadata lost in roundtrip");
             check(generate(doc, "json") == json(doc.root()) + '\n', "JSON backend mismatch");
+            if (doc.name() == "banks") {
+                saw_catalog = true;
+                check(doc.find("coverage", "source-catalog") && doc.find("x-bank", "LLVM-Target"),
+                      "missing bank catalog records");
+                check(doc.instructions().empty(), "bank catalog describes instruction forms");
+                continue;
+            }
+            ++profiles;
             for (const auto &form : doc.instructions()) {
                 if (form.base.empty()) ++text_ops; else ++forms;
                 roundtrip(doc, form, random);
             }
             if (doc.name() == "riscv64") {
+                check(doc.find("x-bank", "CPUInfo-Arch"), "missing RV64 source provenance");
                 fixture(doc, "add", {1, 2, 3}, {0xb3, 0x00, 0x31, 0x00});
                 fixture(doc, "addi", {1, 0, UINT64_MAX}, {0x93, 0x00, 0xf0, 0xff});
                 fixture(doc, "beq", {0, 0, std::uint64_t(-4)}, {0xe3, 0x0e, 0x00, 0xfe});
@@ -148,10 +158,13 @@ int main() {
                 check(runtime::render(*doc.instruction("add.s32"), values) == "add.s32 %r0, %r1, %r2;", "PTX template failed");
             }
         }
-        check(files == 23 && forms == 764 && text_ops == 23,
-              "unexpected profile/form/text-operation count: " + std::to_string(files) + "/" +
+        check(saw_catalog, "missing banks.am");
+        check(profiles == 23 && forms == 764 && text_ops == 23,
+              "unexpected profile/form/text-operation count: " + std::to_string(profiles) + "/" +
               std::to_string(forms) + "/" + std::to_string(text_ops));
-        check(archml_c_test((std::filesystem::path(ARCHML_STDSPEC) / "riscv64.aml").c_str()) == 0, "C API test failed");
-        std::cout << "Validated " << files << " profiles, " << forms << " binary forms and " << text_ops << " text operations\n";
+        const auto riscv = (std::filesystem::path(ARCHML_STDSPEC) / "riscv64.am").string();
+        check(archml_c_test(riscv.c_str()) == 0, "C API test failed");
+        std::cout << "Validated " << profiles << " profiles and the bank catalog, with "
+                  << forms << " binary forms and " << text_ops << " text operations\n";
     } catch (const std::exception &error) { std::cerr << error.what() << '\n'; return 1; }
 }
