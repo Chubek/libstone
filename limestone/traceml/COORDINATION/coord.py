@@ -35,8 +35,9 @@ WORKERS = ["w1", "w2", "w3", "w4", "w5", "w6", "supervisor"]
 
 
 def _ensure_dirs():
-    for path in (MAILBOX, SEQ, os.path.join(ROOT, "archive")):
-        os.makedirs(path, exist_ok=True)
+    os.makedirs(ROOT, mode=0o700, exist_ok=True)
+    for path in (MAILBOX, SEQ):
+        os.makedirs(path, mode=0o700, exist_ok=True)
     for worker in WORKERS:
         os.makedirs(os.path.join(MAILBOX, worker), exist_ok=True)
 
@@ -45,17 +46,15 @@ def next_seq(sender):
     """Monotonic per-sender sequence number, crash-safe via an exclusive lock."""
     _ensure_dirs()
     path = os.path.join(SEQ, sender)
-    with open(path, "a+", encoding="utf-8") as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        handle.seek(0)
-        raw = handle.read().strip()
+    with open(path + ".lock", "a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            with open(path, encoding="utf-8") as handle:
+                raw = handle.read().strip()
+        except FileNotFoundError:
+            raw = ""
         value = int(raw) + 1 if raw else 1
-        handle.seek(0)
-        handle.truncate()
-        handle.write(str(value))
-        handle.flush()
-        os.fsync(handle.fileno())
-        fcntl.flock(handle, fcntl.LOCK_UN)
+        _atomic_write(path, lambda handle: handle.write(str(value)))
     return value
 
 
@@ -92,29 +91,31 @@ def _append_log(message):
         fcntl.flock(handle, fcntl.LOCK_UN)
 
 
-def _mailbox_deliver(message):
-    """Atomic fallback delivery: write to a temp file, fsync, rename into place."""
-    _ensure_dirs()
-    target_dir = os.path.join(MAILBOX, message["recipient"])
-    os.makedirs(target_dir, exist_ok=True)
-    name = f"{message['seq']:08d}-{message['id']}.json"
-    final = os.path.join(target_dir, name)
-    fd, temp = tempfile.mkstemp(prefix=".delivery-", dir=target_dir)
+def _atomic_write(path, writer):
+    directory = os.path.dirname(path)
+    fd, temp = tempfile.mkstemp(prefix=".delivery-", dir=directory)
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as handle:
-            json.dump(message, handle, sort_keys=True, ensure_ascii=False)
+            writer(handle)
             handle.flush()
             os.fsync(handle.fileno())
-        os.replace(temp, final)
+        os.replace(temp, path)
     finally:
         if os.path.exists(temp):
             os.unlink(temp)
-    dir_fd = os.open(target_dir, os.O_RDONLY)
+    dir_fd = os.open(directory, os.O_RDONLY)
     try:
         os.fsync(dir_fd)
     finally:
         os.close(dir_fd)
-    return final
+
+
+def _mailbox_deliver(message):
+    """Atomic fallback delivery: write to a temp file, fsync, rename into place."""
+    _ensure_dirs()
+    name = f"{message['seq']:08d}-{message['id']}.json"
+    path = os.path.join(MAILBOX, message["recipient"], name)
+    _atomic_write(path, lambda handle: json.dump(message, handle, sort_keys=True, ensure_ascii=False))
 
 
 def _broker_send(message):
@@ -178,18 +179,21 @@ def inbox(worker, unread_only=False, mark=False):
                 continue
             if message.get("id") not in seen:
                 messages.append(message)
-    cursor_path = os.path.join(ROOT, f"cursor-{worker}")
-    cursor = 0
-    if os.path.exists(cursor_path):
+    if not unread_only and not mark:
+        return messages
+    _ensure_dirs()
+    cursor_path = os.path.join(ROOT, f"read-{worker}.json")
+    with open(cursor_path + ".lock", "a", encoding="utf-8") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
         try:
-            cursor = int(open(cursor_path, encoding="utf-8").read().strip() or 0)
-        except (OSError, ValueError):
-            cursor = 0
+            with open(cursor_path, encoding="utf-8") as handle:
+                read = set(json.load(handle))
+        except FileNotFoundError:
+            read = set()
+        if mark:
+            _atomic_write(cursor_path, lambda handle: json.dump(sorted(read | {m["id"] for m in messages}), handle))
     if unread_only:
-        messages = messages[cursor:]
-    if mark:
-        with open(cursor_path, "w", encoding="utf-8") as handle:
-            handle.write(str(len(messages) + cursor if unread_only else len(messages)))
+        messages = [m for m in messages if m["id"] not in read]
     return messages
 
 
@@ -261,6 +265,8 @@ def main(argv):
                           "transport": transport}))
         return 0
     if args.command == "recv":
+        if args.worker not in WORKERS:
+            parser.error(f"unknown participant: {args.worker}")
         messages = inbox(args.worker, args.unread, args.mark)
         if args.json:
             print(json.dumps(messages, indent=2, ensure_ascii=False))

@@ -3,19 +3,11 @@
 ## 1. Build dependency graph (targets)
 
 ```text
-limestone_foundation
-        ^
-        |
-     unisel
-        ^
-        |
-     traceml  <---- traceml_runtime (pure C99, independent)
-        ^
-        |
- limestone_traceml_api  (C ABI, W5)
-        ^
-        |
-  limestone_core / traceml-cli / tests
+limestone_core ------> traceml -----> unisel / limestone_foundation
+traceml-cli ---------^
+limestone_traceml_api^
+
+emitted C99 modules ---> traceml_runtime (pure C99, independent)
 ```
 
 `traceml_runtime` must stay free of C++ and of any Limestone pipeline
@@ -50,8 +42,8 @@ stability.
 | `trace_ir::verify/print/optimize` | W3 | W4 W6 | additive |
 | `jit::compile/run/available/TraceContext` | W4 | W5 W6 | additive |
 | `traceml::Program`, `execute`, `lower_runtime` | existing (frozen) | W1 W5 W6 | frozen |
-| `lang::tracelambda::Module` + lowering | W1 | W2 W3 W6 | additive |
-| C ABI v2 (`include/traceml/*.h`) | W5 | W6, external | versioned |
+| `lang::tracelambda::Module` + lowering | W1 | CESK clients and W6 | additive |
+| Tape C ABI v1 (`limestone/traceml.h`) | W5 | Python and external C clients | versioned |
 
 ## 4. Dependency requests in flight
 

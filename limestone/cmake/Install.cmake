@@ -63,6 +63,18 @@ foreach(component IN ITEMS limestone metacode/machine-ir schedrow regtl limeburg
   install(FILES ${PROJECT_SOURCE_DIR}/${component}/README.md
     DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/limestone/${component})
 endforeach()
+install(FILES ${PROJECT_SOURCE_DIR}/traceml/EMBEDDING.md ${PROJECT_SOURCE_DIR}/traceml/REPORT.md
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/limestone/traceml)
+install(FILES ${PROJECT_SOURCE_DIR}/traceml/lang/TraceLambda.md
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/limestone/traceml/lang)
+install(FILES ${PROJECT_SOURCE_DIR}/traceml/docs/validation.md
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/limestone/traceml/docs)
+install(FILES ${PROJECT_SOURCE_DIR}/traceml/COORDINATION/BASELINE.md
+  ${PROJECT_SOURCE_DIR}/traceml/COORDINATION/CONTRACT.md
+  ${PROJECT_SOURCE_DIR}/traceml/COORDINATION/DEPENDENCIES.md
+  ${PROJECT_SOURCE_DIR}/traceml/COORDINATION/STATUS.md
+  ${PROJECT_SOURCE_DIR}/traceml/COORDINATION/messages.jsonl
+  DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/limestone/traceml/COORDINATION)
 install(FILES ${PROJECT_SOURCE_DIR}/tunah/BENCHMARKS.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/limestone/tunah)
 install(FILES ${PROJECT_SOURCE_DIR}/bin2bin/OBJECTS.md DESTINATION ${CMAKE_INSTALL_DATADIR}/doc/limestone/bin2bin)
 if(EXISTS "${MLVM_EXOLANGTK_SOURCE_DIR}/docs/manual/19_exolayer.md")

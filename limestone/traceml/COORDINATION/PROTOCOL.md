@@ -6,13 +6,14 @@ has two transports, tried in order:
 1. **Unix-domain socket broker** — `$TRACEML_IPC_ROOT/broker.sock`
    (default root `/mnt/warble/tempdir/opencode/traceml-ipc`).
 2. **Durable atomic filesystem mailbox** — `$TRACEML_IPC_ROOT/mailbox/<recipient>/`.
-   A message is written to `<name>.tmp`, `fsync`ed, then `rename`d into place,
+   A message is written to a private temporary file, `fsync`ed, then `rename`d into place,
    and the directory is `fsync`ed. Delivery therefore survives a crashed sender
    and never exposes a partial message.
 
 Every accepted message is also appended to `$TRACEML_IPC_ROOT/messages.jsonl`
 under an exclusive `flock`, which is the durable coordination record committed
-into this directory at integration time.
+into this directory at integration time. Message IDs deduplicate retry
+delivery; sequence numbers are local to a sender.
 
 ## Envelope
 
@@ -80,3 +81,8 @@ python3 $COORD log
 
 `recv --mark` advances the per-worker cursor so that `--unread` is meaningful.
 Reading never deletes the durable record.
+
+To start a new bus, set `TRACEML_IPC_ROOT` to a private local directory and
+run `python3 limestone/traceml/COORDINATION/coord.py broker` in a separate
+process. Use the same root for clients. Without a running broker clients
+deliver through the mailbox.

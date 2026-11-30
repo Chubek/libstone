@@ -2,8 +2,8 @@
 
 // Native trace compilation (W4).
 //
-// The portable CESK-Theta trace engine is always available and remains the
-// reference semantics. This interface adds an *optional* native tier. A target
+// The portable structured trace interpreter defines the reference semantics.
+// This interface adds an optional native tier. A target
 // either compiles a verified trace_ir::Trace into executable memory and runs it,
 // or reports Unsupported; it never silently degrades to a different semantics.
 //
