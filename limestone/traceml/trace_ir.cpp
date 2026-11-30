@@ -86,6 +86,30 @@ void check_immediate(const Inst& inst, size_t i) {
 
 using GuardMap = std::unordered_map<uint32_t, const GuardInfo*>;
 
+void verify_recorded_pc(const Trace& trace, const GuardMap& guards) {
+  if (trace.code.back().op != Op::Finish)
+    fail(Code::InvalidArgument, trace.code.size() - 1, "recorded trace must end in finish");
+  size_t pc = trace.header, commits = 0;
+  for (size_t i = 0; i + 1 < trace.code.size(); ++i) {
+    const auto& inst = trace.code[i];
+    if (inst.pc != pc || commits == trace.recorded_steps)
+      fail(Code::InvalidArgument, i, "recorded instruction outside its guest transition");
+    if (is_guard(inst.op)) {
+      const auto& guard = *guards.at(exit_id(inst));
+      if (guard.resume_pc != pc || guard.header != trace.header)
+        fail(Code::InvalidArgument, i, "recorded guard does not resume at its guest instruction");
+    }
+    if (inst.op == Op::Advance) {
+      ++commits;
+      pc = static_cast<size_t>(inst.imm);
+      if ((pc == trace.header) != (commits == trace.recorded_steps))
+        fail(Code::InvalidArgument, i, "recorded trace closes at an unexpected transition");
+    }
+  }
+  if (commits != trace.recorded_steps || trace.code.back().pc != trace.header)
+    fail(Code::InvalidArgument, trace.code.size() - 1, "recorded trace did not return to its header");
+}
+
 GuardMap verify_code(const Trace& trace) {
   if (trace.code.empty() || !is_terminator(trace.code.back().op))
     fail(Code::InvalidArgument, trace.code.size(), "trace must end with a terminator");
@@ -143,6 +167,7 @@ GuardMap verify_code(const Trace& trace) {
     if (inst.skipped_before == std::numeric_limits<size_t>::max())
       fail(Code::InvalidArgument, i, "instruction cost overflow");
   }
+  if (trace.recorded_steps) verify_recorded_pc(trace, guards);
   return guards;
 }
 
@@ -216,8 +241,9 @@ void recover(const GuardInfo& guard, const Values& values, cesk_theta::MachineSt
 
 TraceRun execute_code(const Trace& trace, cesk_theta::MachineState& state, const TraceRuntime& runtime) {
   const auto guards = verify_code(trace);
-  if (trace.recorded_steps && (state.pc != trace.header || !state.heap.empty() || state.exception))
-    fail(Code::Unsupported, 0, "recorded trace requires raw CESK state at its header");
+  if (!supports_state(state)) fail(Code::Unsupported, 0, "trace requires raw CESK state");
+  if (trace.recorded_steps && state.pc != trace.header)
+    fail(Code::Conflict, 0, "recorded trace was entered away from its header");
   if (!runtime.call && std::any_of(trace.code.begin(), trace.code.end(), [](const Inst& inst) {
         return inst.op == Op::Call;
       }))
@@ -323,6 +349,12 @@ bool is_terminator(Op op) {
 bool has_result(Op op) {
   return (op >= Op::ConstInt && op <= Op::LoadSlot) || op == Op::LoadStack ||
          op == Op::Call || op == Op::LoadOperand || op == Op::LoadLocal || op == Op::LoadFlag;
+}
+
+bool supports_state(const cesk_theta::MachineState& state) {
+  return !state.typed_closures && state.heap.empty() && !state.exception &&
+         state.stack_tags.empty() && state.store_tags.empty() &&
+         state.output_kind == cesk_theta::MachineState::ValueKind::Integer;
 }
 
 Result<int> verify(const Trace& trace) {
