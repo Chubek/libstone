@@ -7,11 +7,11 @@
 // either compiles a verified trace_ir::Trace into executable memory and runs it,
 // or reports Unsupported; it never silently degrades to a different semantics.
 //
-// ABI (documented, AMD64 System V):
-//   int64_t trace_entry(TraceContext *ctx)
-//     rdi = ctx, returns 0 on normal completion, or the guard id that failed.
-//   The generated code may read/write ctx->store / ctx->stack only through the
-//   accessors below; the JIT never assumes a particular C++ layout beyond it.
+// Native lowering supports straight-line integer and Boolean trace IR, fixed
+// store/stack accesses, and guards with scalar recovery slots. Foreign calls,
+// loops, and operations requiring hidden CESK-Theta state are unsupported.
+// The total trace cost must fit the default portable execution step budget.
+// The native entry ABI is internal to run(); code() is for inspection.
 
 #include "trace_ir.hpp"
 
@@ -20,12 +20,13 @@ namespace limestone::traceml::jit {
 enum class Target : uint8_t { Portable, Amd64SysV };
 const char* target_name(Target);
 // True when this build can actually emit and execute code for the target.
+// Portable execution is provided by trace_ir::run, not this backend.
 bool available(Target);
 
 struct Limits {
   size_t code_bytes = 1u << 20;
-  size_t stack_bytes = 64u << 10;
-  size_t max_traces = 64;
+  size_t stack_bytes = 64u << 10; // Per-run spill/result frame, on the host heap.
+  size_t max_traces = 64;        // Reserved for a trace cache; compile() has no cache.
 };
 
 // Live red state handed to generated code. The layout is fixed and mirrored by
@@ -35,29 +36,17 @@ struct TraceContext {
   size_t store_size = 0;
   int64_t* stack = nullptr;
   size_t stack_size = 0;
-  int64_t* scratch = nullptr; // 64 spill slots owned by the caller
+  int64_t* scratch = nullptr; // Reserved; native spills use a private frame.
   size_t scratch_size = 0;
 };
 
 // Foreign helper callable from generated code: (ctx, args, count, out) -> 0|err.
 using Helper = int (*)(TraceContext*, const int64_t*, size_t, int64_t*);
 
-struct CompiledTrace {
-  Target target = Target::Portable;
-  std::shared_ptr<const void> owner; // keeps the mapping alive
-  const uint8_t* code = nullptr;
-  size_t size = 0;
-  // Guard id -> interpreter resume pc, in guard-id order.
-  std::vector<size_t> resume_pcs;
-  std::string disassembly;
-};
-
 struct CompileOptions {
   Limits limits;
-  std::vector<Helper> helpers; // indexed by Inst::imm for Op::Call
+  std::vector<Helper> helpers; // Reserved; Op::Call is unsupported.
 };
-
-Result<CompiledTrace> compile(const trace_ir::Trace&, Target, const CompileOptions& = {});
 
 enum class OutcomeKind { Completed, GuardExit, Error };
 struct Outcome {
@@ -68,8 +57,31 @@ struct Outcome {
   std::string message;
 };
 
-// Executes a compiled trace once. The caller supplies live red state; the JIT
-// validates bounds before every access and reports Conflict on violation.
+namespace detail { struct CompiledCode; }
+
+class CompiledTrace {
+public:
+  CompiledTrace() = default;
+  Target target() const;
+  std::span<const uint8_t> code() const;
+  std::span<const size_t> resume_pcs() const; // Ascending guard-id order.
+  std::string_view disassembly() const;       // Bytes grouped by trace IR operation.
+
+private:
+  explicit CompiledTrace(std::shared_ptr<const detail::CompiledCode> owner)
+      : owner_(std::move(owner)) {}
+  std::shared_ptr<const detail::CompiledCode> owner_;
+
+  friend Result<CompiledTrace> compile(const trace_ir::Trace&, Target, const CompileOptions&);
+  friend Result<Outcome> run(const CompiledTrace&, TraceContext&);
+};
+
+Result<CompiledTrace> compile(const trace_ir::Trace&, Target, const CompileOptions& = {});
+
+// Executes a compiled trace once. Store and stack must be writable extents
+// of their stated lengths and stable for the call. Out-of-bounds accesses
+// return Conflict without committing that access; prior effects remain.
+// Guard exits apply recovery slots and return the interpreter resume PC.
 Result<Outcome> run(const CompiledTrace&, TraceContext&);
 
 // Version string of the native backend, for feature discovery.
