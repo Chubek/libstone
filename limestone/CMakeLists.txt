@@ -145,6 +145,7 @@ libstone_warnings(traceml_runtime)
 
 add_library(traceml STATIC traceml/traceml.cpp traceml/pipeline_adapter.cpp traceml/native.cpp
   traceml/cesk_theta.cpp traceml/source.cpp traceml/c99.cpp
+  traceml/lang/value.cpp
   "${traceml_generated}/TraceSourceAST.c" "${traceml_generated}/TraceSourceAST.h"
   "${traceml_generated}/TraceSourceParser.c")
 set_target_properties(traceml PROPERTIES OUTPUT_NAME limestone_traceml)
@@ -160,6 +161,15 @@ if(LIMESTONE_BUILD_TOOLS OR LIMESTONE_BUILD_TESTS)
 endif()
 add_library(limestone_traceml_api STATIC limestone/traceml.cpp)
 target_link_libraries(limestone_traceml_api PUBLIC traceml)
+
+# Worker-owned source fragments. Each concurrent worker adds its sources and
+# tests to its own fragment file so that parallel development never edits this
+# file. Fragments must only use target_sources/add_executable/add_test on the
+# existing `traceml` target and may not redefine it.
+file(GLOB TRACEML_FRAGMENTS CONFIGURE_DEPENDS "${traceml_sources}/cmake/w*.cmake")
+foreach(traceml_fragment IN LISTS TRACEML_FRAGMENTS)
+  include("${traceml_fragment}")
+endforeach()
 
 option(LIMESTONE_ENABLE_NATIVE_FFI "Enable Exolayer's isolated libffi invocation adapter" ON)
 add_library(exolayer STATIC exolayer/exolayer.cpp exolayer/data_types.cpp exolayer/layout.c exolayer/native.c)
