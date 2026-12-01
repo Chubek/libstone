@@ -124,15 +124,15 @@ target_link_libraries(my_backend PRIVATE Limestone::core Limestone::il)
 ### ArchML profiles
 
 Limestone builds Sandstone's ArchML library alongside its Infobank readers.
-`metacode::ArchMLProfile` (`<metacode/archml.hpp>`) loads `.aml` profiles through
+`metacode::ArchMLProfile` (`<metacode/archml.hpp>`) loads ArchML profiles through
 Sandstone's generated Aurocks/ASDL parser and exposes concrete encoding, decoding
 and named microarchitecture timing. Bin2Bin can disassemble ArchML binary forms,
 including mixed lengths and scattered immediate fields. Schedrow can bind an
 existing instruction region to a named ArchML microarchitecture:
 
 ```sh
-build/limestone-cli --disassemble-archml ../sandstone/archml/stdspec/riscv64.aml code.bin
-build/limestone-cli --schedule-il --archml-schedule ../sandstone/archml/stdspec/riscv64.aml generic region.schedrow
+build/limestone-cli --disassemble-archml ../sandstone/archml/stdspec/riscv64.am code.bin
+build/limestone-cli --schedule-il --archml-schedule ../sandstone/archml/stdspec/riscv64.am generic region.schedrow
 ```
 
 ArchML disassembly prints architectural register numbers and scaled byte

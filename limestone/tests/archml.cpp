@@ -11,7 +11,7 @@ using namespace limestone;
 int main(int argc,char** argv) {
   CHECK(argc==2);
   const std::filesystem::path specs=argv[1];
-  auto source=metacode::ArchMLProfile::load((specs/"riscv64.aml").string());
+  auto source=metacode::ArchMLProfile::load((specs/"riscv64.am").string());
   CHECK(source);
   auto profile=source.value();
   CHECK(profile.name()=="riscv64"&&profile.bits()==64&&profile.endianness()=="little");

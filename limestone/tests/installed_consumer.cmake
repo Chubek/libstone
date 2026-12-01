@@ -65,7 +65,7 @@ if(NOT result EQUAL 0)
   message(FATAL_ERROR "Standalone WASM utilities consumer failed: ${output}${error}")
 endif()
 execute_process(COMMAND "${BINARY}/installed-consumer/limestone-archml-consumer"
-  "${prefix}/${DATA_DIR}/sandstone/archml/stdspec/riscv64.aml"
+  "${prefix}/${DATA_DIR}/sandstone/archml/stdspec/riscv64.am"
   RESULT_VARIABLE result OUTPUT_VARIABLE output ERROR_VARIABLE error)
 if(NOT result EQUAL 0)
   message(FATAL_ERROR "Relocated ArchML consumer failed: ${output}${error}")
