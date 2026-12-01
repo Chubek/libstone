@@ -988,10 +988,9 @@ inline std::size_t getnum(std::string_view f, std::size_t& p, long long fallback
     std::size_t a = 0;
     do {
         const std::size_t digit = static_cast<std::size_t>(f[p] - '0');
-        if (a > kMaxSize / 10 || a * 10 > kMaxSize - digit) return kMaxSize + 1;
         a = a * 10 + digit;
         ++p;
-    } while (p < f.size() && is_digit(f[p]));
+    } while (p < f.size() && is_digit(f[p]) && a <= (kMaxSize - 9) / 10);
     return a;
 }
 
@@ -1074,17 +1073,14 @@ struct Details {
     std::size_t padding = 0;
 };
 
-inline Details getdetails(Span where, std::string_view f, std::size_t& p, Header& h,
-                          std::size_t totalsize) {
+inline Details getdetails(Span where, std::string_view fname, std::string_view f,
+                          std::size_t& p, Header& h, std::size_t totalsize) {
     Details d;
     d.option = getoption(where, f, p, h);
     if (d.option.opt == 'X') {
-        Header peek = h;
-        std::size_t next_pos = p;
-        const Option next = getoption(where, f, next_pos, peek);
-        if (next.opt == 'c' || next.opt == 'z' || next.opt == 'X' || next.size == 0)
-            throw Error(where, "invalid next option for option 'X'");
-        p = next_pos;
+        const Option next = p < f.size() ? getoption(where, f, p, h) : Option{};
+        if (next.opt == 'c' || next.size == 0)
+            stdlib::detail::arg_error(where, fname, 1, "invalid next option for option 'X'");
         d.align_only = true;
         d.padding = padding_for(totalsize, alignment_of(where, next, h.maxalign));
         return d;
@@ -1097,7 +1093,8 @@ inline Details getdetails(Span where, std::string_view f, std::size_t& p, Header
 
 inline ResultList pack_fn(State&, std::span<const Value> args, Span where) {
     const std::string_view fname = "pack";
-    const std::string format = stdlib::detail::check_string(args, 0, fname, where);
+    const std::string storage = stdlib::detail::check_string(args, 0, fname, where);
+    const std::string_view format(storage.c_str());  // Lua format options stop at NUL.
     pk::Header h;
     h.little = pk::native_little_endian();
     std::size_t p = 0;
@@ -1105,7 +1102,7 @@ inline ResultList pack_fn(State&, std::span<const Value> args, Span where) {
     std::size_t argi = 1;
     std::string out;
     while (p < format.size()) {
-        const pk::Details d = pk::getdetails(where, format, p, h, totalsize);
+        const pk::Details d = pk::getdetails(where, fname, format, p, h, totalsize);
         const pk::Option opt = d.option;
         if (opt.opt == '<') { h.little = true; continue; }
         if (opt.opt == '>') { h.little = false; continue; }
@@ -1130,8 +1127,6 @@ inline ResultList pack_fn(State&, std::span<const Value> args, Span where) {
             opt.opt == 'T' || opt.opt == 'i' || opt.opt == 'I') {
             const std::int64_t v = stdlib::detail::check_integer(args, index, fname, where);
             const bool is_signed = pk::is_signed_option(opt.opt);
-            if (!is_signed && v < 0)
-                stdlib::detail::arg_error(where, fname, index + 1, "unsigned overflow");
             if (opt.size < pk::kIntSize) {
                 const unsigned bits = static_cast<unsigned>(opt.size) * 8u;
                 if (is_signed) {
@@ -1217,13 +1212,14 @@ inline ResultList pack_fn(State&, std::span<const Value> args, Span where) {
 }
 
 inline ResultList packsize_fn(State&, std::span<const Value> args, Span where) {
-    const std::string format = stdlib::detail::check_string(args, 0, "packsize", where);
+    const std::string storage = stdlib::detail::check_string(args, 0, "packsize", where);
+    const std::string_view format(storage.c_str());
     pk::Header h;
     h.little = pk::native_little_endian();
     std::size_t p = 0;
     std::size_t totalsize = 0;
     while (p < format.size()) {
-        const pk::Details d = pk::getdetails(where, format, p, h, totalsize);
+        const pk::Details d = pk::getdetails(where, "packsize", format, p, h, totalsize);
         const pk::Option opt = d.option;
         if (opt.opt == '<') { h.little = true; continue; }
         if (opt.opt == '>') { h.little = false; continue; }
@@ -1266,7 +1262,8 @@ inline std::int64_t unpack_integer(Span where, const std::string& data, std::siz
 
 inline ResultList unpack_fn(State&, std::span<const Value> args, Span where) {
     const std::string_view fname = "unpack";
-    const std::string format = stdlib::detail::check_string(args, 0, fname, where);
+    const std::string storage = stdlib::detail::check_string(args, 0, fname, where);
+    const std::string_view format(storage.c_str());
     const std::string data = stdlib::detail::check_string(args, 1, fname, where);
     const std::int64_t len = stdlib::detail::size_as_integer(data.size());
     const std::int64_t pos =
@@ -1279,12 +1276,14 @@ inline ResultList unpack_fn(State&, std::span<const Value> args, Span where) {
     std::size_t at = static_cast<std::size_t>(pos - 1);
     ResultList out;
     while (p < format.size()) {
-        const pk::Details d = pk::getdetails(where, format, p, h, at);
+        const pk::Details d = pk::getdetails(where, fname, format, p, h, at);
         const pk::Option opt = d.option;
         if (opt.opt == '<') { h.little = true; continue; }
         if (opt.opt == '>') { h.little = false; continue; }
         if (opt.opt == '=') { h.little = pk::native_little_endian(); continue; }
         if (opt.opt == '!') continue;
+        if (d.padding > data.size() - at)
+            stdlib::detail::arg_error(where, fname, 2, "data string too short");
         at += d.padding;
         if (d.align_only || opt.opt == ' ') continue;
         if (opt.opt == 'x') {

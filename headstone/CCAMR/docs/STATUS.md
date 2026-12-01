@@ -1,7 +1,7 @@
 # CCAMR integration status
 
 The compatibility target is Lua 5.4.9 ([specification](spec/lua54.md)).
-The default differential corpus has **78 passing programs and no skips** when
+The default differential corpus has **80 passing programs and no skips** when
 run against Lua 5.4.9. CTest skips the differential gate if Lua 5.4 is absent.
 Passing that corpus is a differential smoke check, not a Lua 5.4 conformance
 claim, and the runtime is not a sandbox.
@@ -17,7 +17,7 @@ claim, and the runtime is not a sandbox.
 | GC and embedding | Incremental and generational modes, weak tables and finalizers. Scheduling heuristics and byte accounting still differ from upstream. Retained C++ results keep their heap alive; non-retained calls return scalars. The single-threaded C ABI 1.0 includes value lists and raw table accessors. |
 | VMWeave | Generated C++17 dispatch directly over verified tape ABI 4 cells for scalar and managed frames; the opcode semantics, frames and GC are shared with the reference VM. Dynamically loaded bytecode is reported as mixed execution. |
 | Native | Scalar machine-code emitters and relocatable ELF64 object writers for Linux x86-64, AArch64 (AAPCS64) and RV64 (LP64D). `backend_status` reports amd64 available only for an explicit `x86_64-*-linux-gnu` target on an x86-64 host; the Arm and RISC-V JITs need a matching host and are unavailable on this x86-64 machine, which can still cross-emit their objects. The AArch64/RV64 JIT and linked-object runs under QEMU user emulation were recorded at an earlier milestone and were not repeated here. Managed Lua values and full native Lua execution remain unsupported. |
-| Test coverage | GCC strict, this snapshot: 42 registered CTests, all passing. Coverage includes the standalone-header builds, the two-TU ODR check, the install consumer, the C11 embedding fixtures, the `debug.getinfo` suite and the 78-program Lua 5.4.9 corpus, plus `directives_test`, `ast_sexpr_test`, `meta_test`, `ppx_test`, `csp_test` and `functools_test`. |
+| Test coverage | The previous full GCC strict run passed 42 registered CTests. For the latest Lua 5.4.9 differential results and repro command, see below. |
 
 The official-suite runner explicitly enables builtin module access for files
 that require `debug`, without granting filesystem or native-module access.
@@ -28,14 +28,25 @@ and `debug.upvaluejoin`, including joins affecting active and suspended calls.
 captures differ from Lua's. Shutdown runs reachable Lua `__gc` finalizers.
 `string.dump` emits Lua 5.4 chunks for a [documented subset of closures](stdlib.md).
 
-At the last recorded upstream-suite run, six of the seven files listed in
-`tests/conformance/upstream_manifest.txt` passed: `bwcoercion.lua`,
-`closure.lua`, `gengc.lua`, `goto.lua`, `utf8.lua` and `vararg.lua`. Known
-failures at that run included incremental GC step pacing in `gc.lua` and the
-malformed-pattern assertion in `pm.lua`. `pm.lua` is still listed in the
-manifest and no later milestone records a fix, so unless that assertion is fixed
-or the entry is removed the opt-in upstream gate reports a failure rather than a
-pass. The suite is not installed on this host, so the run was not repeated.
+With `CCAMR_STRICT=ON`, GCC 16.2.1, `/usr/bin/lua5.4` (5.4.9), and
+`CCAMR_LUA_TESTS_DIR` pointing at the extracted
+[official 5.4.9 tests](https://www.lua.org/tests/lua-5.4.9-tests.tar.gz),
+`ctest --test-dir build -L conformance -V` passed all three gates:
+
+- Local corpus: 80 passed, 0 skipped, 0 failed.
+- Upstream manifest: 8 passed, 0 skipped, 0 failed (`bwcoercion`, `closure`,
+  `gengc`, `goto`, `pm`, `tpack`, `utf8`, `vararg`).
+- Imported errors: all eight compiled-chunk comparisons (four programs,
+  with and without debug information) matched stdout, stderr and exit status.
+
+The manifest is a subset of the upstream suite. Outside it, `literals.lua`
+now passes the cross-prototype long-literal identity check but stops at
+line 297 on the host policy's `os.setlocale` refusal. Other probes found
+`sort.lua:150` fails on `table.move` with `__index`, `strings.lua:171` on
+`io.stdin`, and `locals.lua:8` needs a filesystem module. `constructs.lua`
+and `math.lua` exceeded the driver's instruction budget; `nextvar.lua` did
+not finish within a 12-second probe. The upstream `all.lua` harness stopped
+at line 65: the conformance driver's host policy denies `os.clock`.
 
 ## Integration history
 

@@ -300,6 +300,14 @@ inline Program compile_module(const ir::Module& module, Limits limits) {
         throw Error({}, "IR main prototype index out of range", ErrorCategory::internal);
     std::size_t total_instructions = 0, total_constants = 0;
     auto diagnostic_bytes_left = diagnostic_detail::operand_name_budget(limits);
+    // Materialize each source literal once per chunk. Prototype-local pools
+    // copy the Value, retaining long-string identity across nested functions.
+    if (module.constants.size() > limits.tokens)
+        throw Error({}, "bytecode constant limit exceeded", ErrorCategory::limit);
+    std::vector<Value> constants;
+    constants.reserve(module.constants.size());
+    for (const auto& constant : module.constants)
+        constants.push_back(value_from_constant(constant));
 
     for (std::size_t pi = 0; pi < module.protos.size(); ++pi) {
         const ir::Proto& proto = module.protos[pi];
@@ -337,7 +345,7 @@ inline Program compile_module(const ir::Module& module, Limits limits) {
             const std::uint32_t local = static_cast<std::uint32_t>(fn.constants.size());
             if (fn.constants.size() >= limits.tokens || total_constants >= limits.tokens)
                 throw Error(where, "bytecode constant limit exceeded", ErrorCategory::limit);
-            fn.constants.push_back(value_from_constant(module.constants[index]));
+            fn.constants.push_back(constants[index]);
             ++total_constants;
             module_to_local[index] = local;
             return local;

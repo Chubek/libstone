@@ -19,5 +19,6 @@ closure.lua modules
 gengc.lua modules
 goto.lua modules
 pm.lua
+tpack.lua
 utf8.lua modules
 vararg.lua
