@@ -12,6 +12,30 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     if (size > limits.max_input_bytes) return 0;
     const std::string_view input(reinterpret_cast<const char*>(data), size);
 
+    // Deterministic regression corpus for the degenerate forms now admitted by
+    // the typed grammar: zero-argument Core applications, an empty let, an
+    // annotation with no attributes, and command-level optional/required
+    // arguments. Run once per process; every member must round-trip.
+    static bool corpus_checked = false;
+    if (!corpus_checked) {
+        corpus_checked = true;
+        static const char* const corpus[] = {
+            "(assert (and))", "(assert (or))", "(assert (xor))", "(assert (distinct))",
+            "(assert (and p))", "(assert (distinct p))", "(assert (let () p))",
+            "(assert (! true))", "(push)", "(pop)", "(push 0)", "(pop 0)",
+            "(set-info :status sat)", "(set-option :print-success true)"};
+        for (const auto* text : corpus) {
+            try {
+                const auto script = parse_script(text, limits);
+                if (script.commands.size() != 1 || print(script) != text) std::abort();
+                const auto again = parse_script(print(script), limits);
+                if (print(again) != text || again.commands.size() != 1) std::abort();
+            } catch (const Error&) {
+                std::abort();
+            }
+        }
+    }
+
     // Exercise recovery even when the ordinary lexer rejects the input.
     for (const auto encoding : {TextEncoding::preserve_bytes, TextEncoding::utf8}) {
         auto recovery_limits = limits;

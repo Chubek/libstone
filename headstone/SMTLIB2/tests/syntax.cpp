@@ -1,4 +1,5 @@
 #include <smtlib2/ast.hpp>
+#include <smtlib2/session.hpp>
 #include <iostream>
 #include <stdexcept>
 #include <string_view>
@@ -337,8 +338,8 @@ void scripts_and_typed_nodes() {
 void rejects_bad_grammar() {
     for (const auto* text : {
              "bare", "()", "(|assert| true)", "(unknown)", "(check-sat arg)", "(assert :key)",
-             "(assert (f))", "(assert (let () true))", "(assert (forall () true))", "(assert (let ((x)) x))",
-             "(assert (! a))", "(assert (! a named))", "(assert (! a :key let))", "(assert (_ f))",
+             "(assert ())", "(assert (forall () true))", "(assert (let ((x)) x))",
+             "(assert (! a named))", "(assert (! a :key let))", "(assert (_ f))",
              "(assert (_ f 1.5))", "(assert (match t ()))", "(assert (match t (((box) 0))))",
              "(declare-const 1 Int)", "(declare-const assert Bool)", "(declare-const x (Int))",
              "(declare-datatype T ())", "(declare-datatypes () ())", "(define-funs-rec () ())",
@@ -358,6 +359,91 @@ void rejects_bad_grammar() {
     bad = rejects([&] { parse_script(mismatch); }, ErrorCategory::syntax, mismatch);
     require(slice(mismatch, bad) == "(true false)", "mismatched recursive group diagnostic missed the body list");
 }
+
+// The typed surface records zero-argument applications, an empty let binding
+// list, zero-attribute annotations, and bare push/pop. These are deliberate
+// extensions: SMT-LIB 2.6 requires one argument, one binding, one attribute and
+// one numeral respectively. See CONFORMANCE.md.
+void degenerate_core_and_command_forms() {
+    const char* const accepted[] = {
+        "(assert (and))", "(assert (or))", "(assert (xor))", "(assert (distinct))",
+        "(assert (and p))", "(assert (or p))", "(assert (xor p))", "(assert (distinct p))",
+        "(assert (let () true))", "(assert (! true))",
+        "(push)", "(pop)", "(push 0)", "(pop 0)",
+        "(set-info :status sat)", "(set-option :print-success true)",
+        "(get-info :status)", "(get-option :print-success)"
+    };
+    for (const auto* text : accepted) {
+        const auto script = parse_script(text);
+        require(script.commands.size() == 1 && print(script) == text,
+                "degenerate form did not round-trip");
+        require(parse_script(print(script)).commands.size() == 1, "degenerate form did not reparse");
+    }
+
+    const auto nullary = parse_script("(assert (and))");
+    const auto& nullary_node =
+        nullary.commands[0].arena[std::get<TermSyntaxId>(nullary.commands[0].value)];
+    const auto& application = std::get<ApplicationSyntax>(nullary_node.value);
+    require(application.arguments.empty()
+                && application.function.identifier.symbol.name() == "and",
+            "nullary and is not a zero-argument application");
+    const auto unary = parse_script("(assert (distinct p))");
+    const auto& unary_node =
+        unary.commands[0].arena[std::get<TermSyntaxId>(unary.commands[0].value)];
+    require(std::get<ApplicationSyntax>(unary_node.value).arguments.size() == 1,
+            "unary distinct lost its operand");
+
+    const auto empty_let = parse_script("(assert (let () true))");
+    const auto& let_node =
+        empty_let.commands[0].arena[std::get<TermSyntaxId>(empty_let.commands[0].value)];
+    const auto& let = std::get<LetSyntax>(let_node.value);
+    require(let.bindings.empty()
+                && std::get<QualifiedIdentifierSyntax>(empty_let.commands[0].arena[let.body].value)
+                       .identifier.symbol.name() == "true",
+            "empty let did not retain its body");
+
+    const auto bare_annotation = parse_script("(assert (! true))");
+    const auto& annotation_node =
+        bare_annotation.commands[0].arena[std::get<TermSyntaxId>(bare_annotation.commands[0].value)];
+    require(std::get<AnnotationSyntax>(annotation_node.value).attributes.empty(),
+            "zero-attribute annotation was not recorded");
+
+    // The synthesized numeral defaults to 1 and points at the whole command,
+    // because Session reads std::get<NumeralSyntax> and uses its span.
+    for (const auto* text : {"(push)", "(pop)"}) {
+        const auto script = parse_script(text);
+        const auto& numeral = std::get<NumeralSyntax>(script.commands[0].value);
+        require(numeral.spelling == "1" && slice(text, numeral.span) == text,
+                "omitted push/pop numeral was not synthesized with a command span");
+    }
+    require(std::get<NumeralSyntax>(parse_script("(push 0)").commands[0].value).spelling == "0"
+                && std::get<NumeralSyntax>(parse_script("(pop 0)").commands[0].value).spelling == "0",
+            "explicit zero must not be replaced by the default");
+
+    for (const auto* text : {"(assert ())", "(assert (forall () true))",
+                             "(push -1)", "(pop -1)", "(push x)", "(pop x)",
+                             "(push 1 2)", "(pop 1 2)",
+                             "(set-option :print-success)", "(set-info :status)",
+                             "(set-info :source)", "(set-option :produce-models)"}) {
+        rejects([&] { parse_script(text); }, ErrorCategory::syntax, text);
+    }
+
+    // Command surface: the default numeral reaches Session's scope stack, and
+    // valueless attributes remain syntax errors at execution time too.
+    {
+        Session session;
+        session.execute("(set-logic QF_UF) (declare-const p Bool) (push) "
+                        "(assert (not p)) (pop) (check-sat)");
+    }
+    {
+        Session session;
+        session.execute("(set-logic QF_UF) (push 1) (pop) (push 0) (pop 0)");
+    }
+    for (const auto* text : {"(push -1)", "(push x)", "(push 1 2)",
+                             "(set-option :print-success)", "(set-info :status)"}) {
+        rejects([&] { Session session; session.execute(text); }, ErrorCategory::syntax, text);
+    }
+}
 }
 
 int main() {
@@ -368,6 +454,7 @@ int main() {
         recovery();
         scripts_and_typed_nodes();
         rejects_bad_grammar();
+        degenerate_core_and_command_forms();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

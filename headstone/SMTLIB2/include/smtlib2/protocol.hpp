@@ -211,7 +211,11 @@ inline bool drive_protocol(Session& session, std::istream& input, std::ostream& 
 /// promise continued execution for all SMT errors. This describes this driver
 /// invocation, not the Session's lifetime; the caller can reuse a non-exited
 /// Session after a stop or exception. A fresh driver invocation reports its own
-/// policy independently of earlier failures.
+/// policy independently of earlier failures. Only `:error-behavior` is
+/// overridden here; other info flags, including `:assertion-stack-levels`, use
+/// the live Session state. The driver writes each response emitted by Session,
+/// including an enabling `set-option :print-success` success and no extra
+/// success for commands that already have a response.
 /// I/O failures and other exceptions propagate in all modes. An already failed
 /// output stream prevents dispatch; a later write failure does not roll back a
 /// command whose dispatch completed.

@@ -69,6 +69,16 @@ inline void require_bindable(std::string_view name, Span span) {
         throw Error(span, "cannot bind Boolean theory symbol: " + std::string(name), ErrorCategory::semantic);
 }
 
+// Extension beyond SMT-LIB 2.6: the :left-assoc connectives and/or/xor and
+// the :pairwise distinct are also accepted with zero or one argument, denoting
+// their fold's identity. The concrete grammar requires at least one argument
+// and the Core theory declares these as binary operators with n>2 sugar only;
+// these forms are documented extensions, not standard well-sorted terms. The
+// =/:chainable and =>/:right-assoc operators still require at least two args.
+inline bool nullary_identity(std::string_view name) noexcept {
+    return name == "and" || name == "or" || name == "xor" || name == "distinct";
+}
+
 // Shared, immutable Bool nodes retain sharing through simultaneous let and
 // parameter substitution. Only the final solver input is unfolded into a tree.
 struct Node;
@@ -149,7 +159,10 @@ private:
     }
 
     Term elaborate_let(const SExpr& e, const Scope& scope, std::size_t depth) {
-        if (e.children.size() != 3 || !e.children[1].is_list || e.children[1].children.empty())
+        // An empty binding list is a documented extension: (let () t) is t.
+        // The standard grammar requires <var_binding>+. Only the list shape is
+        // required here; zero or more (symbol term) bindings may follow.
+        if (e.children.size() != 3 || !e.children[1].is_list)
             throw Error(e.span, "expected (let ((symbol term) ...) term)", ErrorCategory::syntax);
         Scope nested{&scope, {}};
         for (const auto& binding : e.children[1].children) {
@@ -189,9 +202,17 @@ private:
                     head.atom == "!" || head.atom == "as" || head.atom == "_")
                     throw UnsupportedBool(head.span, "unsupported term form: " + head.atom);
             }
-            if (e.children.size() == 1)
-                throw Error(e.span, "term application requires at least one argument",
-                            ErrorCategory::syntax);
+            if (e.children.size() == 1) {
+                // A parenthesized term normally needs at least one argument.
+                // The four identity connectives also admit a nullary form,
+                // which carries the fold's identity element (see below).
+                std::string_view nullary;
+                if (!head.is_list && (head.kind == TokenKind::atom || head.kind == TokenKind::quoted_symbol))
+                    nullary = symbol_view(head, head.span);
+                if (!nullary_identity(nullary))
+                    throw Error(e.span, "term application requires at least one argument",
+                                ErrorCategory::syntax);
+            }
         } else if (head.kind != TokenKind::atom && head.kind != TokenKind::quoted_symbol) {
             if (head.kind == TokenKind::string_literal || head.kind == TokenKind::numeral ||
                 head.kind == TokenKind::decimal || head.kind == TokenKind::binary ||
@@ -211,6 +232,19 @@ private:
         const auto builtin = is_bool_builtin(name);
         auto definition = env_.end();
         if (builtin) {
+            // Fewer than two arguments of an identity connective denote the
+            // fold's identity, not an operator application. Elaborate every
+            // operand first so it stays well-sorted and budgeted, then emit a
+            // solver-valid constant or the single and/or/xor operand.
+            if (nullary_identity(name) && arity < 2) {
+                std::vector<Term> operands;
+                for (std::size_t i = 1; i <= arity; ++i)
+                    operands.push_back(elaborate(e.children[i], scope, depth + 1));
+                if (arity == 1 && name != "distinct")
+                    return operands.front();
+                return make(TokenKind::atom,
+                            (name == "or" || name == "xor") ? "false" : "true", e.span);
+            }
             validate_builtin(name, arity, e.span);
         } else {
             definition = env_.find(std::string(name));
@@ -331,7 +365,11 @@ private:
 }
 
 /// @implstring Normalize the all-Bool fragment, validating symbol and operator
-/// arities and expanding definitions and simultaneous lets. Recursive raw bodies
+/// arities and expanding definitions and simultaneous lets. Documented
+/// extensions beyond SMT-LIB 2.6 accept an empty binding list and nullary/unary
+/// :left-assoc/:pairwise applications as their fold's identity
+/// (and/or/xor/distinct); =/:chainable and =>/:right-assoc require at least two
+/// arguments. Recursive raw bodies
 /// are unfolded at most max_recursion times (hard cap 32); exhaustion is a
 /// resource-limit error. Constant ite conditions prune unreachable branches;
 /// callers storing recursive bodies must first validate both branches. With

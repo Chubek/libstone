@@ -45,8 +45,11 @@ int main() {
     assert(s.last_result().model.at("c"));
     s.execute("(pop 1)(check-sat)");
     assert(!s.last_result().model.count("c"));
+    // First-level declarations survive reset-assertions, so the new model
+    // still assigns a and b even though their assertions were removed.
     s.execute("(reset-assertions)(check-sat)");
-    assert(s.last_result().model.empty());
+    assert(!s.last_result().model.empty() && s.last_result().model.count("a")
+           && s.last_result().model.count("b"));
     SatLimits cap;
     cap.max_cnf_variables = 2;
     Session limited(1, cap);

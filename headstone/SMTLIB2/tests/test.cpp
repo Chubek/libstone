@@ -23,7 +23,8 @@ int main() {
     assert(r.size() == 4 && r[0].text == "sat" && r[1].text.find("x () Bool true") != std::string::npos && r[2].text == "unsat" && r[3].text == "sat");
     bool failed = false; try { s.execute("(assert (= 1 2))"); } catch (const Error&) { failed = true; } assert(failed);
     assert(s.execute("(get-model)")[0].text.find("x () Bool true") != std::string::npos);
-    s.execute("(reset-assertions) (declare-const x Bool) (assert x)"); assert(s.execute("(check-sat)")[0].text == "sat");
+    // First-level declarations survive reset-assertions; only assertions go.
+    s.execute("(reset-assertions) (assert x)"); assert(s.execute("(check-sat)")[0].text == "sat");
     failed = false; try { s.execute("(pop 1)"); } catch (const Error&) { failed = true; } assert(failed);
     assert(s.execute("(check-sat)")[0].text == "sat");
     Session capped(0); assert(capped.execute("(declare-const x Bool) (check-sat)")[0].text == "unknown");

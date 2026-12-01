@@ -280,16 +280,18 @@ private:
     TermNodeSyntax::Value term_value(const SExpr& e) {
         if (is_constant(e)) return ConstantSyntax{e.kind, e.atom, e.span};
         if (!e.is_list || headed(e, "_") || headed(e, "as")) return qualified(e);
-        if (e.children.size() < 2)
-            throw syntax_error(e.span, e.children.empty() ? "empty term"
-                                                         : "term application requires at least one argument");
+        if (e.children.empty()) throw syntax_error(e.span, "empty term");
+        // Arities are a semantic matter, not a syntax one: (f) is an application
+        // with zero arguments, which Core's associative/pairwise operators need.
         const auto& xs = e.children;
         if (word(xs[0], "let")) {
             tuple(e, 3);
             std::vector<BindingSyntax> bindings;
             // RHSs and body stay separate: an elaborator must resolve all RHSs
-            // in the outer scope before introducing any of these bindings.
-            for (const auto& x : list(xs[1], 1)) {
+            // in the outer scope before introducing any of these bindings. An
+            // empty binding list is a deliberate extension: the SMT-LIB 2.6
+            // concrete grammar requires <var_binding>+.
+            for (const auto& x : list(xs[1])) {
                 const auto& pair = tuple(x, 2);
                 bindings.push_back({symbol(pair[0]), term(pair[1]), x.span});
             }
@@ -302,7 +304,7 @@ private:
                 sorted_variables(xs[1], 1), term(xs[2])};
         }
         if (word(xs[0], "!")) {
-            list(e, 3);
+            list(e, 2); // (! term attribute*) — zero attributes is a documented extension.
             AnnotationSyntax out{term(xs[1]), {}};
             for (std::size_t i = 2; i < xs.size();) out.attributes.push_back(attribute(xs, i));
             return out;
@@ -364,8 +366,13 @@ inline CommandSyntax make_command(SExpr e) {
     if (!command)
         throw syntax_error(xs.front().span, "unrecognized SMT-LIB 2.6 command: " + name);
     const auto kind = command->kind;
-    if ((kind == K::set_info || kind == K::set_option) ? (xs.size() < 2 || xs.size() > 3)
-                                                    : xs.size() != command->arity + 1)
+    const bool scoped = kind == K::push || kind == K::pop;
+    // set-info/set-option carry exactly one <keyword> <attribute_value> pair;
+    // an attribute without a value is a syntax error here. push/pop may omit
+    // their numeral, which then defaults to 1.
+    if ((kind == K::set_info || kind == K::set_option) ? xs.size() != 3
+        : scoped ? (xs.size() != 1 && xs.size() != 2)
+        : xs.size() != command->arity + 1)
         throw syntax_error(e.span, "wrong command arity: " + name);
 
     Builder builder;
@@ -426,7 +433,13 @@ inline CommandSyntax make_command(SExpr e) {
             break;
         case K::get_info: case K::get_option: value = keyword(xs[1]); break;
         case K::get_value: value = builder.terms(xs[1], 1); break;
-        case K::pop: case K::push: value = numeral(xs[1]); break;
+        case K::pop: case K::push:
+            // The standard grammar requires a numeral; bare (push)/(pop) are a
+            // documented extension defaulting to 1. The typed node still
+            // carries a NumeralSyntax because Session reads
+            // std::get<NumeralSyntax>; the span points at the whole command.
+            value = xs.size() == 2 ? numeral(xs[1]) : NumeralSyntax{"1", e.span};
+            break;
         case K::set_info: case K::set_option: {
             std::size_t i = 1;
             value = attribute(xs, i);
@@ -448,7 +461,13 @@ inline ScriptSyntax make_script(std::vector<SExpr> expressions) {
 
 /// @implstring Parse SMT-LIB 2.6 command and term shapes, preserving concrete
 /// spelling and source ranges. This does not resolve names, check sorts, or
-/// validate the values of individual options and attributes.
+/// validate the values of individual options and attributes. Operator arity,
+/// the number of let bindings and the number of annotation attributes are left
+/// to elaboration. The layer deliberately also accepts four nonstandard
+/// extensions, documented in CONFORMANCE.md: zero-argument applications, an
+/// empty let binding list, a zero-attribute annotation, and a bare push/pop.
+/// An omitted push/pop numeral is represented as a synthesized `1` spanning
+/// the command.
 inline ScriptSyntax parse_script(std::string_view source, Limits limits = {}) {
     return make_script(parse(source, limits));
 }

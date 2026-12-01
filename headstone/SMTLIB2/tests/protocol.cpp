@@ -109,7 +109,7 @@ void behavior_after_failures_and_driver_reuse() {
             run_protocol(session, input, output, {}, policy);
             require(policy != ProtocolErrorPolicy::throw_error, "throw policy did not throw");
         } catch (const Error& error) {
-            require(policy == ProtocolErrorPolicy::throw_error && error.category() == ErrorCategory::unspecified,
+            require(policy == ProtocolErrorPolicy::throw_error && error.category() == ErrorCategory::semantic,
                     "wrong exception after failed command");
         }
         if (policy != recover) {
@@ -402,8 +402,36 @@ void output_channels_use_only_the_supplied_wire_stream() {
             "channel routing, rejection, or reset reporting was incorrect");
 }
 
+void info_levels_and_print_success_use_one_wire_boundary() {
+    Session session;
+    std::istringstream input("(set-option :print-success true)(push 1)"
+                             "(get-info :assertion-stack-levels)(pop 1)(exit)"
+                             "(get-info :name)");
+    std::ostringstream output;
+    run_protocol(session, input, output, {}, ProtocolErrorPolicy::report_and_continue);
+    const auto replies = parse(output.str());
+    require(replies.size() == 5 && replies[0].atom == "success"
+                && replies[1].atom == "success"
+                && print(replies[2]) == "(:assertion-stack-levels 1)"
+                && replies[3].atom == "success" && replies[4].atom == "success",
+            "wire print-success timing or assertion stack level was wrong");
+    require(session.exited() && input.peek() == '(', "wire read past exit");
+
+    Session disabled;
+    std::istringstream off_input("(set-option :print-success true)"
+                                 "(set-option :print-success false)"
+                                 "(get-option :print-success)");
+    std::ostringstream off_output;
+    run_protocol(disabled, off_input, off_output, {}, ProtocolErrorPolicy::report_and_continue);
+    const auto off_replies = parse(off_output.str());
+    require(off_replies.size() == 2 && off_replies[0].atom == "success"
+                && off_replies[1].atom == "false",
+            "disabling print-success emitted an extra success response");
+}
+
 int main() {
     try {
+        info_levels_and_print_success_use_one_wire_boundary();
         output_channels_use_only_the_supplied_wire_stream();
         default_errors_keep_stream_spans();
         report_and_continue();

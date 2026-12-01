@@ -4,8 +4,9 @@ A C++17 header-only **foundation**, not a complete SMT-LIB implementation or a
 production solver. Include `<smtlib2/smtlib2.hpp>` and link no library. The
 headers and their bundled Firestone BigInt snapshot require only the C++
 standard library; neither Libstone nor Satie is required by a consumer.
-The syntax and protocol target [SMT-LIB 2.6](https://smt-lib.org/language.shtml);
-the implementation supports only the subset described below.
+The syntax and protocol target [SMT-LIB 2.6](https://smt-lib.org/language.shtml),
+specifically the 2024-09-20 release of the standard; the implementation
+supports only the subset described below.
 `CONFORMANCE.md` records the status of all 30 standard commands, the standard
 options and info keywords, and every explicit deviation. Full SMT-LIB 2.6
 conformance is **not** claimed: only bounded Boolean and `QF_BV` fragments are
@@ -39,6 +40,14 @@ distinguishes lexical, syntax, resource-limit, semantic and unsupported
 errors, plus `unspecified` for legacy producers that have not been classified.
 `parse_script` provides typed syntax separately from execution; its printer
 uses retained source tokens, not edits to typed nodes.
+
+The implementation deliberately accepts four concrete-syntax extensions that
+SMT-LIB 2.6 does not. In the Boolean fragment only, zero-argument
+`and`/`or`/`xor`/`distinct` applications denote their fold's identity and
+`(let () t)` is legal; the QF_BV tape keeps the standard arities and binding
+grammar. The typed/command layer also accepts `(! term)` with no attributes and
+bare `(push)`/`(pop)` defaulting to 1. They are recorded in `CONFORMANCE.md`
+and covered by regression tests; they are not claims of standard conformance.
 By default, and under `QF_UF` or `ALL`, execution is limited to Boolean terms.
 A declared logic is validated against the sorts and operators it admits;
 `LogicMode::require_explicit` makes `set-logic` mandatory instead of optional.
@@ -46,7 +55,9 @@ A declared logic is validated against the sorts and operators it admits;
 SMT-LIB `ALL`.
 The Boolean solver translates `not`, `and`,
 `or`, `xor`, `=>`, `=`, `distinct`, and `ite` to CNF and runs bounded,
-deterministic DPLL. It validates SAT models independently, and returns
+deterministic DPLL. Core operators use the standard binary declarations and
+their n>2 associative/chainable/pairwise sugar; the zero/one-argument
+identity forms above are extensions. It validates SAT models independently, and returns
 `unknown` when resource limits are exhausted. `ReferenceBoolSolver` retains
 the exhaustive reference engine. `Session` reuses active assertion encodings
 across Boolean checks and assertion-only scopes, and rebuilds lazily when
@@ -68,16 +79,25 @@ forces `x` to `#b1111`. The fragment covers `Bool` and 1–64-bit sorts, the Cor
 connectives with their SMT-LIB arities and associativity, `ite`, and these
 FixedSizeBitVectors operations: `bvnot`, `bvneg`, `bvand`, `bvor`, `bvxor`,
 `bvadd`, `bvsub`, `bvmul`, `bvshl`, `bvlshr`, `bvashr`, `bvudiv`, `bvurem`,
-`bvsdiv`, `bvsrem`, `bvsmod`, `concat`, the four unsigned and four signed
-comparisons, and the indexed `extract`, `zero_extend`, `sign_extend`, `repeat`,
-`rotate_left` and `rotate_right`. Constants may be written `#b…`, `#x…` or
-`(_ bvN w)`. Each term is given one definite sort: mixed operand sorts are
-rejected, no width is coerced, and an extension past 64 bits is an error rather
-than a truncated value. Division and remainder at a zero divisor follow the
+`bvsdiv`, `bvsrem`, `bvsmod`, `bvcomp`, `concat`, the four unsigned and four
+signed comparisons, and the indexed `extract`, `zero_extend`, `sign_extend`,
+`repeat`, `rotate_left` and `rotate_right`. Constants may be written `#b…`,
+`#x…` or `(_ bvN w)`. `(_ bvN w)` denotes `N mod 2^w`; leading zeros and
+numerals at or above `2^w` are legal. `#b` and `#x` keep their exact
+digit-count width, and a literal wider than 64 bits through `Session` (or 128
+bits through the extended C++ API) is an `unsupported` error rather than a
+truncated value. Each term is given one definite sort: mixed operand sorts are
+rejected, no operand width is coerced, and an extension past 64 bits is an error
+rather than a truncated value. Decimal-literal wrapping is the definition of
+`(_ bvN w)`, not a width coercion. Division and remainder at a zero divisor follow the
 theory's definitions, and signed comparisons use the two's-complement order.
 Simultaneous `let` binds strictly typed Bool/BV expressions with lexical
-shadowing. `define-fun`, quantifiers, the remaining indexed operators and
-every other theory are unsupported. Use `get-model`, `get-value`, or the C++
+shadowing, and nonrecursive `define-fun` with `Bool` and 1–64-bit BV parameters
+is expanded into simultaneous lets. `bvcomp` requires equal-width BV operands
+and returns a width-1 BV, not `Bool`. `bv2nat` and `(_ int2bv w)` remain
+`unsupported`: they return or take `Int`, and the QF_BV tape admits only `Bool`
+and `BitVec`. Quantifiers, recursion, the remaining indexed operators and every
+other theory are unsupported. Use `get-model`, `get-value`, or the C++
 `last_bv_result()` accessor; `last_result()` is Boolean-only.
 
 For at most 16 referenced bits, `bv_solver::check` uses exhaustive
@@ -96,32 +116,52 @@ The session supports Boolean declarations and nonrecursive definitions,
 simultaneous `let`, scoped assertions, arbitrary Boolean assumption terms,
 and model/value queries. It rejects unsupported commands or terms with an exception rather
 than treating them as solved. For compatibility, the session allows an
-omitted `set-logic`; model production is disabled by default, as the standard
-requires. Each response
-kind is gated by its own option: `get-assertions` needs
-`:produce-assertions`, `get-unsat-assumptions` needs
-`:produce-unsat-assumptions`, and model and value queries need
-`:produce-models`, which defaults to the standard `false`. `:interactive-mode` is accepted and reported but gates
-nothing; `:global-declarations` keeps declarations across `pop` and
-`reset-assertions`. Boolean `get-model` also emits `(define-fun ...)` forms
-for declared Boolean definitions, with free constants replaced by their model
-values so parameters cannot be captured; `ModelResponse` carries them as
-typed payload. `get-unsat-assumptions` requires the immediately preceding
-check to have been `check-sat-assuming`. Both `get-unsat-assumptions` and
-`get-unsat-core` are reduced by bounded deletion rechecks, so each returned
-set is locally minimal rather than globally minimal. `get-assignment`,
-`get-unsat-core` and `get-proof` are supported under `:produce-assignments`,
-`:produce-unsat-cores` and `:produce-proofs`; `:named` annotations supply the
-assignment names, core labels and executable assertion terms. `get-proof`
-emits a solver-specific CNF refutation that is independently checked before
-it is returned, and only for a Boolean `unsat`. `:verbosity` and
-`:random-seed` accept numeral values and are reported by `get-option`;
-unknown options, unknown info keywords and QF_BV proof requests raise an
-`Error` with the `unsupported` category rather than fabricating a response. A standalone `Session` reports
-`:error-behavior` as `continued-execution` (a caller catches the error and may
-issue another command); the wire driver reports `immediate-exit` because its
-framing and resource errors terminate the stream. `:diagnostic-output-channel`
-and `:regular-output-channel` accept the standard channel strings and reject
+omitted `set-logic`; model production is disabled by default, as the
+2024-09-20 release requires. `check-sat-assuming` accepts arbitrary Boolean
+terms, a deliberate superset of the standard's `symbol`/`(not symbol)`
+propositional literals. Each response kind is gated by its own option:
+`get-assertions` needs `:produce-assertions`, `get-unsat-assumptions` needs
+`:produce-unsat-assumptions`, model and value queries need `:produce-models`,
+and `get-assignment` needs only `:produce-assignments` and a current `sat`.
+`:print-success` defaults to `false`; an enabling
+`(set-option :print-success true)` emits its own `success`, commands with a
+substantive response get no extra success, and `reset` restores `false`.
+Mode:start options (`:produce-*`, `:global-declarations`,
+`:interactive-mode`, `:random-seed`) must be set before `set-logic`, or before
+the first check command in compatibility mode; `:verbosity`, the channel
+options and `:print-success` can be set later. `:reproducible-resource-limit`
+is unsupported: `get-option` reports the default `0` and `set-option` raises a
+categorized error. `:global-declarations` keeps declarations across `pop` and
+`reset-assertions`; without it, first-level declarations still survive
+`reset-assertions` while declarations in popped levels do not.
+
+All seven standard info flags are answered. `:assertion-stack-levels` reports
+the current push/pop depth; `:all-statistics` returns `()` only after a `sat`
+or `unsat` check; the implementation-specific `:smt-lib-version` and `:status`
+answers are retained deliberately. Boolean `get-model` also emits
+`(define-fun ...)` forms for declared Boolean definitions, with free constants
+replaced by their model values so parameters cannot be captured;
+`ModelResponse` carries them as typed payload. `get-unsat-assumptions`
+requires the immediately preceding check to have been `check-sat-assuming`.
+Both `get-unsat-assumptions` and `get-unsat-core` are reduced by bounded
+deletion rechecks, so each returned set is locally minimal rather than
+globally minimal. `get-assignment`, `get-unsat-core` and `get-proof` are
+supported under `:produce-assignments`, `:produce-unsat-cores` and
+`:produce-proofs`. `:named` annotations are expanded only in assertions,
+must be closed well-sorted terms of any supported sort, use names fresh in the
+current signature and unique among active named terms, and may be reused after
+`pop`/`reset-assertions`; non-Bool named terms are skipped by
+`get-assignment`. Named annotations in other command arguments are
+categorized `unsupported`. `get-proof` emits a solver-specific CNF refutation
+that is independently checked before it is returned, for Boolean and QF_BV
+`unsat`. `:verbosity` and `:random-seed` accept numeral values and are
+reported by `get-option`; unknown options, unknown info keywords and QF_BV
+proof requests raise an `Error` with the `unsupported` category rather than
+fabricating a response. A standalone `Session` reports `:error-behavior` as
+`continued-execution` (a caller catches the error and may issue another
+command); the wire driver reports `immediate-exit` because its framing and
+resource errors terminate the stream. `:diagnostic-output-channel` and
+`:regular-output-channel` accept the standard channel strings and reject
 redirection to anything this library cannot own.
 
 Input, nesting and delimited-text encoding limits are set via
@@ -177,8 +217,8 @@ command or integrates a new theory into `Session`.
 `include/smtlib2/smtlib2_c.cpp`. C++ consumers never need it; a foreign
 consumer compiles that one file and links it with the XBind-generated
 bindings. The contract is validated against the repository's `lxbind`
-schema. Generated bindings are produced by the XBind tool and are not
-checked into this component; no further binding functionality is claimed.
+schema. A Lua binding generated from this contract is checked into
+`bindings/lua`; other emitters are not shipped.
 
 ## Compile the header as a CLI or REPL
 
@@ -243,8 +283,9 @@ input must produce identical responses.
 `smtlib2::Integer` exposes this type. Exact integer and rational value utilities
 include numeral and decimal parsing, Euclidean division, and rational
 arithmetic. `lia_solver.hpp` builds a standalone, explicitly bounded LIA
-decision procedure on these values, but no `Session` command or DPLL(T)
-integration calls it; the `TheoryCapabilities` flags remain false.
+decision procedure on these values. `Session` reaches it through `ints.hpp`
+for the bounded `QF_LIA` conjunction fragment only; the generic
+`TheoryCapabilities` flags remain false.
 `smtlib2::BitVector` provides exact fixed-width value operations for arbitrary
 widths, including SMT-LIB signed and unsigned division and remainder. It is a
 concrete value layer, not a term representation or a solver, and the tests

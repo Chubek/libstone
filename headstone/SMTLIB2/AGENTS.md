@@ -31,10 +31,10 @@ execution path has been validated.
 
 ## Present behavior and known gaps
 
-SMT-LIB 2.6 is the target specification for syntax and protocol. This is a
-compatibility target, not a conformance claim; see `CONFORMANCE.md` for the
-authoritative command, option and deviation matrix and `README.md` for the
-supported subset. The C++17 header-only foundation decides only bounded
+SMT-LIB 2.6 is the target specification for syntax and protocol, specifically
+the 2024-09-20 release. This is a compatibility target, not a conformance
+claim; see `CONFORMANCE.md` for the normative basis and the authoritative
+command, option and deviation matrix and `README.md` for the supported subset. The C++17 header-only foundation decides only bounded
 Boolean and `QF_BV` fragments, so full conformance cannot be claimed.
 
 The lexer validates token categories and carries byte-based spans. Delimited
@@ -48,7 +48,11 @@ execution. `types.hpp` adds an independent per-instance typed-ID arena with
 sort arity, exact signatures, scoped shadowing and stale-handle rejection;
 neither `Session` nor `elaboration.hpp`'s Boolean normalizer uses it as their
 declaration store. `elaboration.hpp` still normalizes scoped Boolean terms,
-simultaneous `let` and nonrecursive Boolean definitions.
+simultaneous `let` and nonrecursive Boolean definitions. Documented extensions
+(not standard SMT-LIB 2.6 forms) accept an empty binding list and zero/one-
+argument `and`/`or`/`xor`/`distinct` identity applications in the Boolean
+fragment only; the QF_BV tape keeps standard arities. `=`/`=>` require at
+least two arguments.
 
 `solver.hpp` provides bounded DPLL with model validation and a separate
 truth-table reference, plus opt-in `check_certified` refutations checked by
@@ -60,36 +64,53 @@ a proof. `Session` keeps an incremental assertion stack and reuses active
 Boolean encodings, not search state. Queries are gated individually by
 `:produce-assertions`, `:produce-unsat-assumptions`, `:produce-models`,
 `:produce-assignments`, `:produce-unsat-cores` and `:produce-proofs`;
-`:interactive-mode` is recorded and reported but gates nothing; `:verbosity`
-and `:random-seed` accept numerals and are reported by `get-option`.
-`:produce-models` defaults to the standard `false`. `:error-behavior` reports
-`continued-execution` for a standalone `Session` and `immediate-exit` for the
-wire driver. The two output-channel options validate and report the standard
+All seven standard info flags are answered, including
+`:assertion-stack-levels`; `:all-statistics` is gated to sat/unsat mode and
+the implementation-specific `:smt-lib-version`/`:status` answers are retained.
+`:interactive-mode` is recorded and reported but gates nothing. Mode:start
+options (`:produce-*`, `:global-declarations`, `:interactive-mode`,
+`:random-seed`) are gated by start mode; `:verbosity` and `:random-seed` accept
+numerals and are reported by `get-option`; `:reproducible-resource-limit` is
+unsupported but `get-option` reports its default `0`.
+`:produce-models` defaults to the standard `false`; `:print-success` defaults
+to `false` in the 2024-09-20 release (the 2021-05-12 release used `true`).
+`:error-behavior` reports `continued-execution` for a standalone `Session` and
+`immediate-exit` for the wire driver. The two output-channel options validate and report the standard
 channel strings and reject redirection the library cannot own. Boolean
 `get-model` emits typed `(define-fun ...)` forms, and
 `get-unsat-assumptions` requires an immediately preceding
 `check-sat-assuming`. `check-sat-assuming` accepts arbitrary Boolean terms,
-not just propositional literals. `:named` annotations are peeled for
-execution but kept by `get-assertions`; their labels drive `get-assignment`
-and `get-unsat-core`. Both unsat sets are reduced by bounded deletion
+a deliberate superset of the standard's `symbol`/`(not symbol)` propositional
+literals. `:named` annotations are expanded only in assertions, must be closed
+well-sorted terms of any supported sort, use names fresh in the current
+signature and unique among active named terms, and are peeled for execution
+but kept by `get-assertions`; their labels drive `get-assignment` and
+`get-unsat-core`, and names from popped/reset scopes may be reused. Both unsat
+sets are reduced by bounded deletion
 rechecks to local minimality. `get-proof` emits a solver-specific CNF refutation for Boolean and QF_BV
 UNSAT and only after an independent certificate check; a separately budgeted
 exhaustion raises a categorized unsupported error. Unknown options and info
-keywords raise categorized unsupported errors.
+keywords raise categorized unsupported errors; named annotations outside
+assertions are categorized `unsupported` rather than silently ignored.
 
 The QF_BV backend covers a checked subset of `Bool` and 1–64-bit terms: Core
-connectives, `ite`, width-preserving fixed-size operations, `concat`, the
+connectives, `ite`, width-preserving fixed-size operations, `bvcomp` (a
+width-1 BV result), `concat`, the
 eight comparisons and the `extract`/`sign_extend`/`zero_extend`/`repeat`/
 `rotate_*` indexed operators, with strict single-sort typing, simultaneous
-`let` and theory-defined division by zero. For up to 16 referenced bits it
+`let`, nonrecursive Bool/BV `define-fun` and theory-defined division by zero.
+`(_ bvN w)` denotes `N mod 2^w`; `#b` and `#x` keep their exact digit-count
+width. `bv2nat` and `(_ int2bv w)` stay unsupported because they return or
+take `Int`, while this QF_BV tape admits only `Bool` and `BitVec`; the separate
+bounded QF_LIA fragment is not composed with QF_BV. For up to 16 referenced bits it
 enumerates; above that, `bv_solver::check` bit-blasts into Boolean gates and
 uses the bounded DPLL backend, validating witnesses against the source. The
 extended `bv_solver` API accepts widths up to 128 bits with `Integer`
 concrete values and multi-word bit-blasting; `Session` still declares 1–64-bit
 bit-vectors and passes `min(64, max_variables)`, so script-level checks reach
 bit-blasting too.
-`define-fun`, quantifiers, the remaining indexed operators and other theories
-are unsupported.
+QF_BV recursion, quantifiers, the remaining indexed operators and other
+theories are unsupported.
 
 `lia_solver.hpp` is an explicitly bounded finite-box LIA decision procedure
 with independent model and enumeration-certificate checkers. `ints.hpp`
@@ -107,14 +128,16 @@ boundaries, and answers `:error-behavior` according to its policy.
 
 The command/response surface is tracked in `CONFORMANCE.md`: every one of the
 30 standard commands either executes under stated preconditions or returns a
-categorized error, all eight standard info keywords are answered, and all
-production options are recognized. The ledger marks D3, D5, D6, D10, D11, D12,
-D13 and the xbind contract blocker as closed, and records D1, D2, D4 and D7 as
-partially implemented rather than closed. Still open: Reals/arrays/datatypes/
-FP/strings/quantifiers, unbounded `QF_LIA`, mutual recursion and datatype
-theory, arbitrary-width bit-vectors above the extended 128-bit API, complete
-logic validation, learned clauses/DPLL(T) beyond the single LIA plugin, Core
-overloads and hash-consing in the typed arena, and non-Lua generated bindings.
+categorized error, all seven standard info flags are answered, and all
+production options are recognized. The ledger marks D5, D6, D10, D11, D12,
+D13 and the xbind contract blocker as closed, records D1, D2, D4 and D7 as
+partially implemented rather than closed, and records D14–D19 as explicit
+deviations. Still open: Reals/arrays/datatypes/FP/strings/quantifiers,
+unbounded `QF_LIA`, mutual recursion and datatype theory, arbitrary-width
+bit-vectors above the extended 128-bit API, complete logic validation, learned
+clauses/DPLL(T) beyond the single LIA plugin, Core overloads and hash-consing
+in the typed arena, output-channel redirection, `:named` inline definitions
+outside assertions, and generated bindings for targets other than Lua.
 Full SMT-LIB 2.6 conformance is not claimed. Each deviation is stated
 precisely in `CONFORMANCE.md` and `README.md`.
 
@@ -159,8 +182,8 @@ consumer tests. Do not describe this extraction as a whole-LibDSL bundle.
    for exact real semantics. Never conflate unspecified and undefined values.
 7. Add a high-level C++ API for building typed terms and scripts, a safe
    extension surface, optional serialization, and an optional protocol driver.
-   Generated bindings are produced by the XBind tool from the existing
-   contract; do not imply they are shipped in this component. Ensure builds have no
+   A Lua binding generated from the XBind contract is checked into
+   `bindings/lua`; other emitters are not shipped. Ensure builds have no
    hidden nonstandard includes or generated build-time prerequisites.
 8. Add normative and adversarial suites, fuzz lexer/parser, verify bounded
    depth and memory, test malformed state transitions, model validation and

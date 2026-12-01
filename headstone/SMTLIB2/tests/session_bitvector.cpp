@@ -166,6 +166,9 @@ void core_shapes_and_fixed_size_values() {
         // Decimal indexed literals and literal widths.
         {"(= (_ bv10 4) #b1010)", true}, {"(= (_ bv10 4) x)", true},
         {"(= (_ bv0 1) #b0)", true}, {"(= (_ bv15 4) #xf)", true},
+        {"(= (_ bv21 4) #b0101)", true}, {"(= (_ bv8 3) #b000)", true},
+        {"(= (bvcomp #b1010 #b1010) #b1)", true},
+        {"(= (bvcomp #b1010 #b1011) #b0)", true},
         // Indexed operations.
         {"(= ((_ extract 1 0) x) #b10)", true},
         {"(= ((_ extract 3 3) x) #b1)", true},
@@ -449,7 +452,8 @@ void sort_and_index_errors() {
             "((_ extract 3 0) x)", "((_ extract 0 1) x)", "((_ extract 2) x)",
             "((_ extract 1 0 0) x)", "((_ repeat 0) x)", "((_ repeat 32) x)",
             "((_ zero_extend 62) x)", "((_ sign_extend 62) x)", "(concat wide wide)",
-            "(_ bv8 3)", "(_ bv0 0)", "(_ bv0 65)", "(_ bv5)", "(_ bv5 4 x)",
+            // Decimal literals wrap modulo 2^w, so (_ bv8 3) is legal.
+            "(_ bv0 0)", "(_ bv0 65)", "(_ bv5)", "(_ bv5 4 x)",
             "((_ foo 1) x)", "((_ extract 1 0))", "((_ extract 1 0) p)",
             // Sorts cannot be mixed and arities are fixed.
             "(bvadd x true)", "(bvadd x p)", "(not x)", "(and x y)", "(or p)",
@@ -736,6 +740,138 @@ void session_commands() {
     replies = s.execute("(declare-const wide (_ BitVec 17)) (assert (= wide wide)) (check-sat)");
     assert(replies.at(0).text == "sat");
 }
+
+// Script-level responses must agree with the direct bv_solver path for the
+// wrapped decimal literals, bvcomp, and the bit-blasted 17-bit search.
+void session_path_agrees_with_api() {
+    const char* terms[] = {
+        "(_ bv21 4)", "(_ bv00021 4)", "(= (_ bv21 4) #b0101)",
+        "(bvcomp #b0001 #b0001)", "(bvcomp #b0001 #b0000)",
+        "(bvudiv #b1000 #b0000)", "(bvsdiv #b1000 #b1111)",
+        "(bvshl #b0001 (_ bv4 4))", "((_ rotate_left 5) #b0011)",
+        "((_ extract 3 0) #b1010)", "(concat #b1 #b010)",
+        "(ite true #b1 #b0)", "(bvult #b1000 #b0111)", "(= #b1 #b1)"
+    };
+    std::string script = "(set-option :produce-models true)(set-logic QF_BV)"
+                         "(assert true)(check-sat)(get-value (";
+    for (const auto* text : terms) script += std::string(text) + " ";
+    script += "))";
+    Session session;
+    const auto replies = session.execute(script);
+    assert(replies.size() == 2 && replies[0].text == "sat");
+    const auto& bindings = std::get<BVValuesResponse>(replies[1].payload).bindings;
+    assert(bindings.size() == sizeof(terms) / sizeof(terms[0]));
+    for (std::size_t i = 0; i < bindings.size(); ++i) {
+        const auto term = parse(terms[i]).front();
+        const unsigned w = bv_solver::width(term, {});
+        const auto v = bv_solver::value(term, {}, {});
+        assert(bindings[i].second.width == w && bindings[i].second.value == v);
+        assert(replies[1].text.find("(" + print(term) + " " + bv_solver::literal(w, v) + ")")
+               != std::string::npos);
+    }
+
+    const auto ground = parse("(= (_ bv21 4) #b0101) (= (bvcomp #b1 #b1) #b1)"
+                              " (= (bvudiv #b1000 #b0000) #b1111)");
+    assert(bv_solver::check({}, ground).status == CheckResult::sat);
+    Session ground_session;
+    const auto ground_replies = ground_session.execute("(set-logic QF_BV)"
+        "(assert (= (_ bv21 4) #b0101))(assert (= (bvcomp #b1 #b1) #b1))"
+        "(assert (= (bvudiv #b1000 #b0000) #b1111))(check-sat)");
+    assert(ground_replies.size() == 1 && ground_replies[0].text == "sat");
+
+    const std::string prefix = "(set-option :produce-models true)(set-logic QF_BV)"
+        "(declare-const x (_ BitVec 17))(declare-const y (_ BitVec 17))"
+        "(assert (= x (_ bv131071 17)))(assert (= y ";
+    const std::string suffix = "))(assert (= (bvcomp x y) #b1))(check-sat)";
+    Session equal;
+    assert(equal.execute(prefix + "(_ bv131071 17)" + suffix).at(0).text == "sat");
+    assert(equal.last_bv_result()->model.at("x") == 131071);
+    assert(equal.last_bv_result()->model.at("y") == 131071);
+    const bv_solver::Environment env{{"x", 17}, {"y", 17}};
+    const auto direct = bv_solver::check(env,
+        parse("(= x (_ bv131071 17)) (= y (_ bv131071 17)) (= (bvcomp x y) #b1)"), 64);
+    assert(direct.status == CheckResult::sat && direct.model.at("x") == 131071);
+    Session unequal;
+    assert(unequal.execute(prefix + "(_ bv131070 17)" + suffix).at(0).text == "unsat");
+
+    // bvcomp has width 1, so it is not an assertion; bv2nat returns Int and
+    // int2bv takes Int, outside this QF_BV tape's Bool/BitVec sorts, so both
+    // stay unsupported errors.
+    for (const char* text : {"(assert (bvcomp #b1 #b1))", "(assert (bv2nat #b0))",
+                             "(assert ((_ int2bv 4) 1))"}) {
+        Session rejected;
+        bool seen = false;
+        try { rejected.execute(std::string("(set-logic QF_BV)") + text); }
+        catch (const Error& e) {
+            seen = true;
+            const std::string source(text);
+            if (source.find("bv2nat") != std::string::npos ||
+                source.find("int2bv") != std::string::npos)
+                assert(e.category() == ErrorCategory::unsupported);
+        }
+        assert(seen);
+        assert(rejected.execute("(check-sat)").at(0).text == "sat");
+    }
+}
+
+// End-to-end literal widths and an exhausted Session/direct check that must
+// agree on unknown without emitting a model.
+void session_exhaustion_and_literal_boundaries() {
+    const std::string huge = "(_ bv" + std::string(300, '9') + " 4)";
+    const std::string leading = "(_ bv" + std::string(100, '0') + "21 4)";
+    const std::vector<std::string> terms = {huge, leading, "#b0000", "#x00"};
+    std::string script = "(set-option :produce-models true)(set-logic QF_BV)"
+                         "(assert true)(check-sat)(get-value (";
+    for (const auto& text : terms) script += text + " ";
+    script += "))";
+    Session session;
+    const auto replies = session.execute(script);
+    assert(replies.size() == 2 && replies[0].text == "sat");
+    const auto& bindings = std::get<BVValuesResponse>(replies[1].payload).bindings;
+    assert(bindings.size() == terms.size());
+    for (std::size_t i = 0; i < terms.size(); ++i) {
+        const auto term = parse(terms[i]).front();
+        const unsigned w = bv_solver::width(term, {});
+        const auto v = bv_solver::value(term, {}, {});
+        assert(bindings[i].second.width == w && bindings[i].second.value == v);
+        assert(replies[1].text.find("(" + print(term) + " " + bv_solver::literal(w, v) + ")")
+               != std::string::npos);
+    }
+    assert(bindings[0].second.value == 15 && bindings[1].second.value == 5);
+    assert(bindings[2].second.width == 4 && bindings[3].second.width == 8);
+
+    for (const std::string text : {std::string("#b") + std::string(65, '1'),
+                                   std::string("#x") + std::string(17, '0')}) {
+        Session rejected;
+        bool seen = false;
+        try { rejected.execute("(set-option :produce-models true)(set-logic QF_BV)"
+            "(assert true)(check-sat)(get-value (" + text + "))"); }
+        catch (const Error& e) {
+            seen = true;
+            assert(e.category() == ErrorCategory::unsupported);
+        }
+        assert(seen);
+        assert(rejected.execute("(check-sat)").at(0).text == "sat");
+    }
+
+    SatLimits limits;
+    limits.max_work = 3;
+    Session limited(64, limits);
+    const auto exhausted = limited.execute("(set-option :produce-models true)(set-logic QF_BV)"
+        "(declare-const x (_ BitVec 17))(assert (= x x))(check-sat)");
+    assert(exhausted.size() == 1 && exhausted[0].text == "unknown");
+    const bv_solver::Environment env{{"x", 17}};
+    const auto direct = bv_solver::check(env, parse("(= x x)"), 64, limits.max_work);
+    assert(direct.status == CheckResult::unknown && direct.model.empty());
+    assert(limited.last_bv_result());
+    assert(limited.last_bv_result()->status == CheckResult::unknown);
+    assert(limited.last_bv_result()->model.empty());
+    assert(limited.last_bv_result()->reason == direct.reason);
+    bool model_rejected = false;
+    try { limited.execute("(get-model)"); }
+    catch (const Error& e) { model_rejected = e.category() == ErrorCategory::semantic; }
+    assert(model_rejected);
+}
 }
 
 int main() {
@@ -753,4 +889,6 @@ int main() {
     wide_api_boundary();
     bv_proofs();
     session_commands();
+    session_path_agrees_with_api();
+    session_exhaustion_and_literal_boundaries();
 }

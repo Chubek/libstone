@@ -16,15 +16,20 @@
 namespace smtlib2::bv_solver {
 /// @implstring Bounded decision procedure for the nullary Bool
 /// (width 0) and bit-vector (width 1..64) fragment: binary, hexadecimal and
-/// indexed literals; the Core connectives with their SMT-LIB arities and
-/// associativity (`=>` right-associative, `and`/`or`/`xor` chainable, `=` and
-/// `distinct` chainable); `ite`; and the unary, binary, comparison, `concat`
-/// and indexed (`extract`, `zero_extend`, `sign_extend`, `repeat`,
-/// `rotate_left`, `rotate_right`) fixed-size operations in `operators` and
-/// `indexeds`. Every width is derived once and checked, so a term has exactly
-/// one sort or is rejected; there are no implicit coercions and a width above
-/// 64 is refused rather than wrapped. Division and remainder at a zero divisor
-/// follow the FixedSizeBitVectors theory. Small searches use exhaustive
+/// indexed literals (`(_ bvN w)` denotes N mod 2^w); the Core connectives with
+/// their SMT-LIB arities and associativity (`=>` right-associative,
+/// `and`/`or`/`xor` chainable, `=` and `distinct` chainable); `ite`; and the
+/// unary, binary, comparison, `bvcomp`, `concat` and indexed (`extract`,
+/// `zero_extend`, `sign_extend`, `repeat`, `rotate_left`, `rotate_right`)
+/// fixed-size operations in `operators` and `indexeds`. Every width is derived
+/// once and checked, so a term has exactly one sort or is rejected; there are
+/// no implicit coercions and a width above 64 is refused rather than wrapped.
+/// Division and remainder at a zero divisor follow the FixedSizeBitVectors
+/// theory. `#b` and `#x` literals keep their exact digit-count width; `bvcomp`
+/// requires equal-width BV operands and returns a width-1 BV. This QF_BV tape
+/// admits only Bool and BitVec sorts: `bv2nat` returns Int and `(_ int2bv w)`
+/// takes Int, so both conversions stay unsupported and do not compose with
+/// the separate bounded QF_LIA fragment. Small searches use exhaustive
 /// enumeration; wider searches use bounded bit-blasting and Boolean DPLL.
 /// Both validate SAT witnesses against the source. Simultaneous `let` binds
 /// strictly typed Bool/BV expressions and supports lexical shadowing. Search
@@ -53,7 +58,7 @@ enum class Op {
     neg, inv, add, sub, mul, band, bor, bxor,
     shl, lshr, ashr, udiv, urem, sdiv, srem, smod,
     // FixedSizeBitVectors, width changing.
-    concat, extract, zext, sext, repeat, rotl, rotr,
+    concat, comp, extract, zext, sext, repeat, rotl, rotr,
     // Comparisons, producing Bool.
     ult, ule, ugt, uge, slt, sle, sgt, sge,
     // Core, producing Bool.
@@ -63,8 +68,8 @@ enum class Op {
 // The sort rule an operator imposes on its operands. `equality` compares
 // operands of either sort, provided every operand has the same one.
 enum class Rule {
-    bv_unary, bool_unary, bv_binary, bv_compare, bool_chain, equality, ite,
-    concat, indexed
+    bv_unary, bool_unary, bv_binary, bv_compare, bv_comp, bool_chain, equality,
+    ite, concat, indexed
 };
 
 struct Operator {
@@ -98,6 +103,7 @@ inline constexpr Operator operators[] = {
     {"bvsdiv", Op::sdiv, 2, 2, Rule::bv_binary},
     {"bvsrem", Op::srem, 2, 2, Rule::bv_binary},
     {"bvsmod", Op::smod, 2, 2, Rule::bv_binary},
+    {"bvcomp", Op::comp, 2, 2, Rule::bv_comp},
     {"bvult", Op::ult, 2, 2, Rule::bv_compare},
     {"bvule", Op::ule, 2, 2, Rule::bv_compare},
     {"bvugt", Op::ugt, 2, 2, Rule::bv_compare},
@@ -145,8 +151,9 @@ struct Instruction {
 };
 using Program = std::vector<Instruction>;
 
-inline Error fragment_error(Span span, std::string message) {
-    return Error(span, std::move(message), ErrorCategory::unspecified);
+inline Error fragment_error(Span span, std::string message,
+                            ErrorCategory category = ErrorCategory::semantic) {
+    return Error(span, std::move(message), category);
 }
 
 inline bool is_word(const SExpr& e, std::string_view text) {
@@ -246,21 +253,25 @@ inline Resolved resolve_indexed(const SExpr& term, const std::vector<SExpr>& h,
         const auto width = index_numeral(h[2]);
         if (!width) throw fragment_error(identifier, "bit-vector width must be positive");
         if (width > cap) throw Error(identifier, "BV width exceeds " + std::to_string(cap) + " bits", ErrorCategory::unsupported);
-        // Ignore leading zeros but bound conversion by the supported width.
-        const auto first = name.find_first_not_of('0', 2);
-        const auto digits = first == std::string_view::npos ? std::string_view("0") : name.substr(first);
-        if (digits.size() > 3 * width / 10 + 1)
-            throw fragment_error(identifier, "bit-vector literal does not fit its width");
-        const Integer exact{std::string(digits)};
-        if (exact.bit_length() > width)
-            throw fragment_error(identifier, "bit-vector literal does not fit its width");
+        // (_ bvN w) denotes N mod 2^w. Reduce one decimal digit at a time so
+        // a huge numeral stays bounded by the declared width; leading zeros
+        // are digits like any others. Truncate by a power of two, not by a
+        // general division, and never reject N merely because it is large.
+        Integer residue;
+        for (char c : name.substr(2)) {
+            residue = residue * Integer(10) + Integer(c - '0');
+            if (residue.bit_length() > width)
+                residue -= (residue >> width) << width;
+        }
         Resolved out{Op::constant, Rule::indexed, 0};
-        if (width <= 64) decimal_literal(std::string("bv") + std::string(digits), out.value);
-        out.wide_value = exact;
+        if (width <= 64 && !decimal_literal("bv" + residue.to_string(), out.value))
+            throw std::logic_error("invalid BV literal residue");
+        out.wide_value = std::move(residue);
         out.width = width;
         return out;
     }
-    throw fragment_error(identifier, "unsupported indexed BV operator: " + std::string(name));
+    throw fragment_error(identifier, "unsupported indexed BV operator: " + std::string(name),
+                         ErrorCategory::unsupported);
 }
 
 inline Resolved resolve(const SExpr& term, unsigned cap = 64) {
@@ -272,7 +283,8 @@ inline Resolved resolve(const SExpr& term, unsigned cap = 64) {
     if (!head.is_list) {
         const auto name = bool_elaboration::symbol_view(head, head.span);
         const auto* op = lookup(name);
-        if (!op) throw fragment_error(head.span, "unsupported BV fragment operator: " + std::string(name));
+        if (!op) throw fragment_error(head.span, "unsupported BV fragment operator: " + std::string(name),
+                                      ErrorCategory::unsupported);
         if (arity < op->min_args || (op->max_args && arity > op->max_args))
             throw fragment_error(term.span, "wrong arity for " + std::string(name));
         return {op->op, op->rule, arity};
@@ -312,6 +324,10 @@ inline unsigned checked_width(Resolved& r, const std::vector<unsigned>& widths, 
         // The result is Bool, so signed comparison keeps the operand width.
         r.param = widths[0];
         return 0;
+    case Rule::bv_comp:
+        require_bv(0);
+        same(1);
+        return 1;
     case Rule::bool_chain:
         for (unsigned i = 0; i < r.arity; ++i) require_bool(i);
         return 0;
@@ -406,6 +422,7 @@ inline std::uint64_t apply(Op op, unsigned width, std::uint64_t param,
         return remainder;
     }
     case Op::concat: return ((v[0] << param) | v[1]) & m;
+    case Op::comp: return v[0] == v[1];
     case Op::extract: return (v[0] >> param) & m;
     case Op::zext: return v[0];
     case Op::sext: {
@@ -685,6 +702,7 @@ inline bool evaluate_wide(const SExpr& e, const Environment& env, const WideMode
         else out.value = BitVector(w, (a[0].value >> n) + (a[0].value << (w - n))).unsigned_value();
         break;
     }
+    case Op::comp: set(bv(0) == bv(1)); break;
     case Op::ult: set(bv(0).unsigned_compare(bv(1)) < 0); break;
     case Op::ule: set(bv(0).unsigned_compare(bv(1)) <= 0); break;
     case Op::ugt: set(bv(0).unsigned_compare(bv(1)) > 0); break;
@@ -772,6 +790,7 @@ inline bool blast(const Program& p, BitBlast& b) {
             for (unsigned j = 0; j < size; ++j)
                 out.push_back(a[0][i.op == Op::rotl ? (j + size - i.data) % size : (j + i.data) % size]);
             break;
+        case Op::comp: out = {b.equal(a[0], a[1])}; break;
         case Op::ult: case Op::ule: case Op::ugt: case Op::uge:
         case Op::slt: case Op::sle: case Op::sgt: case Op::sge: {
             auto x = a[0], y = a[1];

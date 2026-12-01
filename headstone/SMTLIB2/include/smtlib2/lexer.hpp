@@ -42,6 +42,8 @@ inline constexpr CommandSpec commands[] = {
     {"get-model", CommandKind::get_model, 0}, {"get-option", CommandKind::get_option, 1},
     {"get-proof", CommandKind::get_proof, 0}, {"get-unsat-assumptions", CommandKind::get_unsat_assumptions, 0},
     {"get-unsat-core", CommandKind::get_unsat_core, 0}, {"get-value", CommandKind::get_value, 1},
+    // The standard grammar requires one numeral for push/pop; make_command
+    // also accepts the bare-command extension and synthesizes the numeral 1.
     {"pop", CommandKind::pop, 1}, {"push", CommandKind::push, 1}, {"reset", CommandKind::reset, 0},
     {"reset-assertions", CommandKind::reset_assertions, 0}, {"set-info", CommandKind::set_info, 2},
     {"set-logic", CommandKind::set_logic, 1}, {"set-option", CommandKind::set_option, 2}
