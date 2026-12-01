@@ -1,0 +1,32 @@
+-- Run against the generated module and the real C ABI (see README.md).
+local smt = require("smtlib2")
+assert(smt.smtlib2_version() == "0.1.0")
+local a = assert(smt.smtlib2_session_create())
+local b = assert(smt.smtlib2_session_create())
+assert(smt.smtlib2_last_error(a) == nil)
+assert(smt.smtlib2_execute(a, "(assert false)(check-sat)") == 0)
+assert(smt.smtlib2_responses(a) == "unsat\n")
+assert(smt.smtlib2_execute(b, "(check-sat)") == 0)
+assert(smt.smtlib2_responses(b) == "sat\n")
+
+-- C strings are copied on return, and earlier replies survive an SMT error.
+local earlier = smt.smtlib2_responses(b)
+assert(smt.smtlib2_execute(b, "(check-sat)(assert missing)") == 1)
+assert(smt.smtlib2_responses(b) == "sat\n")
+assert(smt.smtlib2_last_error(b):find("missing", 1, true))
+assert(earlier == "sat\n")
+assert(smt.smtlib2_execute(b, "(check-sat)") == 0)
+assert(smt.smtlib2_last_error(b) == nil)
+
+-- Lua glue validates arity, pointer type and embedded NUL before calling C.
+assert(not pcall(smt.smtlib2_execute, b))
+assert(not pcall(smt.smtlib2_execute, 123, "(check-sat)"))
+assert(not pcall(smt.smtlib2_execute, b, "(check-sat)\0(exit)"))
+assert(smt.smtlib2_execute(b, nil) == 1)
+assert(smt.smtlib2_exited(b) == 0)
+assert(smt.smtlib2_execute(b, "(exit)") == 0)
+assert(smt.smtlib2_exited(b) == 1)
+assert(smt.smtlib2_execute(b, "(check-sat)") == 1)
+smt.smtlib2_session_destroy(a)
+smt.smtlib2_session_destroy(b)
+print("generated Lua binding: ok")

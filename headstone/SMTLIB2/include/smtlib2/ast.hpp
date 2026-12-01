@@ -75,7 +75,6 @@ struct SortSyntax { SExpr syntax; SortSyntaxId root; SyntaxArena arena; };
 struct TermSyntax { SExpr syntax; TermSyntaxId root; SyntaxArena arena; };
 
 struct KeywordSyntax { std::string spelling; Span span; };
-struct PropositionSyntax { SymbolSyntax symbol; bool negated; Span span; };
 struct SortDeclarationSyntax { SymbolSyntax symbol; NumeralSyntax arity; Span span; };
 struct SortDefinitionSyntax { SymbolSyntax symbol; std::vector<SymbolSyntax> parameters; SortSyntaxId sort; };
 struct FunctionDeclarationSyntax {
@@ -108,7 +107,7 @@ struct DatatypeDeclarationsSyntax {
 struct CommandSyntax {
     using Value = std::variant<std::monostate, SymbolSyntax, NumeralSyntax, ConstantSyntax,
                                KeywordSyntax, AttributeSyntax, TermSyntaxId,
-                               std::vector<TermSyntaxId>, std::vector<PropositionSyntax>,
+                               std::vector<TermSyntaxId>,
                                SortDeclarationSyntax, SortDefinitionSyntax, FunctionDeclarationSyntax,
                                FunctionDefinitionSyntax, RecursiveDefinitionsSyntax,
                                DatatypeDeclarationSyntax, DatatypeDeclarationsSyntax>;
@@ -281,7 +280,10 @@ private:
     TermNodeSyntax::Value term_value(const SExpr& e) {
         if (is_constant(e)) return ConstantSyntax{e.kind, e.atom, e.span};
         if (!e.is_list || headed(e, "_") || headed(e, "as")) return qualified(e);
-        const auto& xs = list(e, 2);
+        if (e.children.size() < 2)
+            throw syntax_error(e.span, e.children.empty() ? "empty term"
+                                                         : "term application requires at least one argument");
+        const auto& xs = e.children;
         if (word(xs[0], "let")) {
             tuple(e, 3);
             std::vector<BindingSyntax> bindings;
@@ -336,20 +338,6 @@ inline SortDeclarationSyntax sort_declaration(const SExpr& e) {
     return {symbol(xs[0]), numeral(xs[1]), e.span};
 }
 
-inline std::vector<PropositionSyntax> propositions(const SExpr& e) {
-    std::vector<PropositionSyntax> out;
-    for (const auto& x : list(e)) {
-        if (!x.is_list) {
-            out.push_back({symbol(x), false, x.span});
-        } else {
-            const auto& xs = tuple(x, 2);
-            if (!word(xs[0], "not")) throw syntax_error(xs[0].span, "expected 'not' in propositional literal");
-            out.push_back({symbol(xs[1]), true, x.span});
-        }
-    }
-    return out;
-}
-
 } // namespace ast_detail
 
 inline SortSyntax make_sort(SExpr e) {
@@ -384,7 +372,9 @@ inline CommandSyntax make_command(SExpr e) {
     CommandSyntax::Value value;
     switch (kind) {
         case K::assert_: value = builder.term(xs[1]); break;
-        case K::check_sat_assuming: value = propositions(xs[1]); break;
+        // SMT-LIB assumptions are arbitrary Boolean terms, not just
+        // propositional literals. Typed syntax records the full term nodes.
+        case K::check_sat_assuming: value = builder.terms(xs[1]); break;
         case K::declare_const:
             value = FunctionDeclarationSyntax{symbol(xs[1]), {}, builder.sort(xs[2])};
             break;

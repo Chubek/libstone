@@ -1,5 +1,5 @@
 #pragma once
-#include "sexpr.hpp"
+#include "types.hpp"
 #include <algorithm>
 #include <functional>
 #include <map>
@@ -16,7 +16,7 @@ namespace smtlib2 {
 class UnsupportedBool : public std::runtime_error {
 public:
     UnsupportedBool(Span span, std::string message)
-        : UnsupportedBool(span, std::move(message), ErrorCategory::unspecified) {}
+        : UnsupportedBool(span, std::move(message), ErrorCategory::unsupported) {}
     UnsupportedBool(Span span, std::string message, ErrorCategory category)
         : std::runtime_error(std::move(message)), span_(span), category_(category) {}
     const Span& span() const noexcept { return span_; }
@@ -50,7 +50,8 @@ inline bool is_bool_builtin(std::string_view name) noexcept {
 
 struct BoolDefinition {
     std::vector<std::string> parameters; // canonical names
-    std::optional<SExpr> body;           // template returned by normalize_bool
+    std::optional<SExpr> body;           // normalized template, or raw recursive body
+    bool recursive = false;
 };
 using BoolEnvironment = std::map<std::string, BoolDefinition>;
 
@@ -58,13 +59,14 @@ struct BoolNormalizationLimits {
     std::size_t max_nodes = 100000;
     std::size_t max_depth = 512;
     std::size_t max_symbol_bytes = 8 * 1024 * 1024;
+    std::size_t max_recursion = 32;
 };
 
 namespace bool_elaboration {
 // SMT-LIB 2.6 §3.6.3 allows shadowing user symbols, not theory symbols.
 inline void require_bindable(std::string_view name, Span span) {
     if (is_bool_builtin(name))
-        throw Error(span, "cannot bind Boolean theory symbol: " + std::string(name));
+        throw Error(span, "cannot bind Boolean theory symbol: " + std::string(name), ErrorCategory::semantic);
 }
 
 // Shared, immutable Bool nodes retain sharing through simultaneous let and
@@ -94,6 +96,8 @@ public:
     Normalizer(const BoolEnvironment& env, BoolNormalizationLimits limits)
         : env_(env), limits_(limits) {
         limits_.max_depth = std::min(limits_.max_depth, std::size_t{512});
+        limits_.max_recursion = std::min(limits_.max_recursion, std::size_t{32});
+
     }
 
     SExpr run(const SExpr& syntax, const std::vector<std::string>& parameters) {
@@ -104,7 +108,7 @@ public:
             // lparen tokens cannot occur as atoms in a parsed SExpr. Use this
             // internal marker instead of inventing a spellable parameter name.
             if (!scope.bindings.emplace(name, make(TokenKind::lparen, name, syntax.span)).second)
-                throw Error(syntax.span, "duplicate function parameter: " + name);
+                throw Error(syntax.span, "duplicate function parameter: " + name, ErrorCategory::semantic);
         }
         return emit(elaborate(syntax, scope, 1));
     }
@@ -141,7 +145,7 @@ private:
                          : name == "not" ? arity == 1
                          : name == "ite" ? arity == 3
                          : arity >= 2;
-        if (!valid) throw Error(span, "wrong arity for " + std::string(name));
+        if (!valid) throw Error(span, "wrong arity for " + std::string(name), ErrorCategory::semantic);
     }
 
     Term elaborate_let(const SExpr& e, const Scope& scope, std::size_t depth) {
@@ -156,12 +160,19 @@ private:
             auto name = bool_symbol(binding.children[0]);
             require_bindable(name, binding.children[0].span);
             if (nested.bindings.count(name))
-                throw Error(binding.children[0].span, "duplicate let binding: " + name);
+                throw Error(binding.children[0].span, "duplicate let binding: " + name, ErrorCategory::semantic);
             // All right-hand sides see only the enclosing scope.
             auto value = elaborate(binding.children[1], scope, depth + 1);
             nested.bindings.emplace(std::move(name), std::move(value));
         }
         return elaborate(e.children[2], nested, depth + 1);
+    }
+
+    static std::optional<bool> constant(const Term& term) {
+        if (!term->args.empty() || term->head.kind != TokenKind::atom) return {};
+        if (term->head.atom == "true") return true;
+        if (term->head.atom == "false") return false;
+        return {};
     }
 
     Term elaborate(const SExpr& e, const Scope& scope, std::size_t depth) {
@@ -179,7 +190,8 @@ private:
                     throw UnsupportedBool(head.span, "unsupported term form: " + head.atom);
             }
             if (e.children.size() == 1)
-                throw Error(e.span, "empty term argument list", ErrorCategory::syntax);
+                throw Error(e.span, "term application requires at least one argument",
+                            ErrorCategory::syntax);
         } else if (head.kind != TokenKind::atom && head.kind != TokenKind::quoted_symbol) {
             if (head.kind == TokenKind::string_literal || head.kind == TokenKind::numeral ||
                 head.kind == TokenKind::decimal || head.kind == TokenKind::binary ||
@@ -193,7 +205,7 @@ private:
         const auto arity = e.is_list ? e.children.size() - 1 : 0;
         if (auto local = scope.find(name)) {
             if (arity != 0)
-                throw Error(head.span, "local Boolean variable is not a function: " + std::string(name));
+                throw Error(head.span, "local Boolean variable is not a function: " + std::string(name), ErrorCategory::semantic);
             return local;
         }
         const auto builtin = is_bool_builtin(name);
@@ -203,11 +215,24 @@ private:
         } else {
             definition = env_.find(std::string(name));
             if (definition == env_.end())
-                throw Error(head.span, "undeclared Boolean symbol: " + std::string(name));
+                throw Error(head.span, "undeclared Boolean symbol: " + std::string(name), ErrorCategory::semantic);
             if (arity != definition->second.parameters.size())
-                throw Error(e.span, "wrong arity for " + std::string(name));
+                throw Error(e.span, "wrong arity for " + std::string(name), ErrorCategory::semantic);
         }
 
+        // Only a syntactically validated constant condition can eliminate a
+        // branch during recursive unfolding. Definition validation visits both
+        // branches separately before storing the body.
+        if (builtin && name == "ite" && unfolding_) {
+            auto condition = elaborate(e.children[1], scope, depth + 1);
+            if (const auto value = constant(condition))
+                return elaborate(e.children[*value ? 2 : 3], scope, depth + 1);
+            std::vector<Term> branches;
+            branches.push_back(std::move(condition));
+            branches.push_back(elaborate(e.children[2], scope, depth + 1));
+            branches.push_back(elaborate(e.children[3], scope, depth + 1));
+            return make(TokenKind::atom, name, e.span, std::move(branches));
+        }
         std::vector<Term> args;
         for (std::size_t i = 1; i <= arity; ++i)
             args.push_back(elaborate(e.children[i], scope, depth + 1));
@@ -217,6 +242,18 @@ private:
         if (!def.body) {
             if (arity != 0) throw UnsupportedBool(e.span, "uninterpreted Boolean functions are unsupported");
             return make(head.kind, head.atom, head.span);
+        }
+        if (def.recursive) {
+            if (unfolding_ >= limits_.max_recursion)
+                throw UnsupportedBool(e.span, "Boolean recursion unfolding limit exceeded",
+                                      ErrorCategory::resource_limit);
+            Scope nested;
+            for (std::size_t i = 0; i < arity; ++i)
+                nested.bindings.emplace(def.parameters[i], std::move(args[i]));
+            ++unfolding_;
+            auto result = elaborate(*def.body, nested, depth + 1);
+            --unfolding_;
+            return result;
         }
         Arguments parameters;
         for (std::size_t i = 0; i < arity; ++i) {
@@ -244,10 +281,17 @@ private:
             if (is_bool_builtin(name)) {
                 validate_builtin(name, 0, use);
             } else {
+                // A bare atom in a template is always a free symbol, even when
+                // a parameter has the same name: parameters are stored as
+                // internal markers, so shadowing cannot make an atom ambiguous.
                 const auto declaration = env_.find(std::string(name));
                 if (declaration == env_.end() || declaration->second.body
-                    || !declaration->second.parameters.empty())
+                    || !declaration->second.parameters.empty()) {
+                    if (parameters.count(name))
+                        throw Error(use, "unsubstituted parameter in Boolean definition: "
+                                         + std::string(name));
                     throw Error(use, "invalid free symbol in Boolean definition: " + std::string(name));
+                }
             }
             return make(e.kind, e.atom, use);
         }
@@ -282,16 +326,21 @@ private:
     BoolNormalizationLimits limits_;
     std::size_t remaining_ = limits_.max_nodes;
     std::size_t remaining_bytes_ = limits_.max_symbol_bytes;
+    std::size_t unfolding_ = 0;
 };
 }
 
 /// @implstring Normalize the all-Bool fragment, validating symbol and operator
-/// arities and expanding nonrecursive definitions and simultaneous lets. With
+/// arities and expanding definitions and simultaneous lets. Recursive raw bodies
+/// are unfolded at most max_recursion times (hard cap 32); exhaustion is a
+/// resource-limit error. Constant ite conditions prune unreachable branches;
+/// callers storing recursive bodies must first validate both branches. With
 /// parameters, the result is an internal function template, not solver input.
 /// User symbols may be shadowed, but Core theory functions and constants cannot
 /// be bound. Quantifiers, annotations, qualified/indexed terms and non-Bool
 /// literals are explicitly unsupported. Syntax grammar validation belongs to
-/// the AST.
+/// the AST. TypeEnvironment is a separate typed-ID building block; this
+/// normalizer and the session do not use it as their declaration store.
 inline SExpr normalize_bool(const SExpr& syntax, const BoolEnvironment& env,
                             const std::vector<std::string>& parameters = {},
                             BoolNormalizationLimits limits = {}) {

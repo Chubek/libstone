@@ -63,19 +63,22 @@ inline bool drive_protocol(Session& session, std::istream& input, std::ostream& 
     auto execute = [&](bool framed) {
         std::vector<Response> responses;
         try {
-            responses = session.execute(command, limits);
+            // The driver can terminate on framing or resource errors under
+            // every policy, even though a Session can be called again.
+            const auto expressions = parse(command, limits);
+            auto syntax = make_command(expressions.front());
+            if (syntax.kind == CommandKind::get_info
+                && std::get<KeywordSyntax>(syntax.value).spelling == ":error-behavior") {
+                const std::string behavior = "immediate-exit";
+                responses.push_back({"(:error-behavior " + behavior + ")", ResponseKind::info,
+                                     InfoResponse{":error-behavior", behavior}});
+            } else responses = session.execute(command, limits);
         } catch (const Error& error) {
             command.clear();
             return handle_error(Error({absolute(error.span().begin), absolute(error.span().end)},
                                       error.what(), error.category()), framed);
         }
-        for (const auto& response : responses) {
-            const auto* info = std::get_if<InfoResponse>(&response.payload);
-            if (policy == ProtocolErrorPolicy::report_and_continue
-                && info && info->keyword == ":error-behavior")
-                output << "(:error-behavior continued-execution)\n";
-            else output << response.text << '\n';
-        }
+        for (const auto& response : responses) output << response.text << '\n';
         if (!responses.empty()) flush();
         else if (!output) throw std::ios_base::failure("SMT-LIB protocol output failed");
         command.clear();
@@ -193,13 +196,22 @@ inline bool drive_protocol(Session& session, std::istream& input, std::ostream& 
 /// Limits apply per command; inter-command whitespace/comments are discarded.
 /// Byte, token and effective nesting limits are enforced while framing.
 /// Each completed command is executed and its responses flushed before reading
-/// the next one. Stop on exit or clean EOF. By default Errors propagate with
+/// the next one. The caller-supplied output is the sole wire destination for
+/// both regular responses and rendered errors, corresponding to the Session's
+/// default `"stdout"` and `"stderr"` channel names respectively. Other channel
+/// names are rejected, not opened or silently ignored. No process stream is
+/// changed. Stop on exit or clean EOF. By default Errors propagate with
 /// stream-wide spans. Wire policies instead emit and flush an SMT-LIB error.
 /// report_and_stop returns on any Error; report_and_continue resumes only after
 /// a fully framed command fails with a non-resource Error. Framing errors,
 /// incomplete EOF, and resource limits always stop; no resynchronization scan
 /// is attempted, and a wire-mode stop does not mark the Session exited.
-/// The protocol's :error-behavior query reflects the selected policy.
+/// :error-behavior reports immediate-exit for every policy: even
+/// report_and_continue stops on framing and resource errors, so it cannot
+/// promise continued execution for all SMT errors. This describes this driver
+/// invocation, not the Session's lifetime; the caller can reuse a non-exited
+/// Session after a stop or exception. A fresh driver invocation reports its own
+/// policy independently of earlier failures.
 /// I/O failures and other exceptions propagate in all modes. An already failed
 /// output stream prevents dispatch; a later write failure does not roll back a
 /// command whose dispatch completed.

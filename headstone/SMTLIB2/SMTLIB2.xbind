@@ -1,0 +1,82 @@
+local xbind = require("lxbind")
+
+-- SMTLIB2: optional C ABI for the header-only C++17 Session.
+--
+-- The C ABI is declared in smtlib2/smtlib2_c.h and implemented by the single
+-- translation unit smtlib2/smtlib2_c.cpp; a consuming build compiles that one
+-- file and links it with the generated bindings. No prebuilt library is
+-- required. Handles are opaque and caller-owned; strings returned by
+-- smtlib2_version, smtlib2_responses and smtlib2_last_error are borrowed and
+-- remain valid until the next execute or until the handle is destroyed.
+-- smtlib2_last_error is nullable. smtlib2_status is int-like: 0 success,
+-- 1 error. Errors never masquerade as sat or unsat answers.
+--
+-- Only borrowed strings, opaque handles, int-like status and void are used,
+-- so every target can describe this surface; no out-buffers, records or
+-- callbacks are needed. The XBind tool currently emits only Lua bindings;
+-- the other targets, including Python, are inventories, not emitters.
+return xbind.library {
+  name = "smtlib2",
+  version = "0.1.0",
+  features = { "c-signatures", "explicit-ownership" },
+  headers = { "smtlib2/smtlib2_c.h" },
+  stdlib = { "typedef", "sexp", "json" },
+  targets = {
+    xbind.target("D", { module = "smtlib2" }),
+    xbind.target("Go", { package = "smtlib2" }),
+    xbind.target("Java", { package = "stone.smtlib2", class = "SMTLIB2" }),
+    xbind.target("Lua", { module = "smtlib2" }),
+    xbind.target("NodeJS", { addon = "smtlib2" }),
+    xbind.target("OCaml", { library = "smtlib2" }),
+    xbind.target("Python", { module = "smtlib2" }),
+    xbind.target("Ruby", { extension = "smtlib2" }),
+    xbind.target("Rust", { crate = "smtlib2_sys" }),
+  },
+  typedefs = {
+    xbind.typedef("smtlib2_status", "int", { range = "status" }),
+    xbind.typedef("smtlib2_session *", "opaque", { ownership = "opaque" }),
+    xbind.typedef("const smtlib2_session *", "opaque", { ownership = "borrowed" }),
+    xbind.typedef("const char *", "string", { ownership = "borrowed", nullable = true }),
+  },
+  functions = {
+    xbind.func("smtlib2_session_create", {
+      returns = "smtlib2_session *", ownership = "owned",
+      params = {},
+    }),
+    xbind.func("smtlib2_session_destroy", {
+      returns = "void",
+      params = {
+        xbind.param("session", "smtlib2_session *"),
+      },
+    }),
+    xbind.func("smtlib2_exited", {
+      returns = "int",
+      params = {
+        xbind.param("session", "const smtlib2_session *"),
+      },
+    }),
+    xbind.func("smtlib2_version", {
+      returns = "const char *",
+      params = {},
+    }),
+    xbind.func("smtlib2_execute", {
+      returns = "smtlib2_status",
+      params = {
+        xbind.param("session", "smtlib2_session *"),
+        xbind.param("script", "const char *"),
+      },
+    }),
+    xbind.func("smtlib2_responses", {
+      returns = "const char *",
+      params = {
+        xbind.param("session", "const smtlib2_session *"),
+      },
+    }),
+    xbind.func("smtlib2_last_error", {
+      returns = "const char *",
+      params = {
+        xbind.param("session", "const smtlib2_session *"),
+      },
+    }),
+  },
+}

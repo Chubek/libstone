@@ -16,6 +16,8 @@ namespace smtlib2 {
 /// is independently checked against the original assertions and assumptions.
 /// Unsupported terms or exhausted bounds produce unknown. This does not
 /// provide SMT-LIB command processing, scoped declarations, or learned clauses.
+/// Opt-in core extraction uses bounded fresh checks; returned indices refer to
+/// the supplied assumptions and are sufficient, not necessarily minimal.
 class IncrementalBoolSolver {
 public:
     explicit IncrementalBoolSolver(const std::vector<std::string>& variables = {},
@@ -104,6 +106,33 @@ public:
             while (encoded_ > cached) assertions_[--encoded_].encoding.reset();
             throw;
         }
+    }
+
+    struct AssumptionCoreResult {
+        CheckResult status = CheckResult::unknown;
+        // Present only on UNSAT; an empty vector means assertions alone are
+        // UNSAT. Unknown during minimization keeps the current sufficient set.
+        std::optional<std::vector<std::size_t>> indices;
+    };
+
+    // At most max_rechecks additional searches, each separately subject to
+    // SatLimits. An initial unknown or SAT yields no core. Duplicate formulas
+    // are distinguished by position. No assumptions persist after this call.
+    AssumptionCoreResult check_assumption_core(const std::vector<SExpr>& assumptions,
+                                               std::size_t max_rechecks = 64) {
+        const auto initial = check(assumptions);
+        if (initial.status != CheckResult::unsat) return {initial.status, {}};
+        std::vector<std::size_t> core;
+        for (std::size_t i = 0; i < assumptions.size(); ++i) core.push_back(i);
+        for (std::size_t i = 0; i < core.size() && max_rechecks; ) {
+            --max_rechecks;
+            std::vector<SExpr> trial;
+            for (std::size_t j = 0; j < core.size(); ++j)
+                if (j != i) trial.push_back(assumptions[core[j]]);
+            if (check(trial).status == CheckResult::unsat) core.erase(core.begin() + i);
+            else ++i;
+        }
+        return {CheckResult::unsat, std::move(core)};
     }
 
 private:

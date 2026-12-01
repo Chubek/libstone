@@ -17,6 +17,8 @@ int main() {
     }
     Limits l; l.max_depth = 2; bool depth = false; try { parse("(((x)))", l); } catch (const Error&) { depth = true; } assert(depth);
     Session s;
+    // :produce-models now defaults to the standard false.
+    s.execute("(set-option :produce-models true)");
     auto r = s.execute("(set-logic QF_UF) (declare-const x Bool) (assert x) (check-sat) (get-model) (push 1) (assert (not x)) (check-sat) (pop 1) (check-sat)");
     assert(r.size() == 4 && r[0].text == "sat" && r[1].text.find("x () Bool true") != std::string::npos && r[2].text == "unsat" && r[3].text == "sat");
     bool failed = false; try { s.execute("(assert (= 1 2))"); } catch (const Error&) { failed = true; } assert(failed);

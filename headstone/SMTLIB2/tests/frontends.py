@@ -34,6 +34,11 @@ with tempfile.TemporaryDirectory() as tmp:
                                  "bool ok(); int main() {return !ok();}\n")
     run([*cc, "app.cpp", "lib.o", "-o", "app"])
     run(["./app"])
+    # The optional C ABI header must be usable from a C translation unit.
+    (work / "c_header.c").write_text("#include <smtlib2/smtlib2_c.h>\n"
+                                     "int main(void) { return 0; }\n")
+    run([cxx, "-x", "c", "-std=c11", "-pedantic-errors",
+         "-I", header.parent.parent, "-fsyntax-only", "c_header.c"])
     for mode in ["CLI", "REPL"]:
         run([*cc, "-DSMTLIB2_" + mode, "-x", "c++", "-c", header, "-o", mode + ".o"])
         run([cxx, mode + ".o", "-o", mode])
@@ -81,7 +86,7 @@ with tempfile.TemporaryDirectory() as tmp:
     assert cli_error.stdout.startswith("(error ") and cli_error.stdout.count("\n") == 1
     assert not cli_error.stderr
     assert run(["./CLI"], data=("(set-logic QF_BV)(declare-const x (_ BitVec 17))"
-                                "(assert (= x x))(check-sat)")).stdout == "unknown\n"
+                                "(assert (= x x))(check-sat)")).stdout == "sat\n"
     assert "Usage:" in run(["./REPL", "-h"]).stdout
     for options in [("--no-prompt=false",), ("--no-prompt", "--no-prompt"), ("--", "FILE")]:
         assert run(["./REPL", *options], status=2).stderr

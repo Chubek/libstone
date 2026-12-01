@@ -83,6 +83,45 @@ void lexicon() {
             "international text was not preserved byte for byte");
 }
 
+void encoding_and_boundaries() {
+    Limits strict;
+    strict.text_encoding = TextEncoding::utf8;
+    const std::string valid = ";\xc2\x80\xe0\xa0\x80\xf4\x8f\xbf\xbf\r\n"
+                              "(\"\xed\x9f\xbf\xf0\x90\x80\x80\" |\xc3\xa9|)";
+    const auto tokens = lex(valid, strict);
+    require(tokens.size() == 4 && print(parse(valid, strict).front()) ==
+            "(\"\xed\x9f\xbf\xf0\x90\x80\x80\" |\xc3\xa9|)", "valid UTF-8 changed");
+    require(tokens[1].span.end.column - tokens[1].span.begin.column == 9,
+            "UTF-8 columns must count bytes");
+    const std::string invalid[] = {
+        "\x80", "\xc0\x80", "\xc1\xbf", "\xc2", "\xe0\x9f\xbf", "\xed\xa0\x80",
+        "\xf0\x8f\xbf\xbf", "\xf4\x90\x80\x80", "\xf5\x80\x80\x80", "\xe2\x28\xa1",
+        "\xf0\x90\x80", "\xff"
+    };
+    for (const auto& bytes : invalid) {
+        for (const auto& delimiters : {std::pair<std::string, std::string>{"\"", "\""},
+                                       {"|", "|"}, {";", "\n"}}) {
+            const auto source = delimiters.first + bytes + delimiters.second;
+            const auto span = rejects([&] { lex(source, strict); }, ErrorCategory::lexical, source);
+            position(span.begin, 1, 1, 2);
+            position(span.end, 2, 1, 3);
+            require(!lex(source).empty() || delimiters.first == ";", "default must preserve bytes");
+        }
+    }
+    const std::string long_numeral(4096, '9');
+    require(lex(long_numeral, {4096, 1, 0, TextEncoding::utf8})[0].kind == T::numeral,
+            "long numeral should not be converted to host integer");
+    rejects([&] { lex(long_numeral, {4095, 1, 0, TextEncoding::utf8}); },
+            ErrorCategory::resource_limit, long_numeral);
+    require(lex(";\xc3\xa9", {3, 0, 0, TextEncoding::utf8}).empty(), "comments consume no tokens");
+    rejects([&] { lex("\"\xc3\xa9\"", {3, 1, 0, TextEncoding::utf8}); },
+            ErrorCategory::resource_limit, "UTF-8 byte budget");
+    for (const auto category : {ErrorCategory::semantic, ErrorCategory::unsupported}) {
+        const Error error({}, "phase error", category);
+        require(error.category() == category, "diagnostic category lost");
+    }
+}
+
 void concrete_spans_and_limits() {
     constexpr std::string_view source = ";head\r\n (x\r(y)\n \"a\r\nb\") ;end";
     const auto tokens = lex(source);
@@ -133,6 +172,57 @@ void concrete_spans_and_limits() {
     auto script = parse_script(nested_term);
     require(script.commands.front().arena.terms.size() == defaults.max_depth && print(script) == nested_term,
             "typed arena did not round-trip a term at the default depth limit");
+}
+
+void recovery() {
+    const std::string source = "ok\r\n) 00 (a #b2 b) ) tail (x (y";
+    const auto parsed = parse_recover(source);
+    require(parsed.diagnostics.size() == 6, "wrong recovery diagnostic count");
+    const ErrorCategory categories[] = {ErrorCategory::syntax, ErrorCategory::lexical,
+        ErrorCategory::lexical, ErrorCategory::syntax, ErrorCategory::syntax, ErrorCategory::syntax};
+    const char* spans[] = {")", "00", "#b2", ")", "(", "("};
+    for (std::size_t i = 0; i < parsed.diagnostics.size(); ++i) {
+        require(parsed.diagnostics[i].category() == categories[i], "wrong recovery category");
+        require(slice(source, parsed.diagnostics[i].span()) == spans[i], "wrong recovery byte span");
+    }
+    position(parsed.diagnostics[0].span().begin, 4, 2, 1);
+    require(parsed.roots.size() == 7 && print(parsed.roots[0]) == "ok"
+                && parsed.roots[1].failed && parsed.roots[2].failed
+                && !parsed.roots[3].failed && parsed.roots[3].children[1].failed
+                && parsed.roots[4].failed && print(parsed.roots[5]) == "tail"
+                && parsed.roots[6].failed && parsed.roots[6].children[1].failed,
+            "recovery lost prefix, suffix, or failed markers");
+    // Fail-fast lexes the whole input before parsing, and must remain unchanged.
+    const auto strict_error = rejects([&] { parse(source); }, ErrorCategory::lexical, source);
+    require(slice(source, strict_error) == "00", "default fail-fast changed");
+
+    const auto delimited = parse_recover("x |bad\\(ignore)| y \"bad\x7f(ignored)\" z");
+    require(delimited.diagnostics.size() == 2 && delimited.roots.size() == 5
+                && delimited.roots[1].failed && delimited.roots[3].failed
+                && print(delimited.roots[4]) == "z", "delimited recovery lost framing");
+    Limits utf8; utf8.text_encoding = TextEncoding::utf8;
+    const auto comments = parse_recover(";\xff ignored ( )\r\nvalid", utf8);
+    require(comments.diagnostics.size() == 1 && comments.roots.size() == 1
+                && print(comments.roots[0]) == "valid", "comment recovery lost framing");
+    position(comments.diagnostics[0].span().begin, 1, 1, 2);
+    const auto unterminated = parse_recover("a (b \"unterminated");
+    require(unterminated.diagnostics.size() == 2 && unterminated.roots.size() == 2
+                && unterminated.roots[1].failed && unterminated.roots[1].children.back().failed,
+            "unterminated token recovery failed");
+    const auto limited = parse_recover("a (b c)", {100, 3, 10});
+    require(limited.diagnostics.size() == 1
+                && limited.diagnostics[0].category() == ErrorCategory::resource_limit
+                && limited.roots.size() == 2 && limited.roots[1].failed,
+            "token limit recovery failed");
+    const auto depth = parse_recover("a ((x)) 00", {100, 100, 1});
+    require(depth.diagnostics.size() == 1 && depth.diagnostics[0].category() == ErrorCategory::resource_limit
+                && depth.roots.size() == 2 && depth.roots[1].failed
+                && depth.roots[1].children[0].failed, "depth limit recovery failed");
+    const auto bytes = parse_recover("a", {0, 100, 100});
+    require(bytes.roots.empty() && bytes.diagnostics.size() == 1
+                && bytes.diagnostics[0].category() == ErrorCategory::resource_limit,
+            "byte limit recovery failed");
+    require(parse_recover("", {0, 0, 0}).diagnostics.empty(), "empty recovery exceeded limit");
 }
 
 // Independent examples for all scripting commands, exercising typed syntax
@@ -221,9 +311,17 @@ void scripts_and_typed_nodes() {
                 && std::get<SymbolSyntax>(app.function.identifier.indices[1]).name() == "i x"
                 && std::get<ConstantSyntax>(app_command.arena[app.arguments[1]].value).kind == T::hexadecimal,
             "wrong indexed identifier, qualification, or constant");
-    const auto& assumptions = std::get<std::vector<PropositionSyntax>>(script.commands[17].value);
-    require(!assumptions[0].negated && assumptions[1].negated && assumptions[1].symbol.quoted
-                && assumptions[1].symbol.name() == "assert", "wrong assumption literal");
+    const auto& assumptions = std::get<std::vector<TermSyntaxId>>(script.commands[17].value);
+    require(assumptions.size() == 2
+                && std::get<QualifiedIdentifierSyntax>(script.commands[17].arena[assumptions[0]].value)
+                       .identifier.symbol.name() == "x"
+                && std::holds_alternative<ApplicationSyntax>(
+                       script.commands[17].arena[assumptions[1]].value),
+            "assumptions are not typed term nodes");
+    // Arbitrary Boolean terms are valid assumptions, not only literals.
+    const auto complex = parse_script("(check-sat-assuming ((or p q) (=> (not p) q) (ite p q p)))");
+    require(std::get<std::vector<TermSyntaxId>>(complex.commands[0].value).size() == 3,
+            "compound assumptions were rejected");
 
     auto sort = make_sort(parse("((_ F 3) (_ BitVec 8) |let|)").front());
     const auto sort_copy = sort;
@@ -246,7 +344,7 @@ void rejects_bad_grammar() {
              "(declare-datatype T ())", "(declare-datatypes () ())", "(define-funs-rec () ())",
              "(declare-datatypes ((T 0) (U 0)) (((a))))", "(declare-datatypes ((T 0)) (((a)) ((b))))",
              "(define-funs-rec ((f () Bool) (g () Bool)) (true))", "(define-funs-rec ((f () Bool)) (true false))",
-             "(get-value ())", "(echo x)", "(check-sat-assuming ((not (f x))))",
+             "(get-value ())", "(echo x)", "(check-sat-assuming (()))",
              "(set-info :x :y)", "(set-info :x assert)", "(push x)", "(assert (as a))", "(assert reset)"}) {
         rejects([&] { parse_script(text); }, ErrorCategory::syntax, text);
     }
@@ -265,7 +363,9 @@ void rejects_bad_grammar() {
 int main() {
     try {
         lexicon();
+        encoding_and_boundaries();
         concrete_spans_and_limits();
+        recovery();
         scripts_and_typed_nodes();
         rejects_bad_grammar();
     } catch (const std::exception& error) {

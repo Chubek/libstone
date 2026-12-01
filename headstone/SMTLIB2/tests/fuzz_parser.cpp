@@ -1,6 +1,8 @@
 #include <smtlib2/ast.hpp>
+#include <smtlib2/session.hpp>
 #include <cstdint>
 #include <cstdlib>
+#include <exception>
 
 // Optional libFuzzer entry point; no fuzzing runtime is needed by the library
 // or regular test suite.
@@ -10,11 +12,46 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     if (size > limits.max_input_bytes) return 0;
     const std::string_view input(reinterpret_cast<const char*>(data), size);
 
+    // Exercise recovery even when the ordinary lexer rejects the input.
+    for (const auto encoding : {TextEncoding::preserve_bytes, TextEncoding::utf8}) {
+        auto recovery_limits = limits;
+        recovery_limits.text_encoding = encoding;
+        const auto first = parse_recover(input, recovery_limits);
+        const auto second = parse_recover(input, recovery_limits);
+        if (first.diagnostics.size() != second.diagnostics.size()
+            || first.roots.size() != second.roots.size()) std::abort();
+        std::size_t previous = 0;
+        for (std::size_t i = 0; i < first.diagnostics.size(); ++i) {
+            const auto& a = first.diagnostics[i];
+            const auto& b = second.diagnostics[i];
+            if (a.category() != b.category() || std::string_view(a.what()) != b.what()
+                || a.span().begin.offset != b.span().begin.offset || a.span().end.offset != b.span().end.offset
+                || a.span().begin.offset < previous || a.span().begin.offset > a.span().end.offset
+                || a.span().end.offset > size) std::abort();
+            previous = a.span().begin.offset;
+        }
+        for (std::size_t i = 0; i < first.roots.size(); ++i)
+            if (first.roots[i].failed != second.roots[i].failed
+                || print(first.roots[i]) != print(second.roots[i])) std::abort();
+    }
+
     std::vector<Token> tokens;
     try {
         tokens = lex(input, limits);
     } catch (const Error&) {
         return 0;
+    }
+    auto strict = limits;
+    strict.text_encoding = TextEncoding::utf8;
+    try {
+        const auto validated = lex(input, strict);
+        if (validated.size() != tokens.size()) std::abort();
+        for (std::size_t i = 0; i < tokens.size(); ++i)
+            if (validated[i].kind != tokens[i].kind || validated[i].text != tokens[i].text
+                || validated[i].span.begin.offset != tokens[i].span.begin.offset
+                || validated[i].span.end.offset != tokens[i].span.end.offset) std::abort();
+    } catch (const Error& error) {
+        if (error.category() != ErrorCategory::lexical) std::abort();
     }
     std::size_t previous_end = 0;
     for (const auto& token : tokens) {
@@ -53,5 +90,26 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     if (print(reparsed) != rendered || reparsed.commands.size() != script.commands.size()) std::abort();
     for (std::size_t i = 0; i < reparsed.commands.size(); ++i)
         if (reparsed.commands[i].kind != script.commands[i].kind) std::abort();
+
+    // Execute the same input in a deliberately tiny session. The fuzzer is
+    // looking for crashes, silent acceptance of unsupported input, unbounded
+    // work, and replayed commands that disagree with their first execution.
+    const SatLimits fuzz_sat{256, 4096, 20000, 32};
+    std::vector<Response> first;
+    try {
+        Session session(8, fuzz_sat);
+        first = session.execute(input, limits);
+    } catch (const std::exception&) {
+        return 0;
+    }
+    try {
+        Session replay(8, fuzz_sat);
+        const auto second = replay.execute(input, limits);
+        if (second.size() != first.size()) std::abort();
+        for (std::size_t i = 0; i < second.size(); ++i)
+            if (second[i].text != first[i].text) std::abort();
+    } catch (const std::exception&) {
+        std::abort();
+    }
     return 0;
 }

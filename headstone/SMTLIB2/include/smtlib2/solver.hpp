@@ -1,5 +1,6 @@
 #pragma once
 #include "sexpr.hpp"
+#include "certificate.hpp"
 #include <algorithm>
 #include <array>
 #include <cstddef>
@@ -18,6 +19,39 @@ enum class CheckResult { sat, unsat, unknown };
 inline const char* to_string(CheckResult result) noexcept { return result == CheckResult::sat ? "sat" : result == CheckResult::unsat ? "unsat" : "unknown"; }
 using BoolModel = std::map<std::string, bool>;
 struct SolveResult { CheckResult status = CheckResult::unknown; BoolModel model; };
+
+// Contract for a future DPLL(T) integrator; no current solver calls plugins.
+// A plugin receives assigned theory literals in trail order and a level for
+// each decision, and must restore exactly the requested prefix on backtrack.
+// Conflict explanations must be theory-entailed and falsified by the trail.
+// This minimal interface does not expose theory propagation. A complete
+// consistent trail requires a model agreeing with every assigned theory
+// literal. Unsupported combinations, failed model construction, and
+// incomplete checks must return incomplete, never a conflict. The Boolean
+// integrator must validate explanations and the final combined model before
+// reporting a result; proof production additionally needs checkable theory
+// lemmas. Ownership and all state are per plugin instance/check.
+enum class TheoryCheck { consistent, conflict, incomplete };
+class BooleanTheoryPlugin {
+public:
+    virtual ~BooleanTheoryPlugin() = default;
+    virtual void assign(int literal, std::size_t decision_level) = 0;
+    virtual void backtrack(std::size_t trail_size) = 0;
+    // On conflict, explanation is a clause over assigned Boolean IDs, all
+    // currently false. On incomplete/consistent it must be empty.
+    virtual TheoryCheck check(std::vector<int>& explanation) = 0;
+    // Returns false if no validated, compatible theory model can be built.
+    virtual bool construct_model() = 0;
+};
+
+// Opt-in CNF certificate output. The clauses include assertion roots and the
+// caller must trust or independently check their source-to-CNF translation.
+struct CertifiedBoolResult {
+    SolveResult result;
+    std::size_t variables = 0;
+    std::vector<std::vector<int>> clauses;
+    std::optional<UnsatCertificate> certificate;
+};
 
 struct SatLimits {
     std::size_t max_cnf_variables = 262144;
@@ -231,6 +265,74 @@ public:
         return {CheckResult::sat, std::move(model)};
     }
 
+    // A separate bounded exhaustive tree generator. It never turns an
+    // interrupted search into a proof and does not change ordinary checks.
+    std::optional<UnsatCertificate> certificate(const std::vector<Literal>& roots,
+                                                std::size_t max_work) const {
+        std::vector<signed char> values(variable(variables_) + 1, 0);
+        UnsatCertificate proof;
+        struct Frame { Literal var; bool second; };
+        std::vector<Frame> stack;
+        auto spend = [&]() { if (!max_work) return false; --max_work; return true; };
+        for (auto lit : roots)
+            if (!spend() || !lit || lit > variables_ || lit < -variables_) return {};
+        for (;;) {
+            bool conflict = false;
+            if (!spend()) return {};
+            for (auto lit : roots) {
+                if (!spend()) return {};
+                const auto v = values[variable(lit)];
+                if (v && (lit > 0 ? v < 0 : v > 0)) { conflict = true; break; }
+            }
+            if (!conflict) for (const auto& clause : clauses_) {
+                if (!spend()) return {};
+                bool falsified = true;
+                for (auto lit : clause) {
+                    if (!lit) break;
+                    if (!spend()) return {};
+                    const auto v = values[variable(lit)];
+                    if (!v || (lit > 0 ? v > 0 : v < 0)) { falsified = false; break; }
+                }
+                if (falsified) { conflict = true; break; }
+            }
+            if (!spend()) return {};
+            if (conflict) {
+                proof.preorder.push_back(0);
+                while (!stack.empty() && stack.back().second) {
+                    if (!spend()) return {};
+                    values[variable(stack.back().var)] = 0;
+                    stack.pop_back();
+                }
+                if (stack.empty()) return proof;
+                stack.back().second = true;
+                values[variable(stack.back().var)] = 1;
+                continue;
+            }
+            Literal next = 0;
+            for (Literal v = 1; v <= variables_; ++v) {
+                if (!spend()) return {};
+                if (!values[variable(v)]) { next = v; break; }
+                if (v == variables_) break; // avoid signed overflow
+            }
+            if (!next) return {}; // a satisfying assignment: no refutation
+            proof.preorder.push_back(next);
+            values[variable(next)] = -1;
+            stack.push_back({next, false});
+        }
+    }
+
+    std::vector<std::vector<int>> certificate_clauses(const std::vector<Literal>& roots) const {
+        std::vector<std::vector<int>> result;
+        result.reserve(clauses_.size() + roots.size());
+        for (const auto& clause : clauses_) {
+            result.emplace_back();
+            for (auto lit : clause) { if (!lit) break; result.back().push_back(lit); }
+        }
+        for (auto lit : roots) result.push_back({lit});
+        return result;
+    }
+    std::size_t variable_count() const noexcept { return variable(variables_); }
+
 private:
     std::size_t depth() const noexcept {
         return std::min(limits_.max_depth, safe_depth);
@@ -413,8 +515,9 @@ private:
 /// spellings and canonical variable names (without quoting delimiters).
 /// Core Boolean operators and constants cannot be declared as variables.
 /// Unsupported terms or exhausted bounds give unknown. SAT models are checked
-/// against the original terms. No retained search state, theory solving, or
-/// proof output.
+/// against the original terms. No retained search state or theory solving.
+/// Optional bounded CNF refutations are independently checkable; the checker
+/// does not verify the source-to-CNF translation.
 class BoolSolver {
 public:
     static constexpr std::size_t default_max_variables = sat_detail::default_max_variables;
@@ -423,6 +526,35 @@ public:
 
     static bool evaluate(const SExpr& e, const BoolModel& model, bool& result) {
         return sat_detail::evaluate(e, model, result, sat_detail::safe_depth);
+    }
+
+    // A definitive UNSAT search remains UNSAT if this separately budgeted
+    // certificate generation fails; an absent certificate is not a proof.
+    CertifiedBoolResult check_certified(const std::vector<std::string>& variables,
+                                        const std::vector<SExpr>& assertions,
+                                        std::size_t proof_work = 10000000) const {
+        CertifiedBoolResult output;
+        if (variables.size() > max_variables_) return output;
+        sat_detail::Cnf cnf(limits_);
+        for (const auto& name : variables)
+            if (!cnf.declare_symbol(name, max_variables_)) return output;
+        std::vector<sat_detail::Literal> roots;
+        std::vector<const SExpr*> originals;
+        for (const auto& assertion : assertions) {
+            const auto root = cnf.encode_root(assertion);
+            if (!root) return output;
+            roots.push_back(root);
+            originals.push_back(&assertion);
+        }
+        output.result = cnf.solve(roots, originals);
+        if (output.result.status == CheckResult::unsat) {
+            output.certificate = cnf.certificate(roots, proof_work);
+            if (output.certificate) {
+                output.variables = cnf.variable_count();
+                output.clauses = cnf.certificate_clauses(roots);
+            }
+        }
+        return output;
     }
 
     SolveResult check(const std::vector<std::string>& variables, const std::vector<SExpr>& assertions) const {

@@ -129,6 +129,54 @@ void malformed_and_unsupported() {
     }
 }
 
+void certificates() {
+    const BoolSolver solver;
+    const auto terms = parse("(or p q) (or p (not q)) (or (not p) q) (or (not p) (not q))");
+    const auto result = solver.check_certified({"p", "q"}, terms);
+    assert(result.result.status == CheckResult::unsat && result.certificate);
+    assert(check_unsat_certificate(result.variables, result.clauses, *result.certificate));
+    assert(!check_unsat_certificate(result.variables, result.clauses, *result.certificate, 0));
+    auto bad = *result.certificate;
+    bad.preorder.pop_back();
+    assert(!check_unsat_certificate(result.variables, result.clauses, bad));
+    bad = *result.certificate;
+    bad.preorder.push_back(0);
+    assert(!check_unsat_certificate(result.variables, result.clauses, bad));
+    bad.preorder = {-1};
+    assert(!check_unsat_certificate(result.variables, result.clauses, bad));
+    bad.preorder = {std::numeric_limits<int>::max(), 0, 0};
+    assert(!check_unsat_certificate(result.variables, result.clauses, bad));
+    bad.preorder = {1, 1, 0, 0, 0};
+    assert(!check_unsat_certificate(result.variables, result.clauses, bad));
+    assert(!check_unsat_certificate(1, {{1}}, UnsatCertificate{{0}}));
+    assert(!check_unsat_certificate(1, {{1}}, UnsatCertificate{{1, 0, 0}}));
+    assert(!check_unsat_certificate(1, {{0}}, UnsatCertificate{{0}}));
+    assert(!check_unsat_certificate(1, {{std::numeric_limits<int>::min()}}, UnsatCertificate{{0}}));
+    assert(check_unsat_certificate(0, {{}}, UnsatCertificate{{0}}));
+    assert(!check_unsat_certificate(0, {}, UnsatCertificate{{0}}));
+    const auto bounded = solver.check_certified({"p", "q"}, terms, 0);
+    assert(bounded.result.status == CheckResult::unsat && !bounded.certificate);
+    assert(!solver.check_certified({"p"}, parse("p")).certificate);
+    // Exercise independent checking across all pairs of small formulas.
+    const auto forms = parse("p (not p) q (not q) (or p q) (and p q) true false");
+    const ReferenceBoolSolver oracle;
+    for (const auto& a : forms) for (const auto& b : forms) {
+        const std::vector<SExpr> pair{a, b};
+        const auto certified = solver.check_certified({"p", "q"}, pair);
+        assert(certified.result.status == oracle.check({"p", "q"}, pair).status);
+        if (certified.result.status == CheckResult::unsat) {
+            assert(certified.certificate);
+            assert(check_unsat_certificate(certified.variables, certified.clauses,
+                                           *certified.certificate));
+        } else assert(!certified.certificate);
+    }
+    SatLimits limits;
+    limits.max_work = 0;
+    const auto unknown = BoolSolver(BoolSolver::default_max_variables, limits)
+                             .check_certified({"p"}, parse("p (not p)"));
+    assert(unknown.result.status == CheckResult::unknown && !unknown.certificate);
+}
+
 void core_witness_validation() {
     sat_detail::Cnf core({});
     assert(core.declare_symbol("x"));
@@ -331,6 +379,7 @@ int main() {
     truth_tables();
     backtracking_and_projection();
     malformed_and_unsupported();
+    certificates();
     core_witness_validation();
     limits_and_rollback();
     differential();

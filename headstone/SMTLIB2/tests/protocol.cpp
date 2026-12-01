@@ -1,6 +1,9 @@
 #include <smtlib2/protocol.hpp>
+#include <cstdint>
 #include <iostream>
 #include <sstream>
+#include <string>
+#include <vector>
 
 namespace {
 using namespace smtlib2;
@@ -60,7 +63,7 @@ void report_and_continue() {
     require(session.exited() && input.peek() == 'u', "protocol read past exit");
     const auto replies = parse(buffer.str());
     require(replies.size() == 7 && buffer.flushes == 7, "wrong response or flush count");
-    require(print(replies[0]) == "(:error-behavior continued-execution)", "wrong wire policy query");
+    require(print(replies[0]) == "(:error-behavior immediate-exit)", "wrong wire policy query");
     require(is_wire_error(replies[1]) && is_wire_error(replies[2]) && is_wire_error(replies[3])
                 && is_wire_error(replies[4]),
             "missing errors for framed semantic, syntax, and lexical failures");
@@ -70,6 +73,89 @@ void report_and_continue() {
             "diagnostic caused an extra wire line");
     require(replies[5].atom == "\"text with ) and \"\"quotes\"\"\"" && replies[6].atom == "sat",
             "failed commands changed state or corrupted the next response");
+}
+
+void behavior_query_follows_driver_policy() {
+    for (const auto policy : {ProtocolErrorPolicy::throw_error, ProtocolErrorPolicy::report_and_stop,
+                              ProtocolErrorPolicy::report_and_continue}) {
+        Session session;
+        std::istringstream input("(get-info :error-behavior)(get-info :error-behavior extra)");
+        std::ostringstream output;
+        if (policy == ProtocolErrorPolicy::throw_error) {
+            try {
+                run_protocol(session, input, output, {}, policy);
+                throw std::runtime_error("malformed behavior query succeeded");
+            } catch (const Error& error) {
+                require(error.category() == ErrorCategory::syntax, "query validation was bypassed");
+            }
+        } else run_protocol(session, input, output, {}, policy);
+        const auto replies = parse(output.str());
+        require(print(replies[0]) == "(:error-behavior immediate-exit)",
+                "behavior query misreported the driver policy");
+        require(policy == ProtocolErrorPolicy::throw_error
+                    ? replies.size() == 1 : replies.size() == 2 && is_wire_error(replies[1]),
+                "malformed behavior query was not rejected");
+    }
+}
+
+void behavior_after_failures_and_driver_reuse() {
+    constexpr auto recover = ProtocolErrorPolicy::report_and_continue;
+    for (const auto policy : {ProtocolErrorPolicy::throw_error, ProtocolErrorPolicy::report_and_stop,
+                              recover}) {
+        Session session;
+        std::istringstream input("(pop 1)(get-info :error-behavior)");
+        std::ostringstream output;
+        try {
+            run_protocol(session, input, output, {}, policy);
+            require(policy != ProtocolErrorPolicy::throw_error, "throw policy did not throw");
+        } catch (const Error& error) {
+            require(policy == ProtocolErrorPolicy::throw_error && error.category() == ErrorCategory::unspecified,
+                    "wrong exception after failed command");
+        }
+        if (policy != recover) {
+            require(input.peek() == '(', "stop policy consumed the next command");
+            run_protocol(session, input, output, {}, policy);
+        }
+        const auto replies = parse(output.str());
+        require(replies.size() == (policy == ProtocolErrorPolicy::throw_error ? 1u : 2u),
+                "wrong failure/query reply count");
+        require(print(replies.back()) == "(:error-behavior immediate-exit)",
+                "driver misreported behavior after failure");
+        require(session.execute("(get-info :error-behavior)").back().text
+                    == "(:error-behavior continued-execution)",
+                "driver changed standalone behavior");
+    }
+    Session session;
+    std::istringstream terminal("(push 1025)(get-info :error-behavior)");
+    std::ostringstream output;
+    run_protocol(session, terminal, output, {}, recover);
+    require(terminal.peek() == '(', "resource error was not terminal");
+    run_protocol(session, terminal, output, {}, recover);
+    const auto replies = parse(output.str());
+    require(replies.size() == 2 && is_wire_error(replies[0])
+                && print(replies[1]) == "(:error-behavior immediate-exit)",
+            "driver misreported behavior after terminal resource error");
+}
+
+void continuation_preserves_last_result() {
+    Session session;
+    std::istringstream input("(set-option :produce-models true)"
+                             "(set-option :produce-unsat-assumptions true)"
+                             "(declare-const x Bool)(assert x)(check-sat)"
+                             "(get-proof)(get-value (x))(check-sat-assuming ((not x)))"
+                             "(get-unsat-core)(get-unsat-assumptions)(check-sat)"
+                             "(get-unsat-assumptions)(get-model)(exit)unread");
+    std::ostringstream output;
+    run_protocol(session, input, output, {}, ProtocolErrorPolicy::report_and_continue);
+    const auto replies = parse(output.str());
+    require(session.exited() && input.peek() == 'u' && replies.size() == 9,
+            "continuation did not stop at exit or emitted wrong reply count");
+    require(replies[0].atom == "sat" && is_wire_error(replies[1])
+                && print(replies[2]) == "((x true))" && replies[3].atom == "unsat"
+                && is_wire_error(replies[4]) && print(replies[5]) == "((not x))"
+                && replies[6].atom == "sat" && is_wire_error(replies[7])
+                && print(replies[8]).find("(define-fun x () Bool true)") != std::string::npos,
+            "unsupported or stale query changed state during continuation");
 }
 
 void terminal_wire_errors() {
@@ -230,16 +316,107 @@ void transport_errors_are_not_wire_errors() {
 }
 }
 
+// Deterministic random scripts: the streaming framer must dispatch exactly the
+// commands a direct parse-and-execute would, with the same responses.
+void framing_matches_direct_execution() {
+    const char* separators[] = {" ", "\n", "\r\n", "\r", "\t", " ; ) ignored\n ", "\n; )\n"};
+    const char* commands[] = {
+        "(assert p)", "(assert (not q))", "(assert (or p |a b|))",
+        "(assert ; comment inside )\n (and p (not |a b|)))",
+        "(check-sat)", "(check-sat-assuming (p))", "(check-sat-assuming ())",
+        "(push 1)", "(pop 1)", "(push 0)", "(pop 0)",
+        "(get-model)", "(get-value (p q (and p q)))",
+        "(echo \"text with ) ; and \"\"quotes\"\"\")",
+        "(echo \"|not a symbol|\")",
+        "(set-info :status sat)", "(set-info :note (nested (deep )))",
+        "(reset-assertions)"
+    };
+    std::uint32_t bits = 0x2545f491U;
+    const auto draw = [&](std::uint32_t n) {
+        bits ^= bits << 13;
+        bits ^= bits >> 17;
+        bits ^= bits << 5;
+        return bits % n;
+    };
+    for (unsigned test = 0; test < 200; ++test) {
+        std::string script = "(set-option :produce-models true)(set-logic QF_UF)";
+        script += "(declare-const p Bool)(declare-const q Bool)(declare-const |a b| Bool)";
+        script += "(assert p)";
+        for (unsigned step = 0, count = 1 + draw(5); step < count; ++step) {
+            script += separators[draw(7)];
+            script += commands[draw(sizeof(commands) / sizeof(*commands))];
+        }
+        // The reference executes the same commands one at a time so that the
+        // responses before a rejected command remain comparable.
+        Session direct, framed;
+        std::string wanted, direct_error;
+        for (const auto& expression : parse(script)) {
+            if (!direct_error.empty()) break;
+            try {
+                for (const auto& response : direct.execute(print(expression)))
+                    wanted += response.text + '\n';
+            } catch (const Error& error) {
+                direct_error = error.what();
+            }
+        }
+        std::istringstream input(script);
+        std::ostringstream output;
+        std::string streaming_error;
+        try {
+            run_protocol(framed, input, output);
+        } catch (const Error& error) {
+            streaming_error = error.what();
+        }
+        require(output.str() == wanted, "streamed dispatch differed from direct execution");
+        require(streaming_error == direct_error, "streamed and direct errors differ");
+        require(direct.exited() == framed.exited(), "exit state differed");
+        require(direct.last_result().status == framed.last_result().status,
+                "final solver state differed");
+    }
+}
+
+void output_channels_use_only_the_supplied_wire_stream() {
+    Session session;
+    std::istringstream input("(set-option :print-success true)"
+                             "(set-option :regular-output-channel \"stdout\")"
+                             "(set-option :diagnostic-output-channel \"stderr\")"
+                             "(get-option :regular-output-channel)"
+                             "(get-option :diagnostic-output-channel)"
+                             "(check-sat)"
+                             "(set-option :regular-output-channel \"some-file\")"
+                             "(get-option :regular-output-channel)"
+                             "(set-option :diagnostic-output-channel \"stdout\")"
+                             "(get-option :diagnostic-output-channel)(exit)");
+    CountingOutput buffer;
+    std::ostream output(&buffer);
+    run_protocol(session, input, output, {}, ProtocolErrorPolicy::report_and_continue);
+    const auto replies = parse(buffer.str());
+    require(replies.size() == 11 && buffer.flushes == 11 && session.exited(),
+            "channel options did not preserve response boundaries");
+    require(replies[0].atom == "success" && replies[1].atom == "success"
+                && replies[2].atom == "success" && replies[3].atom == "\"stdout\""
+                && replies[4].atom == "\"stderr\"" && replies[5].atom == "sat"
+                && is_wire_error(replies[6]) && replies[7].atom == "\"stdout\""
+                && is_wire_error(replies[8]) && replies[9].atom == "\"stderr\""
+                && replies[10].atom == "success",
+            "channel routing, rejection, or reset reporting was incorrect");
+}
+
 int main() {
     try {
+        output_channels_use_only_the_supplied_wire_stream();
         default_errors_keep_stream_spans();
         report_and_continue();
+        behavior_query_follows_driver_policy();
+        behavior_after_failures_and_driver_reuse();
+        continuation_preserves_last_result();
         terminal_wire_errors();
         effective_depth_stops_unfinished_frame();
         token_boundaries_and_exception_masked_eof();
         per_command_limits_and_solver_unknown();
         one_command_exit_is_a_clean_boundary();
         transport_errors_are_not_wire_errors();
+        framing_matches_direct_execution();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

@@ -79,6 +79,38 @@ static void test_scopes_and_assumptions() {
     assert(solver.encoded_assertion_count() == 1);
 }
 
+static void test_assumption_cores() {
+    IncrementalBoolSolver solver({"a", "b", "c"});
+    solver.assert_formula(term("(or a b)"));
+    const auto assumptions = parse("(not a) c (not b) (not a)");
+    const auto core = solver.check_assumption_core(assumptions);
+    assert(core.status == CheckResult::unsat && core.indices);
+    std::vector<SExpr> subset;
+    for (auto index : *core.indices) {
+        assert(index < assumptions.size());
+        subset.push_back(assumptions[index]);
+    }
+    expect(solver.check(subset), CheckResult::unsat);
+    assert(core.indices->size() == 2);
+    for (std::size_t i = 0; i < subset.size(); ++i) {
+        auto smaller = subset;
+        smaller.erase(smaller.begin() + i);
+        expect(solver.check(smaller), CheckResult::sat);
+    }
+    const auto bounded = solver.check_assumption_core(assumptions, 0);
+    assert(bounded.indices && bounded.indices->size() == assumptions.size());
+    const auto sat = solver.check_assumption_core(parse("a"));
+    assert(sat.status == CheckResult::sat && !sat.indices);
+    const auto unknown = solver.check_assumption_core(parse("false missing"));
+    assert(unknown.status == CheckResult::unknown && !unknown.indices);
+    solver.push();
+    solver.assert_formula(term("false"));
+    const auto empty = solver.check_assumption_core(assumptions);
+    assert(empty.status == CheckResult::unsat && empty.indices && empty.indices->empty());
+    assert(solver.pop());
+    expect(solver.check(), CheckResult::sat);
+}
+
 static void test_resources_and_failed_encodings() {
     SatLimits variable_cap;
     variable_cap.max_cnf_variables = 4;
@@ -295,6 +327,7 @@ static void test_atomic_copy_assignment() {
 
 int main() {
     test_scopes_and_assumptions();
+    test_assumption_cores();
     test_resources_and_failed_encodings();
     test_differential();
     test_copy_and_move_with_cached_scopes();

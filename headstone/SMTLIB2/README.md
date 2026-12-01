@@ -6,6 +6,10 @@ headers and their bundled Firestone BigInt snapshot require only the C++
 standard library; neither Libstone nor Satie is required by a consumer.
 The syntax and protocol target [SMT-LIB 2.6](https://smt-lib.org/language.shtml);
 the implementation supports only the subset described below.
+`CONFORMANCE.md` records the status of all 30 standard commands, the standard
+options and info keywords, and every explicit deviation. Full SMT-LIB 2.6
+conformance is **not** claimed: only bounded Boolean and `QF_BV` fragments are
+decided.
 
 ```cpp
 #include <smtlib2/smtlib2.hpp>
@@ -21,12 +25,25 @@ int main() {
 
 The bounded S-expression reader validates SMT-LIB 2.6 token categories,
 preserves token spelling and byte-based source locations, and normalizes
-whitespace when printing. Strings and quoted symbols preserve non-ASCII
-bytes without validating or normalizing their encoding. The parser itself
-does not recover from errors.
+whitespace when printing. By default, strings, quoted symbols and comments
+preserve non-ASCII bytes without validating or normalizing their encoding;
+set `Limits::text_encoding = TextEncoding::utf8` to reject malformed UTF-8
+scalar sequences there. Bare tokens remain ASCII-only, spans stay byte-based,
+and no Unicode normalization is performed. The default parser is fail-fast: lexing
+completes before parsing, the first error throws, and no partial tree is
+returned. `parse_recover` is an opt-in concrete-S-expression reader that
+returns the successfully parsed prefix with explicit `failed` nodes and several
+categorized diagnostics, sorted by byte offset; a failed node is not valid
+syntax and must not be executed. Callers must frame input themselves. `ErrorCategory`
+distinguishes lexical, syntax, resource-limit, semantic and unsupported
+errors, plus `unspecified` for legacy producers that have not been classified.
 `parse_script` provides typed syntax separately from execution; its printer
 uses retained source tokens, not edits to typed nodes.
 By default, and under `QF_UF` or `ALL`, execution is limited to Boolean terms.
+A declared logic is validated against the sorts and operators it admits;
+`LogicMode::require_explicit` makes `set-logic` mandatory instead of optional.
+`ALL` is treated as the union of the implemented fragments, not as full
+SMT-LIB `ALL`.
 The Boolean solver translates `not`, `and`,
 `or`, `xor`, `=>`, `=`, `distinct`, and `ite` to CNF and runs bounded,
 deterministic DPLL. It validates SAT models independently, and returns
@@ -34,26 +51,82 @@ deterministic DPLL. It validates SAT models independently, and returns
 the exhaustive reference engine. `Session` reuses active assertion encodings
 across Boolean checks and assertion-only scopes, and rebuilds lazily when
 declarations change. Temporary assumptions do not persist. Each check starts
-a fresh DPLL search.
+a fresh DPLL search. `BoolSolver::check_certified` optionally returns a
+bounded, preorder propositional refutation together with the CNF it
+certifies; the independent `check_unsat_certificate` checker validates that
+supplied CNF, not its translation from source terms. An absent or
+budget-exhausted certificate is not a proof and never turns an interrupted
+search into `unsat`. `IncrementalBoolSolver::check_assumption_core` returns a
+sufficient, not necessarily minimal, set of assumption indices after bounded
+rechecks. `BooleanTheoryPlugin` is a documented DPLL(T) contract only; no
+solver calls plugins, and learned clauses and theory propagation remain
+unimplemented.
 
 Use `(set-logic QF_BV)` to select the bounded bit-vector backend. For example,
 `(declare-const x (_ BitVec 4)) (assert (= (bvadd x #b0001) #b0000))`
-forces `x` to `#b1111`. This fragment supports `Bool` and 1–64-bit constants,
-binary/hex literals, `bvnot`, `bvneg`, binary `bvadd`, `bvsub`, `bvmul`,
-`bvand`, `bvor`, `bvxor`, `bvult`, equality, and Boolean connectives. It
-does not implement the full logic: division, indexed operators, `let`, and
-`define-fun` are unsupported. Search enumerates at most 16 referenced bits
-and returns `unknown` on budget exhaustion. Use `get-model`, `get-value`, or
-the C++ `last_bv_result()` accessor; `last_result()` is Boolean-only.
+forces `x` to `#b1111`. The fragment covers `Bool` and 1–64-bit sorts, the Core
+connectives with their SMT-LIB arities and associativity, `ite`, and these
+FixedSizeBitVectors operations: `bvnot`, `bvneg`, `bvand`, `bvor`, `bvxor`,
+`bvadd`, `bvsub`, `bvmul`, `bvshl`, `bvlshr`, `bvashr`, `bvudiv`, `bvurem`,
+`bvsdiv`, `bvsrem`, `bvsmod`, `concat`, the four unsigned and four signed
+comparisons, and the indexed `extract`, `zero_extend`, `sign_extend`, `repeat`,
+`rotate_left` and `rotate_right`. Constants may be written `#b…`, `#x…` or
+`(_ bvN w)`. Each term is given one definite sort: mixed operand sorts are
+rejected, no width is coerced, and an extension past 64 bits is an error rather
+than a truncated value. Division and remainder at a zero divisor follow the
+theory's definitions, and signed comparisons use the two's-complement order.
+Simultaneous `let` binds strictly typed Bool/BV expressions with lexical
+shadowing. `define-fun`, quantifiers, the remaining indexed operators and
+every other theory are unsupported. Use `get-model`, `get-value`, or the C++
+`last_bv_result()` accessor; `last_result()` is Boolean-only.
+
+For at most 16 referenced bits, `bv_solver::check` uses exhaustive
+enumeration; above that it bit-blasts the type-checked tape into Boolean
+gates and calls the bounded DPLL backend, validating every SAT witness
+against the original terms. The C++ API accepts an explicit `max_bits` cap;
+bit-blasting is bounded by the shared structural work budget and a 65 535-gate
+limit, and the regression suite exercises up to 64 referenced bits.
+`Session` passes `min(64, max_variables)` for script execution, so scripts
+also reach the bit-blasted backend above 16 referenced bits. The extended
+`bv_solver` API accepts widths up to 128 bits with `Integer` concrete values
+and multi-word bit-blasting; `Session` still declares 1–64-bit bit-vectors. Any exhausted construction or
+search budget gives `unknown`, never `unsat`.
 
 The session supports Boolean declarations and nonrecursive definitions,
-simultaneous `let`, scoped assertions, assumption checks, and model/value
-queries. It rejects unsupported commands or terms with an exception rather
+simultaneous `let`, scoped assertions, arbitrary Boolean assumption terms,
+and model/value queries. It rejects unsupported commands or terms with an exception rather
 than treating them as solved. For compatibility, the session allows an
-omitted `set-logic` and enables model production by default.
+omitted `set-logic`; model production is disabled by default, as the standard
+requires. Each response
+kind is gated by its own option: `get-assertions` needs
+`:produce-assertions`, `get-unsat-assumptions` needs
+`:produce-unsat-assumptions`, and model and value queries need
+`:produce-models`, which defaults to the standard `false`. `:interactive-mode` is accepted and reported but gates
+nothing; `:global-declarations` keeps declarations across `pop` and
+`reset-assertions`. Boolean `get-model` also emits `(define-fun ...)` forms
+for declared Boolean definitions, with free constants replaced by their model
+values so parameters cannot be captured; `ModelResponse` carries them as
+typed payload. `get-unsat-assumptions` requires the immediately preceding
+check to have been `check-sat-assuming`. Both `get-unsat-assumptions` and
+`get-unsat-core` are reduced by bounded deletion rechecks, so each returned
+set is locally minimal rather than globally minimal. `get-assignment`,
+`get-unsat-core` and `get-proof` are supported under `:produce-assignments`,
+`:produce-unsat-cores` and `:produce-proofs`; `:named` annotations supply the
+assignment names, core labels and executable assertion terms. `get-proof`
+emits a solver-specific CNF refutation that is independently checked before
+it is returned, and only for a Boolean `unsat`. `:verbosity` and
+`:random-seed` accept numeral values and are reported by `get-option`;
+unknown options, unknown info keywords and QF_BV proof requests raise an
+`Error` with the `unsupported` category rather than fabricating a response. A standalone `Session` reports
+`:error-behavior` as `continued-execution` (a caller catches the error and may
+issue another command); the wire driver reports `immediate-exit` because its
+framing and resource errors terminate the stream. `:diagnostic-output-channel`
+and `:regular-output-channel` accept the standard channel strings and reject
+redirection to anything this library cannot own.
 
-Input and nesting limits are set via `smtlib2::Limits`. Sessions own their
-state; mutating operations invalidate the last result. Script execution is
+Input, nesting and delimited-text encoding limits are set via
+`smtlib2::Limits`. Sessions own their state; mutating operations invalidate
+the last result. Script execution is
 sequential: successful earlier commands remain effective if a later command
 fails. Quoted and unquoted spellings of the same symbol share an identity.
 `ScriptBuilder` builds Boolean scripts and `run_protocol` executes commands
@@ -62,6 +135,50 @@ from a stream. By default the driver throws on errors. Pass
 input limits to emit SMT-LIB `(error "...")` responses. Continuation is
 limited to non-resource errors at the end of fully framed commands. No
 external solver is launched.
+
+## Opt-in building blocks
+
+These headers are additive building blocks; none of them adds a new SMT-LIB
+command or integrates a new theory into `Session`.
+
+- `<smtlib2/types.hpp>` (included by `elaboration.hpp`) provides
+  `TypeEnvironment`: a per-instance arena of nominal sorts with explicit
+  arity, exact function signatures, immutable typed application IDs, scoped
+  shadowing, and rejection of handles from popped scopes, reset state,
+  redeclarations or another arena. It is a building block, not the session's
+  declaration store: Core overloads, indexed operators, binders, logic
+  selection and hash-consing are not implemented.
+- `<smtlib2/certificate.hpp>` (included by `solver.hpp`) provides
+  `UnsatCertificate` and the iterative `check_unsat_certificate` checker. It
+  validates the caller-supplied CNF and handles hostile or malformed input
+  safely; it does not certify a source-to-CNF translation.
+- `<smtlib2/lia_solver.hpp>` is **not** part of the umbrella; include it
+  explicitly. `ints.hpp` uses it on behalf of `Session`. `solve_lia` decides a conjunction of affine integer constraints
+  over an explicitly bounded finite box using arbitrary-precision `Integer`
+  arithmetic and no host floating point. `check_lia_model` and
+  `check_lia_certificate` independently validate witnesses and enumeration
+  proofs. It is complete for that box when its structural budget suffices,
+  not for unbounded QF_LIA; integer bit complexity and allocations are not
+  budgeted. `Session` reaches it only through `ints.hpp`, for the
+  bounded conjunction fragment described there.
+- `<smtlib2/bv_bitblast.hpp>` is an internal `bv_solver::detail` component
+  included by `bv_solver.hpp`; it has no independent public entry point.
+- `<smtlib2/logic.hpp>` defines the executable-fragment logic registry,
+  `LogicCapabilities` and `LogicMode`, used by `Session` to enforce declared
+  logics.
+- `<smtlib2/ints.hpp>` translates `QF_LIA` conjunctions into the finite-box
+  `lia_solver` problem and is wired into `Session` through the documented
+  DPLL(T) plugin boundary. It is a bounded conjunction fragment: shapes whose
+  finite bounds cannot be derived from unit-coefficient constraints return
+  `unknown`.
+
+`SMTLIB2.xbind` describes the optional C ABI declared in
+`<smtlib2/smtlib2_c.h>` and implemented by the single translation unit
+`include/smtlib2/smtlib2_c.cpp`. C++ consumers never need it; a foreign
+consumer compiles that one file and links it with the XBind-generated
+bindings. The contract is validated against the repository's `lxbind`
+schema. Generated bindings are produced by the XBind tool and are not
+checked into this component; no further binding functionality is claimed.
 
 ## Compile the header as a CLI or REPL
 
@@ -100,15 +217,23 @@ cmake --install build/headstone --prefix /chosen/prefix
 
 `cmake -S headstone/SMTLIB2 ...` also works. Consumers may use
 `find_package(SMTLIB2 CONFIG REQUIRED)` and `Headstone::SMTLIB2`, or copy the
-`include/smtlib2` directory. The example is `examples/boolean.cpp`.
+`include/smtlib2` directory. The example is `examples/boolean.cpp`. The CTest
+suite has 14 targets; `smtlib2_c_abi_tests` builds the optional C ABI, and
+`smtlib2_installed_frontends` checks a clean install and a C11 compile of
+`smtlib2_c.h`.
 
-To fuzz the lexer and parser with Clang, run from `headstone/SMTLIB2`:
+To fuzz the lexer, parser, typed-syntax printer and a bounded command executor
+with Clang, run from `headstone/SMTLIB2`:
 
 ```sh
 clang++ -std=c++17 -g -O1 -fsanitize=fuzzer,address,undefined \
   -Iinclude tests/fuzz_parser.cpp -o fuzz_parser
 ./fuzz_parser -runs=50000
 ```
+
+Seeding a corpus with small valid scripts reaches the executor: every command
+must either succeed or raise an ordinary exception, and replaying the same
+input must produce identical responses.
 
 ## Amalgam8 and Firestone
 
@@ -117,10 +242,13 @@ clang++ -std=c++17 -g -O1 -fsanitize=fuzzer,address,undefined \
 `include/smtlib2/generated_firestone.hpp`, retaining its license notice.
 `smtlib2::Integer` exposes this type. Exact integer and rational value utilities
 include numeral and decimal parsing, Euclidean division, and rational
-arithmetic. They are not integrated into a theory solver.
-`smtlib2::BitVector` provides exact fixed-width value operations, including
-SMT-LIB signed and unsigned division and remainder. Its operations are more
-extensive than the `QF_BV` execution fragment described above.
+arithmetic. `lia_solver.hpp` builds a standalone, explicitly bounded LIA
+decision procedure on these values, but no `Session` command or DPLL(T)
+integration calls it; the `TheoryCapabilities` flags remain false.
+`smtlib2::BitVector` provides exact fixed-width value operations for arbitrary
+widths, including SMT-LIB signed and unsigned division and remainder. It is a
+concrete value layer, not a term representation or a solver, and the tests
+cross-check the `QF_BV` fragment's arithmetic against it.
 Amalgam8 itself uses Firestone's LibDSL while generating the header. The
 regeneration is a development-time operation; consumers need neither.
 
@@ -146,5 +274,6 @@ cmake --build build/headstone --target smtlib2_regenerate_firestone
 ```
 
 The target compares both generated headers against the checked-in snapshots; it does
-not rewrite source files. See `AGENTS.md` and `@implstring` comments for the
-implementation plan, contracts and outstanding limitations.
+not rewrite source files. See `CONFORMANCE.md` for the command-by-command status,
+`AGENTS.md` for the implementation plan, and the `@implstring` comments for the
+per-header contracts.

@@ -17,6 +17,167 @@ Error rejects(Session& session, std::string_view script) {
     throw std::runtime_error("expected command to fail");
 }
 
+void finite_lia() {
+    Session s;
+    s.execute("(set-option :produce-models true)(set-option :produce-proofs true)"
+              "(set-logic QF_LIA)(declare-const x Int)(declare-const y Int)"
+              "(assert (and (<= (- 2) x 2) (>= y (- 1)) (< y 2) (= (+ x y) 1)))");
+    assert(s.execute("(check-sat)").back().text == "sat");
+    const auto model = s.execute("(get-model)").back();
+    const auto bindings = std::get<IntModelResponse>(model.payload).bindings;
+    assert(bindings.at("x") + bindings.at("y") == 1);
+    assert(s.execute("(get-value ((+ x y)))").back().text == "(((+ x y) 1))");
+    assert(rejects(s, "(assert (= z 1))").category() == ErrorCategory::semantic);
+    assert(s.execute("(check-sat)").back().text == "sat");
+    s.execute("(push 1)(assert (> (+ x y) 1))");
+    assert(s.execute("(check-sat)").back().text == "unsat");
+    const auto proof = s.execute("(get-proof)").back();
+    assert(std::get<ProofResponse>(proof.payload).independently_checked);
+    assert(proof.text.find("(lia-enumeration (bounds") != std::string::npos);
+    const auto parsed_proof = parse(proof.text);
+    const auto& refutation = parsed_proof.at(0).children.at(1).children;
+    auto read_integer = [](const SExpr& e) -> Integer {
+        return e.is_list ? -parse_numeral(e.children.at(1).atom) : parse_numeral(e.atom);
+    };
+    LiaProblem reconstructed;
+    for (std::size_t i = 1; i < refutation[1].children.size(); ++i) {
+        const auto& bound = refutation[1].children[i].children;
+        reconstructed.bounds.push_back({read_integer(bound.at(0)), read_integer(bound.at(1))});
+    }
+    for (std::size_t i = 1; i < refutation[2].children.size(); ++i) {
+        const auto& fields = refutation[2].children[i].children;
+        LiaConstraint c;
+        c.relation = fields[0].atom == "le" ? LiaRelation::le : fields[0].atom == "ge" ? LiaRelation::ge : LiaRelation::eq;
+        for (const auto& coefficient : fields[1].children) c.coefficients.push_back(read_integer(coefficient));
+        c.constant = read_integer(fields[2]);
+        reconstructed.constraints.push_back(std::move(c));
+    }
+    LiaCertificate certificate;
+    for (std::size_t i = 1; i < refutation[3].children.size(); ++i)
+        certificate.violated.push_back(std::stoul(refutation[3].children[i].atom));
+    assert(check_lia_certificate(reconstructed, certificate));
+    certificate.violated.pop_back();
+    assert(!check_lia_certificate(reconstructed, certificate));
+    s.execute("(pop 1)");
+    assert(s.execute("(check-sat)").back().text == "sat");
+    Session unbounded;
+    unbounded.execute("(set-logic QF_LIA)(declare-const x Int)(assert (> x 0))");
+    assert(unbounded.execute("(check-sat)").back().text == "unknown");
+    unbounded.execute("(assert (or (= x 0) (= x 1)))");
+    assert(unbounded.execute("(check-sat)").back().text == "unknown");
+    assert(rejects(unbounded, "(assert (= (* x x) 2))").category() == ErrorCategory::unsupported);
+    Session exhaustion(10, SatLimits{262144, 2097152, 1, 512});
+    exhaustion.execute("(set-logic QF_LIA)(declare-const x Int)(assert (and (<= 0 x) (<= x 3)))");
+    assert(exhaustion.execute("(check-sat)").back().text == "unknown");
+    Session different;
+    different.execute("(set-logic QF_LIA)(declare-const x Int)"
+                      "(assert (and (= x 1) (distinct x 1)))");
+    assert(different.execute("(check-sat)").back().text == "unknown");
+    Session distinct_sat;
+    distinct_sat.execute("(set-option :produce-models true)(set-logic QF_LIA)"
+                         "(declare-const x Int)(assert (and (<= 0 x) (<= x 2) (distinct x 1)))");
+    assert(distinct_sat.execute("(check-sat)").back().text == "sat");
+    assert(distinct_sat.execute("(get-value (x))").back().text == "((x 0))");
+    Session assuming;
+    assuming.execute("(set-option :produce-unsat-assumptions true)(set-logic QF_LIA)"
+                     "(declare-const x Int)(assert (and (<= 0 x) (<= x 2)))");
+    assert(assuming.execute("(check-sat-assuming ((> x 3)))").back().text == "unsat");
+    assert(assuming.execute("(get-unsat-assumptions)").back().text == "((> x 3))");
+    Session scopes;
+    scopes.execute("(set-logic QF_LIA)(push 1)(declare-const x Int)(pop 1)");
+    assert(rejects(scopes, "(assert (= x 0))").category() == ErrorCategory::semantic);
+    scopes.execute("(declare-const x Int)(reset-assertions)");
+    assert(rejects(scopes, "(assert (= x 0))").category() == ErrorCategory::semantic);
+    Session opposite;
+    opposite.execute("(set-logic QF_LIA)(declare-const x Int)(assert (and (> x 1) (< x 1)))");
+    assert(opposite.execute("(check-sat)").back().text == "unsat");
+}
+
+void recursive_definitions_and_sorts() {
+    Session s;
+    s.execute("(set-option :produce-models true)"
+              "(declare-sort U 0)(declare-sort Box 1)"
+              "(define-sort Id (T) T)(define-sort B () (Id Bool))"
+              "(declare-const p B)");
+    assert(rejects(s, "(declare-sort |U| 1)").category() == ErrorCategory::semantic);
+    assert(rejects(s, "(declare-sort Huge 129)").category() == ErrorCategory::resource_limit);
+    s.execute("(declare-sort Max 128)");
+    assert(rejects(s, "(declare-const bad (Box Bool))").category() == ErrorCategory::unsupported);
+    assert(rejects(s, "(declare-const bad (Id Bool Bool))").category() == ErrorCategory::semantic);
+    assert(rejects(s, "(define-sort Broken (T T) T)").category() == ErrorCategory::semantic);
+    assert(rejects(s, "(define-sort Broken () Missing)").category() == ErrorCategory::semantic);
+    assert(rejects(s, "(define-sort Cycle () Cycle)").category() == ErrorCategory::semantic);
+    s.execute("(push 1)(define-sort Temp () Bool)(declare-const q Temp)(pop 1)");
+    assert(rejects(s, "(declare-const q Temp)").category() == ErrorCategory::semantic);
+    assert(rejects(s, "(declare-datatype D ((d)))").category() == ErrorCategory::unsupported);
+    assert(rejects(s, "(define-fun-rec bad ((x Bool)) Bool (ite x true missing))").category()
+           == ErrorCategory::semantic);
+    assert(rejects(s, "(define-fun-rec bad ((x Bool)) Bool (bad true false))").category()
+           == ErrorCategory::semantic);
+    s.execute("(define-fun-rec f ((x Bool)) Bool (ite x true (f true)))"
+              "(assert (f false))(assert p)");
+    assert(s.execute("(check-sat)").back().text == "sat");
+    assert(s.execute("(get-value ((f false)))").back().text == "(((f false) true))");
+    assert(rejects(s, "(get-model)").category() == ErrorCategory::unsupported);
+    assert(rejects(s, "(assert (f (ite true true missing)))").category() == ErrorCategory::semantic);
+    assert(s.last_result().status == CheckResult::sat);
+    assert(rejects(s, "(define-fun-rec g ((x Bool)) Bool x)").category() == ErrorCategory::unsupported);
+    assert(rejects(s, "(define-fun g () Bool true)").category() == ErrorCategory::unsupported);
+    s.execute("(reset)");
+    s.execute("(define-fun-rec loop ((x Bool)) Bool (loop x))");
+    assert(rejects(s, "(assert (loop true))").category() == ErrorCategory::resource_limit);
+    assert(s.execute("(check-sat)").back().text == "sat");
+    s.execute("(reset)");
+    assert(rejects(s, "(declare-const x B)").category() == ErrorCategory::semantic);
+    Session global;
+    global.execute("(set-option :global-declarations true)(push 1)"
+                   "(define-sort B () Bool)(pop 1)(declare-const x B)(reset-assertions)"
+                   "(declare-const y B)");
+    assert(global.execute("(check-sat)").back().text == "sat");
+    Session bounded;
+    bounded.execute("(push 1)(define-fun-rec t ((x Bool)) Bool (ite x true (t true)))"
+                    "(assert (not (t false)))");
+    assert(bounded.execute("(check-sat)").back().text == "unsat");
+    bounded.execute("(pop 1)");
+    assert(rejects(bounded, "(assert (t true))").category() == ErrorCategory::semantic);
+    assert(bounded.execute("(check-sat)").back().text == "sat");
+    Session capture;
+    capture.execute("(define-sort Alias (T) T)(define-sort A () (Alias Bool))"
+                    "(reset-assertions)(define-sort Alias () Bool)"
+                    "(declare-const x Alias)");
+    assert(capture.execute("(check-sat)").back().text == "sat");
+
+}
+
+void standalone_error_behavior() {
+    Session session;
+    const auto behavior = [&] {
+        const auto response = session.execute("(get-info :error-behavior)").back();
+        assert(response.text == "(:error-behavior continued-execution)");
+        assert(std::get<InfoResponse>(response.payload).value == "continued-execution");
+    };
+    behavior();
+    session.execute("(declare-const x Bool)(assert x)(check-sat)");
+    for (const auto& test : {std::pair<const char*, ErrorCategory>{"(assert #xG)", ErrorCategory::lexical},
+                             {"(assert)", ErrorCategory::syntax},
+                             {"(pop 1)", ErrorCategory::unspecified},
+                             {"(get-info :missing)", ErrorCategory::unsupported},
+                             {"(push 1025)", ErrorCategory::resource_limit}}) {
+        assert(rejects(session, test.first).category() == test.second);
+        assert(!session.exited());
+        behavior();
+        assert(session.execute("(check-sat)").back().text == "sat");
+    }
+    assert(rejects(session, "(push 1)(pop 2)(assert false)").category() == ErrorCategory::unspecified);
+    session.execute("(pop 1)");
+    assert(session.execute("(check-sat)").back().text == "sat");
+    session.execute("(reset)");
+    behavior();
+    session.execute("(exit)");
+    assert(session.exited());
+    rejects(session, "(get-info :error-behavior)");
+}
+
 SExpr one(std::string_view text) {
     auto expressions = parse(text);
     assert(expressions.size() == 1);
@@ -29,7 +190,8 @@ void command_state_and_diagnostics() {
     assert(rejects(session, "(set-option :print-success |true|)").category() == ErrorCategory::syntax);
     assert(rejects(session, "(define-fun bad ((x Bool)) Bool (forall x x))").category()
            == ErrorCategory::syntax);
-    const auto info = session.execute("(set-info :smt-lib-version 2.60) (set-info :note (let :example))"
+    const auto info = session.execute("(set-option :produce-models true)"
+                                      "(set-info :smt-lib-version 2.60) (set-info :note (let :example))"
                                       "(set-option :print-success true) (set-logic |QF_UF|)");
     assert(info.size() == 2 && info[0].kind == ResponseKind::success && info[1].text == "success");
 
@@ -37,7 +199,9 @@ void command_state_and_diagnostics() {
     assert(std::get<CheckResult>(reply[2].payload) == CheckResult::sat);
     assert(std::get<ValuesResponse>(reply[3].payload).bindings[0].value);
     assert(rejects(session, R"((set-option :produce-models false))").span().begin.offset == 12);
-    assert(rejects(session, R"((assert (! p :named)))").category() != ErrorCategory::syntax);
+    // A :named attribute without a symbol is a syntax error, not an opaque
+    // unsupported-term failure.
+    assert(rejects(session, R"((assert (! p :named)))").category() == ErrorCategory::syntax);
     assert(rejects(session, "(definitely-not-a-command)").category() == ErrorCategory::syntax);
     assert(rejects(session, "(get-value ())").category() == ErrorCategory::syntax);
     assert(rejects(session, "(push 1025)").category() == ErrorCategory::resource_limit);
@@ -66,7 +230,9 @@ void command_state_and_diagnostics() {
 
 void assumptions_and_resets() {
     Session session;
-    session.execute("(set-option :global-declarations true) (set-option :interactive-mode true)"
+    session.execute("(set-option :produce-models true)"
+                    "(set-option :global-declarations true) (set-option :interactive-mode true)"
+                    "(set-option :produce-assertions true)"
                     "(set-option :produce-unsat-assumptions true) (declare-const p Bool)"
                     "(push 1) (define-fun alias () Bool |p|) (assert (not p))");
     auto replies = session.execute("(get-option :produce-assertions) (get-assertions)"
@@ -77,8 +243,11 @@ void assumptions_and_resets() {
     assert(replies[3].text == "(|alias|)");
     assert(std::get<UnsatAssumptionsResponse>(replies[3].payload).assumptions[0].atom == "|alias|");
     rejects(session, "(check-sat-assuming (alias missing))");
-    assert(rejects(session, "(check-sat-assuming ((or p alias)))").category() == ErrorCategory::syntax);
+    // A failed command preserves the previous unsat result.
     assert(session.execute("(get-unsat-assumptions)").back().text == "(|alias|)");
+    // Arbitrary Boolean terms are valid assumptions, not just literals.
+    assert(session.execute("(check-sat-assuming ((or p alias)))").back().text == "unsat");
+    assert(session.execute("(get-unsat-assumptions)").back().text == "((or p alias))");
 
     session.execute("(pop 1)");
     rejects(session, "(get-unsat-assumptions)");
@@ -88,7 +257,9 @@ void assumptions_and_resets() {
     assert(model.size() == 1 && model.at("p"));
     rejects(session, "(get-unsat-assumptions)");
 
-    replies = session.execute("(assert false) (check-sat) (get-unsat-assumptions)"
+    assert(session.execute("(assert false) (check-sat)").back().text == "unsat");
+    rejects(session, "(get-unsat-assumptions)");
+    replies = session.execute("(check-sat-assuming ()) (get-unsat-assumptions)"
                               "(reset-assertions) (get-assertions) (check-sat-assuming (alias))");
     assert(replies[0].text == "unsat" && replies[1].text == "()" && replies[2].text == "()"
            && replies[3].text == "sat");
@@ -111,10 +282,75 @@ void assumptions_and_resets() {
     assert(limited.execute("(check-sat)").back().text == "sat");
 }
 
+void model_production_default_and_boundaries() {
+    for (const char* logic : {"QF_UF", "QF_BV"}) {
+        Session session;
+        assert(session.execute("(get-option :produce-models)").back().text == "false");
+        for (const char* query : {"(get-model)", "(get-value (true))"}) {
+            const auto error = rejects(session, query);
+            assert(error.category() == ErrorCategory::semantic);
+            assert(std::string(error.what()).find(":produce-models true") != std::string::npos);
+        }
+        session.execute("(set-logic " + std::string(logic) + ")(declare-const p Bool)(assert p)");
+        assert(session.execute("(check-sat)").back().text == "sat");
+        assert(rejects(session, "(get-model)").category() == ErrorCategory::semantic);
+        assert(rejects(session, "(get-value (p))").category() == ErrorCategory::semantic);
+        assert(session.execute("(check-sat)").back().text == "sat");
+        rejects(session, "(set-option :produce-models true)");
+        session.execute("(reset)");
+        assert(session.execute("(get-option :produce-models)").back().text == "false");
+        session.execute("(set-option :produce-models true)(set-logic " + std::string(logic) + ")");
+        for (const char* query : {"(get-model)", "(get-value (true))"}) {
+            const auto error = rejects(session, query);
+            assert(error.category() == ErrorCategory::semantic);
+            assert(std::string(error.what()).find("current sat result") != std::string::npos);
+        }
+        assert(session.execute("(declare-const p Bool)(assert p)(check-sat)(get-value (p))")
+                   .back().text == "((p true))");
+        assert(session.execute("(get-model)").back().kind == ResponseKind::model);
+        session.execute("(reset-assertions)");
+        assert(session.execute("(get-option :produce-models)").back().text == "true");
+        assert(rejects(session, "(get-model)").category() == ErrorCategory::semantic);
+        session.execute("(assert false)(check-sat)");
+        assert(rejects(session, "(get-value (true))").category() == ErrorCategory::semantic);
+        session.execute("(reset)");
+        assert(session.execute("(get-option :produce-models)").back().text == "false");
+    }
+    Session limited(0);
+    limited.execute("(set-option :produce-models true)(declare-const p Bool)(check-sat)");
+    assert(limited.last_result().status == CheckResult::unknown);
+    assert(rejects(limited, "(get-model)").category() == ErrorCategory::semantic);
+    assert(rejects(limited, "(get-value (p))").category() == ErrorCategory::semantic);
+
+    Session assignment;
+    assignment.execute("(set-option :produce-assignments true)(assert (! true :named n))(check-sat)");
+    assert(rejects(assignment, "(get-assignment)").category() == ErrorCategory::semantic);
+}
+
+void options_that_gate_queries_are_independent() {
+    // :interactive-mode is accepted and reported, but it does not enable the
+    // queries that each production option gates separately.
+    Session session;
+    session.execute("(set-option :interactive-mode true)");
+    assert(std::get<OptionResponse>(session.execute("(get-option :interactive-mode)").back().payload).value);
+    assert(!std::get<OptionResponse>(session.execute("(get-option :produce-assertions)").back().payload).value);
+    rejects(session, "(get-assertions)");
+    rejects(session, "(get-unsat-assumptions)");
+    session.execute("(set-option :produce-assertions true) (assert true)");
+    assert(session.execute("(get-assertions)").back().text == "(true)");
+    // The three production options are recognized and reported as disabled.
+    for (const char* option : {":produce-proofs", ":produce-assignments", ":produce-unsat-cores"})
+        assert(!std::get<OptionResponse>(session.execute("(get-option " + std::string(option) + ")")
+                                             .back().payload).value);
+    // Once the context has started, a production option can no longer change.
+    rejects(session, "(set-option :produce-proofs true)");
+    rejects(session, "(set-option :interactive-mode |true|)");
+}
+
 void repeated_commands_and_exit() {
     for (auto logic : {"QF_UF", "QF_BV"}) {
         Session session;
-        session.execute("(set-option :print-success true)(set-logic " + std::string(logic) +
+        session.execute("(set-option :produce-models true)(set-option :print-success true)(set-logic " + std::string(logic) +
                         ")(declare-const x Bool)(assert x)");
         const auto values = [&] { return session.execute("(get-value (x))").back().text; };
         assert(session.execute("(check-sat)(check-sat)").back().text == "sat");
@@ -145,7 +381,8 @@ void repeated_commands_and_exit() {
 void check_assumptions_do_not_survive_a_new_result() {
     for (auto logic : {"QF_UF", "QF_BV"}) {
         Session session;
-        session.execute("(set-option :produce-unsat-assumptions true)(set-logic " +
+        session.execute("(set-option :produce-models true)"
+                        "(set-option :produce-unsat-assumptions true)(set-logic " +
                         std::string(logic) + ")(declare-const x Bool)(assert x)");
         assert(session.execute("(check-sat-assuming ((not x)))(get-unsat-assumptions)")
                    .back().text == "((not x))");
@@ -156,13 +393,247 @@ void check_assumptions_do_not_survive_a_new_result() {
         session.execute("(assert (not x))");
         rejects(session, "(get-model)");
         assert(session.last_result().model.empty() && !session.last_bv_result());
-        assert(session.execute("(check-sat)(get-unsat-assumptions)").back().text == "()");
+        assert(session.execute("(check-sat)").back().text == "unsat");
+        rejects(session, "(get-unsat-assumptions)");
+        assert(session.execute("(check-sat-assuming ())(get-unsat-assumptions)").back().text == "()");
     }
+}
+
+void unsupported_queries_preserve_results() {
+    for (const auto* logic : {"QF_UF", "QF_BV"}) {
+        Session session;
+        session.execute("(set-option :produce-models true)"
+                        "(set-option :produce-unsat-assumptions true)(set-logic "
+                        + std::string(logic) + ")(declare-const x Bool)(assert x)(check-sat)");
+        // A disabled production option yields a semantic diagnostic; an
+        // unknown info keyword yields an unsupported one.
+        for (const auto* query : {"(get-assignment)", "(get-unsat-core)", "(get-proof)"}) {
+            assert(rejects(session, query).category() == ErrorCategory::semantic);
+            assert(session.execute("(get-value (x))").back().text == "((x true))");
+        }
+        assert(rejects(session, "(get-info :missing)").category() == ErrorCategory::unsupported);
+        assert(rejects(session, "(get-proof extra)").category() == ErrorCategory::syntax);
+        assert(!std::get<OptionResponse>(session.execute("(get-option :produce-proofs)")
+                                             .back().payload).value);
+        assert(session.execute("(get-info :error-behavior)").back().text
+               == "(:error-behavior continued-execution)");
+        assert(session.execute("(check-sat-assuming ((not x)))(get-unsat-assumptions)")
+                   .back().text == "((not x))");
+        assert(rejects(session, "(get-unsat-core)").category() == ErrorCategory::semantic);
+        assert(session.execute("(get-unsat-assumptions)").back().text == "((not x))");
+        assert(session.execute("(check-sat)").back().text == "sat");
+        assert(rejects(session, "(get-unsat-assumptions)").category() == ErrorCategory::semantic);
+        assert(session.execute("(get-value (x))").back().text == "((x true))");
+    }
+}
+
+void model_definitions_are_complete_and_capture_free() {
+    Session session;
+    session.execute("(set-option :produce-models true)(declare-const x Bool)(assert x)"
+                    "(define-fun original () Bool x)"
+                    "(define-fun capture ((x Bool)) Bool (and original x))"
+                    "(define-fun |with space| ((|let| Bool)) Bool (not |let|))"
+                    "(check-sat)");
+    const auto response = session.execute("(get-model)").back();
+    assert(response.kind == ResponseKind::model);
+    const auto& payload = std::get<ModelResponse>(response.payload);
+    assert(payload.bindings.at("x") && payload.definitions.size() == 3);
+    assert(response.text.find("(define-fun original () Bool true)") != std::string::npos);
+    assert(response.text.find("(define-fun capture ((x Bool)) Bool (and true x))") != std::string::npos);
+    assert(response.text.find("(define-fun |with space| ((|let| Bool)) Bool (not |let|))")
+           != std::string::npos);
+    const auto model = parse(response.text);
+    assert(model.size() == 1 && model[0].is_list && model[0].children.size() == 4);
+    for (const auto& definition : model[0].children) make_command(definition);
+    assert(session.execute("(get-value ((capture false) (capture true)))").back().text
+           == "(((capture false) false) ((capture true) true))");
+    session.execute("(push 1)(define-fun temporary () Bool false)(check-sat)");
+    assert(std::get<ModelResponse>(session.execute("(get-model)").back().payload).definitions.size() == 4);
+    session.execute("(pop 1)(check-sat)");
+    assert(std::get<ModelResponse>(session.execute("(get-model)").back().payload).definitions.size() == 3);
+}
+
+// Rebuild the CNF and certificate from a solver-specific proof response and
+// check it with the independent checker, exactly as a consumer would.
+struct ParsedProof {
+    std::size_t variables;
+    std::vector<std::vector<int>> clauses;
+    UnsatCertificate certificate;
+};
+
+ParsedProof parse_proof(const std::string& text) {
+    const auto root = parse(text).front();
+    assert(root.is_list && root.children.size() == 2 && root.children[0].atom == "proof");
+    const auto& ref = root.children[1];
+    assert(ref.is_list && ref.children.size() == 4 && ref.children[0].atom == "cnf-refutation");
+    assert(ref.children[1].children.size() == 2 && ref.children[1].children[0].atom == "variables");
+    ParsedProof out;
+    out.variables = static_cast<std::size_t>(std::stoul(ref.children[1].children[1].atom));
+    assert(ref.children[2].children[0].atom == "clauses");
+    for (std::size_t i = 1; i < ref.children[2].children.size(); ++i) {
+        std::vector<int> clause;
+        for (const auto& pair : ref.children[2].children[i].children) {
+            assert(pair.is_list && pair.children.size() == 2);
+            const auto var = std::stoi(pair.children[0].atom);
+            assert(pair.children[1].atom == "true" || pair.children[1].atom == "false");
+            clause.push_back(pair.children[1].atom == "true" ? var : -var);
+        }
+        out.clauses.push_back(std::move(clause));
+    }
+    assert(ref.children[3].children[0].atom == "preorder");
+    for (std::size_t i = 1; i < ref.children[3].children.size(); ++i)
+        out.certificate.preorder.push_back(std::stoi(ref.children[3].children[i].atom));
+    return out;
+}
+
+void conformance_queries() {
+    // All eight standard info keywords, plus status retention and full reset.
+    Session info;
+    const auto infos = info.execute(
+        "(get-info :name)(get-info :version)(get-info :authors)"
+        "(get-info :error-behavior)(get-info :smt-lib-version)(get-info :all-statistics)"
+        "(set-info :status sat)(get-info :status)");
+    // set-info emits no reply unless :print-success is enabled.
+    assert(infos.size() == 7);
+    assert(infos[0].text == "(:name \"SMTLIB2\")");
+    assert(infos[1].text == "(:version \"0.1.0\")");
+    assert(infos[2].text == "(:authors \"Libstone\")");
+    assert(infos[3].text == "(:error-behavior continued-execution)");
+    assert(infos[4].text == "(:smt-lib-version 2.6)");
+    assert(infos[5].text == "(:all-statistics ())");
+    assert(infos[6].text == "(:status sat)");
+    info.execute("(set-info :status |unsat|)");
+    assert(info.execute("(get-info :status)").back().text == "(:status unsat)");
+    info.execute("(reset)");
+    assert(rejects(info, "(get-info :status)").category() == ErrorCategory::semantic);
+    assert(rejects(info, "(get-info :reason-unknown)").category() == ErrorCategory::semantic);
+
+    // :named annotations drive assignments, cores and proofs; annotations are
+    // peeled for execution but retained by get-assertions.
+    Session session;
+    const auto replies = session.execute(
+        "(set-option :produce-models true)(set-option :produce-assignments true)"
+        "(set-option :produce-unsat-cores true)"
+        "(set-option :produce-proofs true)(set-option :produce-assertions true)"
+        "(declare-const p Bool)(declare-const q Bool)"
+        "(assert (! p :named a))"
+        "(assert (! (and q (! p :named inner)) :named b))"
+        "(check-sat)(get-assignment)(get-assertions)");
+    assert(replies[0].text == "sat");
+    assert(replies[1].kind == ResponseKind::assignment);
+    assert(replies[1].text == "((a true) (b true) (inner true))");
+    assert(std::get<AssignmentResponse>(replies[1].payload).bindings.size() == 3);
+    assert(replies[2].text
+           == "((! p :named a) (! (and q (! p :named inner)) :named b))");
+
+    const auto unsat = session.execute(
+        "(push 1)(assert (! (not p) :named c))(check-sat)(get-unsat-core)(get-proof)");
+    assert(unsat[0].text == "unsat");
+    // Bounded deletion rechecks drop the redundant named assertion `a`:
+    // `(and q p)` together with `(not p)` is already unsatisfiable.
+    assert(unsat[1].kind == ResponseKind::unsat_core && unsat[1].text == "(b c)");
+    assert(std::get<UnsatCoreResponse>(unsat[1].payload).names.size() == 2);
+    assert(unsat[2].kind == ResponseKind::proof);
+    assert(std::get<ProofResponse>(unsat[2].payload).independently_checked);
+    const auto proof = parse_proof(unsat[2].text);
+    assert(check_unsat_certificate(proof.variables, proof.clauses, proof.certificate));
+    // Malformed inputs are rejected: an empty tree, and literals outside the
+    // declared variable range.
+    const UnsatCertificate empty;
+    assert(!check_unsat_certificate(proof.variables, proof.clauses, empty));
+    assert(!check_unsat_certificate(0, proof.clauses, proof.certificate));
+    // A sat result no longer admits an assignment, core or proof query.
+    assert(rejects(session, "(get-assignment)").category() == ErrorCategory::semantic);
+    session.execute("(pop 1)(check-sat)");
+    assert(session.execute("(get-assignment)").back().text
+           == "((a true) (b true) (inner true))");
+
+    // Annotations inside arbitrary term positions are collected, and a core
+    // with no named assertions is empty rather than fabricated.
+    Session nested;
+    const auto nested_replies = nested.execute(
+        "(set-option :produce-models true)(set-option :produce-assignments true)(declare-const p Bool)"
+        "(assert (let ((z (! p :named in_let))) z))(check-sat)(get-assignment)");
+    assert(nested_replies[0].text == "sat"
+           && nested_replies[1].text == "((in_let true))");
+    Session noname;
+    noname.execute("(set-option :produce-unsat-cores true)(assert false)(check-sat)");
+    assert(noname.execute("(get-unsat-core)").back().text == "()");
+
+    // Duplicate names are rejected before the assertion commits.
+    Session duplicate;
+    duplicate.execute("(set-option :produce-assertions true)(declare-const p Bool)"
+                      "(assert (! p :named a))");
+    assert(rejects(duplicate, "(assert (! p :named a))").category() == ErrorCategory::semantic);
+    assert(duplicate.execute("(get-assertions)").back().text == "((! p :named a))");
+
+    // QF_BV reports named Boolean terms, skips named bit-vector terms, and
+    // has no proof production.
+    Session bv;
+    const auto bv_replies = bv.execute(
+        "(set-option :produce-models true)(set-option :produce-assignments true)(set-logic QF_BV)"
+        "(declare-const x (_ BitVec 2))(declare-const p Bool)"
+        "(assert (! (bvult x #b01) :named lt))"
+        "(assert (! p :named flag))"
+        "(assert (= (! (bvadd x #b01) :named sum) #b01))"
+        "(check-sat)(get-assignment)");
+    assert(bv_replies[0].text == "sat"
+           && bv_replies[1].text == "((lt true) (flag true))");
+    Session bv_proof;
+    bv_proof.execute("(set-option :produce-proofs true)(set-logic QF_BV)"
+                     "(declare-const x (_ BitVec 2))(assert (= x #b00))(assert (= x #b01))"
+                     "(check-sat)");
+    assert(std::get<ProofResponse>(bv_proof.execute("(get-proof)").back().payload).independently_checked);
+}
+
+void closed_conformance_holes() {
+    // D3: arbitrary Boolean terms are valid assumptions, including compound
+    // formulas and QF_BV comparisons.
+    Session assumptions;
+    assumptions.execute("(set-option :produce-unsat-assumptions true)"
+                        "(declare-const p Bool)(declare-const q Bool)");
+    assert(assumptions.execute("(check-sat-assuming (p q (not p)))").back().text == "unsat");
+    // D5: bounded deletion rechecks remove the redundant assumption q.
+    const auto reduced = assumptions.execute("(get-unsat-assumptions)").back();
+    assert(reduced.text == "(p (not p))");
+    assert(std::get<UnsatAssumptionsResponse>(reduced.payload).assumptions.size() == 2);
+    assert(assumptions.execute("(check-sat-assuming ((=> p q) (not q) p))").back().text
+           == "unsat");
+    Session bv_assumptions;
+    bv_assumptions.execute("(set-logic QF_BV)(declare-const x (_ BitVec 2))"
+                           "(declare-const p Bool)");
+    assert(bv_assumptions.execute("(check-sat-assuming ((bvult x #b01) p (not p)))")
+               .back().text == "unsat");
+
+    // D13: :verbosity and :random-seed accept numerals and are reported back.
+    Session options;
+    const auto numeric = options.execute(
+        "(set-option :verbosity 2)(set-option :random-seed 12345)"
+        "(get-option :verbosity)(get-option :random-seed)");
+    assert(numeric.size() == 2 && numeric[0].text == "2" && numeric[1].text == "12345");
+    assert(std::get<OptionResponse>(numeric[0].payload).text == "2");
+    assert(rejects(options, "(set-option :verbosity true)").category() == ErrorCategory::syntax);
+    assert(rejects(options, "(set-option :random-seed -1)").category() == ErrorCategory::syntax);
+    Session unset;
+    assert(unset.execute("(get-option :verbosity)").back().text == "0");
+    assert(unset.execute("(get-option :random-seed)").back().text == "0");
+    Session late;
+    late.execute("(assert true)");
+    assert(rejects(late, "(set-option :verbosity 1)").category() == ErrorCategory::semantic);
+
+    // D10: script-level QF_BV checks reach the bit-blasted backend above 16
+    // referenced bits instead of returning unknown.
+    Session wide;
+    const auto wide_replies = wide.execute(
+        "(set-option :produce-models true)(set-logic QF_BV)(declare-const x (_ BitVec 20))"
+        "(assert (= x (_ bv1048575 20)))(check-sat)(get-model)");
+    assert(wide_replies[0].text == "sat");
+    assert(wide_replies[1].text.find("#b11111111111111111111") != std::string::npos);
 }
 
 void scoped_boolean_terms() {
     Session session;
-    session.execute("(declare-const x Bool) (assert x)"
+    session.execute("(set-option :produce-models true)(declare-const x Bool) (assert x)"
                     "(define-fun capture ((a Bool)) Bool (and a x))"
                     "(define-fun pass ((x Bool)) Bool (capture x))"
                     "(assert (let ((x false) (y |x|)) (and (not x) y (capture true))))"
@@ -224,13 +695,99 @@ void normalization_bounds_and_templates() {
         assert(e.category() == ErrorCategory::resource_limit);
     }
 }
+void logic_selection_and_restrictions() {
+    assert(find_logic("QF_UF") && find_logic("QF_BV") && find_logic("ALL"));
+    assert(!find_logic("QF_LIA") && !find_logic("qf_bv"));
+    assert(find_logic("QF_BV")->bitvector_functions);
+    assert(!find_logic("QF_UF")->bitvector_sort);
+    assert(!find_logic("ALL")->quantifiers);
+
+    Session compatible;
+    assert(!compatible.selected_logic() && compatible.logic_mode() == LogicMode::compatibility);
+    assert(compatible.execute("(declare-const p Bool)(assert p)(check-sat)").back().text == "sat");
+    assert(!compatible.selected_logic());
+
+    Session strict(LogicMode::require_explicit);
+    strict.execute("(set-option :produce-models true)(set-info :status sat)(echo \"ready\")");
+    assert(rejects(strict, "(declare-const p Bool)").category() == ErrorCategory::semantic);
+    assert(rejects(strict, "(check-sat)").category() == ErrorCategory::semantic);
+    assert(rejects(strict, "(push 0)").category() == ErrorCategory::semantic);
+    assert(rejects(strict, "(set-logic QF_NRA)").category() == ErrorCategory::unsupported);
+    assert(!strict.selected_logic());
+    strict.execute("(set-logic |QF_UF|)(declare-const p Bool)(assert p)(check-sat)");
+    assert(strict.selected_logic() == find_logic("QF_UF"));
+    for (auto bad : {"(declare-const x (_ BitVec 1))", "(declare-const x Int)",
+                     "(declare-fun f (Bool) Bool)", "(assert (= #b0 #b0))",
+                     "(assert (bvult #b0 #b1))", "(assert (forall ((x Bool)) x))"}) {
+        rejects(strict, bad);
+        assert(strict.execute("(get-value (p))").back().text == "((p true))");
+    }
+    strict.execute("(reset-assertions)");
+    assert(strict.selected_logic() == find_logic("QF_UF"));
+    strict.execute("(reset)");
+    assert(!strict.selected_logic() && strict.logic_mode() == LogicMode::require_explicit);
+    assert(rejects(strict, "(check-sat)").category() == ErrorCategory::semantic);
+    strict.execute("(set-option :produce-models true)(set-logic QF_BV)(declare-const x (_ BitVec 1))"
+                   "(assert (= (bvnot x) #b1))(check-sat)");
+    assert(strict.execute("(get-value (x))").back().text == "((x #b0))");
+    assert(rejects(strict, "(declare-const y (_ BitVec 0))").category() == ErrorCategory::semantic);
+    assert(rejects(strict, "(declare-const y (_ BitVec 65))").category() == ErrorCategory::unsupported);
+    assert(rejects(strict, "(define-fun f () Bool true)").category() == ErrorCategory::unsupported);
+    assert(rejects(strict, "(assert (= x #b00))").category() != ErrorCategory::syntax);
+    assert(strict.execute("(get-value (x))").back().text == "((x #b0))");
+    strict.execute("(reset)(set-logic ALL)");
+    assert(strict.selected_logic() == find_logic("ALL"));
+    assert(rejects(strict, "(declare-const x (_ BitVec 1))").category() == ErrorCategory::unsupported);
+}
 } // namespace
 
+void output_channel_options() {
+    Session session;
+    for (const auto& pair : {std::pair<const char*, const char*>{":regular-output-channel", "\"stdout\""},
+                             {":diagnostic-output-channel", "\"stderr\""}}) {
+        const std::string key = pair.first, value = pair.second;
+        const auto read = [&] { return session.execute("(get-option " + key + ")").back(); };
+        assert(read().text == value && std::get<OptionResponse>(read().payload).text == value);
+        assert(session.execute("(set-option " + key + " " + value + ")").empty());
+        for (const char* invalid : {"true", "0", "()", "|stdout|"}) {
+            assert(rejects(session, "(set-option " + key + " " + invalid + ")").category()
+                   == ErrorCategory::syntax);
+            assert(read().text == value);
+        }
+        for (const char* unsupported : {"\"\"", "\"file.smt2\"", "\"stdout\"\"x\"",
+                                        key == ":regular-output-channel" ? "\"stderr\"" : "\"stdout\""}) {
+            assert(rejects(session, "(set-option " + key + " " + unsupported + ")").category()
+                   == ErrorCategory::unsupported);
+            assert(read().text == value);
+        }
+    }
+    session.execute("(set-option :produce-models true)(declare-const p Bool)(assert p)(check-sat)");
+    assert(rejects(session, "(set-option :regular-output-channel \"out\")").category()
+           == ErrorCategory::unsupported);
+    assert(session.execute("(get-value (p))").back().text == "((p true))");
+    session.execute("(set-option :regular-output-channel \"stdout\")"
+                    "(set-option :diagnostic-output-channel \"stderr\")(reset-assertions)");
+    assert(session.execute("(get-option :regular-output-channel)").back().text == "\"stdout\"");
+    session.execute("(reset)");
+    assert(session.execute("(get-option :diagnostic-output-channel)").back().text == "\"stderr\"");
+}
+
 int main() {
+    finite_lia();
+    recursive_definitions_and_sorts();
+    output_channel_options();
+    standalone_error_behavior();
+    logic_selection_and_restrictions();
     command_state_and_diagnostics();
     assumptions_and_resets();
+    model_production_default_and_boundaries();
+    options_that_gate_queries_are_independent();
     repeated_commands_and_exit();
     check_assumptions_do_not_survive_a_new_result();
+    unsupported_queries_preserve_results();
+    conformance_queries();
+    closed_conformance_holes();
+    model_definitions_are_complete_and_capture_free();
     scoped_boolean_terms();
     normalization_bounds_and_templates();
 }

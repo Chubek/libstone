@@ -8,6 +8,8 @@ using namespace smtlib2;
 
 int main() {
     Session s;
+    // Model queries require the now-default-false production option.
+    s.execute("(set-option :produce-models true)");
     s.execute("(declare-const a Bool)(declare-const b Bool)(assert (or a b))(check-sat)");
     assert(s.encoded_assertion_count() == 1);
     s.execute("(push 2)(assert (not a))");

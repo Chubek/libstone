@@ -33,7 +33,12 @@ if(BUILD_TESTING)
   add_executable(smtlib2_tests tests/test.cpp tests/other.cpp)
   target_link_libraries(smtlib2_tests PRIVATE Headstone::SMTLIB2)
   add_test(NAME smtlib2_tests COMMAND smtlib2_tests)
-  foreach(suite IN ITEMS theory api bitvector solver incremental_sat protocol syntax session session_incremental session_bitvector)
+  # The optional C ABI is one extra translation unit, not a linked library.
+  add_executable(smtlib2_c_abi_tests tests/c_abi.cpp
+                                     include/smtlib2/smtlib2_c.cpp)
+  target_link_libraries(smtlib2_c_abi_tests PRIVATE Headstone::SMTLIB2)
+  add_test(NAME smtlib2_c_abi_tests COMMAND smtlib2_c_abi_tests)
+  foreach(suite IN ITEMS theory api bitvector solver incremental_sat protocol syntax session session_incremental session_bitvector elaboration)
     add_executable(smtlib2_${suite}_tests tests/${suite}.cpp)
     target_link_libraries(smtlib2_${suite}_tests PRIVATE Headstone::SMTLIB2)
     add_test(NAME smtlib2_${suite}_tests COMMAND smtlib2_${suite}_tests)

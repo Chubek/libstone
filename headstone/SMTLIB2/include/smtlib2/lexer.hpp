@@ -9,10 +9,14 @@
 namespace smtlib2 {
 enum class TokenKind {
     lparen, rparen, atom, string_literal, quoted_symbol,
-    numeral, decimal, binary, hexadecimal, keyword, reserved
+    numeral, decimal, binary, hexadecimal, keyword, reserved, failed
 };
 struct Token { TokenKind kind; std::string text; Span span; };
-struct Limits { std::size_t max_input_bytes = 4 * 1024 * 1024, max_tokens = 1000000, max_depth = 512; };
+enum class TextEncoding { preserve_bytes, utf8 };
+struct Limits {
+    std::size_t max_input_bytes = 4 * 1024 * 1024, max_tokens = 1000000, max_depth = 512;
+    TextEncoding text_encoding = TextEncoding::preserve_bytes;
+};
 
 enum class CommandKind {
     assert_, check_sat, check_sat_assuming, declare_const, declare_datatype,
@@ -58,6 +62,24 @@ inline bool lex_text_char(char c) {
     const auto byte = static_cast<unsigned char>(c);
     return (byte >= 0x20 && byte <= 0x7e) || byte >= 0x80 || lex_space(c);
 }
+// Return the length of one well-formed UTF-8 scalar, or zero. Excludes
+// overlong sequences, UTF-16 surrogates, and values above U+10FFFF.
+inline std::size_t lex_utf8_scalar(std::string_view input, std::size_t offset) {
+    const auto byte = [&](std::size_t i) { return static_cast<unsigned char>(input[i]); };
+    const auto lead = byte(offset);
+    std::size_t length = 0;
+    if (lead >= 0xc2 && lead <= 0xdf) length = 2;
+    else if (lead >= 0xe0 && lead <= 0xef) length = 3;
+    else if (lead >= 0xf0 && lead <= 0xf4) length = 4;
+    else return 0;
+    if (length > input.size() - offset) return 0;
+    for (std::size_t i = 1; i < length; ++i)
+        if (byte(offset + i) < 0x80 || byte(offset + i) > 0xbf) return 0;
+    const auto second = byte(offset + 1);
+    if ((lead == 0xe0 && second < 0xa0) || (lead == 0xed && second > 0x9f)
+        || (lead == 0xf0 && second < 0x90) || (lead == 0xf4 && second > 0x8f)) return 0;
+    return length;
+}
 inline TokenKind lex_bare(std::string_view text, Span span) {
     auto invalid = [&] { return Error(span, "invalid SMT-LIB token", ErrorCategory::lexical); };
     const char first = text.front();
@@ -98,12 +120,20 @@ inline TokenKind lex_bare(std::string_view text, Span span) {
 }
 /// @implstring Recognize SMT-LIB 2.6 token categories and preserve exact
 /// spelling and half-open byte spans. Standard command spellings are reserved.
-/// Preserve non-ASCII bytes in delimited text without choosing or validating a
-/// particular character encoding. Strings use doubled quotes, and quoted
-/// symbols have no escapes.
-inline std::vector<Token> lex(std::string_view input, Limits limits = {}) {
-    if (input.size() > limits.max_input_bytes)
-        throw Error({}, "input size limit exceeded", ErrorCategory::resource_limit);
+/// By default preserve non-ASCII bytes in delimited text and comments without
+/// validating an encoding, for compatibility. TextEncoding::utf8 validates
+/// UTF-8 scalar sequences there; columns and spans remain byte-based. Bare
+/// tokens are ASCII only. Strings use doubled quotes, quoted symbols have no
+/// escapes, and no Unicode normalization is performed. lex() is fail-fast;
+/// the internal recovery path emits failed tokens and stops on resource limits.
+inline std::vector<Token> lex_impl(std::string_view input, Limits limits,
+                                   std::vector<Error>* diagnostics) {
+    if (input.size() > limits.max_input_bytes) {
+        Error error({}, "input size limit exceeded", ErrorCategory::resource_limit);
+        if (!diagnostics) throw error;
+        diagnostics->push_back(error);
+        return {};
+    }
     std::vector<Token> out; Position p;
     auto advance = [&] {
         char c = input[p.offset++];
@@ -117,12 +147,22 @@ inline std::vector<Token> lex(std::string_view input, Limits limits = {}) {
         advance();
         throw Error({begin, p}, message, ErrorCategory::lexical);
     };
+    auto advance_text = [&] {
+        if (limits.text_encoding == TextEncoding::utf8 && static_cast<unsigned char>(input[p.offset]) >= 0x80) {
+            const auto length = detail::lex_utf8_scalar(input, p.offset);
+            if (!length) validate_text("invalid UTF-8 sequence");
+            for (std::size_t i = 0; i < length; ++i) advance();
+        } else advance();
+    };
     while (p.offset < input.size()) {
+        Position recovery_start = p;
+        char recovery_kind = input[p.offset];
+        try {
         char c = input[p.offset];
         if (detail::lex_space(c)) { advance(); continue; }
         if (c == ';') {
             while (p.offset < input.size() && input[p.offset] != '\n' && input[p.offset] != '\r')
-                advance();
+                advance_text();
             continue;
         }
         if (out.size() >= limits.max_tokens)
@@ -134,7 +174,7 @@ inline std::vector<Token> lex(std::string_view input, Limits limits = {}) {
             while (p.offset < input.size()) {
                 if (input[p.offset] == '"') { advance(); if (p.offset < input.size() && input[p.offset] == '"') { advance(); continue; } closed = true; break; }
                 if (!detail::lex_text_char(input[p.offset])) validate_text("invalid character in string literal");
-                advance();
+                advance_text();
             }
             if (!closed) throw Error({start,p}, "unterminated string literal", ErrorCategory::lexical);
         } else if (c == '|') {
@@ -144,7 +184,7 @@ inline std::vector<Token> lex(std::string_view input, Limits limits = {}) {
                 if (c == '|') { advance(); closed = true; break; }
                 if (c == '\\') validate_text("backslash in quoted symbol");
                 if (!detail::lex_text_char(c)) validate_text("invalid character in quoted symbol");
-                advance();
+                advance_text();
             }
             if (!closed) throw Error({start,p}, "unterminated quoted symbol", ErrorCategory::lexical);
         } else {
@@ -155,7 +195,34 @@ inline std::vector<Token> lex(std::string_view input, Limits limits = {}) {
             kind = detail::lex_bare(input.substr(start.offset, p.offset - start.offset), {start,p});
         }
         out.push_back({kind, std::string(input.substr(start.offset, p.offset-start.offset)), {start,p}});
+        } catch (const Error& error) {
+            if (!diagnostics) throw;
+            diagnostics->push_back(error);
+            if (error.category() == ErrorCategory::resource_limit) break;
+            // Recover at the end of the current lexical unit, never rescanning.
+            // Delimiters in strings, symbols and comments are not syntax.
+            if (recovery_kind == ';') {
+                while (p.offset < input.size() && input[p.offset] != '\n' && input[p.offset] != '\r') advance();
+                continue;
+            }
+            if (recovery_kind == '"' || recovery_kind == '|') {
+                while (p.offset < input.size()) {
+                    const char c = input[p.offset]; advance();
+                    if (c == recovery_kind) {
+                        if (c == '"' && p.offset < input.size() && input[p.offset] == '"') { advance(); continue; }
+                        break;
+                    }
+                }
+            } else {
+                while (p.offset < input.size() && !detail::lex_space(input[p.offset])
+                       && input[p.offset] != '(' && input[p.offset] != ')' && input[p.offset] != ';') advance();
+            }
+            out.push_back({TokenKind::failed, {}, {recovery_start, p}});
+        }
     }
     return out;
+}
+inline std::vector<Token> lex(std::string_view input, Limits limits = {}) {
+    return lex_impl(input, limits, nullptr);
 }
 }
