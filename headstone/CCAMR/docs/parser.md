@@ -74,6 +74,9 @@ Operator priorities are copied from Lua 5.4's `priority` table, so
 `a<b==c`, `not a == b`, `a and b or c` all group exactly as upstream. Unary
 priority is 12, `^` is `{14,13}` and `..` is `{9,8}` (both right-associative).
 
+CCAMR also parses [gradual type annotations](typing.md) and the `->` expression
+operator. `parse` does not run the optional type checker.
+
 Other implemented rules worth naming:
 
 - **Multiple targets**: `a, b, t.x, t[1] = ...` parses; targets are restricted

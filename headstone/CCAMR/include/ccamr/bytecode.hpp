@@ -16,6 +16,7 @@
 #include "ir.hpp"
 #include "ir_verify.hpp"
 #include "parser.hpp"
+#include "type_check.hpp"
 #include "value.hpp"
 #include <algorithm>
 #include <cstddef>
@@ -786,22 +787,52 @@ inline Program compile(std::string_view source, std::string source_name, Limits 
 
 inline Program read_binary_chunk(std::string_view bytes, std::string name, Limits limits);
 
-inline Program compile(std::string_view source, Limits limits) {
+namespace bytecode_detail {
+
+inline Program compile_text(std::string_view source, Limits limits, bool check_types) {
+    const Chunk chunk = parse(source, limits);
+    if (check_types) typing::check(chunk, limits);
+    return compile(chunk, limits);
+}
+
+inline Program compile_source(std::string_view source, Limits limits, bool check_types) {
     if (!source.empty() && source.front() == '\x1b') return read_binary_chunk(source, "=?", limits);
-    Program program = compile(parse(source, limits), limits);
+    Program program = compile_text(source, limits, check_types);
     if (program.source_name.empty()) program.source_name = "=ccamr";
     return program;
+}
+
+inline Program compile_source(std::string_view source, std::string source_name,
+                              Limits limits, bool check_types) {
+    if (!source.empty() && source.front() == '\x1b')
+        return read_binary_chunk(source, std::move(source_name), limits);
+    Program program = compile_text(source, limits, check_types);
+    program.source_name = std::move(source_name);
+    return program;
+}
+
+}  // namespace bytecode_detail
+
+inline Program compile(std::string_view source, Limits limits) {
+    return bytecode_detail::compile_source(source, limits, false);
 }
 
 /// Compiles with an explicit chunk name, using Lua's `luaO_chunkid` conventions:
 /// a leading `@` marks a file name, a leading `=` marks a verbatim id, anything
 /// else is treated as literal source text and rendered as `[string "..."]`.
 inline Program compile(std::string_view source, std::string source_name, Limits limits) {
-    if (!source.empty() && source.front() == '\x1b')
-        return read_binary_chunk(source, std::move(source_name), limits);
-    Program program = compile(parse(source, limits), limits);
-    program.source_name = std::move(source_name);
-    return program;
+    return bytecode_detail::compile_source(source, std::move(source_name), limits, false);
+}
+
+/// Checks a parsed chunk before lowering it to executable bytecode.
+inline Program compile_checked(const Chunk& chunk, Limits limits = {}) {
+    typing::check(chunk, limits);
+    return compile(chunk, limits);
+}
+
+/// Compiles Lua source with gradual type checking enabled.
+inline Program compile_checked(std::string_view source, Limits limits = {}) {
+    return bytecode_detail::compile_text(source, limits, true);
 }
 
 inline Program compile_ir_text(std::string_view text, Limits limits) {

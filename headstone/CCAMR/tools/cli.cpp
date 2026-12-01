@@ -33,6 +33,7 @@ void usage(std::ostream& out) {
            "      --directives             print the chunk's {!...} directives\n"
            "      --ppx EXECUTABLE         rewrite the serialized AST with an external PPX\n"
            "      --ppx-arg VALUE          append one argument to the PPX argv (repeatable)\n"
+           "      --check-type             check gradual type annotations\n"
            "      --max-source-bytes N     source byte limit\n"
            "      --max-tokens N           token limit\n"
            "      --max-nesting N          parser/expression nesting limit\n"
@@ -187,6 +188,7 @@ int main(int argc, char** argv) {
     bool semantic = false;
     bool spans = false;
     bool directives = false;
+    bool check_types = false;
 
     for (int i = 1; i < argc; ++i) {
         const std::string_view argument = argv[i];
@@ -246,6 +248,10 @@ int main(int argc, char** argv) {
             directives = true;
             continue;
         }
+        if (argument == "--check-type") {
+            check_types = true;
+            continue;
+        }
         if (argument.size() > 2 && argument.substr(0, 2) == "--") {
             std::string value;
             if (!take_value(i, argc, argv, value)) return usage_error("missing value for " + std::string(argument));
@@ -281,10 +287,10 @@ int main(int argc, char** argv) {
                 return kExitError;
             }
         }
-        const std::string source_name = have_expression ? "<eval>" : file;
-
         if (directives) {
-            return emit_directives(ccamr::parse(source, limits));
+            const ccamr::Chunk chunk = ccamr::parse(source, limits);
+            if (check_types) ccamr::typing::check(chunk, limits);
+            return emit_directives(chunk);
         }
 
         if (serializing) {
@@ -293,6 +299,7 @@ int main(int argc, char** argv) {
             options.spans = spans;
             options.format = format;
             const ccamr::Chunk chunk = ccamr::parse(source, limits);
+            if (check_types) ccamr::typing::check(chunk, limits);
             if (!mmap_path.empty()) {
                 // Size the mapping from a pure in-memory render, then write the
                 // same bytes through the memory-mapped sink.
@@ -311,15 +318,20 @@ int main(int argc, char** argv) {
         }
 
         const std::vector<std::string> search_dirs = resolve_search_dirs(lib_path, file);
-        const bool use_state = !lib_path.empty() || !ppx_executable.empty() ||
-                               std::getenv("CCAMR_PATH") != nullptr;
-        if (!use_state && ppx_executable.empty()) {
+        const bool enable_host_options = !lib_path.empty() || !ppx_executable.empty() ||
+                                         std::getenv("CCAMR_PATH") != nullptr;
+        if (!enable_host_options && !check_types) {
             (void)ccamr::run(source, limits);
             return kExitOk;
         }
 
-        ccamr::StateOptions options =
-            make_options(limits, search_dirs, !ppx_executable.empty(), !lib_path.empty());
+        ccamr::StateOptions options;
+        if (enable_host_options) {
+            options = make_options(limits, search_dirs, !ppx_executable.empty(), !lib_path.empty());
+        } else {
+            options.limits = limits;
+        }
+        options.check_types = check_types;
         ccamr_tool::NativeLibraries native_libraries;
         ccamr::State state(std::move(options));
         if (!lib_path.empty() || std::getenv("CCAMR_PATH") != nullptr) {
@@ -348,7 +360,7 @@ int main(int argc, char** argv) {
             if (rewritten.empty() || !rewritten.front().is_string())
                 return usage_error("the PPX did not return a serialized AST");
             const ccamr::sexpr::EmitResult emitted =
-                ccamr::sexpr::emit_source(*rewritten.front().as_string());
+                ccamr::sexpr::emit_source(*rewritten.front().as_string(), limits);
             if (!emitted.ok) {
                 std::cerr << "ccamr: ppx: " << emitted.error << '\n';
                 return kExitError;

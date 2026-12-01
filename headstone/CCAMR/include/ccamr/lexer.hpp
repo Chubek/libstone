@@ -9,10 +9,10 @@
 namespace ccamr {
 /// Lua 5.4 token inventory. Order is normative in `docs/CONTRACT.md`; new
 /// enumerators may only be appended and must be announced to the parser owner.
-/// `directive_open` is the one CCAMR extension: it is produced only for the
-/// contiguous bytes `{!`, which are not valid Lua, so every Lua token keeps its
-/// existing kind and order. The parser consumes `directive_open` plus the
-/// following tokens as a `Directive` and never exposes them to the grammar.
+/// The CCAMR extensions `directive_open` and `arrow` are produced only for the
+/// contiguous bytes `{!` and `->`, respectively. The parser consumes
+/// `directive_open` plus the following tokens as a `Directive`; `arrow` is an
+/// infix operator in both expressions and type annotations.
 enum class TokenKind {
     end, name, number, string,
     kw_and, kw_break, kw_do, kw_else, kw_elseif, kw_end, kw_false, kw_for,
@@ -22,7 +22,7 @@ enum class TokenKind {
     shl, shr, eq, ne, le, ge, lt, gt, assign,
     lparen, rparen, lbrace, rbrace, lbracket, rbracket,
     semicolon, colon, dcolon, comma, dot, concat, ellipsis,
-    directive_open
+    directive_open, arrow
 };
 
 struct Token {
@@ -95,6 +95,7 @@ inline const char* to_string(TokenKind kind) noexcept {
     case TokenKind::concat: return "..";
     case TokenKind::ellipsis: return "...";
     case TokenKind::directive_open: return "{!";
+    case TokenKind::arrow: return "->";
     }
     return "?";
 }
@@ -563,7 +564,10 @@ private:
         };
         switch (c) {
         case '+': finish(TokenKind::plus); return;
-        case '-': finish(TokenKind::minus); return;
+        case '-':
+            if (cur() == '>') { advance(); finish(TokenKind::arrow); }
+            else finish(TokenKind::minus);
+            return;
         case '*': finish(TokenKind::star); return;
         case '/': if (cur() == '/') { advance(); finish(TokenKind::dslash); } else finish(TokenKind::slash); return;
         case '%': finish(TokenKind::percent); return;

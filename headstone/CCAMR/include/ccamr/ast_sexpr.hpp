@@ -1,6 +1,7 @@
 #pragma once
 /// @file ast_sexpr.hpp
-/// @implstring Deterministic, multi-format serialization of the Lua 5.4 AST.
+/// @implstring Deterministic, multi-format serialization of the Lua 5.4 AST
+/// and CCAMR type hints.
 ///
 /// `serialize` turns a parsed chunk (or a block/statement/expression fragment)
 /// into a stable document tree and renders it as S-expressions (the canonical
@@ -8,7 +9,7 @@
 /// the tree, never on source text, addresses or locale, so two compilers
 /// produce identical output. `Options::semantic` adds derived annotations
 /// (lexical bindings, scopes, effects); `Options::spans` adds source spans;
-/// `Chunk::directives` is serialized in every format and in both modes.
+/// `Chunk::directives` and type hints are serialized in every format and mode.
 ///
 /// `emit_source` reads a serialized document back, validates it against the
 /// AST grammar (rejecting malformed or unrepresentable input with a
@@ -31,6 +32,7 @@
 #include "ast.hpp"
 #include "directive.hpp"
 #include "parser.hpp"
+#include "type_term.hpp"
 
 #include <algorithm>
 #include <cctype>
@@ -570,10 +572,40 @@ inline Node block_body_doc(const Block& block, const Options& options, SemContex
                            const std::vector<std::string>& predeclared);
 inline Node function_doc(const Function& fn, const Options& options, SemContext* sem);
 
-inline Node params_doc(const Function& fn) {
+inline Node type_doc(const TypeTerm& term, const Options& options) {
+    Node node;
+    switch (term.kind) {
+    case TypeTerm::Kind::name: node = Node::list("type-name"); break;
+    case TypeTerm::Kind::union_: node = Node::list("type-union"); break;
+    case TypeTerm::Kind::intersection: node = Node::list("type-intersection"); break;
+    case TypeTerm::Kind::arrow: node = Node::list("type-arrow"); break;
+    }
+    if (term.kind == TypeTerm::Kind::name) push(node, Node::atom(term.name));
+    for (const TypeTerm& child : term.children) push(node, type_doc(child, options));
+    if (options.spans) push(node, span_node(term.span));
+    return node;
+}
+
+inline Node type_hint_doc(const char* tag, const TypeTerm& term, const Options& options) {
+    Node node = Node::list(tag);
+    push(node, type_doc(term, options));
+    return node;
+}
+
+inline Node params_doc(const Function& fn, const Options& options) {
     Node params = Node::list("params");
     if (fn.method) push(params, Node::list("self"));
-    for (const Param& param : fn.params) push(params, Node::atom(param.name));
+    for (const Param& param : fn.params) {
+        if (!param.type_hint) {
+            push(params, Node::atom(param.name));
+            continue;
+        }
+        Node node = Node::list("param");
+        push(node, Node::atom(param.name));
+        push(node, type_hint_doc("type-hint", *param.type_hint, options));
+        if (options.spans) push(node, span_node(param.span));
+        push(params, std::move(node));
+    }
     if (fn.vararg) push(params, Node::atom("..."));
     return params;
 }
@@ -599,13 +631,14 @@ inline Node decl_doc(const LocalDecl& decl, const Options& options) {
     Node node = Node::list("decl");
     push(node, Node::atom(decl.name));
     push(node, Node::atom(local_attr_name(decl.attr)));
+    if (decl.type_hint) push(node, type_hint_doc("type-hint", *decl.type_hint, options));
     if (options.spans) push(node, span_node(decl.span));
     return node;
 }
 
 inline Node function_doc(const Function& fn, const Options& options, SemContext* sem) {
     Node node = Node::list("function");
-    push(node, params_doc(fn));
+    push(node, params_doc(fn, options));
     std::vector<std::string> declared;
     if (sem != nullptr) {
         ++sem->fn_depth;
@@ -613,6 +646,8 @@ inline Node function_doc(const Function& fn, const Options& options, SemContext*
         for (const Param& param : fn.params) declared.push_back(param.name);
     }
     push(node, block_doc(fn.body, options, sem, declared));
+    if (fn.return_type_hint)
+        push(node, type_hint_doc("return-type-hint", *fn.return_type_hint, options));
     if (sem != nullptr) --sem->fn_depth;
     return node;
 }
@@ -836,6 +871,7 @@ inline Node stmt_doc(const Stmt& stmt, const Options& options, SemContext* sem) 
         } else {
             push(node, block_doc(loop.body, options, sem));
         }
+        if (loop.type_hint) push(node, type_hint_doc("type-hint", *loop.type_hint, options));
         break;
     }
     case StmtKind::generic_for: {
@@ -1969,6 +2005,7 @@ inline void payload(const Node& node, std::vector<const Node*>& out) {
 
 /// Left binding power of a binary operator spelling, matching `parser.hpp`.
 inline int binop_left_priority(std::string_view op) {
+    if (op == "->") return 0;
     if (op == "or") return 1;
     if (op == "and") return 2;
     if (op == "<" || op == ">" || op == "<=" || op == ">=" || op == "~=" || op == "==") return 3;
@@ -1980,10 +2017,11 @@ inline int binop_left_priority(std::string_view op) {
     if (op == "+" || op == "-") return 10;
     if (op == "*" || op == "/" || op == "//" || op == "%") return 11;
     if (op == "^") return 14;
-    return 0;
+    return -1;
 }
 
 inline int binop_right_priority(std::string_view op) {
+    if (op == "->") return -1;
     if (op == "..") return 8;
     if (op == "^") return 13;
     return binop_left_priority(op);
@@ -2056,7 +2094,7 @@ struct SourceEmitter {
             payload(node, parts);
             if (parts.size() != 3) return fail("binop needs an operator and two operands");
             priority = binop_left_priority(parts[0]->text);
-            if (priority == 0) return fail("unknown binary operator '" + parts[0]->text + "'");
+            if (priority < 0) return fail("unknown binary operator '" + parts[0]->text + "'");
         } else if (tag == "unop") {
             priority = kUnaryPriority;
         }
@@ -2093,20 +2131,101 @@ struct SourceEmitter {
         return true;
     }
 
-    bool params(const Node& node, std::string& out) {
+    bool type_term(const Node& node, int minimum_priority, std::string& out) {
+        std::string tag;
+        if (!tag_of(node, tag, "type term")) return false;
+        std::vector<const Node*> parts;
+        payload(node, parts);
+        if (tag == "type-name") {
+            if (parts.size() != 1 || parts[0]->is_list || !ccamr::is_type_name(parts[0]->text))
+                return fail("type-name needs one valid type name");
+            out += parts[0]->text;
+            return true;
+        }
+        int priority = 0;
+        std::string_view op;
+        if (tag == "type-arrow") {
+            priority = 1;
+            op = " -> ";
+        } else if (tag == "type-union") {
+            priority = 2;
+            op = " | ";
+        } else if (tag == "type-intersection") {
+            priority = 3;
+            op = " & ";
+        } else {
+            return fail("unknown type term '" + tag + "'");
+        }
+        if (parts.size() != 2) return fail(tag + " needs exactly two type terms");
+        // A child at the same precedence needs grouping on the side opposite
+        // the operator's associativity.
+        const bool right_assoc = tag == "type-arrow";
+        const int left_minimum = right_assoc ? priority + 1 : priority;
+        const int right_minimum = right_assoc ? priority : priority + 1;
+        const bool paren = priority < minimum_priority;
+        if (paren) out += '(';
+        if (!type_term(*parts[0], left_minimum, out)) return false;
+        out += op;
+        if (!type_term(*parts[1], right_minimum, out)) return false;
+        if (paren) out += ')';
+        return true;
+    }
+
+    bool type_hint(const Node& node, std::string_view expected_tag, std::string& out) {
+        std::vector<const Node*> parts;
+        payload(node, parts);
+        if (list_tag(node) != expected_tag || parts.size() != 1)
+            return fail("expected (" + std::string(expected_tag) + " TYPE)");
+        out += ": ";
+        return type_term(*parts[0], 0, out);
+    }
+
+    bool declaration(const Node& node, bool local) {
+        std::vector<const Node*> parts;
+        payload(node, parts);
+        if (list_tag(node) != "decl" || parts.size() < 2 || parts.size() > 3 ||
+            parts[0]->is_list || parts[1]->is_list)
+            return fail("declaration needs a name, an attribute and an optional type hint");
+        if (!valid_name(parts[0]->text, local ? "local name" : "generic for variable"))
+            return false;
+        out += parts[0]->text;
+        if (parts.size() == 3 && !type_hint(*parts[2], "type-hint", out)) return false;
+        const std::string& attr = parts[1]->text;
+        if (attr == "none") return true;
+        if (!local) return fail("generic for variable cannot have an attribute");
+        if (attr != "const" && attr != "close") return fail("unknown local attribute '" + attr + "'");
+        out += " <" + attr + '>';
+        return true;
+    }
+
+    bool params(const Node& node, bool method, std::string& out) {
         std::vector<const Node*> parts;
         payload(node, parts);
         out += '(';
         bool first = true;
-        for (const Node* part : parts) {
+        for (std::size_t i = 0; i < parts.size(); ++i) {
+            const Node* part = parts[i];
+            // The marker is already represented by ':' in a method declaration.
+            if (method && i == 0 && list_tag(*part) == "self") {
+                std::vector<const Node*> marker;
+                payload(*part, marker);
+                if (!marker.empty()) return fail("self parameter marker takes no operands");
+                continue;
+            }
             if (!first) out += ", ";
             first = false;
             if (part->is_list) {
-                if (list_tag(*part) != "self") return fail("unexpected parameter node");
-                out += "self";
+                std::vector<const Node*> parameter;
+                payload(*part, parameter);
+                if (list_tag(*part) != "param" || parameter.size() != 2 || parameter[0]->is_list)
+                    return fail("typed parameter needs a name and a type hint");
+                if (!valid_name(parameter[0]->text, "parameter")) return false;
+                out += parameter[0]->text;
+                if (!type_hint(*parameter[1], "type-hint", out)) return false;
                 continue;
             }
             if (part->text == "...") {
+                if (i + 1 != parts.size()) return fail("vararg must be the last parameter");
                 out += "...";
                 continue;
             }
@@ -2117,16 +2236,21 @@ struct SourceEmitter {
         return true;
     }
 
-    bool function_body(const Node& node) {
+    bool function_body(const Node& node, bool method = false) {
         std::vector<const Node*> parts;
         payload(node, parts);
-        if (parts.size() < 2) return fail("function needs a parameter list and a body");
+        if (parts.size() < 2 || parts.size() > 3)
+            return fail("function needs a parameter list, a body and an optional return type hint");
         if (list_tag(*parts[0]) != "params") return fail("function is missing its parameter list");
         std::string text;
-        if (!params(*parts[0], text)) return false;
+        if (!params(*parts[0], method, text)) return false;
         out += text;
         if (list_tag(*parts[1]) != "block") return fail("function body must be a block");
-        return block(*parts[1], depth_ + 1);
+        if (parts.size() == 3 && !type_hint(*parts[2], "return-type-hint", out)) return false;
+        const std::size_t saved_depth = depth_;
+        const bool ok = block(*parts[1], saved_depth + 1);
+        depth_ = saved_depth;
+        return ok;
     }
 
 
@@ -2203,7 +2327,7 @@ inline bool SourceEmitter::expression(const Node& node, std::string& out) {
             const std::string& op = parts[0]->text;
             const int left = binop_left_priority(op);
             const int right = binop_right_priority(op);
-            if (left == 0) return fail("unknown binary operator '" + op + "'");
+            if (left < 0) return fail("unknown binary operator '" + op + "'");
             const bool right_assoc = right < left;
             if (!operand(*parts[1], left, true, right_assoc, out)) return false;
             out += ' ';
@@ -2260,10 +2384,14 @@ inline bool SourceEmitter::expression(const Node& node, std::string& out) {
             return true;
         }
         if (tag == "function") {
-            out += "function";
-            if (!function_body(node)) return false;
-            out += "end";
-            return true;
+            // Operands can render into a temporary buffer before parenthesizing.
+            const bool detached = &out != &this->out;
+            if (detached) out.swap(this->out);
+            this->out += "function";
+            const bool ok = function_body(node);
+            if (ok) this->out += "end";
+            if (detached) out.swap(this->out);
+            return ok;
         }
         if (tag == "table") {
             out += '{';
@@ -2366,18 +2494,7 @@ inline bool SourceEmitter::statement(const Node& node, std::size_t depth) {
         out += "local ";
         for (std::size_t i = 0; i < names.size(); ++i) {
             if (i != 0) out += ", ";
-            const Node* decl = names[i];
-            std::string decl_tag;
-            if (!tag_of(*decl, decl_tag, "local name")) return false;
-            std::vector<const Node*> decl_parts;
-            payload(*decl, decl_parts);
-            if (decl_parts.size() != 2) return fail("local name needs a name and an attribute");
-            if (!valid_name(decl_parts[0]->text, "local name")) return false;
-            out += decl_parts[0]->text;
-            if (decl_parts[1]->text == "const") out += " <const>";
-            else if (decl_parts[1]->text == "close") out += " <close>";
-            else if (decl_parts[1]->text != "none")
-                return fail("unknown local attribute '" + decl_parts[1]->text + "'");
+            if (!declaration(*names[i], true)) return false;
         }
         if (list_tag(*parts[1]) != "values") return fail("local values must be a 'values' list");
         std::vector<const Node*> values;
@@ -2468,6 +2585,11 @@ inline bool SourceEmitter::statement(const Node& node, std::size_t depth) {
         return true;
     }
     if (tag == "for-num") {
+        const Node* hint = nullptr;
+        if (!parts.empty() && list_tag(*parts.back()) == "type-hint") {
+            hint = parts.back();
+            parts.pop_back();
+        }
         if (parts.size() != 4 && parts.size() != 5)
             return fail("numeric for needs a variable, bounds and a block");
         const std::size_t block_index = parts.size() == 5 ? 4 : 3;
@@ -2477,6 +2599,7 @@ inline bool SourceEmitter::statement(const Node& node, std::size_t depth) {
         if (!valid_name(parts[0]->text, "numeric for variable")) return false;
         out += "for ";
         out += parts[0]->text;
+        if (hint != nullptr && !type_hint(*hint, "type-hint", out)) return false;
         out += " = ";
         if (!expression(*parts[1], out)) return false;
         out += ", ";
@@ -2502,15 +2625,7 @@ inline bool SourceEmitter::statement(const Node& node, std::size_t depth) {
         out += "for ";
         for (std::size_t i = 0; i < names.size(); ++i) {
             if (i != 0) out += ", ";
-            std::string decl_tag;
-            if (!tag_of(*names[i], decl_tag, "generic for name")) return false;
-            std::vector<const Node*> decl_parts;
-            payload(*names[i], decl_parts);
-            if (decl_parts.size() != 2) return fail("generic for name needs a name and attribute");
-            if (!valid_name(decl_parts[0]->text, "generic for variable")) return false;
-            out += decl_parts[0]->text;
-            if (decl_parts[1]->text == "const") out += " <const>";
-            else if (decl_parts[1]->text == "close") out += " <close>";
+            if (!declaration(*names[i], false)) return false;
         }
         out += " in ";
         if (!expression_list(values, 0, out)) return false;
@@ -2542,9 +2657,9 @@ inline bool SourceEmitter::statement(const Node& node, std::size_t depth) {
             out += method[0]->text;
             body_index = 2;
         }
-        if (body_index >= parts.size() || list_tag(*parts[body_index]) != "function")
+        if (parts.size() != body_index + 1 || list_tag(*parts[body_index]) != "function")
             return fail("function declaration is missing its body");
-        if (!function_body(*parts[body_index])) return false;
+        if (!function_body(*parts[body_index], body_index == 2)) return false;
         out += "end";
         return true;
     }

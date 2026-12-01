@@ -121,12 +121,13 @@ enum class HostCapability {
 /// resources only.
 inline constexpr std::size_t default_heap_budget = 16u * 1024u * 1024u;
 
-/// Everything a caller chooses when creating a state. `Limits` and
-/// `HostCapabilities` are frozen names; `heap_budget` is additive.
+/// Everything a caller chooses when creating a state.
 struct StateOptions {
     Limits limits{};
     HostCapabilities capabilities{};
     std::size_t heap_budget = default_heap_budget;
+    /// Check gradual type annotations when compiling Lua source.
+    bool check_types = false;
 };
 
 /// Classification of a raised error. Kept outside `diagnostic.hpp` because it

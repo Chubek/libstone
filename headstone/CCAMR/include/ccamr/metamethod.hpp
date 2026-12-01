@@ -30,8 +30,8 @@ namespace ccamr {
 /// Lua's MAXTAGLOOP, used for every __index/__newindex/metamethod chain.
 inline constexpr std::size_t metamethod_chain_limit = 2000;
 
-/// Full Lua 5.4 metamethod inventory plus the hooks this component declares but
-/// does not execute itself (__close, __gc, __mode are called by the VM/GC).
+/// Lua metamethod inventory plus the CCAMR `__arrow` extension and hooks
+/// called by the VM/GC (__close, __gc, __mode).
 enum class MetaEvent {
     index, newindex,
     add, sub, mul, mod, pow, div, idiv,
@@ -39,7 +39,7 @@ enum class MetaEvent {
     unm, bnot, concat,
     len, eq, lt, le,
     call, tostring, name, metatable, pairs,
-    close, gc, mode
+    close, gc, mode, arrow
 };
 
 inline const char* metamethod_name(MetaEvent event) noexcept {
@@ -73,6 +73,7 @@ inline const char* metamethod_name(MetaEvent event) noexcept {
         case MetaEvent::close: return "__close";
         case MetaEvent::gc: return "__gc";
         case MetaEvent::mode: return "__mode";
+        case MetaEvent::arrow: return "__arrow";
     }
     return "__index";
 }

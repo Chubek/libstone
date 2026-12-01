@@ -122,14 +122,12 @@ is fixed); `tests/ir_test.cpp` asserts the roles for every constant operand.
 | `forprep` | D R | prepare numeric-for state in `R..R+2`; set `D` to whether the loop enters |
 | `forloop` | D R | advance prepared numeric-for state in `R..R+2`; set `D` to whether the loop repeats |
 
-`method` is the only one of the six emitted by lowering (a single-result method
-call, e.g. `local r = obj:m(1)`); the other five are reachable only from a
-hand-written module and are documented as unreachable below. Their numeric
-values are 56..61, the slots the generated executable vocabulary
-(`generated_opcodes.hpp`) already reserves after `return`, so no earlier opcode
-number moved. `mm`/`mmun` carry a `ccamr_mm_event` id in `aux`, bounded by
-`kMetamethodEventCount` (= 29 today, cross-checked against `CCAMR_MM_COUNT` and
-`MetaEvent` in the tests).
+Source lowering emits `method` for single-result method calls such as
+`local r = obj:m(1)`. It lowers the CCAMR `->` expression to a safepoint
+followed by binary `mm` with the `__arrow` event (id 29). The six opcodes retain
+their numeric values 56..61. `mm`/`mmun` carry a `ccamr_mm_event` id in `aux`,
+bounded by `kMetamethodEventCount` (30, cross-checked against `CCAMR_MM_COUNT`
+and `MetaEvent` in the tests).
 
 Numeric `for` lowers to `forprep` with the evaluated initial value, limit and
 step at `R..R+2`. If the loop enters, those slots hold the internal index,
@@ -377,6 +375,8 @@ no `Instr` field or container byte changed, and the constant pool encoding is
 unchanged, so format 1 and serialization version 1 are unchanged. An older
 format-1 reader that does not know those names rejects them as unknown opcodes,
 which is the honest failure mode for a module that uses them.
+The `__arrow` event id is additive as well: older readers reject it as an
+out-of-range metamethod event.
 
 ## Known gaps (honest status)
 
@@ -387,11 +387,10 @@ which is the honest failure mode for a module that uses them.
 * `method` is a single-result opcode: an open multi-result method call
   (`local a, b = obj:m()`) keeps the explicit `getfield` + `call` lowering,
   because a 4-operand instruction cannot carry both the name constant and an
-  encoded result count. `mm`/`mmun`/`getmetatable`/`setmetatable`/`resume`,
-  `tailcall` and `yield` are not emitted by format-1 lowering; they are
-  verifier-checked only for hand-written modules, because the corresponding
-  runtime facilities are reached through library calls, not syntax, and forcing
-  `mm` from lowering would change error text and semantics.
+   encoded result count. Source lowering only emits `mm` for `->`; normal Lua
+   operators use their ordinary opcodes with built-in metamethod fallback.
+   `mmun`, `getmetatable`, `setmetatable`, `resume`, `tailcall`, and `yield` are
+   verifier-checked for hand-written modules.
 * `<close>` closability is checked at run time by the VM (`__close`), not by the
   verifier, which cannot know the value type.
 * The reference VM (`vm.hpp`) and bytecode lowering (`bytecode.hpp`) are owned by

@@ -31,6 +31,9 @@ exercises that path through the umbrella header.
   exact spans, bounded by `Limits`. Grammar covers the statement and expression
   set including functions, method syntax, table constructors, varargs, labels,
   `goto`, `<const>`/`<close>` attributes, numeric and generic `for`.
+- **Gradual typing:** optional annotations on locals, parameters, returns, and
+  loop variables. Enable source checking with `--check-type` or
+  `StateOptions::check_types`. See [`docs/typing.md`](docs/typing.md).
 - **Values and numbers:** nil, booleans, 64-bit wrapping integers, doubles and
   strings; Lua integer/float subtype rules, floor division, Lua remainder,
   comparisons without double rounding, `tonumber`/`tostring`, `//`, `%`, `^`,

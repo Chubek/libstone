@@ -2,6 +2,7 @@
 /// @file parser.hpp
 /// @implstring Recursive-descent parser for the Lua 5.4 grammar, with Lua's own
 /// precedence/associativity table (including right-associative `^` and `..`),
+/// extended with optional declaration type hints and the `->` expression operator,
 /// precise `unexpected symbol near 'X'` / `'<token>' expected near 'Y'`
 /// diagnostics carrying spans, and `Limits`-bounded recursion, expression
 /// height and node counts.
@@ -455,9 +456,69 @@ private:
         }
     }
 
-    // -- grammar: statements ------------------------------------------------
-
     Span span_from(Position begin) { return Span{begin, previous_end()}; }
+
+    // -- grammar: type annotations -----------------------------------------
+
+    struct ParsedType {
+        TypeTerm term;
+        std::size_t height = 1;
+    };
+
+    static int type_priority(TokenKind kind) noexcept {
+        switch (kind) {
+        case TokenKind::arrow: return 1;
+        case TokenKind::pipe: return 2;
+        case TokenKind::amp: return 3;
+        default: return 0;
+        }
+    }
+
+    ParsedType type_expression(int limit) {
+        const Token& start = peek();
+        enter(start);
+        ParsedType left;
+        if (take(TokenKind::lparen)) {
+            left = type_expression(0);
+            expect_match(TokenKind::rparen, TokenKind::lparen, start.span.begin.line);
+            left.term.span = span_from(start.span.begin);
+        } else {
+            if (!check(TokenKind::name)) syntax_error(start, "type name or '(' expected");
+            advance();
+            count_node(start);
+            left.term = TypeTerm{TypeTerm::Kind::name, start.text, {}, start.span};
+        }
+        while (type_priority(peek().kind) > limit) {
+            const Token& op = advance();
+            count_node(op);
+            const bool arrow = op.kind == TokenKind::arrow;
+            ParsedType right = type_expression(type_priority(op.kind) - (arrow ? 1 : 0));
+            const auto height = std::max(left.height, right.height) + 1;
+            // Left-associative chains also need a bound on the resulting tree.
+            if (height > limits_.nesting)
+                limit_error(op, "type annotation nesting limit exceeded (" +
+                                    std::to_string(limits_.nesting) + " levels)");
+            TypeTerm term;
+            switch (op.kind) {
+            case TokenKind::arrow: term.kind = TypeTerm::Kind::arrow; break;
+            case TokenKind::pipe: term.kind = TypeTerm::Kind::union_; break;
+            default: term.kind = TypeTerm::Kind::intersection; break;
+            }
+            term.span = Span{left.term.span.begin, right.term.span.end};
+            term.children.push_back(std::move(left.term));
+            term.children.push_back(std::move(right.term));
+            left = ParsedType{std::move(term), height};
+        }
+        leave();
+        return left;
+    }
+
+    std::optional<TypeTerm> optional_type_hint() {
+        if (!take(TokenKind::colon)) return std::nullopt;
+        return type_expression(0).term;
+    }
+
+    // -- grammar: statements ------------------------------------------------
 
     StmtPtr label_statement() {
         const Position begin = peek().span.begin;
@@ -541,11 +602,13 @@ private:
         advance();  // 'for'
         enter(peek());
         const Token first = expect(TokenKind::name);
+        auto first_type_hint = optional_type_hint();
         StmtPtr result;
         if (take(TokenKind::assign)) {
             NumericForStmt node;
             node.var = first.text;
             node.var_span = first.span;
+            node.type_hint = std::move(first_type_hint);
             count_local(first);
             node.init = expression();
             expect(TokenKind::comma);
@@ -560,12 +623,14 @@ private:
             LocalDecl name;
             name.name = first.text;
             name.span = first.span;
+            name.type_hint = std::move(first_type_hint);
             node.names.push_back(std::move(name));
             while (take(TokenKind::comma)) {
                 const Token extra = expect(TokenKind::name);
                 LocalDecl more;
                 more.name = extra.text;
                 more.span = extra.span;
+                more.type_hint = optional_type_hint();
                 node.names.push_back(std::move(more));
             }
             count_local(first, node.names.size());
@@ -604,6 +669,7 @@ private:
             LocalDecl decl;
             decl.name = name.text;
             decl.span = name.span;
+            decl.type_hint = optional_type_hint();
             if (check(TokenKind::lt)) {
                 const Token open = advance();  // '<'
                 (void)open;
@@ -625,6 +691,7 @@ private:
                                 ErrorCategory::syntax);
                     throw error.with_reported_line(peek().span.end.line);
                 }
+                if (!decl.type_hint) decl.type_hint = optional_type_hint();
             }
             node.names.push_back(std::move(decl));
         } while (take(TokenKind::comma));
@@ -696,11 +763,12 @@ private:
 
     // -- grammar: expressions ----------------------------------------------
 
-    /// Binary operator priorities, copied from Lua 5.4's `priority` table:
+    /// Binary operator priorities from Lua 5.4, with arrow below `or`:
     /// `left` gates continuation, `right` bounds the right operand (so a
-    /// right-associative operator has right < left). 0 means "not an operator".
+    /// right-associative operator has right < left). -1 means "not an operator".
     static int left_priority(TokenKind kind) noexcept {
         switch (kind) {
+        case TokenKind::arrow: return 0;
         case TokenKind::kw_or: return 1;
         case TokenKind::kw_and: return 2;
         case TokenKind::lt:
@@ -722,12 +790,17 @@ private:
         case TokenKind::dslash:
         case TokenKind::percent: return 11;
         case TokenKind::caret: return 14;
-        default: return 0;
+        default: return -1;
         }
     }
 
     static int right_priority(TokenKind kind) noexcept {
-        return kind == TokenKind::concat ? 8 : kind == TokenKind::caret ? 13 : left_priority(kind);
+        switch (kind) {
+        case TokenKind::arrow: return -1;
+        case TokenKind::concat: return 8;
+        case TokenKind::caret: return 13;
+        default: return left_priority(kind);
+        }
     }
 
     /// Lua's `UNARY_PRIORITY`, below `^` (14) and above `*` (11).
@@ -738,7 +811,7 @@ private:
                kind == TokenKind::tilde;
     }
 
-    ExprPtr expression() { return sub_expression(0); }
+    ExprPtr expression() { return sub_expression(-1); }
 
     std::vector<ExprPtr> expression_list() {
         std::vector<ExprPtr> values;
@@ -1010,7 +1083,7 @@ private:
         return make_expression(Span{open.span.begin, previous_end()}, std::move(node), child_height + 1);
     }
 
-    /// `'(' [parlist] ')' block 'end'`
+    /// `'(' [parlist] ')' [':' type] block 'end'`
     std::unique_ptr<Function> function_body(bool method, std::size_t line) {
         auto function = std::make_unique<Function>();
         function->method = method;
@@ -1028,6 +1101,7 @@ private:
                     Param param;
                     param.name = name.text;
                     param.span = name.span;
+                    param.type_hint = optional_type_hint();
                     function->params.push_back(std::move(param));
                     if (!take(TokenKind::comma)) break;
                     if (take(TokenKind::ellipsis)) {
@@ -1039,6 +1113,7 @@ private:
         }
         const Token close = expect(TokenKind::rparen);
         function->params_span = Span{open.span.begin, close.span.end};
+        function->return_type_hint = optional_type_hint();
         vararg_.push_back(function->vararg);
         function->body = block();
         vararg_.pop_back();

@@ -142,7 +142,9 @@ embeds a `Table` in each table object.
 `MetaEvent` is the complete Lua 5.4 inventory: `__index`, `__newindex`, the
 arithmetic/bitwise events, `__unm`, `__bnot`, `__concat`, `__len`, `__eq`,
 `__lt`, `__le`, `__call`, `__tostring`, `__name`, `__metatable`, `__pairs`, and
-the hooks `__close`, `__gc`, `__mode`. `metamethod_name(MetaEvent)` spells them.
+the hooks `__close`, `__gc`, `__mode`. CCAMR extends it with `__arrow` for `->`;
+the [typing library](typing.md) also uses Lua's `__bor` and `__band` for type
+terms. `metamethod_name(MetaEvent)` spells these events.
 
 ### Dispatch rules
 

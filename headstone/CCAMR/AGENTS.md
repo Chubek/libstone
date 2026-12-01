@@ -48,6 +48,10 @@ summary; both must match tested behaviour. In brief:
 
 - `lexer.hpp`, `parser.hpp` and `ast.hpp` cover the documented Lua 5.4
   grammar with exact spans and `Limits` bounds.
+- Gradual typing annotations survive AST serialization and source regeneration.
+  `type_check.hpp` checks them when selected by `--check-type` or the C++ API.
+  The Lua `typing` library constructs terms and explicitly calls their
+  optional callbacks; source checking does not run those callbacks.
 - `ir.hpp`/`ir_verify.hpp`/`serialize.hpp` define a verified semantic IR;
   `bytecode.hpp` lowers it and re-verifies the executable form. The reference
   interpreter (`vm.hpp`/`callframe.hpp`) executes that subset with frames,

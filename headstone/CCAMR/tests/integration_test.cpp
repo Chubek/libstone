@@ -19,6 +19,7 @@
 #include <iostream>
 #include <limits>
 #include <string>
+#include <string_view>
 #include <variant>
 #include <vector>
 
@@ -100,6 +101,55 @@ void check_language_end_to_end() {
                       "return select('#', f())")) == 2);
     assert(as_int(run("local function f() return 1, 2 end;"
                       "local t = {10, f()}; return t[2] + t[3]")) == 3);
+}
+
+void check_gradual_type_gating() {
+    constexpr std::string_view mismatch = "\nlocal answer: Int64 = '42'; return answer";
+    assert(as_string(run(mismatch)) == "42");
+    const auto checked = compile_checked("local answer: Int64 = 42; return answer");
+    assert(as_int(VM().execute(checked)) == 42);
+    try {
+        (void)compile_checked(parse(mismatch));
+        assert(false && "compile_checked accepted a type mismatch");
+    } catch (const Error& error) {
+        assert(error.where().begin.line == 2);
+    }
+
+    StateOptions options;
+    options.check_types = true;
+    Engine engine(options);
+    Program program = checked;
+    const EmbedResult failure = engine.compile(mismatch, program);
+    assert(failure.status == Status::compile_error);
+    assert(failure.span.begin.line == 2);
+    assert(as_int(engine.execute(program).value) == 42);
+    // A type may be named "limit"; its diagnostic is still a compile error.
+    assert(engine.compile("local n: limit = 42", program).status == Status::compile_error);
+
+    constexpr std::string_view dynamic = R"(
+        local source = "\nlocal answer: Int64 = '42'; return answer"
+        local text, text_error = load(source, '@typed.lua')
+        local pieces = {source}
+        local reader, reader_error = load(function()
+            return table.remove(pieces)
+        end, '=reader')
+        if text and reader then return text() == '42' and reader() == '42' end
+        return text == nil and reader == nil and
+               text_error:find('typed.lua:2:', 1, true) ~= nil and
+               reader_error:find('reader:2:', 1, true) ~= nil
+    )";
+    assert(raw_equal(run(dynamic), Value(true)));
+    assert(raw_equal(run_retained(dynamic, options).value(), Value(true)));
+
+    constexpr std::string_view meta = R"(
+        local ast = meta.parse("local answer: Int64 = '42'; return answer")
+        local document = meta.serialize(ast)
+        local ok, value = pcall(meta.run_sexpr, document)
+        if ok then return value end
+        return value:find('meta.run_sexpr', 1, true) ~= nil
+    )";
+    assert(as_string(run(meta)) == "42");
+    assert(raw_equal(run(meta, options), Value(true)));
 }
 
 void check_program_pipeline() {
@@ -298,6 +348,7 @@ int main() {
     assert(integration_second_tu() == 0);
 
     check_language_end_to_end();
+    check_gradual_type_gating();
     check_program_pipeline();
     check_limits_and_spans();
     check_state_embedding_and_stdlib();

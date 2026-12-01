@@ -497,6 +497,12 @@ program" is a canonical S-expression in the state registry under
 roots). See [`docs/meta.md`](meta.md) for the full surface, the directive
 grammar and the CLI flags.
 
+## CCAMR extension library: `typing`
+
+`typing` constructs type terms, tests subtyping, and lets Lua code explicitly
+invoke callbacks registered on named terms. See [Gradual typing](typing.md) for
+the Lua API and the separate opt-in source checker.
+
 ## Not done here
 
 - Function comparators and `gsub` replacements work only with an attached VM;

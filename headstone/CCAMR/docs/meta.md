@@ -50,6 +50,12 @@ The S-expression form is the reference vocabulary and the one the `ppx` and
 - With `Options::semantic`, the chunk carries an `(@sem ...)` node and names
   gain `(@sem (ref local N))` / effect annotations.
 
+[Type annotations](typing.md) add `(type-hint term)` children to typed
+bindings, parameters and numeric loops, or `(return-type-hint term)` to a
+function. A term is `type-name`, `type-union`, `type-intersection`, or
+`type-arrow`; the binary forms carry the left and right terms as children.
+Untyped nodes keep their original shape.
+
 The other formats encode the same tree:
 
 | Format | Shape |
@@ -200,7 +206,7 @@ header never calls `dlopen` itself; native loading also requires the
 
 ```
 ccamr FILE [--emit sexpr|json|yaml|bson] [--output PATH | --output-mmap PATH]
-           [--semantic] [--spans] [--directives]
+           [--semantic] [--spans] [--directives] [--check-type]
            [--lib-path DIRS] [--ppx EXECUTABLE [--ppx-arg VALUE]...]
            [limit options]
 ```
@@ -212,6 +218,8 @@ ccamr FILE [--emit sexpr|json|yaml|bson] [--output PATH | --output-mmap PATH]
 - `--lib-path` overrides `CCAMR_PATH`; both feed `__ccamr.meta.path`.
 - `--ppx` serializes the AST, runs the external program, validates the result
   and runs the rewritten source.
+- `--check-type` enables [gradual type checking](typing.md). When running with
+  `--ppx`, the checker runs on the rewritten source.
 
 ## Trust and limits
 

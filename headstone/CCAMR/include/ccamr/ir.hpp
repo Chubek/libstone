@@ -20,14 +20,15 @@
 /// exits detach captured locals before reusing their registers.
 ///
 /// Metatable-aware `method` lowering keeps method calls visible in the IR
-/// instead of folding them into a plain `call`; the remaining metatable and
-/// coroutine opcodes are verifier-checked but unreachable from source (see
-/// docs/ir.md). Optimisation is separate and lives in `ir_verify.hpp` because
+/// instead of folding them into a plain `call`; the `->` expression lowers to
+/// a binary metamethod call. The other metatable and coroutine operations are
+/// verifier-checked (see docs/ir.md). Optimisation lives in `ir_verify.hpp` because
 /// it is gated by the verifier.
 ///
 /// IR format version: 1 (see docs/ir.md for the compatibility policy).
 #include "ast.hpp"
 #include "diagnostic.hpp"
+#include "generated_opcodes.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -117,8 +118,8 @@ enum class Op : std::uint8_t {
     // the generated executable vocabulary (`generated_opcodes.hpp`), which
     // reserves exactly these names after `return`; appending them keeps every
     // earlier number stable. `method` is produced by lowering (single-result
-    // method calls); the rest are reachable only from a hand-written module
-    // because no source construct lowers to them (docs/ir.md explains why).
+    // method calls) and `mm` is used by `->`; the others are reachable only
+    // from a hand-written module (docs/ir.md explains why).
     method,        // D R K aux=nargs   D = R[K](R, R+1..R+nargs); exactly one result
     mm,            // D R1 R2 aux=event D = metamethod(event, R1, R2)
     mmun,          // D R aux=event     D = metamethod(event, R)
@@ -131,10 +132,8 @@ enum class Op : std::uint8_t {
 };
 
 /// Number of metamethod events in the executable vocabulary. `mm`/`mmun`
-/// carry a `ccamr_mm_event` value in `aux`; the verifier bounds it here and
-/// `bytecode.hpp` re-checks it against the generated `CCAMR_MM_COUNT`.
-/// tests/ir_test.cpp cross-checks this against `MetaEvent` and `CCAMR_MM_COUNT`.
-constexpr std::int32_t kMetamethodEventCount = 29;
+/// carry a `ccamr_mm_event` value in `aux`; both verifiers use this vocabulary.
+constexpr std::int32_t kMetamethodEventCount = CCAMR_MM_COUNT;
 
 /// Operand role, used by the verifier/parser. `reg*` are virtual register
 /// numbers, `k` a constant index, `imm` a signed immediate, `block` a block id,
@@ -1412,8 +1411,10 @@ private:
             const bool comparison = op == Op::eq || op == Op::ne || op == Op::lt ||
                                     op == Op::le || op == Op::gt || op == Op::ge;
             const Span where{comparison ? expr.span.end : bin.operator_position, expr.span.end};
+            if (op == Op::mm) emit_safepoint(where);
             emit_op(op, where, static_cast<std::int32_t>(dst), static_cast<std::int32_t>(lhs),
-                    static_cast<std::int32_t>(rhs), 0, operand_name(*bin.lhs), operand_name(*bin.rhs));
+                    static_cast<std::int32_t>(rhs), op == Op::mm ? CCAMR_MM_ARROW : 0,
+                    operand_name(*bin.lhs), operand_name(*bin.rhs));
             break;
         }
         case ExprKind::index: {
@@ -1477,6 +1478,7 @@ private:
         case TokenKind::amp: return Op::band;
         case TokenKind::tilde: return Op::bxor;
         case TokenKind::pipe: return Op::bor;
+        case TokenKind::arrow: return Op::mm;
         case TokenKind::shl: return Op::shl;
         case TokenKind::shr: return Op::shr;
         case TokenKind::eq: return Op::eq;

@@ -28,7 +28,8 @@ enforcement lives in the libraries that honour them, not in this layer.
 `ccamr::State` owns everything an executing program can reach through the
 embedding API:
 
-- `StateOptions`: `Limits`, `HostCapabilities`, and an additive `heap_budget`;
+- `StateOptions`: `Limits`, `HostCapabilities`, `heap_budget`, and the opt-in
+  [`check_types`](typing.md) flag for compiling Lua source;
 - an ordered `std::map<std::string, Value>` of globals plus the globals-table
   handle, a `LibraryRegistry` of native functions and an ordered value
   registry;

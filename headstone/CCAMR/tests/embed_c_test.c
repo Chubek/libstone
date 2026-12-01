@@ -157,6 +157,14 @@ static void check_value_transport(ccamr_state *state) {
     CCAMR_CHECK(value.as.integer == 42);
     CCAMR_CHECK(ccamr_value_to_integer(&value, &integer) == CCAMR_STATUS_OK && integer == 42);
 
+    /* ABI 1.0 uses unchecked compilation; Lua can still use the typing library. */
+    CCAMR_CHECK(ccamr_execute_string(state,
+        "local n: String = 21; "
+        "local twice = typing.NewTerm('Twice', function(x) return x * 2 end); "
+        "return twice(n)") == CCAMR_STATUS_OK);
+    CCAMR_CHECK(ccamr_result(state, &value) == CCAMR_STATUS_OK);
+    CCAMR_CHECK(ccamr_value_to_integer(&value, &integer) == CCAMR_STATUS_OK && integer == 42);
+
     CCAMR_CHECK(ccamr_execute_string(state, "return 1.25") == CCAMR_STATUS_OK);
     CCAMR_CHECK(ccamr_result(state, &value) == CCAMR_STATUS_OK && value.tag == CCAMR_TAG_NUMBER);
     CCAMR_CHECK(value.as.number == 1.25);

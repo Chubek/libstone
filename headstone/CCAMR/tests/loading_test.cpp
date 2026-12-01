@@ -170,6 +170,7 @@ int main() {
     write(root.path / "eval.lua", "\xef\xbb\xbf# a launcher line\nreturn answer, 5\n");
     write(root.path / "module.lua", "local n, path = ...; return {name=n, path=path}\n");
     write(root.path / "bad.lua", "\nlocal =\n");
+    write(root.path / "typed.lua", "\nlocal n: Int64 = '42'; return {n = n}\n");
     write(root.path / "yield.lua", "local x = coroutine.yield(7); return x, 9");
     write(root.path / "large.lua", std::string(129, ' '));
     write(outside.path / "other.lua", "return 99");
@@ -252,6 +253,33 @@ int main() {
                and not bad and err:find("bad.lua:2:", 1, true) and not miss and not no_io
                and pre_ok and result and require("string") == string
     )"), Value(true)));
+
+    constexpr std::string_view load_typed = R"(
+        package.path = root .. "/?.lua"
+        meta.set_library_path(root)
+        local path = root .. "/typed.lua"
+        local f, load_error = loadfile(path)
+        local ran, result = pcall(dofile, path)
+        local required, module = pcall(require, 'typed')
+        local found, library = pcall(meta.load_library, 'typed')
+        if f then
+            return f().n == '42' and ran and result.n == '42' and
+                   required and module.n == '42' and found and library.n == '42'
+        end
+        return load_error:find('typed.lua:2:', 1, true) ~= nil and
+               not ran and result:find('typed.lua:2:', 1, true) ~= nil and
+               not required and module:find('typed.lua:2:', 1, true) ~= nil and
+               not found and library:find('did not compile', 1, true) ~= nil
+    )";
+    policy.allow_io = true;
+    stdlib::install_host_policy(state, policy);
+    CHECK(raw_equal(run(state, load_typed), Value(true)));
+    StateOptions checked_options;
+    checked_options.check_types = true;
+    State checked_state(checked_options);
+    checked_state.set_global("root", Value(root.path.string()));
+    stdlib::install_host_policy(checked_state, policy);
+    CHECK(raw_equal(run(checked_state, load_typed), Value(true)));
 
     return failures == 0 ? 0 : 1;
 }

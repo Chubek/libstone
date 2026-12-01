@@ -128,7 +128,8 @@ inline EmbedResult from_error(const Error& error, Status status) {
 }
 }
 
-/// Compiles `source` with `limits` and reports frontend failures as statuses.
+/// Compiles `source` with the state's limits and type-checking option.
+/// Reports frontend failures as statuses.
 inline EmbedResult compile_source(State& state, std::string_view source, Program& program) {
     EmbedResult out;
     if (source.size() > state.limits().source_bytes) {
@@ -137,9 +138,11 @@ inline EmbedResult compile_source(State& state, std::string_view source, Program
         return out;
     }
     try {
-        program = compile(source, state.limits());
+        program = bytecode_detail::compile_source(source, state.limits(), state.options().check_types);
     } catch (const StateError& error) {
         return embed_detail::from_error(error, status_from_kind(error.kind()));
+    } catch (const typing::CheckError& error) {
+        return embed_detail::from_error(error, Status::compile_error);
     } catch (const Error& error) {
         return embed_detail::from_error(error, embed_detail::classify_plain_error(error));
     } catch (const std::bad_alloc&) {

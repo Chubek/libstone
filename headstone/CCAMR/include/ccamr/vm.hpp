@@ -53,6 +53,7 @@
 #include "stdlib_ppx.hpp"
 #include "stdlib_csp.hpp"
 #include "stdlib_functools.hpp"
+#include "stdlib_typing.hpp"
 
 namespace ccamr {
 
@@ -95,6 +96,7 @@ inline std::size_t register_standard_libraries(State& state) {
     added += ppx::register_library(state);
     added += csp::register_library(state);
     added += functools::register_library(state);
+    added += typing::register_library(state);
     state.register_value("__ccamr.stdlib.installed", Value(std::int64_t{1}));
     return added;
 }
@@ -164,7 +166,7 @@ inline constexpr MetaEvent kMetaEvents[] = {
     MetaEvent::concat,  MetaEvent::len,      MetaEvent::eq,       MetaEvent::lt,
     MetaEvent::le,      MetaEvent::call,     MetaEvent::tostring, MetaEvent::name,
     MetaEvent::metatable, MetaEvent::pairs,  MetaEvent::close,    MetaEvent::gc,
-    MetaEvent::mode,
+    MetaEvent::mode,    MetaEvent::arrow,
 };
 
 inline bool meta_event_from_name(std::string_view name, MetaEvent& out) noexcept {
@@ -499,6 +501,7 @@ private:
     Value string_metatable_{};
 
     Value globals_{};
+    Value typing_registry_{};
     Value shutdown_error_{};
     Value package_{};
     Value package_loaded_{};
@@ -684,7 +687,7 @@ inline ExecResult run_retained(std::string_view source, Limits limits = {}) {
 
 inline ExecResult run_retained(std::string_view source, StateOptions options) {
     const Limits limits = options.limits;
-    Program program = compile(source, limits);
+    Program program = bytecode_detail::compile_source(source, limits, options.check_types);
     auto machine = vm_detail::Machine::retained_owned(std::move(options), std::move(program), limits);
     Value value = machine->execute_program();
     return ExecResult(std::move(machine), std::move(value));
@@ -692,7 +695,8 @@ inline ExecResult run_retained(std::string_view source, StateOptions options) {
 
 /// Retained variant of `run(State&, source)`: borrows `state`.
 inline ExecResult run_retained(State& state, std::string_view source) {
-    Program program = compile(source, state.limits());
+    Program program =
+        bytecode_detail::compile_source(source, state.limits(), state.options().check_types);
     auto machine = vm_detail::Machine::retained_on(state, std::move(program), state.limits());
     Value value = machine->execute_program();
     return ExecResult(std::move(machine), std::move(value));
@@ -1300,7 +1304,8 @@ inline ValueList Machine::compile_chunk(std::string_view source, std::string nam
     try {
         // compile verifies the semantic IR and the final executable bytecode.
         code = refill ? read_binary_chunk(source, name, limits_, std::move(refill))
-                      : compile(source, name, limits_);
+                      : bytecode_detail::compile_source(source, name, limits_,
+                                                        state_->options().check_types);
     } catch (const Error& error) {
         if (binary) return {Value(), Value(error.what())};
         Span reported = error.where();
@@ -1836,6 +1841,40 @@ inline ValueList Machine::debug_getinfo(const Value& thread, const Value& subjec
 }
 
 inline void Machine::install_library_seams() {
+    // A multi-only seam is internal to the library registry and not published
+    // as a Lua global. Terms and callbacks are rooted by this VM alone.
+    state_->register_multi_function(
+        stdlib::typing::detail::kRegistrySeam,
+        [](State& state, std::span<const Value>, Span where) -> ValueList {
+            Machine* machine = vm_current_machine(state);
+            if (machine == nullptr)
+                raise(ErrorKind::unsupported, where, "typing: no attached VM");
+            if (machine->typing_registry_.is_nil()) {
+                namespace typing = stdlib::typing;
+                GcHeap& heap = machine->heap_;
+                GcRoot registry(heap, heap.make_table());
+                GcRoot metatable(heap, heap.make_table());
+                Table& methods = *table_of(metatable.value());
+                methods.raw_set(Value("__name"), Value("type term"), where);
+                methods.raw_set(Value("__metatable"), Value("type term"), where);
+                methods.raw_set(Value("__bor"), machine->make_native(
+                    &typing::detail::combine<TypeTerm::Kind::union_>, "typing.join"), where);
+                methods.raw_set(Value("__band"), machine->make_native(
+                    &typing::detail::combine<TypeTerm::Kind::intersection>, "typing.meet"), where);
+                methods.raw_set(Value("__arrow"), machine->make_native(
+                    &typing::detail::combine<TypeTerm::Kind::arrow>, "typing.arrow"), where);
+                methods.raw_set(Value("__call"),
+                                machine->make_multi_native(&typing::call, "typing.call"), where);
+                Table& fields = *table_of(registry.value());
+                fields.raw_set(Value(typing::detail::kMetatable), metatable.value(), where);
+                fields.raw_set(Value(typing::detail::kTerms), heap.make_table(), where);
+                heap.register_root(&machine->typing_registry_);
+                machine->typing_registry_ = registry.value();
+            }
+            ValueList result;
+            result.push_back(machine->typing_registry_);
+            return result;
+        });
     state_->register_multi_function("__ccamr.string.dump",
         [](State& state, std::span<const Value> args, Span where) -> ValueList {
             auto* machine = vm_current_machine(state);
@@ -3278,6 +3317,7 @@ inline MetaEvent meta_event_from_opcode(std::uint32_t event) {
     case CCAMR_MM_TOSTRING: return MetaEvent::tostring;
     case CCAMR_MM_PAIRS: return MetaEvent::pairs;
     case CCAMR_MM_NAME: return MetaEvent::name;
+    case CCAMR_MM_ARROW: return MetaEvent::arrow;
     default: return MetaEvent::index;
     }
 }
@@ -3289,7 +3329,9 @@ inline void Machine::step_metamethod(const Instruction& in, CallFrame& frame, Sp
     Value handler = metamethod_raw(*this, lhs, event);
     if (handler.is_nil() && in.op == CCAMR_OP_MM)
         handler = metamethod_raw(*this, frame.read_slot(in.c), event);
-    if (handler.is_nil()) fail(where, "metamethod is not present");
+    if (handler.is_nil())
+        fail(where, event == MetaEvent::arrow ? "operator '->' requires an __arrow metamethod"
+                                             : "metamethod is not present");
     std::vector<Value> args;
     args.push_back(lhs);
     if (in.op == CCAMR_OP_MM) args.push_back(frame.read_slot(in.c));
@@ -3755,18 +3797,18 @@ inline Value run_named(std::string_view source, std::string_view source_name, Li
     return VM(limits).execute(compile(source, std::string(source_name), limits));
 }
 
-/// Run a chunk with caller-chosen limits *and* host capabilities. The standard
-/// library is installed automatically; capability checks still gate every host
-/// operation.
-inline Value run(std::string_view source, StateOptions options) {
-    State state(std::move(options));
-    return VM(state.limits()).execute(state, compile(source, state.limits()));
+/// Run a chunk using the caller-owned state's options, installing the standard
+/// library if it is not there yet.
+inline Value run(State& state, std::string_view source) {
+    return VM(state.limits()).execute(
+        state, bytecode_detail::compile_source(source, state.limits(), state.options().check_types));
 }
 
-/// Run a chunk on a caller-owned state (limits and capabilities already set),
-/// installing the standard library if it is not there yet.
-inline Value run(State& state, std::string_view source) {
-    return VM(state.limits()).execute(state, compile(source, state.limits()));
+/// Run a chunk with caller-chosen state options. Host capability checks still
+/// gate every host operation.
+inline Value run(std::string_view source, StateOptions options) {
+    State state(std::move(options));
+    return run(state, source);
 }
 
 }  // namespace ccamr

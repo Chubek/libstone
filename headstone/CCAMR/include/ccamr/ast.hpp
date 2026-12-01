@@ -19,9 +19,12 @@
 /// annotations in source order; each one also records the nearest containing or
 /// following statement span so the `meta` macro layer can rewrite the annotated
 /// declaration. Directives are never part of `Block`/`Stmt`/`Expr`.
+/// Type hints are owned `TypeTerm` trees attached to the declarations they
+/// annotate.
 #include "diagnostic.hpp"
 #include "directive.hpp"
 #include "lexer.hpp"
+#include "type_term.hpp"
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -173,10 +176,11 @@ static_assert(std::variant_size_v<decltype(Expr::node)> == 15,
 // Functions. `Function` owns its body; the body block is a statement list.
 // ---------------------------------------------------------------------------
 
-/// One formal parameter name, with its declaration span.
+/// One formal parameter name, with its declaration span and optional hint.
 struct Param {
     std::string name;
     Span span;
+    std::optional<TypeTerm> type_hint{};
 };
 
 struct Function {
@@ -188,6 +192,7 @@ struct Function {
     /// Parameter list source span (from '(' to ')'), useful for diagnostics.
     Span params_span;
     Block body;
+    std::optional<TypeTerm> return_type_hint{};
 };
 
 // ---------------------------------------------------------------------------
@@ -196,12 +201,13 @@ struct Function {
 
 enum class LocalAttr : unsigned char { none, const_, close };
 
-/// One name in a local list, optionally attributed: `x`, `x <const>`, `x <close>`.
+/// One name in a local list, with an optional type hint and Lua attribute.
 struct LocalDecl {
     std::string name;
     Span span;
     LocalAttr attr = LocalAttr::none;
     Span attr_span;
+    std::optional<TypeTerm> type_hint{};
 };
 
 /// `;` or nothing.
@@ -256,6 +262,7 @@ struct NumericForStmt {
     ExprPtr step;
     Block body;
     std::optional<Span> do_span;
+    std::optional<TypeTerm> type_hint{};
 };
 /// `for a, b in exprs do ... end`
 struct GenericForStmt {
@@ -395,11 +402,36 @@ inline std::string escape_string(std::string_view bytes) {
     return out;
 }
 
+inline void type_text(const TypeTerm& term, std::string& out) {
+    if (term.kind == TypeTerm::Kind::name) {
+        out += term.name;
+        return;
+    }
+    out += '(';
+    type_text(term.children[0], out);
+    switch (term.kind) {
+    case TypeTerm::Kind::union_: out += " | "; break;
+    case TypeTerm::Kind::intersection: out += " & "; break;
+    case TypeTerm::Kind::arrow: out += " -> "; break;
+    case TypeTerm::Kind::name: break;
+    }
+    type_text(term.children[1], out);
+    out += ')';
+}
+
+inline void append_hint(std::string& out, const std::optional<TypeTerm>& hint) {
+    if (hint) {
+        out += ": ";
+        type_text(*hint, out);
+    }
+}
+
 inline std::string names_of(const std::vector<LocalDecl>& names) {
     std::string out;
     for (std::size_t i = 0; i < names.size(); ++i) {
         if (i != 0) out += ", ";
         out += names[i].name;
+        append_hint(out, names[i].type_hint);
         if (names[i].attr == LocalAttr::const_) out += "<const>";
         if (names[i].attr == LocalAttr::close) out += "<close>";
     }
@@ -416,13 +448,16 @@ inline std::string params_of(const Function& fn) {
     for (const auto& p : fn.params) {
         if (!first) out += " ";
         out += p.name;
+        append_hint(out, p.type_hint);
         first = false;
     }
     if (fn.vararg) {
         if (!first) out += " ";
         out += "...";
     }
-    return out + ")";
+    out += ')';
+    append_hint(out, fn.return_type_hint);
+    return out;
 }
 
 // Forward declarations: expressions, statements and blocks are mutually
@@ -629,6 +664,7 @@ inline void stmt_inline(const Stmt& stmt, std::string& out) {
         const auto& n = *stmt.get<NumericForStmt>();
         out += "(for-num ";
         out += n.var;
+        append_hint(out, n.type_hint);
         out += " (init ";
         expr_inline(*n.init, out);
         out += ") (limit ";
@@ -765,7 +801,9 @@ inline void stmt_pretty(const Stmt& stmt, std::string& out, std::size_t depth) {
     }
     case StmtKind::numeric_for: {
         const auto& n = *stmt.get<NumericForStmt>();
-        line(out, depth, "for-num " + n.var);
+        std::string head = "for-num " + n.var;
+        append_hint(head, n.type_hint);
+        line(out, depth, head);
         line(out, depth + 1, "init " + expr_text(*n.init));
         line(out, depth + 1, "limit " + expr_text(*n.limit));
         if (n.step) line(out, depth + 1, "step " + expr_text(*n.step));

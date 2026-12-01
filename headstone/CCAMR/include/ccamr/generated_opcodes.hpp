@@ -97,6 +97,7 @@ typedef enum ccamr_mm_event {
     CCAMR_MM_TOSTRING,
     CCAMR_MM_PAIRS,
     CCAMR_MM_NAME,
+    CCAMR_MM_ARROW,
     CCAMR_MM_COUNT,
 } ccamr_mm_event;
 #endif /* AMALGAM8_CCAMROpcodes_HPP */

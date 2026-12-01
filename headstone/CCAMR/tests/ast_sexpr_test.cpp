@@ -26,6 +26,24 @@ int main() {
     // Canonical S-expression for a trivial chunk matches the PPX vocabulary.
     CHECK(sexpr::serialize("return 1") == "(chunk (directives) (block (return (integer 1))))");
 
+    // Legacy binder shapes remain byte-for-byte unchanged.
+    {
+        const std::string source =
+            "local x\nlocal function f(p, ...) end\n"
+            "for i = 1, 2 do end\nfor k in iter do end\n"
+            "function t:m(a) end";
+        const std::string document =
+            "(chunk (directives) (block (local (names (decl x none)) (values)) "
+            "(local-function f (function (params p ...) (block))) "
+            "(for-num i (integer 1) (integer 2) (block)) "
+            "(for-in (names (decl k none)) (values (name iter)) (block)) "
+            "(function-decl (path t) (method m) (function (params (self) a) (block)))))";
+        CHECK(sexpr::serialize(source) == document);
+        const auto emitted = sexpr::emit_source(document);
+        CHECK(emitted.ok);
+        if (emitted.ok) CHECK(sexpr::serialize(emitted.source) == document);
+    }
+
     // Format names round-trip through the lookup.
     for (const char* name : {"sexpr", "json", "yaml", "bson"}) {
         sexpr::Format format{};
@@ -60,6 +78,68 @@ int main() {
         CHECK(reparsed.directives[0].name == "Macro");
         CHECK(reparsed.directives[0].target == "foo");
         CHECK(reparsed.directives[0].params.size() == 2);
+    }
+
+    // Typed binder nodes are syntax, independent of spans or semantic mode.
+    {
+        const auto typed = parse(
+            "local x <const>: Int64, y: (A -> B) -> C | (D | E) = 1, f\n"
+            "local function f(a: A & (B & C), b, ...): R -> S -> T return a end\n"
+            "function t:m(x: Custom): String return self.prefix end\n"
+            "local g = function(x: A): B return x end -> f or g -> h\n"
+            "for i: Int64 = 1, 2 do end\n"
+            "for j: Int64 = 1, 4, 2 do end\n"
+            "for k: String, v: Nil | Any in pairs(t) do end");
+        const std::string canonical = sexpr::serialize(typed);
+        CHECK(contains(canonical, "(decl x const (type-hint (type-name Int64)))"));
+        CHECK(contains(canonical, "(type-arrow (type-arrow (type-name A) (type-name B))"));
+        CHECK(contains(canonical, "(params (param a (type-hint (type-intersection"));
+        CHECK(contains(canonical, "(params (self) (param x (type-hint (type-name Custom))))"));
+        CHECK(contains(canonical, "(return-type-hint (type-arrow (type-name R) (type-arrow"));
+        CHECK(contains(canonical, "(binop -> (function"));
+        CHECK(contains(canonical, "(for-num i (integer 1) (integer 2) (block) (type-hint"));
+        CHECK(contains(canonical, "(decl k none (type-hint (type-name String)))"));
+        CHECK(contains(sexpr::serialize(typed, sexpr::Format::sexpr, false, true),
+                       "(type-name Int64 (@span"));
+        for (auto format : {sexpr::Format::sexpr, sexpr::Format::json,
+                            sexpr::Format::yaml, sexpr::Format::bson}) {
+            for (bool semantic : {false, true}) {
+                for (bool spans : {false, true}) {
+                    const std::string document = sexpr::serialize(typed, format, semantic, spans);
+                    const auto emitted = sexpr::emit_source(document, format);
+                    CHECK(emitted.ok);
+                    if (emitted.ok) CHECK(sexpr::serialize(emitted.source) == canonical);
+
+                    // Meta's non-S-expression path converts first, then validates and emits.
+                    const std::string converted = sexpr::convert(document, format, sexpr::Format::sexpr);
+                    const auto converted_source = sexpr::emit_source(converted);
+                    CHECK(converted_source.ok);
+                    CHECK(converted_source.source == emitted.source);
+                }
+            }
+        }
+    }
+
+    // Do not accept malformed hint trees as arbitrary source text or drop them.
+    {
+        for (std::string_view document : {
+                 "(block (local (names (decl a none (type-hint))) (values)))",
+                 "(block (local (names (decl a none (type-hint (type-name \"A | B\")))) (values)))",
+                 "(block (local (names (decl a none (type-hint (type-name end)))) (values)))",
+                 "(block (local (names (decl a none (type-hint (type-name (A))))) (values)))",
+                 "(block (local-function f (function (params (param a)) (block))))",
+                 "(block (local-function f (function (params (self (type-hint (type-name A)))) (block))))",
+                 "(block (local-function f (function (params) (block) (return-type-hint (type-name A B)))))",
+                 "(block (local-function f (function (params) (block) (type-hint (type-name A)))))",
+                 "(block (for-num i (integer 1) (integer 2) (block) (type-hint (type-arrow (type-name A)))))",
+                 "(block (for-in (names (decl i none (type-hint (invalid)))) (values (name f)) (block)))"}) {
+            for (auto format : {sexpr::Format::sexpr, sexpr::Format::json,
+                                sexpr::Format::yaml, sexpr::Format::bson}) {
+                const auto emitted = sexpr::emit_source(sexpr::convert(document, format), format);
+                CHECK(!emitted.ok);
+                CHECK(!emitted.error.empty());
+            }
+        }
     }
 
     // Directives carry name/target/params in every format and mode; spans are

@@ -103,7 +103,12 @@ class Value {
 
 ### `state.hpp`
 ```cpp
-struct StateOptions { Limits limits; HostCapabilities capabilities; };
+struct StateOptions {
+    Limits limits;
+    HostCapabilities capabilities;
+    std::size_t heap_budget;
+    bool check_types = false;
+};
 class State;                       // per-state globals, registry, limits, policy
 struct LibraryRegistry;            // name -> native function table
 using NativeFn = Value (*)(State&, std::span<const Value>, Span);
@@ -138,6 +143,8 @@ struct MetamethodHost { virtual Value call(const Value& fn,
 `Program compile(const Chunk&, Limits)`, `Program compile(std::string_view, Limits)`,
 `void verify(const Program&)` and `Value run(std::string_view, Limits)` stay
 callable. Internal layouts may be redesigned; announce them by message.
+`compile_checked` provides opt-in source/AST checking without changing these
+overloads; see [Gradual typing](typing.md).
 
 ## 5. Tests and build
 
