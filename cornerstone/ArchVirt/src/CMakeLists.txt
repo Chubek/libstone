@@ -10,8 +10,8 @@ add_custom_command(OUTPUT "${DOMVIRT_GEN_DIR}/machine_sources.hpp"
         "${PROJECT_SOURCE_DIR}" "${ARCHML_STDSPEC_DIR}" "${DOMVIRT_GEN_DIR}/machine_sources.hpp"
     DEPENDS "${PROJECT_SOURCE_DIR}/tools/archml_bundle.py"
         "${PROJECT_SOURCE_DIR}/machines/x86_64.aml" "${PROJECT_SOURCE_DIR}/machines/aarch64.aml"
-        "${PROJECT_SOURCE_DIR}/machines/riscv64.aml" "${ARCHML_STDSPEC_DIR}/riscv64.aml"
-        "${ARCHML_STDSPEC_DIR}/amd64.aml" "${ARCHML_STDSPEC_DIR}/arm64.aml"
+        "${PROJECT_SOURCE_DIR}/machines/riscv64.aml" "${ARCHML_STDSPEC_DIR}/riscv64.am"
+        "${ARCHML_STDSPEC_DIR}/amd64.am" "${ARCHML_STDSPEC_DIR}/arm64.am"
     VERBATIM)
 
 set(BINDLET_STUB_FILES)

@@ -75,8 +75,8 @@ execution. `--cmdline TEXT` is passed through the boot information structure.
 
 ## Machine and execution model
 
-`machines/*.aml` contains machine extensions for ArchML's `amd64.aml`,
-`arm64.aml`, and `riscv64.aml`. `tools/archml_bundle.py` combines them and adds
+`machines/*.aml` contains machine extensions for ArchML's `amd64.am`,
+`arm64.am`, and `riscv64.am`. `tools/archml_bundle.py` combines them and adds
 scalar encoding classes checked precisely by each execution adapter. The generated descriptions are
 in `build/src/generated/machines/`; these may be supplied using `--archml PATH`.
 An ISA-only description is insufficient: the loader checks the machine's

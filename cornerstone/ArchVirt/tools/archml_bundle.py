@@ -57,9 +57,9 @@ with output.open("w") as out:
     out.write("// Generated from ArchML ISA and machine sources.\n#pragma once\n")
     out.write("namespace domvirt::machine::sources {\n")
     for name, isa in (("x86_64", "amd64"), ("aarch64", "arm64"), ("riscv64", "riscv64")):
-        text = (spec / f"{isa}.aml").read_text().rstrip()
+        text = (spec / f"{isa}.am").read_text(encoding="utf-8").rstrip()
         assert text.endswith(")")
-        text = text[:-1] + (root / "machines" / f"{name}.aml").read_text()
+        text = text[:-1] + (root / "machines" / f"{name}.aml").read_text(encoding="utf-8")
         if name == "aarch64":
             text += extensions()
         if name == "riscv64":
@@ -69,6 +69,13 @@ with output.open("w") as out:
                                 [0x37, 0x17, 0x6f, 0x67, 0x63, 0x03, 0x23,
                                  0x13, 0x1b, 0x33, 0x3b, 0x0f, 0x73]})
         text += ")\n"
-        (output.parent / "machines" / f"{name}.aml").write_text(text)
-        out.write(f'inline constexpr char {name}[] = R"ARCHVIRT({text})ARCHVIRT";\n')
+        (output.parent / "machines" / f"{name}.aml").write_text(text, encoding="utf-8")
+        # The profiles exceed Clang's string literal limit under -Wpedantic.
+        data = text.encode("utf-8")
+        out.write(f"inline constexpr char {name}[] = {{\n")
+        for offset in range(0, len(data), 32):
+            line = (str(byte) if byte < 128 else f"static_cast<char>({byte})"
+                    for byte in data[offset:offset + 32])
+            out.write("    " + ",".join(line) + ",\n")
+        out.write("    0\n};\n")
     out.write("}\n")
