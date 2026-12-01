@@ -56,6 +56,15 @@ exercises that path through the umbrella header.
   full result list of standard-library functions, so `local a, b =
   string.find(...)`, `select('#', f())` and `table.unpack` arguments work. The
   single-value `NativeFn` surface is unchanged for embedders.
+- **Extension libraries (`ccamr::stdlib`):** `functools` (map/apply/folds/
+  filter/zip/compose/partial/curry and parallel `pmap`), `csp` (Hoare CSP over
+  cooperative fibers: channels, `poll`/select, `spawn`/`join`), `meta` (lexer/
+  parser, multi-format AST serialization, symbol tables, `{!...}` directives,
+  in-place AST rewriting and the procedural-macro engine) and `ppx` (the
+  out-of-process preprocessor plus node-authoring helpers). `ast_sexpr.hpp`
+  serializes the AST as S-expressions, JSON, YAML or BSON through string, file
+  or memory-mapped sinks. Directives are non-executable `{!Name#target:(a,b)}`
+  annotations exported in every format. See [`docs/meta.md`](docs/meta.md).
 - **Dynamic loading:** `load` compiles verified text from a string or reader
   into a closure with its own source name and optional environment.
   `loadfile` and `dofile` honor the host read policy. `require` supports

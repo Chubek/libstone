@@ -49,6 +49,11 @@
 #include <utility>
 #include <vector>
 
+#include "stdlib_meta.hpp"
+#include "stdlib_ppx.hpp"
+#include "stdlib_csp.hpp"
+#include "stdlib_functools.hpp"
+
 namespace ccamr {
 
 namespace vmweave {
@@ -70,8 +75,8 @@ namespace stdlib {
 
 /// Auto-registration used by `ccamr::run`, `VM::execute` and `state_execute`:
 /// every pure and host library lands in the shared `LibraryRegistry`, so `io`,
-/// `os`, `package`, `coroutine` and `debug` are callable from Lua without the
-/// embedder hand-calling five `register_library` functions. Idempotent per
+/// `os`, `package`, `coroutine`, `debug` and the CCAMR extension libraries are
+/// callable from Lua without manual registration. Idempotent per
 /// state; capability checks still decide whether each host operation is
 /// allowed. Explicit control remains available: call the individual
 /// `register_library` functions yourselves and the extra `add` calls fail
@@ -86,6 +91,10 @@ inline std::size_t register_standard_libraries(State& state) {
     added += package::register_library(state);
     added += coroutine::register_library(state);
     added += debug::register_library(state);
+    added += meta::register_library(state);
+    added += ppx::register_library(state);
+    added += csp::register_library(state);
+    added += functools::register_library(state);
     state.register_value("__ccamr.stdlib.installed", Value(std::int64_t{1}));
     return added;
 }
@@ -1136,20 +1145,44 @@ inline void Machine::install_table_seams() {
 inline void Machine::install_globals() {
     globals_ = heap_.make_table();
     heap_.register_root(&globals_);    Table* table = table_of(globals_);
+    // Walk dot-separated segments so `meta.rewrite.quote` becomes nested tables
+    // (`meta.rewrite.quote`) instead of one `rewrite.quote` key. Internal
+    // `__ccamr.*` method values keep the historical one-level layout
+    // (`_G.__ccamr["io.read"]`) that `methods::method_value` traverses.
     auto ensure_namespace = [&](std::string_view name) -> Table* {
-        const std::size_t dot = name.find('.');
-        if (dot == std::string_view::npos) return table;
-        const std::string first(name.substr(0, dot));
-        Value existing = table->raw_get(Value(first));
-        if (Table* found = table_of(existing)) return found;
-        Value created = heap_.make_table();
-        table->raw_set(Value(first), created, Span{});
-        return table_of(created);
+        if (name.rfind("__ccamr.", 0) == 0) {
+            const std::size_t dot = name.find('.');
+            if (dot == std::string_view::npos) return table;
+            const std::string first(name.substr(0, dot));
+            Value existing = table->raw_get(Value(first));
+            if (Table* found = table_of(existing)) return found;
+            Value created = heap_.make_table();
+            table->raw_set(Value(first), created, Span{});
+            return table_of(created);
+        }
+        Table* current = table;
+        std::size_t begin = 0;
+        while (true) {
+            const std::size_t dot = name.find('.', begin);
+            if (dot == std::string_view::npos) return current;
+            const std::string segment(name.substr(begin, dot - begin));
+            Value existing = current->raw_get(Value(segment));
+            if (Table* found = table_of(existing)) {
+                current = found;
+            } else {
+                Value created = heap_.make_table();
+                current->raw_set(Value(segment), created, Span{});
+                current = table_of(created);
+            }
+            begin = dot + 1;
+        }
     };
     auto put = [&](std::string_view name, Value value) {
         Table* target = ensure_namespace(name);
-        const std::size_t dot = name.find('.');
-        const std::string leaf(dot == std::string_view::npos ? name : name.substr(dot + 1));
+        const bool internal = name.rfind("__ccamr.", 0) == 0;
+        const std::size_t dot = internal ? name.find('.') : name.rfind('.');
+        const std::string leaf(dot == std::string_view::npos ? std::string(name)
+                                                            : std::string(name.substr(dot + 1)));
         if (target != nullptr) target->raw_set(Value(leaf), std::move(value), Span{});
     };
     for (const auto& entry : state_->libraries().functions) {

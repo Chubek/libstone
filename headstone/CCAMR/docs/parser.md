@@ -152,6 +152,36 @@ block
 `local-function <name>`, `goto`, `label`, `break`, `return`, `empty`, `params`,
 `block`. Function bodies dump as `params (self a b ...)` followed by a `block`.
 
+## Directives (`{!Name#target:(params)}`)
+
+CCAMR adds one non-Lua lexical form: `{!` opens a directive annotation. The
+lexer emits `TokenKind::directive_open` (a token kind appended after the frozen
+Lua inventory, so every Lua token keeps its number and meaning), and the parser
+consumes the directive and removes it from the token stream. Directives are
+never statements, expressions or runtime values.
+
+```
+directive := '{!' Name [ '#' Name ] [ ':' '(' [ Name { ',' Name } ] ')' ] '}'
+```
+
+Whitespace and comments are skipped by the lexer; parentheses do not nest and
+parameters are identifiers only. A second `{!` before the closing `}` is a
+syntax error, so directives cannot nest. The grammar is deliberately small so a
+directive is always a single, unambiguous annotation.
+
+Each directive is recorded in `Chunk::directives` in source order as a
+`ccamr::Directive{name, target, params, span, statement_span, has_statement}`.
+`span` is the directive's own extent; `statement_span`/`has_statement` record
+the nearest statement that contains the directive or immediately follows it, so
+the `meta` macro layer has a stable source region to inspect or rewrite.
+
+Lookup helpers are shared by the parser, serializer and `meta` layer:
+`find_directive`, `find_directives` (by name/target or by target alone) and
+`directives_for_statement`, each with a `Chunk` overload. Directives are
+serialized in every format and in both semantic and non-semantic modes; they
+are non-executable, so `emit_source` re-emits them as comments and they do not
+affect the resulting Lua program.
+
 ## Diagnostics
 
 Formats follow upstream byte for byte: `unexpected symbol near 'X'`,
@@ -218,8 +248,10 @@ Same `Limits` object as the lexer; no new fields were added.
   how to encode it.
 - **No constant folding, no name resolution, no `_ENV`, no implicit `self`
   insertion** (only `Function::method`), no multi-return adjustment.
-- **No source text retention, no AST serialization/round-trip, no incremental
-  parsing.** Spans are the only source link.
+- **No source text retention and no incremental parsing.** Spans are the only
+  source link. AST serialization and round-trip live in a separate header,
+  `ast_sexpr.hpp` (S-expression/JSON/YAML/BSON, with `emit_source` recovering
+  runnable Lua); see [`docs/meta.md`](meta.md).
 - **String tokens in `near` positions** show decoded bytes
   (`near '"b"'`) instead of the raw spelling with escapes, because the frozen
   `Token` does not keep raw text for strings.

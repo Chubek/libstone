@@ -15,7 +15,12 @@
 /// call or vararg in the last position of an expression list keeps its form and
 /// the consumer adjusts it, while `ParenExpr` marks the explicit truncation
 /// `(f())`.
+/// `Chunk::directives` carries non-executable `{!Name#target:(params)}`
+/// annotations in source order; each one also records the nearest containing or
+/// following statement span so the `meta` macro layer can rewrite the annotated
+/// declaration. Directives are never part of `Block`/`Stmt`/`Expr`.
 #include "diagnostic.hpp"
+#include "directive.hpp"
 #include "lexer.hpp"
 #include <cstddef>
 #include <cstdint>
@@ -318,11 +323,41 @@ struct Stmt {
 static_assert(std::variant_size_v<decltype(Stmt::node)> == 16,
               "StmtKind must stay in step with Stmt::node alternatives");
 
-/// A parsed chunk: one top-level block.
+/// A parsed chunk: one top-level block and source-ordered directive metadata.
+/// `directives` is the stable field consumed by the AST serializer and by the
+/// `meta` macro layer; directives never appear in `body`.
 struct Chunk {
     Block body;
     Span span;
+    std::vector<Directive> directives{};
 };
+
+// Chunk-level directive helpers declared in `directive.hpp`. They forward to
+// the list primitives there, so the parser, serializer and `meta` layer all
+// share one definition.
+inline const Directive* find_directive(const Chunk& chunk, std::string_view name,
+                                       std::string_view target) {
+    return find_directive(chunk.directives, name, target);
+}
+
+inline std::vector<const Directive*> find_directives(const Chunk& chunk, std::string_view name,
+                                                     std::string_view target) {
+    return find_directives(chunk.directives, name, target);
+}
+
+inline std::vector<const Directive*> find_directives(const Chunk& chunk, std::string_view target) {
+    return find_directives(chunk.directives, target);
+}
+
+inline std::vector<const Directive*> directives_for_statement(const Chunk& chunk,
+                                                             Span statement_span) {
+    return directives_for_statement(chunk.directives, statement_span);
+}
+
+inline std::vector<const Directive*> directives_for_statement(const Chunk& chunk,
+                                                             const Stmt& statement) {
+    return directives_for_statement(chunk.directives, statement.span);
+}
 
 /// True when the statement is `return` (must be the last of its block).
 inline bool is_return(const Stmt& stmt) noexcept { return stmt.kind() == StmtKind::return_; }

@@ -103,7 +103,7 @@ endif()
 
 if(CCAMR_BUILD_CLI)
   add_executable(ccamr_cli tools/cli.cpp)
-  target_link_libraries(ccamr_cli PRIVATE Headstone::CCAMR)
+  target_link_libraries(ccamr_cli PRIVATE Headstone::CCAMR ${CMAKE_DL_LIBS})
   ccamr_quality_flags(ccamr_cli)
 endif()
 

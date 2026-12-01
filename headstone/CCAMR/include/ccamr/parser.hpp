@@ -11,6 +11,11 @@
 /// visibility, duplicate-label, jump-into-local-scope and break-outside-loop
 /// rules as a separate structured pass; `parse` runs it and throws the first
 /// violation as an `ErrorCategory::syntax` error, like upstream's parser.
+/// CCAMR directives are collected in source order without contributing Lua
+/// grammar tokens, statements or expressions. After parsing, each directive is
+/// associated by span with the innermost statement that contains it or the
+/// nearest statement that follows it (`Directive::statement_span`), so the
+/// `meta` macro layer can locate the declaration a directive annotates.
 #include "ast.hpp"
 #include "diagnostic.hpp"
 #include "lexer.hpp"
@@ -106,6 +111,89 @@ struct FunctionScopes {
 
 }  // namespace parser_detail
 
+namespace parser_detail {
+
+/// Collect every statement span in `block`, including nested function and
+/// control-flow bodies, in source order.
+inline void collect_statement_spans(const Block& block, std::vector<Span>& out) {
+    for (const StmtPtr& stmt : block.statements) {
+        if (!stmt) continue;
+        out.push_back(stmt->span);
+        switch (stmt->kind()) {
+        case StmtKind::do_:
+            if (const auto* node = stmt->get<DoStmt>()) collect_statement_spans(node->body, out);
+            break;
+        case StmtKind::while_:
+            if (const auto* node = stmt->get<WhileStmt>()) collect_statement_spans(node->body, out);
+            break;
+        case StmtKind::repeat:
+            if (const auto* node = stmt->get<RepeatStmt>()) collect_statement_spans(node->body, out);
+            break;
+        case StmtKind::if_:
+            if (const auto* node = stmt->get<IfStmt>()) {
+                for (const IfClause& clause : node->clauses)
+                    collect_statement_spans(clause.body, out);
+                if (node->else_body) collect_statement_spans(*node->else_body, out);
+            }
+            break;
+        case StmtKind::numeric_for:
+            if (const auto* node = stmt->get<NumericForStmt>())
+                collect_statement_spans(node->body, out);
+            break;
+        case StmtKind::generic_for:
+            if (const auto* node = stmt->get<GenericForStmt>())
+                collect_statement_spans(node->body, out);
+            break;
+        case StmtKind::function_decl:
+            if (const auto* node = stmt->get<FunctionDeclStmt>())
+                if (node->function) collect_statement_spans(node->function->body, out);
+            break;
+        case StmtKind::local_function:
+            if (const auto* node = stmt->get<LocalFunctionStmt>())
+                if (node->function) collect_statement_spans(node->function->body, out);
+            break;
+        default:
+            break;
+        }
+    }
+}
+
+/// Associate every directive with the innermost statement that contains it, or
+/// else with the nearest statement that follows it. Span-based so it is
+/// independent of parser lookahead: a directive consumed while scanning for a
+/// binary operator still belongs to the declaration it precedes. A directive
+/// that trails every statement (for example at end of chunk) stays unassociated.
+inline void associate_directives(const Block& body, std::vector<Directive>& directives) {
+    std::vector<Span> spans;
+    collect_statement_spans(body, spans);
+    for (Directive& directive : directives) {
+        const Span* containing = nullptr;
+        for (const Span& span : spans) {
+            if (span.begin.offset <= directive.span.begin.offset &&
+                directive.span.end.offset <= span.end.offset &&
+                (containing == nullptr || span.begin.offset > containing->begin.offset))
+                containing = &span;
+        }
+        if (containing != nullptr) {
+            directive.statement_span = *containing;
+            directive.has_statement = true;
+            continue;
+        }
+        const Span* following = nullptr;
+        for (const Span& span : spans) {
+            if (span.begin.offset >= directive.span.end.offset &&
+                (following == nullptr || span.begin.offset < following->begin.offset))
+                following = &span;
+        }
+        if (following != nullptr) {
+            directive.statement_span = *following;
+            directive.has_statement = true;
+        }
+    }
+}
+
+}  // namespace parser_detail
+
 /// Structured check of every function body in a chunk. Issues are produced in a
 /// deterministic traversal order: label/break issues in source order, then
 /// unresolved-goto issues for each function.
@@ -141,6 +229,8 @@ public:
         // top-level `return` is reported as `'<eof>' expected near 'X'`.
         if (!check(TokenKind::end)) expected(TokenKind::end, peek());
         chunk.span = chunk.body.span;
+        chunk.directives = std::move(directives_);
+        parser_detail::associate_directives(chunk.body, chunk.directives);
         check_labels(chunk);
         return chunk;
     }
@@ -157,8 +247,13 @@ private:
     const Token& peek(std::size_t ahead = 0) {
         const std::size_t at = pos_ + ahead;
         while (at >= tokens_.size() &&
-               (tokens_.empty() || tokens_.back().kind != TokenKind::end))
-            tokens_.push_back(lexer_.next());
+               (tokens_.empty() || tokens_.back().kind != TokenKind::end)) {
+            Token token = lexer_.next();
+            if (token.kind == TokenKind::directive_open)
+                directives_.push_back(read_directive(token.span.begin));
+            else
+                tokens_.push_back(std::move(token));
+        }
         return tokens_[at < tokens_.size() ? at : tokens_.size() - 1];
     }
     const Token& advance() {
@@ -242,6 +337,45 @@ private:
 
     [[noreturn]] void limit_error(const Token& token, const std::string& message) const {
         throw Error(token.span, message, ErrorCategory::limit);
+    }
+
+    // -- directives ---------------------------------------------------------
+
+    // Read raw tokens so a second opener inside a directive is a syntax error,
+    // and ordinary parser lookahead only sees the surrounding Lua code.
+    Token expect_directive_token(TokenKind kind) {
+        Token token = lexer_.next();
+        if (token.kind != kind) expected(kind, token);
+        return token;
+    }
+
+    /// `{! Name [ '#' Name ] [ ':' '(' [ Name { ',' Name } ] ')' ] '}'`
+    Directive read_directive(Position begin) {
+        Directive directive;
+        directive.name = expect_directive_token(TokenKind::name).text;
+        Token token = lexer_.next();
+        if (token.kind == TokenKind::hash) {
+            directive.target = expect_directive_token(TokenKind::name).text;
+            token = lexer_.next();
+        }
+        if (token.kind == TokenKind::colon) {
+            expect_directive_token(TokenKind::lparen);
+            token = lexer_.next();
+            if (token.kind != TokenKind::rparen) {
+                for (;;) {
+                    if (token.kind != TokenKind::name) expected(TokenKind::name, token);
+                    directive.params.push_back(std::move(token.text));
+                    token = lexer_.next();
+                    if (token.kind != TokenKind::comma) break;
+                    token = lexer_.next();
+                }
+                if (token.kind != TokenKind::rparen) expected(TokenKind::rparen, token);
+            }
+            token = lexer_.next();
+        }
+        if (token.kind != TokenKind::rbrace) expected(TokenKind::rbrace, token);
+        directive.span = Span{begin, token.span.end};
+        return directive;
     }
 
     // -- bounds -------------------------------------------------------------
@@ -921,6 +1055,7 @@ private:
     std::shared_ptr<const std::string> source_;
     lexer_detail::Lexer lexer_;
     std::deque<Token> tokens_;
+    std::vector<Directive> directives_;
     std::size_t pos_ = 0;
     std::size_t depth_ = 0;
     std::size_t expression_height_ = 0;

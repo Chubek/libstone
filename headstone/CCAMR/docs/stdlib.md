@@ -412,6 +412,91 @@ that a callee could mutate through captures, nonstandard numeric-loop or close
 layouts, and VM-specific operations. Register, operand and nesting limits can
 also prevent dumping a function.
 
+## CCAMR extension library: `functools`
+
+`functools` is an opt-in functional layer over raw Lua lists (integer keys
+`1..n`, with a non-negative integer field `n` overriding raw length, as in
+`table.pack`). It is registered by `register_standard_libraries` but never
+changes base Lua behaviour.
+
+| Area | Functions |
+| --- | --- |
+| mapping | `map`, `filter`, `zip`, `each` (`foreach` alias), `pmap`, `pmap_unordered` |
+| folding | `lfold`, `rfold`, `reduce` |
+| application | `apply`, `call`, `identity`, `const`, `compose`, `partial`, `curry` |
+
+`map`/`filter`/`zip`/`pmap` return packed lists; `apply`/`call`/`identity`
+forward every result; the folds take the first result of each step. Every
+callback runs through the VM call seam (`__ccamr.native.call`), so a bare
+`State` without a VM raises an explicit `unsupported` instead of silently
+returning nothing.
+
+`compose`, `partial`, `curry` and `const` cannot fabricate a Lua closure from a
+pure library, so they return a **callable table**: a table whose `__call` is the
+registered `functools.call` trampoline, with the recipe in fields. `type()`
+therefore reports `table`, not `function` — a documented deviation.
+
+`pmap`/`pmap_unordered` use the optional `__ccamr.csp.parallel_map` multi seam
+with the frozen contract `(fn, list, workers, ordered) -> packed list`. When the
+seam is absent they run the same mapping sequentially and the result is exactly
+`map`'s. Real concurrency is the `csp` library's decision; this header never
+touches one `State` from two threads. Work is bounded by `Limits::instructions`
+(one tick per element) and `Limits::stack` for forwarded argument lists.
+
+## CCAMR extension library: `csp`
+
+`csp` implements Hoare CSP on top of the VM's existing coroutines: bounded
+buffered/unbuffered channels, cooperative fibers, Go-like `poll`/select, and a
+scheduler that drives fibers to completion. Fibers share the VM heap; a blocking
+channel operation yields a private descriptor and the scheduler parks the fiber
+until another fiber or a close makes it ready. There is **no OS threading** on
+any path that touches the shared `State`, VM, GC or heap.
+
+| Function | Result |
+| --- | --- |
+| `csp.channel([capacity])` | channel |
+| `csp.send(channel, value)` | `true` \| `false, "closed"` |
+| `csp.recv(channel)` | `value, ok` |
+| `csp.try_send(channel, value)` | `true` \| `false` |
+| `csp.try_recv(channel)` | `value, ok` |
+| `csp.close(channel)` | `true` \| `false` (already closed) |
+| `csp.is_closed(channel)` | boolean |
+| `csp.poll(ops[, {default=true}])` | `index, ...` \| `0` |
+| `csp.run(fn_or_thread, ...)` | table of per-fiber result records |
+| `csp.spawn(fn, ...)` | thread (inside a fiber) |
+| `csp.join(thread)` | joined fiber's results |
+| `csp.yield()` | cooperative reschedule |
+| `csp.status(thread)` | `"suspended"` \| `"running"` \| `"dead"` \| ... |
+
+A poll op is `{channel=ch, op="recv"}` or `{channel=ch, op="send", value=v}`;
+`op` defaults to `"recv"`. A result record is packed with `ok` and `n` fields so
+nil entries in a result list are preserved and a failed fiber is
+distinguishable from one whose first result is `false`. Queue sizes, fiber
+counts and scheduler steps are bounded by the state's `Limits`; the scheduler
+arena, runnable queue and blocked set live on the stack of one `csp.run` call
+and are rooted through the attached collector. No global mutable state.
+
+`csp` also registers the multi seam `__ccamr.csp.parallel_map(fn, list,
+workers, ordered) -> packed list` used by `functools.pmap`.
+
+## CCAMR extension libraries: `meta` and `ppx`
+
+`meta` exposes the frontend (lexer/parser), the multi-format AST serializer, the
+derived symbol table and the `{!...}` directive metadata to Lua, loads
+serialized S-expressions back into runnable chunks, and hosts the in-process
+procedural-macro engine and the CCAMR library search path. `ppx` is the
+out-of-process half: `ppx.rewrite` validates a serialized AST, hands it to a
+capability-gated host seam (absent in every consumer state), and validates what
+comes back. Both use one node vocabulary (`{tag=..., children={...}}`, with
+`@string` for quoted atoms) so a transform can move between the in-process and
+out-of-process paths unchanged.
+
+The serializer supports S-expressions, JSON, YAML and BSON, and the "current
+program" is a canonical S-expression in the state registry under
+`__ccamr.meta.program` (not a Lua table, because registry values are not GC
+roots). See [`docs/meta.md`](meta.md) for the full surface, the directive
+grammar and the CLI flags.
+
 ## Not done here
 
 - Function comparators and `gsub` replacements work only with an attached VM;
