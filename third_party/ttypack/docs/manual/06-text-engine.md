@@ -43,6 +43,10 @@ patch string.
 `wrap::soft_wrap` produces a `WrapMap` between visual rows and buffer
 positions. Use it for viewports; use `wrap::reflow` only when the application
 intends to change document text.
+Visual columns count terminal cells, while buffer columns count graphemes.
+Code-mode wrapping preserves whole tokens, so an overlong token may extend
+past the requested width. Use prose rules when a viewport must break an
+overlong token at grapheme boundaries.
 
 `SyntaxGrammar` loads grammar definitions and detects languages.
 `SyntaxHighlight` caches per-line state so edits invalidate only the affected

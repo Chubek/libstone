@@ -55,7 +55,7 @@
 
 - name: Search
   path: "include/TTyUtils/TTyUtils-Search.hpp"
-  exposes: [search::find, search::find_all, search::Query, search::Match, search::Replacer, search::incremental]
+  exposes: [search::find, search::find_all, search::Query, search::Match, search::Replacer, search::incremental, search::IncrementalState]
   depends_on: [TextBuffer, TTyTk::Grampheme]
   description: >-
     Buffer search: literal (Boyer–Moore–Horspool), regex (own NFA
@@ -71,7 +71,7 @@
 
 - name: Diff
   path: "include/TTyUtils/TTyUtils-Diff.hpp"
-  exposes: [diff::lines, diff::words, diff::Hunk, diff::Patch, diff::merge3, diff::Conflict]
+  exposes: [diff::lines, diff::words, diff::Hunk, diff::Patch, diff::merge3, diff::Conflict, diff::MergeResult]
   depends_on: [TextBuffer]
   description: >-
     Myers O(ND) line diff with histogram fallback for large inputs,
@@ -100,7 +100,7 @@
 
 - name: SyntaxGrammar
   path: "include/TTyUtils/TTyUtils-SyntaxGrammar.hpp"
-  exposes: [syntax::Grammar, syntax::load_tm, syntax::Scope, syntax::Registry, syntax::detect]
+  exposes: [syntax::Grammar, syntax::Rule, syntax::load_tm, syntax::Scope, syntax::Registry, syntax::detect]
   depends_on: [Search, Config, TTyTk::Encoding]
   description: >-
     Grammar definitions for the highlighter: loads TextMate-style JSON
@@ -715,7 +715,7 @@
 
 - name: Clipboard
   path: "include/TTyUtils/TTyUtils-Clipboard.hpp"
-  exposes: [clip::copy, clip::paste, clip::History, clip::Backend, clip::Policy]
+  exposes: [clip::copy, clip::paste, clip::History, clip::Backend, clip::Policy, clip::Transport]
   depends_on: [Config, TTyTk::ClipboardTools, Shell]
   description: >-
     Clipboard manager above TTyTk's OSC 52 primitive: backend cascade
