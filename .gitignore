@@ -1,5 +1,6 @@
 # Keep the checked-in Boost snapshot visible, without exposing other dependencies.
 generated/
+merged/
 # Info
 .info
 
