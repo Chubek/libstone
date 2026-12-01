@@ -6,7 +6,7 @@
 /// host endianness or struct padding is observable):
 ///
 ///   magic     4 bytes  "CCIR"
-///   version   u16      1
+///   version   u16      1 (without operand names) or 2
 ///   flags     u16      0 (reserved, must be zero)
 ///   body_size u32      exact byte count that follows the header
 ///   crc32     u32      IEEE CRC-32 of the body
@@ -19,10 +19,9 @@
 /// while decoding, and the decoded module is run through `ir::verify` before it
 /// is returned. Truncated input, an unknown version, a size/CRC mismatch, a
 /// non-canonical payload or any verifier error is reported structurally and no
-/// module is exposed. Compatibility policy: version 1 is the only accepted
-/// version; a future incompatible layout must bump the version, and readers
-/// reject it rather than guess. Additive fields are not allowed inside a
-/// version; add a new version instead.
+/// module is exposed. Version 2 extends each instruction with a presence byte
+/// and, when set, two name-kind bytes each followed by a length-prefixed name.
+/// The encoder still writes version 1 when no instruction has names.
 #include "diagnostic.hpp"
 #include "ir.hpp"
 #include "ir_verify.hpp"
@@ -37,9 +36,9 @@
 namespace ccamr {
 namespace ir {
 
-/// Binary container version, independent of `kFormatVersion` only in that both
-/// are bumped together for incompatible IR changes.
-constexpr std::uint16_t kSerializeVersion = 1;
+/// Latest binary container version. Version 2 keeps the semantic IR version
+/// and adds serialized source-level diagnostic information.
+constexpr std::uint16_t kSerializeVersion = 2;
 
 /// Hard upper bound for one encoded module (64 MiB). Callers with a smaller
 /// budget pass tighter `Limits`; the smaller bound wins.
@@ -184,6 +183,11 @@ inline std::vector<std::uint8_t> serialize(const Module& module, const Limits& l
                         ErrorCategory::internal);
         }
     }
+    bool has_operand_names = false;
+    for (const Proto& proto : module.protos)
+        for (const Block& block : proto.blocks)
+            for (const Instr& instr : block.instructions)
+                has_operand_names = has_operand_names || instr.diagnostic != 0;
     serialize_detail::Writer body;
     body.bytes(module.source_name);
     body.u32(module.main);
@@ -237,6 +241,19 @@ inline std::vector<std::uint8_t> serialize(const Module& module, const Limits& l
                 body.i32(instr.c);
                 body.i32(instr.aux);
                 body.span(instr.span);
+                if (has_operand_names) {
+                    body.u8(instr.diagnostic != 0 ? 1 : 0);
+                    if (instr.diagnostic != 0) {
+                        const auto& names = proto.operand_names[instr.diagnostic - 1];
+                        for (const auto* name : {&names.first, &names.second}) {
+                            body.u8(static_cast<std::uint8_t>(name->kind));
+                            if (name->text.size() > kMaxSerializedBytes)
+                                throw Error(instr.span, "operand diagnostic name exceeds 64 MiB",
+                                            ErrorCategory::limit);
+                            body.bytes(name->text);
+                        }
+                    }
+                }
             }
         }
     }
@@ -246,7 +263,7 @@ inline std::vector<std::uint8_t> serialize(const Module& module, const Limits& l
                                      body.data.size());
     serialize_detail::Writer out;
     out.u8('C'); out.u8('C'); out.u8('I'); out.u8('R');
-    out.u16(kSerializeVersion);
+    out.u16(has_operand_names ? kSerializeVersion : 1);
     out.u16(0);
     out.u32(static_cast<std::uint32_t>(body.data.size()));
     out.u32(serialize_detail::crc32(body_view));
@@ -279,7 +296,7 @@ inline DeserializeResult deserialize(const std::uint8_t* data, std::size_t size,
     const std::uint32_t body_size = reader.u32();
     const std::uint32_t expected_crc = reader.u32();
     if (!reader.ok()) return fail(8, "truncated header");
-    if (version != kSerializeVersion)
+    if (version != 1 && version != kSerializeVersion)
         return fail(4, "unsupported serialization version " + std::to_string(version));
     if (flags != 0) return fail(6, "reserved header flags must be zero");
     const std::size_t header = reader.position();
@@ -320,6 +337,7 @@ inline DeserializeResult deserialize(const std::uint8_t* data, std::size_t size,
     const std::uint32_t proto_count = in.u32();
     if (proto_count > limits.tokens) return fail(in.position(), "too many prototypes");
     module.protos.reserve(proto_count);
+    auto diagnostic_bytes_left = diagnostic_detail::operand_name_budget(limits);
     for (std::uint32_t p = 0; p < proto_count && in.ok(); ++p) {
         Proto proto;
         proto.name = in.string(limits.string_bytes, "prototype name");
@@ -369,6 +387,22 @@ inline DeserializeResult deserialize(const std::uint8_t* data, std::size_t size,
                 instr.c = in.i32();
                 instr.aux = in.i32();
                 instr.span = in.span();
+                if (version == kSerializeVersion) {
+                    const auto present = in.u8();
+                    if (present > 1) return fail(in.position(), "invalid operand diagnostic flag");
+                    if (present == 1) {
+                        diagnostic_detail::OperandNames names;
+                        for (auto* name : {&names.first, &names.second}) {
+                            name->kind = static_cast<diagnostic_detail::NameKind>(in.u8());
+                            if (name->kind > diagnostic_detail::NameKind::constant)
+                                return fail(in.position(), "invalid operand diagnostic name kind");
+                            name->text = in.string(diagnostic_bytes_left, "operand diagnostic name");
+                            diagnostic_bytes_left -= name->text.size();
+                        }
+                        proto.operand_names.push_back(std::move(names));
+                        instr.diagnostic = static_cast<std::uint32_t>(proto.operand_names.size());
+                    }
+                }
                 block.instructions.push_back(instr);
             }
             proto.blocks.push_back(std::move(block));

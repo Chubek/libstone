@@ -76,7 +76,14 @@ extern "C" {
 
 typedef struct ccamr_state ccamr_state; /* opaque, caller-owned handle */
 
-typedef enum ccamr_status {
+/* The supported C ABI uses unsigned-int storage for these enums. Fix that
+ * underlying type in C++ so unknown values from C can reach the default
+ * handlers without an out-of-range enum load. */
+typedef enum ccamr_status
+#ifdef __cplusplus
+    : unsigned int
+#endif
+{
     CCAMR_STATUS_OK = 0,
     CCAMR_STATUS_COMPILE_ERROR = 1,
     CCAMR_STATUS_RUNTIME_ERROR = 2,
@@ -89,7 +96,11 @@ typedef enum ccamr_status {
 
 /* Lua 5.4 value tags as they cross the C boundary. The numeric values are
  * frozen. `CCAMR_TAG_*` maps one-to-one onto `ccamr::Value::type()`. */
-typedef enum ccamr_tag {
+typedef enum ccamr_tag
+#ifdef __cplusplus
+    : unsigned int
+#endif
+{
     CCAMR_TAG_NIL = 0,
     CCAMR_TAG_BOOLEAN = 1,
     CCAMR_TAG_INTEGER = 2,

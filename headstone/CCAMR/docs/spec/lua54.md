@@ -34,7 +34,7 @@ The explicit CMake option `-DCCAMR_LUA_TESTS_DIR=/path/to/lua-5.4.9/test`
 registers `ccamr_lua_upstream` when the user legally supplies a copy of the
 PUC-Rio test suite. The suite is read in place, never copied, installed or
 committed. `tests/conformance/upstream_manifest.txt` lists the files promoted
-into the differential gate; it is empty by default and an empty manifest is an
+into the differential gate; an empty manifest is an
 explicit `SKIP`, not a pass.
 
 Skip semantics for the upstream hook (same `SKIP_RETURN_CODE 77` as the local
@@ -48,10 +48,11 @@ corpus so CTest never counts a skip as a pass):
 | Listed file absent from the user's suite copy | per-file `SKIP` |
 | CCAMR reports an explicit `unsupported` error | per-file `SKIP` |
 | stdout, exit status or stderr class differs otherwise | **failure** |
+| Every listed test is skipped | entire upstream gate is `SKIP` |
 
 Promoting a file is a claim that CCAMR produces the same observable output; add
-the matching local corpus case at the same time. The local corpus (58 programs
-as of this wave: 50 runnable, 8 documented skips) remains the default-gate
+the matching local corpus case at the same time. The local corpus (62 programs:
+62 passing, no skips) remains the default-gate
 differential check; the upstream hook is a place to grow coverage once a
 feature is implemented, not evidence that the full suite passes.
 
@@ -93,9 +94,8 @@ semantics.
 ## Platform, ABI and limits assumptions
 
 - Primary validated host: 64-bit little-endian Linux, LP64, GCC/Clang, C++17.
-- Planned native targets: amd64, AArch64 and riscv64 with the platform's
-  standard C++ ABI; a target is only "supported" when real object/machine code
-  is produced and tested (see `backend_status`).
+- Native scalar targets: Linux amd64, AArch64 (AAPCS64), and RV64 (LP64D).
+  See `backend_status` for host execution availability.
 - `CHAR_BIT == 8`; `sizeof(std::int64_t) == 8`; `sizeof(double) == 8`;
   `std::numeric_limits<double>::is_iec559`; two's-complement signed integers.
 - `ccamr::Limits` bounds source bytes, tokens, nesting, instructions, VM stack
@@ -120,43 +120,24 @@ where practical, a corpus case compared against the pinned Lua.
 | Lexing | all keywords, long brackets, numeric literals, escapes | documented grammar, exact spans, `Limits` bounds | keep malformed numerals in `quality_test` and the corpus |
 | Parsing | full grammar, precedence, statements | documented grammar incl. labels/goto; attributes partial | extend corpus before claiming a feature |
 | Values | nil/bool/int/double/string/table/function/userdata/thread | value model plus heap objects; object results decay to nil from `run()` | embedding transport phase |
-| Tables/metatables | full semantics and metamethod fallback | indexed/newindex/arithmetic/comparison/call/len/concat; `__tostring` refused | corpus 27/45; `__tostring` is a documented skip |
-| Functions/closures/varargs | full Lua behaviour | closures/upvalues, varargs, multi-results and adjustment | corpus 35/36/37; for-loop capture is a reported gap |
+| Tables/metatables | full semantics and metamethod fallback | index/newindex/arithmetic/comparison/call/len/concat, plus `__tostring` in `print` and `tostring` | corpus 27/45/56 |
+| Functions/closures/varargs | full Lua behaviour | closures/upvalues, varargs, multi-results and adjustment, fresh loop captures | corpus 35/36/37/53 |
 | Control flow | if/while/repeat/for/goto/labels | implemented and differential-tested | corpus 38/44 |
 | Multiple results | full adjustment rules | implemented for calls/natives/varargs | corpus 36/37 |
-| Errors/pcall | Lua error values, tracebacks, close unwinding | `ccamr::Error` with spans; protected calls are a wave-2 task | corpus 18/19/41/48/50 |
-| Standard library | full base/coroutine/package/string/utf8/table/math/io/os/debug | documented subset; iterators, patterns, format and pack implemented; comparator/function replacements refused | corpus 27-50; skips record every refusal |
-| GC | incremental generational collector, weak tables, finalizers | bounded mark/sweep; non-generational modes refused | `gc.hpp` tests; generational is a skip |
-| VM | Lua 5.4 bytecode semantics | bounded reference stack interpreter on verified bytecode | reference oracle retained; VMWeave later |
-| Native backends | amd64/AArch64/riscv64 | `backend_status` reports unavailable | native backend phase; no false claims |
+| Errors/pcall | Lua error values, tracebacks, close unwinding | spans, yieldable protected calls, close handlers | corpus 18/19/41/48/50 and `close_unwind_test` |
+| Standard library | full base/coroutine/package/string/utf8/table/math/io/os/debug | documented subset includes function-valued sort comparators and pattern replacements | corpus 27–57, with the documented exceptions |
+| GC | incremental and generational modes, weak tables, finalizers | both modes operate, with implementation-specific accounting and scheduling | `gc.hpp` tests and corpus 49/59/60 |
+| VM | Lua 5.4 semantics | bounded reference interpreter on verified CCAMR bytecode, VMWeave tape prototype | `vm_test` and `backend_test` |
+| Native backends | amd64/AArch64/riscv64 | verified scalar subsets on Linux x86-64, AArch64, and RV64 | `native_test`, `native_risc_test`, and QEMU execution of Arm/RISC-V JIT and linked objects |
 | CLI/REPL | `lua`/`lua -i` behaviour | optional dev tools, linewise, no multiline | keep off by default and outside the consumer interface |
 | Serialization | not part of Lua's public ABI | no stable format | versioned after verifier exists |
-| Differential gate | corpus grows with each promoted feature | 58 local programs (50 pass / 8 skip), CTest default path, optional upstream hook | add a corpus case for every behaviour change; see below |
-
-Promoted in this wave: `57-pattern-classes.lua` (C-locale `%a %d %s %w %l %u %p
-%c %x`, negated classes, classes inside sets, anchored/frontier matches) passes
-differentially. `58-error-text.lua` is a *documented* skip: CCAMR's runtime
-error strings omit Lua 5.4's position prefix and `(local 'x')`-style variable
-names, and formatting a table error object is an explicit refusal, so exact
-error text is not yet parity. The gate never counts a skip as a pass.
+| Differential gate | corpus grows with each promoted feature | 62 local programs and six selected official-suite files passing | add a corpus case for every behavior change |
 
 ### Known differential gaps found by the gate
 
-These reproduce against Lua 5.4.9 and are reported to the owning tasks; the
-green corpus deliberately does not contain them until they are fixed. They are
-runtime/IR gaps, not harness gaps.
-
-| Symptom | Minimal reproduction | Owner |
-| --- | --- | --- |
-| Native multi-result functions lose all but the first result | `local a,b = string.find("hello","wo")` leaves `b` nil | runtime/stdlib |
-| Two adjacent call expressions as arguments drop the earlier call | `print(math.floor(3.7), math.ceil(3.2))` prints only `4` | VM argument lowering |
-| `select` over string varargs reports a bad numeric argument | `local function c(...) return select('#', ...) end` | runtime/varargs |
-| Generic `for` loses the value result (`nil`) | `for k,v in next,{a=1} do print(v) end` | runtime/iterators |
-| Deep left-associative chains overflow the host stack in AST teardown | a `+` chain of ~16000 terms segfaults after a successful parse | frontend/AST ownership |
-| For-loop closures share the control variable across iterations | `local f={} for i=1,3 do f[i]=function() return i end end` returns 3,3,3 instead of 1,2,3 | VM (corpus 53) |
-| Numeric `for` with a float step keeps integral values typed as integer | `for i=1,2,0.5 do print(i) end` prints `1` instead of `1.0` | VM (corpus 54) |
-| `tonumber`/`math.type` reject non-number non-string values instead of returning nil | `tonumber(true)`, `math.type("1")` | stdlib (corpus 55) |
-| `__tostring` is not dispatched for heap objects | `tostring(setmetatable({}, {__tostring=...}))` raises | object model (corpus 56) |
+Corpus case 58 now matches exact diagnostic text. Outside the corpus, runtime
+errors still differ in details such as `(local 'x')` annotations and
+qualification of standard-library function names.
 
 Known CLI formatting note: the optional CLI prints integer results as decimal
 and floating results with `%.14g`, matching Lua's default `print` spelling for

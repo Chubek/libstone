@@ -43,10 +43,23 @@ struct TableLimits {
     std::size_t max_bytes = 64u << 20;
 };
 
-/// One hash-part entry. Kept in insertion order; never contains nil values.
+/// One insertion-ordered hash slot; a nil value denotes a deleted entry.
 struct TableEntry {
     Value key;
     Value value;
+    std::weak_ptr<char> deleted_string{};
+
+    void discard_dead_key_payload() noexcept {
+        if (key.long_string_identity() != nullptr) {
+            deleted_string = key.weak_long_string_identity();
+            key = Value();
+        }
+    }
+
+    bool matches_deleted_string(const Value& cursor) const noexcept {
+        return key.is_nil() && cursor.long_string_identity() != nullptr &&
+               deleted_string.lock().get() == cursor.long_string_identity();
+    }
 };
 
 namespace table_detail {
@@ -62,11 +75,10 @@ inline Value normalise_key(const Value& key) {
     return key;
 }
 
-/// Approximate retained size of one value, including its string payload.
-inline std::size_t value_bytes(const Value& v) noexcept {
-    std::size_t n = sizeof(Value);
-    if (const std::string* s = v.as_string()) n += s->capacity();
-    return n;
+/// Payload estimate beyond the Value already included in slot capacity.
+inline std::size_t payload_bytes(const Value& v) noexcept {
+    if (const std::string* s = v.as_string()) return s->capacity();
+    return 0;
 }
 
 inline Error limit_error(Span where, const char* what) {
@@ -78,12 +90,12 @@ inline Error limit_error(Span where, const char* what) {
 /// Non-owning write-barrier hook installed *by the heap* on a table it owns.
 ///
 /// `context` is opaque to `Table`; the installed trampoline is free to record
-/// the parent object and the heap. It is called after every store that leaves
+/// the parent object and the heap. It is notified before every store that leaves
 /// a non-nil value in the table, so a mutator cannot forget the barrier (see
 /// docs/gc.md "root/barrier contract"). A standalone `Table` has an inactive
 /// hook and behaves exactly as before. `Table` copies and moves deliberately do
 /// **not** carry the hook: a copy is not the heap object's storage, so it must
-/// not be allowed to shade children on behalf of the original parent slot.
+/// not be allowed to mark the original table as dirty.
 struct TableBarrier {
     void* context = nullptr;
     void (*on_store)(void* context, const Value& value) = nullptr;
@@ -190,9 +202,9 @@ public:
     std::size_t memory_bytes() const noexcept {
         std::size_t n = sizeof(Table) + array_.capacity() * sizeof(Value) +
                         hash_.capacity() * sizeof(TableEntry);
-        for (const Value& v : array_) n += table_detail::value_bytes(v);
+        for (const Value& v : array_) n += table_detail::payload_bytes(v);
         for (const TableEntry& e : hash_)
-            n += table_detail::value_bytes(e.key) + table_detail::value_bytes(e.value);
+            n += table_detail::payload_bytes(e.key) + table_detail::payload_bytes(e.value);
         return n;
     }
 
@@ -206,14 +218,18 @@ public:
         return Value();
     }
 
-    /// Allocation-free raw read for a literal string key (used by the collector
-    /// to inspect `__mode`/`__gc` without building a temporary `Value`).
-    Value raw_get(std::string_view key) const noexcept {
+    /// Borrow a non-nil string-keyed field without copying its payload.
+    const Value* raw_field(std::string_view key) const noexcept {
         for (const TableEntry& e : hash_) {
             const std::string* s = e.key.as_string();
-            if (s != nullptr && *s == key) return e.value;
+            if (s != nullptr && *s == key && !e.value.is_nil()) return &e.value;
         }
-        return Value();
+        return nullptr;
+    }
+
+    Value raw_get(std::string_view key) const noexcept {
+        const Value* field = raw_field(key);
+        return field == nullptr ? Value() : *field;
     }
 
     /// Raw read by integer key (index 1 is the first array slot).
@@ -241,9 +257,8 @@ public:
         if (k.is_nil()) throw Error(where, "table index is nil");
         if (const double* d = k.as_float())
             if (std::isnan(*d)) throw Error(where, "table index is NaN");
-        // Automatic write barrier: shade the child before the slot is published.
-        // Shading a value whose store then throws only over-retains for one
-        // cycle, so the failure path stays correct.
+        // A heap can rescan both edges instead of tracing the new value
+        // immediately (notably for weak tables).
         if (!value.is_nil()) notify_barrier(value);
         if (const std::int64_t* ip = k.as_integer()) {
             const std::int64_t index = *ip;
@@ -345,6 +360,8 @@ public:
     }
 
 private:
+    friend class GcHeap;
+
     void set_array_slot(std::size_t slot, Value value) {
         const bool was = !array_[slot].is_nil();
         const bool now = !value.is_nil();
@@ -363,7 +380,9 @@ private:
     }
 
     void set_hash_entry(const Value& key, Value value, Span where) {
+        TableEntry* deleted = nullptr;
         for (TableEntry& e : hash_) {
+            if (e.matches_deleted_string(key)) deleted = &e;
             if (!raw_equal(e.key, key)) continue;
             const bool was = !e.value.is_nil();
             const bool now = !value.is_nil();
@@ -372,9 +391,16 @@ private:
             return;
         }
         if (value.is_nil()) return;  // removing an absent key
+        if (deleted != nullptr) {
+            deleted->key = key;
+            deleted->deleted_string.reset();
+            deleted->value = std::move(value);
+            ++count_;
+            return;
+        }
         check_growth(1, where);
-        if (memory_bytes() + table_detail::value_bytes(key) +
-                table_detail::value_bytes(value) > limits_.max_bytes)
+        if (memory_bytes() + sizeof(TableEntry) + table_detail::payload_bytes(key) +
+                table_detail::payload_bytes(value) > limits_.max_bytes)
             throw table_detail::limit_error(where, "table memory limit exceeded");
         hash_.push_back(TableEntry{key, std::move(value)});
         ++count_;
@@ -407,8 +433,13 @@ private:
     }
 
     std::size_t hash_position(const Value& key, Span where) const {
-        for (std::size_t i = 0; i < hash_.size(); ++i)
-            if (raw_equal(hash_[i].key, key)) return i;
+        std::size_t deleted = hash_.size();
+        for (std::size_t i = 0; i < hash_.size(); ++i) {
+            const Value& stored = hash_[i].key;
+            if (raw_equal(stored, key)) return i;
+            if (hash_[i].matches_deleted_string(key)) deleted = i;
+        }
+        if (deleted != hash_.size()) return deleted;
         throw Error(where, "invalid key to 'next'");
     }
 

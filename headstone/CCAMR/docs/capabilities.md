@@ -164,8 +164,7 @@ payload is one persistent C `FILE*`:
   `f.read(f, ...)` are the same call;
 - `__gc` and `__close` close silently and idempotently; an explicit second
   `f:close()` and any use after close raise `attempt to use a closed file`;
-- `tostring`'s object-model path is not wired in the pure base library yet, but
-  the hook is available as `f:__tostring()` (`file (0x...)` or
+- `tostring(f)` invokes the file's `__tostring` hook (`file (0x...)` or
   `file (closed)`);
 - `io.type(f)` reports `"file"` or `"closed file"`; non-handles return `nil`.
 
@@ -215,7 +214,7 @@ Honest limits:
 
 | Function | Capability | Status |
 | --- | --- | --- |
-| `os.clock`, `os.time`, `os.date`, `os.difftime` | clock | `std::clock`/`std::time`/`strftime`; `os.date("*t")` and `os.time(table)` refused |
+| `os.clock`, `os.time`, `os.date`, `os.difftime` | clock | host clock and calendar; `os.date("*t")` / `os.date("!*t")` return local / UTC fields; `os.time(table)` converts local calendar fields and writes their normalized values back |
 | `os.getenv` | env | `nil` when unset; names with `=` rejected |
 | `os.remove`, `os.tmpname` | io + write root | `true` / `nil, message`; deterministic free name |
 | `os.rename` | write roots for both paths | `true` / `nil, message` |
@@ -227,13 +226,17 @@ Honest limits:
 - `package.searchpath(name, path, sep, rep)` filters templates by the read
   roots **before** any existence probe; missing entries return `nil, message`.
 - `require(name)` consults its cache, then the preload registry, then
-  `package.path`, bounded by `max_bytes`, and executes through the
-  `__ccamr.host.load` seam. Absent seam = explicit `unsupported`.
+  `package.path`. The VM compiles and executes verified Lua source modules
+  under the module capability, read roots, and configured size limits.
+- `load` takes a text string or reader. `loadfile` and `dofile` read regular
+  files under the I/O capability and read roots. An omitted or nil filename
+  reads `HostPolicy::chunk_stdin` (also available on `HostCapabilities`) with
+  I/O enabled. The host owns the stream and must keep it open while configured.
+  No process stdin is implicitly available; `io.input` does not redirect chunk loading.
 - `package.loadlib(libname, funcname)` exists only to deny: capability first,
   then "no dynamic loader". Native C modules are never loaded.
-- `package.path`/`cpath`/`config` are registry values published as `package.*`.
-  `package.loaded`/`package.preload` are per-state registry caches, not Lua
-  tables; `package.searchers` is a descriptive string.
+- The VM publishes `package.loaded` and `package.preload` as rooted Lua
+  tables. Custom `package.searchers` are unsupported.
 
 ## `coroutine`
 
@@ -313,9 +316,8 @@ g++ -std=c++17 -Iinclude -Wall -Wextra -Wpedantic -Werror \
 - `io.popen`, subprocess execution, process exit (refused, never emulated).
 - Lua-closure-based `io.lines` captures and `io.stdin`/`stdout`/`stderr` as
   `io.*` global fields.
-- Lua-table `package.loaded`/`package.preload`/`package.searchers`.
+- Custom `package.searchers`.
 - Native C module loading, subprocess execution, process exit.
 - Generational/incremental GC tuning (the collector refuses it), concurrent GC.
-- Debug hooks, frame/local/upvalue inspection, `os.date("*t")`,
-  `os.time(table)`.
+- Debug hooks and full frame/local/upvalue inspection.
 - `coroutine.wrap` and coroutine coercion of arbitrary values.

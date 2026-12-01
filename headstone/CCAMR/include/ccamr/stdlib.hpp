@@ -37,10 +37,46 @@ inline const Value kNil{};
 
 namespace detail {
 
+class ArgumentError : public Error {
+public:
+    ArgumentError(Span where, std::string_view fname, std::size_t index, std::string why,
+                  std::string_view expected_type = {})
+        : Error(where, format(fname, index, why, false)), index_(index),
+          why_(std::move(why)), expected_type_(expected_type) {}
+
+    std::size_t index() const noexcept { return index_; }
+    bool is_type_error() const noexcept { return !expected_type_.empty(); }
+    std::string at_call(std::string_view name, bool method, std::string_view type_name) const {
+        return format(name, index_, type_name.empty() ? why_ :
+                      type_message(expected_type_, type_name), method);
+    }
+
+    static std::string type_message(std::string_view expected, std::string_view actual) {
+        return std::string(expected) + " expected, got " + std::string(actual);
+    }
+
+private:
+    static std::string format(std::string_view name, std::size_t index, std::string_view why,
+                              bool method) {
+        const auto detail = " (" + std::string(why) + ")";
+        if (method && index == 1) return "calling '" + std::string(name) + "' on bad self" + detail;
+        if (method && index != 0) --index;
+        return "bad argument #" + std::to_string(index) + " to '" + std::string(name) + "'" + detail;
+    }
+
+    std::size_t index_;
+    std::string why_;
+    std::string expected_type_;
+};
+
 [[noreturn]] inline void arg_error(Span where, std::string_view fname, std::size_t index,
                                    std::string_view why) {
-    throw Error(where, "bad argument #" + std::to_string(index) + " to '" +
-                           std::string(fname) + "' (" + std::string(why) + ")");
+    throw ArgumentError(where, fname, index, std::string(why));
+}
+
+[[noreturn]] inline void type_error(Span where, std::string_view fname, std::size_t index,
+                                    std::string_view expected, std::string_view actual) {
+    throw ArgumentError(where, fname, index, ArgumentError::type_message(expected, actual), expected);
 }
 [[noreturn]] inline void unsupported(Span where, std::string_view what,
                                      std::string_view why) {
@@ -69,8 +105,7 @@ inline Number check_number(std::span<const Value> args, std::size_t index,
     const Value& v = arg(args, index);
     const Number n = value_tonumber(v);
     if (n.is_none())
-        arg_error(where, fname, index + 1,
-                  "number expected," + got(args, index));
+        type_error(where, fname, index + 1, "number", arg_type(args, index));
     return n;
 }
 inline double check_float(std::span<const Value> args, std::size_t index,
@@ -99,10 +134,10 @@ inline std::string check_string(std::span<const Value> args, std::size_t index,
     std::string out;
     if (value_tostring(v, out)) {
         if (v.is_nil() || v.is_boolean())
-            arg_error(where, fname, index + 1, "string expected," + got(args, index));
+            type_error(where, fname, index + 1, "string", arg_type(args, index));
         return out;
     }
-    arg_error(where, fname, index + 1, "string expected," + got(args, index));
+    type_error(where, fname, index + 1, "string", arg_type(args, index));
 }
 inline bool opt_boolean(std::span<const Value> args, std::size_t index, bool fallback) {
     if (index >= args.size() || args[index].is_nil()) return fallback;
@@ -146,6 +181,17 @@ bool table_seam_present(const State&);
 inline const NativeFn* seam(const State& state, const char* name) {
     return state.find_function(name);
 }
+/// Lua's display conversion (luaL_tolstring), including the VM's metatables.
+inline Value display_string(State& state, const Value& value, std::string_view function,
+                            Span where) {
+    if (const NativeFn* convert = seam(state, native_seams::kMetaTostring)) {
+        const Value converted = (*convert)(state, std::span<const Value>(&value, 1), where);
+        if (converted.is_string()) return converted;
+    }
+    std::string text;
+    if (value_tostring(value, text)) return Value(std::move(text));
+    unsupported(where, function, "formatting a heap object needs the object model (metatables)");
+}
 inline Value call_seam(State& state, const NativeFn& fn, std::initializer_list<Value> args,
                        Span where) {
     const std::vector<Value> owned(args);
@@ -154,7 +200,7 @@ inline Value call_seam(State& state, const NativeFn& fn, std::initializer_list<V
 inline void check_table_arg(State& state, const Value& table, std::size_t index,
                             std::string_view fname, Span where) {
     if (std::string_view(table.type()) != "table")
-        arg_error(where, fname, index + 1, "table expected, got " + std::string(table.type()));
+        type_error(where, fname, index + 1, "table", table.type());
     if (!table_seam_present(state))
         unsupported(where, fname,
                     "table storage is not attached to this State (register the "
@@ -218,7 +264,7 @@ inline constexpr std::string_view kNames[] = {
     "math.exp", "math.floor", "math.fmod", "math.log", "math.max", "math.min",
     "math.modf", "math.random", "math.randomseed", "math.sin", "math.sqrt",
     "math.tan", "math.tointeger", "math.type", "math.ult",
-    "string.byte", "string.char", "string.find", "string.format", "string.gmatch",
+    "string.byte", "string.char", "string.dump", "string.find", "string.format", "string.gmatch",
     "string.gsub", "string.len", "string.lower", "string.match", "string.pack",
     "string.packsize", "string.rep", "string.reverse", "string.sub", "string.unpack",
     "string.upper",

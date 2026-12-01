@@ -1,2 +1,1 @@
--- ccamr-stderr: unsupported
-collectgarbage("generational")
+assert(collectgarbage("generational") == "generational")

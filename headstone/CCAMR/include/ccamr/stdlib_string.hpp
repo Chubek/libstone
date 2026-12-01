@@ -3,10 +3,9 @@
 /// lstrlib.c (`%b`, `%f`, anchors, `-`/`*`/`+`/`?`, bracket classes, capture
 /// groups and position captures, Lua's exact malformed-pattern errors), plus
 /// `byte`, `char`, `find`, `match`, `gsub`, `len`, `lower`, `upper`, `rep`,
-/// `reverse`, `sub` and `format`. `gmatch` yields an iterator (a Lua closure)
-/// and is an explicit unsupported error until closures exist. `gsub` replaces
-/// with strings, tables and numbers; a function replacement needs the VM call
-/// seam and is refused. `pack`/`packsize`/`unpack` implement Lua 5.4's byte
+/// `reverse`, `sub` and `format`. With a VM, `gmatch` yields a native closure
+/// capturing its matching state, and `gsub` supports calling Lua replacements
+/// and ordinary (metamethod-aware) table access. `pack`/`packsize`/`unpack` implement Lua 5.4's byte
 /// format rules including endianness, alignment and size overflow checks.
 #include "stdlib.hpp"
 
@@ -59,6 +58,10 @@ struct MatchState {
 
     [[noreturn]] void fail(const std::string& message) const { throw Error(where, message); }
     Capture& cap(std::size_t i) { return capture[i]; }
+    const Capture& completed_capture(std::size_t i) const {
+        if (capture[i].len == kCapUnfinished) fail("unfinished capture");
+        return capture[i];
+    }
 };
 
 inline const char* class_end(MatchState& ms, const char* p) {
@@ -91,6 +94,7 @@ inline bool match_class(int c, int cl) {
     case 'u': res = c_upper(c); break;
     case 'w': res = c_alnum(c); break;
     case 'x': res = c_xdigit(c); break;
+    case 'z': res = c == 0; break;
     default: return cl == c;
     }
     return c_upper(cl) ? !res : res;
@@ -339,7 +343,7 @@ inline void push_captures(MatchState& ms, std::size_t level, const char* s, cons
         if (level == 0) {
             out.push_back(Value(whole.substr(static_cast<std::size_t>(s - ms.src_init),
                                              static_cast<std::size_t>(e - s))));
-        } else if (ms.cap(i).len == kCapPosition) {
+        } else if (ms.completed_capture(i).len == kCapPosition) {
             out.push_back(Value(static_cast<std::int64_t>(ms.cap(i).init) + 1));
         } else {
             out.push_back(Value(whole.substr(static_cast<std::size_t>(ms.cap(i).init),
@@ -505,14 +509,15 @@ inline ResultList find_aux(State&, std::span<const Value> args, Span where, bool
 inline ResultList find_fn(State& s, std::span<const Value> a, Span w) { return find_aux(s, a, w, true); }
 inline ResultList match_fn(State& s, std::span<const Value> a, Span w) { return find_aux(s, a, w, false); }
 
-/// `string.gmatch(s, p)`: returns the iterator, a per-loop state table holding
-/// `s`, `p`, `pos` and `last`, and nil. The state is an ordinary Lua table, so
-/// it is owned by the heap and disappears with the loop; no host pointer
-/// survives and `break` simply drops it.
+/// `string.gmatch(s, p [, init])`: returns an iterator with heap-owned state.
 inline ResultList gmatch_fn(State& state, std::span<const Value> args, Span where) {
     const std::string subject = stdlib::detail::check_string(args, 0, "gmatch", where);
     const std::string pattern = stdlib::detail::check_string(args, 1, "gmatch", where);
-    const Value iter = native_seams::callable(state, native_seams::kIterGmatch, where);
+    const auto init = stdlib::detail::posrelat(
+        stdlib::detail::opt_integer(args, 2, "gmatch", 1, where), subject.size());
+    const auto* closure = state.find_multi_function(native_seams::kGmatchClosure);
+    const Value iter = closure == nullptr
+                           ? native_seams::callable(state, native_seams::kIterGmatch, where) : Value();
     if (!stdlib::detail::table_seam_present(state))
         stdlib::detail::unsupported(where, "string.gmatch",
                                     "table storage is not attached to this State "
@@ -521,8 +526,12 @@ inline ResultList gmatch_fn(State& state, std::span<const Value> args, Span wher
     const Value loop_state = stdlib::detail::table_new(state, where);
     stdlib::detail::table_set(state, loop_state, keys[0], Value(subject), where);
     stdlib::detail::table_set(state, loop_state, keys[1], Value(pattern), where);
-    stdlib::detail::table_set(state, loop_state, keys[2], Value(std::int64_t(0)), where);
+    stdlib::detail::table_set(state, loop_state, keys[2], Value(std::max(std::int64_t{1}, init) - 1), where);
     stdlib::detail::table_set(state, loop_state, keys[3], Value(std::int64_t(-1)), where);
+    if (closure != nullptr) {
+        const Value captured[] = {loop_state};
+        return (*closure)(state, std::span<const Value>(captured, 1), where).to_vector();
+    }
     return ResultList{iter, loop_state, Value()};
 }
 
@@ -542,9 +551,8 @@ inline ResultList gmatch_iter_fn(State& state, std::span<const Value> args, Span
     if (subject == nullptr || pattern == nullptr)
         stdlib::detail::runtime_error(where, "invalid gmatch iterator state");
     std::int64_t pos = 0;
-    if (!tointeger(pos_value, pos) || pos < 0 ||
-        static_cast<std::uint64_t>(pos) > subject->size())
-        pos = 0;
+    if (!tointeger(pos_value, pos) || pos < 0) pos = 0;
+    if (static_cast<std::uint64_t>(pos) > subject->size()) return {};
     std::int64_t last = -1;
     if (!tointeger(last_value, last)) last = -1;
 
@@ -592,7 +600,7 @@ inline void add_replacement_string(MatchState& ms, std::string& out, const char*
             if (static_cast<std::size_t>(idx) >= ms.level) {
                 if (idx != 0) ms.fail("invalid capture index %" + std::to_string(idx + 1));
                 out.append(s, static_cast<std::size_t>(e - s));
-            } else if (ms.cap(static_cast<std::size_t>(idx)).len == pat::kCapPosition) {
+            } else if (ms.completed_capture(static_cast<std::size_t>(idx)).len == pat::kCapPosition) {
                 out += num2str(static_cast<std::int64_t>(ms.cap(static_cast<std::size_t>(idx)).init) + 1);
             } else {
                 out.append(subject, static_cast<std::size_t>(ms.cap(static_cast<std::size_t>(idx)).init),
@@ -636,6 +644,7 @@ inline ResultList gsub_fn(State& state, std::span<const Value> args, Span where)
     const char* src = ms.src_init;
     const char* last_end = nullptr;
     std::int64_t count = 0;
+    bool substituted = false;
     while (count < max_s) {
         ms.level = 0;
         ms.matchdepth = pat::kMaxMatchCalls;
@@ -646,6 +655,7 @@ inline ResultList gsub_fn(State& state, std::span<const Value> args, Span where)
             ++count;
             last_end = e;
             if (repl_is_string) {
+                substituted = true;
                 add_replacement_string(ms, out, src, e, replacement, subject);
             } else if (repl_is_function) {
                 // The replacement receives the captures (or the whole match
@@ -667,6 +677,7 @@ inline ResultList gsub_fn(State& state, std::span<const Value> args, Span where)
                         stdlib::detail::runtime_error(
                             where, "invalid replacement value (a " +
                                        std::string(first.type()) + ")");
+                    substituted = true;
                     out += text;
                 } else {
                     stdlib::detail::runtime_error(
@@ -678,13 +689,15 @@ inline ResultList gsub_fn(State& state, std::span<const Value> args, Span where)
                 if (ms.level == 0) {
                     key = Value(subject.substr(static_cast<std::size_t>(src - ms.src_init),
                                                static_cast<std::size_t>(e - src)));
-                } else if (ms.cap(0).len == pat::kCapPosition) {
+                } else if (ms.completed_capture(0).len == pat::kCapPosition) {
                     key = Value(static_cast<std::int64_t>(ms.cap(0).init) + 1);
                 } else {
                     key = Value(subject.substr(static_cast<std::size_t>(ms.cap(0).init),
                                                static_cast<std::size_t>(ms.cap(0).len)));
                 }
-                const Value value = stdlib::detail::table_get(state, repl, key, where);
+                Value value;
+                if (!native_seams::index_read(state, repl, key, value, where))
+                    value = stdlib::detail::table_get(state, repl, key, where);
                 if (!value.truthy()) {
                     out.append(src, static_cast<std::size_t>(e - src));
                 } else {
@@ -692,6 +705,7 @@ inline ResultList gsub_fn(State& state, std::span<const Value> args, Span where)
                     if (!value_tostring(value, text))
                         stdlib::detail::runtime_error(where, "invalid replacement value (a " +
                                                          std::string(value.type()) + ")");
+                    substituted = true;
                     out += text;
                 }
             }
@@ -705,6 +719,7 @@ inline ResultList gsub_fn(State& state, std::span<const Value> args, Span where)
         }
         if (anchor) break;
     }
+    if (!substituted && args[0].is_string()) return ResultList{args[0], Value(count)};
     out.append(src, static_cast<std::size_t>(ms.src_end - src));
     return ResultList{Value(std::move(out)), Value(count)};
 }
@@ -741,7 +756,8 @@ inline std::string snprintf_double(Span where, const std::string& form, double v
     return out;
 }
 
-inline std::string snprintf_str(Span where, const std::string& form, const char* value) {
+template<class T>
+inline std::string snprintf_pointer_arg(Span where, const std::string& form, T* value) {
     const int n = std::snprintf(nullptr, 0, form.c_str(), value);
     if (n < 0) throw Error(where, "invalid conversion to 'format'");
     std::string out(static_cast<std::size_t>(n) + 1, '\0');
@@ -779,7 +795,6 @@ inline Spec parse_spec(Span where, std::string_view f, std::size_t start) {
         out.head.push_back(f[p++]);
         ++flags;
     }
-    if (flags >= 6) bad_spec(where, f, start);
     int digits = 0;
     while (p < f.size() && f[p] >= '0' && f[p] <= '9' && digits < 2) {
         out.head.push_back(f[p++]);
@@ -797,6 +812,12 @@ inline Spec parse_spec(Span where, std::string_view f, std::size_t start) {
     }
     if (p >= f.size()) bad_spec(where, f, start);
     out.conv = f[p++];
+    if (out.conv == 'p') {
+        // Lua 5.4.9 getformat reserves ten bytes of its 32-byte buffer.
+        if (p - start - 1 >= 22) throw Error(where, "invalid format (too long)");
+    } else if (flags >= 6) {
+        bad_spec(where, f, start);
+    }
     out.has_modifier = out.head.size() > 1;
     return out;
 }
@@ -848,7 +869,7 @@ inline void add_literal(std::string& out, const Value& v, Span where) {
 
 }  // namespace pat
 
-inline ResultList format_fn(State&, std::span<const Value> args, Span where) {
+inline ResultList format_fn(State& state, std::span<const Value> args, Span where) {
     const std::string_view f = "format";
     const std::string format = stdlib::detail::check_string(args, 0, f, where);
     std::string out;
@@ -892,6 +913,23 @@ inline ResultList format_fn(State&, std::span<const Value> args, Span where) {
             out += pat::snprintf_double(where, spec.head + spec.conv, d);
             break;
         }
+        case 'p': {
+            const auto width = spec.head.find_first_not_of('-', 1);
+            if (width != std::string::npos &&
+                (spec.head[width] == '0' ||
+                 spec.head.find_first_not_of("0123456789", width) != std::string::npos))
+                throw Error(where, "invalid conversion specification: '" + spec.head + "p'");
+            const Value& value = args[value_index];
+            const void* pointer = value.as_object();
+            if (const auto* light = value.as_light_userdata())
+                pointer = reinterpret_cast<void*>(static_cast<std::uintptr_t>(*light));
+            if (const auto* text = value.as_string())
+                pointer = text->size() <= Value::short_string_limit
+                    ? state.short_string_identity(*text, where) : value.long_string_identity();
+            out += pointer ? pat::snprintf_pointer_arg(where, spec.head + "p", const_cast<void*>(pointer))
+                           : pat::snprintf_pointer_arg(where, spec.head + "s", "(null)");
+            break;
+        }
         case 'q': {
             if (spec.has_modifier)
                 throw Error(where, "specifier '%q' cannot have modifiers");
@@ -899,12 +937,16 @@ inline ResultList format_fn(State&, std::span<const Value> args, Span where) {
             break;
         }
         case 's': {
-            const Value& v = stdlib::detail::arg(args, value_index);
-            std::string text;
-            if (!value_tostring(v, text))
-                stdlib::detail::unsupported(where, "string.format",
-                                            "a heap object needs the object model for %s");
-            out += pat::snprintf_str(where, spec.head + "s", text.c_str());
+            const Value rendered = stdlib::detail::display_string(
+                state, args[value_index], "string.format", where);
+            const std::string& text = *rendered.as_string();
+            if (!spec.has_modifier) {
+                out += text;
+                break;
+            }
+            if (text.find('\0') != std::string::npos)
+                stdlib::detail::arg_error(where, f, arg, "string contains zeros");
+            out += pat::snprintf_pointer_arg(where, spec.head + "s", text.c_str());
             break;
         }
         default:
@@ -1299,6 +1341,14 @@ inline ResultList unpack_fn(State&, std::span<const Value> args, Span where) {
 
 inline bool dispatch(std::string_view name, State& state, std::span<const Value> args, Span where,
                      ResultList& out) {
+    if (name == "string.dump") {
+        if (!as_function_object(stdlib::detail::arg(args, 0)))
+            stdlib::detail::type_error(where, "dump", 1, "function", stdlib::detail::arg_type(args, 0));
+        const auto* dump = state.find_multi_function("__ccamr.string.dump");
+        if (!dump) stdlib::detail::unsupported(where, "string.dump", "no attached VM");
+        out = (*dump)(state, args, where).to_vector();
+        return true;
+    }
     if (name == "string.len") { out = len_fn(state, args, where); return true; }
     if (name == "string.sub") { out = sub_fn(state, args, where); return true; }
     if (name == "string.upper") { out = upper_fn(state, args, where); return true; }

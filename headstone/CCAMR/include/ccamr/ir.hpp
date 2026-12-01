@@ -16,7 +16,8 @@
 /// `format_module` is canonical, byte-stable and re-parsed by
 /// `parse_module`; it is the serialization-independent interchange form.
 /// `lower` resolves locals, upvalues, labels and globals (`_ENV`), keeps every
-/// source span, and reports structured errors instead of guessing.
+/// source span, and reports structured errors instead of guessing. Scope
+/// exits detach captured locals before reusing their registers.
 ///
 /// Metatable-aware `method` lowering keeps method calls visible in the IR
 /// instead of folding them into a plain `call`; the remaining metatable and
@@ -34,7 +35,6 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
-#include <unordered_set>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -108,7 +108,7 @@ enum class Op : std::uint8_t {
     tbc,        // R                       mark R to-be-closed
     error_,     // R                       raise R
     yield,      // R N                     yield N values from R (N=-1: open)
-    safepoint,  // U                       GC safepoint; U indexes gc_roots
+    safepoint,  // U, aux                  GC root range; aux=1 clears slots above it
     // Control flow terminators.
     jmp,        // J                       goto block J
     branch,     // R J J                   if truthy(R) goto J else goto J
@@ -125,6 +125,8 @@ enum class Op : std::uint8_t {
     getmetatable,  // D R               D = raw metatable of R (no metamethod)
     setmetatable,  // R R               raw metatable of the first operand = second
     resume,        // D R c=N aux=nargv D..D+N-1 = resume thread R with N args
+    forprep,       // D R               prepare R..R+2, D = whether to enter
+    forloop,       // D R               advance R..R+2, D = whether to repeat
     count
 };
 
@@ -154,6 +156,7 @@ struct Instr {
     Op op = Op::nop;
     std::int32_t a = 0, b = 0, c = 0, aux = 0;
     Span span;
+    std::uint32_t diagnostic = 0;  // 1-based index into Proto::operand_names
 };
 
 /// Number of results used to request or pass "all values".
@@ -206,6 +209,7 @@ struct Proto {
     std::vector<GcRoot> gc_roots;
     std::vector<Block> blocks;
     Span span;
+    std::vector<diagnostic_detail::OperandNames> operand_names;
 };
 
 struct Module {
@@ -271,7 +275,7 @@ inline const OpInfo& op_info(Op op) noexcept {
         {"tbc", Role::reg_r, Role::none, Role::none, false, false},
         {"error", Role::reg_r, Role::none, Role::none, true, false},
         {"yield", Role::reg_r, Role::nresults, Role::none, false, false},
-        {"safepoint", Role::upval, Role::none, Role::none, false, false},
+        {"safepoint", Role::none, Role::none, Role::none, false, false},
         {"jmp", Role::block, Role::none, Role::none, true, false},
         {"branch", Role::reg_r, Role::block, Role::block2, true, false},
         {"return", Role::reg_r, Role::nresults, Role::none, true, false},
@@ -281,6 +285,8 @@ inline const OpInfo& op_info(Op op) noexcept {
         {"getmetatable", Role::reg_d, Role::reg_r, Role::none, false, true},
         {"setmetatable", Role::reg_r, Role::reg_r, Role::none, false, false},
         {"resume", Role::reg_d, Role::reg_r, Role::nresults, false, true},
+        {"forprep", Role::reg_d, Role::reg_r, Role::none, false, true},
+        {"forloop", Role::reg_d, Role::reg_r, Role::none, false, true},
     };
     static_assert(sizeof(table) / sizeof(table[0]) == static_cast<std::size_t>(Op::count),
                   "OpInfo table must list every opcode in enum order");
@@ -339,7 +345,7 @@ namespace ir {
 //   upvalue <i> <quoted-name> <parent_register|parent_upvalue> <index>
 //   root <i> <first> <count>
 //   block <id> label=<quoted>
-//   <op> <a> <b> <c> <aux>
+//   <op> <a> <b> <c> <aux> <span> [<kind> <quoted-name> <kind> <quoted-name>]
 //   endproto
 //   endmodule
 //
@@ -443,8 +449,15 @@ inline std::string format_module(const Module& module) {
             for (const Instr& instr : block.instructions) {
                 out += std::string("  ") + op_name(instr.op) + " " + std::to_string(instr.a) +
                        " " + std::to_string(instr.b) + " " + std::to_string(instr.c) + " " +
-                       std::to_string(instr.aux) + " " + text_detail::span_text(instr.span) +
-                       "\n";
+                       std::to_string(instr.aux) + " " + text_detail::span_text(instr.span);
+                if (instr.diagnostic != 0 && instr.diagnostic <= proto.operand_names.size()) {
+                    const auto& names = proto.operand_names[instr.diagnostic - 1];
+                    for (const auto* name : {&names.first, &names.second}) {
+                        out += " " + std::to_string(static_cast<unsigned>(name->kind)) + " " +
+                               text_detail::quote(name->text);
+                    }
+                }
+                out += "\n";
             }
         }
         out += "endproto\n";
@@ -761,12 +774,26 @@ inline TextParseResult parse_module(std::string_view text) {
         }
         if (block == nullptr) return fail("instruction outside a block");
         Instr instr;
-        if (fields.size() != 6 || !op_from_name(fields[0], instr.op) ||
+        if ((fields.size() != 6 && fields.size() != 10) || !op_from_name(fields[0], instr.op) ||
             !parse_i32(fields[1], instr.a) || !parse_i32(fields[2], instr.b) ||
             !parse_i32(fields[3], instr.c) || !parse_i32(fields[4], instr.aux) ||
             !parse_span(fields[5], instr.span))
             return fail("malformed instruction record");
         if (++instruction_count > kMaxInstrs) return fail("textual IR exceeds 100000 instructions");
+        if (fields.size() == 10) {
+            diagnostic_detail::OperandNames names;
+            std::size_t field = 6;
+            for (auto* name : {&names.first, &names.second}) {
+                std::uint64_t kind = 0;
+                if (!parse_u(fields[field++], kind) ||
+                    kind > static_cast<unsigned>(diagnostic_detail::NameKind::constant) ||
+                    !unquote(fields[field++], name->text))
+                    return fail("malformed operand names");
+                name->kind = static_cast<diagnostic_detail::NameKind>(kind);
+            }
+            proto->operand_names.push_back(std::move(names));
+            instr.diagnostic = static_cast<std::uint32_t>(proto->operand_names.size());
+        }
         block->instructions.push_back(instr);
     }
     if (!saw_module) return fail("missing module header");
@@ -787,7 +814,7 @@ namespace ir {
 
 enum class LowerErrorKind : std::uint8_t {
     unresolved_name,     // label/goto target or name that cannot be resolved
-    const_assignment,    // assignment to a `<const>` local
+    const_assignment,    // assignment to a `<const>` or `<close>` binding
     break_outside_loop,  // `break` with no enclosing loop
     unsupported,         // constructs this front end cannot represent
     limit,               // Limits exceeded
@@ -812,6 +839,7 @@ struct LowerError {
     /// Offending identifier, when the error is name-related.
     std::string name;
     std::string message;
+    std::size_t reported_line = 0;
 };
 
 struct LowerResult {
@@ -831,7 +859,13 @@ struct LocalVar {
     std::uint32_t reg = 0;
     bool const_ = false;
     bool close = false;
+    /// Captured by at least one inner closure: leaving its scope must emit a
+    /// `close` so the shared cell detaches before the register is reused.
+    bool captured = false;
 };
+
+/// Sentinel: the scope needs no `close` instruction.
+constexpr std::uint32_t kNoClose = 0xffffffffu;
 
 struct FuncState {
     Proto proto;
@@ -842,10 +876,12 @@ struct FuncState {
     std::uint32_t local_count = 0;
     std::uint32_t temp_next = 0;
     std::uint32_t max_reg = 0;
-    std::vector<std::uint32_t> loop_exits;
-    std::vector<std::uint32_t> loop_starts;
-    std::unordered_map<std::string, std::uint32_t> labels;
-    std::unordered_set<std::string> label_names;
+    struct LoopExit {
+        std::uint32_t block;
+        std::uint32_t first_local;
+    };
+    std::vector<LoopExit> loop_exits;
+    std::vector<std::unordered_map<std::string, std::uint32_t>> label_scopes;
     std::unordered_map<std::string, std::uint32_t> upvalues;
     std::uint32_t current = 0;
     bool terminated = true;
@@ -880,27 +916,6 @@ public:
         module_.main = 0;
     }
 
-    static void collect_labels(const ccamr::Block& block,
-                               std::unordered_set<std::string>& out) {
-        for (const StmtPtr& stmt : block.statements) {
-            switch (stmt->kind()) {
-            case StmtKind::label: out.insert(stmt->get<LabelStmt>()->name); break;
-            case StmtKind::do_: collect_labels(stmt->get<DoStmt>()->body, out); break;
-            case StmtKind::while_: collect_labels(stmt->get<WhileStmt>()->body, out); break;
-            case StmtKind::repeat: collect_labels(stmt->get<RepeatStmt>()->body, out); break;
-            case StmtKind::if_: {
-                const IfStmt& node = *stmt->get<IfStmt>();
-                for (const IfClause& clause : node.clauses) collect_labels(clause.body, out);
-                if (node.else_body) collect_labels(*node.else_body, out);
-                break;
-            }
-            case StmtKind::numeric_for: collect_labels(stmt->get<NumericForStmt>()->body, out); break;
-            case StmtKind::generic_for: collect_labels(stmt->get<GenericForStmt>()->body, out); break;
-            default: break;
-            }
-        }
-    }
-
     Module run(const Chunk& chunk) {
         // Prototype 0 is always the main chunk; it is variadic and receives
         // `_ENV` from the host (upvalue 0, documented in docs/ir.md).
@@ -910,11 +925,10 @@ public:
         fs.proto.name = "main";
         fs.proto.vararg = true;
         fs.proto.span = chunk.span;
-        add_env_upvalue(fs, nullptr);
+        add_upvalue(fs, "_ENV", UpvalueSource::parent_upvalue, 0);
         module_.protos[0] = Proto{};  // reserve the slot; filled by finish()
         enter(fs);
         fs.scopes.emplace_back();
-        collect_labels(chunk.body, fs.label_names);
         start_block(new_block(""));
         lower_block_contents(chunk.body);
         pop_scope();
@@ -922,7 +936,7 @@ public:
         fs.proto.num_registers = fs.max_reg < 1 ? 1 : fs.max_reg;
         if (fs.proto.num_registers > limits_.stack) fail(chunk.span, LowerErrorKind::limit, "",
                                                          "register file exceeds Limits::stack");
-        fs.proto.gc_roots.push_back({0, fs.proto.num_registers});
+        if (fs.proto.gc_roots.empty()) fs.proto.gc_roots.push_back({0, fs.proto.num_registers});
         module_.protos[0] = std::move(fs.proto);
         leave();
         return std::move(module_);
@@ -934,25 +948,12 @@ private:
     FuncState* fs_ = nullptr;
 
     [[noreturn]] void fail(Span span, LowerErrorKind kind, std::string name,
-                           std::string message) const {
-        throw LowerAbort{LowerError{span, kind, std::move(name), std::move(message)}};
+                           std::string message, std::size_t reported_line = 0) const {
+        throw LowerAbort{LowerError{span, kind, std::move(name), std::move(message), reported_line}};
     }
 
     void enter(FuncState& fs) { fs_ = &fs; }
     void leave() { fs_ = nullptr; }
-
-    static void add_env_upvalue(FuncState& fs, const FuncState* parent) {
-        Upvalue env;
-        env.name = "_ENV";
-        env.source = UpvalueSource::parent_upvalue;
-        env.index = 0;
-        if (parent != nullptr) {
-            auto it = parent->upvalues.find("_ENV");
-            env.index = it == parent->upvalues.end() ? 0 : it->second;
-        }
-        fs.upvalues["_ENV"] = 0;
-        fs.proto.upvalues.push_back(std::move(env));
-    }
 
     // --- registers and blocks ------------------------------------------------
 
@@ -977,15 +978,6 @@ private:
         return static_cast<std::uint32_t>(fs_->proto.blocks.size() - 1);
     }
 
-    std::uint32_t label_block(const std::string& name, Span span) {
-        auto it = fs_->labels.find(name);
-        if (it != fs_->labels.end()) return it->second;
-        const std::uint32_t id = new_block(name);
-        fs_->labels.emplace(name, id);
-        (void)span;
-        return id;
-    }
-
     void start_block(std::uint32_t id) {
         fs_->current = id;
         fs_->terminated = false;
@@ -1002,7 +994,8 @@ private:
     }
 
     void emit_op(Op op, Span span, std::int32_t a, std::int32_t b, std::int32_t c,
-                 std::int32_t aux) {
+                 std::int32_t aux, diagnostic_detail::Name first = {},
+                 diagnostic_detail::Name second = {}) {
         if (fs_->terminated)
             fail(span, LowerErrorKind::internal, "", "instruction emitted after terminator");
         Instr instr;
@@ -1014,6 +1007,12 @@ private:
         instr.span = span;
         if (++fs_->instruction_count > limits_.instructions)
             fail(span, LowerErrorKind::limit, "", "instruction count exceeds Limits::instructions");
+        if (first.kind != diagnostic_detail::NameKind::none ||
+            second.kind != diagnostic_detail::NameKind::none) {
+            auto& names = fs_->proto.operand_names;
+            names.push_back({std::move(first), std::move(second)});
+            instr.diagnostic = static_cast<std::uint32_t>(names.size());
+        }
         fs_->proto.blocks[fs_->current].instructions.push_back(instr);
     }
 
@@ -1052,16 +1051,23 @@ private:
 
     void push_scope() { fs_->scopes.emplace_back(); }
 
+    /// Minimum register of this scope's locals that are captured by an inner
+    /// closure or to-be-closed. `kNoClose` when the scope needs no `close`.
+    std::uint32_t scope_close_reg(std::uint32_t first = 0) const {
+        if (fs_->scopes.empty()) return kNoClose;
+        std::uint32_t reg = kNoClose;
+        for (const LocalVar& local : fs_->scopes.back())
+            if (local.reg >= first && (local.captured || local.close) && local.reg < reg)
+                reg = local.reg;
+        return reg;
+    }
+
     void pop_scope() {
         if (fs_->scopes.empty()) return;
-        auto& scope = fs_->scopes.back();
-        for (auto it = scope.rbegin(); it != scope.rend(); ++it) {
-            // A terminated block cannot take the close instruction; the VM's
-            // return/error unwinding closes every pending to-be-closed slot.
-            if (it->close && !fs_->terminated)
-                emit_op(Op::close, Span{}, static_cast<std::int32_t>(it->reg), 0, 0, 0);
-        }
-        fs_->local_count -= static_cast<std::uint32_t>(scope.size());
+        const std::uint32_t close_reg = scope_close_reg();
+        if (close_reg != kNoClose && !fs_->terminated)
+            emit_op(Op::close, Span{}, static_cast<std::int32_t>(close_reg), 0, 0, 0);
+        fs_->local_count -= static_cast<std::uint32_t>(fs_->scopes.back().size());
         fs_->scopes.pop_back();
         reset_temps();
     }
@@ -1083,17 +1089,33 @@ private:
             fail(span, LowerErrorKind::limit, name, "register file exceeds Limits::stack");
     }
 
-    const LocalVar* find_local(const FuncState& fs, const std::string& name) const {
+    template <class FunctionState>
+    auto find_local(FunctionState& fs, const std::string& name) const
+        -> decltype(&fs.scopes.front().front()) {
         for (auto scope = fs.scopes.rbegin(); scope != fs.scopes.rend(); ++scope)
             for (auto local = scope->rbegin(); local != scope->rend(); ++local)
                 if (local->name == name) return &*local;
         return nullptr;
     }
 
+    void require_writable_name(const std::string& name, Span span, std::size_t reported_line = 0) const {
+        for (const FuncState* scope = fs_; scope != nullptr; scope = scope->parent) {
+            if (const LocalVar* local = find_local(*scope, name)) {
+                if (local->const_)
+                    fail(span, LowerErrorKind::const_assignment, name,
+                         "attempt to assign to const variable '" + name + "'", reported_line);
+                return;
+            }
+        }
+    }
+
     bool resolve_upvalue(FuncState& fs, const std::string& name) {
         if (fs.parent == nullptr) return false;
         FuncState& parent = *fs.parent;
-        if (const LocalVar* local = find_local(parent, name)) {
+        if (LocalVar* local = find_local(parent, name)) {
+            // The cell this closure shares outlives the local's scope: mark it
+            // so every exit from that scope detaches the cell.
+            local->captured = true;
             add_upvalue(fs, name, UpvalueSource::parent_register, local->reg);
             return true;
         }
@@ -1126,23 +1148,30 @@ private:
     NameRef resolve(const std::string& name, Span span) {
         if (const LocalVar* local = find_local(*fs_, name))
             return NameRef{NameKind::local, local->reg};
-        if (fs_->parent != nullptr && resolve_upvalue(*fs_, name)) {
-            auto found = fs_->upvalues.find(name);
-            if (found != fs_->upvalues.end())
-                return NameRef{NameKind::upvalue, found->second};
-        }
+        if (const auto found = fs_->upvalues.find(name); found != fs_->upvalues.end())
+            return NameRef{NameKind::upvalue, found->second};
+        if (resolve_upvalue(*fs_, name))
+            return NameRef{NameKind::upvalue, fs_->upvalues.at(name)};
         // Anything not lexically bound is a global: `_ENV.name`.
-        if (fs_->upvalues.find("_ENV") == fs_->upvalues.end())
+        if (find_local(*fs_, "_ENV") == nullptr &&
+            fs_->upvalues.find("_ENV") == fs_->upvalues.end() &&
+            !resolve_upvalue(*fs_, "_ENV"))
             fail(span, LowerErrorKind::unresolved_name, name,
                  "global name requires an _ENV upvalue that this prototype does not have");
         return NameRef{NameKind::global, 0};
     }
 
     std::uint32_t env_register() {
+        if (const LocalVar* env = find_local(*fs_, "_ENV")) return env->reg;
         const std::uint32_t reg = alloc_one();
         emit_op(Op::getupval, Span{}, static_cast<std::int32_t>(reg),
                 static_cast<std::int32_t>(fs_->upvalues.at("_ENV")), 0, 0);
         return reg;
+    }
+
+    diagnostic_detail::Name environment_name() const {
+        using Kind = diagnostic_detail::NameKind;
+        return {find_local(*fs_, "_ENV") ? Kind::local : Kind::upvalue, "_ENV"};
     }
 
     void load_name(const NameRef& ref, const std::string& name, Span span, std::uint32_t dst) {
@@ -1160,7 +1189,7 @@ private:
             const std::uint32_t env = env_register();
             emit_op(Op::getfield, span, static_cast<std::int32_t>(dst),
                     static_cast<std::int32_t>(env), static_cast<std::int32_t>(string_constant(name)),
-                    0);
+                    0, environment_name());
             break;
         }
         }
@@ -1181,7 +1210,7 @@ private:
             const std::uint32_t env = env_register();
             emit_op(Op::setfield, span, static_cast<std::int32_t>(env),
                     static_cast<std::int32_t>(string_constant(name)),
-                    static_cast<std::int32_t>(src), 0);
+                    static_cast<std::int32_t>(src), 0, environment_name());
             break;
         }
         }
@@ -1201,11 +1230,8 @@ private:
         child.proto.name = std::move(name);
         child.proto.vararg = fn.vararg;
         child.proto.span = fn.span;
-        const FuncState* outer = fs_;
-        add_env_upvalue(child, outer);
         enter(child);
         child.scopes.emplace_back();
-        collect_labels(fn.body, child.label_names);
         start_block(new_block(""));
         if (fn.method) {
             Span self_span = fn.params_span;
@@ -1220,7 +1246,8 @@ private:
         child.proto.num_registers = child.max_reg < 1 ? 1 : child.max_reg;
         if (child.proto.num_registers > limits_.stack)
             fail(fn.span, LowerErrorKind::limit, "", "register file exceeds Limits::stack");
-        child.proto.gc_roots.push_back({0, child.proto.num_registers});
+        if (child.proto.gc_roots.empty())
+            child.proto.gc_roots.push_back({0, child.proto.num_registers});
         leave();
         fs_ = saved;
         module_.protos[index] = std::move(child.proto);
@@ -1229,14 +1256,59 @@ private:
 
     /// Emit a fresh block plus `return 0` when the body fell through.
     void finish(FuncState& fs) {
-        (void)fs;
         if (!fs_->terminated) {
             terminate(Op::return_, Span{}, 0, 0, 0, 0);
             reset_temps();
         }
+        // Gotos can jump over a scope's normal CLOSE, including backward
+        // within one block of source. Label blocks now have their final local
+        // counts, so close the slots abandoned by each outgoing edge.
+        for (Block& block : fs.proto.blocks) {
+            if (block.instructions.empty()) continue;
+            const Instr jump = block.instructions.back();
+            if (jump.op != Op::jmp || jump.aux != 1) continue;
+            const std::uint32_t first = fs.proto.blocks[jump.a].local_base;
+            if (first >= static_cast<std::uint32_t>(jump.c)) continue;
+            if (++fs.instruction_count > limits_.instructions)
+                fail(jump.span, LowerErrorKind::limit, "", "instruction count exceeds Limits::instructions");
+            block.instructions.insert(block.instructions.end() - 1,
+                                      Instr{Op::close, static_cast<std::int32_t>(first),
+                                            0, 0, 0, jump.span});
+        }
     }
 
     // --- expressions ---------------------------------------------------------
+
+    // This describes the operand at the use site, never a value sampled from
+    // another slot (distinct variables can hold exactly the same value).
+    diagnostic_detail::Name operand_name(const NameRef& ref, const std::string& name) const {
+        using Kind = diagnostic_detail::NameKind;
+        switch (ref.kind) {
+        case NameKind::local: return {Kind::local, name};
+        case NameKind::upvalue: return {Kind::upvalue, name};
+        case NameKind::global: return {Kind::global, name};
+        }
+        return {};
+    }
+
+    diagnostic_detail::Name operand_name(const Expr& expr) {
+        using Kind = diagnostic_detail::NameKind;
+        if (const auto* paren = expr.get<ParenExpr>()) return operand_name(*paren->inner);
+        if (const auto* name = expr.get<NameExpr>())
+            return operand_name(resolve(name->name, expr.span), name->name);
+        if (const auto* index = expr.get<IndexExpr>()) {
+            const Expr* key = index->key.get();
+            while (const auto* paren = key->get<ParenExpr>()) key = paren->inner.get();
+            if (const auto* string = key->get<StringLit>())
+                return {Kind::field, string->bytes};
+            if (index->dot) return {Kind::field, key->get<NameExpr>()->name};
+            const auto* integer = key->get<IntLit>();
+            if (integer && integer->value >= 0 && integer->value <= 255)
+                return {Kind::field, "integer index"};
+            return {Kind::field, "?"};
+        }
+        return {};
+    }
 
     std::uint32_t eval_expr(const Expr& expr) {
         const std::uint32_t dst = alloc_one();
@@ -1245,9 +1317,12 @@ private:
     }
 
     void emit_safepoint(Span span) {
-        // Root 0 conservatively covers the whole register file and is installed
-        // by add_proto/run, so this is valid for every prototype.
-        emit_op(Op::safepoint, span, 0, 0, 0, 0);
+        // The live prefix includes locals, current expression temporaries and
+        // fixed call arguments. Open results use a separate rooted list.
+        auto& roots = fs_->proto.gc_roots;
+        if (roots.empty() || roots.back().count != fs_->temp_next)
+            roots.push_back({0, fs_->temp_next});
+        emit_op(Op::safepoint, span, static_cast<std::int32_t>(roots.size() - 1), 0, 0, 1);
     }
 
     void eval_expr_to(const Expr& expr, std::uint32_t dst) {
@@ -1315,7 +1390,9 @@ private:
             case TokenKind::kw_not: op = Op::not_; break;
             default: fail(expr.span, LowerErrorKind::unsupported, "", "unknown unary operator");
             }
-            emit_op(op, expr.span, static_cast<std::int32_t>(dst), static_cast<std::int32_t>(src), 0, 0);
+            const Span where{un.operator_position, expr.span.end};
+            emit_op(op, where, static_cast<std::int32_t>(dst), static_cast<std::int32_t>(src),
+                    0, 0, op == Op::not_ ? diagnostic_detail::Name{} : operand_name(*un.operand));
             break;
         }
         case ExprKind::binary: {
@@ -1327,29 +1404,34 @@ private:
             const std::uint32_t lhs = eval_expr(*bin.lhs);
             const std::uint32_t rhs = eval_expr(*bin.rhs);
             Op op = binary_op(bin.op, expr.span);
-            emit_op(op, expr.span, static_cast<std::int32_t>(dst), static_cast<std::int32_t>(lhs),
-                    static_cast<std::int32_t>(rhs), 0);
+            const bool comparison = op == Op::eq || op == Op::ne || op == Op::lt ||
+                                    op == Op::le || op == Op::gt || op == Op::ge;
+            const Span where{comparison ? expr.span.end : bin.operator_position, expr.span.end};
+            emit_op(op, where, static_cast<std::int32_t>(dst), static_cast<std::int32_t>(lhs),
+                    static_cast<std::int32_t>(rhs), 0, operand_name(*bin.lhs), operand_name(*bin.rhs));
             break;
         }
         case ExprKind::index: {
             const IndexExpr& idx = *expr.get<IndexExpr>();
             const std::uint32_t object = eval_expr(*idx.object);
+            const Span where{expr.span.end, expr.span.end};
             if (idx.dot || idx.key->kind() == ExprKind::string) {
                 const std::string& key = idx.key->kind() == ExprKind::string
                                              ? idx.key->get<StringLit>()->bytes
                                              : idx.key->get<NameExpr>()->name;
-                emit_op(Op::getfield, expr.span, static_cast<std::int32_t>(dst),
+                emit_op(Op::getfield, where, static_cast<std::int32_t>(dst),
                         static_cast<std::int32_t>(object),
-                        static_cast<std::int32_t>(string_constant(key)), 0);
+                        static_cast<std::int32_t>(string_constant(key)), 0, operand_name(*idx.object));
             } else if (idx.key->kind() == ExprKind::integer) {
                 const std::int64_t key = idx.key->get<IntLit>()->value;
-                emit_op(Op::getindex, expr.span, static_cast<std::int32_t>(dst),
+                emit_op(Op::getindex, where, static_cast<std::int32_t>(dst),
                         static_cast<std::int32_t>(object),
-                        static_cast<std::int32_t>(int_constant(key)), 0);
+                        static_cast<std::int32_t>(int_constant(key)), 0, operand_name(*idx.object));
             } else {
                 const std::uint32_t key = eval_expr(*idx.key);
-                emit_op(Op::gettable, expr.span, static_cast<std::int32_t>(dst),
-                        static_cast<std::int32_t>(object), static_cast<std::int32_t>(key), 0);
+                emit_op(Op::gettable, where, static_cast<std::int32_t>(dst),
+                        static_cast<std::int32_t>(object), static_cast<std::int32_t>(key), 0,
+                        operand_name(*idx.object));
             }
             break;
         }
@@ -1448,6 +1530,7 @@ private:
 
     void emit_call(const CallExpr& call, Span span, std::uint32_t result_base, int nresults,
                    int& produced) {
+        const Span where{call.arguments_position, span.end};
         const std::uint32_t nargs = static_cast<std::uint32_t>(call.args.size());
         const std::uint32_t block = alloc(nargs + 1);
         eval_expr_to(*call.callee, block);
@@ -1457,17 +1540,20 @@ private:
         const bool open_args = list_ends_multret(call.args);
         eval_list_to(call.args, block + 1, static_cast<int>(nargs), got, open_args);
         emit_safepoint(span);
-        emit_op(Op::call, span, static_cast<std::int32_t>(result_base),
+        emit_op(Op::call, where, static_cast<std::int32_t>(result_base),
                 static_cast<std::int32_t>(block), nresults,
-                static_cast<std::int32_t>(open_args ? kMulti : static_cast<std::int32_t>(nargs)));
+                static_cast<std::int32_t>(open_args ? kMulti : static_cast<std::int32_t>(nargs)),
+                operand_name(*call.callee));
         produced = nresults < 0 ? kMulti : nresults;
     }
 
     void emit_method_call(const MethodCallExpr& call, Span span, std::uint32_t result_base,
                           int nresults, int& produced) {
+        const Span where{call.arguments_position, span.end};
         const std::uint32_t nargs = static_cast<std::uint32_t>(call.args.size()) + 1;  // self
         const std::uint32_t block = alloc(nargs + 1);
-        if (nresults == 1 && !list_ends_multret(call.args)) {
+        if (nresults == 1 && !list_ends_multret(call.args) &&
+            call.method_span.end.line == where.begin.line) {
             // Single-result method call: one metatable-aware `method`
             // instruction (D = result, R = object slot, K = method name,
             // aux = explicit argument count). Self is passed from `R`.
@@ -1475,24 +1561,26 @@ private:
             int got = 0;
             eval_list_to(call.args, block + 2, static_cast<int>(nargs) - 1, got, false);
             emit_safepoint(span);
-            emit_op(Op::method, span, static_cast<std::int32_t>(result_base),
+            emit_op(Op::method, where, static_cast<std::int32_t>(result_base),
                     static_cast<std::int32_t>(block + 1),
                     static_cast<std::int32_t>(string_constant(call.method)),
-                    static_cast<std::int32_t>(nargs) - 1);
+                    static_cast<std::int32_t>(nargs) - 1,
+                    operand_name(*call.object), {diagnostic_detail::NameKind::method, call.method});
             produced = 1;
             return;
         }
         eval_expr_to(*call.object, block + 1);
-        emit_op(Op::getfield, span, static_cast<std::int32_t>(block),
+        emit_op(Op::getfield, call.method_span, static_cast<std::int32_t>(block),
                 static_cast<std::int32_t>(block + 1),
-                static_cast<std::int32_t>(string_constant(call.method)), 0);
+                static_cast<std::int32_t>(string_constant(call.method)), 0, operand_name(*call.object));
         int got = 0;
         const bool open_args = list_ends_multret(call.args);
         eval_list_to(call.args, block + 2, static_cast<int>(nargs) - 1, got, open_args);
         emit_safepoint(span);
-        emit_op(Op::call, span, static_cast<std::int32_t>(result_base),
+        emit_op(Op::call, where, static_cast<std::int32_t>(result_base),
                 static_cast<std::int32_t>(block), nresults,
-                static_cast<std::int32_t>(open_args ? kMulti : static_cast<std::int32_t>(nargs)));
+                static_cast<std::int32_t>(open_args ? kMulti : static_cast<std::int32_t>(nargs)),
+                {diagnostic_detail::NameKind::method, call.method});
         produced = nresults < 0 ? kMulti : nresults;
     }
 
@@ -1605,8 +1693,42 @@ private:
         pop_scope();
     }
 
-    void lower_block_contents(const ccamr::Block& block) {
-        for (const StmtPtr& stmt : block.statements) lower_stmt(*stmt);
+    void lower_block_contents(const ccamr::Block& block, bool has_trailing_condition = false) {
+        std::unordered_map<std::string, std::uint32_t> labels;
+        std::size_t trailing_start = 0;
+        for (std::size_t i = 0; i < block.statements.size(); ++i) {
+            const Stmt& stmt = *block.statements[i];
+            if (const auto* label = stmt.get<LabelStmt>()) {
+                // Only labels directly in this source block are visible here.
+                // A qualified IR name also distinguishes sibling labels.
+                if (labels.find(label->name) != labels.end())
+                    fail(stmt.span, LowerErrorKind::unresolved_name, label->name,
+                         "duplicate label '" + label->name + "'");
+                const auto id = new_block(label->name + "." + std::to_string(fs_->proto.blocks.size()));
+                labels.emplace(label->name, id);
+            } else if (stmt.kind() != StmtKind::empty) {
+                trailing_start = i + 1;
+            }
+        }
+        fs_->label_scopes.push_back(std::move(labels));
+        const std::uint32_t first = fs_->local_count;
+        for (std::size_t i = 0; i < block.statements.size(); ++i) {
+            const Stmt& stmt = *block.statements[i];
+            if (i == trailing_start && !has_trailing_condition && first < fs_->local_count) {
+                // A label at the end of a block is outside its body locals.
+                // Close them on the fallthrough edge; gotos close on their
+                // own edges in finish().
+                const std::uint32_t close_reg = scope_close_reg(first);
+                if (close_reg != kNoClose && !fs_->terminated)
+                    emit_op(Op::close, stmt.span, static_cast<std::int32_t>(close_reg), 0, 0, 0);
+                auto& locals = fs_->scopes.back();
+                while (!locals.empty() && locals.back().reg >= first) locals.pop_back();
+                fs_->local_count = first;
+                reset_temps();
+            }
+            lower_stmt(stmt);
+        }
+        fs_->label_scopes.pop_back();
     }
 
     void lower_stmt(const Stmt& stmt) {
@@ -1639,14 +1761,15 @@ private:
         eval_list_to(local.values, base, static_cast<int>(count), produced);
         for (std::uint32_t i = 0; i < count; ++i) {
             const LocalDecl& decl = local.names[i];
-            add_local(decl.name, decl.attr == LocalAttr::const_, decl.attr == LocalAttr::close,
+            add_local(decl.name, decl.attr != LocalAttr::none, decl.attr == LocalAttr::close,
                       decl.span);
             const std::uint32_t target = fs_->local_count - 1;
             if (target != base + i)
                 emit_op(Op::move, decl.span, static_cast<std::int32_t>(target),
                         static_cast<std::int32_t>(base + i), 0, 0);
             if (decl.attr == LocalAttr::close)
-                emit_op(Op::tbc, decl.span, static_cast<std::int32_t>(target), 0, 0, 0);
+                emit_op(Op::tbc, Span{span.end, span.end}, static_cast<std::int32_t>(target), 0, 0, 0,
+                        {diagnostic_detail::NameKind::local, decl.name});
         }
     }
 
@@ -1658,28 +1781,27 @@ private:
         std::uint32_t key_register = 0;
         std::uint32_t key_constant = 0;
         Op index_op = Op::settable;
-        Span span;
+        diagnostic_detail::Name object_name;
     };
 
     void lower_assign(const AssignStmt& assign, Span span) {
         continue_block(span);
         std::vector<StoreTarget> targets;
         targets.reserve(assign.targets.size());
-        for (const ExprPtr& target : assign.targets) {
+        for (std::size_t i = 0; i < assign.targets.size(); ++i) {
+            const auto& target = assign.targets[i];
             StoreTarget store;
-            store.span = target->span;
             if (target->kind() == ExprKind::name) {
                 const std::string& name = target->get<NameExpr>()->name;
-                const LocalVar* local = find_local(*fs_, name);
-                if (local != nullptr && local->const_)
-                    fail(target->span, LowerErrorKind::const_assignment, name,
-                         "attempt to assign to const variable '" + name + "'");
+                require_writable_name(name, target->span,
+                                      i < assign.target_follow_lines.size() ? assign.target_follow_lines[i] : 0);
                 store.name = resolve(name, target->span);
                 store.name_text = name;
             } else if (target->kind() == ExprKind::index) {
                 const IndexExpr& idx = *target->get<IndexExpr>();
                 store.is_index = true;
                 store.table = eval_expr(*idx.object);
+                store.object_name = operand_name(*idx.object);
                 if (idx.dot || idx.key->kind() == ExprKind::string) {
                     const std::string& key = idx.key->kind() == ExprKind::string
                                                  ? idx.key->get<StringLit>()->bytes
@@ -1706,16 +1828,17 @@ private:
         for (std::size_t i = targets.size(); i-- > 0;) {
             const StoreTarget& store = targets[i];
             const std::uint32_t value = base + static_cast<std::uint32_t>(i);
+            const Span where{span.end, span.end};
             if (!store.is_index) {
-                store_name(store.name, store.name_text, store.span, value);
+                store_name(store.name, store.name_text, where, value);
             } else if (store.index_op == Op::settable) {
-                emit_op(Op::settable, store.span, static_cast<std::int32_t>(store.table),
+                emit_op(Op::settable, where, static_cast<std::int32_t>(store.table),
                         static_cast<std::int32_t>(store.key_register),
-                        static_cast<std::int32_t>(value), 0);
+                        static_cast<std::int32_t>(value), 0, store.object_name);
             } else {
-                emit_op(store.index_op, store.span, static_cast<std::int32_t>(store.table),
+                emit_op(store.index_op, where, static_cast<std::int32_t>(store.table),
                         static_cast<std::int32_t>(store.key_constant),
-                        static_cast<std::int32_t>(value), 0);
+                        static_cast<std::int32_t>(value), 0, store.object_name);
             }
         }
     }
@@ -1777,11 +1900,9 @@ private:
         terminate(Op::branch, stmt.cond->span, static_cast<std::int32_t>(value),
                   static_cast<std::int32_t>(body), static_cast<std::int32_t>(exit), 0);
         start_block(body);
-        fs_->loop_exits.push_back(exit);
-        fs_->loop_starts.push_back(cond);
+        fs_->loop_exits.push_back({exit, fs_->local_count});
         lower_block(stmt.body);
         fs_->loop_exits.pop_back();
-        fs_->loop_starts.pop_back();
         if (!fs_->terminated) jump_to(cond, span);
         start_block(exit);
     }
@@ -1793,17 +1914,19 @@ private:
         const std::uint32_t exit = new_block("");
         jump_to(body, span);
         start_block(body);
-        fs_->loop_exits.push_back(exit);
-        fs_->loop_starts.push_back(cond);
+        fs_->loop_exits.push_back({exit, fs_->local_count});
         // The condition is inside the body's scope in Lua (`repeat ... until x`
         // can see the body locals), so the scope is popped after it is lowered.
         push_scope();
-        lower_block_contents(stmt.body);
+        lower_block_contents(stmt.body, true);
         if (!fs_->terminated) {
             jump_to(cond, span);
             start_block(cond);
             emit_safepoint(stmt.cond->span);
             const std::uint32_t value = eval_expr(*stmt.cond);
+            // The condition may read (or capture) the body locals, so close
+            // only after it: leaving the body detaches its cells before the
+            // branch repeats the body or exits the loop.
             pop_scope();
             terminate(Op::branch, stmt.cond->span, static_cast<std::int32_t>(value),
                       static_cast<std::int32_t>(exit), static_cast<std::int32_t>(body), 0);
@@ -1811,7 +1934,6 @@ private:
             pop_scope();
         }
         fs_->loop_exits.pop_back();
-        fs_->loop_starts.pop_back();
         start_block(exit);
     }
 
@@ -1834,59 +1956,40 @@ private:
         const std::uint32_t r_limit = fs_->local_count - 1;
         add_local("(for step)", false, false, stmt.var_span);
         const std::uint32_t r_step = fs_->local_count - 1;
-        // Lua keeps the loop control separate from the visible variable, so
-        // assigning to the variable inside the body cannot disturb iteration.
-        add_local("(for control)", false, false, stmt.var_span);
-        const std::uint32_t r_control = fs_->local_count - 1;
-        add_local(stmt.var, false, false, stmt.var_span);
-        const std::uint32_t r_var = fs_->local_count - 1;
         emit_op(Op::move, span, static_cast<std::int32_t>(r_init),
                 static_cast<std::int32_t>(init), 0, 0);
         emit_op(Op::move, span, static_cast<std::int32_t>(r_limit),
                 static_cast<std::int32_t>(limit), 0, 0);
         emit_op(Op::move, span, static_cast<std::int32_t>(r_step),
                 static_cast<std::int32_t>(step), 0, 0);
-        emit_op(Op::move, span, static_cast<std::int32_t>(r_control),
-                static_cast<std::int32_t>(init), 0, 0);
-        const std::uint32_t cond = new_block("");
-        const std::uint32_t positive = new_block("");
-        const std::uint32_t negative = new_block("");
+        reset_temps();
         const std::uint32_t body = new_block("");
         const std::uint32_t exit = new_block("");
-        jump_to(cond, span);
-        start_block(cond);
-        emit_safepoint(span);
-        const std::uint32_t zero = alloc_one();
-        emit_op(Op::loadk, span, static_cast<std::int32_t>(zero),
-                static_cast<std::int32_t>(int_constant(0)), 0, 0);
-        const std::uint32_t negative_step = alloc_one();
-        emit_op(Op::lt, span, static_cast<std::int32_t>(negative_step),
-                static_cast<std::int32_t>(r_step), static_cast<std::int32_t>(zero), 0);
-        terminate(Op::branch, span, static_cast<std::int32_t>(negative_step),
-                  static_cast<std::int32_t>(negative), static_cast<std::int32_t>(positive), 0);
-        start_block(positive);
-        const std::uint32_t in_range = alloc_one();
-        emit_op(Op::le, span, static_cast<std::int32_t>(in_range),
-                static_cast<std::int32_t>(r_control), static_cast<std::int32_t>(r_limit), 0);
-        terminate(Op::branch, span, static_cast<std::int32_t>(in_range),
-                  static_cast<std::int32_t>(body), static_cast<std::int32_t>(exit), 0);
-        start_block(negative);
-        emit_op(Op::ge, span, static_cast<std::int32_t>(in_range),
-                static_cast<std::int32_t>(r_control), static_cast<std::int32_t>(r_limit), 0);
-        terminate(Op::branch, span, static_cast<std::int32_t>(in_range),
+        const std::uint32_t ready = alloc_one();
+        emit_op(Op::forprep, stmt.do_span.value_or(span), static_cast<std::int32_t>(ready),
+                static_cast<std::int32_t>(r_init), 0, 0);
+        terminate(Op::branch, span, static_cast<std::int32_t>(ready),
                   static_cast<std::int32_t>(body), static_cast<std::int32_t>(exit), 0);
         start_block(body);
+        reset_temps();
+        emit_safepoint(span);
+        // The visible variable gets a fresh cell per iteration; assigning to
+        // it cannot affect the internal index.
+        const std::uint32_t r_var = fs_->local_count;
+        push_scope();
+        add_local(stmt.var, false, false, stmt.var_span);
         emit_op(Op::move, span, static_cast<std::int32_t>(r_var),
-                static_cast<std::int32_t>(r_control), 0, 0);
-        fs_->loop_exits.push_back(exit);
-        fs_->loop_starts.push_back(cond);
-        lower_block(stmt.body);
+                static_cast<std::int32_t>(r_init), 0, 0);
+        fs_->loop_exits.push_back({exit, r_var});
+        lower_block_contents(stmt.body);
+        pop_scope();
         fs_->loop_exits.pop_back();
-        fs_->loop_starts.pop_back();
         if (!fs_->terminated) {
-            emit_op(Op::add, span, static_cast<std::int32_t>(r_control),
-                    static_cast<std::int32_t>(r_control), static_cast<std::int32_t>(r_step), 0);
-            jump_to(cond, span);
+            const std::uint32_t more = alloc_one();
+            emit_op(Op::forloop, span, static_cast<std::int32_t>(more),
+                    static_cast<std::int32_t>(r_init), 0, 0);
+            terminate(Op::branch, span, static_cast<std::int32_t>(more),
+                      static_cast<std::int32_t>(body), static_cast<std::int32_t>(exit), 0);
         }
         start_block(exit);
         pop_scope();
@@ -1916,6 +2019,7 @@ private:
         emit_op(Op::move, span, static_cast<std::int32_t>(r_close),
                 static_cast<std::int32_t>(values + 3), 0, 0);
         emit_op(Op::tbc, span, static_cast<std::int32_t>(r_close), 0, 0, 0);
+        push_scope();
         for (const LocalDecl& decl : stmt.names) add_local(decl.name, false, false, decl.span);
         const std::uint32_t first_var = r_close + 1;
         const std::uint32_t loop = new_block("");
@@ -1926,42 +2030,40 @@ private:
         emit_safepoint(span);
         emit_op(Op::call, span, static_cast<std::int32_t>(first_var),
                 static_cast<std::int32_t>(r_f), static_cast<std::int32_t>(count), 2);
-        const std::uint32_t has_value = alloc_one();
-        emit_op(Op::not_, span, static_cast<std::int32_t>(has_value),
-                static_cast<std::int32_t>(first_var), 0, 0);
-        // `not first` is falsy exactly when the first result is truthy.
-        const std::uint32_t invalid = alloc_one();
-        emit_op(Op::not_, span, static_cast<std::int32_t>(invalid),
-                static_cast<std::int32_t>(has_value), 0, 0);
-        terminate(Op::branch, span, static_cast<std::int32_t>(invalid),
-                  static_cast<std::int32_t>(body), static_cast<std::int32_t>(exit), 0);
+        const std::uint32_t exhausted = alloc_one();
+        emit_op(Op::loadnil, span, static_cast<std::int32_t>(exhausted), 0, 0, 0);
+        emit_op(Op::eq, span, static_cast<std::int32_t>(exhausted),
+                static_cast<std::int32_t>(first_var), static_cast<std::int32_t>(exhausted), 0);
+        terminate(Op::branch, span, static_cast<std::int32_t>(exhausted),
+                  static_cast<std::int32_t>(exit), static_cast<std::int32_t>(body), 0);
         start_block(body);
         emit_op(Op::move, span, static_cast<std::int32_t>(r_control),
                 static_cast<std::int32_t>(first_var), 0, 0);
-        fs_->loop_exits.push_back(exit);
-        fs_->loop_starts.push_back(loop);
-        lower_block(stmt.body);
+        fs_->loop_exits.push_back({exit, first_var});
+        lower_block_contents(stmt.body);
+        pop_scope();
         fs_->loop_exits.pop_back();
-        fs_->loop_starts.pop_back();
         if (!fs_->terminated) jump_to(loop, span);
         start_block(exit);
         pop_scope();
     }
 
     void lower_goto(const GotoStmt& stmt, Span span) {
-        if (fs_->label_names.find(stmt.label) == fs_->label_names.end())
-            fail(stmt.label_span, LowerErrorKind::unresolved_name, stmt.label,
-                 "no visible label '" + stmt.label + "'");
-        continue_block(span);
-        const std::uint32_t target = label_block(stmt.label, stmt.label_span);
-        // aux=1 marks a source-level `goto` so the verifier can apply Lua's
-        // jump-into-local-scope rule; compiler-generated jumps use aux=0.
-        terminate(Op::jmp, span, static_cast<std::int32_t>(target), 0,
-                  static_cast<std::int32_t>(fs_->local_count), 1);
+        for (auto scope = fs_->label_scopes.rbegin(); scope != fs_->label_scopes.rend(); ++scope) {
+            const auto target = scope->find(stmt.label);
+            if (target == scope->end()) continue;
+            continue_block(span);
+            // aux=1 means the verifier must check the label's local scope.
+            terminate(Op::jmp, span, static_cast<std::int32_t>(target->second), 0,
+                      static_cast<std::int32_t>(fs_->local_count), 1);
+            return;
+        }
+        fail(stmt.label_span, LowerErrorKind::unresolved_name, stmt.label,
+             "no visible label '" + stmt.label + "'");
     }
 
     void lower_label(const LabelStmt& stmt, Span span) {
-        const std::uint32_t target = label_block(stmt.name, span);
+        const std::uint32_t target = fs_->label_scopes.back().at(stmt.name);
         if (!fs_->terminated) jump_to(target, span);
         start_block(target);
     }
@@ -1970,7 +2072,10 @@ private:
         if (fs_->loop_exits.empty())
             fail(span, LowerErrorKind::break_outside_loop, "break", "break outside a loop");
         continue_block(span);
-        jump_to(fs_->loop_exits.back(), span);
+        const FuncState::LoopExit exit = fs_->loop_exits.back();
+        if (exit.first_local < fs_->local_count)
+            emit_op(Op::close, span, static_cast<std::int32_t>(exit.first_local), 0, 0, 0);
+        jump_to(exit.block, span);
     }
 
     void lower_return(const ReturnStmt& stmt, Span span) {
@@ -2003,10 +2108,7 @@ private:
         if (stmt.path.size() == 1) {
             const std::string& base_name = stmt.path.front();
             if (!stmt.has_method) {
-                const LocalVar* local = find_local(*fs_, base_name);
-                if (local != nullptr && local->const_)
-                    fail(span, LowerErrorKind::const_assignment, base_name,
-                         "attempt to assign to const variable '" + base_name + "'");
+                require_writable_name(base_name, span, stmt.function->body.closing_line);
                 const std::uint32_t value = alloc_one();
                 emit_op(Op::closure, span, static_cast<std::int32_t>(value),
                         static_cast<std::int32_t>(proto), 0, 0);
@@ -2016,8 +2118,9 @@ private:
         }
         // Object path: resolve path[0], then walk the intermediate fields.
         const std::uint32_t object = alloc_one();
-        load_name(resolve(stmt.path.front(), stmt.path_spans.front()), stmt.path.front(),
-                  stmt.path_spans.front(), object);
+        const auto base = resolve(stmt.path.front(), stmt.path_spans.front());
+        load_name(base, stmt.path.front(), stmt.path_spans.front(), object);
+        auto object_name = operand_name(base, stmt.path.front());
         const std::size_t intermediates = stmt.has_method ? stmt.path.size() - 1
                                                           : stmt.path.size() - 2;
         for (std::size_t i = 1; i <= intermediates; ++i) {
@@ -2025,15 +2128,17 @@ private:
             // instruction semantics read every operand before writing `a`.
             emit_op(Op::getfield, stmt.path_spans[i], static_cast<std::int32_t>(object),
                     static_cast<std::int32_t>(object),
-                    static_cast<std::int32_t>(string_constant(stmt.path[i])), 0);
+                    static_cast<std::int32_t>(string_constant(stmt.path[i])), 0,
+                    std::move(object_name));
+            object_name = {diagnostic_detail::NameKind::field, stmt.path[i]};
         }
         const std::uint32_t value = alloc_one();
         emit_op(Op::closure, span, static_cast<std::int32_t>(value),
                 static_cast<std::int32_t>(proto), 0, 0);
         const std::string& field = stmt.has_method ? stmt.method : stmt.path.back();
-        emit_op(Op::setfield, span, static_cast<std::int32_t>(object),
+        emit_op(Op::setfield, Span{span.end, span.end}, static_cast<std::int32_t>(object),
                 static_cast<std::int32_t>(string_constant(field)),
-                static_cast<std::int32_t>(value), 0);
+                static_cast<std::int32_t>(value), 0, std::move(object_name));
     }
 };
 
@@ -2063,7 +2168,8 @@ inline Module lower(const Chunk& chunk, const Limits& limits = {}) {
     LowerResult result = lower_checked(chunk, limits);
     if (!result.ok()) {
         const LowerError& first = result.errors.front();
-        throw Error(first.span, first.message, ErrorCategory::syntax);
+        Error error(first.span, first.message, ErrorCategory::syntax);
+        throw error.with_reported_line(first.reported_line);
     }
     return std::move(result.module);
 }

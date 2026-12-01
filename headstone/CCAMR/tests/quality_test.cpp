@@ -175,6 +175,22 @@ int main() {
     }
     {
         Limits limits;
+        limits.nesting = 4;
+        assert(accepts("return 1 + 2 + 3 + 4", limits));
+        (void)parse("return t.a.b.c", limits);
+        for (const char* source : {"return 1 + 2 + 3 + 4 + 5", "return t.a.b.c.d",
+                                   "return (1 + 2 + 3) + 4"}) {
+            bool hit_limit = false;
+            try {
+                (void)parse(source, limits);
+            } catch (const Error& error) {
+                hit_limit = error.category() == ErrorCategory::limit;
+            }
+            assert(hit_limit);
+        }
+    }
+    {
+        Limits limits;
         limits.locals = 0;
         assert(rejects("local x = 1", limits));
     }

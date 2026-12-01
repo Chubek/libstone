@@ -91,6 +91,20 @@ int main() {
            "return table.concat(log, ',') .. '|' .. tostring(ok) .. '|' .. (tostring(e):gsub('.*: ', ''))\n",
            "c,b,a|false|mid");
 
+    expect("a failing scope-exit handler leaves earlier handlers pending",
+           "local seen, calls\n"
+           "calls = 0\n"
+           "local ok, err = pcall(function()\n"
+           "  do\n"
+           "    local a <close> = setmetatable({}, {__close = function(_, e) seen = e end})\n"
+           "    local b <close> = setmetatable({}, {__close = function()\n"
+           "      calls = calls + 1; error('close-fail', 0)\n"
+           "    end})\n"
+           "  end\n"
+           "end)\n"
+           "return tostring(ok) .. '|' .. err .. '|' .. seen .. '|' .. calls\n",
+           "false|close-fail|close-fail|1");
+
     // A close handler sees the error value being unwound (any Lua value).
     expect("__close receives the error value",
            "local seen\n"
@@ -168,6 +182,40 @@ int main() {
            "end)\n"
            "return tostring(ok)\n",
            "true");
+
+    {
+        State state;
+        std::string log;
+        state.register_function("record", [](State& st, std::span<const Value> args, Span) {
+            st.set_global("recorded", args.front());
+            return Value();
+        });
+        auto retained = run_retained(state, R"(
+            keep = setmetatable({}, {__gc = function()
+                record(tostring(collectgarbage() == nil))
+            end})
+            return keep
+        )");
+        auto other = run_retained(state, "return function() return type({}) end");
+        CHECK(state.get_global("recorded").is_nil());
+        retained.reset();
+        CHECK(value_tostring(state.get_global("recorded"), log) && log == "true");
+        CHECK(value_tostring(other.call(), log) && log == "table");
+        other.reset();
+        try {
+            run(state, R"(
+                local log = ''
+                keep = setmetatable({}, {__gc = function() record(log .. 'gc') end})
+                local guard <close> = setmetatable({}, {
+                    __close = function(_, err) log = err.tag .. ':' end
+                })
+                error({tag = 'error'})
+            )");
+            CHECK(false);
+        } catch (const Error&) {
+            CHECK(value_tostring(state.get_global("recorded"), log) && log == "error:gc");
+        }
+    }
 
     if (failures != 0) {
         std::fprintf(stderr, "%d close-unwind check(s) failed\n", failures);

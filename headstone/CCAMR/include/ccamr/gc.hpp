@@ -3,13 +3,13 @@
 /// @implstring Deterministic, single-threaded tracing collector for the CCAMR
 /// object model. `GcHeap` owns every `Object`; roots are registered `Value`
 /// slots and `GcRootScope` slot ranges (no global state, no threads). The
-/// collector is an incremental tri-colour mark/sweep: marking is paid for
-/// from an explicit work budget and the sweep itself is incremental too.
-/// Table stores install an *automatic* forward write barrier (see
-/// `TableBarrier` in table.hpp), so the VM cannot forget it. Weak tables
+/// collector supports incremental tri-colour mark/sweep and generational
+/// collection with nursery sweeps and periodic full collections.
+/// Table stores install an *automatic* write barrier (see `TableBarrier` in
+/// table.hpp), so the VM cannot forget it. Weak tables
 /// implement `__mode` = "k", "v", "kv" with Lua 5.4's ephemeron rule for weak
-/// keys. Finalizers follow Lua's set-time `__gc` rule and run at most once;
-/// the queue drains in reverse enqueue order (deterministic, unlike Lua).
+/// keys. Setting a metatable with `__gc` registers the object for finalization;
+/// the collector resolves the current `__gc` when it runs.
 ///
 /// Strings: `Value` owns its own `std::string`, so an ordinary Lua string is a
 /// payload, not a traceable object. The heap offers an *optional* intern pool
@@ -27,8 +27,10 @@
 #include "table.hpp"
 #include "value.hpp"
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
 #include <string>
@@ -70,30 +72,30 @@ struct GcLimits {
 };
 
 /// Tuning for the *automatic* (safepoint-driven) collection policy. The three
-/// knobs are Lua 5.4's `collectgarbage("incremental", pause, stepmul,
-/// stepsize)` parameters and are honoured by `GcHeap::safepoint()`; they never
-/// change what a collection means, only when it starts and how much work one
-/// safepoint spends. All three are percentages (or KiB for `stepsize`).
+/// knobs correspond to Lua 5.4's `collectgarbage("incremental", pause,
+/// stepmul, stepsize)`. The first two are percentages; `stepsize` is the
+/// base-2 exponent of the allocation interval in bytes.
 ///
 /// * `pause` (default 200): a new cycle starts once allocation since the last
-///   completed cycle reaches `pause` percent of the live bytes recorded at that
-///   completion (`GcHeap::collection_trigger_bytes()`), never below
-///   `GcLimits::allocation_threshold` and never below `stepsize` KiB.
-/// * `stepmul` (default 200): one safepoint pays for `stepmul` percent of one
+///   completed cycle reaches `pause - 100` percent of the live bytes recorded
+///   at that completion (`GcHeap::collection_trigger_bytes()`), never below
+///   `GcLimits::allocation_threshold` and never below the step interval.
+/// * `stepmul` (default 100): one safepoint pays for `stepmul` percent of one
 ///   grey-object scan per KiB allocated since the last cycle started. It is a
 ///   work budget, not a speed promise, and it is clamped to the heap's own
 ///   `GcLimits::max_mark_work` budget by the state machine.
-/// * `stepsize` (default 13): the minimum KiB of allocation between two
+/// * `stepsize` (default 13, 8 KiB): the minimum bytes of allocation between two
 ///   automatic safepoint steps while a cycle is already running.
 ///
-/// A zero value means "do not change" to `collectgarbage('incremental', ...)`
-/// and "no automatic progress" to the setters (only explicit `step`/`collect`
-/// runs then), matching Lua's meaning for `stepmul`/`stepsize`.
+/// Zero in the Lua mode command leaves the parameter unchanged. A zero
+/// step exponent passed to the C++ setter lets each safepoint advance a cycle.
 struct GcTuning {
     int pause = 200;
-    int stepmul = 200;
+    int stepmul = 100;
     int stepsize = 13;
 };
+
+enum class GcMode : std::uint8_t { incremental, generational };
 
 /// Collection phase. `idle` means no collection in progress and the heap is
 /// quiescent: a new `step` starts a fresh collection from the root set.
@@ -112,6 +114,7 @@ struct GcStats {
     std::size_t mark_work = 0;            ///< work spent in the last collection
     std::size_t sweep_work = 0;           ///< objects visited by the last sweep
     std::size_t strings_collected = 0;    ///< interned strings swept (policy)
+    std::size_t minor_collections = 0;
 };
 
 /// Interning policy for the heap-owned string pool (see `GcHeap::intern`).
@@ -126,23 +129,16 @@ enum class StringInternPolicy : std::uint8_t { disabled = 0, retained = 1, colle
 
 namespace gc_detail {
 
-/// Raw metamethod lookup that does not need a `MetamethodHost`: the object's
-/// metatable must be a table object. Used for `__gc` and `__mode` only.
-inline Value raw_metamethod(const Object* object, const char* name) {
-    if (object == nullptr) return Value();
-    const Value metatable = object->metatable();
-    const Object* mt = metatable.as_object();
-    if (mt == nullptr || mt->kind() != ObjectKind::table) return Value();
-    return static_cast<const TableObject*>(mt)->table.raw_get(Value(std::string_view(name)));
-}
-
-inline WeakMode weak_mode_of(const Object* object) {
+inline WeakMode weak_mode_of(const Object* object) noexcept {
     WeakMode mode;
     if (object == nullptr || object->kind() != ObjectKind::table) return mode;
-    const Value raw = raw_metamethod(object, "__mode");
-    const std::string* text = raw.as_string();
-    if (text == nullptr) return mode;
+    const Table* metatable = table_of(object->metatable());
+    if (metatable == nullptr) return mode;
+    const Value* field = metatable->raw_field("__mode");
+    const std::string* text = field == nullptr ? nullptr : field->as_string();
+    if (text == nullptr || text->size() > 40) return mode;  // Lua 5.4.9's short strings
     for (char c : *text) {
+        if (c == '\0') break;
         if (c == 'k') mode.keys = true;
         if (c == 'v') mode.values = true;
     }
@@ -151,10 +147,10 @@ inline WeakMode weak_mode_of(const Object* object) {
 
 /// Diagnostic helper: does the object's *current* metatable have `__gc`? The
 /// collector does not use this to decide finalization (Lua's set-time rule is
-/// captured in `Object::finalizable()`/`finalizer()`); it is here for hosts that
+/// captured in `Object::finalizable()`); it is here for hosts that
 /// want to inspect a metatable.
 inline bool has_gc_finalizer(const Object* object) {
-    return !raw_metamethod(object, "__gc").is_nil();
+    return object != nullptr && object_detail::metatable_gc_field(object->metatable()) != nullptr;
 }
 
 [[noreturn]] inline void limit_error(const char* what) {
@@ -200,9 +196,8 @@ public:
     const GcLimits& limits() const noexcept { return limits_; }
     void set_limits(GcLimits limits) { limits_ = limits; }
     std::size_t object_count() const noexcept { return live_objects_; }
-    /// Bytes charged when the live objects were allocated. This is the
-    /// collector's allocation/budget counter; tables and strings can grow
-    /// afterwards, so call `recount_bytes()` for the exact retained size.
+    /// Bytes charged at allocation or the last recount. Tables and strings
+    /// can grow afterwards, so call `recount_bytes()` to update the estimate.
     std::size_t bytes_used() const noexcept { return bytes_used_; }
     /// Recompute `bytes_used()` from every live object's current
     /// `memory_bytes()` (headers, arrays, hash slots, upvalue slots, userdata
@@ -216,18 +211,19 @@ public:
             if (object == nullptr) continue;
             switch (object->kind()) {
                 case ObjectKind::table:
-                    total += static_cast<TableObject*>(object)->memory_bytes();
+                    object->bytes_ = static_cast<TableObject*>(object)->memory_bytes();
                     break;
                 case ObjectKind::function:
-                    total += static_cast<FunctionObject*>(object)->memory_bytes();
+                    object->bytes_ = static_cast<FunctionObject*>(object)->memory_bytes();
                     break;
                 case ObjectKind::userdata:
-                    total += static_cast<UserdataObject*>(object)->memory_bytes();
+                    object->bytes_ = static_cast<UserdataObject*>(object)->memory_bytes();
                     break;
                 case ObjectKind::thread:
-                    total += static_cast<ThreadObject*>(object)->memory_bytes();
+                    object->bytes_ = static_cast<ThreadObject*>(object)->memory_bytes();
                     break;
             }
+            total += object->bytes_;
         }
         bytes_used_ = total;
         return total;
@@ -253,12 +249,24 @@ public:
     void set_stopped(bool stopped) noexcept { stopped_ = stopped; }
     bool stopped() const noexcept { return stopped_; }
     bool running() const noexcept { return !stopped_; }
+    bool running_finalizers() const noexcept { return running_finalizers_; }
+    GcMode mode() const noexcept { return mode_; }
+    void set_mode(GcMode mode);
+    void set_generational_tuning(int minor, int major) noexcept {
+        if (minor != 0) minor_multiplier_ = static_cast<std::uint8_t>(minor);
+        if (major != 0) major_multiplier_ = static_cast<std::uint8_t>(major / 4) * 4u;
+    }
+    /// Also account for temporary allocation pressure outside the owned heap
+    /// (e.g. Lua strings, which are stored inline in Value).
+    void account_allocation(std::size_t bytes) noexcept {
+        const auto room = std::numeric_limits<std::size_t>::max() - bytes_since_collection_;
+        bytes_since_collection_ += bytes > room ? room : bytes;
+    }
 
     // --- automatic (safepoint) tuning ---------------------------------
     /// Live knobs for the automatic policy; see `GcTuning`.
     const GcTuning& tuning() const noexcept { return tuning_; }
-    /// Install a tuning set. Negative values are clamped to zero; a zero knob
-    /// disables the corresponding automatic action (see `GcTuning`).
+    /// Install a tuning set. Negative values are clamped to zero.
     void set_tuning(GcTuning tuning) noexcept {
         tuning_.pause = tuning.pause < 0 ? 0 : tuning.pause;
         tuning_.stepmul = tuning.stepmul < 0 ? 0 : tuning.stepmul;
@@ -290,16 +298,19 @@ public:
         return previous;
     }
     /// Byte threshold at which `safepoint()` starts a new cycle: the largest of
-    /// the configured `allocation_threshold`, `stepsize` KiB and `pause` percent
+    /// the configured `allocation_threshold`, the step interval and `pause - 100` percent
     /// of the live bytes recorded when the last cycle completed. Pure function
     /// of the heap's state, so tests can assert it exactly.
     std::size_t collection_trigger_bytes() const noexcept {
         std::size_t trigger = limits_.allocation_threshold;
-        const std::size_t step_bytes = static_cast<std::size_t>(tuning_.stepsize) * 1024u;
+        if (mode_ == GcMode::generational) {
+            const std::size_t minor_bytes = percentage(bytes_at_last_collection_, minor_multiplier_);
+            return minor_bytes > trigger ? minor_bytes : trigger;
+        }
+        const std::size_t step_bytes = step_interval_bytes();
         if (step_bytes > trigger) trigger = step_bytes;
-        const std::size_t pause_bytes =
-            (bytes_at_last_collection_ / 100u) * static_cast<std::size_t>(tuning_.pause) +
-            ((bytes_at_last_collection_ % 100u) * static_cast<std::size_t>(tuning_.pause)) / 100u;
+        const unsigned extra = tuning_.pause > 100 ? static_cast<unsigned>(tuning_.pause - 100) : 0;
+        const std::size_t pause_bytes = percentage(bytes_at_last_collection_, extra);
         if (pause_bytes > trigger) trigger = pause_bytes;
         return trigger;
     }
@@ -307,8 +318,7 @@ public:
     /// unit per KiB allocated since the last completed cycle, at least 1.
     std::size_t safepoint_work() const noexcept {
         const std::size_t kib = bytes_since_collection_ / 1024u;
-        const std::size_t units =
-            kib * static_cast<std::size_t>(tuning_.stepmul) / 100u;
+        const std::size_t units = percentage(kib, static_cast<unsigned>(tuning_.stepmul));
         return units == 0 ? 1u : units;
     }
     /// Live bytes recorded when the last cycle completed (the `pause` base).
@@ -408,14 +418,19 @@ public:
     /// Shade `child` when `parent` is already marked (black). Table stores call
     /// this automatically through the heap-installed `TableBarrier`; upvalue
     /// and registry stores still call it explicitly. A no-op when no collection
-    /// is in progress: a fresh mark re-derives everything from the roots. This
-    /// is a conservative forward barrier: children of weak tables are shaded
-    /// too, so weak entries may survive one extra cycle (docs/gc.md).
+    /// is in progress. Table writes use a rescan so their weak edges are
+    /// evaluated with the correct modes before sweeping.
     void write_barrier(const Value& parent, const Value& child) {
         if (phase_ != GcPhase::marking && phase_ != GcPhase::finalizing) return;
         const Object* parent_object = parent.as_object();
         if (parent_object == nullptr || !parent_object->marked_) return;
         shade(child);
+    }
+
+    /// An upvalue cell may be shared by a marked closure other than the
+    /// closure used for the write. Shade conservatively without an owner test.
+    void upvalue_write_barrier(const Value& child) {
+        if (phase_ == GcPhase::marking || phase_ == GcPhase::finalizing) shade(child);
     }
 
     // --- collection -----------------------------------------------------
@@ -443,11 +458,16 @@ public:
     /// (marking, finalizing or sweeping), false when it is complete. `work == 0`
     /// only starts/advances the state machine without scanning.
     bool step(std::size_t work);
+    /// Lua step request in KiB. A generational step normally performs a
+    /// nursery collection without reporting an incremental cycle boundary.
+    bool control_step(int kib);
     /// Continue an existing collection to completion without running
     /// finalizers. Returns true when a collection was running.
     bool finish();
     /// Run queued finalizers in reverse enqueue order. Returns the number run.
     std::size_t run_finalizers(MetamethodHost& host);
+    /// Terminal operation for a VM that is about to destroy this heap.
+    void finalize_at_close(MetamethodHost& host) noexcept;
     std::size_t run_finalizers() {
         return host_ == nullptr ? 0 : run_finalizers(*host_);
     }
@@ -481,6 +501,19 @@ public:
     std::size_t interned_pins() const noexcept { return interned_pins_; }
 
  private:
+    static std::size_t percentage(std::size_t bytes, unsigned multiplier) noexcept {
+        const auto max = std::numeric_limits<std::size_t>::max();
+        const auto whole = bytes / 100u;
+        const auto tail = static_cast<std::uint64_t>(bytes % 100u) * multiplier / 100u;
+        if (multiplier != 0 && whole > (max - tail) / multiplier) return max;
+        return whole * multiplier + static_cast<std::size_t>(tail);
+    }
+    std::size_t step_interval_bytes() const noexcept {
+        if (tuning_.stepsize == 0) return 0;
+        if (tuning_.stepsize >= std::numeric_limits<std::size_t>::digits)
+            return std::numeric_limits<std::size_t>::max();
+        return std::size_t{1} << tuning_.stepsize;
+    }
     template <class T, class... Args>
     T* allocate(Args&&... args) {
         std::unique_ptr<T> owned;
@@ -492,21 +525,25 @@ public:
         const std::size_t bytes = owned->memory_bytes();
         if (live_objects_ + 1 > limits_.max_objects)
             gc_detail::limit_error("object budget exhausted");
-        if (bytes > limits_.max_bytes || bytes_used_ + bytes > limits_.max_bytes)
+        if (bytes_used_ > limits_.max_bytes || bytes > limits_.max_bytes - bytes_used_)
             gc_detail::limit_error("heap byte budget exhausted");
         objects_.push_back(owned.get());  // may throw; unique_ptr still owns
         T* raw = owned.release();
         raw->bytes_ = bytes;
         raw->sequence_ = next_sequence_++;
         raw->heap_ = this;
+        raw->metatable_hook_ = &GcHeap::table_metatable_hook;
         // Allocate-black during a collection: a brand-new object cannot be
         // reachable from an untraced edge yet, and the write barrier shades its
         // children as they are added. This keeps a sweep that is already running
         // from destroying an object the mutator just created.
-        if (phase_ != GcPhase::idle) raw->marked_ = true;
+        if (phase_ != GcPhase::idle) {
+            raw->marked_ = true;
+            raw->needs_remark_ = true;
+        }
         install_table_barrier(raw);
         bytes_used_ += bytes;
-        bytes_since_collection_ += bytes;
+        account_allocation(bytes);
         ++live_objects_;
         return raw;
     }
@@ -529,6 +566,10 @@ public:
 
     void clear_objects() noexcept;
     void begin_marking();
+    void mark_roots();
+    void generational_step(bool allow_major);
+    void remark();
+    void spend_mark_work();
     /// Called when marking is exhausted: queue finalizers, then settle their
     /// resurrection graph and ephemerons before weak clearing.
     void begin_finalizing();
@@ -546,8 +587,8 @@ public:
     bool mark_value(const Value& value);
     bool is_alive(const Value& value) const noexcept;
     bool is_dead(const Value& value) const noexcept;
-    void clear_weak_table(TableObject* table);
-    void clear_all_weak_tables();
+    void clear_weak_table(TableObject* table, bool values_only);
+    void clear_all_weak_tables(bool values_only);
     void queue_finalizers();
     /// Null every weak-handle slot that names `object` (called on sweep).
     void expire_weak_slots(const Object* object) noexcept;
@@ -587,6 +628,14 @@ public:
     std::size_t bytes_since_collection_ = 0;
     std::size_t bytes_at_last_collection_ = 0;
     std::size_t bytes_at_last_step_ = 0;
+    std::size_t bytes_at_last_major_ = 0;
+    std::size_t mature_count_ = 0;
+    std::size_t survivor_count_ = 0;
+    std::size_t collection_first_ = 0;
+    unsigned minor_multiplier_ = 20;
+    unsigned major_multiplier_ = 100;
+    GcMode mode_ = GcMode::incremental;
+    bool minor_collection_ = false;
     GcTuning tuning_{};
     bool safepoint_cycle_start_ = false;
     std::size_t work_used_ = 0;
@@ -597,9 +646,12 @@ public:
     std::size_t sweep_end_ = 0;
     std::size_t sweep_visited_ = 0;
     std::uint64_t next_sequence_ = 0;
+    std::uint64_t next_finalizer_order_ = 0;
     std::shared_ptr<GcHeapToken> token_ = std::make_shared<GcHeapToken>();
     GcPhase phase_ = GcPhase::idle;
     bool stopped_ = false;
+    bool running_finalizers_ = false;
+    bool closing_ = false;
     MetamethodHost* host_ = nullptr;
 };
 
@@ -682,17 +734,40 @@ inline void GcHeap::begin_marking() {
     sweep_index_ = 0;
     sweep_end_ = 0;
     sweep_visited_ = 0;
-    for (Object* object : objects_) {
-        if (object == nullptr) continue;
-        object->marked_ = false;
-        object->grey_ = false;
-        object->weak_listed_ = false;
+    collection_first_ = minor_collection_ ? mature_count_ : 0;
+    // Mature tables that have not changed since a full collection contain
+    // only mature references. Revisit remembered tables, anything whose
+    // metatable could change its weakness, and public non-table objects whose
+    // upvalue storage can be mutated directly by embedders.
+    for (std::size_t i = 0; i < collection_first_; ++i) {
+        Object* object = objects_[i];
+        if (object->kind() == ObjectKind::table && !object->needs_remark_ &&
+            object->metatable().is_nil()) {
+            object->marked_ = true;
+        } else {
+            shade(Value(object));
+        }
     }
+    mark_roots();
+}
+
+inline void GcHeap::spend_mark_work() {
+    if (++work_used_ > limits_.max_mark_work)
+        gc_detail::limit_error("mark work budget exceeded");
+}
+
+inline void GcHeap::mark_roots() {
     for (Value* root : roots_)
-        if (root != nullptr) shade(*root);
+        if (root != nullptr) {
+            spend_mark_work();
+            shade(*root);
+        }
     for (const RootRange& range : root_ranges_) {
         if (!range.active || range.first == nullptr) continue;
-        for (std::size_t i = 0; i < range.count; ++i) shade(range.first[i]);
+        for (std::size_t i = 0; i < range.count; ++i) {
+            spend_mark_work();
+            shade(range.first[i]);
+        }
     }
     // Pending finalizers are implicit roots: their object and graph must stay
     // alive until the finalizer has run.
@@ -701,67 +776,93 @@ inline void GcHeap::begin_marking() {
 
 inline void GcHeap::shade(const Value& value) {
     Object* object = value.as_object();
-    if (object == nullptr || object->marked_ || object->grey_) return;
-    object->grey_ = true;
+    if (object == nullptr || object->heap_ != this || object->marked_ || object->grey_) return;
     grey_.push_back(object);
+    object->grey_ = true;
 }
 
 inline bool GcHeap::mark_value(const Value& value) {
     Object* object = value.as_object();
-    if (object == nullptr || object->marked_ || object->grey_) return false;
-    object->grey_ = true;
-    grey_.push_back(object);
-    ++work_used_;
+    if (object == nullptr || object->heap_ != this || object->marked_ || object->grey_) return false;
+    spend_mark_work();
+    shade(value);
     return true;
 }
 
 inline bool GcHeap::is_alive(const Value& value) const noexcept {
     const Object* object = value.as_object();
-    return object == nullptr || object->marked_ || object->grey_;
+    return object == nullptr || object->heap_ != this || object->marked_ || object->grey_;
 }
 inline bool GcHeap::is_dead(const Value& value) const noexcept {
-    const Object* object = value.as_object();
-    return object != nullptr && !object->marked_ && !object->grey_;
+    return !is_alive(value);
 }
 
 inline void GcHeap::process_table(TableObject* table_object) {
     const WeakMode mode = gc_detail::weak_mode_of(table_object);
     Table& table = table_object->table;
-    if (mode.keys && !mode.values && !table_object->weak_listed_) {
+    if (mode.any() && !table_object->weak_listed_) {
         table_object->weak_listed_ = true;
         ephemerons_.push_back(table_object);
     }
-    const std::vector<Value> entries = table.keys();
-    for (const Value& key : entries) {
-        if (++work_used_ > limits_.max_mark_work)
-            gc_detail::limit_error("mark work budget exceeded");
-        const Value value = table.raw_get(key);
-        if (!mode.keys) shade(key);
+    if (!mode.values) {
+        for (const Value& value : table.array_) {
+            spend_mark_work();
+            shade(value);
+        }
+    }
+    for (TableEntry& entry : table.hash_) {
+        spend_mark_work();
+        if (entry.value.is_nil()) {
+            entry.discard_dead_key_payload();
+            continue;
+        }
+        if (!mode.keys) shade(entry.key);
         // Weak keys make values ephemeron-conditioned: they are marked only by
         // process_ephemerons() once their key is proven alive.
-        if (!mode.keys && !mode.values) shade(value);
+        if (!mode.values && (!mode.keys || is_alive(entry.key))) shade(entry.value);
+    }
+    // Drop dead long-string cursors when no copy can be passed back to next.
+    // Surviving entries retain their relative traversal order.
+    const auto end = std::remove_if(table.hash_.begin(), table.hash_.end(),
+        [](const TableEntry& entry) { return entry.key.is_nil() && entry.deleted_string.expired(); });
+    if (end != table.hash_.end()) {
+        table.hash_.erase(end, table.hash_.end());
+        if (table.hash_.size() <= table.hash_.capacity() / 4)
+            table.hash_.shrink_to_fit();
     }
 }
 
 inline void GcHeap::process_object(Object* object) {
     object->marked_ = true;
     object->grey_ = false;
-    if (++work_used_ > limits_.max_mark_work)
-        gc_detail::limit_error("mark work budget exceeded");
+    if (!minor_collection_) object->needs_remark_ = false;
+    spend_mark_work();
     shade(object->metatable());
     switch (object->kind()) {
         case ObjectKind::table: process_table(static_cast<TableObject*>(object)); break;
         case ObjectKind::function: {
             const FunctionObject* function = static_cast<FunctionObject*>(object);
+            if (function->wrapped_thread) shade(Value(function->wrapped_thread));
             for (const Value& upvalue : function->upvalues) {
-                if (++work_used_ > limits_.max_mark_work)
-                    gc_detail::limit_error("mark work budget exceeded");
+                spend_mark_work();
                 shade(upvalue);
+            }
+            for (const auto& cell : function->shared_upvalues) {
+                spend_mark_work();
+                if (cell) shade(cell->get());
             }
             break;
         }
-        case ObjectKind::userdata:
-        case ObjectKind::thread: break;
+        case ObjectKind::thread: {
+            const auto* thread = static_cast<ThreadObject*>(object);
+            if (thread->trace) thread->trace(*thread->coroutine, *this,
+                [](GcHeap& heap, const Value& value) {
+                    heap.spend_mark_work();
+                    heap.shade(value);
+                });
+            break;
+        }
+        case ObjectKind::userdata: break;
     }
 }
 
@@ -786,12 +887,10 @@ inline bool GcHeap::process_ephemerons() {
             TableObject* table_object = static_cast<TableObject*>(ephemerons_[i]);
             const WeakMode mode = gc_detail::weak_mode_of(table_object);
             if (!mode.keys || mode.values) continue;
-            const std::vector<Value> entries = table_object->table.keys();
-            for (const Value& key : entries) {
-                if (++work_used_ > limits_.max_mark_work)
-                    gc_detail::limit_error("mark work budget exceeded");
-                if (!is_alive(key)) continue;
-                if (mark_value(table_object->table.raw_get(key))) {
+            for (const TableEntry& entry : table_object->table.hash_) {
+                spend_mark_work();
+                if (entry.value.is_nil() || !is_alive(entry.key)) continue;
+                if (mark_value(entry.value)) {
                     changed = true;
                     any = true;
                 }
@@ -812,62 +911,87 @@ inline void GcHeap::queue_finalizers() {
     // Lua 5.4's set-time rule: only objects whose metatable armed `__gc` when it
     // was installed are candidates, and only unmarked (dead) ones. The queue is
     // drained LIFO later, outside the collection.
-    for (Object* object : objects_) {
-        if (object == nullptr || object->marked_ || object->finalized_) continue;
+    const std::size_t previous = finalizers_.size();
+    for (std::size_t i = collection_first_; i < objects_.size(); ++i) {
+        Object* object = objects_[i];
+        if (object->marked_ || object->finalizer_queued_) continue;
         if (!object->finalizable_) continue;
         if (finalizers_.size() >= limits_.max_finalizers)
             gc_detail::limit_error("finalizer queue full");
+        finalizers_.push_back(object);
         object->finalized_ = true;
         object->finalizer_queued_ = true;
-        finalizers_.push_back(object);
-        // Resurrection edge: the object and its graph stay alive for this cycle
-        // so `__gc` can still read its fields. The graph is settled immediately
-        // so an object reachable only from this one is deferred to the next
-        // cycle (Lua's one-cycle deferral).
-        shade(Value(object));
-        if (work_used_ >= limits_.max_mark_work)
-            gc_detail::limit_error("mark work budget exceeded tracing finalizable objects");
-        drain_grey(limits_.max_mark_work - work_used_);
-        if (!grey_.empty())
-            gc_detail::limit_error("mark work budget exceeded tracing finalizable objects");
     }
+    std::sort(finalizers_.begin() + static_cast<std::ptrdiff_t>(previous), finalizers_.end(),
+              [](const Object* lhs, const Object* rhs) {
+                  return lhs->finalizer_order_ < rhs->finalizer_order_;
+              });
+    // Choose all of this cycle's finalizers before tracing the graph they can
+    // access. Otherwise one candidate could incorrectly keep another alive.
+    for (Object* object : finalizers_) shade(Value(object));
 }
 
-inline void GcHeap::clear_weak_table(TableObject* table_object) {
+inline void GcHeap::clear_weak_table(TableObject* table_object, bool values_only) {
     const WeakMode mode = gc_detail::weak_mode_of(table_object);
-    if (!mode.any()) return;
     Table& table = table_object->table;
-    const std::vector<Value> entries = table.keys();
-    for (const Value& key : entries) {
-        if (++work_used_ > limits_.max_mark_work)
-            gc_detail::limit_error("mark work budget exceeded");
-        const Value value = table.raw_get(key);
-        const bool drop = (mode.keys && is_dead(key)) || (mode.values && is_dead(value));
-        if (!drop) continue;
-        table.raw_set(key, Value());
+    if (mode.values) {
+        for (std::size_t i = 0; i < table.array_.size(); ++i) {
+            spend_mark_work();
+            if (!is_dead(table.array_[i])) continue;
+            table.set_array_slot(i, Value());
+            ++stats_.weak_entries_cleared;
+        }
+    }
+    const bool clear_keys = mode.keys && !values_only;
+    if (!mode.values && !clear_keys) return;
+    for (TableEntry& entry : table.hash_) {
+        spend_mark_work();
+        if (entry.value.is_nil()) continue;
+        if (!(clear_keys && is_dead(entry.key)) && !(mode.values && is_dead(entry.value)))
+            continue;
+        entry.value = Value();
+        entry.discard_dead_key_payload();
+        --table.count_;
         ++stats_.weak_entries_cleared;
     }
 }
 
-inline void GcHeap::clear_all_weak_tables() {
+inline void GcHeap::clear_all_weak_tables(bool values_only) {
+    for (Object* object : ephemerons_)
+        clear_weak_table(static_cast<TableObject*>(object), values_only);
+}
+
+inline void GcHeap::remark() {
+    mark_roots();
     for (Object* object : objects_) {
-        if (object == nullptr || !object->marked_) continue;
-        if (object->kind() != ObjectKind::table) continue;
-        clear_weak_table(static_cast<TableObject*>(object));
+        if (!object->marked_) continue;
+        // A weak table may have become strong through a write to its
+        // metatable, so rescan it even if the table itself was not changed.
+        if (object->needs_remark_ || object->weak_listed_ ||
+            object->kind() == ObjectKind::function || object->kind() == ObjectKind::thread)
+            process_object(object);
     }
+    drain_grey(std::numeric_limits<std::size_t>::max());
+    process_ephemerons();
 }
 
 inline void GcHeap::begin_finalizing() {
     phase_ = GcPhase::finalizing;
-    queue_finalizers();
 }
 
 inline void GcHeap::begin_sweeping() {
-    // Everything reachable (including resurrection edges) is marked at this
-    // point, so weak entries can be cleared and the sweep can start.
-    clear_all_weak_tables();
+    // The mutator cannot run between this remark and the start of sweeping.
+    // Lua clears weak values before rescuing finalizables, and clears weak
+    // keys after: a finalizer can still look itself up as a weak key.
+    if (minor_collection_) process_ephemerons();
+    else remark();
+    clear_all_weak_tables(true);
+    queue_finalizers();
+    drain_grey(std::numeric_limits<std::size_t>::max());
+    process_ephemerons();
+    clear_all_weak_tables(false);
     phase_ = GcPhase::sweeping;
-    sweep_index_ = 0;
+    sweep_index_ = collection_first_;
     sweep_end_ = objects_.size();
     sweep_visited_ = 0;
     stats_.sweep_work = 0;
@@ -904,24 +1028,38 @@ inline bool GcHeap::sweep_objects(std::size_t work) {
 }
 
 inline void GcHeap::finish_sweep() {
+    // The string pool has its own budget and never owns `Value` payloads.
+    if (intern_policy_ == StringInternPolicy::collected)
+        (void)sweep_interned(limits_.max_mark_work);
     // Compact in allocation order (deterministic) and reset survivor marks.
     std::size_t out = 0;
+    std::size_t promoted = 0;
     for (std::size_t i = 0; i < objects_.size(); ++i) {
         Object* object = objects_[i];
         if (object == nullptr) continue;
         object->marked_ = false;
         object->grey_ = false;
         object->weak_listed_ = false;
+        // A newly promoted table may refer to a nursery object that is
+        // surviving for the first time. Keep it remembered until a major.
+        if (!minor_collection_) object->needs_remark_ = false;
+        else if (i >= mature_count_ && i < survivor_count_)
+            object->needs_remark_ = true;
+        if (i < survivor_count_) ++promoted;
         objects_[out++] = object;
     }
     objects_.resize(out);
-    // Optional pool collection: bounded by the intern budget, never touches
-    // `Value` payloads (a Lua string owns its own bytes).
-    if (intern_policy_ == StringInternPolicy::collected)
-        (void)sweep_interned(limits_.max_mark_work);
     sweep_index_ = 0;
     sweep_end_ = 0;
     ++stats_.collections;
+    if (minor_collection_) {
+        ++stats_.minor_collections;
+        mature_count_ = promoted;
+    } else {
+        mature_count_ = out;
+        bytes_at_last_major_ = recount_bytes();
+    }
+    survivor_count_ = out;
     stats_.mark_work = work_used_;
     bytes_at_last_collection_ = bytes_used_;
     bytes_since_collection_ = 0;
@@ -929,39 +1067,86 @@ inline void GcHeap::finish_sweep() {
     safepoint_cycle_start_ = false;
     work_used_ = 0;
     phase_ = GcPhase::idle;
+    minor_collection_ = false;
 }
 
 inline void GcHeap::finish_collection() {
-    while (phase_ != GcPhase::idle) {
-        switch (phase_) {
-            case GcPhase::idle: return;
-            case GcPhase::marking:
-                drain_grey(64);
-                if (grey_.empty()) begin_finalizing();
-                break;
-            case GcPhase::finalizing:
-                drain_grey(64);
-                if (grey_.empty()) {
-                    if (!process_ephemerons() && grey_.empty()) begin_sweeping();
-                }
-                break;
-            case GcPhase::sweeping:
-                if (sweep_objects(64)) {
-                    finish_sweep();
-                    return;
-                }
-                break;
-        }
-    }
+    while (collecting()) step(64);
 }
 
 inline void GcHeap::collect() {
-    if (phase_ == GcPhase::idle) begin_marking();
+    if (running_finalizers_) return;
+    // An explicit full collection must start from a fresh snapshot, even
+    // when an incremental cycle already marked objects that are now dead.
+    if (collecting()) finish_collection();
+    step(0);
     finish_collection();
     if (host_ != nullptr) run_finalizers(*host_);
 }
 
-inline bool GcHeap::step(std::size_t work) {
+inline void GcHeap::set_mode(GcMode mode) {
+    if (mode_ == mode) return;
+    if (mode == GcMode::generational) collect();
+    else finish();
+    mode_ = mode;
+}
+
+inline void GcHeap::generational_step(bool allow_major) {
+    if (collecting()) finish_collection();
+    const std::size_t current = bytes_used_;
+    const bool major = allow_major && current > bytes_at_last_major_ &&
+        current - bytes_at_last_major_ > percentage(bytes_at_last_major_, major_multiplier_);
+    minor_collection_ = !major;
+    step(0);
+    finish_collection();
+    run_finalizers();
+}
+
+inline bool GcHeap::control_step(int kib) {
+    if (running_finalizers_) return false;
+    if (kib < 0) return false;
+    if (kib > 0) {
+        const auto max = std::numeric_limits<std::size_t>::max();
+        const auto amount = static_cast<std::size_t>(kib);
+        account_allocation(amount > max / 1024u ? max : amount * 1024u);
+    }
+    if (mode_ == GcMode::generational) {
+        if (kib > 0 && !collecting() && bytes_since_collection_ < collection_trigger_bytes())
+            return false;
+        generational_step(kib != 0);
+        return false;
+    }
+    // A basic step buys one interval of credit. Positive hints first pay
+    // off the pause (or the previous step's credit); only the excess adds
+    // work. Reuse the safepoint checkpoint so real allocations count too.
+    const std::size_t interval = step_interval_bytes();
+    std::size_t work_bytes = interval;
+    if (kib > 0) {
+        const std::size_t allocated = bytes_since_collection_ - bytes_at_last_step_;
+        const std::size_t threshold = collecting() ? interval : collection_trigger_bytes();
+        if (allocated <= threshold) return false;
+        const std::size_t debt = allocated - threshold;
+        work_bytes += std::min(debt, std::numeric_limits<std::size_t>::max() - interval);
+    }
+    bytes_at_last_step_ = bytes_since_collection_;
+    // Marking and sweeping count objects, while Lua charges bytes. Use the
+    // current average allocation size (including payload), not the header.
+    const std::size_t unit = live_objects_ == 0 ? sizeof(Object) :
+        std::max(sizeof(Object), bytes_used_ / live_objects_);
+    const std::size_t minimum = kib == 0 ? std::max(std::size_t{1}, limits_.sweep_batch) : 1;
+    const std::size_t budget = std::max(minimum,
+        percentage(work_bytes, static_cast<unsigned>(tuning_.stepmul) | 1u) / unit);
+    if (step(budget)) {
+        if (phase_ == GcPhase::finalizing) step(budget);
+        if (phase_ == GcPhase::sweeping) step(budget);
+    }
+    if (collecting()) return false;
+    run_finalizers();
+    return true;
+}
+
+inline bool GcHeap::step(std::size_t work) try {
+    if (running_finalizers_) return false;
     if (phase_ == GcPhase::idle) {
         begin_marking();
         if (work == 0) return true;  // "start only"; later calls make progress
@@ -977,15 +1162,28 @@ inline bool GcHeap::step(std::size_t work) {
             if (grey_.empty()) begin_finalizing();
             break;
         case GcPhase::finalizing:
-            drain_grey(budget);
-            if (grey_.empty() && !process_ephemerons() && grey_.empty())
-                begin_sweeping();
+            begin_sweeping();
             break;
         case GcPhase::sweeping:
             if (sweep_objects(budget)) finish_sweep();
             break;
     }
     return phase_ != GcPhase::idle;
+} catch (...) {
+    // No objects have been freed before sweep. Discard partial marking so
+    // a caller can increase a work limit and retry with a complete root walk.
+    if (phase_ == GcPhase::marking || phase_ == GcPhase::finalizing) {
+        for (Object* object : objects_) {
+            object->grey_ = false;
+            object->marked_ = false;
+            object->weak_listed_ = false;
+        }
+        grey_.clear();
+        ephemerons_.clear();
+        minor_collection_ = false;
+        phase_ = GcPhase::idle;
+    }
+    throw;
 }
 
 inline bool GcHeap::finish() {
@@ -995,16 +1193,22 @@ inline bool GcHeap::finish() {
 }
 
 inline bool GcHeap::safepoint() {
-    if (stopped_) return false;
+    if (stopped_ || running_finalizers_) return false;
+    if (mode_ == GcMode::generational) {
+        if (bytes_since_collection_ < collection_trigger_bytes()) return false;
+        generational_step(true);
+        return true;
+    }
     // One safepoint advances an already running cycle by at most
-    // `safepoint_work()` units and only after `stepsize` KiB of new allocation.
-    const std::size_t step_bytes = static_cast<std::size_t>(tuning_.stepsize) * 1024u;
+    // `safepoint_work()` units after the configured allocation interval.
+    const std::size_t step_bytes = step_interval_bytes();
     const std::size_t since_step = bytes_since_collection_ - bytes_at_last_step_;
     if (phase_ != GcPhase::idle) {
         if (since_step < step_bytes && !safepoint_cycle_start_) return false;
         safepoint_cycle_start_ = false;
         bytes_at_last_step_ = bytes_since_collection_;
         (void)step(safepoint_work());
+        if (!collecting()) run_finalizers();
         return true;
     }
     if (bytes_since_collection_ < collection_trigger_bytes()) return false;
@@ -1014,26 +1218,65 @@ inline bool GcHeap::safepoint() {
     bytes_at_last_step_ = bytes_since_collection_;
     safepoint_cycle_start_ = true;
     (void)step(safepoint_work());
+    if (!collecting()) run_finalizers();
     return true;
 }
 
+inline void GcHeap::finalize_at_close(MetamethodHost& host) noexcept {
+    if (closing_) return;
+    closing_ = true;
+    running_finalizers_ = true;
+    phase_ = GcPhase::idle;
+    // Collection will never resume. Reuse its ownership array to snapshot
+    // registrations without allocating a second, potentially unbounded queue.
+    const auto end = std::partition(objects_.begin(), objects_.end(), [](Object* o) {
+        return o && o->finalizable_ && !o->finalizer_queued_;
+    });
+    const auto count = static_cast<std::size_t>(end - objects_.begin());
+    std::sort(objects_.begin(), end, [](Object* a, Object* b) {
+        return a->finalizer_order_ > b->finalizer_order_;
+    });
+    auto invoke = [&](Object* object) {
+        object->finalizable_ = false;
+        object->finalizer_queued_ = false;
+        object->finalized_ = true;
+        try {
+            const Value fn = object->finalizer();
+            if (!fn.is_nil()) {
+                ++stats_.finalizers_run;
+                host.call_finalizer(fn, Value(object));
+            }
+        } catch (...) {
+            // A host failure cannot interrupt destruction or skip later calls.
+        }
+    };
+    while (!finalizers_.empty()) {
+        Object* object = finalizers_.back();
+        finalizers_.pop_back();
+        invoke(object);
+    }
+    // Index instead of iterating: a callback can allocate and move the array.
+    for (std::size_t i = 0; i < count; ++i) invoke(objects_[i]);
+}
+
 inline std::size_t GcHeap::run_finalizers(MetamethodHost& host) {
-    if (phase_ != GcPhase::idle) return 0;
+    if (phase_ != GcPhase::idle || running_finalizers_) return 0;
+    running_finalizers_ = true;
+    struct ResetFlag {
+        bool& flag;
+        ~ResetFlag() { flag = false; }
+    } reset{running_finalizers_};
     std::size_t count = 0;
     while (!finalizers_.empty()) {
         Object* object = finalizers_.back();
         finalizers_.pop_back();
         object->finalizer_queued_ = false;
+        object->finalizable_ = false;
+        const Value fn = object->finalizer();
+        if (fn.is_nil()) continue;
         ++stats_.finalizers_run;
         ++count;
-        // The function captured at metatable-set time is called (Lua semantics):
-        // replacing or clearing `__gc` afterwards cannot cancel a finalizer.
-        // At most once: `finalized_` stays set even if the call throws.
-        const Value fn = object->finalizer_;
-        if (!fn.is_nil()) {
-            const Value argument = Value(object);
-            (void)host.call(fn, std::span<const Value>(&argument, 1), Span{});
-        }
+        host.call_finalizer(fn, Value(object));
     }
     return count;
 }
@@ -1187,24 +1430,19 @@ inline void GcHeap::unregister_weak_slot(Object** slot) noexcept {
 
 inline void GcHeap::table_metatable_hook(void* context, const Value& metatable) noexcept {
     Object* object = static_cast<Object*>(context);
-    if (object == nullptr || object->finalizable_) return;
-    if (!object_detail::finalizes_kind(object->kind())) return;
-    Value gc = object_detail::metatable_gc_function(metatable);
-    if (gc.is_nil()) return;
+    object->needs_remark_ = true;
+    if (object->heap_->closing_ || object->finalizable_ ||
+        !object_detail::metatable_arms_finalizer(object->kind(), metatable))
+        return;
     object->finalizable_ = true;
-    object->finalizer_ = std::move(gc);
+    object->finalizer_order_ = object->heap_->next_finalizer_order_++;
 }
 
-inline void GcHeap::table_barrier_hook(void* context, const Value& child) noexcept {
-    // `context` is the owning TableObject, installed by `install_table_barrier`.
-    // The parent is black only while a collection is running, and `write_barrier`
-    // is a cheap no-op otherwise. `noexcept`: a table store must not fail because
-    // of the barrier.
+inline void GcHeap::table_barrier_hook(void* context, const Value&) noexcept {
+    // A rescan preserves the distinction between strong and weak edges and
+    // keeps the store's barrier allocation-free.
     Object* parent = static_cast<Object*>(context);
-    if (parent == nullptr || parent->heap_ == nullptr) return;
-    const Value parent_value(parent);
-    parent->heap_->write_barrier(parent_value, child);
-    // Strings are pool-managed (not traced), so nothing else to shade here.
+    parent->needs_remark_ = true;
 }
 
 /// RAII rooted *range*: the integration seam for VM frames, vararg arrays and
@@ -1252,7 +1490,12 @@ public:
     GcHeap::RootRangeId push(const Value* first, std::size_t count) {
         if (heap_ == nullptr) return GcHeap::RootRangeId(-1);
         const GcHeap::RootRangeId id = heap_->push_root_range(first, count);
-        ranges_.push_back(Range{id, first, count});
+        try {
+            ranges_.push_back(Range{id, first, count});
+        } catch (...) {
+            heap_->pop_root_range(id);
+            throw;
+        }
         return id;
     }
     /// Re-point the most recently pushed range (frame stack reallocated) and
@@ -1424,9 +1667,7 @@ private:
     Object* object_ = nullptr;
 };
 
-/// Raised by `gc_control` for Lua options this collector does not implement
-/// (generational/incremental-parameter tuning). The stdlib layer should map it
-/// to its `unsupported` error kind instead of pretending the option worked.
+/// Legacy exception type retained for C++ users of the control API.
 class GcOptionError : public Error {
 public:
     GcOptionError(Span where, std::string message)
@@ -1440,24 +1681,40 @@ namespace gc_detail {
 template <class Args>
 inline Value gc_control_heap(GcHeap& heap, std::string_view option, const Args& args,
                              Span where) {
-    auto argument = [&args](std::size_t index) -> Value {
-        return index < args.size() ? args[index] : Value();
+    auto integer_argument = [&](std::size_t index) -> int {
+        if (index >= args.size() || args[index].is_nil()) return 0;
+        const Value& value = args[index];
+        std::int64_t number = 0;
+        if (!tointeger(value, number)) {
+            std::string message = "bad argument #" + std::to_string(index + 2) +
+                                  " to 'collectgarbage' (";
+            if (!value_tonumber(value).is_none())
+                message += "number has no integer representation";
+            else
+                message += std::string("number expected, got ") + value.type();
+            throw Error(where, message + ")");
+        }
+        return static_cast<int>(number);
     };
+    auto gc_param = [](int raw) { return static_cast<std::uint8_t>(raw / 4) * 4; };
+    if (heap.running_finalizers()) {
+        // Lua still validates the command and its numeric parameters.
+        if (option == "incremental" || option == "generational" || option == "step" ||
+            option == "setpause" || option == "setstepmul") {
+            (void)integer_argument(0);
+            if (option == "incremental" || option == "generational") (void)integer_argument(1);
+            if (option == "incremental") (void)integer_argument(2);
+            return Value();
+        }
+        if (option == "collect" || option == "count" || option == "isrunning" ||
+            option == "stop" || option == "restart")
+            return Value();
+    }
     if (option == "collect") {
         heap.collect();
         return Value(static_cast<std::int64_t>(0));
     }
-    if (option == "step") {
-        std::size_t work = heap.limits().sweep_batch;
-        const Value hint = argument(0);
-        if (const std::int64_t* n = hint.as_integer()) {
-            if (*n > 0) work = static_cast<std::size_t>(*n);
-        } else if (const double* d = hint.as_float()) {
-            if (*d > 0) work = static_cast<std::size_t>(*d);
-        }
-        const bool running = heap.step(work);
-        return Value(!running);  // Lua: true when a cycle finished
-    }
+    if (option == "step") return Value(heap.control_step(integer_argument(0)));
     if (option == "count") {
         // Lua reports the live heap in KiB. Recount first so table arrays,
         // string payloads stored in tables and upvalue slots are current, and
@@ -1474,69 +1731,29 @@ inline Value gc_control_heap(GcHeap& heap, std::string_view option, const Args& 
         heap.set_stopped(false);
         return Value(static_cast<std::int64_t>(0));
     }
-    if (option == "setpause" || option == "setstepmul" || option == "stepsize" ||
-        option == "incremental") {
-        auto integer_argument = [&](std::size_t index, std::string_view name) -> int {
-            const Value value = argument(index);
-            long long raw = 0;
-            if (const std::int64_t* n = value.as_integer()) {
-                raw = static_cast<long long>(*n);
-            } else if (const double* d = value.as_float()) {
-                raw = static_cast<long long>(*d);
-            } else {
-                throw Error(where, "collectgarbage: option '" + std::string(name) +
-                                       "' expects a number argument");
-            }
-            const long long low = -2147483647LL;
-            const long long high = 2147483647LL;
-            if (raw < low) raw = low;
-            if (raw > high) raw = high;
-            return static_cast<int>(raw);
-        };
-        // `incremental` with no tuning arguments asks Lua to *switch* modes.
-        // This collector has exactly one mode, so it refuses that request with
-        // a precise reason instead of silently pretending the mode changed.
-        if (option == "incremental" && args.size() == 0) {
-            throw GcOptionError(
-                where, "collectgarbage: option 'incremental' is unsupported as a mode "
-                       "switch: this collector is always incremental (tri-colour "
-                       "mark/sweep); pass pause, stepmul and stepsize to tune it, or "
-                       "use 'setpause'/'setstepmul'/'stepsize'");
-        }
-        const int previous_pause = heap.pause();
-        const int previous_stepmul = heap.stepmul();
-        const int previous_stepsize = heap.stepsize();
-        if (option == "setpause") {
-            if (args.size() != 0) (void)heap.set_pause(integer_argument(0, option));
-            return Value(static_cast<std::int64_t>(previous_pause));
-        }
-        if (option == "setstepmul") {
-            if (args.size() != 0) (void)heap.set_stepmul(integer_argument(0, option));
-            return Value(static_cast<std::int64_t>(previous_stepmul));
-        }
-        if (option == "stepsize") {
-            if (args.size() != 0) (void)heap.set_stepsize(integer_argument(0, option));
-            return Value(static_cast<std::int64_t>(previous_stepsize));
-        }
-        // Lua 5.4 form: `collectgarbage("incremental", pause, stepmul, stepsize)`,
-        // where zero means "leave that knob alone". CCAMR returns the previous
-        // pause value (Lua leaves the return value implementation-defined).
-        const int pause = integer_argument(0, option);
-        const int stepmul = args.size() > 1 ? integer_argument(1, option) : 0;
-        const int stepsize = args.size() > 2 ? integer_argument(2, option) : 0;
-        if (pause != 0) (void)heap.set_pause(pause);
-        if (stepmul != 0) (void)heap.set_stepmul(stepmul);
-        if (stepsize != 0) (void)heap.set_stepsize(stepsize);
-        return Value(static_cast<std::int64_t>(previous_pause));
+    if (option == "setpause")
+        return Value(static_cast<std::int64_t>(heap.set_pause(gc_param(integer_argument(0)))));
+    if (option == "setstepmul")
+        return Value(static_cast<std::int64_t>(heap.set_stepmul(gc_param(integer_argument(0)))));
+    const GcMode previous = heap.mode();
+    if (option == "incremental") {
+        const int pause = integer_argument(0);
+        const int stepmul = integer_argument(1);
+        const int stepsize = integer_argument(2);
+        if (pause != 0) heap.set_pause(gc_param(pause));
+        if (stepmul != 0) heap.set_stepmul(gc_param(stepmul));
+        if (stepsize != 0) heap.set_stepsize(static_cast<std::uint8_t>(stepsize));
+        heap.set_mode(GcMode::incremental);
+    } else if (option == "generational") {
+        const int minor = integer_argument(0);
+        const int major = integer_argument(1);
+        heap.set_generational_tuning(minor, major);
+        heap.set_mode(GcMode::generational);
+    } else {
+        throw Error(where, "bad argument #1 to 'collectgarbage' (invalid option '" +
+                               std::string(option) + "')");
     }
-    if (option == "generational" || option == "setminormul" || option == "setmajormul" ||
-        option == "setmajorinc" || option == "setminormajor") {
-        throw GcOptionError(where, "collectgarbage: option '" + std::string(option) +
-                                        "' is unsupported: this collector is a single "
-                                        "non-generational mark/sweep with incremental "
-                                        "marking and sweeping only");
-    }
-    throw Error(where, "collectgarbage: invalid option '" + std::string(option) + "'");
+    return Value(previous == GcMode::incremental ? "incremental" : "generational");
 }
 
 }  // namespace gc_detail

@@ -76,6 +76,9 @@ struct HostPolicy {
     /// Per single read/write/module-source operation. Also caps `io.read("*a")`.
     std::size_t max_bytes = 1024 * 1024;
 
+    /// Optional borrowed stream for filename-less loadfile/dofile.
+    std::FILE* chunk_stdin = nullptr;
+
     /// Nothing: no io, roots, process, environment, clock or module search.
     /// This is the conservative default for embedding.
     static HostPolicy sandboxed() { return HostPolicy{}; }
@@ -113,6 +116,7 @@ struct HostPolicy {
     /// policy.
     HostCapabilities to_capabilities() const {
         HostCapabilities caps;
+        caps.chunk_stdin = chunk_stdin;
         caps.io = allow_io;
         caps.filesystem = allow_io && (!read_roots.empty() || !write_roots.empty());
         caps.process = allow_process;
@@ -132,6 +136,7 @@ struct HostPolicy {
     /// can inspect the equivalent policy (and diagnostics stay consistent).
     static HostPolicy from_capabilities(const HostCapabilities& caps) {
         HostPolicy p;
+        p.chunk_stdin = caps.chunk_stdin;
         p.allow_io = caps.io;
         p.read_roots = caps.read_roots;
         p.write_roots = caps.write_roots;

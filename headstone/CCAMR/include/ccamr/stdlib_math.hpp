@@ -4,7 +4,8 @@
 /// `modf`, `min`, `max`, `tointeger`), float results elsewhere, and a
 /// deterministic xoshiro256** generator matching Lua's `math.random` projection
 /// and `randomseed` seeding. The generator state lives in the per-state
-/// registry (four int64 words), never in a global.
+/// registry (four int64 words), never in a global. `math.type` does not coerce
+/// numeric strings and returns nil for non-numbers.
 #include "stdlib.hpp"
 
 namespace ccamr::stdlib::math {
@@ -207,10 +208,9 @@ inline ResultList tointeger_fn(State&, std::span<const Value> args, Span where) 
 }
 
 inline ResultList type_fn(State&, std::span<const Value> args, Span where) {
-    const Value& v = stdlib::detail::arg(args, 0);
-    if (!v.is_number())
-        stdlib::detail::arg_error(where, "type", 1, "number expected, got " + std::string(v.type()));
-    return one(Value(std::string(v.number_type())));
+    if (args.empty()) stdlib::detail::arg_error(where, "type", 1, "value expected");
+    const char* type = args[0].number_type();
+    return one(type == nullptr ? Value() : Value(type));
 }
 
 inline ResultList ult_fn(State&, std::span<const Value> args, Span where) {
@@ -220,10 +220,18 @@ inline ResultList ult_fn(State&, std::span<const Value> args, Span where) {
 }
 
 inline ResultList randomseed_fn(State& state, std::span<const Value> args, Span where) {
-    const std::uint64_t n1 = rng::integer_bits(args, 0, "randomseed", where);
-    std::uint64_t n2 = 0;
-    if (args.size() > 1 && !args[1].is_nil()) n2 = rng::integer_bits(args, 1, "randomseed", where);
     rng::Rng rng{};
+    std::uint64_t n1 = 0;
+    std::uint64_t n2 = 0;
+    if (args.empty()) {
+        // Generate a replayable seed pair without observing host time or addresses.
+        rng::load_rng(state, rng);
+        n1 = rng::nextrand(rng);
+        n2 = rng::nextrand(rng);
+    } else {
+        n1 = rng::integer_bits(args, 0, "randomseed", where);
+        if (args.size() > 1 && !args[1].is_nil()) n2 = rng::integer_bits(args, 1, "randomseed", where);
+    }
     rng::setseed(rng, n1, n2);
     rng::save_rng(state, rng);
     return ResultList{Value(signed_bits(n1)), Value(signed_bits(n2))};

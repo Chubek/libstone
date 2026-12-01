@@ -240,6 +240,44 @@ return 'ok'
 )LUA"));
 }
 
+void test_suspended_thread_reachability() {
+    CHECK(runs(R"LUA(
+local finalized = 0
+local mt = {__gc = function() finalized = finalized + 1 end}
+local function body()
+  local cycle = setmetatable({coroutine.running()}, mt)
+  coroutine.yield()
+  assert(cycle[1] == coroutine.running())
+end
+do
+  local abandoned = coroutine.create(body)
+  assert(coroutine.resume(abandoned))
+end
+local resume = coroutine.wrap(body)
+resume()
+collectgarbage()
+assert(finalized == 1)
+resume()
+collectgarbage()
+assert(finalized == 2)
+local weak = setmetatable({}, {__mode = 'v'})
+local function suspend()
+  local co = coroutine.create(function()
+    local data = {n = 42}
+    coroutine.yield(function() return data.n end)
+  end)
+  weak[1] = co
+  local ok, f = coroutine.resume(co)
+  assert(ok)
+  return f
+end
+local read = suspend()
+collectgarbage()
+assert(weak[1] == nil and read() == 42)
+return 'ok'
+)LUA"));
+}
+
 void test_per_coroutine_budget() {
     // The coroutine and the main chunk each get their own instruction budget;
     // a shared counter would exceed the 1200-instruction ceiling.
@@ -280,6 +318,7 @@ int main() {
     test_close();
     test_error_objects_and_yield_seam();
     test_gc_releases_dead_stacks();
+    test_suspended_thread_reachability();
     test_per_coroutine_budget();
     if (failures != 0) {
         std::fprintf(stderr, "%d coroutine check(s) failed\n", failures);

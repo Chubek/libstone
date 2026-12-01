@@ -148,13 +148,14 @@ void check_limits_and_spans() {
         assert(std::string(error.what()).find("unexpected symbol") != std::string::npos);
     }
 
-    // Runtime errors carry the failing call's span too.
+    // Runtime call errors start at the call operator and identify the callee.
     try {
         (void)run("return nosuchfunction()");
         assert(false && "runtime error was not raised");
     } catch (const Error& error) {
         assert(error.where().begin.line == 1);
-        assert(error.where().begin.column == 8);
+        assert(error.where().begin.column == 22);
+        assert(std::string(error.what()).find("(global 'nosuchfunction')") != std::string::npos);
     }
 }
 
@@ -193,7 +194,7 @@ void check_tables_and_backends() {
     table.raw_set(Value("name"), Value(std::string("ccamr")));
     assert(as_string(table.raw_get(Value("name"))) == "ccamr");
 
-    // Backend truth table: reference VM and VMWeave prototype only.
+    // The native inventory reports emission; execution needs a matching triple.
     const BackendStatus reference =
         backend_status({Backend::reference_vm, Architecture::amd64, ""});
     assert(reference.available);
@@ -202,7 +203,7 @@ void check_tables_and_backends() {
     assert(!backend_status({Backend::native, Architecture::riscv64, ""}).available);
 
     const std::string report = backend_report();
-    assert(report.find("backend=native available=false") != std::string::npos);
+    assert(report.find("backend=native available=true") != std::string::npos);
 }
 
 // Round-2 runtime surface: multi-result native functions, the hidden iterator
@@ -242,12 +243,11 @@ void check_round2_native_results_and_iterators() {
     assert(as_string(run("return type(getmetatable('x'))")) == "table");
     assert(as_int(run("return (getmetatable('x').__index == string) and 1 or 0")) == 1);
 
-    // collectgarbage('count') is wired to the executing VM's heap; options
-    // this collector does not implement refuse explicitly.
+    // GC controls operate on the executing VM's heap.
     const double heap_kb = std::get<double>(run("return collectgarbage('count')").storage());
     assert(heap_kb >= 0.0);
-    assert(run_unsupported("return collectgarbage('generational')"));
-    assert(run_unsupported("return collectgarbage('incremental')"));
+    assert(as_string(run("return collectgarbage('generational')")) == "generational");
+    assert(as_string(run("return collectgarbage('incremental')")) == "generational");
 }
 
 // Host policy is one capability record; the same `run()` entry point is

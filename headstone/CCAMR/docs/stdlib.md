@@ -68,7 +68,9 @@ Notes on exact behaviour:
   not accepted exactly where the previous match ended all match 5.4.9.
 - **`string.format`** follows `lstrlib.c`'s `scanformat`: flags `-+ #0`, up to
   two width and two precision digits, `%c %d %i %o %u %x %X %e %E %f %F %g %G
-  %a %A %q %s %%`. Floats go through the same `snprintf` conversions Lua uses,
+  %a %A %p %q %s %%`. `%p` formats identity without invoking `__tostring`;
+  values without a pointer print `(null)`. A state retains at most
+  `Limits::format_string_identities` distinct short strings observed by `%p`. Floats go through the same `snprintf` conversions Lua uses,
   integers through `%lld`/`%llx` (so negative `%x` prints 64-bit two's
   complement), `%q` implements Lua's literal quoting (`1e9999`, `(0/0)`,
   `-0x0p+0`, `0x8000000000000000` for `math.mininteger`, `\ddd` controls), and
@@ -107,11 +109,9 @@ function values**, so they work in a generic `for`, in a `break`, as a value
   nil. The read uses `lua_geti` semantics, so `__index` is honoured. Any value
   is accepted at call time (as `luaL_checkany` does); iterating a non-table
   raises `attempt to index a <type> value`.
-- `string.gmatch(s, p) -> iter, state, nil`, where `state` is an ordinary Lua
-  table holding `s`, `p`, `pos` and `last`. The iterator is a shared plain
-  function, so nothing points at host memory: the loop state is a heap table
-  that dies with the loop, and an early `break` simply drops it. All pattern
-  features are the same matcher as `find`/`match`: captures, position captures,
+- `string.gmatch(s, p [, init]) -> iter`; each iterator is a fresh function
+  that captures heap-owned matching state and can be called without arguments.
+  Pattern matching shares the matcher with `find`/`match`: captures, position captures,
   `%b`, and Lua's rule that a `^` is not an anchor for `gmatch`. A malformed
   pattern raises when iteration starts, exactly as Lua does.
 - `utf8.codes(s [, lax]) -> iter, s, 0`; `iter(s, p) -> next position, code
@@ -140,11 +140,11 @@ message; they never fake a result:
 | `pairs`, `ipairs`, `string.gmatch`, `utf8.codes` **without a VM** | an iterator is a Lua closure; no `__ccamr.native.value` seam means no function value can be produced |
 | `getmetatable`, `setmetatable` **without a VM** | no `__ccamr.metamethod.metatable`/`.set` seam means no metatable storage |
 | `print` | needs a host sink (see below) |
-| `load`, `loadfile`, `dofile` | need a chunk compiler (below); `dofile` also needs a call |
-| `tostring`, `string.format("%s", x)` on a **heap object** | formatting needs the object model/`__tostring` (`error`/`assert` now carry the object unchanged: see protected calls) |
-| `pcall`, `xpcall` **without a VM** | catching an error needs the VM's live frame chain, stack restoration and GC roots; a plain `State` has no `__ccamr.vm.current` |
+| `load`, `loadfile`, `dofile` | text and native Lua 5.4 binary chunks in the VM; binary input requires the host byte order, 32-bit instruction words, 64-bit integers and binary64 numbers, and passes bytecode verification and resource limits; stdin loading requires a host-supplied stream |
+| `tostring`, `print`, or `string.format("%s", x)` with a **heap object** outside the VM | formatting requires the VM's object model |
+| `pcall`, `xpcall` **without a VM** | catching an error needs the VM's live frame chain, stack restoration and GC roots; a plain `State` has no VM heap attached |
 | `collectgarbage` except `"count"` | this header owns no collector (`gc.hpp` does); `"count"` reports real accounting in KiB |
-| `math` functions on heap objects | numbers only, as in Lua |
+| Numeric `math` operations on heap objects | arithmetic requires numbers; `math.type` and `math.tointeger` return nil for non-convertible inputs |
 
 `collectgarbage("collect")` etc. are refused by the pure library rather than
 pretending to collect; `collectgarbage("count")` returns
@@ -172,7 +172,7 @@ returns its full result list; without a VM both refuse explicitly with
   on the live frame chain;
 * the callback runs on a native C++ frame, so a `coroutine.yield()` inside it
   is refused with the catchable
-  `attempt to yield across a C-call boundary (library callback)` error; no
+  `attempt to yield across a C-call boundary` error; no
   coroutine state is corrupted and an enclosing `pcall` catches it;
 * the second result is still the number of matches, including matches kept by
   returning `nil`/`false`.
@@ -211,6 +211,8 @@ Each is a `NativeFn`, so it takes and returns exactly one `Value`:
 | `__ccamr.table.len` | `(table) -> integer` border | `rawlen`, `table.concat` and friends |
 | `__ccamr.table.next` | `(table, key) -> next key or nil` | `next` |
 | `__ccamr.native.value` | `(name) -> function` | `pairs`, `ipairs`, `string.gmatch`, `utf8.codes` |
+| `__ccamr.native.gmatch` | **multi** `(state) -> function` | `string.gmatch` with an attached VM |
+| `__ccamr.debug.upvalues` | **multi** `(operation, ...) -> ...` | `debug.getupvalue`, `setupvalue`, `upvalueid`, `upvaluejoin` |
 | `__ccamr.metamethod.get` | `(object, event-name) -> value` | `__pairs`, `__index` detection |
 | `__ccamr.metamethod.index` | `(object, key) -> value` (`lua_geti`) | the `ipairs` iterator |
 | `__ccamr.metamethod.metatable` | `(object) -> metatable` | `getmetatable` |
@@ -220,9 +222,8 @@ Each is a `NativeFn`, so it takes and returns exactly one `Value`:
 
 The `__ccamr.*` names are declared once in `state.hpp`
 (`ccamr::native_seams`), so every library header sees them regardless of
-include order. `__ccamr.metamethod.pairs` and the `__ccamr.iter.*` entries live
-in the **multi** registry (`State::register_multi_function`); all other seams are
-single-value `NativeFn`s. `getmetatable`/`setmetatable` are registered by the VM
+include order. The **multi** seams use `State::register_multi_function`.
+`getmetatable`/`setmetatable` are registered by the VM
 (they are not in `stdlib.hpp`'s name table) and therefore only exist while a VM
 is attached.
 
@@ -252,9 +253,11 @@ is silently treated as an empty table. `string.gsub`'s table replacement uses
    `State` (no VM) only sees the rendered value, because only the VM knows the
    frame chain.
 5. **Default random seed is fixed (`0, 0`)**, not time/address based, so runs
-   are reproducible until `randomseed` is called.
-6. **`tostring` of heap objects is unsupported**, not `type: 0x...`; that
-   formatting belongs to the object model.
+   are reproducible. Zero-argument `math.randomseed()` takes two words from
+   the state's current generator and returns them as the new seed pair.
+6. **`tostring`, `print`, and `string.format` with `%s` use the VM's object
+   model.** They honor `__tostring` when present; `print` sends the rendered
+   text to the host sink.
 7. **`table.sort` is an insertion sort** (stable, deterministic) rather than
    Lua's quicksort; for a consistent comparator the distinct keys end up in
    the same order (Lua is not stable, so equal keys may be ordered differently).
@@ -265,11 +268,9 @@ is silently treated as an empty table. `string.gsub`'s table replacement uses
    `ccamr::stdlib::utf8::charpattern()`.
 9. `string.pack`'s `l`/`L` size is 8 (LP64 `long`); Lua uses the host `long`
    as well, so this matches on the platforms tested but is not universal.
-10. **Iterator entry points are plain functions, not closures.** The observable
-    behaviour matches Lua (a function plus a state value), but two iterators do
-    not share a closure when they share a state value, and `string.gmatch`'s
-    state is a table rather than an upvalue. This is deliberate: it keeps the
-    pure library free of host pointers.
+10. **`string.gmatch` captures its state in one internal upvalue.** Its
+    upvalue identity is unique per iterator; its internal representation
+    is observable through `debug.getupvalue` and differs from Lua's.
 11. **`pairs(non-table)` reports `bad argument #1 to 'pairs'`**, where Lua 5.4
     words it `bad argument #1 to 'for iterator'`; `ipairs` defers the error to
     the read, as Lua does.
@@ -390,11 +391,32 @@ copying.
   large return lists, preserved error objects, per-coroutine budgets and dead
   stack collection.
 
+## Debug upvalues
+
+With an attached VM, `debug.getupvalue` returns a Lua closure's capture name
+and value, and `debug.setupvalue` updates the shared cell. `debug.upvalueid`
+returns a non-owning userdata identity when the capture exists, and
+`debug.upvaluejoin` makes one Lua closure refer to the other closure's cell.
+Joining changes the binding seen by active and suspended calls too. The VM's
+native functions normally have no captures; `string.gmatch` is an exception.
+
+`string.dump(f [, strip])` writes native-endian PUC Lua 5.4 chunks (4-byte
+instructions, 8-byte integers and doubles) for supported Lua closures. It
+serializes nested prototypes and capture descriptors, never captured values.
+A truthy `strip` omits source, line tables and upvalue names. Unstripped dumps
+use CCAMR instruction spans; the compiler does not retain Lua local-name ranges.
+The writer handles numeric and generic loops, fixed method calls, open argument
+and result lists, and raw stores to provably fresh constructor tables. It
+rejects raw access outside that subset, open method calls, open-list prefixes
+that a callee could mutate through captures, nonstandard numeric-loop or close
+layouts, and VM-specific operations. Register, operand and nesting limits can
+also prevent dumping a function.
+
 ## Not done here
 
 - Function comparators and `gsub` replacements work only with an attached VM;
   on a bare `State` they remain explicit `unsupported` errors (there is no
   function value to call).
 - Host libraries and capability policy (`stdlib_io/os/package/debug`).
-- `string.dump` (needs a bytecode serializer) and locale-sensitive collation.
+- Locale-sensitive collation.
 - `debug.setmetatable`, `__name` customisation and weak-table iteration.

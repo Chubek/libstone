@@ -1,11 +1,10 @@
 # CCAMR object model and collector (`object.hpp`, `gc.hpp`, `table.hpp`)
 
-Status: **reference-quality, single-threaded incremental mark/sweep collector for
-the CCAMR object model.** It is not a claims-complete Lua 5.4 GC: one heap per
-state, no generational/concurrent mode, Lua strings are `Value` payloads (only an
-optional intern pool is collected), and unregistered C++ copies of `Value` are
-not invalidated. Everything below is tested by `tests/gc_test.cpp`; nothing here
-is a VMWeave or native-backend claim.
+CCAMR uses a single-threaded collector with incremental mark/sweep and
+generational collection. Lua strings are `Value` payloads; the optional
+intern pool is a separate host facility. Tests include `tests/gc_test.cpp`
+and the GC cases in the Lua differential corpus. They do not establish full
+Lua 5.4 GC parity.
 
 ```sh
 g++ -std=c++17 -Iinclude -Wall -Wextra -Wpedantic -Werror \
@@ -22,17 +21,17 @@ g++ -std=c++17 -Iinclude -Wall -Wextra -Wpedantic -Werror \
    forms), which charges bytes, assigns an allocation sequence, links the
    object's non-owning heap back-pointer and installs the table hooks. A heap is
    not copyable or movable, so root slot addresses stay stable.
-2. **Reachability is exactly: registered root slots + active root ranges +
-   pending finalizers + automatic table barriers.** Anything else is garbage.
+2. Registered roots, active root ranges and pending finalizers keep objects
+   reachable. A minor collection additionally retains the old generation.
 3. **No collection runs while the host is inside an allocation.** Allocation is
    atomic with respect to marking; a collection is only started by
    `collect`/`step`/`safepoint`.
 4. **Objects allocated during a collection are black** ("allocate-black"): they
-   survive the running cycle and their later children are shaded by the barrier.
+   survive the running cycle and their children are revisited before sweep.
    This is what makes an *incremental sweep* safe for a mutator that keeps
    allocating.
-5. **Finalizers run at most once** per object, from the function value captured
-   when the arming metatable was installed.
+5. Finalizers resolve the current `__gc`. Re-registering an object after
+   finalization requires installing a metatable that contains `__gc` again.
 6. **`object_count()` is exact live count**, including mid-sweep: dead objects
    are unlinked from the heap as they are destroyed, so the count never counts
    garbage and never resurrects a value.
@@ -44,14 +43,14 @@ g++ -std=c++17 -Iinclude -Wall -Wextra -Wpedantic -Werror \
 * kind tag (`ObjectKind::table`, `function`, `userdata`, `thread`);
 * raw metatable `Value` (table objects keep it in their `Table`, other kinds in
   `Object`; `Object::metatable()` / `set_metatable()` unify both);
-* GC bookkeeping: `marked_`, `grey_`, `weak_listed_`, sticky `finalizable_`,
-  captured `finalizer_`, `finalized_`, `finalizer_queued_`, allocation
+* GC bookkeeping: `marked_`, `grey_`, `weak_listed_`, `finalizable_`,
+  `finalized_`, `finalizer_queued_`, allocation
   `sequence_`, charged `bytes_`, and the `heap_` back-pointer;
 * Lua's `__gc` **set-time rule**: `Object::set_metatable` and the heap-installed
-  `Table::set_metatable` hook capture a non-nil `__gc` and set `finalizable_`
-  permanently. Adding `__gc` to an already-installed metatable does *not* arm
-  finalization; removing/replacing it afterwards does *not* disarm it. Only
-  tables and full userdata are ever armed (Lua finalizes exactly those kinds).
+  `Table::set_metatable` hook register objects whose new metatables contain
+  `__gc`. Adding `__gc` to an already-installed metatable does not register it.
+  Removing `__gc` leaves it registered, but there is no callback if the field is
+  nil at finalization. Only tables and full userdata are registered.
 
 The first member is `object_detail::ObjectPrefix` from `value.hpp`, so
 `Value::type()` names a real heap object without including `object.hpp`.
@@ -60,8 +59,8 @@ objects through the kind tag. Free helpers: `is_table/is_function/is_userdata/
 is_thread`, `as_*_object`, `table_of`, `object_value`, `Object::raw_table()`.
 `MetamethodHost::as_table` should return `table_of(value)`.
 
-`TableObject` embeds Barbara's `Table`; `FunctionObject` owns
-`std::vector<Value> upvalues` and borrows a `const FunctionPrototype*`;
+`TableObject` embeds `Table`; `FunctionObject` traces its upvalues, including
+the shared cells used by VM closures;
 `UserdataObject` owns inline byte storage (standard alignment only);
 `ThreadObject` borrows a `CoroutineState*` that the collector does **not** trace.
 
@@ -112,21 +111,16 @@ Barrier contract:
 * **Table stores are barriered automatically.** Each heap-owned table gets a
   `TableBarrier` hook installed by `GcHeap`; `Table::raw_set` (and therefore the
   metamethod-aware `metamethod_set`, `table_insert`, `table_remove`,
-  `table_move`, `table.sort`, setlist and array extension) shades a non-nil
-  child before publishing it. A mutator cannot forget it, and a standalone
+  `table_move`, `table.sort`, setlist and array extension) records that the
+  table needs retracing. This preserves the distinction between strong and
+  weak edges. A standalone
   `Table` has an inactive hook, so `table.hpp` stays usable without a heap.
 * Table copies and moves deliberately drop the hook (a copy is not the heap
   object's storage and must not shade on behalf of the original parent). Only
   `GcHeap` installs it.
-* Stores that do **not** go through a `Table` still need an explicit
-  `gc_write_barrier(heap, parent, child)`: upvalue slot writes
-  (`FunctionObject::upvalues`), registry/global slot writes and any host-owned
-  table-like structure.
-* The barrier is a conservative forward barrier: it is a no-op unless a
-  collection is running and the parent is already black; it shades children of
-  weak tables too, so a weak entry may survive one extra cycle. It can never
-  lose an object.
-* There is no back/old-to-young barrier because there is no generational heap.
+* Root ranges, marked closures and changed tables are revisited before an
+  incremental sweep. `gc_write_barrier` remains available for explicitly
+  tracing a strong edge from a marked object during propagation.
 
 A `Value` held anywhere that is not one of the root forms above (a local, a
 `std::vector<Value>` that was never registered, a map node) **is not a root** and
@@ -155,65 +149,23 @@ handles do not keep objects alive and are not Lua weak tables.
 
 `GcPhase { idle, marking, finalizing, sweeping }`.
 
-* `step(work)` starts a fresh cycle from `idle` and then spends at most `work`
-  grey-object scans / swept objects per call; `work == 0` on the very first call
-  only starts the cycle (later calls always advance at least one unit).
-* `marking` traces the graph. `finalizing` queues finalizers, then drains their
-  resurrection graphs and settles the ephemeron fixpoint. `sweeping` destroys
-  unmarked objects and hands out the freed slots; when the sweep reaches the end
-  of the recorded object range the cycle completes (`collect`/`finish` loop
-  until `idle`).
-* Objects allocated mid-cycle are black and appended after the sweep cursor, so
-  they neither get destroyed nor delay completion.
-* `collect()` = `finish_collection()` from the current phase, then
-  `run_finalizers()` when a `MetamethodHost` is attached.
-* `safepoint()` continues a running cycle (`step(32)`) or starts a full
-  collection when `bytes_since_collection >= allocation_threshold`; it does
-  nothing while the collector is stopped.
-
-**Automatic policy: `pause`, `stepmul`, `stepsize`.** The collector has one
-mode — tri-colour mark/sweep advanced by an explicit work budget — but the
-*automatic* trigger and per-safepoint budget are the three Lua 5.4 tuning
-parameters (`GcTuning`, `GcHeap::tuning()`/`set_tuning()`):
-
-* `pause` (default 200 %) — `safepoint()` starts a new cycle when allocation
-  since the last completed cycle reaches `pause` % of the live bytes recorded at
-  that completion. The threshold is never below `GcLimits::allocation_threshold`
-  nor below `stepsize` KiB; `GcHeap::collection_trigger_bytes()` is the exact,
-  allocation-free function of that state.
-* `stepmul` (default 200 %) — one safepoint pays for `stepmul` % of one work
-  unit (one grey scan or one swept object) per KiB allocated since the last
-  cycle started, at least one unit (`GcHeap::safepoint_work()`). `stepmul == 0`
-  still advances one unit per safepoint, so progress is guaranteed but bounded.
-* `stepsize` (default 13 KiB) — the minimum allocation between two automatic
-  steps of an already running cycle. The first safepoint that starts a cycle
-  always advances, so a cycle cannot start and then stall on zero allocation.
-
-`safepoint()` therefore *starts an incremental cycle* when the trigger is
-reached; it no longer performs a stop-the-world `collect()`. Explicit
-`collect`/`step` and `stop`/`restart` behave exactly as before: `stop` suspends
-only the automatic policy. During `marking`, `step(work)` pops and scans at most
-`work` grey objects; during `sweeping`, it visits at most `work` object slots,
-so `stats().sweep_work` advances by at most `work` per call and at most `work`
-additional objects become black. `tests/gc_test.cpp::test_gc_tuning()` asserts
-the exact trigger formula, the per-safepoint budget, that one safepoint starts
-but does not finish a 64-object cycle under `stepmul == 0`, that the cycle still
-finishes after a bounded number of calls, and that `stop` suspends it;
-`test_bounded_incremental_steps()` asserts the per-step scan/sweep bounds.
-
-**What is still refused.** There is **no generational mode, no minor/major
-split, no concurrent mutator and no back/old-to-young barrier**. `generational`,
-`setminormul`, `setmajormul`, `setmajorinc` and `setminormajor` raise
-`GcOptionError` with a precise message. `collectgarbage('incremental')` *without*
-tuning arguments asks Lua to switch collection modes; since this collector has
-exactly one mode, that request is refused with a precise message rather than
-pretending the mode changed. The tuning form
-`collectgarbage('incremental', pause, stepmul, stepsize)` (zero = leave alone),
-plus the `setpause`, `setstepmul` and CCAMR-only `stepsize` options, are
-implemented; they return the previous value of the corresponding knob (for
-`incremental` the previous `pause`), which `docs/gc.md` documents as the CCAMR
-convention because Lua leaves the `incremental` return value
-implementation-defined.
+* `step(work)` limits propagation or sweep to `work` objects per call;
+  finalizer preparation and weak clearing run together before sweep.
+  `step(0)` starts a cycle if idle or advances an existing cycle by a minimum
+  step. `collect()` starts a fresh full collection and drains its finalizers.
+* Incremental mode uses allocation pressure and `GcLimits::allocation_threshold`
+  to start work at safepoints. `pause` scales the start threshold, `stepmul`
+  scales the work budget and `stepsize` sets the allocation interval as a
+  base-2 exponent in bytes (default `13`, or 8 KiB).
+* Generational mode sweeps young objects in minor collections. Survivors are
+  promoted after two minors; a full collection promotes all survivors. The
+  collector revisits remembered tables, tables with metatables and mutable
+  non-table objects during minor collection. The minor multiplier scales the
+  allocation threshold; the major multiplier scales retained growth since the
+  last major before requesting another full collection.
+* A newly constructed C++ `GcHeap` starts in incremental mode. The Lua VM
+  starts in generational mode, as the Lua 5.4.9 standalone interpreter does.
+  Stopping the collector suspends safepoints in either mode.
 
 ## Algorithm
 
@@ -223,30 +175,27 @@ implementation-defined.
 2. **Mark**: pop a grey object, mark it black, shade its metatable. A table is
    traced by `__mode` (`k`/`v`/`kv`): strong side shaded, weak side not; `"k"`
    values are ephemeron-conditioned. Functions shade their upvalue slots.
-   Userdata/threads shade only their metatable (coroutine stacks are the VM's
-   job — register them as ranges).
+   Coroutine wrappers shade their thread. VM threads trace the entry function,
+   suspended frames, protected calls and saved error; active frames use root ranges.
 3. **Ephemeron fixpoint** (Lua 5.4 weak-key rule): repeatedly, for every marked
    `"k"` table, mark the value of each entry whose key is alive (primitives
    always; objects when black *or* grey), drain the grey set, repeat until a pass
    marks nothing new. Handles chains where one ephemeron's value is another's
    key.
-4. **Finalizers**: for each unmarked, not-yet-finalized object with the sticky
-   `finalizable_` flag, enqueue it (bounded by `max_finalizers`) and mark it plus
-   its graph (resurrection). The graph is settled immediately, so an object
-   reachable only from a queued finalizer is deferred by one cycle.
-5. **Weak clearing**: for every marked `__mode` table remove an entry when `k`
-   and its key is dead, or `v` and its value is dead (`kv`: either). Dead means a
-   collectable object that is neither black nor grey.
+4. **Finalizers and weak clearing**: clear dead weak values before selecting
+   finalizers. Select every dead registered object in the collected generation
+   before tracing their graphs, then clear dead weak keys and any remaining
+   dead weak values. Thus a finalizer can still find its object as a weak key,
+   while references to it as a weak value have already been cleared.
 6. **Sweep** (incremental): destroy every unmarked object through its kind tag,
    expire weak handles that name it, and count freed objects/bytes.
    `stats().sweep_work` is the number of objects the last sweep visited.
 7. **String pool sweep** (only under `StringInternPolicy::collected`): drop
    unpinned interned entries, bounded by the intern budget.
-8. **Finalizer calls** happen outside the collection. `__gc` is the function
-   captured at metatable-set time, called at most once, drained LIFO (reverse
-   enqueue order — deterministic, unlike Lua). A finalizer may resurrect its
-   object through a root; it then survives and is never finalized again. If a
-   `__gc` throws, that call is consumed and the remaining queue stays pending.
+8. **Finalizer calls** use the current `__gc`, in reverse order of
+   registration. A finalizer may resurrect its object through a root. Lua VM
+   finalizer errors are contained; an embedding `MetamethodHost` can supply
+   its own error policy.
 
 ## `collectgarbage` / `gc_control`
 
@@ -266,19 +215,18 @@ includes `state.hpp`, so the header cycle stays one-way.
 | option | result |
 | --- | --- |
 | `"collect"` | full collection, returns integer `0` |
-| `"step" [, work]` | bounded step; `true` when the cycle finished |
-| `"count"` | live bytes / 1024 as a float (Lua's contract) |
+| `"step" [, kib]` | request a step; reports an incremental cycle boundary |
+| `"count"` | estimated CCAMR heap usage in KiB as a float |
 | `"isrunning"` | `true` unless stopped |
 | `"stop"` / `"restart"` | suspend/resume *automatic* collection, returns `0` |
+| `"incremental" [, pause, stepmul, stepsize]` | switch mode and return the previous mode name |
+| `"generational" [, minormul, majormul]` | switch mode and return the previous mode name |
+| `"setpause"` / `"setstepmul"` `[, value]` | set a tuning parameter and return its previous value |
 | anything else | `ccamr::Error` "invalid option '<x>'" |
 
-`"generational"`, `"setminormul"`, `"setmajormul"`, `"setmajorinc"` and
-`"setminormajor"` raise `ccamr::GcOptionError` (a `ccamr::Error` subclass)
-stating that they are unsupported; `"incremental"` is supported in its tuning
-form and refused as a mode switch (see above). The stdlib layer
-should map `GcOptionError` to its `ErrorKind::unsupported` instead of pretending
-the option was applied. `stop`/`restart` only affect `safepoint()`; explicit
-`collect`/`step` still work, as in Lua.
+Zero, nil and omitted mode parameters leave the corresponding setting intact.
+`stop`/`restart` only affect `safepoint()`; explicit `collect` and `step` still
+work. Lua calls to `collectgarbage` inside a finalizer return nil.
 
 ## Strings and the optional intern pool
 
@@ -343,54 +291,35 @@ retained-capacity estimate rather than the C++ allocator's exact bookkeeping.
 Allocation order, sweep order (allocation order), ephemeron worklist order, weak
 clearing order, string-pool sweep order and finalizer drain order are fixed by
 the implementation, so identical scripts produce identical `GcStats` and
-finalizer order. Lua's manual promises no iteration or finalizer order; the LIFO
-rule and deterministic weak clearing are additive CCAMR guarantees, not Lua
-compatibility claims.
+finalizer order.
 
 ## Divergences from Lua's heap (known, deliberate)
 
-* **No generational and no concurrent/incremental-*barrier* mode.** The
-  collector is a tri-colour mark/sweep advanced by an incremental *step* budget
-  for marking, finalizing and sweeping, tuned by `pause`/`stepmul`/`stepsize`;
-  `generational` and the minor/major knobs are refused with a hard error.
+* Collector accounting and scheduling use CCAMR object sizes, thresholds and
+  work units. Timing, precise `step` counts and Lua's internal ages, colours,
+  allocation-debt policy and adaptive generational fallback are not matched.
 * **Strings are not heap objects.** Lua's interning, string identity and string
   finalization do not exist; the optional pool above is a host facility, not Lua
   string storage.
 * **Only registered roots/ranges are traced.** Unregistered `Value` copies are
   not invalidated and can dangle; there is no way to fix them up.
-* **Weakness** applies only to table objects with `__mode` and only to object
-  values/keys. A weak entry whose key/value is a string, number, boolean or nil
-  never disappears. `__mode` is read from the table's own raw metatable.
-* **Finalization:** `__gc` is armed only for tables and userdata (Lua's kinds).
-  CCAMR drains finalizers in LIFO order, while Lua leaves the order unspecified.
-  A `__gc` error aborts the drain (remaining finalizers stay queued) instead of
-  Lua's warning-and-continue behaviour. Finalizers run in the host, not inside
-  the collector; while one runs the heap is idle and may be collected again, but
-  at-most-once is preserved.
-* **Threads are not traced.** `ThreadObject` does not walk the coroutine stack;
-  the VM must register each coroutine stack as a root range for as long as the
-  thread is reachable.
+* `__mode` is read from the table's own raw metatable. Only collectable
+  objects can disappear from a weak slot; strings, numbers and booleans are
+  retained, as in Lua.
+* VM teardown runs pending finalizers, then all remaining registrations in
+  reverse registration order, including reachable objects. Registrations made
+  during teardown are ignored. One-shot execution closes its VM before
+  returning; retained execution closes it when the owning handle is released.
+  Finalizer failures do not yet emit Lua warnings.
 * **No incremental weak-clearing** and no concurrent mutator; the mutator and the
   collector never run at the same time.
-* **No object finalization for C++ hosts** (no per-object destructor hook); a
-  `GcWeakHandle` observes collection but cannot run code at sweep time.
+* A `GcWeakHandle` observes collection without a notification callback.
 * **Heap layout is not stable ABI.** `Object`'s private layout, sequence numbers
   and `GcStats` are implementation details; only the documented accessors are
   supported.
 
-## VM and State integration (next wave, owners: state/vm and host libraries)
-
-* State: hold exactly one `GcHeap`, define `inline GcHeap& gc_heap_of(State&)`,
-  expose `collectgarbage` through `gc_control`, and map `GcOptionError` to the
-  stdlib `unsupported` error kind. Map `StateOptions::heap_budget` to
-  `GcLimits::max_bytes`.
-* VM: allocate tables/functions/userdata/threads through the heap; root frames,
-  vararg arrays and coroutine stacks with `GcRootScope`/`push_root_range` and
-  re-point after reallocation; **remove** manual `write_barrier` calls after
-  `table.raw_set`/`metamethod_set` (they are harmless but redundant); keep an
-  explicit barrier for upvalue/registry slot writes; call `safepoint()` at
-  backward branches/calls; attach a `MetamethodHost` and let `collect()` drive
-  finalizers, or call `run_finalizers(host)` for explicit control.
-* Do not cache a raw `Object*`/`Table*` across a safepoint without rooting the
-  owning value; use `GcWeakHandle` when a host wants to observe an object without
-  keeping it alive.
+The VM registers frame slots, varargs and open results as root ranges.
+Compiler-generated safepoints clear temporaries outside the live register
+prefix so discarded values do not keep weak entries alive. Keep an owning
+root when caching an object across a safepoint; use `GcWeakHandle` to observe
+it without keeping it alive.

@@ -20,7 +20,13 @@ enum class TokenKind {
     semicolon, colon, dcolon, comma, dot, concat, ellipsis
 };
 
-struct Token { TokenKind kind; std::string text; Span span; };
+struct Token {
+    TokenKind kind;
+    std::string text;
+    Span span;
+    char string_quote = '\0';  // '[' for a long-bracket string
+    std::size_t bracket_level = 0;
+};
 
 inline const char* to_string(TokenKind kind) noexcept {
     switch (kind) {
@@ -185,27 +191,37 @@ namespace lexer_detail {
 
 class Lexer {
 public:
-    Lexer(std::string_view source, Limits limits) : src_(source), lim_(limits) {}
-
-    std::vector<Token> run() {
-        if (src_.size() > lim_.source_bytes)
-            raise(span_between(0, 0), "source size limit exceeded (" + std::to_string(src_.size()) +
-                                          " bytes > " + std::to_string(lim_.source_bytes) + ")",
-                  ErrorCategory::limit);
+    Lexer(std::string_view source, Limits limits) : src_(source), lim_(limits) {
+        check_source_size(source, limits);
         // `#!` is not valid Lua, so skipping it cannot hide a valid program;
         // a bare leading '#' still lexes as the length operator.
         if (src_.size() >= 2 && src_[0] == '#' && src_[1] == '!') skip_shebang();
+    }
+
+    static void check_source_size(std::string_view source, Limits limits) {
+        if (source.size() > limits.source_bytes)
+            throw Error(Span{}, "source size limit exceeded (" + std::to_string(source.size()) +
+                               " bytes > " + std::to_string(limits.source_bytes) + ")",
+                        ErrorCategory::limit);
+    }
+
+    Token next() {
+        skip_space_and_comments();
+        if (eof()) return {TokenKind::end, {}, span_here()};
+        if (count_ >= lim_.tokens)
+            raise(span_here(), "token limit exceeded (" + std::to_string(lim_.tokens) + ")",
+                  ErrorCategory::limit);
+        ++count_;
+        lex_token();
+        return std::move(token_);
+    }
+
+    std::vector<Token> run() {
+        std::vector<Token> out;
         for (;;) {
-            skip_space_and_comments();
-            if (eof()) break;
-            if (out_.size() >= lim_.tokens)
-                raise(span_here(), "token limit exceeded (" + std::to_string(lim_.tokens) + ")",
-                      ErrorCategory::limit);
-            lex_token();
+            out.push_back(next());
+            if (out.back().kind == TokenKind::end) return out;
         }
-        const Position stop = here();
-        out_.push_back(Token{TokenKind::end, std::string(), Span{stop, stop}});
-        return std::move(out_);
     }
 
 private:
@@ -219,7 +235,6 @@ private:
     Position here() const noexcept { return Position{offset_, line_, column_}; }
     Span span_here() const noexcept { const Position p = here(); return Span{p, p}; }
     Span span_from(Position begin) const noexcept { return Span{begin, here()}; }
-    Span span_between(Size begin, Size end) const noexcept { return Span{position_of(begin), position_of(end)}; }
 
     /// Consume one logical character. A CRLF or LFCR pair counts as one line
     /// break and is consumed in one step, matching `inclinenumber` in Lua.
@@ -235,27 +250,10 @@ private:
         }
     }
 
-    /// Position of a byte offset that has not been visited yet. Only used for
-    /// spans reported before scanning starts (size limit diagnostics).
-    Position position_of(Size offset) const noexcept {
-        Position p{};
-        p.offset = offset;
-        if (offset == 0) return p;
-        Size line = 1, column = 1;
-        for (Size i = 0; i < offset && i < src_.size();) {
-            const char c = src_[i];
-            if (is_newline(c)) {
-                Size next = i + 1;
-                if (next < src_.size() && is_newline(src_[next]) && src_[next] != c) ++next;
-                ++line; column = 1; i = next;
-            } else { ++column; ++i; }
-        }
-        p.line = line; p.column = column;
-        return p;
-    }
-
     [[noreturn]] void raise(Span where, std::string message, ErrorCategory category) const {
-        throw Error(where, std::move(message), category);
+        Error error(where, std::move(message), category);
+        if (category == ErrorCategory::lexical) error.with_reported_line(line_);
+        throw error;
     }
     [[noreturn]] void raise_here(std::string message, ErrorCategory category) const {
         raise(span_here(), std::move(message), category);
@@ -325,7 +323,7 @@ private:
         for (;;) {
             if (eof())
                 raise(span_from(open), std::string("unfinished long ") + (comment ? "comment" : "string") +
-                                           " (starting at line " + std::to_string(open.line) + ")",
+                                           " (starting at line " + std::to_string(open.line) + ") near <eof>",
                       ErrorCategory::lexical);
             const char c = cur();
             if (c == ']') {
@@ -366,10 +364,12 @@ private:
         advance();
         std::string text;
         for (;;) {
-            if (eof()) raise(span_from(begin), "unfinished string", ErrorCategory::lexical);
+            if (eof()) raise(span_from(begin), "unfinished string near <eof>", ErrorCategory::lexical);
             const char c = cur();
             if (c == quote) { advance(); return text; }
-            if (is_newline(c)) raise(span_from(begin), "unfinished string", ErrorCategory::lexical);
+            if (is_newline(c))
+                raise(span_from(begin), std::string("unfinished string near '") + quote + text.c_str() +
+                                        "'", ErrorCategory::lexical);
             if (c == '\\') {
                 read_escape(text, begin);
             } else {
@@ -405,7 +405,16 @@ private:
     void read_escape(std::string& out, Position string_begin) {
         const Position escape = here();
         advance();  // '\\'
-        if (eof()) raise(span_from(string_begin), "unfinished string", ErrorCategory::lexical);
+        if (eof())
+            raise(span_from(string_begin), "unfinished string near <eof>", ErrorCategory::lexical);
+        const auto escape_error = [&](const char* reason) {
+            std::string spelling(1, src_[string_begin.offset]);
+            spelling += out;
+            spelling += src_.substr(escape.offset, offset_ - escape.offset);
+            if (!eof()) spelling += cur();
+            raise(span_from(escape), std::string(reason) + " near '" + spelling.c_str() + "'",
+                  ErrorCategory::lexical);
+        };
         const char c = cur();
         switch (c) {
         case 'a': out += '\a'; advance(); return;
@@ -425,9 +434,7 @@ private:
             advance();
             int value = 0;
             for (int i = 0; i < 2; ++i) {
-                if (!is_xdigit(cur()))
-                    raise(span_from(escape), "hexadecimal digit expected in '\\x' escape",
-                          ErrorCategory::lexical);
+                if (!is_xdigit(cur())) escape_error("hexadecimal digit expected");
                 value = value * 16 + hex_value(cur());
                 advance();
             }
@@ -436,25 +443,18 @@ private:
         }
         case 'u': {
             advance();
-            if (cur() != '{')
-                raise(span_from(escape), "missing '{' in '\\u{XXXX}' escape", ErrorCategory::lexical);
+            if (cur() != '{') escape_error("missing '{'");
             advance();
-            if (!is_xdigit(cur()))
-                raise(span_from(escape), "hexadecimal digit expected in '\\u{XXXX}' escape",
-                      ErrorCategory::lexical);
+            if (!is_xdigit(cur())) escape_error("hexadecimal digit expected");
             // Lua bounds the *value* at 0x7FFFFFFF, not the digit count, so
             // any number of leading zeros is accepted (\u{00000048}).
             unsigned long value = 0;
             while (!eof() && is_xdigit(cur())) {
-                if (value > 0x7FFFFFFFul / 16u)
-                    raise(span_from(escape), "UTF-8 value too large", ErrorCategory::lexical);
+                if (value > 0x7FFFFFFFul / 16u) escape_error("UTF-8 value too large");
                 value = value * 16u + static_cast<unsigned long>(hex_value(cur()));
-                if (value > 0x7FFFFFFFul)
-                    raise(span_from(escape), "UTF-8 value too large", ErrorCategory::lexical);
                 advance();
             }
-            if (cur() != '}')
-                raise(span_from(escape), "missing '}' in '\\u{XXXX}' escape", ErrorCategory::lexical);
+            if (cur() != '}') escape_error("missing '}'");
             advance();
             append_utf8(out, value);
             return;
@@ -468,14 +468,11 @@ private:
                     ++digits;
                     advance();
                 }
-                if (value > 255)
-                    raise(span_from(escape), "decimal escape too large ('\\" + std::to_string(value) + "')",
-                          ErrorCategory::lexical);
+                if (value > 255) escape_error("decimal escape too large");
                 out += static_cast<char>(value);
                 return;
             }
-            raise(span_from(escape), std::string("invalid escape sequence '\\") + c + "'",
-                  ErrorCategory::lexical);
+            escape_error("invalid escape sequence");
         }
     }
 
@@ -515,7 +512,7 @@ private:
     std::string read_numeral() {
         const Position begin = here();
         const Size start = offset_;
-        advance();  // first digit (guaranteed by the caller)
+        advance();  // first digit, or a dot followed by a digit
         const bool hex = src_[start] == '0' && (cur() == 'x' || cur() == 'X');
         if (hex) advance();
         for (;;) {
@@ -533,13 +530,13 @@ private:
         if (!eof() && (is_alnum(cur()) || cur() == '_')) advance();
         std::string raw(src_.substr(start, offset_ - start));
         if (!numeral_valid(raw))
-            raise(span_from(begin), "malformed number: " + raw, ErrorCategory::lexical);
+            raise(span_from(begin), "malformed number near '" + raw + "'", ErrorCategory::lexical);
         return raw;
     }
 
     // ---- tokens -----------------------------------------------------------
     void push(TokenKind kind, std::string text, Position begin) {
-        out_.push_back(Token{kind, std::move(text), span_from(begin)});
+        token_ = Token{kind, std::move(text), span_from(begin)};
     }
 
     void lex_name() {
@@ -605,26 +602,40 @@ private:
         if (byte >= 0x20 && byte < 0x7f) {
             printable += c;
         } else {
-            static const char* digits = "0123456789abcdef";
-            printable = "\\x";
-            printable += digits[byte >> 4];
-            printable += digits[byte & 0xf];
+            printable = "<\\" + std::to_string(byte) + ">";
         }
-        raise(span_from(begin), "unexpected symbol near '" + printable + "'", ErrorCategory::lexical);
+        raise(span_from(begin), byte == 0 ? "unexpected symbol" :
+              "unexpected symbol near '" + printable + "'", ErrorCategory::lexical);
     }
 
     void lex_token() {
         const Position begin = here();
         const char c = cur();
         if (is_alpha(c)) { lex_name(); return; }
-        if (is_digit(c)) { push(TokenKind::number, read_numeral(), begin); return; }
-        if (c == '\'' || c == '"') { push(TokenKind::string, read_short_string(), begin); return; }
+        if (is_digit(c) || (c == '.' && is_digit(ahead(1)))) {
+            push(TokenKind::number, read_numeral(), begin);
+            return;
+        }
+        if (c == '\'' || c == '"') {
+            push(TokenKind::string, read_short_string(), begin);
+            token_.string_quote = c;
+            return;
+        }
         if (c == '[') {
             const Size level = long_bracket_level_at(offset_);
             if (level != kNoLevel) {
                 check_level(level, span_here());
                 push(TokenKind::string, read_long_bracket(level, begin, false), begin);
+                token_.string_quote = '[';
+                token_.bracket_level = level;
                 return;
+            }
+            if (ahead(1) == '=') {
+                advance();
+                while (cur() == '=') advance();
+                raise(span_from(begin), "invalid long string delimiter near '" +
+                      std::string(src_.substr(begin.offset, offset_ - begin.offset)) + "'",
+                      ErrorCategory::lexical);
             }
         }
         lex_operator();
@@ -633,7 +644,8 @@ private:
     std::string_view src_;
     Limits lim_;
     Size offset_ = 0, line_ = 1, column_ = 1;
-    std::vector<Token> out_;
+    Size count_ = 0;
+    Token token_{};
 };
 
 }  // namespace lexer_detail

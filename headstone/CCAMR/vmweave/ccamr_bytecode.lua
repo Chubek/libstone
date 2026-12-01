@@ -1,13 +1,9 @@
 -- VMWeave description of the CCAMR bytecode tape ABI.
 --
--- This is NOT a Lua 5.4 executor: VMWeave's instruction set is a flat cell
--- stack machine with scalar state, whereas CCAMR bytecode is a per-frame
--- register file over a tagged value ABI (see include/ccamr/bytecode.hpp and
--- include/ccamr/vmweave_runtime.hpp). This specification pins the opcode
--- numbers to include/ccamr/generated_opcodes.hpp, records each instruction's
--- operand arity, and generates a deterministic tape *structural validator*
--- (opcode/arity/flow checks). Execution lives in the reviewed hand-written
--- inline runtime; see vmweave/README.md.
+-- The C output is a structural validator rather than a Lua executor:
+-- VMWeave's C handlers see a flat cell stack, while CCAMR has per-frame
+-- Value slots. The spec pins opcode numbers and arities. package_runtime.py
+-- reuses the generated dispatch and metadata to call the C++ execution core.
 --
 -- Reproduction (out of tree, no consumer dependency):
 --   vmweave-cli --check vmweave/ccamr_bytecode.lua
@@ -43,12 +39,13 @@ local ops = {
   {45,"CLOSURE",{"cell","cell"}}, {46,"GETUPVAL",{"cell","cell"}},
   {47,"SETUPVAL",{"cell","cell"}}, {48,"CLOSE",{"cell"}},
   {49,"TBC",{"cell"}}, {50,"ERROR",{"cell"}}, {51,"YIELD",{"cell","cell"}},
-  {52,"SAFEPOINT",{"cell"}}, {53,"JMP",{"cell"}},
+  {52,"SAFEPOINT",{"cell","cell"}}, {53,"JMP",{"cell"}},
   {54,"BRANCH",{"cell","label","label"}}, {55,"RETURN",{"cell","cell"}},
   {56,"METHOD",{"cell","cell","cell","cell","cell"}},
   {57,"MM",{"cell","cell","cell","cell"}}, {58,"MMUN",{"cell","cell","cell"}},
   {59,"GETMETATABLE",{"cell","cell"}}, {60,"SETMETATABLE",{"cell","cell"}},
   {61,"RESUME",{"cell","cell","cell","cell"}},
+  {62,"FORPREP",{"cell","cell"}}, {63,"FORLOOP",{"cell","cell"}},
 }
 
 local flow = { JMP = "jump", BRANCH = "branch", RETURN = "halt",
@@ -56,8 +53,8 @@ local flow = { JMP = "jump", BRANCH = "branch", RETURN = "halt",
 
 local function semantics(operands)
   if #operands == 0 then return "vm->ccamr_dispatched += 1u;" end
-  -- No guest execution here: reject negative operands, count the dispatch.
-  -- Hand-written runtime does the real work.
+  -- The standalone C artifact rejects negative operands and counts dispatches.
+  -- The packaged C++ dispatcher selects the actual Lua opcode semantics.
   return "size_t i; for(i=0;i<(size_t)"..tostring(#operands)..
     ";++i) if(vm_operand((cell)i) < 0) { vm_fail(-40); return; } "..
     "vm->ccamr_dispatched += 1u;"

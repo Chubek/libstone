@@ -3,13 +3,12 @@
 /// @implstring Explicit call frames for the reference interpreter. A frame owns
 /// a fixed slot file (`Prototype::num_slots`), its varargs, its shared upvalue
 /// cells and the destination where its results must be written in the caller.
-/// Captured locals use cells: every write to an open slot is mirrored into the
-/// cell, and while a slot is open reads come from the cell. Closing a scope
-/// (`CLOSE`, `TBC` unwinding or frame return) simply drops the slot->cell map;
-/// the cell keeps the last value and remains shared with every closure that
-/// captured it. Frames are heap-owned so tail calls can reuse a frame and
+/// Captured locals use cells that refer to frame slots while open. Closing a
+/// scope copies their values into the cells, where they remain shared with
+/// every closure that captured them. Frames are heap-owned so tail calls can reuse a frame and
 /// coroutines can suspend without a host C stack. See docs/vm.md.
 #include "bytecode.hpp"
+#include "object.hpp"
 #include "state.hpp"
 #include "value.hpp"
 
@@ -24,12 +23,6 @@
 
 namespace ccamr {
 
-/// One shared upvalue cell. Addresses are stable because cells are heap owned;
-/// the interpreter registers `&value` as a GC root while the machine exists.
-struct UpvalueCell {
-    Value value{};
-};
-
 /// Interpreter-side prototype descriptor. `object.hpp` forward-declares this
 /// type as the borrowed target of `FunctionObject::prototype`; completing it
 /// here keeps a function value self-describing without a VM lookup table.
@@ -39,6 +32,8 @@ struct FunctionPrototype {
     std::uint32_t bytecode = kNoParent;
     NativeFn native = nullptr;
     const char* name = nullptr;
+    std::shared_ptr<const Program> owned_program{};
+    std::string registered_name{};
 
     bool is_native() const noexcept { return native != nullptr; }
 };
@@ -57,11 +52,11 @@ struct ResultSink {
 /// One interpreter activation record.
 struct CallFrame {
     const Prototype* proto = nullptr;
+    const Program* program = nullptr;
     std::uint32_t proto_index = kNoParent;
     std::uint32_t pc = 0;
     std::vector<Value> slots{};
     std::vector<Value> varargs{};
-    std::vector<std::shared_ptr<UpvalueCell>> upvalues{};
     /// Slots captured by at least one closure and still open.
     std::unordered_map<std::uint32_t, std::shared_ptr<UpvalueCell>> open;
     /// Slots marked `TBC`, in ascending order. `__close` runs in reverse.
@@ -76,38 +71,38 @@ struct CallFrame {
     /// Call-site span and a stable label for tracebacks.
     Span call_span{};
     std::string label{};
+    diagnostic_detail::Name call_name{};
     /// True when this frame was entered from a native (C) call, so `error`'s
     /// level walking inserts a source-less level at that boundary.
     bool native_caller = false;
 
-    /// Read a slot, honouring an open upvalue cell.
+    ~CallFrame() { close_from(0, true); }
+
+    /// Read a slot, which is also the storage for any open upvalue.
     Value read_slot(std::uint32_t index) const {
-        auto it = open.find(index);
-        if (it != open.end()) return it->second->value;
         return index < slots.size() ? slots[index] : Value();
     }
-    /// Write a slot and mirror it into an open cell.
     void write_slot(std::uint32_t index, Value value) {
-        if (index < slots.size()) slots[index] = value;
-        auto it = open.find(index);
-        if (it != open.end()) it->second->value = std::move(value);
+        if (index < slots.size()) slots[index] = std::move(value);
     }
     /// Capture slot `index`: reuse the existing cell or create one.
     std::shared_ptr<UpvalueCell> capture(std::uint32_t index) {
         auto it = open.find(index);
         if (it != open.end()) return it->second;
         auto cell = std::make_shared<UpvalueCell>();
-        cell->value = index < slots.size() ? slots[index] : Value();
+        if (index < slots.size()) cell->open_slot = &slots[index];
         open.emplace(index, cell);
         return cell;
     }
     /// Close open upvalues at or above `first`; cells survive with their value.
-    void close_from(std::uint32_t first) {
+    void close_from(std::uint32_t first, bool discard_slots = false) {
         for (auto it = open.begin(); it != open.end();) {
-            if (it->first >= first)
+            if (it->first >= first) {
+                it->second->close(discard_slots);
                 it = open.erase(it);
-            else
+            } else {
                 ++it;
+            }
         }
         to_be_closed.erase(
             std::remove_if(to_be_closed.begin(), to_be_closed.end(),

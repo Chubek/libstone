@@ -5,7 +5,7 @@ implementation with standard libraries under `ccamr::stdlib`, compiling to a
 VM generated with `limestone/vmweave` and to native amd64, AArch64 and RISC-V
 code. Its compatibility target is Lua 5.4, with deviations documented and
 optional extensions explicitly gated. `README.md` is the current capability
-list; this scaffold is **not** complete Lua, a production VM, or a sandbox.
+list. Full Lua conformance remains open.
 Read the `@implstring` directives in every public header and keep them and this
 guide consistent as code progresses.
 
@@ -32,10 +32,9 @@ guide consistent as code progresses.
   they are **not** a Lua VM or CCAMR bytecode lowering. Abstract VMWeave signed
   arithmetic traps on overflow, while Lua's integer arithmetic wraps. Do not
   map these operations directly without fixing semantics and testing edge cases.
-  For a header-only consumer, devise and test a generated, ODR-safe inline C++
-  packaging strategy or an equivalent VMWeave-based generator extension; merely
-  compiling or linking its generated `.c` violates the goal. Keep the generator
-  and its Lua/Kaguya dependencies outside the consumer interface.
+  The checked-in C++17 dispatch header is packaged from VMWeave generator
+  output. Keep the generator and its Lua/Kaguya dependencies outside the
+  consumer interface.
 - Do not claim native target support based on a target enum or on compiling a
   C interpreter with a host compiler. Record real target triples, ABI, object
   format, relocation, machine code and linker/toolchain availability. The
@@ -52,24 +51,27 @@ summary; both must match tested behaviour. In brief:
   `bytecode.hpp` lowers it and re-verifies the executable form. The reference
   interpreter (`vm.hpp`/`callframe.hpp`) executes that subset with frames,
   closures/upvalues, varargs, multiple results, tables/metamethods, errors,
-  limits and basic coroutines. It is not VMWeave.
+  limits and coroutines. The generated VMWeave dispatch shares these runtime
+  semantics and fetches directly from verified tape cells.
 - `value.hpp`/`object.hpp`/`gc.hpp`/`table.hpp`/`metamethod.hpp` provide the
   value model, heap objects, bounded mark-sweep GC, tables and metamethods.
 - `stdlib*.hpp` and `host_policy.hpp` implement the documented library subset;
   unsupported facilities raise explicit `unsupported` errors. Iterators
   (`pairs`/`ipairs`/`string.gmatch`/`utf8.codes`), multi-result natives and the
-  shared string metatable are installed. `pcall`/`xpcall`, `coroutine.wrap`,
-  function-valued replacements/comparators and file handle methods remain
-  absent and must not be claimed as working.
+  shared string metatable are installed. The VM also supplies `pcall`/`xpcall`,
+  `coroutine.wrap`, function-valued replacements/comparators, `__tostring`
+  dispatch and file handle methods. Calendar operations use the clock capability.
 - `state.hpp`/`embed.hpp`/`ccamr_c.h` provide isolated states and embedding;
-  the C surface publishes ABI 1.0 (tagged value transport, C callbacks) but
-  still has no table/object accessors, so it is not a general embedding ABI.
-  Because a `Machine` owns its per-execution `GcHeap`, `run()`/`VM::execute`/
-  `state_execute` transport only nil/boolean/integer/float/string; object
-  results decay to nil instead of dangling.
-- VMWeave is a validated prototype with a hand-written inline tape runtime;
-  native amd64/AArch64/RISC-V code generation is unavailable. Never infer
-  availability from a target enum.
+  the C surface publishes ABI 1.0 with tagged value transport, C callbacks,
+  owned result lists and raw table accessors. `run()`/`VM::execute`/
+  `state_execute` transport nil/boolean/integer/float/string; use retained
+  execution when a C++ object result needs its heap to stay alive.
+- VMWeave is a validated prototype with generated inline tape dispatch.
+  The amd64 scalar subset has an in-process Linux emitter and ELF64 object
+  writer. AArch64 (AAPCS64) and RV64 (LP64D, M/F/D) have Linux W^X execution
+  and cross-host ELF64 object emission for the scalar subset of verified
+  bytecode. Their object entry points require a native context and prototype
+  function table; both linked objects and JIT images are tested under QEMU.
 - No Lua 5.4 conformance claim is made. The reference evaluator is not a
   security boundary or a sandbox.
 

@@ -115,7 +115,8 @@ inline EmbedResult from_protected(ProtectedResult&& result) {
 /// owning alternative, `run_retained`/`ExecResult` in `vm.hpp`; `EmbedResult`
 /// deliberately keeps its own frozen `Value` transport and does not expose it.)
 inline Value retain_result(const Value& value) {
-    return value.storage().index() == 5 ? Value{} : value;
+    return std::holds_alternative<Object*>(value.storage()) || value.as_light_userdata()
+               ? Value{} : value;
 }
 
 inline EmbedResult from_error(const Error& error, Status status) {

@@ -18,9 +18,12 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <cstring>
+#include <random>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -187,14 +190,28 @@ void check_vmweave_cli() {
         std::cout << "backend_test: vmweave-cli unavailable, skipping generation check\n";
         return;
     }
+    namespace fs = std::filesystem;
+    struct Scratch {
+        fs::path path;
+        ~Scratch() {
+            std::error_code ignored;
+            fs::remove_all(path, ignored);
+        }
+    };
+    const fs::path temp = fs::temp_directory_path() /
+        ("ccamr-backend-vmweave-" + std::to_string(std::random_device{}()));
+    if (!fs::create_directory(temp)) {
+        CHECK(false);
+        return;
+    }
+    const Scratch scratch{temp};
     const std::string spec = base + "/vmweave/ccamr_bytecode.lua";
-    const std::string log = "/tmp/ccamr_backend_vmweave.log";
+    const std::string log = (scratch.path / "generator.log").string();
     const std::string check = shell_quote(cli) + " --check " + shell_quote(spec) +
                               " > " + shell_quote(log) + " 2>&1";
     CHECK(std::system(check.c_str()) == 0);
-    const std::string out_dir = "/tmp/ccamr_backend_vmweave_gen";
-    const std::string generate = "rm -rf " + shell_quote(out_dir) + " && mkdir -p " +
-                                 shell_quote(out_dir) + " && " + shell_quote(cli) +
+    const std::string out_dir = scratch.path.string();
+    const std::string generate = shell_quote(cli) +
                                  " --generate -o " + shell_quote(out_dir) + " " +
                                  shell_quote(spec) + " > " + shell_quote(log) + " 2>&1";
     CHECK(std::system(generate.c_str()) == 0);
@@ -202,19 +219,13 @@ void check_vmweave_cli() {
     CHECK(!generated.empty());
     CHECK(generated.find("#define CCAMRBytecode_opcode_OP_ADD 6u") != std::string::npos);
     CHECK(generated.find("#define CCAMRBytecode_opcode_OP_RESUME 61u") != std::string::npos);
-    // The checked-in non-consumer artifact must be byte-identical to a fresh
-    // generation; it documents provenance and is never installed.
-    const std::string checked_in = read_file(base + "/vmweave/generated/CCAMRBytecode.h");
-    CHECK(!checked_in.empty());
-    CHECK(checked_in == generated);
-    const std::string checked_dispatch =
-        read_file(base + "/vmweave/generated/CCAMRBytecode.dispatch");
-    CHECK(checked_dispatch.find("int CCAMRBytecode_run(") != std::string::npos);
-    const std::string dispatch = read_file(out_dir + "/CCAMRBytecode.dispatch");
-    // Evidence for docs/backends.md: generated entry points are external, so a
-    // concatenated header cannot be included by more than one translation unit.
-    CHECK(dispatch.find("int CCAMRBytecode_run(") != std::string::npos);
-    CHECK(dispatch.find("static inline") == std::string::npos);
+    const std::string packaged_path = out_dir + "/generated_vmweave_dispatch.hpp";
+    const std::string package = "python3 " + shell_quote(base + "/vmweave/package_runtime.py") +
+                                " " + shell_quote(out_dir) + " " + shell_quote(packaged_path);
+    CHECK(std::system(package.c_str()) == 0);
+    const std::string packaged = read_file(packaged_path);
+    CHECK(!packaged.empty());
+    CHECK(packaged == read_file(base + "/include/ccamr/generated_vmweave_dispatch.hpp"));
 }
 
 void check_value_abi() {
@@ -279,123 +290,104 @@ void check_tape_runtime() {
     CHECK(eval("return not false").truthy());
     CHECK(*eval("return #'abcd'").as_integer() == 4);
     CHECK(*eval("return 'ab' .. 'cd'").as_string() == std::string("abcd"));
-    // Managed constructs decode back to verified bytecode and run on the
-    // reference machine; they are no longer refusals.
     CHECK(eval("return {}").is_nil());  // object results decay to nil
     CHECK(*eval("return 1, 2").as_integer() == 1);
 }
 
-// Every managed construct the reference VM executes must also execute from a
-// lowered tape. This is differential: the same source goes through `run()` and
-// through `compile -> lower_to_tape -> verify_tape -> decode -> reference
-// machine`, and both the value and the error text must agree.
+// Compare the reference VM and generated tape dispatch. Managed bytecode must
+// actually stay on generated dispatch, including calls back from native seams.
 void check_tape_managed_execution() {
     using namespace ccamr::vmweave;
-    struct Case { const char* source; TapePath path; };
-    const Case cases[] = {
-        {"local t = {1, 2}; return t[1] + t[2]", TapePath::reference_machine},
-        {"local t = {}; t.x = 5; return t.x", TapePath::reference_machine},
-        {"local t = {x = 1}; t.x = t.x + 1; return t.x", TapePath::reference_machine},
-        {"local function f(a, b) return a + b end; return f(2, 3)",
-         TapePath::reference_machine},
-        {"local function f(...) return select('#', ...) end; return f(1, 2, 3)",
-         TapePath::reference_machine},
-        {"local function f(a, b) return a + b end; return f(2, 3) + 1",
-         TapePath::reference_machine},
-        {"local t = {x = 2}; t.x = t.x + 1; return t.x", TapePath::reference_machine},
-        {"local function mk(x) return function(y) return x + y end end; "
-         "local f = mk(4); return f(5)", TapePath::reference_machine},
-        {"local function mk() local n = 0; return function() n = n + 1; "
-         "return n end end; local f = mk(); f(); f(); return f()",
-         TapePath::reference_machine},
-        {"local obj = {}; function obj:add(v) return self.base + v end; "
-         "obj.base = 10; return obj:add(5)", TapePath::reference_machine},
-        {"local function f(x) return x + 1 end; local function g(x) return f(x) end; "
-         "return g(41)", TapePath::reference_machine},
-        {"local mt = {__index = function(_, k) return k * 2 end}; "
-         "local t = setmetatable({}, mt); return t[7]", TapePath::reference_machine},
-        {"local mt = {__newindex = function(t, k, v) rawset(t, k, v + 1) end}; "
-         "local t = setmetatable({}, mt); t.x = 1; return t.x",
-         TapePath::reference_machine},
-        {"local mt = {__add = function(a, b) return a.v + b.v end}; "
-         "local a = setmetatable({v = 2}, mt); local b = setmetatable({v = 3}, mt); "
-         "return a + b", TapePath::reference_machine},
-        {"local mt = {__eq = function() return true end}; "
-         "return setmetatable({}, mt) == setmetatable({}, mt)",
-         TapePath::reference_machine},
-        {"local mt = {__len = function() return 42 end}; "
-         "return #setmetatable({}, mt)", TapePath::reference_machine},
-        {"local mt = {__concat = function(a, b) return a.v .. b.v end}; "
-         "return setmetatable({v = 'a'}, mt) .. setmetatable({v = 'b'}, mt)",
-         TapePath::reference_machine},
-        {"local mt = {__call = function(self, v) return self.base + v end}; "
-         "local f = setmetatable({base = 7}, mt); return f(5)",
-         TapePath::reference_machine},
-        {"local function f() return 1, 2, 3 end; local a, b, c = f(); return a + b + c",
-         TapePath::reference_machine},
-        {"local function f() return 1, 2 end; local a, b = f(); return b",
-         TapePath::reference_machine},
-        {"local function f(...) local a, b = ...; return a + b end; return f(2, 3)",
-         TapePath::reference_machine},
-        {"local co = coroutine.create(function() coroutine.yield(1); return 2 end); "
-         "coroutine.resume(co); return coroutine.resume(co)",
-         TapePath::reference_machine},
-        {"return 2 + 3 * 4", TapePath::cell_interpreter},
-        {"return 'ab' .. 'cd'", TapePath::cell_interpreter},
-        {"local s = 0; for i = 1, 5 do s = s + i end; return s",
-         TapePath::cell_interpreter},
+    const char* cases[] = {
+        "local t = {1, 2}; return t[1] + t[2]",
+        "local t = {}; t.x = 5; return t.x",
+        "local t = {x = 1}; t.x = t.x + 1; return t.x",
+        "local function f(a, b) return a + b end; return f(2, 3)",
+        "local function f(...) return select('#', ...) end; return f(1, 2, 3)",
+        "local function f(a, b) return a + b end; return f(2, 3) + 1",
+        "local function mk(x) return function(y) return x + y end end; "
+        "local f = mk(4); return f(5)",
+        "local function mk() local n = 0; return function() n = n + 1; "
+        "return n end end; local f = mk(); f(); f(); return f()",
+        "local obj = {}; function obj:add(v) return self.base + v end; "
+        "obj.base = 10; return obj:add(5)",
+        "local function f(x) return x + 1 end; local function g(x) return f(x) end; "
+        "return g(41)",
+        "local mt = {__index = function(_, k) return k * 2 end}; "
+        "local t = setmetatable({}, mt); return t[7]",
+        "local mt = {__newindex = function(t, k, v) rawset(t, k, v + 1) end}; "
+        "local t = setmetatable({}, mt); t.x = 1; return t.x",
+        "local mt = {__add = function(a, b) return a.v + b.v end}; "
+        "local a = setmetatable({v = 2}, mt); local b = setmetatable({v = 3}, mt); "
+        "return a + b",
+        "local mt = {__eq = function() return true end}; "
+        "return setmetatable({}, mt) == setmetatable({}, mt)",
+        "local mt = {__len = function() return 42 end}; "
+        "return #setmetatable({}, mt)",
+        "local mt = {__concat = function(a, b) return a.v .. b.v end}; "
+        "return setmetatable({v = 'a'}, mt) .. setmetatable({v = 'b'}, mt)",
+        "local mt = {__call = function(self, v) return self.base + v end}; "
+        "local f = setmetatable({base = 7}, mt); return f(5)",
+        "local function f() return 1, 2, 3 end; local a, b, c = f(); return a + b + c",
+        "local function f() return 1, 2 end; local a, b = f(); return b",
+        "local function f(...) local a, b = ...; return a + b end; return f(2, 3)",
+        "local co = coroutine.create(function(t) coroutine.yield(t.x); return t.x + 1 end); "
+        "local a, x = coroutine.resume(co, {x = 7}); collectgarbage('collect'); "
+        "local b, y = coroutine.resume(co); return a and b and x * 10 + y",
+        "local co = coroutine.create(function() return pcall(function() "
+        "coroutine.yield(4); return 5 end) end); "
+        "local _, x = coroutine.resume(co); local ok, protected, y = coroutine.resume(co); "
+        "return ok and protected and x * 10 + y",
+        "local n = 0; local ok = pcall(function() "
+        "local x <close> = setmetatable({}, {__close = function(_, err) "
+        "if err == 'stop' then n = n + 1 end end}); error('stop', 0) end); "
+        "return not ok and n",
+        "local n = 0; do local x <close> = setmetatable({}, "
+        "{__close = function() n = n + 2 end}); end; return n",
+        "return 2 + 3 * 4",
+        "return 'ab' .. 'cd'",
+        "local s = 0; for i = 1, 5 do s = s + i end; return s",
+        "local s = 0; for i = '1', 2, 0.5 do s = s + i end; return s",
+        "local n = 0; for i = 0x7ffffffffffffffe, 0x7fffffffffffffff do n = n + 1 end; return n",
     };
-    std::size_t ref_runs = 0, cell_runs = 0;
-    for (const Case& c : cases) {
-        ccamr::Value expected;
-        std::string expected_error;
-        bool expected_threw = false;
-        try { expected = ccamr::run(c.source); }
-        catch (const ccamr::Error& e) { expected_threw = true; expected_error = e.what(); }
-        ccamr::Value actual;
-        std::string actual_error;
-        bool actual_threw = false;
+    for (const char* source : cases) {
         TapeStats stats;
-        try { actual = run_tape(lower_to_tape(ccamr::compile(c.source)), {}, &stats); }
-        catch (const ccamr::Error& e) { actual_threw = true; actual_error = e.what(); }
-        CHECK(expected_threw == actual_threw);
-        if (expected_threw) {
-            CHECK(expected_error == actual_error);
-        } else {
+        try {
+            const ccamr::Value expected = ccamr::run(source);
+            const ccamr::Value actual = run_tape(lower_to_tape(ccamr::compile(source)), {}, &stats);
             CHECK(same_value(expected, actual));
+        } catch (const ccamr::Error& e) {
+            std::cerr << "Unexpected error in " << source << ": " << e.what() << '\n';
+            ++failures;
+            continue;
         }
-        CHECK(stats.path == c.path);
-        if (c.path == TapePath::reference_machine) {
-            ++ref_runs;
-            CHECK(stats.fallbacks == 1);
-        } else {
-            ++cell_runs;
-            CHECK(stats.fallbacks == 0);
-            CHECK(stats.steps > 0);
-        }
+        CHECK(stats.path == TapePath::generated_dispatch);
+        CHECK(stats.fallbacks == 0);
+        CHECK(stats.steps > 0);
     }
-    std::cout << "tape managed execution: " << (ref_runs + cell_runs)
-              << " programs, " << cell_runs << " on the cell interpreter, "
-              << ref_runs << " decoded to the reference machine\n";
+    std::cout << "generated tape dispatch: " << std::size(cases) << " programs\n";
 
-    // Errors still propagate identically through both engine paths; the cell
-    // path handles primitive type errors and the reference path the rest.
     const char* error_cases[] = {
         "return 'x' + 1",
         "return 1 // 0",
         "local t = {}; return t.x.y",
         "error('boom')",
         "local function f() error({}) end; f()",
+        "for i = 5, 1, 0 do end",
+        "for i = 1, {}, 1 do end",
     };
     for (const char* source : error_cases) {
         std::string reference;
         try { (void)ccamr::run(source); }
         catch (const ccamr::Error& e) { reference = e.what(); }
         std::string tape;
-        try { (void)run_tape(lower_to_tape(ccamr::compile(source))); }
+        TapeStats stats;
+        try { (void)run_tape(lower_to_tape(ccamr::compile(source)), {}, &stats); }
         catch (const ccamr::Error& e) { tape = e.what(); }
         CHECK(!reference.empty());
         CHECK(reference == tape);
+        CHECK(stats.path == TapePath::generated_dispatch && stats.fallbacks == 0);
+        CHECK(stats.steps > 0);
     }
 }
 
@@ -409,14 +401,15 @@ void check_backend_status() {
     // The inventory must say what actually runs: lowering + tape runtime.
     CHECK(inventory[1].detail.find("lower_to_tape") != std::string::npos);
     CHECK(inventory[1].detail.find("differential") != std::string::npos);
-    CHECK(inventory[1].detail.find("reference machine") != std::string::npos);
-    CHECK(inventory[1].detail.find("cell interpreter") != std::string::npos);
+    CHECK(inventory[1].detail.find("generated dispatch") != std::string::npos);
+    CHECK(inventory[1].detail.find("shared") != std::string::npos);
     bool jmp_blocker = false;
     for (const std::string& blocker : inventory[1].blockers) {
         if (blocker.find("JMP") != std::string::npos) jmp_blocker = true;
     }
     CHECK(jmp_blocker);
-    CHECK(inventory[2].backend == Backend::native && !inventory[2].available);
+    CHECK(inventory[2].backend == Backend::native && inventory[2].available);
+    CHECK(inventory[2].readiness == Readiness::prototype);
     CHECK(!inventory[2].blockers.empty());
 
     Target reference;
@@ -440,6 +433,17 @@ void check_backend_status() {
         CHECK(status.readiness == Readiness::unavailable);
         CHECK(!status.blockers.empty());
     }
+    for (const Target& native : {
+             Target{Backend::native, Architecture::aarch64, "aarch64-unknown-linux-gnu"},
+             Target{Backend::native, Architecture::riscv64, "riscv64-unknown-linux-gnu"}}) {
+        const auto isa = native.architecture == Architecture::aarch64
+            ? native_risc::ISA::aarch64 : native_risc::ISA::riscv64;
+        const auto status = backend_status(native);
+        CHECK(status.available == native_risc::host_supports_jit(isa));
+        CHECK(status.readiness == (status.available ? Readiness::prototype : Readiness::unavailable));
+        CHECK(!status.blockers.empty());
+    }
+    CHECK(!backend_status({Backend::native, Architecture::aarch64, "riscv64-linux-gnu"}).available);
     Target unknown_triple;
     unknown_triple.backend = Backend::native;
     unknown_triple.triple = "mips-unknown-linux-gnu";
@@ -457,6 +461,8 @@ void check_backend_status() {
     CHECK(!amd64.abi.empty() && !amd64.object_format.empty());
     CHECK(validate_target("aarch64-unknown-linux-gnu").architecture == Architecture::aarch64);
     CHECK(validate_target("riscv64-unknown-linux-gnu").architecture == Architecture::riscv64);
+    CHECK(validate_target("aarch64-linux-musl").recognized);
+    CHECK(validate_target("riscv64-linux-musl").recognized);
     CHECK(!validate_target("mips-unknown-linux-gnu").recognized);
     CHECK(!validate_target("").recognized);
     CHECK(!validate_target("x86_64").recognized);
@@ -466,9 +472,8 @@ void check_backend_status() {
     CHECK(report.find("backend=vmweave available=true readiness=prototype") != std::string::npos);
     CHECK(report.find("lower_to_tape") != std::string::npos);
     CHECK(report.find("blocker: JMP") != std::string::npos);
-    CHECK(report.find("managed constructs") != std::string::npos);
-    CHECK(report.find("vmweave/generated/") != std::string::npos);
-    CHECK(report.find("backend=native available=false readiness=unavailable") != std::string::npos);
+    CHECK(report.find("generated dispatch") != std::string::npos);
+    CHECK(report.find("backend=native available=true readiness=prototype") != std::string::npos);
     CHECK(report.find("native aarch64 available=false") != std::string::npos);
     CHECK(report.find("native riscv64 available=false") != std::string::npos);
 }
@@ -555,6 +560,8 @@ void check_tape_abi_tables() {
     // with a trailing multi-result call lower without dropping `aux`.
     CHECK(tape_operand_map(CCAMR_OP_SETLIST).count == 4);
     CHECK(pinned_operand_count(CCAMR_OP_SETLIST) == 4);
+    CHECK(tape_operand_map(CCAMR_OP_SAFEPOINT).fields[1] == kFieldAux);
+    CHECK(pinned_operand_count(CCAMR_OP_SAFEPOINT) == 2);
     // Names still agree with the generated header through the tape surface.
     const std::vector<std::string> header = parse_header(
         read_file(root() + "/include/ccamr/generated_opcodes.hpp"));
@@ -727,21 +734,92 @@ void check_tape_malformed() {
     CHECK(must_fail(broken));
     broken = good;
     broken.functions[0].code.back().operands[0] = 100000;  // RETURN slot
-    // The executor bounds-checks slot operands; verification keeps the tape
-    // structurally sound, execution reports the bad slot.
     CHECK(must_fail(broken));
+    const auto rejected_before_dispatch = [](const Tape& tape) {
+        TapeStats stats;
+        try { (void)run_tape(tape, {}, &stats); }
+        catch (const ccamr::Error&) { return stats.steps == 0 && stats.fallbacks == 0; }
+        return false;
+    };
+    broken = good;
+    broken.functions[0].code[0].operands[0] = kTapeOpenOperand; // invalid write slot
+    CHECK(rejected_before_dispatch(broken));
+    broken = good;
+    broken.functions[0].code[0].opcode = CCAMR_OP_MOVE; // reads an unassigned slot
+    CHECK(rejected_before_dispatch(broken));
+    broken = good;
+    broken.functions[0].code.back().operands[1] = kTapeOpenOperand; // no producer
+    CHECK(rejected_before_dispatch(broken));
+    bool rejected_by_verifier = false;
+    try { verify_tape(broken); }
+    catch (const ccamr::Error&) { rejected_by_verifier = true; }
+    CHECK(rejected_by_verifier);
+    broken = good;
+    broken.functions[0].constants[0] = ccamr::Value(static_cast<ccamr::Object*>(nullptr));
+    CHECK(rejected_before_dispatch(broken));
 }
 
-struct DifferentialCase {
-    const char* source;
-    bool tape_supported;
-};
+void check_generated_tape_dispatch() {
+    using namespace ccamr::vmweave;
+    const ccamr::Program original = ccamr::compile("local n = 2; return n + 4");
+    Tape tape = lower_to_tape(original);
+    bool changed = false;
+    for (auto& in : tape.functions[tape.main].code) {
+        if (in.opcode == CCAMR_OP_ADD) {
+            in.opcode = CCAMR_OP_MUL;
+            changed = true;
+        }
+    }
+    CHECK(changed);
+    TapeStats stats;
+    CHECK(same_value(run_tape(tape, {}, &stats), ccamr::Value(std::int64_t(8))));
+    CHECK(same_value(run_tape(original), ccamr::Value(std::int64_t(6))));
+    CHECK(stats.steps > 0 && stats.path == TapePath::generated_dispatch && stats.fallbacks == 0);
+    const std::size_t steps = stats.steps;
+    CHECK(same_value(run_tape(tape, {}, &stats), ccamr::Value(std::int64_t(8))));
+    CHECK(stats.steps == steps);
+
+    ccamr::Limits limits;
+    limits.instructions = 100;
+    const Tape loop = lower_to_tape(ccamr::compile("local i = 0; while true do i = i + 1 end"));
+    bool exhausted = false;
+    try { (void)run_tape(loop, limits, &stats); }
+    catch (const ccamr::Error& e) { exhausted = e.category() == ccamr::ErrorCategory::limit; }
+    CHECK(exhausted);
+    CHECK(stats.steps == limits.instructions && stats.fallbacks == 0);
+
+    Tape safepoints = lower_to_tape(ccamr::compile(
+        "local n = 0; while n < 3 do n = n + 1 end; return n"));
+    const ccamr::Program projected = tape_to_program(safepoints);
+    auto& code = safepoints.functions[safepoints.main].code;
+    std::size_t clean_pc = 0;
+    for (; clean_pc < code.size(); ++clean_pc) {
+        if (code[clean_pc].opcode == CCAMR_OP_SAFEPOINT && code[clean_pc].operands[1] == 1)
+            break;
+    }
+    CHECK(clean_pc < code.size());
+    if (clean_pc < code.size()) {
+        CHECK(projected.functions[projected.main].code[clean_pc].aux == 1);
+        code[clean_pc].operands[1] = 2;
+        bool rejected = false;
+        try { (void)run_tape(safepoints, {}, &stats); }
+        catch (const ccamr::Error&) { rejected = true; }
+        CHECK(rejected && stats.steps == 0);
+    }
+
+    const ccamr::Program mixed = ccamr::compile(
+        "local n = 6; local function value() return n * 7 end; "
+        "local f = assert(load('local callback = ...; return callback()')); "
+        "return f(value)");
+    CHECK(same_value(run_tape(mixed, {}, &stats), ccamr::Value(std::int64_t(42))));
+    CHECK(stats.path == TapePath::mixed_dispatch && stats.steps > 0 && stats.fallbacks > 0);
+}
 
 void check_tape_differential() {
     using namespace ccamr::vmweave;
     // Growing feasibility corpus. Every entry must be lowerable to a tape and
     // agree with `run()` (value or exact error text). Lowering-level refusals
-    // (`SETLIST` arity, JMP metadata) are tested separately.
+    // (JMP metadata) are tested separately.
     const char* corpus[] = {
         "return 2 + 3 * 4",
         "return 9223372036854775807 + 1",
@@ -764,6 +842,7 @@ void check_tape_differential() {
         "local x = 5; if x > 3 then return x * 2 else return 0 end",
         "local s = 0; for i = 1, 5 do s = s + i end; return s",
         "local a = 1; while a < 4 do a = a + 1 end; return a",
+        "local x = 1; goto done; x = 2; ::done:: return x",
         "local x; return x + 1",
         "return 1 // 0",
         "return 1 % 0",
@@ -826,6 +905,8 @@ void check_tape_differential() {
                       << "\n  tape: " << tape << "\n";
         }
         CHECK(agree);
+        CHECK(stats.path == TapePath::generated_dispatch && stats.fallbacks == 0);
+        CHECK(stats.steps > 0);
     }
     CHECK(mismatches == 0);
     std::cout << "tape differential: " << compared
@@ -844,6 +925,7 @@ int main() {
     check_tape_abi_tables();
     check_tape_roundtrip();
     check_tape_malformed();
+    check_generated_tape_dispatch();
     check_tape_differential();
     check_backend_status();
     check_amd64_emitter();

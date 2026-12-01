@@ -4,8 +4,10 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstdio>
 #include <initializer_list>
 #include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -93,6 +95,9 @@ struct HostCapabilities {
     /// Path prefixes (lexically normalised) allowed for reads/writes.
     std::vector<std::string> read_roots{};
     std::vector<std::string> write_roots{};
+
+    /// Borrowed chunk input for loadfile/dofile; requires io. Never closed by CCAMR.
+    std::FILE* chunk_stdin = nullptr;
 
     bool any() const noexcept {
         return io || filesystem || process || native_modules || network || env || clock ||
@@ -415,6 +420,13 @@ public:
     /// is attached. `gc_heap_of` (declared below) turns this into a reference
     /// or raises. The machine owns the heap, so the pointer is borrowed and is
     /// detached when the machine is destroyed.
+    // Lazily intern only short strings observed by string.format("%p").
+    const void* short_string_identity(const std::string& text, Span where) {
+        if (short_string_identities_.size() >= limits().format_string_identities &&
+            !short_string_identities_.count(text))
+            throw Error(where, "string identity limit exceeded");
+        return &*short_string_identities_.insert(text).first;
+    }
     GcHeap* gc_heap() const noexcept { return gc_heap_; }
     void attach_gc_heap(GcHeap* heap) noexcept { gc_heap_ = heap; }
     void detach_gc_heap(GcHeap* heap) noexcept { if (gc_heap_ == heap) gc_heap_ = nullptr; }
@@ -536,6 +548,7 @@ private:
     Span last_where_{};
     ErrorKind last_kind_ = ErrorKind::runtime;
     std::size_t call_depth_ = 0;
+    std::set<std::string> short_string_identities_;
     GcHeap* gc_heap_ = nullptr;
 };
 
@@ -549,10 +562,15 @@ namespace native_seams {
 /// `(name: string) -> function`: a Lua function value registered in the state,
 /// including the hidden iterator entry points below.
 inline constexpr const char* kNativeValue = "__ccamr.native.value";
+/// `(state: table) -> function`: a fresh gmatch iterator capturing its state.
+inline constexpr const char* kGmatchClosure = "__ccamr.native.gmatch";
 /// `(object, event-name: string) -> value`: raw metafield lookup.
 inline constexpr const char* kMetaGet = "__ccamr.metamethod.get";
 /// `(object, key) -> value`: a table read honouring `__index` (`lua_geti`).
 inline constexpr const char* kMetaIndex = "__ccamr.metamethod.index";
+/// `(object) -> string`: `tostring`/`print` conversion with Lua metatables.
+/// Returns nil when the state has no active VM.
+inline constexpr const char* kMetaTostring = "__ccamr.metamethod.tostring";
 /// `(object) -> metatable`: `getmetatable`, honouring `__metatable`.
 inline constexpr const char* kMetaMetatable = "__ccamr.metamethod.metatable";
 /// `(table, metatable) -> table`: `setmetatable`.

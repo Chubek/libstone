@@ -7,17 +7,19 @@
 /// frames/upvalues/call/error/yield metadata. `lower_to_tape` rejects every
 /// instruction whose operands the pinned tape ABI cannot carry instead of
 /// emitting a tape that drops information. `verify_tape` is the runtime gate;
-/// `tape_to_program` reconstructs the bytecode form for round-trip tests.
+/// `tape_to_program` reconstructs verified bytecode for round trips and for
+/// sharing frame metadata and the bytecode verifier with the tape runtime.
 /// This is a tape representation, not native code and not complete Lua.
 #include "bytecode.hpp"
 #include "diagnostic.hpp"
-#include "generated_opcodes.hpp"
+#include "generated_vmweave_dispatch.hpp"
 #include "value.hpp"
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <variant>
 #include <vector>
 
 namespace ccamr {
@@ -29,7 +31,8 @@ namespace vmweave {
 /// 3: `SETLIST` carries all four bytecode operands (`a,b,c,aux`) instead of
 ///    dropping `aux`; table constructors with a trailing multi-result call are
 ///    now lowerable rather than refused.
-inline constexpr std::uint32_t kTapeAbiVersion = 3;
+/// 4: `SAFEPOINT` also carries the live-slot cleanup flag (`a,aux`).
+inline constexpr std::uint32_t kTapeAbiVersion = 4;
 
 /// Number of real opcodes (`CCAMR_OP_COUNT` is the sentinel).
 inline constexpr std::uint32_t kOpcodeCount =
@@ -40,18 +43,7 @@ inline constexpr std::uint32_t kOpcodeCount =
 /// `vmweave/ccamr_bytecode.lua` must agree with this order;
 /// tests/backend_test.cpp checks all four.
 inline const char* opcode_name(std::uint32_t opcode) noexcept {
-    static constexpr const char* names[] = {
-        "NOP", "LOADK", "LOADNIL", "LOADBOOL", "MOVE", "VARARG",
-        "ADD", "SUB", "MUL", "DIV", "IDIV", "MOD", "POW", "CONCAT",
-        "UNM", "LEN", "BNOT", "BAND", "BOR", "BXOR", "SHL", "SHR",
-        "EQ", "NE", "LT", "LE", "GT", "GE", "NOT", "NEWTABLE",
-        "GETTABLE", "GETFIELD", "GETINDEX", "GETTABLERAW", "GETFIELDRAW",
-        "GETINDEXRAW", "SETTABLE", "SETFIELD", "SETINDEX", "SETTABLERAW",
-        "SETFIELDRAW", "SETINDEXRAW", "SETLIST", "CALL", "TAILCALL",
-        "CLOSURE", "GETUPVAL", "SETUPVAL", "CLOSE", "TBC", "ERROR",
-        "YIELD", "SAFEPOINT", "JMP", "BRANCH", "RETURN", "METHOD",
-        "MM", "MMUN", "GETMETATABLE", "SETMETATABLE", "RESUME"};
-    return opcode < kOpcodeCount ? names[opcode] : "<invalid>";
+    return opcode < kOpcodeCount ? generated::opcode_info[opcode].name : "<invalid>";
 }
 
 /// Maximum operand cells pinned by the VMWeave spec (METHOD uses five).
@@ -81,54 +73,30 @@ struct TapeOperandMap {
 };
 
 /// Operand-count table pinned by `vmweave/ccamr_bytecode.lua`. Must agree with
-/// the spec; tests/backend_test.cpp parses the spec and compares all 62.
+/// the spec; tests/backend_test.cpp parses the spec and compares all opcodes.
 inline std::uint32_t pinned_operand_count(std::uint32_t opcode) noexcept {
-    switch (opcode) {
-    case CCAMR_OP_NOP: return 0;
-    case CCAMR_OP_LOADNIL: case CCAMR_OP_CLOSE: case CCAMR_OP_TBC:
-    case CCAMR_OP_ERROR: case CCAMR_OP_SAFEPOINT: case CCAMR_OP_JMP: return 1;
-    case CCAMR_OP_LOADK: case CCAMR_OP_LOADBOOL: case CCAMR_OP_MOVE:
-    case CCAMR_OP_VARARG: case CCAMR_OP_UNM: case CCAMR_OP_LEN:
-    case CCAMR_OP_BNOT: case CCAMR_OP_NOT: case CCAMR_OP_TAILCALL:
-    case CCAMR_OP_CLOSURE: case CCAMR_OP_GETUPVAL: case CCAMR_OP_SETUPVAL:
-    case CCAMR_OP_GETMETATABLE: case CCAMR_OP_SETMETATABLE:
-    case CCAMR_OP_RETURN: case CCAMR_OP_YIELD: return 2;
-    case CCAMR_OP_ADD: case CCAMR_OP_SUB: case CCAMR_OP_MUL:
-    case CCAMR_OP_DIV: case CCAMR_OP_IDIV: case CCAMR_OP_MOD:
-    case CCAMR_OP_POW: case CCAMR_OP_CONCAT: case CCAMR_OP_BAND:
-    case CCAMR_OP_BOR: case CCAMR_OP_BXOR: case CCAMR_OP_SHL:
-    case CCAMR_OP_SHR: case CCAMR_OP_EQ: case CCAMR_OP_NE: case CCAMR_OP_LT:
-    case CCAMR_OP_LE: case CCAMR_OP_GT: case CCAMR_OP_GE:
-    case CCAMR_OP_NEWTABLE: case CCAMR_OP_GETTABLE: case CCAMR_OP_GETFIELD:
-    case CCAMR_OP_GETINDEX: case CCAMR_OP_GETTABLERAW:
-    case CCAMR_OP_GETFIELDRAW: case CCAMR_OP_GETINDEXRAW:
-    case CCAMR_OP_SETTABLE: case CCAMR_OP_SETFIELD: case CCAMR_OP_SETINDEX:
-    case CCAMR_OP_SETTABLERAW: case CCAMR_OP_SETFIELDRAW:
-    case CCAMR_OP_SETINDEXRAW: case CCAMR_OP_MMUN:
-    case CCAMR_OP_BRANCH: return 3;
-    case CCAMR_OP_SETLIST: case CCAMR_OP_CALL: case CCAMR_OP_MM:
-    case CCAMR_OP_RESUME: return 4;
-    case CCAMR_OP_METHOD: return 5;
-    default: return 0xffffffffu;
-    }
+    return opcode < kOpcodeCount ? generated::opcode_info[opcode].operands : 0xffffffffu;
 }
 
 /// Field mapping for every real opcode. `count == 0xff` marks an opcode the
 /// pinned tape ABI cannot represent (the caller reports it explicitly).
-inline TapeOperandMap tape_operand_map(std::uint32_t opcode) noexcept {
+inline constexpr TapeOperandMap tape_operand_map(std::uint32_t opcode) noexcept {
     TapeOperandMap map;
     switch (opcode) {
     case CCAMR_OP_NOP:
         return map;
     case CCAMR_OP_LOADNIL: case CCAMR_OP_CLOSE: case CCAMR_OP_TBC:
-    case CCAMR_OP_ERROR: case CCAMR_OP_SAFEPOINT: case CCAMR_OP_JMP:
+    case CCAMR_OP_ERROR: case CCAMR_OP_JMP:
         map.count = 1; map.fields[0] = kFieldA; return map;
+    case CCAMR_OP_SAFEPOINT:
+        map.count = 2; map.fields[0] = kFieldA; map.fields[1] = kFieldAux; return map;
     case CCAMR_OP_LOADK: case CCAMR_OP_LOADBOOL: case CCAMR_OP_MOVE:
     case CCAMR_OP_VARARG: case CCAMR_OP_UNM: case CCAMR_OP_LEN:
     case CCAMR_OP_BNOT: case CCAMR_OP_NOT: case CCAMR_OP_CLOSURE:
     case CCAMR_OP_GETUPVAL: case CCAMR_OP_SETUPVAL:
     case CCAMR_OP_GETMETATABLE: case CCAMR_OP_SETMETATABLE:
     case CCAMR_OP_RETURN: case CCAMR_OP_YIELD:
+    case CCAMR_OP_FORPREP: case CCAMR_OP_FORLOOP:
         map.count = 2; map.fields[0] = kFieldA; map.fields[1] = kFieldB; return map;
     case CCAMR_OP_TAILCALL:
         map.count = 2; map.fields[0] = kFieldB; map.fields[1] = kFieldAux; return map;
@@ -194,9 +162,7 @@ struct TapeInstruction {
     Span span;
 };
 
-/// Upvalue binding retained from bytecode (frames/upvalues are part of the
-/// tape ABI metadata even though the shipped executor does not yet create
-/// closures).
+/// Upvalue binding retained from bytecode for the shared closure runtime.
 struct TapeUpvalue {
     std::string name;
     UpvalueSource source = UpvalueSource::parent_slot;
@@ -217,7 +183,7 @@ struct TapeRegion {
 };
 
 /// One lowered prototype: code in tape cells, its own constant pool, upvalue
-/// descriptors, GC safepoints and error/close/yield regions.
+/// descriptors, operand names, GC safepoints and error/close/yield regions.
 struct TapePrototype {
     std::string name;
     std::uint32_t parent = kNoParent;
@@ -230,6 +196,7 @@ struct TapePrototype {
     std::vector<TapeUpvalue> upvalues;
     std::vector<TapeSafepoint> safepoints;
     std::vector<TapeRegion> regions;
+    std::vector<OperandDiagnostic> operand_diagnostics;
 };
 
 /// A complete lowered tape. `slot_limit` mirrors the spec's
@@ -260,8 +227,35 @@ inline std::uint32_t operand_to_word(std::int64_t value) noexcept {
     return static_cast<std::uint32_t>(value);
 }
 
+inline Instruction decode_instruction(const TapeInstruction& in, ccamr_opcode opcode,
+                                      TapeOperandMap map) noexcept {
+    Instruction decoded;
+    decoded.op = opcode;
+    for (std::uint32_t i = 0; i < map.count; ++i) {
+        const std::uint32_t word = operand_to_word(in.operands[i]);
+        switch (map.fields[i]) {
+        case kFieldA: decoded.a = word; break;
+        case kFieldB: decoded.b = word; break;
+        case kFieldC: decoded.c = word; break;
+        case kFieldD: decoded.d = word; break;
+        case kFieldAux: decoded.aux = word; break;
+        default: break;
+        }
+    }
+    return decoded;
+}
+
 inline bool operand_encodable(std::int64_t value) noexcept {
     return value >= 0 && (value <= kTapeMaxOperand || value == kTapeOpenOperand);
+}
+
+inline void verify_constants(const std::vector<Value>& constants, const std::string& source_name) {
+    for (const Value& constant : constants) {
+        if (std::holds_alternative<Object*>(constant.storage())) {
+            throw Error({}, "vmweave: object is not a tape constant",
+                        ErrorCategory::internal, source_name);
+        }
+    }
 }
 
 inline bool same_span(const Span& a, const Span& b) noexcept {
@@ -344,6 +338,7 @@ inline Tape lower_to_tape(const Program& program, Limits limits = {}) {
             throw Error({}, "vmweave: slot file exceeds tape slot limit",
                         ErrorCategory::limit, program.source_name);
         }
+        tape_detail::verify_constants(fn.constants, program.source_name);
         TapePrototype out;
         out.name = fn.name;
         out.parent = fn.parent;
@@ -354,6 +349,7 @@ inline Tape lower_to_tape(const Program& program, Limits limits = {}) {
         out.constants = fn.constants;
         out.safepoints = tape_detail::to_tape(fn.safepoints);
         out.regions = tape_detail::to_tape(fn.regions);
+        out.operand_diagnostics = fn.operand_diagnostics;
         out.upvalues.reserve(fn.upvalues.size());
         for (const UpvalueDesc& uv : fn.upvalues) {
             TapeUpvalue t;
@@ -373,11 +369,7 @@ inline Tape lower_to_tape(const Program& program, Limits limits = {}) {
             }
             const TapeOperandMap map = tape_operand_map(opcode);
             const std::uint32_t pinned = pinned_operand_count(opcode);
-            if (map.count == 0xff || pinned == 0xffffffffu) {
-                throw Error(where, "vmweave: cannot lower an opcode missing from the tape ABI",
-                            ErrorCategory::internal, program.source_name);
-            }
-            if (map.count > pinned) {
+            if (map.count != pinned) {
                 throw Error(where,
                             std::string("vmweave: cannot lower ") + opcode_name(opcode) +
                                 ": needs " + std::to_string(map.count) +
@@ -408,11 +400,14 @@ inline Tape lower_to_tape(const Program& program, Limits limits = {}) {
     return tape;
 }
 
-/// Structural gate for the shipped tape runtime. Rejects wrong ABI/format
+namespace tape_detail {
+
+/// Structural gate before allocating the bytecode verification projection.
+/// Rejects wrong ABI/format
 /// versions, unknown opcodes, operand arity above the pinned count, negative
 /// or out-of-range cells, bad jump/label targets, out-of-range constant and
 /// prototype references, and malformed frame/safepoint/region metadata.
-inline void verify_tape(const Tape& tape, Limits limits = {}) {
+inline void verify_structure(const Tape& tape, Limits limits) {
     if (tape.abi_version != kTapeAbiVersion) {
         throw Error({}, "vmweave: unsupported tape ABI version",
                     ErrorCategory::internal, tape.source_name);
@@ -433,8 +428,12 @@ inline void verify_tape(const Tape& tape, Limits limits = {}) {
         throw Error({}, "vmweave: tape slot limit out of range",
                     ErrorCategory::internal, tape.source_name);
     }
+    std::size_t total_code = 0;
+    std::size_t total_constants = 0;
+    auto diagnostic_bytes_left = diagnostic_detail::operand_name_budget(limits);
     for (const TapePrototype& fn : tape.functions) {
-        if (fn.num_slots > tape.slot_limit || fn.num_slots == 0) {
+        if (fn.num_slots > tape.slot_limit || fn.num_slots > limits.stack ||
+            fn.num_slots > limits.locals || fn.num_slots == 0) {
             throw Error({}, "vmweave: tape slot file exceeds slot limit",
                         ErrorCategory::limit, tape.source_name);
         }
@@ -442,10 +441,19 @@ inline void verify_tape(const Tape& tape, Limits limits = {}) {
             throw Error({}, "vmweave: empty tape prototype",
                         ErrorCategory::internal, tape.source_name);
         }
-        if (fn.code.size() > limits.instructions) {
+        if (fn.code.size() > limits.instructions - total_code) {
             throw Error({}, "vmweave: instruction count exceeds Limits::instructions",
                         ErrorCategory::limit, tape.source_name);
         }
+        total_code += fn.code.size();
+        diagnostic_detail::verify_operand_diagnostics(fn.operand_diagnostics, fn.code.size(),
+                                                       diagnostic_bytes_left, fn.code.front().span);
+        if (fn.constants.size() > limits.tokens - total_constants) {
+            throw Error({}, "vmweave: constant count exceeds Limits::tokens",
+                        ErrorCategory::limit, tape.source_name);
+        }
+        total_constants += fn.constants.size();
+        verify_constants(fn.constants, tape.source_name);
         if (fn.parent != kNoParent && fn.parent >= tape.functions.size()) {
             throw Error({}, "vmweave: prototype parent out of range",
                         ErrorCategory::internal, tape.source_name);
@@ -481,7 +489,7 @@ inline void verify_tape(const Tape& tape, Limits limits = {}) {
             }
             const std::uint32_t pinned = pinned_operand_count(opcode);
             const TapeOperandMap map = tape_operand_map(opcode);
-            if (map.count == 0xff || pinned == 0xffffffffu) {
+            if (map.count != pinned) {
                 throw Error(where, "vmweave: tape opcode not in the pinned ABI",
                             ErrorCategory::internal, tape.source_name);
             }
@@ -501,12 +509,6 @@ inline void verify_tape(const Tape& tape, Limits limits = {}) {
             }
             const auto operand = [&](std::size_t i) {
                 return tape_detail::operand_to_word(in.operands[i]);
-            };
-            const auto need_slot = [&](std::uint32_t slot) {
-                if (slot >= fn.num_slots) {
-                    throw Error(where, "vmweave: tape slot operand out of range",
-                                ErrorCategory::internal, tape.source_name);
-                }
             };
             const auto need_pc = [&](std::uint32_t target) {
                 if (target >= fn.code.size()) {
@@ -546,20 +548,14 @@ inline void verify_tape(const Tape& tape, Limits limits = {}) {
             case CCAMR_OP_SETFIELDRAW: case CCAMR_OP_SETINDEXRAW:
                 need_constant(operand(1));
                 break;
-            default:
-                // Slot operands are checked by the executor against the
-                // allocated frame before use; no other opcode has a label.
-                break;
+            default: break;
             }
-            (void)need_slot;
         }
     }
 }
 
-/// Reconstruct bytecode from a tape. Used by round-trip tests and by callers
-/// that need the bytecode form back; verifies the tape first.
-inline Program tape_to_program(const Tape& tape, Limits limits = {}) {
-    verify_tape(tape, limits);
+inline Program project_tape(const Tape& tape, Limits limits) {
+    verify_structure(tape, limits);
     Program program;
     program.format_version = tape.format_version;
     program.source_name = tape.source_name;
@@ -576,6 +572,7 @@ inline Program tape_to_program(const Tape& tape, Limits limits = {}) {
         out.constants = fn.constants;
         out.safepoints = tape_detail::to_bytecode_safepoints(fn.safepoints);
         out.regions = tape_detail::to_bytecode_regions(fn.regions);
+        out.operand_diagnostics = fn.operand_diagnostics;
         for (const TapeUpvalue& uv : fn.upvalues) {
             UpvalueDesc desc;
             desc.name = uv.name;
@@ -587,21 +584,7 @@ inline Program tape_to_program(const Tape& tape, Limits limits = {}) {
         out.spans.reserve(fn.code.size());
         for (const TapeInstruction& in : fn.code) {
             const TapeOperandMap map = tape_operand_map(in.opcode);
-            Instruction decoded;
-            decoded.op = static_cast<ccamr_opcode>(in.opcode);
-            for (std::uint32_t i = 0; i < map.count; ++i) {
-                const std::uint32_t word =
-                    tape_detail::operand_to_word(in.operands[i]);
-                switch (map.fields[i]) {
-                case kFieldA: decoded.a = word; break;
-                case kFieldB: decoded.b = word; break;
-                case kFieldC: decoded.c = word; break;
-                case kFieldD: decoded.d = word; break;
-                case kFieldAux: decoded.aux = word; break;
-                default: break;
-                }
-            }
-            out.code.push_back(decoded);
+            out.code.push_back(decode_instruction(in, static_cast<ccamr_opcode>(in.opcode), map));
             out.spans.push_back(in.span);
         }
         // Slot lifetime info is conservative metadata (first/last pc); the
@@ -616,6 +599,20 @@ inline Program tape_to_program(const Tape& tape, Limits limits = {}) {
         program.functions.push_back(std::move(out));
     }
     return program;
+}
+
+}  // namespace tape_detail
+
+/// Reconstruct and verify bytecode from a tape, including operand types,
+/// slot initialization, control flow and open-result rules.
+inline Program tape_to_program(const Tape& tape, Limits limits = {}) {
+    Program program = tape_detail::project_tape(tape, limits);
+    verify(program, limits);
+    return program;
+}
+
+inline void verify_tape(const Tape& tape, Limits limits = {}) {
+    (void)tape_to_program(tape, limits);
 }
 
 }  // namespace vmweave

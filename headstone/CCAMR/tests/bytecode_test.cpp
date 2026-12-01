@@ -78,9 +78,9 @@ static void test_opcode_inventory() {
     static_assert(CCAMR_OP_SETMETATABLE == static_cast<int>(ir::Op::setmetatable),
                   "setmetatable parity");
     static_assert(CCAMR_OP_RESUME == static_cast<int>(ir::Op::resume), "resume parity");
-    static_assert(CCAMR_OP_COUNT > CCAMR_OP_RETURN, "runtime extensions follow IR ops");
-    check(static_cast<int>(ir::Op::count) == static_cast<int>(CCAMR_OP_RESUME) + 1,
-          "IR opcode count matches the generated prefix");
+    static_assert(CCAMR_OP_FORPREP == static_cast<int>(ir::Op::forprep), "forprep parity");
+    static_assert(CCAMR_OP_FORLOOP == static_cast<int>(ir::Op::forloop), "forloop parity");
+    static_assert(CCAMR_OP_COUNT == static_cast<int>(ir::Op::count), "opcode count parity");
     check(static_cast<int>(CCAMR_MM_COUNT) == ir::kMetamethodEventCount,
           "metamethod event vocabulary matches the IR bound");
     check(static_cast<int>(CCAMR_MM_COUNT) > static_cast<int>(CCAMR_MM_NAME),
@@ -277,6 +277,14 @@ static void test_malformed() {
                   "loadbool", "loadbool immediate restricted");
     expect_reject(with_body(Instruction{CCAMR_OP_VARARG, 0, 0, 0, 0, 0}),
                   "VARARG", "vararg in a fixed function rejected");
+    expect_reject(with_body(Instruction{CCAMR_OP_FORPREP, 0, 0, 0, 0, 0}),
+                  "slot range", "numeric for needs three state slots");
+    {
+        Program program = compile("for i = 1, 3 do end");
+        for (auto& in : program.functions[program.main].code)
+            if (in.op == CCAMR_OP_FORLOOP) in.a = in.b + 2;
+        expect_reject(program, "separate result", "numeric for result cannot overlap state");
+    }
 }
 
 // --- metatable-aware lowering ---------------------------------------------
@@ -349,6 +357,7 @@ static void test_optimize_parity() {
         "local function f(a) return a + 1 end return f(1 + 1)",
         "local a, b = 1, 2; a, b = b, a; return a * 10 + b",
         "local s = 0; for i = 1, 4 do s = s + i end return s",
+        "local s = 0; for i = '1', 2, 0.5 do s = s + i end return s",
         "local t = {1, 2, 3}; local u = {}; local i = 0; while i < 3 do i = i + 1 end return t[1] + i",
         "local obj = {}; function obj:m(a) return self, a end local r = obj:m(1); return r ~= nil",
         "local x = 5; do local y = 2 + 2; x = x + y end return x",
@@ -375,7 +384,7 @@ static void test_optimize_parity() {
     // Errors survive optimisation with the same message and category.
     {
         const char* erroring[] = {"return 1 + nil", "local t = nil; return t.x",
-                                  "return (nil)()"};
+                                  "return (nil)()", "for i = 2, 1, 0 do end"};
         for (const char* source : erroring) {
             std::string plain_error, optimised_error;
             try {

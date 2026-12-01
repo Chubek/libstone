@@ -90,11 +90,11 @@ inline ResultList char_fn(State&, std::span<const Value> args, Span where) {
 inline ResultList codepoint_fn(State&, std::span<const Value> args, Span where) {
     const std::string_view f = "codepoint";
     const std::string s = stdlib::detail::check_string(args, 0, f, where);
-    const std::int64_t posi = stdlib::detail::posrelat(stdlib::detail::opt_integer(args, 1, f, 1, where), s.size());
+    const std::int64_t posi = u::posrelat(stdlib::detail::opt_integer(args, 1, f, 1, where), s.size());
     const std::int64_t pose =
-        stdlib::detail::posrelat(stdlib::detail::opt_integer(args, 2, f, posi, where), s.size());
+        u::posrelat(stdlib::detail::opt_integer(args, 2, f, posi, where), s.size());
     const bool lax = stdlib::detail::opt_boolean(args, 3, false);
-    if (posi < 1 || posi > stdlib::detail::size_as_integer(s.size()))
+    if (posi < 1)
         stdlib::detail::arg_error(where, f, 2, "out of bounds");
     if (pose > stdlib::detail::size_as_integer(s.size())) stdlib::detail::arg_error(where, f, 3, "out of bounds");
     ResultList out;

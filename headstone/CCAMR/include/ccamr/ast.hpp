@@ -20,6 +20,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -41,6 +42,7 @@ using StmtPtr = std::unique_ptr<Stmt>;
 struct Block {
     Span span;
     std::vector<StmtPtr> statements;
+    std::size_t closing_line = 0;
 };
 
 // ---------------------------------------------------------------------------
@@ -77,6 +79,7 @@ struct VarargExpr {};
 struct UnaryExpr {
     TokenKind op = TokenKind::end;
     ExprPtr operand;
+    Position operator_position{};
 };
 /// Binary operator; `op` is the operator token kind (never `and`? in fact also
 /// `kw_and` / `kw_or`, which are short-circuit operators).
@@ -84,6 +87,7 @@ struct BinaryExpr {
     TokenKind op = TokenKind::end;
     ExprPtr lhs;
     ExprPtr rhs;
+    Position operator_position{};
 };
 /// `object[key]`, or `object.name` when `dot` is true (`key` is then a StringLit).
 struct IndexExpr {
@@ -95,6 +99,7 @@ struct IndexExpr {
 struct CallExpr {
     ExprPtr callee;
     std::vector<ExprPtr> args;
+    Position arguments_position{};
 };
 /// `object:method(args...)`; `method` is the name after ':'.
 struct MethodCallExpr {
@@ -102,6 +107,7 @@ struct MethodCallExpr {
     std::string method;
     Span method_span;
     std::vector<ExprPtr> args;
+    Position arguments_position{};
 };
 /// `function(...) ... end`
 struct FunctionExpr {
@@ -140,6 +146,9 @@ struct Expr {
                  UnaryExpr, BinaryExpr, IndexExpr, CallExpr, MethodCallExpr,
                  FunctionExpr, TableExpr, ParenExpr>
         node;
+
+    /// Height within the current expression, computed by the parser.
+    std::size_t height = 1;
 
     ExprKind kind() const noexcept { return static_cast<ExprKind>(node.index()); }
     template <class T>
@@ -202,6 +211,7 @@ struct LocalStmt {
 struct AssignStmt {
     std::vector<ExprPtr> targets;
     std::vector<ExprPtr> values;
+    std::vector<std::size_t> target_follow_lines;
 };
 /// A call used for effect: `f()`, `a.b:c(x)`.
 struct CallStmt {
@@ -240,6 +250,7 @@ struct NumericForStmt {
     ExprPtr limit;
     ExprPtr step;
     Block body;
+    std::optional<Span> do_span;
 };
 /// `for a, b in exprs do ... end`
 struct GenericForStmt {

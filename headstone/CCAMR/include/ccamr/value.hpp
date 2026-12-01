@@ -1,9 +1,9 @@
 #pragma once
 /// @file value.hpp
 /// @implstring Lua 5.4 value model and numeric semantics. A `Value` holds
-/// exactly one of nil, boolean, integer (int64_t), float (double), string or a
-/// pointer to a heap `Object` (tables, functions, userdata, threads arrive with
-/// object.hpp). Integer arithmetic wraps; `/` and `^` always produce floats;
+/// exactly one of nil, boolean, integer (int64_t), float (double), string,
+/// light userdata identity, or a pointer to a heap `Object` (tables, functions,
+/// userdata and threads). Integer arithmetic wraps; `/` and `^` always produce floats;
 /// `//` and `%` follow floor semantics; bitwise operators go through exact
 /// integer conversion and Lua's shift rules. Number formatting is "%.14g" plus
 /// the ".0" rule and exact integers, implemented in number.hpp without printf
@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdint>
 #include <limits>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -68,10 +69,13 @@ inline const char* object_type_name(const Object* object) noexcept {
     return object_detail::object_kind_name_from_tag(prefix->kind);
 }
 
+/// A non-owning identity; it neither traces nor dereferences the referent.
+enum class LightUserdata : std::uintptr_t {};
+
 class Value {
 public:
     using Storage =
-        std::variant<std::monostate, bool, std::int64_t, double, std::string, Object*>;
+        std::variant<std::monostate, bool, std::int64_t, double, std::string, Object*, LightUserdata>;
 
     Value() = default;
     Value(std::nullptr_t) : data_(std::monostate{}) {}
@@ -84,10 +88,21 @@ public:
                                         int> = 0>
     Value(T v) : data_(static_cast<std::int64_t>(v)) {}
     Value(double v) : data_(v) {}
-    Value(std::string v) : data_(std::move(v)) {}
-    Value(std::string_view v) : data_(std::string(v)) {}
-    Value(const char* v) : data_(std::string(v)) {}
+    // PUC Lua 5.4 interns strings through 40 bytes. Longer strings need a
+    // per-allocation identity that survives ordinary Value copies.
+    static constexpr std::size_t short_string_limit = 40;
+    Value(std::string v) : data_(std::move(v)) {
+        if (as_string()->size() > short_string_limit)
+            long_string_identity_ = std::make_shared<char>();
+    }
+    const void* long_string_identity() const noexcept { return long_string_identity_.get(); }
+    std::weak_ptr<char> weak_long_string_identity() const noexcept {
+        return long_string_identity_;
+    }
+    Value(std::string_view v) : Value(std::string(v)) {}
+    Value(const char* v) : Value(std::string(v)) {}
     Value(Object* v) : data_(v) {}
+    explicit Value(LightUserdata v) : data_(v) {}
 
     const Storage& storage() const noexcept { return data_; }
 
@@ -99,7 +114,8 @@ public:
             case 1: return "boolean";
             case 2: case 3: return "number";
             case 4: return "string";
-            default: return object_type_name(std::get<Object*>(data_));
+            case 5: return object_type_name(std::get<Object*>(data_));
+            default: return "userdata";
         }
     }
 
@@ -126,6 +142,9 @@ public:
     const std::int64_t* as_integer() const noexcept { return std::get_if<std::int64_t>(&data_); }
     const double* as_float() const noexcept { return std::get_if<double>(&data_); }
     const std::string* as_string() const noexcept { return std::get_if<std::string>(&data_); }
+    const LightUserdata* as_light_userdata() const noexcept {
+        return std::get_if<LightUserdata>(&data_);
+    }
     Object* as_object() const noexcept {
         Object* const* o = std::get_if<Object*>(&data_);
         return o == nullptr ? nullptr : *o;
@@ -140,6 +159,7 @@ public:
 
 private:
     Storage data_{};
+    std::shared_ptr<char> long_string_identity_{};
 };
 
 // ---------------------------------------------------------------------------
@@ -278,6 +298,10 @@ inline bool raw_equal(const Value& a, const Value& b) noexcept {
     if (a.is_nil() && b.is_nil()) return true;
     if (a.is_boolean() && b.is_boolean()) return *a.as_boolean() == *b.as_boolean();
     if (a.is_object() && b.is_object()) return a.as_object() == b.as_object();
+    if (const auto* left = a.as_light_userdata()) {
+        const auto* right = b.as_light_userdata();
+        return right != nullptr && *left == *right;
+    }
     return false;
 }
 inline bool is_nil(const Value& v) noexcept { return v.is_nil(); }

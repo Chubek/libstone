@@ -19,6 +19,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <type_traits>
 #include <utility>
@@ -48,6 +49,7 @@ inline const char* object_kind_name(ObjectKind kind) noexcept {
 /// Opaque coroutine execution state, owned by the VM/coroutine subsystem
 /// (declared again or completed in vm.hpp). The object model only points at it.
 struct CoroutineState;
+struct ThreadObject;
 
 /// Opaque bytecode prototype, owned by the IR/bytecode subsystem. A function
 /// object borrows it; the GcHeap never frees it.
@@ -67,7 +69,7 @@ struct Object {
 
     /// Raw metatable. For a table this forwards to `Table::metatable()`; every
     /// other kind stores it in the base object.
-    Value metatable() const noexcept;
+    const Value& metatable() const noexcept;
     void set_metatable(Value metatable) noexcept;
 
     /// Raw table view; nullptr for every non-table kind.
@@ -82,13 +84,11 @@ struct Object {
     bool marked() const noexcept { return marked_; }
     bool grey() const noexcept { return grey_; }
     bool finalized() const noexcept { return finalized_; }
-    /// True once a metatable containing `__gc` was installed (Lua 5.4 set-time
-    /// rule). Stays true even if the metatable is later replaced or cleared.
+    /// True when queued for finalization or armed by installing a metatable
+    /// containing `__gc`. Replacing the metatable does not disarm the object.
     bool finalizable() const noexcept { return finalizable_; }
-    /// The `__gc` function captured when the metatable was installed (nil when
-    /// the object was never armed). Lua stores the finalizer in the object at
-    /// set time, so removing/replacing `__gc` later does not change this value.
-    const Value& finalizer() const noexcept { return finalizer_; }
+    /// The current `__gc` field; resolved again when the finalizer runs.
+    Value finalizer() const;
     std::uint64_t sequence() const noexcept { return sequence_; }
     std::size_t accounted_bytes() const noexcept { return bytes_; }
 
@@ -109,10 +109,12 @@ struct Object {
     bool marked_ = false;          ///< tri-colour black: children scanned
     bool grey_ = false;            ///< queued on the GC mark stack
     bool weak_listed_ = false;     ///< already on the ephemeron worklist
+    bool needs_remark_ = false;    ///< automatic barrier dirtied the object's edges
     bool finalizable_ = false;     ///< `__gc` seen at set_metatable time
-    Value finalizer_{};            ///< captured `__gc` function (set-time)
-    bool finalized_ = false;       ///< `__gc` already queued (at most once)
+    bool finalized_ = false;       ///< already queued at least once
     bool finalizer_queued_ = false;///< waiting in the finalizer queue
+    std::uint64_t finalizer_order_ = 0;
+    void (*metatable_hook_)(void*, const Value&) noexcept = nullptr;
     std::uint64_t sequence_ = 0;   ///< allocation order, for deterministic sweep
     std::size_t bytes_ = 0;        ///< charged bytes (header + payload)
 };
@@ -129,19 +131,41 @@ struct TableObject final : Object {
     explicit TableObject(TableLimits limits) : Object(ObjectKind::table), table(limits) {}
 
     Table table{};
-    std::size_t memory_bytes() const noexcept { return sizeof(*this) + table.memory_bytes(); }
+    std::size_t memory_bytes() const noexcept {
+        return sizeof(*this) - sizeof(Table) + table.memory_bytes();
+    }
 };
 
-/// Lua closure object. `prototype` is borrowed from the loaded chunk; upvalue
-/// slots are owned values (shared upvalue cells arrive with the VM).
+/// An upvalue cell shared by a frame and the closures that capture its slot.
+struct UpvalueCell {
+    Value value{};
+    Value* open_slot = nullptr;
+
+    const Value& get() const noexcept { return open_slot == nullptr ? value : *open_slot; }
+    void set(Value next) { (open_slot == nullptr ? value : *open_slot) = std::move(next); }
+    void close(bool discard_slot) {
+        if (open_slot == nullptr) return;
+        if (discard_slot) value = std::move(*open_slot);
+        else value = *open_slot;
+        open_slot = nullptr;
+    }
+};
+
+/// Lua closure object. `prototype` is borrowed from the loaded chunk unless
+/// `owned_prototype` supplies its lifetime.
 struct FunctionObject final : Object {
     FunctionObject() noexcept : Object(ObjectKind::function) {}
 
     const FunctionPrototype* prototype = nullptr;
+    /// Dynamic bytecode keeps its descriptor and backing program alive here.
+    std::shared_ptr<const FunctionPrototype> owned_prototype{};
+    ThreadObject* wrapped_thread = nullptr;
     std::vector<Value> upvalues{};
+    std::vector<std::shared_ptr<UpvalueCell>> shared_upvalues{};
     std::size_t memory_bytes() const noexcept {
-        std::size_t n = sizeof(*this) + upvalues.capacity() * sizeof(Value);
-        for (const Value& v : upvalues) n += table_detail::value_bytes(v);
+        std::size_t n = sizeof(*this) + upvalues.capacity() * sizeof(Value) +
+            shared_upvalues.capacity() * sizeof(std::shared_ptr<UpvalueCell>);
+        for (const Value& v : upvalues) n += table_detail::payload_bytes(v);
         return n;
     }
 };
@@ -183,14 +207,18 @@ struct UserdataObject final : Object {
     std::size_t memory_bytes() const noexcept { return sizeof(*this) + storage.capacity(); }
 };
 
-/// Lua thread object. The coroutine state is borrowed and must outlive the
-/// object; the GcHeap does not own or delete it.
+/// Lua thread object. A VM-created coroutine supplies tracing and disposal
+/// callbacks; a host-supplied state without callbacks remains borrowed.
 struct ThreadObject final : Object {
     ThreadObject() noexcept : Object(ObjectKind::thread) {}
     explicit ThreadObject(CoroutineState* state) noexcept
         : Object(ObjectKind::thread), coroutine(state) {}
 
     CoroutineState* coroutine = nullptr;
+    using VisitValue = void (*)(GcHeap&, const Value&);
+    void (*trace)(const CoroutineState&, GcHeap&, VisitValue) = nullptr;
+    void (*dispose)(CoroutineState*) = nullptr;
+    ~ThreadObject() { if (dispose) dispose(coroutine); }
     bool started = false;
     bool dead = false;
 
@@ -207,7 +235,7 @@ inline Table* Object::raw_table() noexcept {
 inline const Table* Object::raw_table() const noexcept {
     return kind() == ObjectKind::table ? &static_cast<const TableObject*>(this)->table : nullptr;
 }
-inline Value Object::metatable() const noexcept {
+inline const Value& Object::metatable() const noexcept {
     if (kind() == ObjectKind::table) return static_cast<const TableObject*>(this)->table.metatable();
     return metatable_;
 }
@@ -217,42 +245,42 @@ namespace object_detail {
 /// a metatable containing a non-nil `__gc` field is installed, not when the
 /// collector later reads the current metatable. Only tables and full userdata
 /// are ever marked (Lua finalizes exactly those kinds). This helper lives here
-/// so `set_metatable` can arm the flag without including gc.hpp. It performs no
-/// allocation (`Table::raw_get(std::string_view)`), so it is `noexcept`-safe.
+/// so `set_metatable` can arm the flag without including gc.hpp.
 inline bool finalizes_kind(ObjectKind kind) noexcept {
     return kind == ObjectKind::table || kind == ObjectKind::userdata;
 }
 
-/// The raw `__gc` function of a metatable, or nil. Allocation-free.
-inline Value metatable_gc_function(const Value& metatable) noexcept {
+/// The raw `__gc` field of a metatable, or nil.
+inline const Value* metatable_gc_field(const Value& metatable) noexcept {
     const Object* object = metatable.as_object();
-    if (object == nullptr || object->kind() != ObjectKind::table) return Value();
-    return static_cast<const TableObject*>(object)->table.raw_get(std::string_view("__gc"));
+    if (object == nullptr || object->kind() != ObjectKind::table) return nullptr;
+    return static_cast<const TableObject*>(object)->table.raw_field("__gc");
 }
 
 inline bool metatable_arms_finalizer(ObjectKind kind, const Value& metatable) noexcept {
     if (!finalizes_kind(kind)) return false;
-    return !metatable_gc_function(metatable).is_nil();
+    return metatable_gc_field(metatable) != nullptr;
 }
 
 }  // namespace object_detail
 
 inline void Object::set_metatable(Value metatable) noexcept {
-    // The set-time rule is evaluated *before* installing: the flag and the
-    // captured finalizer are sticky, so clearing `__gc` afterwards neither arms
-    // nor disarms finalization (Lua stores the finalizer in the object).
-    if (!finalizable_ && object_detail::finalizes_kind(kind())) {
-        Value gc = object_detail::metatable_gc_function(metatable);
-        if (!gc.is_nil()) {
-            finalizable_ = true;
-            finalizer_ = std::move(gc);
-        }
-    }
     if (kind() == ObjectKind::table) {
-        static_cast<TableObject*>(this)->table.set_metatable(std::move(metatable));
+        Table& table = static_cast<TableObject*>(this)->table;
+        if (metatable_hook_ == nullptr && object_detail::metatable_arms_finalizer(kind(), metatable))
+            finalizable_ = true;
+        table.set_metatable(std::move(metatable));
     } else {
         metatable_ = std::move(metatable);
+        if (metatable_hook_ != nullptr) metatable_hook_(this, metatable_);
+        else if (object_detail::metatable_arms_finalizer(kind(), metatable_))
+            finalizable_ = true;
     }
+}
+
+inline Value Object::finalizer() const {
+    const Value* field = object_detail::metatable_gc_field(metatable());
+    return field == nullptr ? Value() : *field;
 }
 
 /// Lua type name of a value that may or may not be an object.

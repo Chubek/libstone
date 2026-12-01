@@ -2,16 +2,21 @@
 /// @file stdlib_os.hpp
 /// @implstring Lua 5.4 `os` library, one policy check per facility. `clock`,
 /// `date`, `time` and `difftime` need the clock capability; `getenv` needs
-/// environment access; `remove`/`rename`/`tmpname` go through the write roots;
+/// environment access; `remove`/`rename`/`tmpname` go through the write roots.
 /// `execute` needs the process capability but is then still refused because
 /// the hermetic consumer contract forbids subprocesses; `exit` is refused for
 /// the same reason and never terminates the host. `setlocale` reports the
 /// portable "C" locale and refuses changes. Every refusal is an explicit
 /// `StateError` with a stable message; nothing falls back silently.
+/// `date("*t")` and `time(table)` use the host calendar and runtime table
+/// storage, with `time(table)` writing back normalized fields.
 #include "diagnostic.hpp"
+#include "gc.hpp"
 #include "host_policy.hpp"
+#include "metamethod.hpp"
 #include "state.hpp"
 #include "stdlib.hpp"
+#include "stdlib_table.hpp"
 #include "value.hpp"
 
 #include <array>
@@ -21,6 +26,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <limits>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -29,13 +35,14 @@ namespace ccamr::stdlib::os {
 
 namespace detail {
 
-using ::ccamr::stdlib::detail::check_integer;
-using ::ccamr::stdlib::detail::check_string;
-using ::ccamr::stdlib::detail::opt_integer;
-
-inline const Value& arg(std::span<const Value> args, std::size_t i) noexcept {
-    return i < args.size() ? args[i] : kNil;
-}
+using stdlib::detail::arg;
+using stdlib::detail::arg_error;
+using stdlib::detail::check_integer;
+using stdlib::detail::check_string;
+using stdlib::detail::opt_integer;
+using stdlib::detail::table_get;
+using stdlib::detail::table_new;
+using stdlib::detail::table_set;
 
 inline std::string os_message(const char* path, const char* action) {
     return std::string("cannot ") + action + " '" + path + "'";
@@ -45,6 +52,52 @@ inline std::string tmp_candidate(const State& state, int attempt) {
     const HostPolicy policy = host_policy_of(state);
     if (policy.write_roots.empty()) return {};
     return policy.write_roots[0] + "/.ccamr-tmpname-" + std::to_string(attempt) + ".tmp";
+}
+
+inline void write_date_fields(State& state, const Value& table, const std::tm& date, Span where,
+                              MetamethodHost* host = nullptr) {
+    const auto set = [&](const char* name, Value value) {
+        const Value key(name);
+        if (host != nullptr) {
+            metamethod_set(*host, table, key, std::move(value), where);
+        } else {
+            table_set(state, table, key, value, where);
+        }
+    };
+    set("year", Value(std::int64_t(date.tm_year) + 1900));
+    set("month", Value(std::int64_t(date.tm_mon) + 1));
+    set("day", Value(std::int64_t(date.tm_mday)));
+    set("hour", Value(std::int64_t(date.tm_hour)));
+    set("min", Value(std::int64_t(date.tm_min)));
+    set("sec", Value(std::int64_t(date.tm_sec)));
+    set("yday", Value(std::int64_t(date.tm_yday) + 1));
+    set("wday", Value(std::int64_t(date.tm_wday) + 1));
+    if (date.tm_isdst >= 0) set("isdst", Value(date.tm_isdst != 0));
+}
+
+inline Value read_date_field(State& state, const Value& table, const char* name, Span where) {
+    const Value key(name);
+    Value field;
+    if (native_seams::index_read(state, table, key, field, where)) return field;
+    return table_get(state, table, key, where);
+}
+
+inline int read_date_integer(State& state, const Value& table, const char* name, Span where,
+                            int fallback = -1, int offset = 0) {
+    const Value field = read_date_field(state, table, name, where);
+    const std::string label = std::string("field '") + name + "'";
+    if (field.is_nil()) {
+        if (fallback >= 0) return fallback;
+        throw Error(where, label + " missing in date table");
+    }
+
+    std::int64_t value = 0;
+    if (!tointeger(field, value))
+        throw Error(where, label + " is not an integer");
+    if (value < std::int64_t(std::numeric_limits<int>::min()) + offset ||
+        value - offset > std::numeric_limits<int>::max())
+        throw Error(where, label + " is out-of-bound");
+    return static_cast<int>(value - offset);
 }
 
 }  // namespace detail
@@ -66,23 +119,30 @@ inline ResultList date(State& state, std::span<const Value> args, Span where) {
         utc = true;
         format.erase(0, 1);
     }
-    if (format == "*t" || (format.size() >= 2 && format[1] == 't' && format[0] == '*'))
-        throw StateError(ErrorKind::unsupported, where,
-                         "os.date: '*t' returns a table, which requires the table seam; use "
-                         "a strftime format string instead");
-    const std::int64_t now = args.size() > 1
-                                 ? detail::check_integer(args, 1, "date", where)
-                                 : static_cast<std::int64_t>(std::time(nullptr));
-    const std::time_t when = static_cast<std::time_t>(now);
-    std::tm tm_value{};
-    if (utc) {
-        const std::tm* converted = std::gmtime(&when);
-        if (converted == nullptr) return {Value(), Value("os.date: time out of range")};
-        tm_value = *converted;
+    std::time_t when;
+    if (detail::arg(args, 1).is_nil()) {
+        when = std::time(nullptr);
     } else {
-        const std::tm* converted = std::localtime(&when);
-        if (converted == nullptr) return {Value(), Value("os.date: time out of range")};
-        tm_value = *converted;
+        const std::int64_t stamp = detail::check_integer(args, 1, "date", where);
+        using TimeLimits = std::numeric_limits<std::time_t>;
+        if constexpr (!TimeLimits::is_signed) {
+            if (stamp < 0) detail::arg_error(where, "date", 2, "time out-of-bounds");
+        }
+        if constexpr (TimeLimits::digits < std::numeric_limits<std::int64_t>::digits) {
+            if (stamp < static_cast<std::int64_t>(TimeLimits::lowest()) ||
+                stamp > static_cast<std::int64_t>(TimeLimits::max()))
+                detail::arg_error(where, "date", 2, "time out-of-bounds");
+        }
+        when = static_cast<std::time_t>(stamp);
+    }
+    const std::tm* converted = utc ? std::gmtime(&when) : std::localtime(&when);
+    if (converted == nullptr)
+        throw Error(where, "date result cannot be represented in this installation");
+    const std::tm tm_value = *converted;
+    if (std::string_view(format.c_str()) == "*t") {
+        const Value table = detail::table_new(state, where);
+        detail::write_date_fields(state, table, tm_value, where);
+        return {table};
     }
     std::array<char, 512> buffer{};
     const std::size_t written = std::strftime(buffer.data(), buffer.size(), format.c_str(), &tm_value);
@@ -94,10 +154,41 @@ inline ResultList date(State& state, std::span<const Value> args, Span where) {
 
 inline ResultList time(State& state, std::span<const Value> args, Span where) {
     require_clock(state, where, "os.time");
-    if (!args.empty() && !args[0].is_nil() && std::string_view(args[0].type()) == "table")
-        throw StateError(ErrorKind::unsupported, where,
-                         "os.time(table): table field access requires the table seam");
-    return {Value(static_cast<std::int64_t>(std::time(nullptr)))};
+    const Value& table = detail::arg(args, 0);
+    std::time_t when;
+    if (table.is_nil()) {
+        when = std::time(nullptr);
+    } else {
+        if (std::string_view(table.type()) != "table")
+            detail::arg_error(where, "time", 1, "table expected, got " + std::string(table.type()));
+
+        std::tm fields{};
+        fields.tm_year = detail::read_date_integer(state, table, "year", where, -1, 1900);
+        fields.tm_mon = detail::read_date_integer(state, table, "month", where, -1, 1);
+        fields.tm_mday = detail::read_date_integer(state, table, "day", where);
+        fields.tm_hour = detail::read_date_integer(state, table, "hour", where, 12);
+        fields.tm_min = detail::read_date_integer(state, table, "min", where, 0);
+        fields.tm_sec = detail::read_date_integer(state, table, "sec", where, 0);
+        const Value isdst = detail::read_date_field(state, table, "isdst", where);
+        fields.tm_isdst = isdst.is_nil() ? -1 : int(isdst.truthy());
+        when = std::mktime(&fields);
+        // Unlike a new os.date table, normalization honors __newindex.
+        GcHeap* heap = state.gc_heap();
+        detail::write_date_fields(state, table, fields, where,
+                                  heap == nullptr ? nullptr : heap->metamethod_host());
+    }
+    if constexpr (std::numeric_limits<std::time_t>::digits >
+                  std::numeric_limits<std::int64_t>::digits) {
+        if (when > static_cast<std::time_t>(std::numeric_limits<std::int64_t>::max()))
+            throw Error(where, "time result cannot be represented in this installation");
+        if constexpr (std::numeric_limits<std::time_t>::is_signed) {
+            if (when < static_cast<std::time_t>(std::numeric_limits<std::int64_t>::min()))
+                throw Error(where, "time result cannot be represented in this installation");
+        }
+    }
+    if (when == static_cast<std::time_t>(-1))
+        throw Error(where, "time result cannot be represented in this installation");
+    return {Value(static_cast<std::int64_t>(when))};
 }
 
 inline ResultList difftime(State& state, std::span<const Value> args, Span where) {

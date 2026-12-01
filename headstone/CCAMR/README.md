@@ -3,9 +3,8 @@
 CCAMR is a hermetic, header-only C++17 implementation of a Lua-compatible
 runtime. The **compatibility target is Lua 5.4** (pinned to 5.4.9 in
 `docs/spec/lua54.md`), but this tree is **not** a conformant Lua 5.4
-implementation and is **not** a sandbox. See `docs/STATUS.md` for the exact
-phase-by-phase status and `README.md` claims are limited to behaviour exercised
-by the test suite.
+implementation and is **not** a sandbox. See [`docs/STATUS.md`](docs/STATUS.md)
+for the implementation and test status.
 
 ```cpp
 #include <ccamr/ccamr.hpp>
@@ -38,14 +37,16 @@ exercises that path through the umbrella header.
   shifts and bitwise operators; locale-free number parsing/formatting.
 - **Runtime model:** tables with Lua key rules, raw and metamethod-capable
   access, metatables and the Lua 5.4 metamethod set, closures with shared
-  upvalues, varargs, multiple results and result adjustment, coroutine
-  resume/yield round trips, errors with source spans and tracebacks.
-- **GC:** bounded incremental mark-sweep `GcHeap`, explicit roots, write
+  upvalues and per-iteration captures, varargs, multiple results and result
+  adjustment, coroutine resume/yield round trips, errors with source spans
+  and tracebacks.
+- **GC:** bounded incremental and generational `GcHeap`, explicit roots, write
   barriers, weak tables (`k`, `v`, `kv`) with ephemerons, and bounded
-  finalizers with resurrection. Not a generational collector.
+  finalizers with resurrection.
 - **Standard library (`ccamr::stdlib`):** `type`, `tostring`, `tonumber`,
   `assert`, `error`, `select`, `raw*`, `next`, `pairs`, `ipairs`,
-  `getmetatable`/`setmetatable`, `print` (host sink); the complete `math`
+  `getmetatable`/`setmetatable`, `print` (host sink), with `__tostring` used
+  by `tostring`, `print`, and `string.format("%s", value)`; the `math`
   library including Lua 5.4 `xoshiro256**` random; `string` patterns,
   `find`/`match`/`gmatch`/`gsub`, `format`, `pack`/`unpack` and the rest;
   `utf8` including `utf8.codes`; `table` (`concat`, `insert`, `remove`,
@@ -55,10 +56,14 @@ exercises that path through the umbrella header.
   full result list of standard-library functions, so `local a, b =
   string.find(...)`, `select('#', f())` and `table.unpack` arguments work. The
   single-value `NativeFn` surface is unchanged for embedders.
+- **Dynamic loading:** `load` compiles verified text from a string or reader
+  into a closure with its own source name and optional environment.
+  `loadfile` and `dofile` honor the host read policy. `require` supports
+  preloads and Lua source modules. Binary chunks and stdin loading are refused.
 - **Host libraries:** `State::capabilities()` is the single authority for
   `io`, `os`, `package`, `coroutine` and `debug`; `HostPolicy` is a builder
-  onto it. The default record denies everything, so `ccamr::run` and a default
-  `State` are sandboxed; `HostPolicy::development(root)` opts in explicitly.
+  onto it. A default `State` denies host capabilities;
+  `HostPolicy::development(root)` opts in explicitly.
   Denied operations raise `StateError(ErrorKind::unsupported)`.
   `os.execute`/`os.exit` and native C module loading are always refused:
   absence of IO is not a sandbox, and subprocesses are outside the hermetic
@@ -84,26 +89,23 @@ the evidence. `tests/backend_test.cpp` asserts the matrix.
 | backend | available | readiness | shipped artifact |
 | --- | --- | --- | --- |
 | reference VM | yes | prototype | `vm.hpp` interpreter over verified bytecode |
-| VMWeave | yes | prototype | reviewed spec `vmweave/ccamr_bytecode.lua` + `lower_to_tape` from verified bytecode into the pinned tape ABI (`tape.hpp`) + hand-written inline tape runtime (`vmweave_runtime.hpp`, arithmetic/string/branch subset) |
-| native amd64/aarch64/riscv64 | **no** | unavailable | none; `native/amd64_emit.hpp` is a non-installed four-instruction W^X proof of concept |
+| VMWeave | yes | prototype | generated C++17 dispatch directly over verified tape cells, including managed Lua operations |
+| native amd64 | explicit Linux x86-64 target | prototype | in-process emitter and ELF64 relocatable object writer for a verified integer/float subset |
+| native AArch64/RISC-V | cross-host emission; JIT on matching Linux hosts | prototype | in-process scalar machine-code emitters and linkable ELF64 objects |
 
-VMWeave's generated C is **not** shipped as a header: it contains external
-non-inline symbols and does not link from two translation units. The shipped
-tape runtime is hand-written and reviewed; it consumes a validated tape
-lowered from verified bytecode, but it still executes only the arithmetic,
-comparison, string, branch, `ERROR` and single-`RETURN` subset. Tables, calls,
-closures/upvalues, varargs, coroutines, to-be-closed unwinding and GC hooks
-fail explicitly, and `SETLIST`/`JMP`-metadata forms are rejected by lowering
-rather than guessed. There is no native Lua code generation.
+VMWeave supplies the opcode dispatch used to generate the installed, inline
+C++17 header. Tape frames fetch and dispatch tape cells directly; they share
+value, frame, and GC semantics with the reference VM. Dynamically loaded bytecode
+uses reference dispatch and is reported as mixed execution.
 
 ## Known gaps and divergences
 
 These are explicit, not silent: unsupported operations raise
 `ErrorKind::unsupported` or `ccamr::Error` with a diagnostic.
 
-- No claim of Lua 5.4 conformance. The differential corpus has 58 programs
-  (50 pass, 8 documented skips) and is a default CTest that uses a reference
-  `lua5.4` when present; without one it reports `Skipped`, never a pass.
+All 62 programs in the differential corpus pass against Lua 5.4.9. The
+default CTest gate reports `Skipped` if no reference `lua5.4` is available.
+
 - `pcall`, `xpcall` and `error(value, level)` are implemented with arbitrary
   error values and handler failures, and a yield inside a protected call works:
   protected frames are resumable. `<close>` handlers run on error in reverse
@@ -114,18 +116,19 @@ These are explicit, not silent: unsupported operations raise
 - `string.gsub` function replacements and function-valued `table.sort`
   comparators work through the VM call seam; yielding across those library
   callbacks is refused with an explicit error.
-- `<const>` assignment is rejected; `<close>` runtime semantics are partial.
+- `<const>` assignment is rejected. `<close>` handlers run when leaving scopes
+  through fallthrough, `break` and `goto`; full unwinding parity is still partial.
 - String ordering is byte-wise (no `strcoll`); some error-message text and
-  argument names differ from Lua (for example `sort` instead of `table.sort` in
-  one diagnostic); `math.random` seed defaults are fixed unless seeded.
+  argument names differ from Lua; `math.random` seed defaults are fixed unless
+  seeded.
 - Error positions follow Lua's chunk-id rules (`@file`, `=id`, literal source
   text) and match Lua 5.4 byte-for-byte for levels 0/1/2/9 with a named chunk;
   a chunk compiled without a name defaults to `=ccamr`, so `run(source)`
   reports `ccamr:line:`.
 - `io.open` returns real userdata with `read`/`write`/`seek`/`close`/`flush`/
-  `lines`/`setvbuf` and `io.lines` works. `io.popen`, `os.execute` and
-  `os.exit` are refused by policy; `os.time(table)` and `os.date("*t")` remain
-  partial.
+  `lines`/`setvbuf` and `io.lines` works. The clock capability also enables
+  `os.time(table)` and `os.date("*t")`. `io.popen`, `os.execute` and `os.exit`
+  are refused.
 - A `Machine` owns its per-execution `GcHeap`. `run()`/`VM::execute` still
   transport nil/boolean/integer/float/string only; `run_retained`/
   `VM::execute_retained` return an `ExecResult` that keeps the machine and heap
@@ -134,16 +137,14 @@ These are explicit, not silent: unsupported operations raise
   `CCAMR_C_IMPLEMENTATION`. ABI 1.0 is **frozen**: raw table accessors
   (`ccamr_gettable`/`ccamr_settable`/`ccamr_rawlen`/`ccamr_next`), owned value
   lists with detected double release, error codes and single-threaded use.
-- The collector is bounded incremental mark/sweep with working
-  `collectgarbage('incremental'/'setpause'/'setstepmul'/'step'/'stop'/
-  'restart'/'isrunning')` tuning; `'generational'` is refused explicitly and
-  Lua strings remain `Value` payloads rather than GC objects.
-- VMWeave executes tables, calls, closures, metamethods and multiple results
-  by decoding the re-verified tape into the reference machine; an independent
-  tape object runtime and the generated C runtime are not shipped. Native amd64
+- Collector byte accounting and scheduling differ from upstream. Lua strings
+  remain `Value` payloads rather than GC objects; see [`docs/gc.md`](docs/gc.md).
+- VMWeave dispatches tables, calls, closures, metamethods and multiple results
+  from verified tape cells with shared runtime semantics. Native amd64
   is a real in-process emitter for a documented integer/float subset, only for
   an explicit `x86_64-*-linux-gnu` target, and can also write a relocatable
-  ELF64 object; AArch64 and RISC-V are unavailable.
+  ELF64 object. AArch64 (AAPCS64) and RV64 (LP64D) emit a scalar subset and
+  have run both in-process and as linked objects under QEMU user emulation.
 
 `AGENTS.md` and the `@implstring` comments in each public header state the
 completion phases, versioning rules and the honesty policy.

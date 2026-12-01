@@ -108,6 +108,16 @@ int main() {
           "ipairs accepts any value and defers the error to the read");
     check(error_of(state, "for i in ipairs(3) do end").find("attempt to index") != std::string::npos,
           "iterating a non-table raises attempt to index");
+    check(text_of(state,
+                  "local t = {[math.mininteger] = true}; local f = ipairs(t); "
+                  "return f(t, math.maxinteger) == math.mininteger") == "true",
+          "the ipairs control index wraps like a Lua integer");
+    check(text_of(state,
+                  "local i = math.maxinteger; return table.unpack({[i] = 42}, i, i)") == "42",
+          "table.unpack accepts a singleton range ending at maxinteger");
+    check(error_of(state, "return table.unpack({}, math.mininteger, math.maxinteger)")
+              .find("too many results to unpack") != std::string::npos,
+          "table.unpack rejects an oversized range spanning both integer extremes");
 
     // --- string.gmatch ----------------------------------------------------
     check(text_of(state, "local n = 0 for w in ('a b  c'):gmatch('%a+') do n = n + 1 end return n") ==
@@ -135,8 +145,8 @@ int main() {
               "1",
           "gmatch survives an early break");
     check(text_of(state, "local f, s = ('a'):gmatch('a') return type(f) .. ',' .. type(s)") ==
-              "function,table",
-          "gmatch returns a function plus its table state");
+              "function,nil",
+          "gmatch returns a function that captures its own state");
     check(error_of(state, "for w in ('x'):gmatch('%') do end").find("malformed pattern") !=
               std::string::npos,
           "malformed pattern raises Lua's error");

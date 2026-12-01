@@ -8,7 +8,7 @@
 //
 // `print` is wired to a host write sink, exactly as an embedder would do. Exit
 // codes: 0 success, 1 compile/runtime/limit error, 2 usage error. Diagnostics
-// go to stderr in the same `name:line:column: message` shape as the CLI.
+// go to stderr; uncaught runtime errors use the Lua command-line traceback.
 #include "tool_support.hpp"
 
 #include <ccamr/ccamr.hpp>
@@ -81,13 +81,32 @@ ccamr::Value host_write(ccamr::State& state, std::span<const ccamr::Value> args,
 int run_chunk(ccamr::State& state, const std::string& source, const std::string& name,
               bool print_result) {
     try {
-        const ccamr::Program program = ccamr::compile(source, state.limits());
+        const ccamr::Program program =
+            ccamr::compile(source, print_result ? "=(command line)" : "@" + name, state.limits());
         ccamr::VM machine(state.limits());
-        const ccamr::Value result = machine.execute(state, program);
-        if (print_result) std::cout << lua_tostring(result) << '\n';
+        if (print_result) {
+            // The Lua oracle prints the expression while the state is live,
+            // before closing it and running its __gc callbacks.
+            const auto result = machine.execute_retained(state, program);
+            std::cout << lua_tostring(ccamr::vm_detail::retain_execution_result(result.value())) << '\n';
+        } else {
+            (void)machine.execute(state, program);
+        }
         return kExitOk;
     } catch (const ccamr::Error& error) {
-        std::cerr << ccamr_tool::describe_error(error, name) << '\n';
+        if (error.category() == ccamr::ErrorCategory::runtime && !error.trace().empty()) {
+            std::cerr << "lua5.4: " << error.lua_message() << "\nstack traceback:";
+            auto line = error.where().begin.line;
+            for (const auto& frame : error.trace()) {
+                std::cerr << "\n\t" << frame.source_id << ':';
+                if (line) std::cerr << line << ':';
+                std::cerr << " in " << frame.lua_context;
+                line = frame.where.begin.line;
+            }
+            std::cerr << "\n\t[C]: in ?\n";
+        } else {
+            std::cerr << ccamr_tool::describe_error(error, name) << '\n';
+        }
         return kExitError;
     } catch (const std::exception& error) {
         std::cerr << "ccamr: " << error.what() << '\n';
@@ -98,8 +117,13 @@ int run_chunk(ccamr::State& state, const std::string& source, const std::string&
 }  // namespace
 
 int main(int argc, char** argv) {
+    const bool allow_modules = argc > 1 && std::string_view(argv[1]) == "--allow-modules";
+    if (allow_modules) {
+        --argc;
+        ++argv;
+    }
     if (argc != 2 && !(argc == 3 && std::string_view(argv[1]) == "-e")) {
-        std::cerr << "usage: ccamr_conformance_driver (-e EXPR | FILE)\n";
+        std::cerr << "usage: ccamr_conformance_driver [--allow-modules] (-e EXPR | FILE)\n";
         return kExitUsage;
     }
 
@@ -133,6 +157,11 @@ int main(int argc, char** argv) {
 
     ccamr::State state;
     state.set_limits(limits);
+    if (allow_modules) {
+        ccamr::HostCapabilities capabilities;
+        capabilities.modules = true;  // In-memory modules only: no read roots or native loader.
+        state.set_capabilities(std::move(capabilities));
+    }
     ccamr::stdlib::register_library(state);
     state.register_function(ccamr::stdlib::detail::kHostWrite, &host_write);
     return run_chunk(state, source, name, eval_mode);

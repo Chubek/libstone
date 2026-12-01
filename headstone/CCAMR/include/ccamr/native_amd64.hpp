@@ -601,6 +601,7 @@ inline std::string opcode_name(ccamr_opcode op) {
     case CCAMR_OP_BRANCH: return "BRANCH"; case CCAMR_OP_RETURN: return "RETURN";
     case CCAMR_OP_CLOSURE: return "CLOSURE"; case CCAMR_OP_CALL: return "CALL";
     case CCAMR_OP_SAFEPOINT: return "SAFEPOINT"; case CCAMR_OP_ERROR: return "ERROR";
+    case CCAMR_OP_FORPREP: return "FORPREP"; case CCAMR_OP_FORLOOP: return "FORLOOP";
     default: return "opcode " + std::to_string(static_cast<int>(op));
     }
 }
@@ -1072,14 +1073,18 @@ inline void emit_return(CodeBuffer& buf, int epilogue, const Prototype& proto,
         const int copied = buf.new_label();
         const int loop = buf.new_label();
         buf.mov_rm32(RAX, R14, loc_open_count);
+        // The verifier requires open_base >= in.a. Include the fixed
+        // results before the trailing open call when computing the count.
+        buf.mov_rm32(RCX, R14, loc_open_base);
+        buf.alu_rr64(0x01, RAX, RCX);  // add rax, rcx
+        buf.mov_ri32(RDX, in.a);
+        buf.alu_rr64(0x29, RAX, RDX);  // sub rax, rdx
         buf.cmp_rr32(R15, RAX);
         buf.jcc_label(3, use_count);  // capacity >= count
         buf.mov_rr64(RAX, R15);
         buf.bind(use_count);
         buf.mov_mr32(R13, 0, RAX);
-        buf.mov_rm32(RCX, R14, loc_open_base);
-        buf.shl_ri64(RCX, 4);
-        buf.lea_sib(RSI, R14, RCX);
+        buf.lea(RSI, R14, slot_disp(in.a));
         buf.mov_rr64(RDI, R12);
         buf.mov_rr64(RDX, RAX);
         buf.test32(RDX, RDX);
@@ -1445,6 +1450,11 @@ inline NativeModule NativeModule::compile(const Program& program, Limits limits)
     return module;
 }
 
+// Clang's function-type sanitizer reads a compiler signature before each
+// indirect target. Raw JIT entry points have no signature or preceding bytes.
+#if defined(__clang__)
+__attribute__((no_sanitize("function")))
+#endif
 inline NativeModule::Execution NativeModule::execute(const std::vector<Value>& args,
                                                      Limits limits) {
     Execution execution;

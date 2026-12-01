@@ -107,6 +107,11 @@ struct MetamethodHost {
     /// Invoke `fn` with `args`; used for every metamethod call.
     virtual Value call(const Value& fn, std::span<const Value> args, Span where) = 0;
 
+    /// Embedders may supply their own finalizer error policy.
+    virtual void call_finalizer(const Value& fn, const Value& object) {
+        (void)call(fn, std::span<const Value>(&object, 1), Span{});
+    }
+
     /// Raw table view of a value, or nullptr when the value is not a table.
     /// The object model implements this from its kind tag; a table's own
     /// metatable is then read through Table::metatable().
@@ -142,6 +147,8 @@ struct MetamethodHost {
         std::uintptr_t bits = 0;
         if (const Object* object = value.as_object())
             bits = reinterpret_cast<std::uintptr_t>(object);
+        else if (const auto* identity = value.as_light_userdata())
+            bits = static_cast<std::uintptr_t>(*identity);
         char buf[2 * sizeof(std::uintptr_t)];
         std::size_t n = 0;
         do {
@@ -182,13 +189,17 @@ inline std::string type_name(MetamethodHost& host, const Value& value) {
     return value.type();
 }
 
-inline Error index_error(MetamethodHost& host, const Value& value, Span where) {
-    return Error(where, "attempt to index a " + type_name(host, value) + " value");
+inline Error index_error(MetamethodHost& host, const Value& value, Span where,
+                         const diagnostic_detail::Name& name) {
+    return Error(where, "attempt to index a " + type_name(host, value) + " value" +
+                            diagnostic_detail::variable_suffix(name));
 }
 
 inline Error call_order_error(MetamethodHost& host, const Value& a, const Value& b, Span where) {
-    return Error(where, "attempt to compare " + type_name(host, a) + " with " +
-                            type_name(host, b));
+    const auto left = type_name(host, a);
+    const auto right = type_name(host, b);
+    if (left == right) return Error(where, "attempt to compare two " + left + " values");
+    return Error(where, "attempt to compare " + left + " with " + right);
 }
 
 /// Exact integer view used by bitwise raw fast paths (no string coercion).
@@ -217,7 +228,8 @@ inline Value metamethod_raw(MetamethodHost& host, const Value& value, MetaEvent 
 /// the new object. The chain is bounded; a loop raises.
 inline Value metamethod_get(MetamethodHost& host, const Value& object, const Value& key,
                             Span where = {},
-                            std::size_t max_steps = metamethod_chain_limit) {
+                            std::size_t max_steps = metamethod_chain_limit,
+                            const diagnostic_detail::Name& name = {}) {
     Value current = object;
     for (std::size_t step = 0; step < max_steps; ++step) {
         Table* table = host.as_table(current);
@@ -228,7 +240,7 @@ inline Value metamethod_get(MetamethodHost& host, const Value& object, const Val
         const Value mm = meta_detail::raw_lookup(host, current, MetaEvent::index);
         if (mm.is_nil()) {
             if (table != nullptr) return Value();
-            throw meta_detail::index_error(host, current, where);
+            throw meta_detail::index_error(host, current, where, step == 0 ? name : diagnostic_detail::Name{});
         }
         // Only an actual function is called; a table with __call is chained.
         if (host.is_callable(mm))
@@ -243,7 +255,8 @@ inline Value metamethod_get(MetamethodHost& host, const Value& object, const Val
 /// fn(object, key, value), any other value becomes the new target.
 inline void metamethod_set(MetamethodHost& host, const Value& object, const Value& key,
                            Value value, Span where = {},
-                           std::size_t max_steps = metamethod_chain_limit) {
+                           std::size_t max_steps = metamethod_chain_limit,
+                           const diagnostic_detail::Name& name = {}) {
     Value current = object;
     for (std::size_t step = 0; step < max_steps; ++step) {
         Table* table = host.as_table(current);
@@ -257,7 +270,7 @@ inline void metamethod_set(MetamethodHost& host, const Value& object, const Valu
                 table->raw_set(key, std::move(value), where);
                 return;
             }
-            throw meta_detail::index_error(host, current, where);
+            throw meta_detail::index_error(host, current, where, step == 0 ? name : diagnostic_detail::Name{});
         }
         if (host.is_callable(mm)) {
             const std::array<Value, 3> args{{current, key, value}};
@@ -275,31 +288,35 @@ inline void metamethod_set(MetamethodHost& host, const Value& object, const Valu
 
 namespace meta_detail {
 
-inline const Value& first_bad_operand(const Value& a, const Value& b) {
-    return value_tonumber(a).is_none() ? a : b;
-}
-
 inline Error arithmetic_error(MetamethodHost& host, const Value& a, const Value& b,
-                              Span where) {
-    const Value& bad = first_bad_operand(a, b);
-    return Error(where, "attempt to perform arithmetic on a " + type_name(host, bad) +
-                            " value");
+                              Span where, const diagnostic_detail::Name& lhs,
+                              const diagnostic_detail::Name& rhs) {
+    const bool left_bad = !a.is_number();
+    return Error(where, "attempt to perform arithmetic on a " +
+                            type_name(host, left_bad ? a : b) + " value" +
+                            diagnostic_detail::variable_suffix(left_bad ? lhs : rhs));
 }
 
 inline Error bitwise_error(MetamethodHost& host, const Value& a, const Value& b,
-                           Span where) {
-    if (a.is_number() && b.is_number())
-        return Error(where, "number has no integer representation");
-    const Value& bad = !a.is_number() ? a : b;
+                           Span where, const diagnostic_detail::Name& lhs,
+                           const diagnostic_detail::Name& rhs) {
+    if (a.is_number() && b.is_number()) {
+        std::int64_t ignored = 0;
+        const auto& name = try_integer(a, ignored) ? rhs : lhs;
+        return Error(where, "number" + diagnostic_detail::variable_suffix(name) +
+                                " has no integer representation");
+    }
+    const bool left_bad = !a.is_number();
     return Error(where, "attempt to perform bitwise operation on a " +
-                            type_name(host, bad) + " value");
+                            type_name(host, left_bad ? a : b) + " value" +
+                            diagnostic_detail::variable_suffix(left_bad ? lhs : rhs));
 }
 
 inline Error concat_error(MetamethodHost& host, const Value& a, const Value& b,
-                          Span where) {
+                          Span where, const diagnostic_detail::OperandNames& names) {
     const bool a_ok = a.is_string() || a.is_number();
-    const Value& bad = a_ok ? b : a;
-    return Error(where, "attempt to concatenate a " + type_name(host, bad) + " value");
+    return Error(where, "attempt to concatenate a " + type_name(host, a_ok ? b : a) + " value" +
+                            diagnostic_detail::variable_suffix(a_ok ? names.second : names.first));
 }
 
 }  // namespace meta_detail
@@ -309,7 +326,8 @@ inline Error concat_error(MetamethodHost& host, const Value& a, const Value& b,
 /// not and require exact integers. Metamethods are looked up on the left
 /// operand first, then the right; unary operators receive the operand twice.
 inline Value metamethod_arith(MetamethodHost& host, ArithOp op, const Value& a,
-                              const Value& b = Value(), Span where = {}) {
+                              const Value& b = Value(), Span where = {},
+                              const diagnostic_detail::OperandNames& names = {}) {
     using meta_detail::try_integer;
     const bool unary = op == ArithOp::unm || op == ArithOp::bnot;
     const bool bitwise = op == ArithOp::bnot || op == ArithOp::band ||
@@ -330,25 +348,32 @@ inline Value metamethod_arith(MetamethodHost& host, ArithOp op, const Value& a,
     if (!mm.is_nil())
         return unary ? meta_detail::call2(host, mm, a, a, where)
                      : meta_detail::call2(host, mm, a, b, where);
-    if (bitwise) throw meta_detail::bitwise_error(host, a, unary ? a : b, where);
-    throw meta_detail::arithmetic_error(host, a, unary ? a : b, where);
+    const auto& rhs = unary ? names.first : names.second;
+    if (bitwise) throw meta_detail::bitwise_error(host, a, unary ? a : b, where, names.first, rhs);
+    // Lua's string library handles numeric-string arithmetic in its built-in
+    // metamethods; when coercion fails it reports the operation and both types.
+    if (a.is_string() || (!unary && b.is_string()))
+        throw Error(where, std::string("attempt to ") + (metamethod_name(event) + 2) +
+                           " a '" + a.type() + "' with a '" + (unary ? a : b).type() + "'");
+    throw meta_detail::arithmetic_error(host, a, unary ? a : b, where, names.first, rhs);
 }
 
 /// `a .. b`: raw for strings/numbers, otherwise __concat on a then b.
 inline Value metamethod_concat(MetamethodHost& host, const Value& a, const Value& b,
-                               Span where = {}) {
+                               Span where = {}, const diagnostic_detail::OperandNames& names = {}) {
     const bool raw_ok = (a.is_string() || a.is_number()) &&
                         (b.is_string() || b.is_number());
     if (raw_ok) return value_concat(a, b, where);
     Value mm = meta_detail::raw_lookup(host, a, MetaEvent::concat);
     if (mm.is_nil()) mm = meta_detail::raw_lookup(host, b, MetaEvent::concat);
     if (!mm.is_nil()) return meta_detail::call2(host, mm, a, b, where);
-    throw meta_detail::concat_error(host, a, b, where);
+    throw meta_detail::concat_error(host, a, b, where, names);
 }
 
 /// `#value`: strings use their byte length without metamethods; tables consult
 /// __len and fall back to the raw border; other values require __len.
-inline Value metamethod_len(MetamethodHost& host, const Value& value, Span where = {}) {
+inline Value metamethod_len(MetamethodHost& host, const Value& value, Span where = {},
+                             const diagnostic_detail::Name& name = {}) {
     if (const std::string* s = value.as_string())
         return Value(static_cast<std::int64_t>(s->size()));
     if (Table* table = host.as_table(value)) {
@@ -359,7 +384,7 @@ inline Value metamethod_len(MetamethodHost& host, const Value& value, Span where
     const Value mm = meta_detail::raw_lookup(host, value, MetaEvent::len);
     if (!mm.is_nil()) return meta_detail::call1(host, mm, value, where);
     throw Error(where, "attempt to get length of a " + meta_detail::type_name(host, value) +
-                            " value");
+                            " value" + diagnostic_detail::variable_suffix(name));
 }
 
 // ---------------------------------------------------------------------------

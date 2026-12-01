@@ -16,3 +16,12 @@ local dup = {1, 2, 3, 1, 2}
 local seen, uniq = {}, {}
 for _, v in ipairs(dup) do if not seen[v] then seen[v] = true; uniq[#uniq + 1] = v end end
 print(table.concat(uniq, ","))
+
+print(table.concat({.5, "a"}, nil))
+print(table.concat({[math.maxinteger] = "last"}, nil, math.maxinteger, math.maxinteger))
+local ok, err = pcall(table.concat, {true})
+print(ok, err:find("invalid value (boolean)", 1, true) ~= nil)
+ok, err = pcall(table.sort, {1, 2}, false)
+print(ok, err:find("to 'table.sort'", 1, true) ~= nil)
+local dst_negative = table.move({"a", "b"}, 1, 2, -2, {})
+print(dst_negative[-2], dst_negative[-1])

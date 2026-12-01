@@ -116,6 +116,10 @@ using BinaryFn = std::int64_t (*)(std::int64_t, std::int64_t);
 
 /// Execute emitted code in a W^X mapping: RW while copying, then RX for the
 /// call, then unmapped. No page is ever writable and executable at once.
+// The generated entry has no Clang function-sanitizer signature.
+#if defined(__clang__)
+__attribute__((no_sanitize("function")))
+#endif
 inline Execution execute_binary(const std::vector<std::uint8_t>& code,
                                 std::int64_t a, std::int64_t b) {
     Execution out;

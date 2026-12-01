@@ -12,5 +12,12 @@
 # failure. Keep this list sorted and expand it only after the matching local
 # corpus case exists.
 #
-# Suggested candidates once the language surface grows: nextvar.lua, closure.lua,
-# strings.lua, math.lua, vararg.lua, goto.lua, tpack.lua.
+# An optional `modules` marker opts just that script into builtin/preloaded
+# modules. The conformance driver grants no file roots, I/O or native loading.
+bwcoercion.lua
+closure.lua modules
+gengc.lua modules
+goto.lua modules
+pm.lua
+utf8.lua modules
+vararg.lua

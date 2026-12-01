@@ -63,6 +63,8 @@ typedef enum ccamr_opcode {
     CCAMR_OP_GETMETATABLE,
     CCAMR_OP_SETMETATABLE,
     CCAMR_OP_RESUME,
+    CCAMR_OP_FORPREP,
+    CCAMR_OP_FORLOOP,
     CCAMR_OP_COUNT,
 } ccamr_opcode;
 typedef enum ccamr_mm_event {

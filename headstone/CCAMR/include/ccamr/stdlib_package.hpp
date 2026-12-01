@@ -1,25 +1,21 @@
 #pragma once
 /// @file stdlib_package.hpp
 /// @implstring Lua 5.4 `package` plus `require`, bounded and policy-checked.
-/// The module search itself is implemented (`package.searchpath`), but the
-/// *result* of a search is only executed through the optional per-state chunk
-/// loader seam `__ccamr.host.load` (declared by the pure standard library as
-/// `stdlib::detail::kHostLoad`). When that seam is absent `require` raises
-/// `ErrorKind::unsupported` instead of returning source text masquerading as a
-/// function. Native/C loading is refused even when `allow_native_modules` is
-/// set: this header has no dynamic loader, and `package.loadlib` exists only to
-/// deny explicitly (capability first, then the missing loader). `package.loaded` and
-/// `package.preload` are per-state caches, not Lua tables, because this wave
-/// cannot construct a table value here; `require` still consults both.
+/// A running VM supplies Lua-source and preload loaders plus GC-rooted
+/// `package.loaded` and `package.preload` tables. Standalone State users can
+/// still register the original single-result `__ccamr.host.load` adapter.
+/// Native/C loading is refused even when `allow_native_modules` is set.
 #include "diagnostic.hpp"
 #include "host_policy.hpp"
 #include "state.hpp"
 #include "stdlib.hpp"
 #include "value.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <string>
 #include <string_view>
@@ -34,6 +30,8 @@ inline constexpr const char* kConfigKey = "__ccamr.package.config";
 inline constexpr const char* kSearchersKey = "__ccamr.package.searchers";
 inline constexpr const char* kLoadedPrefix = "__ccamr.package.loaded.";
 inline constexpr const char* kPreloadPrefix = "__ccamr.package.preload.";
+inline constexpr const char* kRequire = "__ccamr.package.require";
+inline constexpr std::string_view kDefaultPath = "./?.lua;./?/init.lua";
 
 namespace detail {
 
@@ -52,52 +50,58 @@ inline std::string registry_string(const State& state, const char* key,
 }
 
 inline bool allowed_read(const State& state, std::string_view path) {
-    return ::ccamr::stdlib::detail::under_any(host_policy_of(state).read_roots, path);
+    const auto& roots = state.capabilities().read_roots;
+    return !roots.empty() && ::ccamr::stdlib::detail::under_any(roots, path);
 }
 
-inline bool file_exists(const std::string& path, std::size_t& size) {
-    std::ifstream in(path, std::ios::binary | std::ios::ate);
-    if (!in) return false;
-    const std::streamoff end = in.tellg();
-    size = end < 0 ? 0 : static_cast<std::size_t>(end);
+inline bool regular_file(const std::string& path) {
+    std::error_code error;
+    return std::filesystem::is_regular_file(std::filesystem::path(path), error);
+}
+
+struct SourceFile {
+    std::string source;
+    std::string error;
+    bool too_large = false;
+};
+
+/// Caller checks the appropriate capability and read roots before calling.
+/// Stream at most cap bytes plus a one-byte probe for files that grow or
+/// whose length is not known in advance.
+inline SourceFile read_source_file(const std::string& path, std::size_t cap) {
+    if (!regular_file(path)) return {{}, "cannot open " + path};
+    std::ifstream in(path, std::ios::binary);
+    if (!in) return {{}, "cannot open " + path};
+    std::string source;
+    std::array<char, 4096> buffer{};
+    while (source.size() < cap) {
+        const auto count = static_cast<std::streamsize>(
+            std::min(buffer.size(), cap - source.size()));
+        in.read(buffer.data(), count);
+        source.append(buffer.data(), static_cast<std::size_t>(in.gcount()));
+        if (in.bad()) return {{}, "cannot read " + path};
+        if (in.eof()) return {std::move(source), {}};
+        if (!in) return {{}, "cannot read " + path};
+    }
+    if (in.peek() != std::char_traits<char>::eof())
+        return {{}, "source exceeds byte limit: " + path, true};
+    if (in.bad()) return {{}, "cannot read " + path};
+    return {std::move(source), {}};
+}
+
+inline bool substitute(std::string_view text, std::string_view marker, std::string_view rep,
+                       std::size_t cap, std::string& out) {
+    while (!marker.empty()) {
+        const auto pos = text.find(marker);
+        if (pos == std::string_view::npos) break;
+        if (pos > cap - out.size() || rep.size() > cap - out.size() - pos) return false;
+        out.append(text.substr(0, pos));
+        out.append(rep);
+        text.remove_prefix(pos + marker.size());
+    }
+    if (text.size() > cap - out.size()) return false;
+    out.append(text);
     return true;
-}
-
-inline std::string substitute(std::string_view name, std::string_view path,
-                              std::string_view sep, std::string_view rep) {
-    std::string converted(name);
-    if (!sep.empty()) {
-        std::size_t pos = 0;
-        while ((pos = converted.find(sep, pos)) != std::string::npos) {
-            converted.replace(pos, sep.size(), rep);
-            pos += rep.size();
-        }
-    }
-    std::string out(path);
-    const std::size_t at = out.find('?');
-    if (at != std::string::npos) out.replace(at, 1, converted);
-    return out;
-}
-
-/// Candidate templates in path order. The policy filter runs *before* any
-/// filesystem probe, so a denied directory is not even tested for existence.
-inline std::vector<std::string> candidates(const State& state, std::string_view name,
-                                           std::string_view path, std::string_view sep,
-                                           std::string_view rep) {
-    std::vector<std::string> out;
-    std::size_t start = 0;
-    while (start <= path.size()) {
-        const std::size_t semi = path.find(';', start);
-        const std::size_t stop = semi == std::string_view::npos ? path.size() : semi;
-        const std::string_view pattern = path.substr(start, stop - start);
-        if (!pattern.empty()) {
-            std::string candidate = substitute(name, pattern, sep, rep);
-            if (allowed_read(state, candidate)) out.push_back(std::move(candidate));
-        }
-        if (semi == std::string_view::npos) break;
-        start = semi + 1;
-    }
-    return out;
 }
 
 inline void store_loaded(State& state, std::string_view name, Value value) {
@@ -117,21 +121,39 @@ inline const Value* preload(const State& state, std::string_view name) {
 /// Public helper shared by `package.searchpath` and `require`. Returns the
 /// found path in `found`; false leaves an explanatory message in `message`.
 inline bool searchpath(const State& state, std::string_view name, std::string_view path,
-                       std::string_view sep, std::string_view rep, std::string& found,
-                       std::string& message) {
-    const std::vector<std::string> tries = detail::candidates(state, name, path, sep, rep);
-    if (tries.empty()) {
-        message = "no candidate under a host-policy read root";
+                        std::string_view sep, std::string_view rep, std::string& found,
+                        std::string& message) {
+    constexpr std::size_t max_path = 65536;
+    std::string converted;
+    if (path.size() > max_path || !detail::substitute(name, sep, rep, max_path, converted)) {
+        message = "expanded search path exceeds byte limit";
         return false;
     }
-    for (const std::string& candidate : tries) {
-        std::size_t size = 0;
-        if (detail::file_exists(candidate, size)) {
-            found = candidate;
-            return true;
+    bool within_roots = false;
+    std::size_t remaining = max_path;
+    // Split the templates before substitution: a ';' in a module name is
+    // part of a candidate filename, not a way to introduce another template.
+    while (!path.empty()) {
+        const auto semi = path.find(';');
+        const auto pattern = path.substr(0, semi);
+        std::string candidate;
+        if (!detail::substitute(pattern, "?", converted, remaining, candidate)) {
+            message = "expanded search path exceeds byte limit";
+            return false;
         }
+        remaining -= candidate.size();
+        if (detail::allowed_read(state, candidate)) {
+            within_roots = true;
+            if (detail::regular_file(candidate) && std::ifstream(candidate, std::ios::binary)) {
+                found = std::move(candidate);
+                return true;
+            }
+        }
+        if (semi == std::string_view::npos) break;
+        path.remove_prefix(semi + 1);
     }
-    message = "module '" + std::string(name) + "' not found";
+    message = within_roots ? "module '" + std::string(name) + "' not found"
+                           : "no candidate under a host-policy read root";
     return false;
 }
 
@@ -141,7 +163,7 @@ inline ResultList searchpath_fn(State& state, std::span<const Value> args, Span 
     const std::string path =
         args.size() > 1 && !args[1].is_nil()
             ? detail::check_string(args, 1, "searchpath", where)
-            : detail::registry_string(state, kPathKey, "./?.lua;./?/init.lua");
+            : detail::registry_string(state, kPathKey, kDefaultPath);
     const std::string sep = args.size() > 2 && !args[2].is_nil()
                                 ? detail::check_string(args, 2, "searchpath", where)
                                 : ".";
@@ -159,6 +181,8 @@ inline ResultList searchpath_fn(State& state, std::span<const Value> args, Span 
 
 inline ResultList require(State& state, std::span<const Value> args, Span where) {
     require_modules(state, where, "require");
+    if (const NativeMultiFn* require_chunk = state.find_multi_function(kRequire))
+        return (*require_chunk)(state, args, where).to_vector();
     const std::string name = detail::check_string(args, 0, "require", where);
     if (name.empty() || name.size() > 1024)
         throw Error(where, "require: invalid module name");
@@ -171,7 +195,7 @@ inline ResultList require(State& state, std::span<const Value> args, Span where)
     }
     std::string found;
     std::string message;
-    const std::string path = detail::registry_string(state, kPathKey, "./?.lua;./?/init.lua");
+    const std::string path = detail::registry_string(state, kPathKey, kDefaultPath);
     if (!searchpath(state, name, path, ".", "/", found, message)) {
         const HostPolicy policy = host_policy_of(state);
         if (policy.allow_native_modules) {
@@ -184,21 +208,11 @@ inline ResultList require(State& state, std::span<const Value> args, Span where)
         }
         throw Error(where, "require: " + message);
     }
-    std::size_t size = 0;
-    if (!detail::file_exists(found, size))
-        throw Error(where, "require: module '" + name + "' disappeared during load");
-    require_bytes(state, where, "require", size);
-    const std::size_t cap = host_max_bytes(state);
-    std::string source;
-    {
-        std::ifstream in(found, std::ios::binary);
-        if (!in) throw Error(where, "require: cannot open '" + found + "'");
-        source.resize(size);
-        in.read(&source[0], static_cast<std::streamsize>(size));
-        source.resize(static_cast<std::size_t>(in.gcount()));
-    }
-    if (source.size() > cap)
+    auto file = detail::read_source_file(found, host_max_bytes(state));
+    if (file.too_large)
         throw StateError(ErrorKind::limit, where, "require: module source exceeds max_bytes");
+    if (!file.error.empty())
+        throw Error(where, "require: " + file.error);
     const NativeFn* loader = state.find_function(::ccamr::stdlib::detail::kHostLoad);
     if (loader == nullptr)
         throw StateError(ErrorKind::unsupported, where,
@@ -206,7 +220,7 @@ inline ResultList require(State& state, std::span<const Value> args, Span where)
                              std::string(::ccamr::stdlib::detail::kHostLoad) +
                              "' is not registered; cannot execute module '" + name + "'");
     const std::string chunkname = "@" + found;
-    const Value load_args[] = {Value(std::move(source)), Value(chunkname), Value("t")};
+    const Value load_args[] = {Value(std::move(file.source)), Value(chunkname), Value("t")};
     Value result = (*loader)(state, std::span<const Value>(load_args, 3), where);
     if (result.is_nil())
         throw Error(where, "require: loader returned no module value for '" + name + "'");
@@ -283,16 +297,15 @@ inline constexpr auto kMultiAdapters =
 
 }  // namespace detail
 
-/// Installs package defaults (path/cpath/config/searchers) and functions.
-/// `package.loaded`/`preload` tables are absent; their per-state caches are
-/// reached by `require` and documented in docs/capabilities.md.
+/// Installs package defaults and functions. The VM creates the Lua tables.
 inline std::size_t register_library(State& state) {
-    state.register_value(kPathKey, Value("./?.lua;./?/init.lua"));
-    state.register_value(kCpathKey, Value(""));
+    if (!state.find_value(kPathKey)) state.register_value(kPathKey, Value(kDefaultPath));
+    if (!state.find_value(kCpathKey)) state.register_value(kCpathKey, Value(""));
     state.register_value(kConfigKey, Value("/\n;\n?\n!\n-\n"));
     state.register_value(kSearchersKey, Value("preload\npath\ncpath\n"));
-    state.register_value("package.path", Value("./?.lua;./?/init.lua"));
-    state.register_value("package.cpath", Value(""));
+    if (!state.find_value("package.path"))
+        state.register_value("package.path", Value(kDefaultPath));
+    if (!state.find_value("package.cpath")) state.register_value("package.cpath", Value(""));
     state.register_value("package.config", Value("/\n;\n?\n!\n-\n"));
     state.register_value("package.searchers", Value("preload\npath\ncpath\n"));
     std::size_t added = 0;

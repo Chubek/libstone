@@ -148,15 +148,40 @@ inline VerifyReport verify(const Module& module, const Limits& limits) {
             "module has no prototypes");
         return report;
     }
-    if (module.main >= module.protos.size())
+    if (module.main != 0)
         add(report, Severity::error, VerifyRule::structure, kNone, kNone, Span{},
-            "module main prototype index is out of range");
+            "module main prototype index must be zero in format 1");
     if (module.constants.size() > limits.tokens)
         add(report, Severity::error, VerifyRule::size_limit, kNone, kNone, Span{},
             "constant pool exceeds Limits::tokens");
+    else {
+        for (const Constant& constant : module.constants)
+            if (constant.kind > ConstantKind::string)
+                add(report, Severity::error, VerifyRule::constant_typing, kNone, kNone, Span{},
+                    "unknown constant kind in pool");
+    }
 
+    auto diagnostic_bytes_left = diagnostic_detail::operand_name_budget(limits);
+    auto retained_diagnostic_bytes_left = diagnostic_bytes_left;
     for (std::uint32_t p = 0; p < module.protos.size(); ++p) {
         const Proto& proto = module.protos[p];
+        if (proto.operand_names.size() > limits.instructions) {
+            add(report, Severity::error, VerifyRule::size_limit, p, kNone, proto.span,
+                "too many operand diagnostic records");
+        } else {
+            for (const auto& names : proto.operand_names) {
+                for (const auto* name : {&names.first, &names.second}) {
+                    if (name->kind > diagnostic_detail::NameKind::constant)
+                        add(report, Severity::error, VerifyRule::structure, p, kNone, proto.span,
+                            "invalid operand diagnostic name kind");
+                    if (name->text.size() > diagnostic_bytes_left)
+                        add(report, Severity::error, VerifyRule::size_limit, p, kNone, proto.span,
+                            "operand diagnostic name exceeds byte limit");
+                    else
+                        diagnostic_bytes_left -= name->text.size();
+                }
+            }
+        }
         if (p == 0) {
             if (proto.parent != kNoParent)
                 add(report, Severity::error, VerifyRule::structure, p, kNone, proto.span,
@@ -194,7 +219,8 @@ inline VerifyReport verify(const Module& module, const Limits& limits) {
         for (std::uint32_t u = 0; u < proto.upvalues.size(); ++u) {
             const Upvalue& up = proto.upvalues[u];
             if (p == 0) {
-                if (up.source != UpvalueSource::parent_upvalue || up.index != 0)
+                if (u != 0 || up.source != UpvalueSource::parent_upvalue ||
+                    up.index != 0 || up.name != "_ENV")
                     add(report, Severity::error, VerifyRule::upvalue_legality, p, kNone, proto.span,
                         "main prototype upvalues must be the host-provided _ENV at index 0");
                 continue;
@@ -219,10 +245,9 @@ inline VerifyReport verify(const Module& module, const Limits& limits) {
         }
         for (std::uint32_t r = 0; r < proto.gc_roots.size(); ++r) {
             const GcRoot& root = proto.gc_roots[r];
-            if (root.count == 0 || static_cast<std::uint64_t>(root.first) + root.count >
-                                       static_cast<std::uint64_t>(proto.num_registers))
+            if (static_cast<std::uint64_t>(root.first) + root.count > proto.num_registers)
                 add(report, Severity::error, VerifyRule::safepoint_root, p, kNone, proto.span,
-                    "GC root range " + std::to_string(r) + " is empty or out of bounds");
+                    "GC root range " + std::to_string(r) + " is out of bounds");
         }
 
         std::vector<std::string> labels;
@@ -248,6 +273,24 @@ inline VerifyReport verify(const Module& module, const Limits& limits) {
             bool seen_safepoint = false;
             for (std::uint32_t i = 0; i < block.instructions.size(); ++i) {
                 const Instr& instr = block.instructions[i];
+                if (instr.op >= Op::count) {
+                    add(report, Severity::error, VerifyRule::structure, p, b, instr.span,
+                        "unknown instruction opcode");
+                    continue;
+                }
+                if (instr.diagnostic > proto.operand_names.size()) {
+                    add(report, Severity::error, VerifyRule::structure, p, b, instr.span,
+                        "operand diagnostic index out of range");
+                } else if (instr.diagnostic != 0) {
+                    const auto& names = proto.operand_names[instr.diagnostic - 1];
+                    for (const auto* name : {&names.first, &names.second}) {
+                        if (name->text.size() > retained_diagnostic_bytes_left)
+                            add(report, Severity::error, VerifyRule::size_limit, p, b, instr.span,
+                                "retained operand diagnostic names exceed byte limit");
+                        else
+                            retained_diagnostic_bytes_left -= name->text.size();
+                    }
+                }
                 const OpInfo& info = op_info(instr.op);
                 const bool last = i + 1 == block.instructions.size();
                 if (is_terminator(instr.op) && !last)
@@ -313,9 +356,24 @@ inline VerifyReport verify(const Module& module, const Limits& limits) {
                 if (instr.op == Op::newtable && (instr.b < 0 || instr.c < 0))
                     add(report, Severity::error, VerifyRule::arity, p, b, instr.span,
                         "newtable size hints must be non-negative");
-                if (instr.op == Op::safepoint && !in_range(instr.a, proto.gc_roots.size()))
-                    add(report, Severity::error, VerifyRule::safepoint_root, p, b, instr.span,
-                        "safepoint names a missing GC root range");
+                if (instr.op == Op::forprep || instr.op == Op::forloop) {
+                    const std::int64_t end = static_cast<std::int64_t>(instr.b) + 2;
+                    if (!in_range(end, proto.num_registers))
+                        add(report, Severity::error, VerifyRule::register_bounds, p, b, instr.span,
+                            "numeric for state exceeds the register file");
+                    if ((instr.a >= instr.b && instr.a <= end) || instr.c != 0 || instr.aux != 0)
+                        add(report, Severity::error, VerifyRule::arity, p, b, instr.span,
+                            "numeric for requires a separate result and two operands");
+                }
+                if (instr.op == Op::safepoint) {
+                    if (!in_range(instr.a, proto.gc_roots.size()))
+                        add(report, Severity::error, VerifyRule::safepoint_root, p, b, instr.span,
+                            "safepoint names a missing GC root range");
+                    else if (instr.aux < 0 || instr.aux > 1 ||
+                             (instr.aux == 1 && proto.gc_roots[instr.a].first != 0))
+                        add(report, Severity::error, VerifyRule::safepoint_root, p, b, instr.span,
+                            "safepoint cleanup requires a live-slot prefix");
+                }
                 if (instr.op == Op::vararg) {
                     if (!proto.vararg)
                         add(report, Severity::error, VerifyRule::vararg_legality, p, b, instr.span,
@@ -543,6 +601,11 @@ inline VerifyReport verify(const Module& module, const Limits& limits) {
             for (std::uint32_t r = 0; r < proto.num_params && r < regs; ++r) in[0][r] = 1;
         }
         const auto each_read = [&](const Instr& ins, auto&& fn) {
+            if (ins.op == Op::forprep || ins.op == Op::forloop) {
+                for (std::int64_t r = ins.b; r < static_cast<std::int64_t>(ins.b) + 3; ++r)
+                    if (in_range(r, regs)) fn(static_cast<std::uint32_t>(r));
+                return;
+            }
             if (ins.op == Op::call || ins.op == Op::tailcall) {
                 if (in_range(ins.b, regs)) fn(static_cast<std::uint32_t>(ins.b));
                 for (std::int32_t k = 1; k <= ins.aux; ++k)
@@ -857,6 +920,8 @@ inline void for_each_write(const Instr& in, std::uint32_t regs, Fn&& fn) {
         range(in.a, in.b < 0 ? static_cast<std::int32_t>(regs) - in.a : in.b);
         return;
     }
+    if (in.op == Op::forprep) range(in.b, 3);
+    if (in.op == Op::forloop) range(in.b, 2);
     std::uint32_t reg = 0;
     if (written_register(in, reg) && reg < regs) fn(reg);
 }
@@ -870,6 +935,9 @@ inline void for_each_read(const Instr& in, std::uint32_t regs, Fn&& fn) {
             fn(static_cast<std::uint32_t>(r));
     };
     switch (in.op) {
+    case Op::forprep: case Op::forloop:
+        range(in.b, 3);
+        return;
     case Op::call: case Op::tailcall:
         if (in.b >= 0 && in.b < static_cast<std::int32_t>(regs))
             fn(static_cast<std::uint32_t>(in.b));

@@ -214,6 +214,9 @@ static void check_limits_and_errors() {
         const auto execution = refused.execute(std::vector<Value>{});
         check(!execution.ok, "refused program cannot execute");
     }
+    const auto numeric_for = compile_native("for i = 1, 2 do end");
+    check(!numeric_for.supported() && numeric_for.error().find("FORPREP") != std::string::npos,
+          "numeric for rejected before amd64 lowering");
 }
 
 static void check_backend_status() {
@@ -586,6 +589,8 @@ int main() {
             "local i=0 while i<10 do i=i+1 end return i",
             "local function f(a,b) return a+b end return f(2,3)",
             "local function f() return 7 end return f()",
+            ("local function g() local function f() return 2,3 end return 1,f() end "
+             "local a,b,c = g() return a + 10*b + 100*c"),
             "local function f(a,b) return a+b, a*b end local x,y=f(3,4) return y",
             "local function f(x) return x*2 end return f(4)+1",
             "local function f() return 1 end return f() + 2",

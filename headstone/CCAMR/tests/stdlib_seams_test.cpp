@@ -95,11 +95,11 @@ int main() {
            "  local ok, e = pcall(function()\n"
            "    string.gsub('a', '%a', function() coroutine.yield() end)\n"
            "  end)\n"
-           "  return tostring(ok) .. '|' .. tostring(e)\n"
+            "  return tostring(ok) .. '|' .. (e:gsub('^.-: ', ''))\n"
            "end)\n"
            "local resumed, body = coroutine.resume(co)\n"
            "return tostring(resumed) .. '|' .. body\n",
-           "true|false|ccamr:3: attempt to yield across a C-call boundary (library callback)");
+            "true|false|attempt to yield across a C-call boundary");
 
     // --- table.sort with function comparators -------------------------------
     expect("sort comparator descending",
@@ -115,14 +115,11 @@ int main() {
            "for i, item in ipairs(t) do ids[i] = tostring(item.id) end\n"
            "return table.concat(ids, ',')\n",
            "1,3,2,4");
-    expect("sort comparator returning a number is refused",
-           "local ok, e = pcall(table.sort, {3, 1, 2}, function() return 1 end)\n"
-           "return tostring(ok) .. '|' .. tostring(e)\n",
-           "false|ccamr:1: invalid order function for sorting");
-    expect("sort comparator returning nil is refused",
-           "local ok, e = pcall(table.sort, {2, 1}, function() return nil end)\n"
-           "return tostring(ok) .. '|' .. tostring(e)\n",
-           "false|ccamr:1: invalid order function for sorting");
+    expect("sort comparator accepts truthy values and nil",
+           "local t = {3, 1, 2}\n"
+           "table.sort(t, function(a, b) if a < b then return 0 end end)\n"
+           "return table.concat(t, ',')\n",
+           "1,2,3");
     expect("sort comparator errors propagate",
            "local ok, e = pcall(table.sort, {3, 1, 2}, function() error('compare boom') end)\n"
            "return tostring(ok) .. '|' .. tostring(e:gsub('.*: ', ''))\n",
@@ -130,12 +127,12 @@ int main() {
     expect("sort non-function comparator is an argument error",
            "local ok, e = pcall(table.sort, {2, 1}, 42)\n"
            "return tostring(ok) .. '|' .. tostring(e)\n",
-           "false|ccamr:1: bad argument #2 to 'sort' (function expected, got number)");
+           "false|bad argument #2 to 'table.sort' (function expected, got number)");
     expect("sort callable table is still refused (Lua 5.4 checks function)",
            "local cmp = setmetatable({}, {__call = function(_, a, b) return a < b end})\n"
            "local ok, e = pcall(table.sort, {2, 1}, cmp)\n"
            "return tostring(ok) .. '|' .. tostring(e)\n",
-           "false|ccamr:2: bad argument #2 to 'sort' (function expected, got table)");
+           "false|bad argument #2 to 'table.sort' (function expected, got table)");
     expect("sort without a comparator is unchanged",
            "local t = {3, 1, 2}; table.sort(t); return table.concat(t, ',')\n",
            "1,2,3");
@@ -145,11 +142,11 @@ int main() {
            "    coroutine.yield()\n"
            "    return a < b\n"
            "  end)\n"
-           "  return tostring(ok) .. '|' .. tostring(e)\n"
+            "  return tostring(ok) .. '|' .. (e:gsub('^.-: ', ''))\n"
            "end)\n"
            "local resumed, body = coroutine.resume(co)\n"
            "return tostring(resumed) .. '|' .. body\n",
-           "true|false|ccamr:2: attempt to yield across a C-call boundary (library callback)");
+            "true|false|attempt to yield across a C-call boundary");
 
     // --- retained object results (run_retained/ExecResult) ------------------
     {

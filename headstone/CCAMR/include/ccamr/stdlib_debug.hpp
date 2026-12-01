@@ -6,13 +6,14 @@
 /// pretending a stack exists. `getinfo` builds a table through the table seams
 /// and reports the documented native-function subset; absent table seams are
 /// an explicit unsupported error. `sethook`/`gethook` (and the debugger entry
-/// point `debug.debug`) are always refused. No function can inspect or mutate
-/// locals/upvalues/registry in this wave.
+/// point `debug.debug`) are always refused. Upvalue operations use the attached
+/// VM seam; locals and the registry are not exposed by this library subset.
 #include "diagnostic.hpp"
 #include "state.hpp"
 #include "stdlib.hpp"
 #include "value.hpp"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <string>
@@ -21,6 +22,7 @@
 namespace ccamr::stdlib::debug {
 
 inline constexpr const char* kFramesSeam = "__ccamr.debug.frames";
+inline constexpr const char* kUpvaluesSeam = "__ccamr.debug.upvalues";
 
 namespace detail {
 
@@ -125,6 +127,7 @@ inline ResultList gethook(State&, std::span<const Value>, Span where) {
 
 inline constexpr std::string_view kNames[] = {
     "debug.gethook", "debug.getinfo", "debug.sethook", "debug.traceback",
+    "debug.getupvalue", "debug.setupvalue", "debug.upvalueid", "debug.upvaluejoin",
 };
 
 inline bool dispatch(std::string_view name, State& state, std::span<const Value> args,
@@ -133,6 +136,17 @@ inline bool dispatch(std::string_view name, State& state, std::span<const Value>
     else if (name == "debug.getinfo") out = getinfo(state, args, where);
     else if (name == "debug.sethook") out = sethook(state, args, where);
     else if (name == "debug.traceback") out = traceback(state, args, where);
+    else if (name == "debug.getupvalue" || name == "debug.setupvalue" ||
+             name == "debug.upvalueid" || name == "debug.upvaluejoin") {
+        const auto* seam = state.find_multi_function(kUpvaluesSeam);
+        if (seam == nullptr)
+            throw StateError(ErrorKind::unsupported, where, std::string(name) + ": no attached VM");
+        std::array<Value, 5> input{Value(name.substr(6))};
+        // All four functions ignore surplus arguments.
+        const std::size_t count = std::min(args.size(), std::size_t{4});
+        for (std::size_t i = 0; i < count; ++i) input[i + 1] = args[i];
+        out = (*seam)(state, std::span<const Value>(input.data(), count + 1), where).to_vector();
+    }
     else return false;
     return true;
 }

@@ -120,15 +120,8 @@ static void test_operators() {
         CHECK_EQ(greedy[0].kind, TokenKind::ellipsis);
         CHECK_EQ(greedy[1].kind, TokenKind::dot);
     }
-    // A lone '[' followed by '=' is not a long bracket.
-    const std::vector<TokenKind> bracket = kinds("[=x");
-    CHECK_EQ(bracket.size(), std::size_t(4));
-    if (bracket.size() == 4) {
-        CHECK_EQ(bracket[0], TokenKind::lbracket);
-        CHECK_EQ(bracket[1], TokenKind::assign);
-        CHECK_EQ(bracket[2], TokenKind::name);
-        CHECK_EQ(bracket[3], TokenKind::end);
-    }
+    // An opening '[' with '=' but no second '[' is a malformed long delimiter.
+    expect_error("[=x", ErrorCategory::lexical, 1, 1);
     // Every operator kind has a printable name.
     CHECK_EQ(std::string(to_string(TokenKind::ellipsis)), std::string("..."));
     CHECK_EQ(std::string(to_string(TokenKind::dslash)), std::string("//"));
@@ -190,6 +183,8 @@ static void test_numerals() {
         {"18446744073709551616", false, 0},
         {"1.0", false, 0},
         {"1.", false, 0},
+        {".5", false, 0},
+        {".25e+1", false, 0},
         {"0x1p4", false, 0},
         {"0x.8p1", false, 0},
         {"1e10", false, 0},
@@ -211,13 +206,6 @@ static void test_numerals() {
     CHECK_EQ(lex_numeral_integer("0x8000000000000000"), (-9223372036854775807ll - 1));
     CHECK(std::strtod("1e400", nullptr) == std::strtod("inf", nullptr));
     CHECK(std::strtod("0x.8p1", nullptr) == 1.0);
-    // '.5' is dot followed by a numeral in Lua, never a float numeral.
-    const std::vector<TokenKind> dotted = kinds(".5");
-    CHECK_EQ(dotted.size(), std::size_t(3));
-    if (dotted.size() == 3) {
-        CHECK_EQ(dotted[0], TokenKind::dot);
-        CHECK_EQ(dotted[1], TokenKind::number);
-    }
     // Malformed numerals, with the span of the whole offending spelling.
     expect_error("1..2", ErrorCategory::lexical, 1, 1);
     expect_error("1.2.3", ErrorCategory::lexical, 1, 1);

@@ -5,6 +5,7 @@
 #include "ccamr/ir_verify.hpp"
 #include "ccamr/parser.hpp"
 #include "ccamr/serialize.hpp"
+#include <algorithm>
 #include <cstdio>
 #include <memory>
 #include <cmath>
@@ -167,6 +168,30 @@ static void test_verifier_rejections() {
         expect_rule(module, VerifyRule::structure, "main prototype parent");
     }
     {
+        Module module = compile_ok("return function() return 1 end");
+        module.main = 1;
+        expect_rule(module, VerifyRule::structure, "a child cannot be the format-1 main prototype");
+    }
+    {
+        Module module = compile_ok("return 1");
+        module.protos[0].upvalues.push_back(module.protos[0].upvalues.front());
+        expect_rule(module, VerifyRule::upvalue_legality, "main has duplicate host captures");
+        module.protos[0].upvalues.pop_back();
+        module.protos[0].upvalues.front().name = "other";
+        expect_rule(module, VerifyRule::upvalue_legality, "host capture must be named _ENV");
+    }
+    {
+        Module module = compile_ok("return 1");
+        module.protos[0].blocks[0].instructions.insert(
+            module.protos[0].blocks[0].instructions.begin(), Instr{Op::count, 0, 0, 0, 0, {}, 0});
+        expect_rule(module, VerifyRule::structure, "an unknown opcode is not a nop");
+    }
+    {
+        Module module = compile_ok("return 1");
+        module.constants.front().kind = static_cast<ConstantKind>(255);
+        expect_rule(module, VerifyRule::constant_typing, "unknown constant kind");
+    }
+    {
         Module module = compile_ok("return 1");
         module.protos[0].blocks[0].id = 99;
         expect_rule(module, VerifyRule::block_id, "block id mismatch");
@@ -218,9 +243,15 @@ static void test_verifier_rejections() {
     }
     {
         Module module = compile_ok("local x = 1; local function f() return x end");
-        module.protos[1].upvalues[1].source = UpvalueSource::parent_register;
-        module.protos[1].upvalues[1].index = 999;
-        expect_rule(module, VerifyRule::upvalue_bounds, "upvalue bound");
+        auto& captures = module.protos[1].upvalues;
+        const auto capture = std::find_if(captures.begin(), captures.end(), [](const Upvalue& up) {
+            return up.name == "x";
+        });
+        check(capture != captures.end(), "child captures local x");
+        if (capture != captures.end()) {
+            capture->index = 999;
+            expect_rule(module, VerifyRule::upvalue_bounds, "upvalue bound");
+        }
     }
     {
         Module module = compile_ok("return 1");
@@ -294,8 +325,13 @@ static void test_verifier_rejections() {
 }
 
 static void test_lowering_errors() {
-    {
-        const Chunk chunk = parse("local x <const> = 1; x = 2");
+    for (const char* source : {
+             "local x <const> = 1; x = 2",
+             "local x <close> = nil; x = false",
+             "local x <const> = 1; local function f() x = 2 end",
+             "local x <const> = 1; local function f() function x() end end",
+         }) {
+        const Chunk chunk = parse(source);
         const LowerResult result = lower_checked(chunk);
         check(!result.ok(), "const assignment rejected");
         check(!result.errors.empty() && result.errors[0].kind == LowerErrorKind::const_assignment,

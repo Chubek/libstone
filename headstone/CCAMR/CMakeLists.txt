@@ -229,6 +229,12 @@ if(BUILD_TESTING)
   # never silently reported as a pass.
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)
+    add_test(NAME ccamr_imported_errors
+      COMMAND ${Python3_EXECUTABLE}
+        ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/imported_errors.py
+        $<TARGET_FILE:ccamr_conformance_driver>)
+    set_tests_properties(ccamr_imported_errors PROPERTIES
+      TIMEOUT 60 SKIP_RETURN_CODE 77 LABELS conformance)
     add_test(NAME ccamr_conformance
       COMMAND ${Python3_EXECUTABLE}
         ${CMAKE_CURRENT_SOURCE_DIR}/tests/conformance/run_conformance.py

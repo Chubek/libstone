@@ -77,22 +77,27 @@ namespace table {
 using detail::one;
 
 inline ResultList concat_fn(State& state, std::span<const Value> args, Span where) {
-    const std::string_view f = "concat";
+    const std::string_view f = "table.concat";
     const Value& t = detail::arg(args, 0);
     detail::check_table_arg(state, t, 0, f, where);
-    const std::string sep = detail::check_string(args, 1, f, where);
+    const std::string sep = detail::arg(args, 1).is_nil()
+                                ? std::string()
+                                : detail::check_string(args, 1, f, where);
     const std::int64_t i = detail::opt_integer(args, 2, f, 1, where);
     const std::int64_t j = detail::opt_integer(args, 3, f, detail::table_len(state, t, where), where);
     std::string out;
-    for (std::int64_t k = i; k <= j; ++k) {
+    for (std::int64_t k = i; k <= j;) {
         const Value v = detail::table_get_int(state, t, k, where);
         std::string piece;
-        if (!value_tostring(v, piece) || v.is_nil()) {
-            detail::runtime_error(where, "invalid value (at index " + std::to_string(k) +
-                                             ") in table for 'concat'");
+        if (!(v.is_number() || v.is_string()) || !value_tostring(v, piece)) {
+            detail::runtime_error(where, "invalid value (" + std::string(v.type()) +
+                                             ") at index " + std::to_string(k) +
+                                             " in table for 'concat'");
         }
         if (k > i) out += sep;
         out += piece;
+        if (k == j) break;
+        ++k;
     }
     return one(Value(std::move(out)));
 }
@@ -148,9 +153,13 @@ inline ResultList move_fn(State& state, std::span<const Value> args, Span where)
     }
     if (to >= from) {  // non-empty range
         const std::uint64_t count = unsigned_bits(to) - unsigned_bits(from);
-        if (count >= 0x7fffffffffffffffULL ||
-            unsigned_bits(target) + count > 0x7fffffffffffffffULL)
-            detail::arg_error(where, f, 3, "destination wrap around");
+        constexpr auto max_integer = std::numeric_limits<std::int64_t>::max();
+        if (count >= static_cast<std::uint64_t>(max_integer))
+            detail::arg_error(where, f, 3, "too many elements to move");
+        if (target > max_integer - static_cast<std::int64_t>(count))
+            detail::arg_error(where, f, 4, "destination wrap around");
+        if (count >= state.limits().instructions)
+            throw StateError(ErrorKind::limit, where, "table.move: element count exceeds Limits::instructions");
         const bool same = raw_equal(a1, a2);
         if (same && target > from && target <= to) {
             for (std::int64_t step = count + 1; step > 0; --step) {
@@ -183,24 +192,28 @@ inline ResultList unpack_fn(State& state, std::span<const Value> args, Span wher
     const std::int64_t j =
         detail::opt_integer(args, 2, f, detail::table_len(state, t, where), where);
     if (i > j) return ResultList{};
-    constexpr std::int64_t max_results = 1000000;
-    if (unsigned_bits(j) - unsigned_bits(i) + 1 > static_cast<std::uint64_t>(max_results))
+    constexpr std::uint64_t max_results = 1000000;
+    const std::uint64_t distance = unsigned_bits(j) - unsigned_bits(i);
+    if (distance >= max_results)
         detail::runtime_error(where, "too many results to unpack");
+    const std::int64_t count = static_cast<std::int64_t>(distance + 1);
     ResultList out;
-    out.reserve(static_cast<std::size_t>(j - i + 1));
-    for (std::int64_t k = i; k <= j; ++k) out.push_back(detail::table_get_int(state, t, k, where));
+    out.reserve(static_cast<std::size_t>(count));
+    for (std::int64_t offset = 0; offset < count; ++offset)
+        out.push_back(detail::table_get_int(state, t, i + offset, where));
     return out;
 }
 
 /// Sorts the 1..n sequence in place. With no comparator the deterministic
 /// insertion sort uses the ordinary value order (stable for equal elements).
-/// A comparator is called through the VM call seam; it must return a boolean
-/// and its errors propagate unchanged. A non-boolean verdict, or a comparator
-/// that cannot order two elements, is Lua's `invalid order function` error.
+/// A comparator is called through the VM call seam; its first result is
+/// tested for truthiness, and its errors propagate unchanged.
 inline ResultList sort_fn(State& state, std::span<const Value> args, Span where) {
-    const std::string_view f = "sort";
+    const std::string_view f = "table.sort";
     const Value& t = detail::arg(args, 0);
     detail::check_table_arg(state, t, 0, f, where);
+    const std::int64_t n = detail::table_len(state, t, where);
+    if (n <= 1) return ResultList{};
     const bool has_comparator = args.size() > 1 && !args[1].is_nil();
     Value comparator{};
     if (has_comparator) {
@@ -215,11 +228,8 @@ inline ResultList sort_fn(State& state, std::span<const Value> args, Span where)
         const ValueList verdict = native_seams::call_value(
             state, comparator,
             std::span<const Value>(call_args.data(), call_args.size()), where);
-        if (verdict.empty() || !verdict[0].is_boolean())
-            detail::runtime_error(where, "invalid order function for sorting");
-        return verdict[0].truthy();
+        return !verdict.empty() && verdict[0].truthy();
     };
-    const std::int64_t n = detail::table_len(state, t, where);
     for (std::int64_t i = 2; i <= n; ++i) {
         const Value key = detail::table_get_int(state, t, i, where);
         std::int64_t j = i - 1;

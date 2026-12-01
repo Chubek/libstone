@@ -27,7 +27,7 @@ SKIP but never as PASS. A SKIP entry without a reason, without a matching
 program, or duplicated is a configuration failure.
 
 Exit codes: 0 pass, 1 failure, 2 usage/configuration error, 77 explicit skip
-(no reference interpreter, empty optional upstream directory). CTest maps 77
+(no reference interpreter or no passing optional upstream tests). CTest maps 77
 to SKIP so a missing reference is never reported as a pass.
 """
 
@@ -180,13 +180,16 @@ def compare(name, reference, candidate, expected_stderr, sort_lines=False):
     return True, ""
 
 
-def execute_pair(lua, ccamr, path, expression, timeout):
+def execute_pair(lua, ccamr, path, expression, timeout, allow_modules=False):
+    command = [ccamr]
+    if allow_modules:
+        command.append("--allow-modules")
     if expression:
         reference = run([lua, "-e", "print(" + expression + ")"], timeout)
-        candidate = run([ccamr, "-e", expression], timeout)
+        candidate = run(command + ["-e", expression], timeout)
     else:
         reference = run([lua, path], timeout)
-        candidate = run([ccamr, path], timeout)
+        candidate = run(command + [path], timeout)
     return reference, candidate
 
 
@@ -259,10 +262,13 @@ def run_corpus(args, lua):
 def read_manifest(path):
     entries = []
     with open(path, "r", encoding="utf-8") as handle:
-        for line in handle:
+        for number, line in enumerate(handle, 1):
             line = line.strip()
             if line and not line.startswith("#"):
-                entries.append(line)
+                parts = line.split()
+                if len(parts) != 1 and parts[1:] != ["modules"]:
+                    raise ValueError("{}:{}: expected NAME.lua [modules]".format(path, number))
+                entries.append((parts[0], len(parts) == 2))
     return entries
 
 
@@ -273,7 +279,7 @@ def run_upstream(args, lua):
         return SKIP_CODE
     try:
         entries = read_manifest(args.manifest)
-    except OSError as error:
+    except (OSError, ValueError) as error:
         print("FAIL: cannot read upstream manifest {}: {}".format(args.manifest, error))
         return 2
     if not entries:
@@ -284,14 +290,14 @@ def run_upstream(args, lua):
     passed = 0
     skipped = 0
     failures = []
-    for entry in entries:
+    for entry, allow_modules in entries:
         path = os.path.join(directory, entry)
         if not os.path.isfile(path):
             print("{}: SKIP (not present in this suite copy)".format(entry))
             skipped += 1
             continue
         present += 1
-        reference, candidate = execute_pair(lua, args.ccamr, path, "", args.timeout)
+        reference, candidate = execute_pair(lua, args.ccamr, path, "", args.timeout, allow_modules)
         if reference is None or candidate is None:
             failures.append((entry, "timeout or spawn failure"))
             print("{}: FAIL".format(entry))
@@ -320,6 +326,9 @@ def run_upstream(args, lua):
         for name, detail in failures:
             print("  {}: {}".format(name, detail))
         return 1
+    if passed == 0:
+        print("SKIP: no upstream test passed ({})".format(counts))
+        return SKIP_CODE
     print("upstream differential passed: {}".format(counts))
     return 0
 

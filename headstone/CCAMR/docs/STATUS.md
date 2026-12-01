@@ -1,11 +1,36 @@
 # CCAMR integration status
 
-This page is the honest snapshot taken by the integration task (phase 1-9
-wiring). It records what is implemented, what is tested, and what remains. The
-compatibility target is Lua 5.4.9 (`docs/spec/lua54.md`); **no full conformance
-claim is made**.
+The compatibility target is Lua 5.4.9 ([specification](spec/lua54.md)).
+The default differential corpus has **62 passing programs and no skips** when
+run against Lua 5.4.9. CTest skips the differential gate if Lua 5.4 is absent.
 
-## Evidence baseline
+## Current status
+
+| Area | Tested behavior and remaining gaps |
+| --- | --- |
+| Frontend and reference VM | The verified pipeline supports closures, varargs, multi-result calls, metatables, protected calls and coroutines. For-loop variables and block locals get fresh captures on each iteration. Scope exits via `break` and `goto` close abandoned locals. Globals use the lexically visible `_ENV`, and open returns keep their fixed prefix. Numeric `for` handles Lua coercion, integer boundaries and float steps; some error diagnostics still diverge. |
+| Libraries | `load` accepts verified text from strings or readers. `loadfile`, `dofile`, and source `require` honor host policy. Binary chunks, custom package searchers and parts of `debug` remain unavailable. `tostring`, `print`, and `%s` honor `__tostring`; the clock capability enables calendar tables. |
+| GC and embedding | Incremental and generational modes, weak tables and finalizers. Scheduling heuristics and byte accounting still differ from upstream. Retained C++ results keep their heap alive; non-retained calls return scalars. The single-threaded C ABI 1.0 includes value lists and raw table accessors. |
+| VMWeave | Generated C++17 dispatch directly over verified tape ABI 4 cells for scalar and managed frames; the opcode semantics, frames and GC are shared with the reference VM. Dynamically loaded bytecode is reported as mixed execution. |
+| Native | Scalar emitters for Linux x86-64, AArch64 and RV64. AArch64 AAPCS64 and RV64 LP64D JITs and linked ELF64 objects ran under QEMU. Managed Lua values and full native Lua execution remain unsupported. |
+| Test coverage | GCC strict: 33/33 CTests passed, including standalone-header builds, multi-TU checks, the install consumer, and the Lua 5.4.9 corpus. All six opt-in official files passed: `bwcoercion.lua`, `closure.lua`, `gengc.lua`, `goto.lua`, `utf8.lua`, and `vararg.lua`. |
+
+The official-suite runner explicitly enables builtin module access for files
+that require `debug`, without granting filesystem or native-module access.
+
+The VM implements `debug.getupvalue`, `debug.setupvalue`, `debug.upvalueid`,
+and `debug.upvaluejoin`, including joins affecting active and suspended calls.
+`string.gmatch` iterators are independent, but their debug-visible native
+captures differ from Lua's. Known upstream failures include incremental GC
+step pacing in `gc.lua` and a malformed-pattern assertion in `pm.lua`.
+Shutdown runs reachable Lua `__gc` finalizers. `string.dump` emits Lua 5.4 chunks for a [documented subset of closures](stdlib.md).
+
+## Integration history
+
+The following sections record earlier snapshots. Their test counts and
+limitations reflect those milestones.
+
+### Evidence baseline
 
 All commands run from the worktree root, with build directories outside the
 source tree:
@@ -49,7 +74,7 @@ and passes**. Without a reference Lua it exits 77 and CTest reports
 | Phase 8: embedding and C surface | implemented subset, C ABI 1.0 | `state.hpp`, `embed.hpp`, `ccamr_c.h`, `docs/embedding.md`, `tests/embed_test.cpp`, `tests/embed_c_test.c`, `tests/embed_helpers.hpp` |
 | Phase 9: quality gates | implemented | strict header checks, ODR two-TU test, sanitizer configuration + presence check, opt-in clang libFuzzer smoke (`CCAMR_BUILD_FUZZERS=ON`), install consumer, malformed-input/limit tests (`tests/quality_test.cpp`, `tests/backend_test.cpp`, `tests/integration_test.cpp`) |
 
-## Executable end-to-end subset
+### Executable end-to-end subset
 
 The reference interpreter executes the verified bytecode produced from source
 for: integer/float arithmetic and comparisons; strings and concatenation;
@@ -75,7 +100,7 @@ Round 2 added and `tests/integration_test.cpp` now asserts:
 - the frozen C ABI constants in a C++ consumer, plus the link-level `embed_c`
   (pure C11) and `embed_two_unit` fixtures now registered in the default gate.
 
-## Explicit refusals (never silent stubs)
+### Explicit refusals
 
 - `pcall`/`xpcall`; no Lua-level error catching.
 - `coroutine.resume` beyond `ok` plus the first value; `coroutine.wrap`.
@@ -93,7 +118,7 @@ Round 2 added and `tests/integration_test.cpp` now asserts:
 - VMWeave tape execution of tables, calls, closures/upvalues, varargs,
   coroutines, to-be-closed and GC hooks; `SETLIST` and `JMP`-metadata lowering.
 
-## Remaining work, ordered by value
+### Work remaining at the time
 
 Measured after the fourth wave. Everything below either refuses explicitly or
 is documented as a divergence.
@@ -121,7 +146,7 @@ is documented as a divergence.
 7. **Library policy surface.** `io.popen`, `os.execute` and `os.exit` remain
    policy refusals, and `dofile`/`load` are unavailable.
 
-## Round-4 outcome
+### Round-4 outcome
 
 Wave 4 (two layer owners) plus one finisher landed:
 
@@ -166,7 +191,7 @@ A differential harness (`tests/error_position_test.cpp`, plus a manual
 for levels 0/1/2/9 with an `@`-named chunk, and `ExecResult` was probed for a
 retained table field read and a retained closure call.
 
-## Round-3 outcome
+### Round-3 outcome
 
 Wave 3 (seven workers, one per remaining issue) landed:
 
@@ -209,7 +234,7 @@ asserts `"userdata"`. A behavioural probe additionally confirmed
 `collectgarbage('count')`, and native amd64 availability for the explicit
 `x86_64-unknown-linux-gnu` triple.
 
-## Round-2 integration fixes
+### Round-2 integration fixes
 
 These were fixed surgically during this integration pass:
 

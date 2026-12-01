@@ -3,7 +3,8 @@
 /// @implstring Recursive-descent parser for the Lua 5.4 grammar, with Lua's own
 /// precedence/associativity table (including right-associative `^` and `..`),
 /// precise `unexpected symbol near 'X'` / `'<token>' expected near 'Y'`
-/// diagnostics carrying spans, and `Limits`-bounded recursion and node counts.
+/// diagnostics carrying spans, and `Limits`-bounded recursion, expression
+/// height and node counts.
 /// Parsing is purely syntactic: no name resolution, no builtin knowledge, no
 /// `_ENV` handling and no multi-return adjustment (the tree records where
 /// adjustment applies). `validate_labels`/`check_labels` implement Lua's label
@@ -15,7 +16,10 @@
 #include "lexer.hpp"
 #include "number.hpp"
 #include "source.hpp"
+#include <algorithm>
 #include <cstddef>
+#include <deque>
+#include <memory>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -34,6 +38,7 @@ struct LabelIssue {
     std::string message;
     /// Offending label name, or "break" for a break-outside-loop issue.
     std::string label;
+    std::size_t reported_line = 0;
 };
 
 struct LabelCheck {
@@ -73,6 +78,7 @@ struct LabelRecord {
     ScopePath path;
     std::size_t active_locals = 0;
     std::size_t line = 0;
+    std::size_t reported_line = 0;
 };
 
 struct GotoRecord {
@@ -83,11 +89,19 @@ struct GotoRecord {
     std::size_t line = 0;
 };
 
-/// Labels and gotos of one function body, plus the local names declared in it.
+/// A persistent chain of active declarations. The root at index zero denotes
+/// an empty scope. Distinct scopes can have the same number of live locals.
+struct LocalScope {
+    std::string name;
+    std::size_t parent = 0;
+    std::size_t depth = 0;
+};
+
+/// Labels and gotos of one function body, plus its local declarations.
 struct FunctionScopes {
     std::vector<LabelRecord> labels;
     std::vector<GotoRecord> gotos;
-    std::vector<std::string> locals;  // declaration order, for error messages
+    std::vector<LocalScope> locals{LocalScope{}};
 };
 
 }  // namespace parser_detail
@@ -100,24 +114,23 @@ LabelCheck validate_labels(const Chunk& chunk);
 /// Throwing form: raises the first issue as `ErrorCategory::syntax`.
 inline void check_labels(const Chunk& chunk) {
     const LabelCheck result = validate_labels(chunk);
-    if (!result.ok()) throw Error(result.issues.front().span, result.issues.front().message,
-                                  ErrorCategory::syntax);
+    if (!result.ok()) {
+        const auto& issue = result.issues.front();
+        Error error(issue.span, issue.message, ErrorCategory::syntax);
+        throw error.with_reported_line(issue.reported_line);
+    }
 }
 
 // ---------------------------------------------------------------------------
 // Parser
 // ---------------------------------------------------------------------------
 
-/// Bounded recursive-descent parser. One instance parses one chunk; it keeps the
-/// token vector alive while building the tree but stores nothing that points
-/// back into the source or the tokens.
+/// Bounded recursive-descent parser. One instance scans source and keeps
+/// tokens alive while building the tree. The result owns everything it needs.
 class Parser {
 public:
     Parser(std::string_view source, Limits limits = {})
-        : limits_(limits), tokens_(lex(source, limits)) {
-        if (tokens_.empty() || tokens_.back().kind != TokenKind::end)
-            throw Error(Span{}, "lexer did not terminate the token stream with 'end'",
-                        ErrorCategory::internal);
+        : limits_(limits), source_(checked_source(source, limits)), lexer_(*source_, limits) {
         vararg_.push_back(true);  // the main chunk is variadic
     }
 
@@ -133,38 +146,55 @@ public:
     }
 
 private:
+    static std::shared_ptr<const std::string> checked_source(std::string_view source, Limits limits) {
+        // Check before taking ownership; the public Parser can outlive its input.
+        lexer_detail::Lexer::check_source_size(source, limits);
+        return std::make_shared<const std::string>(source);
+    }
+
     // -- token helpers ------------------------------------------------------
 
-    const Token& peek() const noexcept { return tokens_[pos_]; }
-    const Token& peek(std::size_t ahead) const noexcept {
+    const Token& peek(std::size_t ahead = 0) {
         const std::size_t at = pos_ + ahead;
+        while (at >= tokens_.size() &&
+               (tokens_.empty() || tokens_.back().kind != TokenKind::end))
+            tokens_.push_back(lexer_.next());
         return tokens_[at < tokens_.size() ? at : tokens_.size() - 1];
     }
-    const Token& advance() noexcept {
-        const Token& token = tokens_[pos_];
-        if (pos_ + 1 < tokens_.size()) ++pos_;
+    const Token& advance() {
+        const Token& token = peek();
+        if (token.kind != TokenKind::end) ++pos_;
         return token;
     }
-    bool check(TokenKind kind) const noexcept { return peek().kind == kind; }
-    bool take(TokenKind kind) noexcept {
+    bool check(TokenKind kind) { return peek().kind == kind; }
+    bool take(TokenKind kind) {
         if (!check(kind)) return false;
         advance();
         return true;
     }
-    Position previous_end() const noexcept {
+    Position previous_end() {
         return pos_ == 0 ? peek().span.begin : tokens_[pos_ - 1].span.end;
     }
 
     /// Lua's `txtToken`: the spelling used after `near`. Symbols, keywords, names
     /// and numerals are quoted; `<eof>` is bare, exactly as upstream prints it.
-    /// String tokens show their decoded bytes in inner double quotes because the
-    /// lexer does not retain the raw spelling (the one documented wording gap).
+    /// String tokens use the scanner's decoded bytes and original delimiters.
     static std::string near_text(const Token& token) {
         switch (token.kind) {
         case TokenKind::end: return "<eof>";
         case TokenKind::name:
         case TokenKind::number: return "'" + token.text + "'";
-        case TokenKind::string: return "'\"" + token.text + "\"'";
+        case TokenKind::string: {
+            std::string spelling;
+            if (token.string_quote == '[') {
+                const std::string equals(token.bracket_level, '=');
+                spelling = "[" + equals + "[" + token.text + "]" + equals + "]";
+            } else {
+                const char quote = token.string_quote == '\0' ? '"' : token.string_quote;
+                spelling = quote + token.text + quote;
+            }
+            return std::string("'") + spelling.c_str() + "'";
+        }
         default:
             return "'" + (token.text.empty() ? std::string(to_string(token.kind)) : token.text) + "'";
         }
@@ -184,8 +214,7 @@ private:
 
     /// `<wanted> expected near <found>`, with Lua's own quoting.
     [[noreturn]] void expected(TokenKind wanted, const Token& found) const {
-        throw Error(found.span, token_spelling(wanted) + " expected near " + near_text(found),
-                    ErrorCategory::syntax);
+        syntax_error(found, token_spelling(wanted) + " expected");
     }
 
     const Token& expect(TokenKind wanted) {
@@ -193,13 +222,22 @@ private:
         return advance();
     }
 
+    const Token& expect_match(TokenKind wanted, TokenKind opener, std::size_t opener_line) {
+        const Token& found = peek();
+        if (found.kind != wanted && found.span.end.line != opener_line)
+            syntax_error(found, token_spelling(wanted) + " expected (to close " +
+                                token_spelling(opener) + " at line " + std::to_string(opener_line) + ")");
+        return expect(wanted);
+    }
+
     /// `unexpected symbol near X`
     [[noreturn]] void unexpected(const Token& token) const {
-        throw Error(token.span, "unexpected symbol near " + near_text(token), ErrorCategory::syntax);
+        syntax_error(token, "unexpected symbol");
     }
 
     [[noreturn]] void syntax_error(const Token& token, const std::string& message) const {
-        throw Error(token.span, message + " near " + near_text(token), ErrorCategory::syntax);
+        Error error(token.span, message + " near " + near_text(token), ErrorCategory::syntax);
+        throw error.with_reported_line(token.span.end.line);
     }
 
     [[noreturn]] void limit_error(const Token& token, const std::string& message) const {
@@ -246,6 +284,7 @@ private:
         }
         leave();
         result.span.end = previous_end();
+        result.closing_line = peek().span.end.line;
         return result;
     }
 
@@ -284,7 +323,7 @@ private:
 
     // -- grammar: statements ------------------------------------------------
 
-    Span span_from(Position begin) const noexcept { return Span{begin, previous_end()}; }
+    Span span_from(Position begin) { return Span{begin, previous_end()}; }
 
     StmtPtr label_statement() {
         const Position begin = peek().span.begin;
@@ -311,7 +350,7 @@ private:
         advance();  // 'do'
         DoStmt node;
         node.body = block();
-        expect(TokenKind::kw_end);
+        expect_match(TokenKind::kw_end, TokenKind::kw_do, begin.line);
         return make_statement(span_from(begin), std::move(node));
     }
 
@@ -324,7 +363,7 @@ private:
         expect(TokenKind::kw_do);
         node.body = block();
         leave();
-        expect(TokenKind::kw_end);
+        expect_match(TokenKind::kw_end, TokenKind::kw_while, begin.line);
         return make_statement(span_from(begin), std::move(node));
     }
 
@@ -334,7 +373,7 @@ private:
         enter(peek());
         RepeatStmt node;
         node.body = block();
-        expect(TokenKind::kw_until);
+        expect_match(TokenKind::kw_until, TokenKind::kw_repeat, begin.line);
         node.cond = expression();
         leave();
         return make_statement(span_from(begin), std::move(node));
@@ -359,7 +398,7 @@ private:
         if (take(TokenKind::kw_else)) {
             node.else_body = std::make_unique<Block>(block());
         }
-        expect(TokenKind::kw_end);
+        expect_match(TokenKind::kw_end, TokenKind::kw_if, begin.line);
         return make_statement(span_from(begin), std::move(node));
     }
 
@@ -378,9 +417,9 @@ private:
             expect(TokenKind::comma);
             node.limit = expression();
             if (take(TokenKind::comma)) node.step = expression();
-            expect(TokenKind::kw_do);
+            node.do_span = expect(TokenKind::kw_do).span;
             node.body = block();
-            expect(TokenKind::kw_end);
+            expect_match(TokenKind::kw_end, TokenKind::kw_for, begin.line);
             result = make_statement(span_from(begin), std::move(node));
         } else {
             GenericForStmt node;
@@ -398,13 +437,12 @@ private:
             count_local(first, node.names.size());
             if (!take(TokenKind::kw_in)) {
                 // Lua: "'=' or 'in' expected near '<'".
-                throw Error(peek().span, "'=' or 'in' expected near " + near_text(peek()),
-                            ErrorCategory::syntax);
+                syntax_error(peek(), "'=' or 'in' expected");
             }
             node.values = expression_list();
             expect(TokenKind::kw_do);
             node.body = block();
-            expect(TokenKind::kw_end);
+            expect_match(TokenKind::kw_end, TokenKind::kw_for, begin.line);
             result = make_statement(span_from(begin), std::move(node));
         }
         leave();
@@ -421,7 +459,7 @@ private:
             LocalFunctionStmt node;
             node.name = name.text;
             node.name_span = name.span;
-            node.function = function_body(false);
+            node.function = function_body(false, peek().span.begin.line);
             return make_statement(span_from(begin), std::move(node));
         }
         LocalStmt node;
@@ -442,13 +480,16 @@ private:
                     decl.attr = LocalAttr::const_;
                 } else if (attr.text == "close") {
                     decl.attr = LocalAttr::close;
-                    if (saw_close)
-                        throw Error(decl.span, "multiple to-be-closed variables in local list",
+                    if (saw_close) {
+                        Error error(decl.span, "multiple to-be-closed variables in local list",
                                     ErrorCategory::syntax);
+                        throw error.with_reported_line(peek().span.end.line);
+                    }
                     saw_close = true;
                 } else {
-                    throw Error(attr.span, "unknown attribute '" + attr.text + "'",
+                    Error error(attr.span, "unknown attribute '" + attr.text + "'",
                                 ErrorCategory::syntax);
+                    throw error.with_reported_line(peek().span.end.line);
                 }
             }
             node.names.push_back(std::move(decl));
@@ -478,7 +519,7 @@ private:
             node.has_method = true;
             method = true;
         }
-        node.function = function_body(method);
+        node.function = function_body(method, begin.line);
         return make_statement(span_from(begin), std::move(node));
     }
 
@@ -500,10 +541,13 @@ private:
         if (check(TokenKind::assign) || check(TokenKind::comma)) {
             AssignStmt node;
             node.targets.push_back(std::move(first));
-            while (take(TokenKind::comma)) node.targets.push_back(suffixed_expression());
-            for (const auto& target : node.targets) {
+            for (;;) {
+                const auto& target = node.targets.back();
                 if (target->kind() != ExprKind::name && target->kind() != ExprKind::index)
                     syntax_error(peek(), "syntax error");
+                node.target_follow_lines.push_back(peek().span.end.line);
+                if (!take(TokenKind::comma)) break;
+                node.targets.push_back(suffixed_expression());
             }
             expect(TokenKind::assign);
             node.values = expression_list();
@@ -577,11 +621,11 @@ private:
             const Token op = advance();
             UnaryExpr node;
             node.op = op.kind;
+            node.operator_position = op.span.begin;
             node.operand = sub_expression(unary_priority);
-            auto expr = std::make_unique<Expr>();
-            expr->span = Span{op.span.begin, node.operand->span.end};
-            expr->node = std::move(node);
-            left = std::move(expr);
+            const Span span{op.span.begin, node.operand->span.end};
+            const auto height = node.operand->height + 1;
+            left = make_expression(span, std::move(node), height);
             count_node(op);
         } else {
             left = simple_expression();
@@ -591,12 +635,12 @@ private:
             count_node(op);
             BinaryExpr node;
             node.op = op.kind;
+            node.operator_position = op.span.begin;
             node.lhs = std::move(left);
             node.rhs = sub_expression(right_priority(op.kind));
-            auto expr = std::make_unique<Expr>();
-            expr->span = Span{node.lhs->span.begin, node.rhs->span.end};
-            expr->node = std::move(node);
-            left = std::move(expr);
+            const Span span{node.lhs->span.begin, node.rhs->span.end};
+            const auto height = std::max(node.lhs->height, node.rhs->height) + 1;
+            left = make_expression(span, std::move(node), height);
         }
         leave();
         return left;
@@ -628,20 +672,18 @@ private:
             return make_expression(token.span, std::move(literal));
         }
         case TokenKind::ellipsis: {
-            advance();
             if (!vararg_.back())
-                throw Error(token.span, "cannot use '...' outside a vararg function",
-                            ErrorCategory::syntax);
+                syntax_error(token, "cannot use '...' outside a vararg function");
+            advance();
             return make_expression(token.span, VarargExpr{});
         }
         case TokenKind::kw_function: {
             advance();
             FunctionExpr node;
-            node.function = function_body(false);
-            auto expr = std::make_unique<Expr>();
-            expr->span = Span{token.span.begin, previous_end()};
-            expr->node = std::move(node);
-            return expr;
+            const auto outer_height = std::exchange(expression_height_, 0);
+            node.function = function_body(false, token.span.begin.line);
+            const auto height = std::exchange(expression_height_, outer_height) + 1;
+            return make_expression(Span{token.span.begin, previous_end()}, std::move(node), height);
         }
         case TokenKind::lbrace: return table_constructor();
         default: return suffixed_expression();
@@ -649,11 +691,24 @@ private:
     }
 
     template <class Payload>
-    static ExprPtr make_expression(Span span, Payload payload) {
+    ExprPtr make_expression(Span span, Payload payload, std::size_t height = 1) {
+        // Pratt and suffix loops can produce deep trees without consuming
+        // recursive parser calls. Bound their depth before later traversals.
+        if (height > limits_.nesting)
+            throw Error(span, "expression nesting limit exceeded (" + std::to_string(limits_.nesting) +
+                                  " levels)", ErrorCategory::limit);
+        expression_height_ = std::max(expression_height_, height);
         auto expr = std::make_unique<Expr>();
         expr->span = span;
         expr->node = std::move(payload);
+        expr->height = height;
         return expr;
+    }
+
+    static std::size_t call_height(const Expr& callee, const std::vector<ExprPtr>& args) {
+        auto height = callee.height;
+        for (const auto& arg : args) height = std::max(height, arg->height);
+        return height + 1;
     }
 
     /// Numerals keep their spelling; values come from `number.hpp` so integers,
@@ -692,10 +747,9 @@ private:
                 node.object = std::move(expr);
                 node.key = make_expression(field.span, StringLit{field.text});
                 node.dot = true;
-                auto result = std::make_unique<Expr>();
-                result->span = Span{node.object->span.begin, field.span.end};
-                result->node = std::move(node);
-                expr = std::move(result);
+                const Span span{node.object->span.begin, field.span.end};
+                const auto height = node.object->height + 1;
+                expr = make_expression(span, std::move(node), height);
                 count_node(token);
                 break;
             }
@@ -705,10 +759,9 @@ private:
                 node.object = std::move(expr);
                 node.key = expression();
                 const Token close = expect(TokenKind::rbracket);
-                auto result = std::make_unique<Expr>();
-                result->span = Span{node.object->span.begin, close.span.end};
-                result->node = std::move(node);
-                expr = std::move(result);
+                const Span span{node.object->span.begin, close.span.end};
+                const auto height = std::max(node.object->height, node.key->height) + 1;
+                expr = make_expression(span, std::move(node), height);
                 count_node(token);
                 break;
             }
@@ -719,11 +772,11 @@ private:
                 node.object = std::move(expr);
                 node.method = method.text;
                 node.method_span = method.span;
+                node.arguments_position = peek().span.begin;
                 node.args = call_arguments();
-                auto result = std::make_unique<Expr>();
-                result->span = Span{node.object->span.begin, previous_end()};
-                result->node = std::move(node);
-                expr = std::move(result);
+                const Span span{node.object->span.begin, previous_end()};
+                const auto height = call_height(*node.object, node.args);
+                expr = make_expression(span, std::move(node), height);
                 count_node(token);
                 break;
             }
@@ -732,11 +785,11 @@ private:
                 {
                     CallExpr node;
                     node.callee = std::move(expr);
+                    node.arguments_position = token.span.begin;
                     node.args = call_arguments();
-                    auto result = std::make_unique<Expr>();
-                    result->span = Span{node.callee->span.begin, previous_end()};
-                    result->node = std::move(node);
-                    expr = std::move(result);
+                    const Span span{node.callee->span.begin, previous_end()};
+                    const auto height = call_height(*node.callee, node.args);
+                    expr = make_expression(span, std::move(node), height);
                     count_node(token);
                 }
                 break;
@@ -754,11 +807,9 @@ private:
             advance();
             ParenExpr node;
             node.inner = expression();
-            const Token close = expect(TokenKind::rparen);
-            auto expr = std::make_unique<Expr>();
-            expr->span = Span{token.span.begin, close.span.end};
-            expr->node = std::move(node);
-            return expr;
+            const Token close = expect_match(TokenKind::rparen, TokenKind::lparen, token.span.begin.line);
+            const auto height = node.inner->height + 1;
+            return make_expression(Span{token.span.begin, close.span.end}, std::move(node), height);
         }
         unexpected(token);
     }
@@ -770,7 +821,7 @@ private:
             advance();
             std::vector<ExprPtr> args;
             if (!check(TokenKind::rparen)) args = expression_list();
-            expect(TokenKind::rparen);
+            expect_match(TokenKind::rparen, TokenKind::lparen, token.span.begin.line);
             return args;
         }
         if (token.kind == TokenKind::lbrace) {
@@ -786,16 +837,15 @@ private:
             args.push_back(make_expression(token.span, std::move(literal)));
             return args;
         }
-        unexpected(token);
+        syntax_error(token, "function arguments expected");
     }
 
     /// `'{' [field {fieldsep field} [fieldsep]] '}'`
     ExprPtr table_constructor() {
         const Token open = expect(TokenKind::lbrace);
-        auto expr = std::make_unique<Expr>();
         TableExpr node;
+        std::size_t child_height = 0;
         while (!check(TokenKind::rbrace)) {
-            if (check(TokenKind::end)) expected(TokenKind::rbrace, peek());
             count_node(peek());
             TableField field;
             field.span.begin = peek().span.begin;
@@ -817,17 +867,17 @@ private:
                 field.value = expression();
             }
             field.span.end = previous_end();
+            if (field.key) child_height = std::max(child_height, field.key->height);
+            child_height = std::max(child_height, field.value->height);
             node.fields.push_back(std::move(field));
             if (!take(TokenKind::comma) && !take(TokenKind::semicolon)) break;
         }
-        expect(TokenKind::rbrace);
-        expr->span = Span{open.span.begin, previous_end()};
-        expr->node = std::move(node);
-        return expr;
+        expect_match(TokenKind::rbrace, TokenKind::lbrace, open.span.begin.line);
+        return make_expression(Span{open.span.begin, previous_end()}, std::move(node), child_height + 1);
     }
 
     /// `'(' [parlist] ')' block 'end'`
-    std::unique_ptr<Function> function_body(bool method) {
+    std::unique_ptr<Function> function_body(bool method, std::size_t line) {
         auto function = std::make_unique<Function>();
         function->method = method;
         const Token open = expect(TokenKind::lparen);
@@ -838,9 +888,7 @@ private:
             } else {
                 for (;;) {
                     if (!check(TokenKind::name))
-                        throw Error(peek().span,
-                                    "<name> or '...' expected near " + near_text(peek()),
-                                    ErrorCategory::syntax);
+                        syntax_error(peek(), "<name> or '...' expected");
                     const Token name = advance();
                     count_local(name);
                     Param param;
@@ -860,7 +908,8 @@ private:
         vararg_.push_back(function->vararg);
         function->body = block();
         vararg_.pop_back();
-        expect(TokenKind::kw_end);
+        expect_match(TokenKind::kw_end, TokenKind::kw_function, line);
+        function->body.closing_line = peek().span.end.line;
         leave();
         function->span = Span{open.span.begin, previous_end()};
         return function;
@@ -869,9 +918,12 @@ private:
     // -- state --------------------------------------------------------------
 
     Limits limits_;
-    std::vector<Token> tokens_;
+    std::shared_ptr<const std::string> source_;
+    lexer_detail::Lexer lexer_;
+    std::deque<Token> tokens_;
     std::size_t pos_ = 0;
     std::size_t depth_ = 0;
+    std::size_t expression_height_ = 0;
     std::size_t nodes_ = 0;
     std::size_t locals_ = 0;
     std::vector<bool> vararg_;
@@ -904,6 +956,7 @@ public:
     explicit LabelChecker(LabelCheck& out) : out_(out) {}
 
     void function(const Block& body) {
+        function_closing_line_ = body.closing_line;
         FunctionScopes scopes;
         scopes_ = &scopes;
         active_ = 0;
@@ -918,28 +971,44 @@ public:
             if (target == nullptr) {
                 add(jump.span, jump.name,
                     "no visible label '" + jump.name + "' for <goto> at line " +
-                        std::to_string(jump.line));
+                        std::to_string(jump.line), body.closing_line);
                 continue;
             }
-            if (jump.active_locals < target->active_locals) {
-                // Lua reports the first local whose scope the jump would enter.
-                const std::string local = jump.active_locals < scopes.locals.size()
-                                              ? scopes.locals[jump.active_locals]
-                                              : std::string("?");
+            if (const LocalScope* local = entered_local(jump.active_locals, target->active_locals)) {
                 add(jump.span, jump.name,
                     "<goto " + jump.name + "> at line " + std::to_string(jump.line) +
-                        " jumps into the scope of '" + local + "'");
+                        " jumps into the scope of local '" + local->name + "'", target->reported_line);
             }
         }
         scopes_ = nullptr;
     }
 
 private:
-    void add(Span span, std::string label, std::string message) {
-        out_.issues.push_back(LabelIssue{span, std::move(message), std::move(label)});
+    void add(Span span, std::string label, std::string message, std::size_t line = 0) {
+        out_.issues.push_back(LabelIssue{span, std::move(message), std::move(label), line});
     }
 
     static std::size_t line_of(Span span) noexcept { return span.begin.line; }
+
+    void declare_local(const std::string& name) {
+        scopes_->locals.push_back({name, active_, scopes_->locals[active_].depth + 1});
+        active_ = scopes_->locals.size() - 1;
+    }
+
+    // Find the first target declaration after the common scope prefix.
+    const LocalScope* entered_local(std::size_t from, std::size_t to) const {
+        const auto& locals = scopes_->locals;
+        const LocalScope* first = nullptr;
+        while (from != to) {
+            if (locals[from].depth > locals[to].depth) {
+                from = locals[from].parent;
+            } else {
+                first = &locals[to];
+                to = first->parent;
+            }
+        }
+        return first;
+    }
 
     /// Innermost visible label with this name, or nullptr.
     const LabelRecord* find(const GotoRecord& jump) const {
@@ -952,10 +1021,11 @@ private:
         return best;
     }
 
-    void block(const Block& body) {
+    void block(const Block& body, bool has_trailing_condition = false) {
         const std::size_t entry_locals = active_;
         const std::size_t entry_scope = next_scope_++;
         path_.ids.back() = entry_scope;
+        std::size_t after_labels = 0;
         for (std::size_t i = 0; i < body.statements.size(); ++i) {
             const Stmt& stmt = *body.statements[i];
             switch (stmt.kind()) {
@@ -966,12 +1036,19 @@ private:
                 record.span = stmt.span;
                 record.line = line_of(stmt.span);
                 record.path = path_;
-                record.active_locals = trailing_noops(body, i) ? entry_locals : active_;
+                after_labels = std::max(after_labels, i + 1);
+                while (after_labels < body.statements.size() &&
+                       is_noop_statement(*body.statements[after_labels]))
+                    ++after_labels;
+                const bool trailing = after_labels == body.statements.size();
+                record.active_locals = !has_trailing_condition && trailing ? entry_locals : active_;
+                record.reported_line = trailing ? body.closing_line
+                                                : body.statements[after_labels]->span.begin.line;
                 for (const auto& existing : scopes_->labels) {
-                    if (existing.name == record.name && existing.path.ids == record.path.ids) {
+                    if (existing.name == record.name && existing.path.is_prefix_of(record.path)) {
                         add(stmt.span, node.name,
                             "label '" + node.name + "' already defined on line " +
-                                std::to_string(existing.line));
+                                std::to_string(existing.line), record.reported_line);
                         break;
                     }
                 }
@@ -990,12 +1067,13 @@ private:
                 break;
             }
             case StmtKind::break_:
-                if (loops_ == 0) add(stmt.span, "break", "break outside loop near 'break'");
+                if (loops_ == 0)
+                    add(stmt.span, "break", "break outside loop at line " +
+                        std::to_string(line_of(stmt.span)), function_closing_line_);
                 break;
             case StmtKind::local: {
                 const auto& node = *stmt.get<LocalStmt>();
-                for (const auto& decl : node.names) scopes_->locals.push_back(decl.name);
-                active_ += node.names.size();
+                for (const auto& decl : node.names) declare_local(decl.name);
                 break;
             }
             case StmtKind::do_: nested(stmt.get<DoStmt>()->body); break;
@@ -1007,7 +1085,7 @@ private:
             }
             case StmtKind::repeat: {
                 ++loops_;
-                nested(stmt.get<RepeatStmt>()->body);
+                nested(stmt.get<RepeatStmt>()->body, true);
                 --loops_;
                 break;
             }
@@ -1019,46 +1097,40 @@ private:
             }
             case StmtKind::numeric_for: {
                 const auto& node = *stmt.get<NumericForStmt>();
-                scopes_->locals.push_back(node.var);
-                ++active_;
+                const std::size_t before = active_;
+                declare_local(node.var);
                 ++loops_;
                 nested(node.body);
                 --loops_;
-                --active_;
+                active_ = before;
                 break;
             }
             case StmtKind::generic_for: {
                 const auto& node = *stmt.get<GenericForStmt>();
-                for (const auto& decl : node.names) scopes_->locals.push_back(decl.name);
-                active_ += node.names.size();
+                const std::size_t before = active_;
+                for (const auto& decl : node.names) declare_local(decl.name);
                 ++loops_;
                 nested(node.body);
                 --loops_;
-                active_ -= node.names.size();
+                active_ = before;
                 break;
             }
             // Nested functions are separate label scopes; `validate_labels`
             // checks each one independently through `walk_functions`.
-            case StmtKind::function_decl:
-            case StmtKind::local_function: break;
+            case StmtKind::local_function:
+                declare_local(stmt.get<LocalFunctionStmt>()->name);
+                break;
+            case StmtKind::function_decl: break;
             default: break;
             }
         }
         active_ = entry_locals;
     }
 
-    /// Lua's `createlabel(last)`: a label followed only by no-op statements is
-    /// treated as already outside the scope of the block's locals.
-    static bool trailing_noops(const Block& body, std::size_t index) {
-        for (std::size_t i = index + 1; i < body.statements.size(); ++i)
-            if (!is_noop_statement(*body.statements[i])) return false;
-        return true;
-    }
-
     /// Validate a nested block in a fresh scope derived from the current one.
-    void nested(const Block& body) {
+    void nested(const Block& body, bool has_trailing_condition = false) {
         path_.ids.push_back(0);
-        block(body);
+        block(body, has_trailing_condition);
         path_.ids.pop_back();
     }
 
@@ -1066,6 +1138,7 @@ private:
     FunctionScopes* scopes_ = nullptr;
     ScopePath path_;
     std::size_t active_ = 0;
+    std::size_t function_closing_line_ = 0;
     std::size_t loops_ = 0;
     std::size_t next_scope_ = 1;
 };

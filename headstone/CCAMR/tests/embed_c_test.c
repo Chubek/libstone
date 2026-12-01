@@ -395,6 +395,7 @@ int main(void) {
     ccamr_options options;
     ccamr_state *first = NULL;
     ccamr_state *second = NULL;
+    int shutdown_calls = 0;
 
     CCAMR_CHECK(ccamr_abi_version() == CCAMR_C_ABI_VERSION);
     CCAMR_CHECK(ccamr_options_default(&options) == CCAMR_STATUS_OK);
@@ -435,7 +436,13 @@ int main(void) {
     }
 
     CCAMR_CHECK(ccamr_close(first) == CCAMR_STATUS_OK);
+    CCAMR_CHECK(ccamr_register_function(second, "on_shutdown", &c_add, &shutdown_calls) ==
+                CCAMR_STATUS_OK);
+    CCAMR_CHECK(ccamr_execute_string(second,
+        "keep = setmetatable({}, {__gc = function() on_shutdown(42) end})") == CCAMR_STATUS_OK);
+    CCAMR_CHECK(shutdown_calls == 1); /* per-execution VM has closed */
     CCAMR_CHECK(ccamr_close(second) == CCAMR_STATUS_OK);
+    CCAMR_CHECK(shutdown_calls == 1);
 
     if (failures != 0) {
         fprintf(stderr, "embed_c: %d check(s) failed\n", failures);

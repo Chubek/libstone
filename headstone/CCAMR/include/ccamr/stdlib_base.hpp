@@ -2,7 +2,8 @@
 /// @implstring Lua 5.4's `base` library, pure half. Value conversion, argument
 /// checking, `raw*`, `select` and `tonumber(s, base)` are complete; `next`
 /// returns key+value through the result-list API; `print` writes through a
-/// per-state host sink; `load`/`loadfile`/`dofile` need a chunk-compiler seam.
+/// per-state host sink. `tostring` and `print` honour `__tostring` with an
+/// attached VM, which also supplies verified text chunk loading and execution.
 /// `error`/`assert` raise a `LuaError` carrying any Lua value; the VM's
 /// protected-call seam (`pcall`/`xpcall`) converts it back to that value and
 /// applies `error`'s position level. Such a value survives only to a VM
@@ -11,7 +12,7 @@
 /// (and `pairs` honours `__pairs`) by resolving callables through the
 /// `__ccamr.native.value` seam; without an attached VM they raise
 /// `ErrorKind::unsupported` rather than pretend. `collectgarbage` is routed to
-/// the collector through the `__ccamr.gc.control` seam (task-2's `gc_control`);
+/// the executing collector through the `__ccamr.gc.control` seam;
 /// a state without a VM reports its own accounting for "count" and refuses the
 /// rest explicitly.
 #include "stdlib.hpp"
@@ -21,40 +22,36 @@ namespace ccamr::stdlib::base {
 
 using detail::one;
 
+/// Internal full-result dofile entry, separate from the public adapter.
+inline constexpr const char* kDofile = "__ccamr.host.dofile";
+
 inline ResultList type_fn(State&, std::span<const Value> args, Span where) {
     if (args.empty()) detail::arg_error(where, "type", 1, "value expected");
     return one(Value(std::string(args[0].type())));
 }
 
-inline ResultList tostring_fn(State&, std::span<const Value> args, Span where) {
-    const Value& v = detail::arg(args, 0);
+inline ResultList tostring_fn(State& state, std::span<const Value> args, Span where) {
     if (args.empty()) detail::arg_error(where, "tostring", 1, "value expected");
-    std::string text;
-    if (value_tostring(v, text)) return one(Value(std::move(text)));
-    detail::unsupported(where, "tostring",
-                        "formatting a heap object needs the object model (metatables)");
+    return one(detail::display_string(state, args[0], "tostring", where));
 }
 
 inline ResultList tonumber_fn(State&, std::span<const Value> args, Span where) {
     const std::string_view f = "tonumber";
+    if (args.empty()) detail::arg_error(where, f, 1, "value expected");
     const Value& v = detail::arg(args, 0);
     if (args.size() <= 1 || args[1].is_nil()) {
-        if (v.is_number()) return one(v);
-        const std::string* s = v.as_string();
-        if (s == nullptr)
-            detail::arg_error(where, f, 1,
-                              "number expected, got " + std::string(detail::arg_type(args, 0)));
-        const Number n = str2num(*s);
+        const Number n = value_tonumber(v);
         if (n.is_none()) return one(Value());
         return one(n.is_integer() ? Value(n.integer) : Value(n.real));
     }
     const std::int64_t base = detail::check_integer(args, 1, f, where);
-    if (base < 2 || base > 36) detail::arg_error(where, f, 2, "base out of range");
-    if (!v.is_string())
+    const std::string* s = v.as_string();
+    if (s == nullptr)
         detail::arg_error(where, f, 1,
                           "string expected, got " + std::string(detail::arg_type(args, 0)));
+    if (base < 2 || base > 36) detail::arg_error(where, f, 2, "base out of range");
     std::int64_t out = 0;
-    if (!str2int_base(*v.as_string(), static_cast<int>(base), out)) return one(Value());
+    if (!str2int_base(*s, static_cast<int>(base), out)) return one(Value());
     return one(Value(out));
 }
 
@@ -171,9 +168,10 @@ inline ResultList getmetatable_fn(State& state, std::span<const Value> args, Spa
 /// `setmetatable(t, mt)`: tables only, and refused when `__metatable` is set.
 inline ResultList setmetatable_fn(State& state, std::span<const Value> args, Span where) {
     const std::string_view f = "setmetatable";
+    if (args.empty()) detail::arg_error(where, f, 1, "table expected, got no value");
     const Value& table = detail::arg(args, 0);
     detail::check_table_arg(state, table, 0, f, where);
-    if (args.size() < 2) detail::arg_error(where, f, 2, "nil or table expected");
+    if (args.size() < 2) detail::arg_error(where, f, 2, "nil or table expected, got no value");
     const Value& metatable = args[1];
     if (!metatable.is_nil() && std::string_view(metatable.type()) != "table")
         detail::arg_error(where, f, 2,
@@ -190,7 +188,7 @@ inline ResultList setmetatable_fn(State& state, std::span<const Value> args, Spa
 /// nil, which is what ends the generic `for`. The read honours `__index`.
 inline ResultList ipairs_iter_fn(State& state, std::span<const Value> args, Span where) {
     const Value& object = detail::arg(args, 0);
-    const std::int64_t index = detail::check_integer(args, 1, "ipairs", where) + 1;
+    const std::int64_t index = wrap_add(detail::check_integer(args, 1, "ipairs", where), 1);
     Value value;
     if (!native_seams::index_read(state, object, Value(index), value, where))
         value = detail::table_get(state, object, Value(index), where);
@@ -217,12 +215,9 @@ inline ResultList print_fn(State& state, std::span<const Value> args, Span where
                             "no host write sink is registered (__ccamr.host.write)");
     std::string line;
     for (std::size_t i = 0; i < args.size(); ++i) {
-        std::string piece;
-        if (!value_tostring(args[i], piece))
-            detail::unsupported(where, "print",
-                                "formatting a heap object needs the object model");
+        const Value piece = detail::display_string(state, args[i], "print", where);
         if (i != 0) line.push_back('\t');
-        line += piece;
+        line += *piece.as_string();
     }
     line.push_back('\n');
     detail::call_seam(state, *sink, {Value(std::move(line))}, where);
@@ -234,9 +229,8 @@ inline ResultList collectgarbage_fn(State& state, std::span<const Value> args, S
     const std::string opt = (args.empty() || args[0].is_nil())
                                 ? std::string("collect")
                                 : detail::check_string(args, 0, "collectgarbage", where);
-    // The VM publishes the collector through the `__ccamr.gc.control` seam,
-    // which forwards to task-2's `gc_control` and maps its refusals onto
-    // `ErrorKind::unsupported`. Without a VM there is no collector: report the
+    // The VM publishes the collector through the `__ccamr.gc.control` seam.
+    // Without a VM there is no collector: report the
     // state's own accounting for "count" and refuse everything else.
     const NativeFn* control = detail::seam(state, native_seams::kGcControl);
     if (control == nullptr) {
@@ -258,9 +252,12 @@ inline ResultList collectgarbage_fn(State& state, std::span<const Value> args, S
 
 inline ResultList load_fn(State& state, std::span<const Value> args, Span where) {
     const NativeFn* loader = detail::seam(state, detail::kHostLoad);
-    if (loader == nullptr)
+    if (loader == nullptr) {
+        if (const NativeMultiFn* multi = state.find_multi_function(detail::kHostLoad))
+            return (*multi)(state, args, where).to_vector();
         detail::unsupported(where, "load",
                             "no chunk compiler is registered (__ccamr.host.load)");
+    }
     if (std::string_view(detail::arg(args, 0).type()) != "string")
         detail::unsupported(where, "load",
                             "reader functions need the VM call seam; only string chunks work here");
@@ -277,9 +274,12 @@ inline ResultList load_fn(State& state, std::span<const Value> args, Span where)
 
 inline ResultList loadfile_fn(State& state, std::span<const Value> args, Span where) {
     const NativeFn* loader = detail::seam(state, detail::kHostLoadFile);
-    if (loader == nullptr)
+    if (loader == nullptr) {
+        if (const NativeMultiFn* multi = state.find_multi_function(detail::kHostLoadFile))
+            return (*multi)(state, args, where).to_vector();
         detail::unsupported(where, "loadfile",
                             "no chunk file loader is registered (__ccamr.host.loadfile)");
+    }
     std::string mode = detail::arg(args, 1).is_nil()
                            ? std::string("bt")
                            : detail::check_string(args, 1, "loadfile", where);
@@ -288,11 +288,10 @@ inline ResultList loadfile_fn(State& state, std::span<const Value> args, Span wh
 }
 
 inline ResultList dofile_fn(State& state, std::span<const Value> args, Span where) {
+    if (const NativeMultiFn* execute = state.find_multi_function(kDofile))
+        return (*execute)(state, args, where).to_vector();
     detail::unsupported(where, "dofile",
                         "loading and calling a chunk needs the VM call seam");
-    (void)state;
-    (void)args;
-    return ResultList{};
 }
 
 inline bool dispatch(std::string_view name, State& state, std::span<const Value> args, Span where,

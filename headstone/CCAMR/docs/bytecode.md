@@ -60,8 +60,7 @@ Floating constants keep exact IEEE bits because they are converted from
 `ir::Constant` without text formatting.
 
 `UpvalueDesc { name, source, index }`; `source` is `parent_slot` (a slot in the
-enclosing prototype) or `parent_upvalue`. Main's upvalue 0 is the host-provided
-`_ENV`; a prototype without a parent may not capture anything else.
+enclosing prototype) or `parent_upvalue`. Loading supplies the environment as the main closure's first upvalue, if present. A Lua binary chunk can have more main upvalues (for example a dumped nested closure); those cells start at nil. A source main captures only `_ENV`.
 
 `SlotInfo { first_pc, last_pc, parameter }` is a conservative source-order live
 range: first write and last read/write. It is metadata for diagnostics and
@@ -73,13 +72,10 @@ live at `pc` for a GC. `SAFEPOINT a=<index>` selects `prototype.safepoints[a]`.
 
 ## Opcode vocabulary and operand layout
 
-The first 62 enumerators (`CCAMR_OP_NOP` .. `CCAMR_OP_RESUME`) are numerically
-identical to `ccamr::ir::Op` (`Op::nop` .. `Op::resume`); `static_assert`s in
-`tests/bytecode_test.cpp` pin every one of them and the total count. The names
-after `RETURN` (`METHOD`, `MM`, `MMUN`, `GETMETATABLE`, `SETMETATABLE`,
-`RESUME`) were already reserved by `amalgam8/Opcodes.am8` and the IR now names
-the same values, so no number moved. Any further growth is a runtime extension
-after `CCAMR_OP_RESUME`; `CCAMR_OP_COUNT` is the last enumerator.
+All 64 enumerators (`CCAMR_OP_NOP` .. `CCAMR_OP_FORLOOP`) are numerically
+identical to `ccamr::ir::Op` (`Op::nop` .. `Op::forloop`).
+`FORPREP` and `FORLOOP` were appended at 62 and 63. `CCAMR_OP_COUNT` is the
+last enumerator.
 
 | opcode | operands | stack effect / semantics |
 | --- | --- | --- |
@@ -114,22 +110,27 @@ after `CCAMR_OP_RESUME`; `CCAMR_OP_COUNT` is the last enumerator.
 | `SAFEPOINT` | a=U | GC may run; see `prototype.safepoints[U]` |
 | `JMP` | a=target, b=goto, c=live_locals | absolute pc; `b=1` marks a source `goto` |
 | `BRANCH` | a=cond, b=then, c=else | truthiness branch; both targets are absolute pcs |
-| `RETURN` | a=R, b=N | return `slots[R..R+N-1]`; `N=kOpen` consumes the open list; terminator |
+| `RETURN` | a=R, b=N | return `slots[R..R+N-1]`; `N=kOpen` returns fixed slots from `R` up to the open list's base, then the open list; terminator |
 | `METHOD` | a=D, b=obj, c=N, d=key, aux=argc | `obj[key](obj, args...)`: `obj` is at `b`, explicit arguments at `b+1..b+aux`, the method name is `constants[d]`, and `c=N` results are written to `a..` (`c=kOpen` keeps the open list) |
 | `MM` | a=D, b=R1, c=R2, aux=event | generic binary metamethod fallback |
 | `MMUN` | a=D, b=R, aux=event | generic unary metamethod fallback |
 | `GETMETATABLE` | a=D, b=R | raw metatable access |
 | `SETMETATABLE` | a=T, b=MT | raw metatable assignment |
 | `RESUME` | a=D, b=thread, c=N, aux=argc | coroutine resume; see coroutine protocol |
+| `FORPREP` | a=D, b=R | coerce and prepare numeric-for state in `R..R+2`; `D` is the entry predicate |
+| `FORLOOP` | a=D, b=R | advance numeric-for state in `R..R+2`; `D` is the repeat predicate |
 
 `ccamr_mm_event` enumerates `index`, `newindex`, `call`, `concat`, `len`, `eq`,
 `lt`, `le`, the arithmetic/bitwise events, `close`, `gc`, `mode`, `metatable`,
-`tostring`, `pairs` and `name`. IR format 1 lowers to `NOP` .. `RESUME`; in
+`tostring`, `pairs` and `name`. In
 practice lowering emits `METHOD` for single-result method calls and nothing else
 from the metatable/coroutine block (`MM`, `MMUN`, `GETMETATABLE`,
 `SETMETATABLE`, `RESUME` are reachable only from a hand-written IR module, see
 `docs/ir.md`). Executors must still reject unknown operands and unknown opcodes
 explicitly.
+
+The reference interpreter and VMWeave both execute `FORPREP`/`FORLOOP`.
+Native scalar code generation rejects these opcodes during preflight.
 
 ## Call, vararg and multi-result convention
 
@@ -148,7 +149,8 @@ explicitly.
   an open result list (`return select('#', f())`).
 * `VARARG` with `b=N` copies `N` varargs to `a..`; `b=kOpen` produces an open
   list at `a`.
-* `RETURN`/`YIELD` with `b=kOpen` consume the open list; with `b=N` they use
+* `RETURN` with `b=kOpen` consumes the open list after any fixed prefix.
+  `YIELD` with `b=kOpen` consumes the open list. With `b=N` they use
   `a..a+N-1`.
 * `SETLIST` with `aux=kOpen` consumes the open list into the table starting at
   `c` (1 for the first array field); fixed `aux=N` copies `b..b+N-1`.

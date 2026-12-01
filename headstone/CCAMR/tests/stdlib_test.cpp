@@ -313,6 +313,13 @@ int main() {
     }
     CHECK(error_text([&] { call1(st, "string.find", {Value("a"), Value("%b(")}); }).find(
               "malformed pattern") != std::string::npos);
+    CHECK(error_text([&] { call1(st, "string.find", {Value("a"), Value("(.")}); }).find(
+              "unfinished capture") != std::string::npos);
+    CHECK(error_text([&] { call1(st, "string.gsub", {Value("a"), Value("(."), Value("%1")}); }).find(
+              "unfinished capture") != std::string::npos);
+    CHECK(error_text([&] { call1(st, "string.gsub", {Value("a"), Value("(."), make_table(st)}); }).find(
+              "unfinished capture") != std::string::npos);
+    CHECK(call_join(st, "string.gsub", {Value("a"), Value("(."), Value("%0!")}) == "a!,1");
     CHECK(error_text([&] { call1(st, "string.gsub", {Value("a"), Value("a"), Value("%2")}); }).find(
               "invalid capture index") != std::string::npos);
     CHECK(call_text(st, "string.rep", {Value("ab"), Value(2), Value("-")}) == "ab-ab");
@@ -450,9 +457,9 @@ int main() {
         call_void(st, "table.sort", {unsorted});
         CHECK(call_text(st, "table.concat", {unsorted, Value(",")}) == "1,2,3,4");
         CHECK(error_text([&] { call_void(st, "table.sort", {unsorted, Value(42)}); }) ==
-              "bad argument #2 to 'sort' (function expected, got number)");
+              "bad argument #2 to 'table.sort' (function expected, got number)");
         CHECK(error_text([&] { call1(st, "table.concat", {Value(1)}); }) ==
-              "bad argument #1 to 'concat' (table expected, got number)");
+              "bad argument #1 to 'table.concat' (table expected, got number)");
         CHECK(error_text([&] { call_void(st, "table.insert", {unsorted, Value(0), Value(1)}); }) ==
               "bad argument #2 to 'insert' (position out of bounds)");
     }

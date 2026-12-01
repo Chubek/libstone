@@ -8,11 +8,11 @@ enum value, a target triple, or a generator invocation is not evidence.
 
 | backend | available | readiness | shipped, tested artifact | what it is not |
 | --- | --- | --- | --- | --- |
-| `reference_vm` | yes | prototype | bounded reference interpreter over verified bytecode (`vm.hpp`): frames, closures/upvalues, varargs, multi-results, tables, metamethods, errors, limits, coroutines and yieldable `pcall`/`xpcall`; `run_retained`/`ExecResult` keep object results alive | not Lua 5.4 conformance; no function-valued `table.sort` comparators or `string.gsub` replacements; `run()` still decays object results to nil; not a sandbox |
-| `vmweave` | yes | prototype | reviewed VMWeave spec `vmweave/ccamr_bytecode.lua` (validated by the CLI) + `lower_to_tape` from verified bytecode into the pinned tape ABI (`include/ccamr/tape.hpp`) + reviewed **hand-written** inline cell interpreter and a decoded-tape path through the reference machine for managed constructs (`include/ccamr/vmweave_runtime.hpp`) | generated C is not shipped; managed constructs are not executed by an independent tape object runtime, only after decoding the validated tape |
+| `reference_vm` | yes | prototype | bounded reference interpreter over verified bytecode (`vm.hpp`): frames, closures/upvalues, varargs, multi-results, tables, metamethods, errors, limits, coroutines and yieldable `pcall`/`xpcall`; `run_retained`/`ExecResult` keep object results alive | no full Lua 5.4 conformance; `run()` still decays object results to nil; not a sandbox |
+| `vmweave` | yes | prototype | generated, inline C++17 dispatcher that fetches verified tape ABI 4 cells; supports scalar and managed frames | opcode semantics, frames and GC are shared with the reference VM; separately loaded bytecode uses reference dispatch |
 | `native` (amd64) | **yes, only for an explicit `x86_64-*-linux-gnu` target on Linux x86-64** | prototype | `include/ccamr/native_amd64.hpp`: in-process W^X machine-code emitter and executor for the documented verified-bytecode subset, plus `native_object::emit_relocatable()` which writes a real relocatable ELF64 object (sections, symbols, `SHT_RELA` relocations) for the same subset | not a link-ready Lua artifact (the runtime helper symbol is intentionally undefined and no linker runs); not Lua 5.4 code generation for strings/tables/upvalues/varargs/metamethods/coroutines; not a sandbox |
-| `native` (aarch64) | **no** | unavailable | nothing executable | no instruction selector, no AAPCS64 runtime ABI, no W^X emitter |
-| `native` (riscv64) | **no** | unavailable | nothing executable | no instruction selector, no LP64D runtime ABI, no W^X emitter |
+| `native` (aarch64) | JIT on matching Linux hosts; cross-host emission | prototype | AAPCS64 scalar code, W^X execution, linkable ELF64 | managed values and full Lua lowering |
+| `native` (riscv64) | JIT on matching Linux hosts; cross-host emission | prototype | LP64D scalar code (M/F/D), W^X execution, linkable ELF64 | managed values and full Lua lowering |
 
 `ccamr::backend_inventory()`, `ccamr::backend_status(target)` and
 `ccamr::backend_report()` in `include/ccamr/backends.hpp` encode the same
@@ -26,18 +26,37 @@ host JIT. Passing the recognized triple `x86_64-unknown-linux-gnu` (or
 `x86_64-linux-gnu`) on a Linux x86-64 build returns `available=true` and
 `readiness=prototype` with a precise detail string. On any other host the
 same triple returns unavailable with a host blocker. `backend_inventory()`
-still reports the native backend as a whole as `available=false` and
-`readiness=unavailable`, because aarch64 and riscv64 have no emitter;
+reports native readiness for explicit targets through `backend_status`;
 `backend_report()` prints both the per-architecture rows and explicit-triple
 rows so the distinction is machine-readable. The C++17 consumer needs no
 macro, extra dependency or build-time tool: `native_amd64.hpp` is a normal
 header, and the host guard is
 `#if defined(__linux__) && (defined(__x86_64__) || defined(__amd64__))`.
 
-## VMWeave: what is generated and what is hand-written
+## VMWeave generated dispatch
+
+The VMWeave CLI supplies opcode numbers, operand metadata, and the dispatch
+switch. `vmweave/package_runtime.py` generates the installed
+`include/ccamr/generated_vmweave_dispatch.hpp`; see
+[`vmweave/README.md`](../vmweave/README.md) for reproduction. The dispatcher
+fetches tape cells in every tape-owned frame, including frames that perform
+calls, closures, metamethods and GC operations. A bytecode projection supplies
+verification and frame metadata. ABI 4 preserves the safepoint cleanup flag;
+object constants and `JMP` with nonzero goto metadata are rejected.
+
+`TapeStats::path` reports `generated_dispatch` for tape-only execution and
+`mixed_dispatch` when a dynamically loaded chunk runs reference bytecode.
+`backend_test` covers focused dispatch cases and 50 differential programs.
+Numeric `for` uses generated dispatch for `FORPREP` and `FORLOOP`; these
+opcodes are outside the native scalar subset.
+
+### Historical VMWeave prototype
+
+The remainder of this section describes the earlier hand-written cell
+interpreter and reference fallback, superseded by generated tape dispatch.
 
 `vmweave/ccamr_bytecode.lua` is a real VMWeave description of the CCAMR tape
-ABI. It pins all 62 opcode numbers to `include/ccamr/generated_opcodes.hpp` and
+ABI. It pins the opcode numbers to `include/ccamr/generated_opcodes.hpp` and
 `amalgam8/Opcodes.am8`, records each instruction's operand arity (`cell`/`label`
 operands, at most 16), and declares the scalar ABI state (`ccamr_value_abi`,
 `ccamr_slot_limit`, `ccamr_const_count`, `ccamr_proto_count`,
@@ -383,7 +402,7 @@ in W^X memory by the tests above, so the bytes in `.text` are the same bytes tha
 are proven to run.
 
 Nothing here claims a linker, a loader, a foreign-symbol ABI or Lua 5.4
-conformance. AArch64 and RISC-V still have no emitter and no object writer.
+conformance. The AArch64 and RV64 object path is described below.
 
 ### What the native tests prove
 
@@ -402,8 +421,7 @@ returns and multi-result locals. It also checks:
 * `{1,2}`, a string constant and a global library call are refused at compile
   time with a non-empty reason and cannot execute;
 * `backend_status` reports explicit amd64 as available prototype, empty target
-  and aarch64/riscv64 as unavailable, and `backend_report()` prints those
-  rows.
+   as unavailable, and `backend_report()` prints the per-target rows.
 
 The legacy non-installed `native/amd64_emit.hpp` four-instruction proof of
 concept is kept only for its existing byte-level regression test. It is not
@@ -418,26 +436,35 @@ safepoints/stack maps, `__close` unwinding, foreign native calls,
 relocations/object writing/linking or position-independent call stubs into
 other libraries. `NativeContext::functions` is an in-process function table,
 not an ELF symbol resolver. The step counter is a limit, not a security
-boundary. AArch64 and RISC-V remain unavailable with the blockers listed in
-`backend_status`; a target triple or enum alone is never evidence of support.
+boundary.
+
+## AArch64 and RV64 scalar backends
+
+`include/ccamr/native_risc.hpp` provides `native_risc::emit`,
+`native_risc::emit_relocatable`, and `native_risc::NativeModule::compile`.
+Emission works across hosts. JIT execution requires a matching little-endian
+Linux host; the RV64 runtime uses LP64D with M/F/D instructions. The emitter
+resolves internal branch fixups. An external development linker can link the
+ELF64 object with a caller supplying the native context and prototype function
+table.
+
+The subset covers nil, booleans, integers, floats, arithmetic and comparisons,
+scalar control flow, capture-free calls with fixed arguments, bounded
+multi-result returns, and error and limit exits. Managed values, captured
+upvalues, variadic closures, tail calls and open call arguments are refused.
+Numeric `for` uses `FORPREP` and `FORLOOP` in the reference and VMWeave VMs;
+the three native backends currently reject these opcodes at preflight.
+`tests/native_risc_test.cpp` exercises both emitters and, on matching targets,
+execution. QEMU user 11.1.3 ran the W^X JIT and statically linked ELF64 object
+on each target with Linux-musl fixtures. No hardware run is claimed.
 
 ## Not implemented
 
-* Generated VMWeave C packaging as an ODR-safe header (measured failure above).
-  The reviewed generator output is a non-consumer artifact under
-  `vmweave/generated/`, not a header consumers include.
-* An **independent** tape object/frame runtime: tables, calls, closures,
-  upvalues, varargs, metamethods, multi-results and coroutines execute on the
-  reference machine after the validated tape is decoded. `TapeStats::path` and
-  `docs/backends.md` say so; the differential test measures it.
-* To-be-closed unwinding and GC hooks are carried as tape metadata but are not
-  observed by a separate tape object runtime (the reference machine's own
-  behavior applies on the decoded path).
+* A separate VMWeave implementation of object semantics, frame handling, or
+  GC. The generated tape dispatcher reuses these parts of CCAMR.
 * JMP goto/live-local metadata lowering; rejected with a specific error rather
   than a lossy tape. `SETLIST` is now fully carried by tape ABI 3.
 * Lua 5.4 conformance for the tape path: the corpus is `tests/backend_test.cpp`
   only, not the upstream suite.
-* Native Lua code generation beyond the documented subset above; the
-  relocatable object writer is evidence for that subset only, with no linker,
-  loader, GC stack maps, coroutine/exception unwinding ABI or Lua 5.4 parity
-  suite. AArch64 and RISC-V emitters (and object writers) are absent.
+* Native Lua code generation beyond the documented subsets, including GC
+  stack maps and a coroutine/exception unwinding ABI.

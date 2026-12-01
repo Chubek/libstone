@@ -353,6 +353,63 @@ int main() {
         CHECK(denied([&] { call(state, "os.exit", {ccamr::Value(0)}); }, "terminating"));
     }
 
+    // ---- os calendar tables through the VM -----------------------------
+    {
+        CHECK(denied([&] { ccamr::run("return os.date('!*t', 0)"); },
+                     "clock capability denied"));
+        CHECK(denied([&] { ccamr::run("return os.time({year=2000, month=1, day=1})"); },
+                     "clock capability denied"));
+        ccamr::StateOptions options;
+        options.capabilities.clock = true;
+        CHECK(ccamr::run(R"lua(
+            local utc = os.date("!*t", "951827696")
+            assert(utc.year == 2000 and utc.month == 2 and utc.day == 29)
+            assert(utc.hour == 12 and utc.min == 34 and utc.sec == 56)
+            assert(utc.wday == 3 and utc.yday == 60 and utc.isdst == false)
+            assert(type(os.date("*t", nil)) == "table")
+            assert(os.date("!*t suffix", 951827696) == "*t suffix")
+
+            local t = {year = "2000", month = 3.0, day = 0, note = "keep"}
+            local stamp = os.time(t)
+            local result = os.date("*t", stamp)
+            assert(math.type(stamp) == "integer")
+            assert(t.year == 2000 and t.month == 2 and t.day == 29)
+            assert(t.hour == 12 and t.min == 0 and t.sec == 0)
+            assert(t.wday == result.wday and t.yday == result.yday and t.isdst == result.isdst)
+            assert(t.wday == 3 and t.yday == 60 and type(t.isdst) == "boolean")
+            assert(t.note == "keep" and os.time(result) == stamp)
+
+            local updates = {}
+            local calendar = setmetatable({}, {
+                __index = {year = 2000, month = 3, day = 0},
+                __newindex = function(t, key, value) updates[key] = value end
+            })
+            assert(os.time(calendar) == stamp)
+            assert(next(calendar) == nil and updates.day == 29 and updates.hour == 12)
+            assert(updates.isdst == result.isdst)
+            return true
+        )lua", options).truthy());
+        CHECK(denied([&] { ccamr::run("return os.time(3)", options); },
+                     "table expected, got number", ccamr::ErrorKind::runtime));
+        CHECK(denied([&] { ccamr::run("return os.time({year=2000, month=2})", options); },
+                     "field 'day' missing in date table", ccamr::ErrorKind::runtime));
+        CHECK(denied([&] { ccamr::run("return os.time({year=2000, month=2.5})", options); },
+                     "field 'month' is not an integer", ccamr::ErrorKind::runtime));
+        CHECK(denied([&] { ccamr::run("return os.time({year=math.mininteger})", options); },
+                     "field 'year' is out-of-bound", ccamr::ErrorKind::runtime));
+        CHECK(denied([&] { ccamr::run("return os.date('!*t', math.maxinteger)", options); },
+                     "cannot be represented", ccamr::ErrorKind::runtime));
+    }
+
+    // ---- math.type distinguishes missing arguments from non-numbers ----
+    {
+        CHECK(ccamr::run("return math.type(nil) == nil and math.type(true) == nil "
+                         "and math.type('1') == nil and math.type({}) == nil "
+                         "and math.type(1) == 'integer' and math.type(1.0) == 'float'").truthy());
+        CHECK(denied([&] { ccamr::run("return math.type()"); },
+                     "value expected", ccamr::ErrorKind::runtime));
+    }
+
     // ---- coroutine through the real VM (`run`, not registry seams) --------
     {
         // `run` installs coroutine automatically, and `resume` delivers its
@@ -418,8 +475,8 @@ int main() {
         CHECK(ccamr::run("collectgarbage(); collectgarbage('step'); "
                          "assert(collectgarbage('isrunning') == true); return 1")
                   .type() == std::string_view("number"));
-        CHECK(denied([&] { ccamr::run("return collectgarbage('generational')"); },
-                     "unsupported", ccamr::ErrorKind::unsupported));
+        CHECK(ccamr::run("collectgarbage('incremental'); "
+                         "return collectgarbage('generational') == 'incremental'").truthy());
 
         // (4) a table mutation performed after a collection stays alive.
         CHECK(as_integer(ccamr::run(

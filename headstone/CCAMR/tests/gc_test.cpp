@@ -189,6 +189,66 @@ void test_weak_both() {
     CHECK(heap.object_count() == 2);
 }
 
+void test_mutated_weak_table_during_marking() {
+    GcHeap heap;
+    GcRoot weak(heap, weak_table(heap, "kv"));
+    GcRoot strong(heap, heap.make_table());
+    const Value key = heap.make_table();
+    const Value victim = heap.make_table();
+    const Value retain_key = heap.make_table();
+    GcWeakHandle weak_key(heap, key);
+    GcWeakHandle weak_value(heap, victim);
+    GcWeakHandle strong_key(heap, retain_key);
+    heap.step(0);
+    for (int i = 0; i < 10 && !weak.value().as_object()->marked(); ++i) heap.step(1);
+    CHECK(weak.value().as_object()->marked() && strong.value().as_object()->marked());
+    ccamr::table_of(weak.value())->raw_set(key, victim);
+    ccamr::table_of(strong.value())->raw_set(retain_key, Value(true));
+    heap.finish();
+    CHECK(weak_key.expired() && weak_value.expired());
+    CHECK(!strong_key.expired());
+}
+
+void test_nursery_collects_only_young_objects() {
+    GcHeap heap;
+    GcRoot strong(heap, heap.make_table());
+    GcRoot weak(heap, weak_table(heap, "v"));
+    GcRoot old(heap, heap.make_table());
+    GcWeakHandle old_handle(heap, old.value());
+    ccamr::table_of(weak.value())->raw_set(Value(1), old.value());
+    heap.set_mode(ccamr::GcMode::generational);
+    old.set(Value());
+
+    GcWeakHandle young(heap, heap.make_table());
+    ccamr::table_of(weak.value())->raw_set(Value(2), young.value());
+    GcWeakHandle child(heap, heap.make_table());
+    ccamr::table_of(strong.value())->raw_set(Value(1), child.value());
+    CHECK(!heap.control_step(0));
+    CHECK(heap.stats().minor_collections == 1);
+    CHECK(heap.stats().sweep_work == 2);
+    CHECK(!old_handle.expired() && young.expired() && !child.expired());
+
+    // Two nursery survivals promote the reachable object.
+    heap.control_step(0);
+    ccamr::table_of(strong.value())->raw_set(Value(1), Value());
+    heap.control_step(0);
+    CHECK(!child.expired());
+    heap.collect();
+    CHECK(child.expired() && old_handle.expired());
+    CHECK(ccamr::table_of(weak.value())->empty());
+
+    GcRoot major_victim(heap, heap.make_table());
+    GcWeakHandle major_handle(heap, major_victim.value());
+    heap.collect();
+    major_victim.set(Value());
+    heap.set_generational_tuning(1, 4);
+    heap.make_userdata(4096);
+    const std::size_t minors = heap.stats().minor_collections;
+    heap.control_step(1024);
+    CHECK(major_handle.expired());
+    CHECK(heap.stats().minor_collections == minors);
+}
+
 void test_ephemeron() {
     // A weak-key table keeps its value only while the key is reachable.
     GcHeap heap;
@@ -270,7 +330,7 @@ void test_finalizer_order_and_once() {
 }
 
 
-void test_reachable_finalizer_is_deferred() {
+void test_finalizer_candidates_are_chosen_together() {
     GcHeap heap;
     FinalizerHost host;
     heap.set_metamethod_host(&host);
@@ -280,12 +340,10 @@ void test_reachable_finalizer_is_deferred() {
     const std::uint64_t outer_sequence = outer.as_object()->sequence();
     const std::uint64_t inner_sequence = inner.as_object()->sequence();
     heap.collect();
-    // `inner` is reachable from the resurrected `outer`, so it is deferred.
-    CHECK(host.finalized.size() == 1);
-    CHECK(host.finalized[0] == outer_sequence);
-    heap.collect();
+    // Both were unreachable before the collector rescued the finalizer graph.
     CHECK(host.finalized.size() == 2);
-    CHECK(host.finalized[1] == inner_sequence);
+    CHECK(host.finalized[0] == inner_sequence);
+    CHECK(host.finalized[1] == outer_sequence);
 }
 
 void test_finalizer_without_host_stays_pending() {
@@ -299,6 +357,23 @@ void test_finalizer_without_host_stays_pending() {
     CHECK(heap.run_finalizers(host) == 1);
     CHECK(host.finalized.size() == 1);
     CHECK(!heap.has_pending_finalizers());
+}
+
+void test_close_finalizes_pending_before_reachable() {
+    GcHeap heap;
+    FinalizerHost host;
+    const auto pending = finalizable_userdata(heap).as_object()->sequence();
+    GcRoot older(heap, finalizable_table(heap));
+    GcRoot newer(heap, finalizable_userdata(heap));
+    heap.collect();
+    CHECK(heap.pending_finalizer_count() == 1);
+    heap.step(1);  // close need not finish a partially traced collection
+    heap.finalize_at_close(host);
+    heap.finalize_at_close(host);
+    const std::vector<std::uint64_t> expected{
+        pending, newer.value().as_object()->sequence(), older.value().as_object()->sequence()
+    };
+    CHECK(host.finalized == expected);
 }
 
 void test_finalizer_resurrection() {
@@ -644,32 +719,29 @@ void test_gc_control() {
     // and the per-safepoint work budget and return the previous value.
     CHECK(heap.set_pause(150) == 200);
     CHECK(heap.pause() == 150);
-    CHECK(heap.set_stepmul(300) == 200);
+    CHECK(heap.set_stepmul(300) == 100);
     CHECK(heap.stepmul() == 300);
     CHECK(heap.set_stepsize(7) == 13);
     CHECK(heap.stepsize() == 7);
     std::vector<Value> tune{Value(static_cast<std::int64_t>(250)),
                             Value(static_cast<std::int64_t>(400)),
                             Value(static_cast<std::int64_t>(9))};
-    CHECK(*ccamr::gc_control(state, "incremental", tune, Span{}).as_integer() == 150);
-    CHECK(heap.pause() == 250);
+    CHECK(ccamr::raw_equal(ccamr::gc_control(state, "incremental", tune, Span{}),
+                           Value("incremental")));
+    CHECK(heap.pause() == 248);
     CHECK(heap.stepmul() == 400);
     CHECK(heap.stepsize() == 9);
     // Zero means "leave that knob alone", exactly as in Lua 5.4.
     std::vector<Value> zero{Value(static_cast<std::int64_t>(0))};
-    CHECK(ccamr::gc_control(state, "incremental", zero, Span{}).as_integer() != nullptr);
-    CHECK(heap.pause() == 250);
+    CHECK(ccamr::raw_equal(ccamr::gc_control(state, "incremental", zero, Span{}),
+                           Value("incremental")));
+    CHECK(heap.pause() == 248);
 
-    // honest errors: no fake generational mode, no silent mode switch
-    for (const char* option : {"generational", "incremental"}) {
-        bool threw = false;
-        try {
-            (void)ccamr::gc_control(state, option, no_args, Span{});
-        } catch (const ccamr::GcOptionError& error) {
-            threw = std::string(error.what()).find("unsupported") != std::string::npos;
-        }
-        CHECK(threw);
-    }
+    CHECK(ccamr::raw_equal(ccamr::gc_control(state, "generational", no_args, Span{}),
+                           Value("incremental")));
+    CHECK(heap.mode() == ccamr::GcMode::generational);
+    CHECK(ccamr::raw_equal(ccamr::gc_control(state, "incremental", no_args, Span{}),
+                           Value("generational")));
     bool invalid = false;
     try {
         (void)ccamr::gc_control(state, "definitely-not-an-option", no_args, Span{});
@@ -691,7 +763,7 @@ void test_gc_control() {
 void test_gc_tuning() {
     GcHeap heap;
     CHECK(heap.pause() == 200);
-    CHECK(heap.stepmul() == 200);
+    CHECK(heap.stepmul() == 100);
     CHECK(heap.stepsize() == 13);
     CHECK(heap.safepoint_work() == 1);
     CHECK(heap.collection_trigger_bytes() == heap.limits().allocation_threshold);
@@ -702,6 +774,7 @@ void test_gc_tuning() {
     const std::size_t live = heap.bytes_at_last_collection();
     CHECK(live == heap.bytes_used());
     auto pause_trigger = [](std::size_t bytes, int pause) {
+        pause -= 100;
         return (bytes / 100u) * static_cast<std::size_t>(pause) +
                ((bytes % 100u) * static_cast<std::size_t>(pause)) / 100u;
     };
@@ -797,8 +870,7 @@ void test_exact_memory_accounting() {
 }
 
 /// The incremental step policy is bounded: one `step(work)` never scans more
-/// than `work` grey objects and never sweeps more than `work` objects. This is
-/// the only additional collection mode offered (no generational mode).
+/// than `work` grey objects during propagation or `work` objects during sweep.
 void test_bounded_incremental_steps() {
     GcHeap heap;
     Value keep = heap.make_table();
@@ -850,21 +922,20 @@ void test_gc_set_time_rule() {
     TableObject* late = heap.allocate_table();
     late->table.set_metatable(Value(late_mt));
     late_mt->table.raw_set(Value("__gc"), Value("finalize"));
-    // 3. `__gc` removed after installation: still finalizable (sticky).
+    // 3. Removing the field leaves the object registered, but there is no
+    // callback when the collector resolves the current field.
     TableObject* gone_mt = heap.allocate_table();
     gone_mt->table.raw_set(Value("__gc"), Value("finalize"));
     TableObject* sticky = heap.allocate_table();
     sticky->table.set_metatable(Value(gone_mt));
     gone_mt->table.raw_set(Value("__gc"), Value());
     const std::uint64_t armed_seq = armed.as_object()->sequence();
-    const std::uint64_t sticky_seq = sticky->sequence();
+    CHECK(sticky->finalizable());
     heap.collect();
-    CHECK(host.finalized.size() == 2);
-    // Finalizers drain LIFO: sticky (allocated later) first, then armed.
-    CHECK(host.finalized[0] == sticky_seq);
-    CHECK(host.finalized[1] == armed_seq);
+    CHECK(host.finalized.size() == 1);
+    CHECK(host.finalized[0] == armed_seq);
     heap.collect();
-    CHECK(host.finalized.size() == 2);  // at most once, no re-arm
+    CHECK(host.finalized.size() == 1);  // no automatic re-registration
     heap.collect();
     CHECK(heap.object_count() == 0);    // late table + its metatable swept
 }
@@ -963,6 +1034,26 @@ void test_memory_limits() {
     CHECK(threw);
     CHECK(small.object_count() == 0);
     CHECK(small.bytes_used() == 0);
+}
+
+void test_mark_limit_retry() {
+    GcLimits limits;
+    limits.max_mark_work = 1;
+    GcHeap heap(limits);
+    GcRoot parent(heap, heap.make_table());
+    GcWeakHandle child(heap, heap.make_table());
+    ccamr::table_of(parent.value())->raw_set(Value(1), child.value());
+    bool threw = false;
+    try {
+        heap.collect();
+    } catch (const Error& error) {
+        threw = error.category() == ErrorCategory::limit;
+    }
+    CHECK(threw && !heap.collecting());
+    limits.max_mark_work = 64;
+    heap.set_limits(limits);
+    heap.collect();
+    CHECK(!child.expired() && heap.object_count() == 2);
 }
 
 void test_root_registry() {
@@ -1077,12 +1168,15 @@ int main() {
     test_weak_values();
     test_weak_keys();
     test_weak_both();
+    test_mutated_weak_table_during_marking();
+    test_nursery_collects_only_young_objects();
     test_ephemeron();
     test_ephemeron_chain();
     test_function_upvalues();
     test_finalizer_order_and_once();
-    test_reachable_finalizer_is_deferred();
+    test_finalizer_candidates_are_chosen_together();
     test_finalizer_without_host_stays_pending();
+    test_close_finalizes_pending_before_reachable();
     test_finalizer_resurrection();
     test_write_barrier_incremental();
     test_automatic_table_barrier();
@@ -1098,6 +1192,7 @@ int main() {
     test_throwing_finalizer();
     test_ephemeron_value_reachable_elsewhere();
     test_memory_limits();
+    test_mark_limit_retry();
     test_root_registry();
     test_intern_hook();
     test_determinism();

@@ -119,6 +119,8 @@ is fixed); `tests/ir_test.cpp` asserts the roles for every constant operand.
 | `getmetatable` | D R | `D =` raw metatable of `R` (no metamethod; `nil` when none) |
 | `setmetatable` | R R | set the raw metatable of the first operand to the second (no metamethod) |
 | `resume` | D R N aux=nargs | `D..D+N-1 =` resume thread `R` with `nargs` values from `R+1 ..`; `N=-1` is open |
+| `forprep` | D R | prepare numeric-for state in `R..R+2`; set `D` to whether the loop enters |
+| `forloop` | D R | advance prepared numeric-for state in `R..R+2`; set `D` to whether the loop repeats |
 
 `method` is the only one of the six emitted by lowering (a single-result method
 call, e.g. `local r = obj:m(1)`); the other five are reachable only from a
@@ -128,6 +130,14 @@ values are 56..61, the slots the generated executable vocabulary
 number moved. `mm`/`mmun` carry a `ccamr_mm_event` id in `aux`, bounded by
 `kMetamethodEventCount` (= 29 today, cross-checked against `CCAMR_MM_COUNT` and
 `MetaEvent` in the tests).
+
+Numeric `for` lowers to `forprep` with the evaluated initial value, limit and
+step at `R..R+2`. If the loop enters, those slots hold the internal index,
+remaining unsigned iteration count (integer mode) or limit (float mode),
+and step. `forloop` reads all three slots and updates the index and count
+as needed. Both ops require a distinct result register `D`; a separate
+`branch` selects the next block. The user variable is initialized from `R`
+inside the body, independently of the internal index.
 
 `concat` here is binary (the parser already produces the right-associated
 `..` tree). Comparisons materialise a boolean; lowering does not use fused

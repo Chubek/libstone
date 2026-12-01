@@ -128,6 +128,10 @@ void test_accept_matrix() {
         "return 1;;", "local t = return", "(a) = 1", "f() = 1", "a, b",
         "a", "goto l", "break", "::l:: ::l::", "do ::l:: ::l:: end",
         "goto l local x ::l:: x = 1", "local x <bogus> = 1",
+        "repeat goto l; local x = 1; ::l:: until x == 1",
+        "::l:: do ::l:: end",
+        "do local a,b; goto outside end; local y; ::outside:: print(y)",
+        "do goto l end; local function f() end; ::l:: print(f)",
         "local x <close>, y <close> = 1, 2", "for k <const> in pairs(t) do end",
         "local x = 1 goto l", "goto l for i = 1, 2 do ::l:: end",
         "local f = function() break end",
@@ -225,10 +229,10 @@ void test_diagnostics() {
           "missing label: " + error.message);
 
     error = catch_error("break");
-    check(error.message == "break outside loop near 'break'", "break diagnostic: " + error.message);
+    check(error.message == "break outside loop at line 1", "break diagnostic: " + error.message);
 
     error = catch_error("goto l local x ::l:: x = 1");
-    check(error.message == "<goto l> at line 1 jumps into the scope of 'x'",
+    check(error.message == "<goto l> at line 1 jumps into the scope of local 'x'",
           "jump into local scope: " + error.message);
 
     error = catch_error("local x <bogus> = 1");
@@ -259,7 +263,7 @@ void test_label_pass_is_separate() {
     const ccamr::LabelCheck report = ccamr::validate_labels(broken);
     check(!report.ok() && report.issues.size() == 1, "structured break issue");
     check(report.issues.front().label == "break", "issue label");
-    check(report.issues.front().message == "break outside loop near 'break'", "issue message");
+    check(report.issues.front().message == "break outside loop at line 1", "issue message");
 }
 
 void test_limits() {

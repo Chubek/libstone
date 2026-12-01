@@ -7,6 +7,7 @@
 /// truth table used by docs/backends.md and tests/backend_test.cpp.
 #include "bytecode.hpp"
 #include "native_amd64.hpp"
+#include "native_risc.hpp"
 #include "vmweave_runtime.hpp"
 #include <array>
 #include <cstddef>
@@ -96,8 +97,7 @@ inline bool parse_architecture(std::string_view name, Architecture& out) noexcep
 
 /// Recognize the handful of triples whose ABI facts this tree records. This is
 /// deliberately narrow: an unknown or malformed triple is rejected instead of
-/// being mapped to a guessed ABI. Even a recognized triple has no native code
-/// generator here, so `blockers` always explains that.
+/// being mapped to a guessed ABI.
 inline TargetValidation validate_target(std::string_view triple) {
     TargetValidation result;
     if (triple.empty()) {
@@ -116,17 +116,19 @@ inline TargetValidation validate_target(std::string_view triple) {
     if (triple == "x86_64-unknown-linux-gnu" || triple == "x86_64-linux-gnu") {
         result.abi = "System V AMD64 psABI, LP64";
         result.object_format = "ELF64 little-endian";
-        result.relocation_model = "PC-relative rel32 internal branches; in-process W^X image, no object/relocation writer";
+        result.relocation_model = "PC-relative rel32 internal branches; ELF64 R_X86_64_PC32 and R_X86_64_PLT32 evidence object";
         result.recognized = true;
-    } else if (triple == "aarch64-unknown-linux-gnu" || triple == "aarch64-linux-gnu") {
+    } else if (triple == "aarch64-unknown-linux-gnu" || triple == "aarch64-linux-gnu" ||
+               triple == "aarch64-unknown-linux-musl" || triple == "aarch64-linux-musl") {
         result.abi = "AAPCS64, LP64";
         result.object_format = "ELF64 little-endian";
-        result.relocation_model = "AArch64 ELF relocations; no generator emitted";
+        result.relocation_model = "in-process B imm26 fixups; context-indirect calls, no ELF relocations";
         result.recognized = true;
-    } else if (triple == "riscv64-unknown-linux-gnu" || triple == "riscv64-linux-gnu") {
+    } else if (triple == "riscv64-unknown-linux-gnu" || triple == "riscv64-linux-gnu" ||
+               triple == "riscv64-unknown-linux-musl" || triple == "riscv64-linux-musl") {
         result.abi = "RISC-V LP64D psABI";
         result.object_format = "ELF64 little-endian";
-        result.relocation_model = "RISC-V ELF relocations; no generator emitted";
+        result.relocation_model = "in-process AUIPC/JALR fixups; context-indirect calls, no ELF relocations";
         result.recognized = true;
     } else {
         result.error = "target triple not recognized by this tree";
@@ -150,31 +152,20 @@ inline std::vector<std::string> amd64_blockers() {
     };
 }
 
-inline std::vector<std::string> native_blockers(Architecture arch) {
-    std::vector<std::string> blockers;
-    if (arch == Architecture::amd64) {
-        blockers.push_back("native amd64 requires an explicit recognized "
-                           "x86_64-*-linux-gnu target triple; the empty/default "
-                           "target does not claim host JIT");
-        blockers.push_back("emitter is enabled only on Linux x86-64");
-        blockers.push_back("no Lua table/string/upvalue/coroutine/vararg lowering");
-        blockers.push_back("no object/relocation writer and no Lua 5.4 parity corpus");
-        return blockers;
-    }
-    blockers.push_back("no Lua IR -> MachineIR lowering for " + std::string(to_string(arch)));
-    blockers.push_back("no instruction selection, register allocation, calling-convention mapping or stack maps");
-    blockers.push_back("no object emission, relocation or linker path; no W^X lifecycle for " + std::string(to_string(arch)) + " code");
-    blockers.push_back("no tested native Lua code generation or Lua 5.4 parity corpus");
-    return blockers;
+inline std::vector<std::string> risc_blockers() {
+    return {
+        "excludes managed objects, strings, captured upvalues, variadic closures, "
+        "vararg access, metamethods, tail calls and open call arguments",
+        "open result lists and call frames are bounded by native frame capacity",
+        "ELF objects require a caller-supplied context and prototype function table",
+        "scalar subset only; no Lua 5.4 conformance claim or sandbox",
+    };
 }
 
 } // namespace backends_detail
 
-/// Full inventory in a stable order: reference VM, VMWeave, native. The native
-/// entry is never available as a whole because aarch64/riscv64 have no emitter;
-/// per-target amd64 status (with relocatable-object evidence) comes from
-/// `backend_status`. The legacy `native/amd64_emit.hpp` four-instruction proof
-/// of concept is not part of this inventory.
+/// Full inventory in a stable order: reference VM, VMWeave, native. Use
+/// `backend_status` to check in-process execution on a particular target.
 inline std::vector<BackendInfo> backend_inventory() {
     std::vector<BackendInfo> out;
     out.push_back({Backend::reference_vm, Readiness::prototype, true,
@@ -182,58 +173,42 @@ inline std::vector<BackendInfo> backend_inventory() {
                    "frames, closures/upvalues, varargs, multiple results, tables, "
                    "metamethods, errors, limits and basic coroutines; not Lua 5.4 "
                    "conformance",
-                   {"function-valued `table.sort` comparators and `string.gsub` "
-                    "replacements remain explicit refusals (no closure-consuming "
-                    "library seam yet)",
-                    "object results from run()/VM::execute decay to nil; "
+                    {"object results from run()/VM::execute decay to nil; "
                     "run_retained() is the additive seam that keeps them alive",
                     "no full Lua 5.4 differential suite",
                     "not a sandbox or security boundary"}});
     out.push_back({Backend::vmweave, Readiness::prototype, true,
-                   "vmweave/ccamr_bytecode.lua pins all "
-                       + std::to_string(vmweave::kOpcodeCount) +
-                       " opcode numbers and operand arities; VMWeave validates and "
-                       "generates a structural tape validator. tape.hpp lowers "
-                       "verified bytecode into tape cells (lower_to_tape) and rejects "
-                       "unrepresentable instructions. vmweave_runtime.hpp executes a "
-                       "validated tape with (a) a reviewed hand-written inline cell "
-                       "interpreter for the side-effect-free value subset and (b) the "
-                       "reference machine over the decoded, re-verified tape for "
-                       "tables, calls/method/tail calls, closures/upvalues, varargs, "
-                       "metamethods, multi-results, errors and coroutines. "
-                       "tests/backend_test.cpp differential-tests both against run()",
-                   {"JMP goto/live-local metadata is not in the tape ABI and is "
-                    "rejected by lowering",
-                    "managed constructs execute on the reference machine after "
-                    "tape decode; there is no independent tape object/frame runtime",
-                    "generated C is not packaged as a header (external, non-inline "
-                    "symbols; not ODR-safe); the generated non-consumer artifact is "
-                    "checked in under vmweave/generated/",
-                    "no Lua 5.4 conformance claim for the tape path; differential "
-                    "coverage is the tests/backend_test.cpp corpus"}});
+                    "vmweave/ccamr_bytecode.lua pins all "
+                        + std::to_string(vmweave::kOpcodeCount) +
+                        " opcode numbers and operand arities. lower_to_tape lowers "
+                        "verified bytecode into tape cells. Header-only generated dispatch "
+                        "fetches those cells directly and uses shared frame, value and GC "
+                        "semantics for tables, calls, closures/upvalues, varargs, "
+                        "metamethods, multi-results, errors and coroutines. "
+                        "tests/backend_test.cpp differential-tests it against run()",
+                    {"JMP goto/live-local metadata is not in the tape ABI and is "
+                     "rejected by lowering",
+                     "opcode and object semantics share CCAMR's execution core; "
+                     "separately loaded bytecode uses reference dispatch",
+                     "no Lua 5.4 conformance claim for the tape path; differential "
+                     "coverage is the tests/backend_test.cpp corpus"}});
     BackendInfo native;
     native.backend = Backend::native;
-    native.readiness = Readiness::unavailable;  // backend-wide: aarch64/riscv64 absent
-    native.available = false;  // per-target amd64 status is reported by backend_status
-    native.detail = "in-process amd64 emitter plus a relocatable ELF64 "
-                    "(ET_REL) object writer with sections, symbols and RELA "
-                    "relocations over a documented verified-bytecode "
-                    "subset (include/ccamr/native_amd64.hpp): integer/float "
-                    "arithmetic and comparison, fixed scratch registers, calls "
-                    "through the C ABI context function table, returns, step "
-                    "limits and error exits. It is selected only for an explicit "
-                    "recognized x86_64-*-linux-gnu target on a Linux x86-64 host; "
-                    "this inventory row stays unavailable because aarch64 and "
-                    "riscv64 have no emitter (see per-target backend_status)";
-    native.blockers = backends_detail::amd64_blockers();
-    native.blockers.push_back("aarch64 and riscv64 native emitters are absent");
+    native.readiness = Readiness::prototype;
+    native.available = true;
+    native.detail = "scalar native machine-code and ELF64 emission for Linux "
+                    "AMD64, AArch64 AAPCS64 and RV64 LP64D; W^X execution "
+                    "requires an explicit matching target (see backend_status). "
+                    "AArch64 and RV64 also support cross-host object emission.";
+    native.blockers = backends_detail::risc_blockers();
+    native.blockers.push_back("amd64 ELF64 is an evidence object with an undefined helper");
     out.push_back(std::move(native));
     return out;
 }
 
 /// Truth table for one target. `reference_vm` ignores the architecture;
 /// `vmweave` is architecture-neutral (tape ABI) and returns the same honest
-/// prototype status; `native` is always unavailable with specific blockers.
+/// prototype status; `native` reports W^X execution on the requested target.
 inline BackendStatus backend_status(const Target& target) {
     BackendStatus status;
     if (target.backend == Backend::reference_vm) {
@@ -248,39 +223,34 @@ inline BackendStatus backend_status(const Target& target) {
     if (target.backend == Backend::vmweave) {
         status.available = true;
         status.readiness = Readiness::prototype;
-        status.detail = "VMWeave-validated tape ABI + lower_to_tape from verified "
-                        "bytecode; a hand-written inline cell interpreter runs the "
-                        "side-effect-free value subset (wrapping integers), while "
-                        "tables, calls, closures/upvalues, varargs, metamethods, "
-                        "multi-results, errors and coroutines are executed by the "
-                        "reference machine over the decoded, re-verified tape; both "
-                        "differential-tested against run()";
-        status.blockers = {"managed constructs delegate to the reference machine "
-                           "after tape decode; no independent tape object runtime",
-                           "JMP goto/live-local metadata is rejected by lowering",
-                           "generated C not ODR-safe as a header (non-consumer "
-                           "artifact under vmweave/generated/)",
+        status.detail = "lower_to_tape from verified bytecode; header-only generated "
+                        "dispatch runs verified tape cells with shared CCAMR value, "
+                        "frame and GC semantics, differential-tested against run()";
+        status.blockers = {"JMP goto/live-local metadata is rejected by lowering",
+                           "separately loaded bytecode uses reference dispatch",
                            "no Lua 5.4 conformance claim for the tape path"};
         return status;
     }
     status.available = false;
     status.readiness = Readiness::unavailable;
     status.detail = std::string("native ") + to_string(target.architecture) +
-                    " code generation is unavailable for this target";
-    status.blockers = backends_detail::native_blockers(target.architecture);
-    if (target.architecture == Architecture::amd64 && !target.triple.empty()) {
-        const TargetValidation validation = validate_target(target.triple);
-        if (!validation.recognized) {
-            status.blockers.push_back("target triple: " + validation.error);
-            return status;
-        }
-        if (validation.architecture != Architecture::amd64) {
-            status.blockers.push_back("target triple architecture does not match requested amd64");
-            return status;
-        }
+                    " execution is unavailable for this target";
+    if (target.triple.empty()) {
+        status.blockers.push_back("native execution requires an explicit recognized Linux target triple");
+        return status;
+    }
+    const TargetValidation validation = validate_target(target.triple);
+    if (!validation.recognized) {
+        status.blockers.push_back("target triple: " + validation.error);
+        return status;
+    }
+    if (validation.architecture != target.architecture) {
+        status.blockers.push_back("target triple architecture does not match requested architecture");
+        return status;
+    }
+    if (target.architecture == Architecture::amd64) {
         if (!native_amd64::host_supports_jit()) {
-            status.blockers.push_back("compiled host is not Linux x86-64; the "
-                                      "amd64 emitter is disabled");
+            status.blockers.push_back("amd64 emitter requires a Linux x86-64 host");
             return status;
         }
         status.available = true;
@@ -299,17 +269,21 @@ inline BackendStatus backend_status(const Target& target) {
         status.blockers = backends_detail::amd64_blockers();
         return status;
     }
-    if (target.architecture == Architecture::amd64 && target.triple.empty()) {
-        status.blockers.push_back("native amd64 requires an explicit recognized "
-                                  "x86_64-*-linux-gnu target triple");
+    const auto isa = target.architecture == Architecture::aarch64
+        ? native_risc::ISA::aarch64 : native_risc::ISA::riscv64;
+    status.blockers = backends_detail::risc_blockers();
+    if (!native_risc::host_supports_jit(isa)) {
+        status.detail += "; cross emission of machine code and ELF64 ET_REL is available";
+        status.blockers.push_back("JIT requires the matching little-endian Linux LP64 target "
+                                  "(AAPCS64 or RV64 with M/F/D and LP64D)");
         return status;
     }
-    if (!target.triple.empty()) {
-        const TargetValidation validation = validate_target(target.triple);
-        if (!validation.recognized) {
-            status.blockers.push_back("target triple: " + validation.error);
-        }
-    }
+    status.available = true;
+    status.readiness = Readiness::prototype;
+    status.detail = validation.abi + " scalar JIT and ELF64 ET_REL emission: "
+        "nil/boolean/integer/float values, native slot operations and control flow, "
+        "integer/double arithmetic with shared helpers for mixed and edge cases, "
+        "comparisons, capture-free calls, fixed/bounded-open returns, step limits and errors";
     return status;
 }
 
