@@ -117,13 +117,17 @@ struct CommandSyntax {
     SyntaxArena arena;
 };
 struct ScriptSyntax { std::vector<CommandSyntax> commands; };
+enum class SyntaxMode { compatible, smtlib26 };
 
 namespace ast_detail {
 
 inline Error syntax_error(Span span, std::string message) {
     return Error(span, std::move(message), ErrorCategory::syntax);
 }
-inline bool token(const SExpr& e, TokenKind kind) { return !e.is_list && e.kind == kind; }
+inline void require_complete(const SExpr& e) {
+    if (e.failed) throw syntax_error(e.span, "incomplete or invalid S-expression");
+}
+inline bool token(const SExpr& e, TokenKind kind) { return !e.failed && !e.is_list && e.kind == kind; }
 inline bool word(const SExpr& e, const char* spelling) {
     return (token(e, TokenKind::atom) || token(e, TokenKind::reserved)) && e.atom == spelling;
 }
@@ -131,7 +135,7 @@ inline bool is_symbol(const SExpr& e) {
     return token(e, TokenKind::atom) || token(e, TokenKind::quoted_symbol);
 }
 inline bool is_constant(const SExpr& e) {
-    if (e.is_list) return false;
+    if (e.failed || e.is_list) return false;
     switch (e.kind) {
         case TokenKind::numeral: case TokenKind::decimal: case TokenKind::binary:
         case TokenKind::hexadecimal: case TokenKind::string_literal: return true;
@@ -151,12 +155,14 @@ inline KeywordSyntax keyword(const SExpr& e) {
     return {e.atom, e.span};
 }
 inline const std::vector<SExpr>& list(const SExpr& e, std::size_t minimum = 0) {
+    require_complete(e);
     if (!e.is_list || e.children.size() < minimum)
         throw syntax_error(e.span, minimum ? "expected list of at least " + std::to_string(minimum) + " elements"
                                            : "expected list");
     return e.children;
 }
 inline const std::vector<SExpr>& tuple(const SExpr& e, std::size_t n) {
+    require_complete(e);
     if (!e.is_list || e.children.size() != n)
         throw syntax_error(e.span, "expected list of " + std::to_string(n) + " elements");
     return e.children;
@@ -167,6 +173,7 @@ inline std::vector<SymbolSyntax> symbols(const SExpr& e, std::size_t minimum = 0
     return out;
 }
 inline void check_attribute_sexpr(const SExpr& e, bool nested = false) {
+    require_complete(e);
     // Reserved words and keywords are S-expressions inside the list form of
     // <attribute_value>, but are not standalone attribute values.
     if (e.is_list) {
@@ -188,11 +195,30 @@ inline AttributeSyntax attribute(const std::vector<SExpr>& xs, std::size_t& i) {
     return result;
 }
 inline bool headed(const SExpr& e, const char* spelling) {
-    return e.is_list && !e.children.empty() && word(e.children.front(), spelling);
+    return !e.failed && e.is_list && !e.children.empty() && word(e.children.front(), spelling);
+}
+
+inline void check_predefined_option(const AttributeSyntax& option) {
+    const auto& key = option.keyword;
+    const auto* value = option.value ? &*option.value : nullptr;
+    const Span span = value ? value->span : option.span;
+    if (key == ":diagnostic-output-channel" || key == ":regular-output-channel") {
+        if (!value || !token(*value, TokenKind::string_literal))
+            throw syntax_error(span, "expected string option value");
+    } else if (key == ":random-seed" || key == ":reproducible-resource-limit" || key == ":verbosity") {
+        if (!value || !token(*value, TokenKind::numeral))
+            throw syntax_error(span, "expected numeral option value");
+    } else if (key == ":global-declarations" || key == ":interactive-mode" || key == ":print-success"
+               || key == ":produce-assertions" || key == ":produce-assignments" || key == ":produce-models"
+               || key == ":produce-proofs" || key == ":produce-unsat-assumptions" || key == ":produce-unsat-cores") {
+        if (!value || !token(*value, TokenKind::atom) || (value->atom != "true" && value->atom != "false"))
+            throw syntax_error(span, "expected Boolean option value");
+    }
 }
 
 class Builder {
 public:
+    explicit Builder(SyntaxMode mode) : strict_(mode == SyntaxMode::smtlib26) {}
     SyntaxArena arena;
 
     IdentifierSyntax identifier(const SExpr& e) {
@@ -250,6 +276,19 @@ public:
         return out;
     }
 
+    std::vector<TermSyntaxId> assumptions(const SExpr& e) {
+        std::vector<TermSyntaxId> out;
+        for (const auto& x : list(e)) {
+            if (strict_ && !is_symbol(x)) {
+                if (!headed(x, "not"))
+                    throw syntax_error(x.span, "expected propositional literal");
+                symbol(tuple(x, 2)[1]);
+            }
+            out.push_back(term(x));
+        }
+        return out;
+    }
+
     std::vector<SortSyntaxId> sorts(const SExpr& e) {
         std::vector<SortSyntaxId> out;
         for (const auto& x : list(e)) out.push_back(sort(x));
@@ -269,6 +308,8 @@ public:
     }
 
 private:
+    bool strict_;
+
     static PatternSyntax pattern(const SExpr& e) {
         if (!e.is_list) return {symbol(e), {}, e.span};
         const auto& xs = list(e, 2);
@@ -278,11 +319,10 @@ private:
     }
 
     TermNodeSyntax::Value term_value(const SExpr& e) {
+        require_complete(e);
         if (is_constant(e)) return ConstantSyntax{e.kind, e.atom, e.span};
         if (!e.is_list || headed(e, "_") || headed(e, "as")) return qualified(e);
         if (e.children.empty()) throw syntax_error(e.span, "empty term");
-        // Arities are a semantic matter, not a syntax one: (f) is an application
-        // with zero arguments, which Core's associative/pairwise operators need.
         const auto& xs = e.children;
         if (word(xs[0], "let")) {
             tuple(e, 3);
@@ -291,7 +331,7 @@ private:
             // in the outer scope before introducing any of these bindings. An
             // empty binding list is a deliberate extension: the SMT-LIB 2.6
             // concrete grammar requires <var_binding>+.
-            for (const auto& x : list(xs[1])) {
+            for (const auto& x : list(xs[1], strict_ ? 1 : 0)) {
                 const auto& pair = tuple(x, 2);
                 bindings.push_back({symbol(pair[0]), term(pair[1]), x.span});
             }
@@ -304,7 +344,7 @@ private:
                 sorted_variables(xs[1], 1), term(xs[2])};
         }
         if (word(xs[0], "!")) {
-            list(e, 2); // (! term attribute*) — zero attributes is a documented extension.
+            list(e, strict_ ? 3 : 2);
             AnnotationSyntax out{term(xs[1]), {}};
             for (std::size_t i = 2; i < xs.size();) out.attributes.push_back(attribute(xs, i));
             return out;
@@ -318,6 +358,8 @@ private:
             }
             return out;
         }
+        if (strict_ && xs.size() == 1)
+            throw syntax_error(e.span, "expected at least one argument in application");
         ApplicationSyntax out{qualified(xs[0]), {}};
         for (std::size_t i = 1; i < xs.size(); ++i) out.arguments.push_back(term(xs[i]));
         return out;
@@ -343,18 +385,18 @@ inline SortDeclarationSyntax sort_declaration(const SExpr& e) {
 } // namespace ast_detail
 
 inline SortSyntax make_sort(SExpr e) {
-    ast_detail::Builder builder;
+    ast_detail::Builder builder(SyntaxMode::smtlib26);
     const auto id = builder.sort(e);
     return {std::move(e), id, std::move(builder.arena)};
 }
 
-inline TermSyntax make_term(SExpr e) {
-    ast_detail::Builder builder;
+inline TermSyntax make_term(SExpr e, SyntaxMode mode = SyntaxMode::compatible) {
+    ast_detail::Builder builder(mode);
     const auto id = builder.term(e);
     return {std::move(e), id, std::move(builder.arena)};
 }
 
-inline CommandSyntax make_command(SExpr e) {
+inline CommandSyntax make_command(SExpr e, SyntaxMode mode = SyntaxMode::compatible) {
     using namespace ast_detail;
     using K = CommandKind;
     const auto& xs = list(e, 1);
@@ -366,22 +408,17 @@ inline CommandSyntax make_command(SExpr e) {
     if (!command)
         throw syntax_error(xs.front().span, "unrecognized SMT-LIB 2.6 command: " + name);
     const auto kind = command->kind;
-    const bool scoped = kind == K::push || kind == K::pop;
-    // set-info/set-option carry exactly one <keyword> <attribute_value> pair;
-    // an attribute without a value is a syntax error here. push/pop may omit
-    // their numeral, which then defaults to 1.
-    if ((kind == K::set_info || kind == K::set_option) ? xs.size() != 3
-        : scoped ? (xs.size() != 1 && xs.size() != 2)
-        : xs.size() != command->arity + 1)
+    const bool strict = mode == SyntaxMode::smtlib26;
+    const bool bare_attribute = (kind == K::set_info || kind == K::set_option) && xs.size() == 2;
+    const bool implicit_scope_count = !strict && (kind == K::push || kind == K::pop) && xs.size() == 1;
+    if (xs.size() != command->arity + 1 && !bare_attribute && !implicit_scope_count)
         throw syntax_error(e.span, "wrong command arity: " + name);
 
-    Builder builder;
+    Builder builder(mode);
     CommandSyntax::Value value;
     switch (kind) {
         case K::assert_: value = builder.term(xs[1]); break;
-        // SMT-LIB assumptions are arbitrary Boolean terms, not just
-        // propositional literals. Typed syntax records the full term nodes.
-        case K::check_sat_assuming: value = builder.terms(xs[1]); break;
+        case K::check_sat_assuming: value = builder.assumptions(xs[1]); break;
         case K::declare_const:
             value = FunctionDeclarationSyntax{symbol(xs[1]), {}, builder.sort(xs[2])};
             break;
@@ -442,8 +479,10 @@ inline CommandSyntax make_command(SExpr e) {
             break;
         case K::set_info: case K::set_option: {
             std::size_t i = 1;
-            value = attribute(xs, i);
+            auto attr = attribute(xs, i);
             if (i != xs.size()) throw syntax_error(xs[i].span, "unexpected keyword as attribute value");
+            if (strict && kind == K::set_option) check_predefined_option(attr);
+            value = std::move(attr);
             break;
         }
         case K::set_logic: value = symbol(xs[1]); break;
@@ -452,24 +491,23 @@ inline CommandSyntax make_command(SExpr e) {
     return {std::move(e), kind, std::move(value), std::move(builder.arena)};
 }
 
-inline ScriptSyntax make_script(std::vector<SExpr> expressions) {
+inline ScriptSyntax make_script(std::vector<SExpr> expressions, SyntaxMode mode = SyntaxMode::compatible) {
     ScriptSyntax result;
     result.commands.reserve(expressions.size());
-    for (auto& expression : expressions) result.commands.push_back(make_command(std::move(expression)));
+    for (auto& expression : expressions) result.commands.push_back(make_command(std::move(expression), mode));
     return result;
 }
 
 /// @implstring Parse SMT-LIB 2.6 command and term shapes, preserving concrete
-/// spelling and source ranges. This does not resolve names, check sorts, or
-/// validate the values of individual options and attributes. Operator arity,
-/// the number of let bindings and the number of annotation attributes are left
-/// to elaboration. The layer deliberately also accepts four nonstandard
-/// extensions, documented in CONFORMANCE.md: zero-argument applications, an
-/// empty let binding list, a zero-attribute annotation, and a bare push/pop.
-/// An omitted push/pop numeral is represented as a synthesized `1` spanning
-/// the command.
-inline ScriptSyntax parse_script(std::string_view source, Limits limits = {}) {
-    return make_script(parse(source, limits));
+/// spelling and source ranges. SyntaxMode::smtlib26 checks the 2024-09-20
+/// script grammar, including the predefined <option> shapes, but does not
+/// resolve names, check sorts/semantic arities, or interpret attribute values.
+/// The default mode retains compatibility extensions: term assumptions, zero-
+/// argument applications, empty let bindings, zero-attribute annotations,
+/// and bare push/pop (represented by a synthesized numeral 1).
+inline ScriptSyntax parse_script(std::string_view source, Limits limits = {},
+                                 SyntaxMode mode = SyntaxMode::compatible) {
+    return make_script(parse(source, limits), mode);
 }
 
 /// Render the owned concrete syntax with normalized whitespace. Comments are

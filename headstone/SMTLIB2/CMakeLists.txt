@@ -38,10 +38,17 @@ if(BUILD_TESTING)
                                      include/smtlib2/smtlib2_c.cpp)
   target_link_libraries(smtlib2_c_abi_tests PRIVATE Headstone::SMTLIB2)
   add_test(NAME smtlib2_c_abi_tests COMMAND smtlib2_c_abi_tests)
-  foreach(suite IN ITEMS theory api bitvector solver incremental_sat protocol syntax session session_incremental session_bitvector elaboration)
-    add_executable(smtlib2_${suite}_tests tests/${suite}.cpp)
-    target_link_libraries(smtlib2_${suite}_tests PRIVATE Headstone::SMTLIB2)
-    add_test(NAME smtlib2_${suite}_tests COMMAND smtlib2_${suite}_tests)
+  if(Python3_FOUND AND UNIX AND NOT CMAKE_CROSSCOMPILING)
+    add_test(NAME smtlib2_python_binding
+      COMMAND ${CMAKE_COMMAND} -E env --unset=SMTLIB2_C_LIB
+              ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/bindings/python/test.py)
+  endif()
+  foreach(suite IN ITEMS theory api bitvector solver incremental_sat protocol syntax session session_incremental session_bitvector elaboration reals arrays strings fp datatypes quantifiers lia cdcl logic_validation types bv_wide gen_libdsl dsl)
+    if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/${suite}.cpp)
+      add_executable(smtlib2_${suite}_tests tests/${suite}.cpp)
+      target_link_libraries(smtlib2_${suite}_tests PRIVATE Headstone::SMTLIB2)
+      add_test(NAME smtlib2_${suite}_tests COMMAND smtlib2_${suite}_tests)
+    endif()
   endforeach()
 endif()
 # Regeneration is opt-in; the checked-in result is sufficient for consumers.
@@ -57,5 +64,8 @@ if(SMTLIB2_AMALGAM8_EXECUTABLE)
     COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/amalgam8/extract_frontend.py
       ${SMTLIB2_LIBSTONE_ROOT} ${CMAKE_CURRENT_BINARY_DIR}/amalgam8/frontend.hpp
     COMMAND ${CMAKE_COMMAND} -E compare_files ${CMAKE_CURRENT_BINARY_DIR}/amalgam8/frontend.hpp ${CMAKE_CURRENT_SOURCE_DIR}/include/smtlib2/generated_frontend.hpp
-    COMMENT "Regenerate and verify the Firestone snapshots" VERBATIM)
+    COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/amalgam8/extract_libdsl.py
+      ${SMTLIB2_LIBSTONE_ROOT} ${CMAKE_CURRENT_BINARY_DIR}/amalgam8/libdsl.hpp
+    COMMAND ${CMAKE_COMMAND} -E compare_files ${CMAKE_CURRENT_BINARY_DIR}/amalgam8/libdsl.hpp ${CMAKE_CURRENT_SOURCE_DIR}/include/smtlib2/generated_libdsl.hpp
+    COMMENT "Regenerate and verify the Firestone and LibDSL snapshots" VERBATIM)
 endif()

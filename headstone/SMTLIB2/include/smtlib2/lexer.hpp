@@ -60,6 +60,9 @@ inline bool lex_symbol_char(char c) {
         || std::string_view("~!@$%^&*_-+=<>.?/").find(c) != std::string_view::npos;
 }
 inline bool lex_space(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n'; }
+inline bool lex_bare_delimiter(char c) {
+    return lex_space(c) || c == '(' || c == ')' || c == ';' || c == '"' || c == '|';
+}
 inline bool lex_text_char(char c) {
     const auto byte = static_cast<unsigned char>(c);
     return (byte >= 0x20 && byte <= 0x7e) || byte >= 0x80 || lex_space(c);
@@ -126,7 +129,8 @@ inline TokenKind lex_bare(std::string_view text, Span span) {
 /// validating an encoding, for compatibility. TextEncoding::utf8 validates
 /// UTF-8 scalar sequences there; columns and spans remain byte-based. Bare
 /// tokens are ASCII only. Strings use doubled quotes, quoted symbols have no
-/// escapes, and no Unicode normalization is performed. lex() is fail-fast;
+/// escapes. Their delimiters can directly follow a bare token, like
+/// parentheses. No Unicode normalization is performed. lex() is fail-fast;
 /// the internal recovery path emits failed tokens and stops on resource limits.
 inline std::vector<Token> lex_impl(std::string_view input, Limits limits,
                                    std::vector<Error>* diagnostics) {
@@ -190,10 +194,8 @@ inline std::vector<Token> lex_impl(std::string_view input, Limits limits,
             }
             if (!closed) throw Error({start,p}, "unterminated quoted symbol", ErrorCategory::lexical);
         } else {
-            while (p.offset < input.size() && !detail::lex_space(input[p.offset]) && input[p.offset] != '(' && input[p.offset] != ')' && input[p.offset] != ';') {
-                if (input[p.offset] == '"' || input[p.offset] == '|') validate_text("invalid character in atom");
+            while (p.offset < input.size() && !detail::lex_bare_delimiter(input[p.offset]))
                 advance();
-            }
             kind = detail::lex_bare(input.substr(start.offset, p.offset - start.offset), {start,p});
         }
         out.push_back({kind, std::string(input.substr(start.offset, p.offset-start.offset)), {start,p}});
@@ -215,9 +217,6 @@ inline std::vector<Token> lex_impl(std::string_view input, Limits limits,
                         break;
                     }
                 }
-            } else {
-                while (p.offset < input.size() && !detail::lex_space(input[p.offset])
-                       && input[p.offset] != '(' && input[p.offset] != ')' && input[p.offset] != ';') advance();
             }
             out.push_back({TokenKind::failed, {}, {recovery_start, p}});
         }

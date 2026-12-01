@@ -34,8 +34,9 @@ execution path has been validated.
 SMT-LIB 2.6 is the target specification for syntax and protocol, specifically
 the 2024-09-20 release. This is a compatibility target, not a conformance
 claim; see `CONFORMANCE.md` for the normative basis and the authoritative
-command, option and deviation matrix and `README.md` for the supported subset. The C++17 header-only foundation decides only bounded
-Boolean and `QF_BV` fragments, so full conformance cannot be claimed.
+command, option and deviation matrix and `README.md` for the supported subset.
+The C++17 header-only foundation covers bounded Boolean and `QF_BV` fragments
+and a subset of `QF_LIA` conjunctions.
 
 The lexer validates token categories and carries byte-based spans. Delimited
 text and comments preserve non-ASCII bytes by default; `TextEncoding::utf8`
@@ -44,7 +45,9 @@ byte-based columns. Bare tokens remain ASCII-only. The concrete parser is
 fail-fast and returns no partial tree. `ErrorCategory` distinguishes lexical,
 syntax, resource-limit, semantic and unsupported errors; legacy producers may
 still report `unspecified`. `ast.hpp` retains typed syntax separately from
-execution. `types.hpp` adds an independent per-instance typed-ID arena with
+execution. `SyntaxMode::smtlib26` checks the pinned grammar in `parse_script`,
+including predefined option forms and propositional-literal assumption shapes;
+name resolution and sort checking are separate. `types.hpp` adds an independent per-instance typed-ID arena with
 sort arity, exact signatures, scoped shadowing and stale-handle rejection;
 neither `Session` nor `elaboration.hpp`'s Boolean normalizer uses it as their
 declaration store. `elaboration.hpp` still normalizes scoped Boolean terms,
@@ -63,35 +66,40 @@ propagation or DPLL(T) execution; a missing or exhausted certificate is never
 a proof. `Session` keeps an incremental assertion stack and reuses active
 Boolean encodings, not search state. Queries are gated individually by
 `:produce-assertions`, `:produce-unsat-assumptions`, `:produce-models`,
-`:produce-assignments`, `:produce-unsat-cores` and `:produce-proofs`;
+`:produce-assignments`, `:produce-unsat-cores` and `:produce-proofs`.
 All seven standard info flags are answered, including
-`:assertion-stack-levels`; `:all-statistics` is gated to sat/unsat mode and
+`:assertion-stack-levels`; `:all-statistics` reports the assertion count in
+sat mode (including `unknown`) and unsat mode, and
 the implementation-specific `:smt-lib-version`/`:status` answers are retained.
-`:interactive-mode` is recorded and reported but gates nothing. Mode:start
+`:interactive-mode` aliases `:produce-assertions`. Mode:start
 options (`:produce-*`, `:global-declarations`, `:interactive-mode`,
 `:random-seed`) are gated by start mode; `:verbosity` and `:random-seed` accept
 numerals and are reported by `get-option`; `:reproducible-resource-limit` is
 unsupported but `get-option` reports its default `0`.
 `:produce-models` defaults to the standard `false`; `:print-success` defaults
 to `false` in the 2024-09-20 release (the 2021-05-12 release used `true`).
-`:error-behavior` reports `continued-execution` for a standalone `Session` and
-`immediate-exit` for the wire driver. The two output-channel options validate and report the standard
-channel strings and reject redirection the library cannot own. Boolean
-`get-model` emits typed `(define-fun ...)` forms, and
-`get-unsat-assumptions` requires an immediately preceding
-`check-sat-assuming`. `check-sat-assuming` accepts arbitrary Boolean terms,
-a deliberate superset of the standard's `symbol`/`(not symbol)` propositional
-literals. `:named` annotations are expanded only in assertions, must be closed
-well-sorted terms of any supported sort, use names fresh in the current
-signature and unique among active named terms, and are peeled for execution
-but kept by `get-assertions`; their labels drive `get-assignment` and
-`get-unsat-core`, and names from popped/reset scopes may be reused. Both unsat
-sets are reduced by bounded deletion
-rechecks to local minimality. `get-proof` emits a solver-specific CNF refutation for Boolean and QF_BV
+`:error-behavior` reports `continued-execution` for a standalone `Session`
+and for the wire driver's continuation policy; other policies report
+`immediate-exit`. The two output-channel options allow append-mode paths in
+the strict frontends or when `Session::enable_file_output_channels()` is
+selected by an embedding. Otherwise both channels use their defaults.
+Boolean `get-model` renders user-declared constants; its payload also exposes
+normalized nonrecursive definitions. Model queries after `unknown` can
+return an interpretation that need not satisfy the assertions.
+`get-unsat-assumptions` can return the empty list after `check-sat`;
+`get-proof` and `get-unsat-core` require a check with no assumptions.
+In compatibility mode `check-sat-assuming` accepts arbitrary Boolean terms;
+strict sessions require `symbol`/`(not symbol)` propositional literals.
+`:named` annotations in Boolean/BV assertions, nonrecursive definitions and
+compatible query arguments introduce scoped nullary definitions. They require closed well-sorted terms
+and fresh names. Assertion spellings are kept by `get-assertions`; their
+labels drive `get-assignment` and `get-unsat-core`. QF_LIA still has
+assertion labels only. Both unsat sets are reduced by bounded deletion
+rechecks, with no minimality guarantee on exhaustion. `get-proof` emits a solver-specific CNF refutation for Boolean and QF_BV
 UNSAT and only after an independent certificate check; a separately budgeted
-exhaustion raises a categorized unsupported error. Unknown options and info
-keywords raise categorized unsupported errors; named annotations outside
-assertions are categorized `unsupported` rather than silently ignored.
+exhaustion raises a categorized unsupported error. Unknown options, info
+keywords and unimplemented inline-definition contexts raise categorized
+unsupported errors in `Session` and produce `unsupported` on the wire.
 
 The QF_BV backend covers a checked subset of `Bool` and 1–64-bit terms: Core
 connectives, `ite`, width-preserving fixed-size operations, `bvcomp` (a
@@ -115,15 +123,43 @@ theories are unsupported.
 `lia_solver.hpp` is an explicitly bounded finite-box LIA decision procedure
 with independent model and enumeration-certificate checkers. `ints.hpp`
 translates `QF_LIA` conjunctions into it and `Session` reaches it through the
-documented DPLL(T) boundary for that fragment only; shapes whose finite bounds
-cannot be derived return `unknown`. Reals, arrays, FP, strings, datatype theory,
-UF with arguments, quantifiers and unbounded `QF_LIA` remain unimplemented, so
-`TheoryCapabilities` does not claim them and full conformance is not claimed. `Integer`, `Rational` and
+documented DPLL(T) boundary for that fragment only. It accepts signed numeral
+coefficients, pairwise integer disequalities and negations that lower to a
+conjunction. It derives finite bounds from single-variable comparisons.
+Guessing an unbounded coordinate can yield a
+validated SAT witness; exhausting that guessed box only yields UNSAT if the
+inferred bounds already contradict each other.
+
+A second layer of **standalone, opt-in** decision procedures now exists for
+theories `Session` does not reach. These headers are NOT in the umbrella and
+are NOT wired into `check-sat`; include each explicitly. Each is C++17
+header-only, ODR-safe, deterministic, per-instance, uses exact `Integer`/
+`Rational` (no host floating point), pairs every `sat`/`unsat` with an
+independent model/certificate checker, decides one honestly bounded decidable
+fragment, and returns `unknown` (never a fabricated answer) outside it:
+`reals.hpp` (`smtlib2::lra`, QF_LRA Fourier–Motzkin + Farkas),
+`unbounded_lia.hpp` (`smtlib2::ulira`, unbounded QF_LIA branch-and-bound),
+`arrays.hpp` (`smtlib2::arrays`, ground QF_AX + extensionality),
+`strings.hpp` (`smtlib2::strings`, bounded word equations),
+`fp.hpp` (`smtlib2::fp`, exact IEEE-754 value layer + bounded ground solving),
+`datatypes.hpp` (`smtlib2::datatypes`, mutually recursive constructor theory),
+`quantifiers.hpp` (`smtlib2::quant`, sound finite-domain instantiation).
+Additive core enhancements: `solver.hpp` adds `CDCLBoolSolver` (1-UIP learned
+clauses), a generic `TheoryPluginRegistry`/DPLL(T) driver and
+`check_certified_ex`; `logic.hpp` adds a 53-entry metadata catalog and honest
+`validate_logic` (never reports a fully decided logic); `types.hpp` adds Core
+overload/indexed resolution, hash-consing and binder scopes; `bv_solver.hpp`/
+`bv_bitblast.hpp` add an arbitrary-width API (default 4096-bit cap). These
+additive APIs are NOT invoked by `Session`, which still caps QF_BV at 64 bits
+and uses the original bounded Boolean/LIA backend. They do not change the
+`check-sat` execution path, so `TheoryCapabilities` does not claim them and
+full conformance is still not claimed. `Integer`, `Rational` and
 `BitVector` remain concrete value layers. `SMTLIB2.xbind` describes the
 optional C ABI in `smtlib2_c.h`, implemented by the single translation unit
 `smtlib2_c.cpp`, and validates against the repository's `lxbind` schema.
-`bindings/lua` contains the XBind-generated Lua binding and its test; XBind has
-no Python emitter, so no Python binding is shipped. The stream driver emits wire errors, resumes at safe command
+`bindings/lua` contains the XBind-generated Lua binding and its test. XBind has
+no Python emitter, so no generated Python binding is shipped; a hand-written
+`ctypes` Python wrapper over the same C ABI is in `bindings/python`. The stream driver emits wire errors, resumes at safe command
 boundaries, and answers `:error-behavior` according to its policy.
 
 The command/response surface is tracked in `CONFORMANCE.md`: every one of the
@@ -132,20 +168,40 @@ categorized error, all seven standard info flags are answered, and all
 production options are recognized. The ledger marks D5, D6, D10, D11, D12,
 D13 and the xbind contract blocker as closed, records D1, D2, D4 and D7 as
 partially implemented rather than closed, and records D14–D19 as explicit
-deviations. Still open: Reals/arrays/datatypes/FP/strings/quantifiers,
-unbounded `QF_LIA`, mutual recursion and datatype theory, arbitrary-width
-bit-vectors above the extended 128-bit API, complete logic validation, learned
-clauses/DPLL(T) beyond the single LIA plugin, Core overloads and hash-consing
-in the typed arena, output-channel redirection, `:named` inline definitions
-outside assertions, and generated bindings for targets other than Lua.
-Full SMT-LIB 2.6 conformance is not claimed. Each deviation is stated
-precisely in `CONFORMANCE.md` and `README.md`.
+deviations. Each formerly "still open" theory/infrastructure gap now has a
+standalone, independently-checked additive building block (see above), but
+none of them is composed into `Session`'s DPLL(T) execution path. What remains
+open is precisely that composition and the resulting end-to-end coverage:
+multi-theory combination inside `check-sat`, a complete decision procedure for
+every standard logic, arbitrary-width bit-vectors reachable from scripts
+(the extended API is opt-in, `Session` still caps at 64 bits), `:named` inline
+definitions in `QF_LIA`/recursive bodies, and generated bindings from XBind
+for targets other than Lua. Full SMT-LIB 2.6 conformance is not claimed. Each
+deviation is stated precisely in `CONFORMANCE.md` and `README.md`.
 
 The umbrella can be compiled as a C++17 CLI (`SMTLIB2_CLI`) or stream REPL
 (`SMTLIB2_REPL`); set one flag in one translation unit only. Both use the
 reviewed Firestone OptParser extraction; the interactive directives use
 LibDSL Directives. Preserve the macro-free include path and clean-install
-consumer tests. Do not describe this extraction as a whole-LibDSL bundle.
+consumer tests. Do not describe either extraction as a whole-LibDSL bundle.
+
+Satie's `include/DSLtk.hpp` is the source of truth for a second, DSL-toolkit
+facility: seven composable CRTP mixins behind `DSL<Derived, Features...>`.
+SMTLIB2 sources those facilities from `firestone/libdsl/LibDSL.hpp`, not from
+satie. `amalgam8/extract_libdsl.py` produces `generated_libdsl.hpp`, a
+reviewed, pinned-hash C++17 extraction of just the seven mixin ranges in the
+distinct namespace `smtlib2::detail::firestone_dsl` (with the bundled MIT
+notice); C++20-only subsystems and class-type NTTP string tags are omitted and
+documented. `dsl.hpp` (included by the umbrella) composes the mixins into
+`smtlib2::dsl::TermDSL`/`Cost` — a tagged Boolean-term DSL with a terminating,
+sound canonicalization rewrite system, composable predicates, pattern dispatch,
+width-literal parsing and fused numeric expressions. It is a building block,
+NOT a solver, and changes no `Session`/`check-sat` path. Both generated headers
+are reproduced by the opt-in `smtlib2_regenerate_firestone` CMake target, which
+verifies them against pinned source hashes; `tests/gen_libdsl.cpp` and
+`tests/dsl.cpp` cover them. Avoid duplicating or redefining Firestone
+namespaces when mixing these generated bundles (`firestone_frontend` vs
+`firestone_dsl`).
 
 ## Implementation sequence
 

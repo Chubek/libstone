@@ -11,6 +11,7 @@
 #include "theory.hpp"
 #include "bitvector.hpp"
 #include "builder.hpp"
+#include "dsl.hpp"
 #include "protocol.hpp"
 
 #if defined(SMTLIB2_CLI) && defined(SMTLIB2_REPL)

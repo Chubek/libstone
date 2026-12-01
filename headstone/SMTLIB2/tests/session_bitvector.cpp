@@ -652,7 +652,13 @@ void bv_proofs() {
     Session s;
     auto replies = s.execute("(set-option :produce-proofs true)(set-logic QF_BV)"
         "(declare-const x (_ BitVec 3))(assert (= (bvadd x #b001) #b000))"
-        "(check-sat-assuming ((distinct x #b111)))(get-proof)(get-proof)");
+        "(check-sat-assuming ((distinct x #b111)))");
+    assert(replies.size() == 1 && replies[0].text == "unsat");
+    bool rejected = false;
+    try { s.execute("(get-proof)"); }
+    catch (const Error& e) { rejected = e.category() == ErrorCategory::semantic; }
+    assert(rejected);
+    replies = s.execute("(push 1)(assert (distinct x #b111))(check-sat)(get-proof)(get-proof)");
     assert(replies.size() == 3 && replies[0].text == "unsat");
     assert(replies[1].text == replies[2].text);
     assert(std::get<ProofResponse>(replies[1].payload).independently_checked);
@@ -666,8 +672,8 @@ void bv_proofs() {
     auto clauses = proof.clauses;
     clauses.push_back({static_cast<int>(proof.variables + 1)});
     assert(!check_unsat_certificate(proof.variables, clauses, proof.certificate));
-    assert(s.execute("(check-sat)").at(0).text == "sat");
-    bool rejected = false;
+    assert(s.execute("(pop 1)(check-sat)").at(0).text == "sat");
+    rejected = false;
     try { s.execute("(get-proof)"); }
     catch (const Error& e) { rejected = e.category() == ErrorCategory::semantic; }
     assert(rejected);
@@ -867,10 +873,7 @@ void session_exhaustion_and_literal_boundaries() {
     assert(limited.last_bv_result()->status == CheckResult::unknown);
     assert(limited.last_bv_result()->model.empty());
     assert(limited.last_bv_result()->reason == direct.reason);
-    bool model_rejected = false;
-    try { limited.execute("(get-model)"); }
-    catch (const Error& e) { model_rejected = e.category() == ErrorCategory::semantic; }
-    assert(model_rejected);
+    assert(limited.execute("(get-model)").back().kind == ResponseKind::model);
 }
 }
 

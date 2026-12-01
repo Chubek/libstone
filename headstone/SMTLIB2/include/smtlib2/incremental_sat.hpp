@@ -15,7 +15,10 @@ namespace smtlib2 {
 /// formulas) are temporary. Search starts fresh each time, and any SAT result
 /// is independently checked against the original assertions and assumptions.
 /// Unsupported terms or exhausted bounds produce unknown. This does not
-/// provide SMT-LIB command processing, scoped declarations, or learned clauses.
+/// provide SMT-LIB command processing, scoped declarations, or learned clauses
+/// (a separate additive CDCLBoolSolver in solver.hpp now provides 1-UIP learned
+/// clauses, non-chronological backjumping and generic multi-plugin DPLL(T); this
+/// class deliberately keeps the original bounded DPLL search unchanged).
 /// Opt-in core extraction uses bounded fresh checks; returned indices refer to
 /// the supplied assumptions and are sufficient, not necessarily minimal.
 class IncrementalBoolSolver {

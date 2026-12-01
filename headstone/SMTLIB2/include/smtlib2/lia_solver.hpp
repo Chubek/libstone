@@ -11,9 +11,10 @@ namespace smtlib2 {
 /// with explicit inclusive bounds that are part of the problem semantics.
 /// Coefficients and bounds are arbitrary-precision Integers; no real or host
 /// floating-point operations are used. The solver is complete for this box
-/// when its structural budget suffices, not for unbounded QF_LIA. No SMT-LIB
-/// session or BooleanTheoryPlugin invokes this API. Nonlinear arithmetic,
-/// disjunction, reals, quantifiers, and theory combinations are unsupported.
+/// when its structural budget suffices, not for unbounded QF_LIA. The Session
+/// adapter in ints.hpp extracts a box and passes it to this API. Nonlinear
+/// arithmetic, disjunction, reals, quantifiers, and theory combinations are
+/// unsupported.
 /// An UNSAT certificate enumerates every assignment by listing, in canonical
 /// lexicographic order, the index of a constraint it violates. The independent
 /// checker reconstructs assignments from the caller's problem, validates each
@@ -22,7 +23,7 @@ namespace smtlib2 {
 /// These mathematical values do not model architectural undefined behavior,
 /// unspecified values, or compiler-IR poison; those are distinct concepts.
 struct LiaBound { Integer lower, upper; };
-enum class LiaRelation { le, eq, ge };
+enum class LiaRelation { le, eq, ge, ne };
 struct LiaConstraint {
     std::vector<Integer> coefficients;
     Integer constant; // sum(coefficients[i] * x[i]) + constant relation 0
@@ -51,7 +52,7 @@ inline bool valid(const LiaProblem& p, std::size_t& work) {
     for (const auto& c : p.constraints) {
         if (!spend(work) || c.coefficients.size() != p.bounds.size()) return false;
         if (c.relation != LiaRelation::le && c.relation != LiaRelation::eq &&
-            c.relation != LiaRelation::ge) return false;
+            c.relation != LiaRelation::ge && c.relation != LiaRelation::ne) return false;
     }
     return true;
 }
@@ -67,6 +68,7 @@ inline bool holds(const LiaConstraint& c, const std::vector<Integer>& model,
     case LiaRelation::le: result = value <= 0; return true;
     case LiaRelation::eq: result = value == 0; return true;
     case LiaRelation::ge: result = value >= 0; return true;
+    case LiaRelation::ne: result = value != 0; return true;
     }
     return false;
 }

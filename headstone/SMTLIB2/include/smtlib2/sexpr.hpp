@@ -22,9 +22,8 @@ struct SExpr {
 /// lists. Diagnostics have byte spans and are sorted by position. Recovery
 /// resumes at lexical-unit boundaries, so malformed delimited text consumes
 /// through its closing delimiter or EOF. Resource errors terminate recovery.
-/// A failed node is not valid syntax and must not be executed or round-tripped;
-/// inspect failed recursively before passing a tree to another phase. Recovery
-/// does not validate typed command grammar or execute any commands.
+/// A failed node is not valid syntax; print() rejects a tree containing one.
+/// Recovery does not validate typed command grammar or execute any commands.
 inline std::vector<SExpr> parse(std::string_view input, Limits limits = {}) {
     auto tokens = lex(input, limits); std::vector<SExpr> roots;
     std::vector<SExpr> stack;
@@ -117,6 +116,7 @@ inline RecoveryResult parse_recover(std::string_view input, Limits limits = {}) 
     return result;
 }
 inline std::string print(const SExpr& e) {
+    if (e.failed) throw Error(e.span, "cannot print an incomplete or invalid S-expression", ErrorCategory::syntax);
     if (!e.is_list) return e.atom;
     std::string result = "(";
     struct Frame { const SExpr* list; std::size_t next = 0; };
@@ -130,6 +130,8 @@ inline std::string print(const SExpr& e) {
         }
         if (frame.next != 0) result += ' ';
         const auto& child = frame.list->children[frame.next++];
+        if (child.failed)
+            throw Error(child.span, "cannot print an incomplete or invalid S-expression", ErrorCategory::syntax);
         if (child.is_list) {
             result += '(';
             stack.push_back({&child});

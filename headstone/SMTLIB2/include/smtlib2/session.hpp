@@ -7,8 +7,10 @@
 #include "logic.hpp"
 #include <algorithm>
 #include <array>
+#include <fstream>
 #include <limits>
 #include <map>
+#include <memory>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -71,12 +73,13 @@ struct Response {
 /// @implstring The concrete input is parsed as a batch before dispatch; each
 /// command is then syntax-checked and executed in order. `check-sat-assuming`
 /// accepts arbitrary Boolean terms, not just propositional literals. Unsat
-/// assumption and core queries are reduced by bounded deletion rechecks, so
-/// the returned sets are locally minimal, not globally minimal. Replies are
+/// assumption and core queries use bounded deletion rechecks. Exhaustion can
+/// leave a larger sufficient subset. Replies are
 /// gated by the individual options `:produce-models`, `:produce-assertions`,
 /// `:produce-assignments`, `:produce-unsat-assumptions`, `:produce-unsat-cores`
 /// and `:produce-proofs`; model and value queries require `:produce-models true`
-/// and a current sat result, otherwise they raise a semantic error.
+/// and a current sat or unknown check. After unknown, the fallback model
+/// interprets declared symbols but is not a satisfying witness.
 /// `get-assignment` is gated by `:produce-assignments` alone and keeps a private
 /// model for that query even when model production is false. The seven standard
 /// info flags are answered; `:assertion-stack-levels` reports the current
@@ -88,18 +91,19 @@ struct Response {
 /// restores defaults, clears declarations, logic, names and the stack;
 /// `reset-assertions` keeps options and first-level declarations, but removes
 /// declarations from popped levels unless `:global-declarations` is true.
-/// `:interactive-mode` is recorded and reported but
-/// gates nothing, while `:verbosity` and `:random-seed` accept numerals. The
+/// `:interactive-mode` is an alias for `:produce-assertions`, while
+/// `:verbosity` and `:random-seed` accept numerals. The
 /// constructor's `max_variables` bounds Boolean declarations and, for QF_BV,
-/// the number of referenced bits (also capped at 64). Boolean model responses include declared constants and normalized
-/// defined functions, with free constants replaced by their values to avoid
-/// parameter capture. Nonrecursive QF_BV definitions with Bool and 1..64-bit
+/// the number of referenced bits (also capped at 64). Boolean model responses
+/// print user-declared constants; the typed payload also exposes normalized
+/// nonrecursive definitions with free constants replaced by their values.
+/// Nonrecursive QF_BV definitions with Bool and 1..64-bit
 /// parameters are expanded into simultaneous lets in the BV tape model; QF_LIA
 /// definitions and QF_BV recursion remain unsupported. `:named` annotations are
-/// accepted only in assertions, must be closed terms of any supported sort, and
-/// use names that are fresh in the current signature and unique among active
-/// named terms; names from popped or reset scopes may be reused. They are
-/// peeled for execution but kept in
+/// expanded as scoped nullary definitions in Boolean and QF_BV assertions,
+/// nonrecursive definitions, and term queries. QF_LIA tracks assertion labels only.
+/// The terms must be closed and their names fresh in the current signature.
+/// Annotations are peeled for execution but kept in
 /// `get-assertions`; their labels drive `get-assignment` and
 /// `get-unsat-core`. `get-proof` emits a solver-specific CNF refutation only
 /// when an independently checked certificate exists, including for QF_BV.
@@ -109,22 +113,23 @@ struct Response {
 /// the accepted executable fragments; their type checkers reject all other
 /// sorts and terms. Omitted logic uses the legacy unchecked Boolean default;
 /// `LogicMode::require_explicit` requires set-logic before context commands.
-/// Boolean recursive definitions unfold up to 32 calls; exhausted unfolding
-/// raises resource_limit; only one recursive definition is supported, model
-/// rendering and subsequent definitions are unsupported while it is active.
+/// One Boolean recursive definition is supported. If bounded unfolding cannot
+/// establish a total interpretation, checks return unknown and no model is
+/// reported. Exhausted unfolding in a term raises resource_limit.
 /// Sort declarations are nominal and capped at arity 128; aliases can resolve
 /// to Bool, but no non-Boolean theory is enabled. QF_BV sort declarations and
-/// datatypes are unsupported. Output channels accept only their default names: `"stdout"` for regular
-/// responses and `"stderr"` for diagnostics. Other strings are unsupported;
-/// the library never opens files or redirects process streams. Direct execution
-/// returns responses and throws errors; a protocol driver maps both defaults to
-/// its caller-supplied output stream. Channels can be set at any time and reset
-/// restores their defaults. General theories and full logic coverage are
+/// datatypes are unsupported. By default channel options accept only `"stdout"`
+/// and `"stderr"` respectively. `enable_file_output_channels` allows scripts to
+/// select files opened in append mode; drivers use the supplied fallback
+/// streams when no file is selected. Reset restores the default channels.
+/// Direct execution returns responses and throws errors. General theories and full logic coverage are
 /// unsupported. QF_LIA accepts conjunctions of affine comparisons over Int
-/// constants with syntactically inferred unit-coefficient finite bounds. It
-/// invokes a per-check BooleanTheoryPlugin on the conjunction; other Boolean
-/// combinations are validated but incomplete, unsupported arithmetic operators
-/// are rejected, and incomplete boxes and exhausted checks return unknown. SAT witnesses and finite-box UNSAT
+/// constants with finite bounds inferred from single-variable comparisons. It
+/// invokes a per-check BooleanTheoryPlugin on the conjunction. Unbounded
+/// coordinates can contribute to a validated SAT witness; exhaustion of a
+/// guessed box gives unknown unless inferred bounds contradict each other.
+/// Other Boolean combinations are validated but incomplete and unsupported
+/// arithmetic operators are rejected. SAT witnesses and finite-box UNSAT
 /// certificates are independently checked; source translation is trusted.
 /// QF_LIA proof output describes the independently checked finite-box problem
 /// and enumeration witnesses; it does not certify source translation or bound
@@ -137,20 +142,35 @@ struct Response {
 /// commands run after a failure. Commands after `exit`, a pop beyond the base
 /// level, and phase/precondition violations are semantic errors. `exit` is
 /// terminal. A protocol driver may override the reported value to describe its
-/// own stricter error policy. `get-unsat-assumptions` requires the immediately
-/// preceding check to have been check-sat-assuming; a locally minimal subset
-/// of the original assumption terms is echoed.
+/// own stricter error policy. `get-unsat-assumptions` echoes a sufficient subset
+/// of the last unsat check's assumptions, including the empty list for
+/// `check-sat`. Proof and core queries require an empty assumption list.
 class Session {
 public:
     explicit Session(std::size_t max_variables = BoolSolver::default_max_variables,
-                     SatLimits limits = {}, LogicMode logic_mode = LogicMode::compatibility)
-        : max_variables_(max_variables), limits_(limits), logic_mode_(logic_mode) {}
+                     SatLimits limits = {}, LogicMode logic_mode = LogicMode::compatibility,
+                     SyntaxMode syntax_mode = SyntaxMode::compatible)
+        : max_variables_(max_variables), limits_(limits), logic_mode_(logic_mode),
+          syntax_mode_(syntax_mode) {}
     explicit Session(LogicMode logic_mode)
         : Session(BoolSolver::default_max_variables, {}, logic_mode) {}
+    explicit Session(SyntaxMode syntax_mode)
+        : Session(BoolSolver::default_max_variables, {},
+                  syntax_mode == SyntaxMode::smtlib26 ? LogicMode::require_explicit : LogicMode::compatibility,
+                  syntax_mode) {}
 
     // A null pointer means compatibility execution without an explicit logic.
     const LogicCapabilities* selected_logic() const noexcept { return logic_; }
     LogicMode logic_mode() const noexcept { return logic_mode_; }
+    SyntaxMode syntax_mode() const noexcept { return syntax_mode_; }
+    // Enable only when the script is allowed to create and append to files.
+    void enable_file_output_channels() noexcept { file_output_channels_ = true; }
+    std::ostream& regular_output(std::ostream& fallback) noexcept {
+        return regular_channel_.file ? *regular_channel_.file : fallback;
+    }
+    std::ostream& diagnostic_output(std::ostream& fallback) noexcept {
+        return diagnostic_channel_.file ? *diagnostic_channel_.file : fallback;
+    }
 
     std::vector<Response> execute(std::string_view source, Limits limits = {}) {
         auto commands = parse(source, detail::session_input_limits(limits));
@@ -165,7 +185,7 @@ public:
                 if (!room) throw std::length_error("too many SMT-LIB responses");
                 responses.reserve(responses.size() + std::min(room, std::max(responses.size(), std::size_t{1})));
             }
-            auto response = run(make_command(std::move(command)));
+            auto response = run(make_command(std::move(command), syntax_mode_));
             if (response) responses.push_back(std::move(*response));
         }
         return responses;
@@ -185,11 +205,11 @@ private:
         SExpr source;                    // as asserted, including annotations
         SExpr term;                      // executable: normalized (Bool) or peeled (BV)
         std::vector<std::string> names;  // top-level :named labels
-        std::vector<NamedTerm> named;    // every named subterm
     };
     struct Frame {
         std::vector<std::string> names;
         std::vector<std::string> sort_names;
+        std::vector<std::string> named_definitions;
         std::vector<Assertion> assertions;
     };
     struct Options {
@@ -201,7 +221,6 @@ private:
         bool produce_unsat_cores = false;
         bool produce_proofs = false;
         bool global_declarations = false;
-        bool interactive_mode = false;
     };
     struct BVDefinition {
         std::vector<std::pair<std::string, unsigned>> parameters; // canonical name, width (0 = Bool)
@@ -215,7 +234,6 @@ private:
         std::vector<SExpr> assumptions;
         std::vector<SExpr> proof_assumptions; // normalized assumptions of the last Boolean check
         bool current = false;
-        bool assuming = false;
         std::optional<bv_solver::Result> bv;
         std::map<std::string, Integer> integers;
         CheckResult status() const noexcept { return bv ? bv->status : result.status; }
@@ -284,6 +302,12 @@ private:
         for (const auto& child : e.children) collect_named(child, out);
     }
     static const char* print_bool(bool value) { return value ? "true" : "false"; }
+    static void require_user_name(std::string_view name, Span span) {
+        if (!name.empty() && (name.front() == '.' || name.front() == '@')
+            && std::all_of(name.begin(), name.end(), detail::lex_symbol_char))
+            throw Error(span, "symbol prefix is reserved: " + std::string(name),
+                        ErrorCategory::semantic);
+    }
     static std::string int_literal(const Integer& value) {
         return value < 0 ? "(- " + (-value).to_string() + ")" : value.to_string();
     }
@@ -388,7 +412,6 @@ private:
         last_.assumptions.clear();
         last_.proof_assumptions.clear();
         last_.current = false;
-        last_.assuming = false;
         last_.bv.reset();
         last_.assignment_model.clear();
         last_.bv_assignment_model.clear();
@@ -415,6 +438,32 @@ private:
     static const char* channel_default(std::string_view keyword) noexcept {
         return keyword == ":regular-output-channel" ? "\"stdout\"" : "\"stderr\"";
     }
+    struct OutputChannel {
+        std::string spelling;
+        std::string path;
+        std::unique_ptr<std::ofstream> file;
+
+        OutputChannel() = default;
+        OutputChannel(std::string spelling, std::string path)
+            : spelling(std::move(spelling)), path(std::move(path)),
+              file(std::make_unique<std::ofstream>(this->path, std::ios::binary | std::ios::app)) {}
+        OutputChannel(const OutputChannel& other) : spelling(other.spelling), path(other.path) {
+            if (other.file) {
+                file = std::make_unique<std::ofstream>(path, std::ios::binary | std::ios::app);
+                if (!*file) throw std::ios_base::failure("cannot reopen copied output channel");
+            }
+        }
+        OutputChannel(OutputChannel&&) noexcept = default;
+        OutputChannel& operator=(OutputChannel next) noexcept {
+            spelling.swap(next.spelling);
+            path.swap(next.path);
+            file.swap(next.file);
+            return *this;
+        }
+    };
+    OutputChannel& output_channel(std::string_view keyword) noexcept {
+        return keyword == ":regular-output-channel" ? regular_channel_ : diagnostic_channel_;
+    }
     static bool word(const SExpr& e, std::string_view text) {
         return !e.is_list && (e.kind == TokenKind::atom || e.kind == TokenKind::reserved)
             && e.atom == text;
@@ -428,12 +477,6 @@ private:
         out.atom = std::move(text);
         out.span = span;
         return out;
-    }
-    static SExpr symbol_token(const std::string& key, Span span) {
-        auto spelling = symbol_spelling(key);
-        return token(spelling.size() >= 2 && spelling.front() == '|'
-                         ? TokenKind::quoted_symbol : TokenKind::atom,
-                     std::move(spelling), span);
     }
     unsigned bv_sort_width(const SyntaxArena& arena, SortSyntaxId id) const {
         const auto& sort = arena[id];
@@ -482,7 +525,7 @@ private:
             SExpr binding;
             binding.is_list = true;
             binding.span = span;
-            binding.children.push_back(symbol_token(definition.parameters[i].first, span));
+            binding.children.push_back(token(TokenKind::atom, definition.parameters[i].first, span));
             binding.children.push_back(arguments[i]);
             bindings.children.push_back(std::move(binding));
         }
@@ -494,25 +537,33 @@ private:
         out.children.push_back(definition.body);
         return out;
     }
+    using BVLocals = std::map<std::string, std::string>;
+    static std::string bv_local(std::size_t depth, std::size_t index) {
+        // A NUL cannot occur in a lexer-produced symbol, so expansion cannot
+        // capture a free user symbol at either the definition or call site.
+        return '\0' + std::to_string(depth) + ':' + std::to_string(index);
+    }
     // Nonrecursive definitions become simultaneous lets in the BV tape model.
-    // Locally bound names shadow definition names; RHSs see the outer scope.
-    SExpr inline_bv(const SExpr& e, const std::set<std::string>& shadowed,
-                    Span use, std::size_t depth = 0) const {
+    // Rename local binders before inserting previously expanded definitions.
+    SExpr inline_bv(const SExpr& e, const BVLocals& locals,
+                    const bv_solver::Environment& typing, Span use, std::size_t depth = 0) const {
         if (depth > 256)
             throw Error(e.span, "BV definition expansion limit exceeded",
                         ErrorCategory::resource_limit);
         if (!e.is_list) {
             if (e.kind == TokenKind::atom || e.kind == TokenKind::quoted_symbol) {
-                const auto key = bool_elaboration::symbol_view(e, e.span);
-                const auto found = bv_definitions_.find(std::string(key));
-                if (found != bv_definitions_.end() && !shadowed.count(std::string(key))
-                    && found->second.parameters.empty())
+                const auto key = bool_symbol(e);
+                const auto local = locals.find(key);
+                if (local != locals.end())
+                    return token(TokenKind::atom, local->second, e.span);
+                const auto found = bv_definitions_.find(key);
+                if (found != bv_definitions_.end() && found->second.parameters.empty())
                     return found->second.body;
             }
             return e;
         }
         if (e.children.empty()) return e;
-        if (annotation(e)) return inline_bv(e.children[1], shadowed, use, depth + 1);
+        if (annotation(e)) return inline_bv(e.children[1], locals, typing, use, depth + 1);
         if (form(e, "forall") || form(e, "exists") || form(e, "match")
             || form(e, "par") || form(e, "as"))
             throw Error(e.span, "unsupported QF_BV term form in a definition",
@@ -521,49 +572,61 @@ private:
             if (e.children.size() != 3 || !e.children[1].is_list)
                 throw Error(e.span, "expected (let ((symbol term) ...) term)",
                             ErrorCategory::syntax);
-            auto nested = shadowed;
+            auto nested = locals;
+            auto nested_typing = typing;
             std::set<std::string> added;
-            for (const auto& binding : e.children[1].children) {
-                if (!binding.is_list || binding.children.empty())
+            auto out = e;
+            for (auto& binding : out.children[1].children) {
+                if (!binding.is_list || binding.children.size() != 2)
                     throw Error(binding.span, "expected (symbol term) binding",
                                 ErrorCategory::syntax);
-                const auto key = bool_elaboration::symbol_view(binding.children[0], binding.children[0].span);
-                if (bv_solver::builtin(key) || !added.insert(std::string(key)).second)
+                const auto key = bool_symbol(binding.children[0]);
+                if (bv_solver::builtin(key) || !added.insert(key).second)
                     throw Error(binding.children[0].span, "invalid or duplicate let binding: "
                                 + std::string(key), ErrorCategory::semantic);
-                nested.insert(std::string(key));
+                const auto renamed = bv_local(depth + 1, added.size());
+                nested[key] = renamed;
+                binding.children[0] = token(TokenKind::atom, renamed, binding.children[0].span);
+                binding.children[1] = inline_bv(binding.children[1], locals, typing, use, depth + 1);
+                nested_typing[renamed] = bv_width(binding.children[1], typing);
             }
-            SExpr out = e;
-            for (auto& binding : out.children[1].children)
-                binding.children[1] = inline_bv(binding.children[1], shadowed, use, depth + 1);
-            out.children[2] = inline_bv(e.children[2], nested, use, depth + 1);
+            out.children[2] = inline_bv(e.children[2], nested, nested_typing, use, depth + 1);
             return out;
         }
         const auto& head = e.children.front();
         if (!head.is_list && (head.kind == TokenKind::atom || head.kind == TokenKind::quoted_symbol)) {
-            const auto key = bool_elaboration::symbol_view(head, head.span);
-            const auto found = bv_definitions_.find(std::string(key));
-            if (found != bv_definitions_.end() && !shadowed.count(std::string(key))) {
+            const auto key = bool_symbol(head);
+            if (locals.count(key))
+                throw Error(head.span, "cannot apply a bound variable", ErrorCategory::semantic);
+            const auto found = bv_definitions_.find(key);
+            if (found != bv_definitions_.end()) {
                 if (e.children.size() - 1 != found->second.parameters.size())
                     throw Error(e.span, "wrong arity for " + std::string(key),
                                 ErrorCategory::semantic);
                 std::vector<SExpr> arguments;
-                for (std::size_t i = 1; i < e.children.size(); ++i)
-                    arguments.push_back(inline_bv(e.children[i], shadowed, use, depth + 1));
+                for (std::size_t i = 1; i < e.children.size(); ++i) {
+                    auto argument = inline_bv(e.children[i], locals, typing, use, depth + 1);
+                    if (bv_width(argument, typing) != found->second.parameters[i - 1].second)
+                        throw Error(e.children[i].span, "wrong argument sort for " + key,
+                                    ErrorCategory::semantic);
+                    arguments.push_back(std::move(argument));
+                }
                 return bv_application(found->second, arguments, use);
             }
         }
         SExpr out = e;
         for (std::size_t i = 0; i < e.children.size(); ++i) {
             if (i == 0 && head.is_list) { out.children[i] = head; continue; }
-            out.children[i] = inline_bv(e.children[i], shadowed, use, depth + 1);
+            out.children[i] = inline_bv(e.children[i], locals, typing, use, depth + 1);
         }
         return out;
     }
+    SExpr inline_bv(const SExpr& e) const { return inline_bv(e, {}, bv_environment_, e.span); }
     void define_bv(const FunctionDefinitionSyntax& definition, const SyntaxArena& arena,
                    const SExpr& source) {
         const auto& signature = definition.signature;
         auto name = signature.symbol.name();
+        require_user_name(name, signature.symbol.span);
         if (bv_solver::builtin(name) || bv_environment_.count(name)
             || bv_definitions_.count(name) || environment_.count(name)
             || int_environment_.count(name))
@@ -572,17 +635,19 @@ private:
         BVDefinition stored;
         stored.result = bv_sort_width(arena, signature.result);
         auto typing = bv_environment_;
-        std::set<std::string> seen;
+        BVLocals locals;
         for (const auto& parameter : signature.parameters) {
             auto key = parameter.symbol.name();
-            if (bv_solver::builtin(key) || !seen.insert(key).second)
+            require_user_name(key, parameter.symbol.span);
+            const auto renamed = bv_local(0, stored.parameters.size());
+            if (bv_solver::builtin(key) || !locals.emplace(key, renamed).second)
                 throw Error(parameter.symbol.span, "invalid or duplicate definition parameter: " + key,
                             ErrorCategory::semantic);
             const auto width = bv_sort_width(arena, parameter.sort);
-            stored.parameters.emplace_back(key, width);
-            typing[key] = width;
+            stored.parameters.emplace_back(renamed, width);
+            typing[renamed] = width;
         }
-        stored.body = inline_bv(strip_all_annotations(source), {}, source.span);
+        stored.body = inline_bv(strip_all_annotations(source), locals, typing, source.span);
         if (bv_width(stored.body, typing) != stored.result)
             throw Error(source.span, "define-fun body has the wrong sort", ErrorCategory::semantic);
         if (options_.global_declarations) {
@@ -606,10 +671,7 @@ private:
         if (keyword == ":produce-unsat-cores") return &Options::produce_unsat_cores;
         if (keyword == ":produce-proofs") return &Options::produce_proofs;
         if (keyword == ":global-declarations") return &Options::global_declarations;
-        // Incremental interaction is accepted and reported, but it does not
-        // enable the queries that :produce-assertions and the other production
-        // options gate individually.
-        if (keyword == ":interactive-mode") return &Options::interactive_mode;
+        if (keyword == ":interactive-mode") return &Options::produce_assertions;
         throw Error(span, "unsupported option: " + std::string(keyword), ErrorCategory::unsupported);
     }
     SExpr normalize(const SExpr& term, const std::vector<std::string>& params = {}) const {
@@ -621,6 +683,7 @@ private:
     }
     std::string new_name(const SymbolSyntax& name) const {
         auto key = name.name();
+        require_user_name(key, name.span);
         if (is_bool_builtin(key) || environment_.count(key))
             throw Error(name.span, "symbol already declared: " + name.spelling,
                         ErrorCategory::semantic);
@@ -646,32 +709,34 @@ private:
     void drop_names(const Frame& frame) {
         if (!frame.names.empty()) solver_.reset();
         for (const auto& key : frame.names) {
+            if (uncertified_recursive_ == key) uncertified_recursive_.reset();
             environment_.erase(key);
             bv_definitions_.erase(key);
             bv_environment_.erase(key);
             int_environment_.erase(key);
         }
         for (const auto& key : frame.sort_names) sorts_.erase(key);
-        // Named labels have the same scoping as the declarations produced by
-        // their inline definitions: pop/reset-assertions makes them reusable.
-        for (const auto& assertion : frame.assertions)
-            for (const auto& entry : assertion.named) named_names_.erase(entry.name);
+        if (lia_logic_)
+            for (const auto& name : frame.named_definitions) named_names_.erase(name);
     }
-    void require_sat(Span span, const char* query) const {
-        if (!options_.produce_models)
-            throw Error(span, std::string(query) + " requires :produce-models true",
+    void require_model(Span span, const char* query, bool enabled) const {
+        if (!enabled)
+            throw Error(span, std::string(query) + " requires "
+                        + (std::string_view(query) == "get-assignment"
+                           ? ":produce-assignments true" : ":produce-models true"),
                         ErrorCategory::semantic);
-        if (!last_.current || last_.status() != CheckResult::sat)
-            throw Error(span, std::string(query) + " requires a current sat result",
+        if (!last_.current || last_.status() == CheckResult::unsat)
+            throw Error(span, std::string(query) + " requires a current sat or unknown result",
                         ErrorCategory::semantic);
+        if (uncertified_recursive_)
+            throw Error(span, "no model is available for this recursive definition", ErrorCategory::unsupported);
     }
-    Reply check(std::vector<SExpr> literals = {}, bool assuming = false) {
+    Reply check(std::vector<SExpr> literals = {}) {
         const auto record_check = [&](CheckResult status, std::vector<SExpr> proof_terms) noexcept {
             if (!options_.produce_unsat_assumptions || status != CheckResult::unsat) literals.clear();
             last_.assumptions = std::move(literals);
             last_.proof_assumptions = std::move(proof_terms);
             last_.current = true;
-            last_.assuming = assuming;
             phase_ = Phase::active;
             start_mode_ = false;
         };
@@ -692,21 +757,22 @@ private:
             else if (checked == TheoryCheck::conflict && explanation == std::vector<int>{-1}) status = CheckResult::unsat;
             auto response = check_reply(status);
             std::map<std::string, Integer> model;
-            if (status == CheckResult::sat && options_.produce_models)
+            if (options_.produce_models && status != CheckResult::unsat)
                 for (std::size_t i = 0; i < plugin.problem().names.size(); ++i)
-                    model.emplace(plugin.problem().names[i], plugin.result().model[i]);
+                    model.emplace(plugin.problem().names[i],
+                                  status == CheckResult::sat ? plugin.result().model[i] : Integer(0));
+            executable = literals;
             last_.result = {status, {}};
             last_.assignment_model.clear();
             last_.bv_assignment_model.clear();
             last_.integers = std::move(model);
             last_.bv.reset();
-            executable = literals;
             record_check(status, std::move(executable));
             return response;
         }
         if (bv_logic_) {
             for (const auto& literal : literals) {
-                auto expanded = inline_bv(strip_all_annotations(literal), {}, literal.span);
+                auto expanded = inline_bv(strip_all_annotations(literal));
                 if (bv_width(expanded, bv_environment_) != 0)
                     throw Error(literal.span, "check-sat-assuming requires Boolean terms",
                                 ErrorCategory::semantic);
@@ -718,17 +784,28 @@ private:
             auto solved = bv_solver::check(bv_environment_, terms,
                                            std::min<std::size_t>(64, max_variables_), limits_.max_work);
             const auto status = solved.status;
-            if (status == CheckResult::sat && options_.produce_assignments)
-                last_.bv_assignment_model = solved.model;
-            else last_.bv_assignment_model.clear();
+            bv_solver::Model query_model;
+            if (status == CheckResult::sat && (options_.produce_assignments || options_.produce_models))
+                query_model = solved.model;
+            else if (status == CheckResult::unknown && (options_.produce_assignments || options_.produce_models))
+                for (const auto& entry : bv_environment_) query_model.emplace(entry.first, 0);
             if (!options_.produce_models) solved.model.clear();
             auto response = check_reply(status);
             last_.bv = std::move(solved);
+            last_.bv_assignment_model = std::move(query_model);
             record_check(status, std::move(executable));
             return response;
         }
         std::vector<SExpr> terms;
-        for (const auto& literal : literals) executable.push_back(normalize(literal));
+        for (const auto& literal : literals)
+            executable.push_back(normalize(strip_all_annotations(literal)));
+        if (uncertified_recursive_) {
+            auto response = check_reply(CheckResult::unknown);
+            last_.result = {CheckResult::unknown, {}};
+            last_.assignment_model.clear();
+            record_check(CheckResult::unknown, {});
+            return response;
+        }
         terms = executable;
         std::optional<IncrementalBoolSolver> fresh;
         if (!solver_) {
@@ -748,12 +825,16 @@ private:
                                      check_reply(CheckResult::unknown)};
         auto solved = (fresh ? *fresh : *solver_).check(terms);
         const auto status = solved.status;
-        if (status == CheckResult::sat && options_.produce_assignments)
-            last_.assignment_model = solved.model;
-        else last_.assignment_model.clear();
+        BoolModel query_model;
+        if (status == CheckResult::sat && (options_.produce_assignments || options_.produce_models))
+            query_model = solved.model;
+        else if (status == CheckResult::unknown && (options_.produce_assignments || options_.produce_models))
+            for (const auto& entry : environment_)
+                if (!entry.second.body) query_model.emplace(entry.first, false);
         if (!options_.produce_models) solved.model.clear();
         if (fresh) solver_.emplace(std::move(*fresh));
         last_.result = std::move(solved);
+        last_.assignment_model = std::move(query_model);
         record_check(status, std::move(executable));
         return std::move(replies[status == CheckResult::sat ? 0 : status == CheckResult::unsat ? 1 : 2]);
     }
@@ -805,7 +886,7 @@ private:
         return result;
     }
     Reply model(Span span) const {
-        require_sat(span, "get-model");
+        require_model(span, "get-model", options_.produce_models);
         if (lia_logic_) {
             IntModelResponse payload{last_.integers};
             std::string text = "(";
@@ -816,7 +897,7 @@ private:
         std::string text = "(";
         if (last_.bv) {
             BVModelResponse payload;
-            for (const auto& entry : last_.bv->model) {
+            for (const auto& entry : last_.bv_assignment_model) {
                 const auto w = bv_environment_.at(entry.first);
                 payload.bindings.emplace(entry.first, BVBinding{w, entry.second});
                 text += "\n  (define-fun " + symbol_spelling(entry.first) + " () "
@@ -825,29 +906,20 @@ private:
             }
             return Response{text + "\n)", ResponseKind::model, std::move(payload)};
         }
-        ModelResponse payload{last_.result.model, {}};
+        ModelResponse payload{last_.assignment_model, {}};
         for (const auto& entry : payload.bindings)
             text += "\n  (define-fun " + symbol_spelling(entry.first)
                  + " () Bool " + print_bool(entry.second) + ")";
         for (const auto& entry : environment_) {
-            if (!entry.second.body) continue;
-            if (entry.second.recursive)
-                throw Error(span, "model for recursive definitions is unsupported",
-                            ErrorCategory::unsupported);
+            if (!entry.second.body || entry.second.recursive) continue;
             auto body = model_definition_body(*entry.second.body, payload.bindings);
-            text += "\n  (define-fun " + symbol_spelling(entry.first) + " (";
-            for (std::size_t i = 0; i < entry.second.parameters.size(); ++i) {
-                if (i) text += ' ';
-                text += "(" + symbol_spelling(entry.second.parameters[i]) + " Bool)";
-            }
-            text += ") Bool " + print(body) + ")";
             payload.definitions.push_back({entry.first, entry.second.parameters, std::move(body)});
         }
         text += "\n)";
         return Response{std::move(text), ResponseKind::model, std::move(payload)};
     }
     Reply values(const SExpr& terms) const {
-        require_sat(terms.span, "get-value");
+        require_model(terms.span, "get-value", options_.produce_models);
         if (lia_logic_) {
             IntValuesResponse payload;
             std::string text = "(";
@@ -867,9 +939,9 @@ private:
             BVValuesResponse payload;
             std::string text = "(";
             for (const auto& term : terms.children) {
-                const auto expanded = inline_bv(strip_all_annotations(term), {}, term.span);
+                const auto expanded = inline_bv(strip_all_annotations(term));
                 const auto w = bv_width(expanded, bv_environment_);
-                const auto v = bv_value(expanded, bv_environment_, last_.bv->model);
+                const auto v = bv_value(expanded, bv_environment_, last_.bv_assignment_model);
                 if (!payload.bindings.empty()) text += ' ';
                 text += "(" + print(term) + " " + bv_solver::literal(w, v) + ")";
                 payload.bindings.emplace_back(term, BVBinding{w, v});
@@ -879,9 +951,9 @@ private:
         ValuesResponse payload;
         std::string text = "(";
         for (const auto& term : terms.children) {
-            const auto normalized = normalize(term);
+            const auto normalized = normalize(strip_all_annotations(term));
             bool value = false;
-            if (!BoolSolver::evaluate(normalized, last_.result.model, value))
+            if (!BoolSolver::evaluate(normalized, last_.assignment_model, value))
                 throw Error(term.span, "cannot evaluate term in model", ErrorCategory::semantic);
             if (!payload.bindings.empty()) text += ' ';
             text += "(" + print(term) + " " + print_bool(value) + ")";
@@ -897,11 +969,14 @@ private:
         else if (key.spelling == ":error-behavior") value = "continued-execution";
         else if (key.spelling == ":smt-lib-version") value = "2.6";
         else if (key.spelling == ":all-statistics") {
-            if (!last_.current || (last_.status() != CheckResult::sat
-                                   && last_.status() != CheckResult::unsat))
-                throw Error(key.span, "all-statistics requires a sat or unsat check result",
+            if (!last_.current)
+                throw Error(key.span, "all-statistics requires a current check result",
                             ErrorCategory::semantic);
-            value = "()";
+            std::size_t assertions = 0;
+            for (const auto& frame : frames_) assertions += frame.assertions.size();
+            value = std::to_string(assertions);
+            return Response{"(:assertion-count " + value + ")", ResponseKind::info,
+                            InfoResponse{":assertion-count", value}};
         }
         else if (key.spelling == ":assertion-stack-levels")
             value = std::to_string(frames_.size() - 1);
@@ -945,12 +1020,27 @@ private:
             if (!value || value->is_list || value->kind != TokenKind::string_literal)
                 throw Error(value ? value->span : key_span, "expected string output channel",
                             ErrorCategory::syntax);
-            if (value->atom != channel_default(attribute.keyword))
+            auto reply = success(options_.print_success);
+            auto& channel = output_channel(attribute.keyword);
+            if (value->atom == channel_default(attribute.keyword)) {
+                channel = {};
+                return reply;
+            }
+            if (!file_output_channels_)
                 throw Error(value->span, "output channel redirection is not supported",
                             ErrorCategory::unsupported);
-            // The only accepted value is the stored default; neither the session
-            // nor its driver owns a destination for an arbitrary channel name.
-            return success(options_.print_success);
+            std::string path;
+            for (std::size_t i = 1; i + 1 < value->atom.size(); ++i) {
+                if (value->atom[i] == '\0')
+                    throw Error(value->span, "output channel filename contains NUL", ErrorCategory::semantic);
+                path += value->atom[i];
+                if (value->atom[i] == '"') ++i;
+            }
+            OutputChannel selected{value->atom, std::move(path)};
+            if (!*selected.file)
+                throw Error(value->span, "cannot open output channel", ErrorCategory::semantic);
+            channel = std::move(selected);
+            return reply;
         }
         if (numeric_option(attribute.keyword)) {
             if (attribute.keyword == ":random-seed" && !start_mode_)
@@ -959,9 +1049,8 @@ private:
             if (!value || value->is_list || value->kind != TokenKind::numeral)
                 throw Error(value ? value->span : key_span, "expected numeral option value",
                             ErrorCategory::syntax);
-            (void)number(NumeralSyntax{value->atom, value->span});
             auto reply = success(options_.print_success);
-            numeric_options_[attribute.keyword] = value->atom;
+            numeric_options_.insert_or_assign(attribute.keyword, std::string(value->atom));
             return reply;
         }
         const auto member = option(attribute.keyword, key_span);
@@ -991,6 +1080,7 @@ private:
         for (const auto& param : signature.parameters) {
             require_bool_sort(arena, param.sort);
             auto key = param.symbol.name();
+            require_user_name(key, param.symbol.span);
             bool_elaboration::require_bindable(key, param.symbol.span);
             if (!seen.insert(key).second)
                 throw Error(param.symbol.span, "duplicate function parameter",
@@ -1014,7 +1104,17 @@ private:
             } catch (const UnsupportedBool& e) {
                 throw Error(e.span(), e.what(), e.category());
             }
+            validation[name] = BoolDefinition{params, source, true};
+            std::optional<std::string> uncertified;
+            try {
+                (void)normalize_bool(source, validation, params);
+            } catch (const UnsupportedBool& e) {
+                if (e.category() != ErrorCategory::resource_limit)
+                    throw Error(e.span(), e.what(), e.category());
+                uncertified = name;
+            }
             declare(std::move(name), BoolDefinition{std::move(params), source, true});
+            uncertified_recursive_ = std::move(uncertified);
         } else {
             // Store a normalized snapshot as before; it cannot safely refer to
             // a recursive body whose expansion depends on future arguments.
@@ -1028,6 +1128,7 @@ private:
     }
     void add_sort(const SymbolSyntax& symbol, SortDefinition definition) {
         const auto key = symbol.name();
+        require_user_name(key, symbol.span);
         if (key == "Bool" || key == "BitVec" || sorts_.count(key))
             throw Error(symbol.span, "sort already declared: " + key, ErrorCategory::semantic);
         auto inserted = sorts_.emplace(key, std::move(definition));
@@ -1084,18 +1185,19 @@ private:
             sorts_.clear();
             status_.reset();
             numeric_options_.clear();
+            uncertified_recursive_.reset();
             declarations_made_ = false;
             phase_ = Phase::configuring;
             start_mode_ = true;
         } else {
             // Popped levels lose their declarations; the first level cannot be
             // popped, so its declarations survive reset-assertions. Only its
-            // assertions and their named labels are removed.
+            // assertions are removed.
             for (std::size_t i = 1; i < frames_.size(); ++i) drop_names(frames_[i]);
-            for (const auto& assertion : frames_.front().assertions)
-                for (const auto& entry : assertion.named) named_names_.erase(entry.name);
+            if (lia_logic_) named_names_.clear();
             Frame first = std::move(frames_.front());
             first.assertions.clear();
+            if (lia_logic_) first.named_definitions.clear();
             frames_.resize(1);
             frames_.front() = std::move(first);
         }
@@ -1116,8 +1218,8 @@ private:
     }
     Reply unsat_assumptions(Span span) const {
         if (!options_.produce_unsat_assumptions || !last_.current
-            || last_.status() != CheckResult::unsat || !last_.assuming)
-            throw Error(span, "get-unsat-assumptions requires enabled production and a current unsat assumption check",
+            || last_.status() != CheckResult::unsat)
+            throw Error(span, "get-unsat-assumptions requires enabled production and a current unsat result",
                         ErrorCategory::semantic);
         const auto base = assertion_terms();
         std::vector<std::size_t> indices;
@@ -1136,24 +1238,25 @@ private:
         return Response{print_list(reduced), ResponseKind::unsat_assumptions,
                         UnsatAssumptionsResponse{reduced}};
     }
-    // SMT-LIB 2.6 allows :named on any closed subterm in a command argument;
-    // this implementation expands named terms only in assertions. Other
-    // positions are rejected explicitly rather than silently ignored.
     static void reject_named_annotations(const SExpr& e, Span span) {
-        if (!e.is_list) return;
-        for (const auto& child : e.children) {
-            if (!child.is_list && child.kind == TokenKind::keyword && child.atom == ":named")
-                throw Error(span, ":named annotations outside assertions are unsupported",
-                            ErrorCategory::unsupported);
-            reject_named_annotations(child, span);
-        }
+        std::vector<NamedTerm> entries;
+        collect_named(e, entries);
+        if (!entries.empty())
+            throw Error(span, ":named annotations are unsupported in this command",
+                        ErrorCategory::unsupported);
     }
-    void require_closed_named(const SExpr& term, const std::set<std::string>& bound,
-                              Span use) const {
-        // A :named term may have any supported sort; only closed Boolean labels
-        // are reported by get-assignment. The elaboration below proves closure
-        // and well-sortedness with bound names removed from the signature.
-        const auto plain = strip_all_annotations(term);
+    void add_inline_definition(const NamedTerm& entry, const std::set<std::string>& bound,
+                               std::set<std::string>& staged) {
+        const auto& plain = entry.term;
+        const auto use = plain.span;
+        require_user_name(entry.name, use);
+        if (lia_logic_ ? (is_bool_builtin(entry.name) || named_names_.count(entry.name)
+                          || int_environment_.count(entry.name))
+                       : bv_logic_ ? (bv_solver::builtin(entry.name) || bv_definitions_.count(entry.name)
+                                      || bv_environment_.count(entry.name))
+                                   : (is_bool_builtin(entry.name) || environment_.count(entry.name)))
+            throw Error(use, ":named label is not fresh: " + entry.name, ErrorCategory::semantic);
+        staged.insert(entry.name);
         if (lia_logic_) {
             auto env = int_environment_;
             for (const auto& name : bound) env.erase(name);
@@ -1172,7 +1275,11 @@ private:
             auto env = bv_environment_;
             for (const auto& name : bound) env.erase(name);
             try {
-                (void)bv_width(inline_bv(plain, bound, use), env);
+                BVLocals forbidden;
+                for (const auto& name : bound) forbidden.emplace(name, name);
+                auto body = inline_bv(plain, forbidden, env, use);
+                const auto width = bv_width(body, env);
+                bv_definitions_.emplace(entry.name, BVDefinition{{}, width, std::move(body)});
             } catch (const Error& e) {
                 if (e.category() == ErrorCategory::semantic)
                     throw Error(e.span(), ":named term must be closed and well-sorted: "
@@ -1182,7 +1289,10 @@ private:
         } else {
             auto env = environment_;
             for (const auto& name : bound) env.erase(name);
-            try { (void)normalize_bool(plain, env); }
+            try {
+                auto body = normalize_bool(plain, env);
+                environment_.emplace(entry.name, BoolDefinition{{}, std::move(body)});
+            }
             catch (const UnsupportedBool& e) { throw Error(e.span(), e.what(), e.category()); }
             catch (const Error& e) {
                 if (e.category() == ErrorCategory::semantic)
@@ -1191,17 +1301,27 @@ private:
                 throw;
             }
         }
+        if (!lia_logic_ && !options_.global_declarations) frames_.back().names.push_back(entry.name);
     }
-    void validate_named_terms(const SExpr& e, const std::set<std::string>& bound,
-                              Span use) const {
-        if (!e.is_list) return;
+    void add_inline_definitions(const SExpr& e, const std::set<std::string>& bound,
+                                const std::set<std::string>& pending, std::set<std::string>& staged) {
+        if (!e.is_list) {
+            if (e.kind == TokenKind::atom || e.kind == TokenKind::quoted_symbol) {
+                const auto name = bool_symbol(e);
+                if (!lia_logic_ && pending.count(name) && !bound.count(name) && !staged.count(name))
+                    throw Error(e.span, ":named label used before its definition: " + name,
+                                ErrorCategory::semantic);
+            }
+            return;
+        }
         if (annotation(e)) {
-            bool has_named = false;
-            for (std::size_t i = 2; i < e.children.size(); ++i)
-                if (!e.children[i].is_list && e.children[i].kind == TokenKind::keyword
-                    && e.children[i].atom == ":named") has_named = true;
-            if (has_named) require_closed_named(e.children[1], bound, use);
-            validate_named_terms(e.children[1], bound, use);
+            add_inline_definitions(e.children[1], bound, pending, staged);
+            for (std::size_t i = 2; i < e.children.size(); ++i) {
+                const auto& key = e.children[i];
+                if (!key.is_list && key.kind == TokenKind::keyword && key.atom == ":named")
+                    add_inline_definition({named_value(e.children, i), strip_all_annotations(e.children[1])},
+                                          bound, staged);
+            }
             return;
         }
         if (form(e, "let") && e.children.size() == 3 && e.children[1].is_list) {
@@ -1212,8 +1332,8 @@ private:
                         binding.children[0], binding.children[0].span)));
             for (const auto& binding : e.children[1].children)
                 if (binding.is_list && binding.children.size() == 2)
-                    validate_named_terms(binding.children[1], bound, use);
-            validate_named_terms(e.children[2], nested, use);
+                    add_inline_definitions(binding.children[1], bound, pending, staged);
+            add_inline_definitions(e.children[2], nested, pending, staged);
             return;
         }
         if ((form(e, "forall") || form(e, "exists")) && e.children.size() == 3
@@ -1223,62 +1343,69 @@ private:
                 if (variable.is_list && !variable.children.empty())
                     nested.insert(std::string(bool_elaboration::symbol_view(
                         variable.children[0], variable.children[0].span)));
-            validate_named_terms(e.children[2], nested, use);
+            add_inline_definitions(e.children[2], nested, pending, staged);
             return;
         }
-        for (const auto& child : e.children) validate_named_terms(child, bound, use);
+        for (const auto& child : e.children)
+            add_inline_definitions(child, bound, pending, staged);
     }
-    void require_unique_names(const std::vector<NamedTerm>& incoming, Span span) const {
-        auto seen = named_names_;
-        for (const auto& entry : incoming) {
-            if (!seen.insert(entry.name).second)
-                throw Error(span, "duplicate :named label: " + entry.name,
-                            ErrorCategory::semantic);
-            const auto& name = entry.name;
-            if (bv_solver::builtin(name) || environment_.count(name)
-                || bv_environment_.count(name) || int_environment_.count(name)
-                || bv_definitions_.count(name) || sorts_.count(name))
-                throw Error(span, ":named label is not fresh: " + name,
+    template <class Action>
+    void with_inline_definitions(const SExpr& source, const std::vector<NamedTerm>& entries,
+                                 const std::set<std::string>& bound, Action action) {
+        if (entries.empty()) {
+            action();
+            return;
+        }
+        // Stage signature additions and roll them back if any label, or the
+        // surrounding command, fails. Existing declarations are never replaced.
+        std::set<std::string> pending;
+        std::set<std::string> staged;
+        for (const auto& entry : entries) {
+            if (!pending.insert(entry.name).second)
+                throw Error(entry.term.span, "duplicate :named label: " + entry.name,
                             ErrorCategory::semantic);
         }
-    }
-    void commit_named_names(const std::vector<NamedTerm>& incoming) {
-        std::vector<std::string> added;
+        const auto prior_names = frames_.back().names.size();
+        auto& labels = (options_.global_declarations && !lia_logic_
+                        ? frames_.front() : frames_.back()).named_definitions;
+        const auto prior_labels = labels.size();
         try {
-            for (const auto& entry : incoming)
-                if (named_names_.insert(entry.name).second) added.push_back(entry.name);
+            add_inline_definitions(source, bound, pending, staged);
+            for (const auto& entry : entries) labels.push_back(entry.name);
+            action();
         } catch (...) {
-            for (const auto& name : added) named_names_.erase(name);
+            for (const auto& name : staged) {
+                environment_.erase(name);
+                bv_definitions_.erase(name);
+            }
+            frames_.back().names.resize(prior_names);
+            labels.resize(prior_labels);
             throw;
         }
     }
     Reply assignment(Span span) const {
-        if (!options_.produce_assignments || !last_.current
-            || last_.status() != CheckResult::sat)
-            throw Error(span, "get-assignment requires :produce-assignments and a current sat result",
-                        ErrorCategory::semantic);
+        require_model(span, "get-assignment", options_.produce_assignments);
         if (lia_logic_)
             throw Error(span, "QF_LIA assignment queries are unsupported", ErrorCategory::unsupported);
         AssignmentResponse payload;
         std::string text = "(";
+        const auto record = [&](const std::string& name) {
+            bool value = false;
+            if (last_.bv) {
+                const auto& definition = bv_definitions_.at(name);
+                if (definition.result != 0) return;
+                value = bv_value(definition.body, bv_environment_, last_.bv_assignment_model) != 0;
+            } else if (!BoolSolver::evaluate(*environment_.at(name).body,
+                                             last_.assignment_model, value)) {
+                throw Error(span, "cannot evaluate named term in the current model",
+                            ErrorCategory::semantic);
+            }
+            if (!payload.bindings.empty()) text += ' ';
+            text += "(" + symbol_spelling(name) + " " + print_bool(value) + ")";
+            payload.bindings.emplace_back(name, value);
+        };
         for (const auto& frame : frames_)
-            for (const auto& assertion : frame.assertions)
-                for (const auto& entry : assertion.named) {
-                    bool value = false;
-                    if (last_.bv) {
-                        const auto expanded = inline_bv(entry.term, {}, entry.term.span);
-                        if (bv_width(expanded, bv_environment_) != 0) continue;
-                        value = bv_value(expanded, bv_environment_, last_.bv_assignment_model) != 0;
-                    } else {
-                        const auto normalized = normalize(entry.term);
-                        if (!BoolSolver::evaluate(normalized, last_.assignment_model, value))
-                            throw Error(span, "cannot evaluate named term in the current model",
-                                        ErrorCategory::semantic);
-                    }
-                    if (!payload.bindings.empty()) text += ' ';
-                    text += "(" + symbol_spelling(entry.name) + " " + print_bool(value) + ")";
-                    payload.bindings.emplace_back(entry.name, value);
-                }
+            for (const auto& name : frame.named_definitions) record(name);
         text += ")";
         return Response{std::move(text), ResponseKind::assignment, std::move(payload)};
     }
@@ -1287,6 +1414,8 @@ private:
             || last_.status() != CheckResult::unsat)
             throw Error(span, "get-unsat-core requires :produce-unsat-cores and a current unsat result",
                         ErrorCategory::semantic);
+        if (!last_.proof_assumptions.empty())
+            throw Error(span, "get-unsat-core requires a check with no assumptions", ErrorCategory::semantic);
         std::vector<SExpr> all;
         std::vector<const Assertion*> ordered;
         std::vector<std::size_t> candidates;
@@ -1305,7 +1434,7 @@ private:
             std::vector<SExpr> trial;
             for (std::size_t i = 0; i < all.size(); ++i)
                 if (keep[i]) trial.push_back(all[i]);
-            if (unsat_with(trial, last_.proof_assumptions)) candidates.erase(candidates.begin() + k);
+            if (unsat_with(trial, {})) candidates.erase(candidates.begin() + k);
             else { keep[position] = 1; ++k; }
         }
         UnsatCoreResponse payload;
@@ -1324,9 +1453,10 @@ private:
             || last_.status() != CheckResult::unsat)
             throw Error(span, "get-proof requires :produce-proofs and a current unsat result",
                         ErrorCategory::semantic);
+        if (!last_.proof_assumptions.empty())
+            throw Error(span, "get-proof requires a check with no assumptions", ErrorCategory::semantic);
         if (lia_logic_) {
             auto terms = assertion_terms();
-            terms.insert(terms.end(), last_.proof_assumptions.begin(), last_.proof_assumptions.end());
             ints::Plugin plugin(ints::translate(int_environment_, terms, limits_.max_work), limits_.max_work);
             plugin.assign(1, 0);
             std::vector<int> explanation;
@@ -1340,7 +1470,14 @@ private:
                 text += " (" + int_literal(bound.lower) + " " + int_literal(bound.upper) + ")";
             text += ") (constraints";
             for (const auto& c : p.constraints) {
-                text += " (" + std::string(c.relation == LiaRelation::le ? "le" : c.relation == LiaRelation::ge ? "ge" : "eq") + " (";
+                const char* relation = "eq";
+                switch (c.relation) {
+                case LiaRelation::le: relation = "le"; break;
+                case LiaRelation::ge: relation = "ge"; break;
+                case LiaRelation::ne: relation = "ne"; break;
+                case LiaRelation::eq: break;
+                }
+                text += " (" + std::string(relation) + " (";
                 for (std::size_t i = 0; i < c.coefficients.size(); ++i) {
                     if (i) text += ' ';
                     text += int_literal(c.coefficients[i]);
@@ -1358,7 +1495,6 @@ private:
         std::vector<SExpr> assertions;
         for (const auto& frame : frames_)
             for (const auto& assertion : frame.assertions) assertions.push_back(assertion.term);
-        for (const auto& assumption : last_.proof_assumptions) assertions.push_back(assumption);
         const auto certified = last_.bv
             ? bv_solver::check_certified(bv_environment_, assertions,
                                          std::min<std::size_t>(64, max_variables_),
@@ -1413,6 +1549,25 @@ private:
                             ErrorCategory::semantic);
             }
         }
+        for (const auto& term : command.arena.terms) {
+            if (const auto* application = std::get_if<ApplicationSyntax>(&term.value)) {
+                if (syntax_mode_ == SyntaxMode::smtlib26 && application->arguments.size() < 2
+                    && application->function.identifier.indices.empty()
+                    && bool_elaboration::nullary_identity(application->function.identifier.symbol.name()))
+                    throw Error(term.span, "Core connective requires at least two arguments",
+                                ErrorCategory::semantic);
+            } else if (const auto* let = std::get_if<LetSyntax>(&term.value)) {
+                for (const auto& binding : let->bindings)
+                    require_user_name(binding.symbol.name(), binding.symbol.span);
+            } else if (const auto* quantifier = std::get_if<QuantifierSyntax>(&term.value)) {
+                for (const auto& binder : quantifier->variables)
+                    require_user_name(binder.symbol.name(), binder.symbol.span);
+            } else if (const auto* match = std::get_if<MatchSyntax>(&term.value)) {
+                for (const auto& branch : match->cases)
+                    for (const auto& binder : branch.pattern.variables)
+                        require_user_name(binder.name(), binder.span);
+            }
+        }
         switch (command.kind) {
         case Kind::set_logic: {
             const auto& symbol = std::get<SymbolSyntax>(value);
@@ -1439,7 +1594,8 @@ private:
                 return Response{"0", ResponseKind::option,
                                 OptionResponse{key.spelling, false, "0"}};
             if (channel_option(key.spelling)) {
-                const std::string text = channel_default(key.spelling);
+                const auto& channel = output_channel(key.spelling);
+                const std::string text = channel.file ? channel.spelling : channel_default(key.spelling);
                 return Response{text, ResponseKind::option, OptionResponse{key.spelling, false, text}};
             }
             if (numeric_option(key.spelling)) {
@@ -1480,6 +1636,7 @@ private:
             SortSubstitution params;
             for (const auto& parameter : def.parameters) {
                 auto name = parameter.name();
+                require_user_name(name, parameter.span);
                 if (name == "Bool" || name == "BitVec" || !params.emplace(name, false).second)
                     throw Error(parameter.span, "invalid or duplicate sort parameter: " + name,
                                 ErrorCategory::semantic);
@@ -1523,6 +1680,7 @@ private:
                 if (sort.identifier.symbol.name() != "Int" || !sort.identifier.indices.empty() || !sort.arguments.empty())
                     throw Error(sort.span, "QF_LIA supports Int declarations only", ErrorCategory::unsupported);
                 auto key = decl.symbol.name();
+                require_user_name(key, decl.symbol.span);
                 if (int_environment_.size() >= max_variables_)
                     throw Error(decl.symbol.span, "integer declaration limit exceeded", ErrorCategory::resource_limit);
                 if (is_bool_builtin(key) || key == "+" || key == "-" || key == "<" || key == ">" ||
@@ -1549,6 +1707,7 @@ private:
                     w = static_cast<unsigned>(n);
                 } else require_bool_sort(command.arena, decl.result);
                 auto key = decl.symbol.name();
+                require_user_name(key, decl.symbol.span);
                 if (bv_solver::builtin(key) || bv_environment_.count(key)
                     || bv_definitions_.count(key) || environment_.count(key))
                     throw Error(decl.symbol.span, "symbol already declared: " + key,
@@ -1569,21 +1728,30 @@ private:
             break;
         }
         case Kind::define_fun:
-        case Kind::define_fun_rec:
-            reject_named_annotations(children[4], span);
-            if (bv_logic_) {
-                if (command.kind == Kind::define_fun_rec)
-                    throw Error(span, "recursive definitions are unsupported in QF_BV",
-                                ErrorCategory::unsupported);
-                define_bv(std::get<FunctionDefinitionSyntax>(value), command.arena, children[4]);
-                break;
-            }
-            if (lia_logic_ || (logic_ && !logic_->boolean_definitions))
+        case Kind::define_fun_rec: {
+            const auto& definition = std::get<FunctionDefinitionSyntax>(value);
+            const bool recursive = command.kind == Kind::define_fun_rec;
+            if (lia_logic_ || (logic_ && !logic_->boolean_definitions && !bv_logic_))
                 throw Error(span, "define-fun unsupported in this logic's executable fragment",
                             ErrorCategory::unsupported);
-            define(std::get<FunctionDefinitionSyntax>(value), command.arena, children[4],
-                   command.kind == Kind::define_fun_rec);
+            if (recursive) {
+                if (bv_logic_)
+                    throw Error(span, "recursive definitions are unsupported in QF_BV",
+                                ErrorCategory::unsupported);
+                reject_named_annotations(children[4], span);
+            }
+            std::vector<NamedTerm> entries;
+            collect_named(children[4], entries);
+            std::set<std::string> bound;
+            for (const auto& parameter : definition.signature.parameters)
+                bound.insert(parameter.symbol.name());
+            with_inline_definitions(children[4], entries, bound, [&] {
+                const auto term = strip_all_annotations(children[4]);
+                if (bv_logic_) define_bv(definition, command.arena, term);
+                else define(definition, command.arena, term, recursive);
+            });
             break;
+        }
         case Kind::assert_: {
             // Validate the whole assertion before committing any state. The
             // source keeps its annotations for get-assertions; the executable
@@ -1594,31 +1762,37 @@ private:
             std::vector<NamedTerm> named;
             annotation_names(original, names);
             collect_named(original, named);
-            require_unique_names(named, original.span);
-            validate_named_terms(original, {}, original.span);
-            const auto body = strip_all_annotations(original);
-            SExpr term;
-            if (lia_logic_) {
-                const auto parsed = ints::translate(int_environment_, {body});
-                if (parsed.budget_exhausted)
-                    throw Error(body.span, "QF_LIA translation budget exhausted", ErrorCategory::resource_limit);
-                term = body;
-            } else if (bv_logic_) {
-                term = inline_bv(body, {}, body.span);
-                if (bv_width(term, bv_environment_) != 0)
-                    throw Error(body.span, "assert requires a Boolean term",
-                                ErrorCategory::semantic);
-            } else term = normalize(body);
-            Assertion assertion{std::move(children[1]), std::move(term),
-                                std::move(names), named};
-            frames_.back().assertions.push_back(std::move(assertion));
-            try {
-                if (solver_) solver_->assert_formula(frames_.back().assertions.back().term);
-            } catch (...) {
-                frames_.back().assertions.pop_back();
-                throw;
+            with_inline_definitions(original, named, {}, [&] {
+                const auto body = strip_all_annotations(original);
+                SExpr term;
+                if (lia_logic_) {
+                    const auto parsed = ints::translate(int_environment_, {body});
+                    if (parsed.budget_exhausted)
+                        throw Error(body.span, "QF_LIA translation budget exhausted", ErrorCategory::resource_limit);
+                    term = body;
+                } else if (bv_logic_) {
+                    term = inline_bv(body);
+                    if (bv_width(term, bv_environment_) != 0)
+                        throw Error(body.span, "assert requires a Boolean term",
+                                    ErrorCategory::semantic);
+                } else term = normalize(body);
+                auto& assertions = frames_.back().assertions;
+                assertions.push_back({std::move(children[1]), std::move(term), std::move(names)});
+                try {
+                    if (lia_logic_) {
+                        auto labels = named_names_;
+                        for (const auto& entry : named) labels.insert(entry.name);
+                        named_names_.swap(labels);
+                    } else if (named.empty() && solver_) solver_->assert_formula(assertions.back().term);
+                } catch (...) {
+                    assertions.pop_back();
+                    throw;
+                }
+            });
+            if (!named.empty() && !lia_logic_) {
+                declarations_made_ = true;
+                solver_.reset();
             }
-            commit_named_names(named);
             changed_context();
             break;
         }
@@ -1629,15 +1803,41 @@ private:
         case Kind::reset_assertions:
         case Kind::reset:
             reset(command.kind == Kind::reset);
+            if (command.kind == Kind::reset) {
+                regular_channel_ = {};
+                diagnostic_channel_ = {};
+            }
             break;
         case Kind::check_sat: return check();
-        case Kind::check_sat_assuming:
-            reject_named_annotations(children[1], span);
-            return check(std::move(children[1].children), true);
+        case Kind::check_sat_assuming: {
+            if (syntax_mode_ == SyntaxMode::smtlib26) {
+                for (const auto& literal : children[1].children) {
+                    // Strict syntax admits a symbol or (not symbol), but the
+                    // theory constants true/false are not user declarations.
+                    const auto& symbol = literal.is_list ? literal.children[1] : literal;
+                    if (named(symbol, "true") || named(symbol, "false"))
+                        throw Error(symbol.span, "assumption must name a user Boolean constant",
+                                    ErrorCategory::semantic);
+                }
+            }
+            const auto& terms = children[1];
+            std::vector<NamedTerm> entries;
+            collect_named(terms, entries);
+            if (lia_logic_ && !entries.empty()) reject_named_annotations(terms, span);
+            with_inline_definitions(terms, entries, {},
+                                    [&] { reply = check(terms.children); });
+            return reply;
+        }
         case Kind::get_model: return model(span);
-        case Kind::get_value:
-            reject_named_annotations(children[1], span);
-            return values(children[1]);
+        case Kind::get_value: {
+            const auto& terms = children[1];
+            std::vector<NamedTerm> entries;
+            collect_named(terms, entries);
+            if (lia_logic_ && !entries.empty()) reject_named_annotations(terms, span);
+            with_inline_definitions(terms, entries, {},
+                                    [&] { reply = values(terms); });
+            return reply;
+        }
         case Kind::get_assertions: return assertions(span);
         case Kind::get_unsat_assumptions: return unsat_assumptions(span);
         case Kind::get_assignment: return assignment(span);
@@ -1666,11 +1866,15 @@ private:
     std::size_t max_variables_;
     SatLimits limits_;
     LogicMode logic_mode_;
+    SyntaxMode syntax_mode_;
     const LogicCapabilities* logic_ = nullptr;
     std::optional<IncrementalBoolSolver> solver_;
     Options options_;
+    bool file_output_channels_ = false;
+    OutputChannel regular_channel_, diagnostic_channel_;
     std::map<std::string, std::string> numeric_options_;
     std::optional<std::string> status_;
+    std::optional<std::string> uncertified_recursive_;
     LastCheck last_;
     bool declarations_made_ = false;   // gates :global-declarations
     bool start_mode_ = true;           // gates mode:start options

@@ -36,13 +36,38 @@ namespace smtlib2::bv_solver {
 /// and construction exhaustion produce unknown. The caller's max_bits remains
 /// a separate cap on referenced bits (default 16). Quantifiers, non-BV
 /// theories, definitions and the remaining indexed operators are unsupported.
-/// The separate width_wide/check_wide/value_wide/literal_wide API supports widths 1..128
-/// with exact Integer models, the same search budgets, and source validation.
-/// The legacy uint64_t API and Session remain limited to widths 1..64.
+/// The separate width_wide/check_wide/value_wide/literal_wide API supports
+/// widths 1..128 with exact Integer models and source validation; those legacy
+/// overloads keep that fixed 128-bit cap. The additive width_arbitrary/
+/// value_arbitrary/literal_arbitrary/check_arbitrary API lifts the width cap to
+/// arbitrary sizes governed by WideLimits (max_width, max_bits, max_work;
+/// defaults 4096 / 65536 / 1e9, overridable) and the bounded Boolean backend:
+/// multi-word bit-blasting handles any width up to the configured size limit,
+/// a width above that limit is an `unsupported` Error (never a truncated
+/// value), and exhausted size/work budgets return `unknown` (never a fabricated
+/// sat/unsat). Very wide arithmetic needs a large max_work (BitBlast::solve
+/// gives the DPLL half the remaining budget), hence the generous default. SAT
+/// models are always validated against the source. wide_max_width (128) and
+/// wide_hard_max_width are the legacy cap and the internal unsigned-cast
+/// ceiling respectively. The legacy uint64_t API and Session remain limited to
+/// widths 1..64.
 /// check_certified bit-blasts even small inputs and returns an optional CNF
 /// refutation; the independent checker certifies CNF only, not its translation.
 using Environment = std::map<std::string, unsigned>;
+// Fixed cap of the legacy width_wide/value_wide/literal_wide/check_wide path.
 inline constexpr unsigned wide_max_width = 128;
+// Configurable size/work limits for the additive arbitrary-width API. A width
+// above max_width is unsupported; exhausting max_bits or max_work (or the
+// bounded Boolean backend) yields unknown, never a fabricated result.
+struct WideLimits {
+    std::size_t max_width = 4096;        // largest permitted width of any single bit-vector
+    std::size_t max_bits  = 65536;       // total referenced input bits
+    std::size_t max_work  = 1000000000;  // construction + search work budget (wide checks need room)
+};
+inline constexpr WideLimits wide_default_limits{};
+// Internal ceiling that keeps the `unsigned` compile cap safe to compute; a
+// width beyond it is always unsupported or budget-exhausted, never truncated.
+inline constexpr std::size_t wide_hard_max_width = std::size_t{1} << 20;
 using WideModel = std::map<std::string, Integer>;
 using Model = std::map<std::string, std::uint64_t>;
 struct Result {
@@ -154,6 +179,12 @@ using Program = std::vector<Instruction>;
 inline Error fragment_error(Span span, std::string message,
                             ErrorCategory category = ErrorCategory::semantic) {
     return Error(span, std::move(message), category);
+}
+
+// Clamp a configured max_width to the internal ceiling so it is always safe to
+// narrow to the `unsigned` cap used by compile/leaf/resolve/checked_width.
+inline unsigned wide_cap(std::size_t max_width) {
+    return static_cast<unsigned>(std::min(max_width, wide_hard_max_width));
 }
 
 inline bool is_word(const SExpr& e, std::string_view text) {
@@ -631,14 +662,14 @@ using WideLocals = std::map<std::string, WideValue>;
 // Evaluate the checked source independently of the bit-blasted tape.
 inline bool evaluate_wide(const SExpr& e, const Environment& env, const WideModel& model,
                           WideValue& out, sat_detail::WorkBudget& work,
-                          const WideLocals* locals = nullptr) {
+                          const WideLocals* locals = nullptr, unsigned cap = wide_max_width) {
     if (!work.spend()) return false;
     if (!e.is_list) {
         if (locals && (e.kind == TokenKind::atom || e.kind == TokenKind::quoted_symbol)) {
             const auto found = locals->find(bool_symbol(e));
             if (found != locals->end()) { out = found->second; return true; }
         }
-        const auto i = leaf(e, env, wide_max_width);
+        const auto i = leaf(e, env, cap);
         out.width = i.width;
         out.value = i.op == Op::variable ? model.at(i.name) : i.wide_data;
         if (out.value.negative() || out.value.bit_length() > (out.width ? out.width : 1))
@@ -650,22 +681,22 @@ inline bool evaluate_wide(const SExpr& e, const Environment& env, const WideMode
         for (const auto& binding : e.children[1].children) {
             if (!work.spend()) return false;
             WideValue value;
-            if (!evaluate_wide(binding.children[1], env, model, value, work, locals)) return false;
+            if (!evaluate_wide(binding.children[1], env, model, value, work, locals, cap)) return false;
             additions.emplace(bool_symbol(binding.children[0]), std::move(value));
         }
         for (const auto& entry : additions) nested.insert_or_assign(entry.first, entry.second);
-        return evaluate_wide(e.children[2], env, model, out, work, &nested);
+        return evaluate_wide(e.children[2], env, model, out, work, &nested, cap);
     }
-    auto r = resolve(e, wide_max_width);
+    auto r = resolve(e, cap);
     std::vector<WideValue> a;
     std::vector<unsigned> widths;
     for (unsigned i = 1; i <= r.arity; ++i) {
         WideValue v;
-        if (!evaluate_wide(e.children[i], env, model, v, work, locals)) return false;
+        if (!evaluate_wide(e.children[i], env, model, v, work, locals, cap)) return false;
         widths.push_back(v.width);
         a.push_back(std::move(v));
     }
-    out.width = checked_width(r, widths, e, wide_max_width);
+    out.width = checked_width(r, widths, e, cap);
     if (r.op == Op::constant) { out.value = r.wide_value; return true; }
     const auto truth = [&](unsigned i) { return !a[i].value.is_zero(); };
     const auto bv = [&](unsigned i) { return BitVector(a[i].width, a[i].value); };
@@ -856,6 +887,105 @@ inline std::string literal_wide(unsigned width, const Integer& n) {
     for (unsigned i = width; i; --i) text += n.test_bit(i - 1) ? '1' : '0';
     return text;
 }
+namespace detail {
+// Generalized wide check backing the arbitrary-width API. `cap` is the largest
+// permitted width of any single bit-vector: a width above it raises an
+// `unsupported` Error, while exhausted size/work budgets (or the bounded Boolean
+// backend) return `unknown`. SAT models are validated against the source.
+inline WideResult check_wide_impl(const Environment& env,
+                                  const std::vector<SExpr>& assertions,
+                                  unsigned cap,
+                                  std::size_t max_bits, std::size_t max_work) {
+    const auto exhausted = [] { return WideResult{CheckResult::unknown, {}, "BV work limit"}; };
+    sat_detail::WorkBudget work{max_work};
+    WideModel model;
+    for (const auto& entry : env) {
+        if (!work.spend()) return exhausted();
+        if (entry.second > cap)
+            throw Error({}, "BV width exceeds " + std::to_string(cap) + " bits", ErrorCategory::unsupported);
+        if (builtin(entry.first)) throw Error({}, "invalid BV declaration", ErrorCategory::semantic);
+        model.emplace(entry.first, Integer{});
+    }
+    std::vector<Program> programs;
+    std::map<std::string, unsigned> referenced;
+    for (const auto& term : assertions) {
+        auto& p = programs.emplace_back();
+        unsigned root;
+        try { root = compile(term, env, p, 0, &work, nullptr, cap); }
+        catch (const Error& e) {
+            if (e.category() != ErrorCategory::resource_limit) throw;
+            return {CheckResult::unknown, {}, e.what()};
+        }
+        if (root) throw Error(term.span, "assertion must have Bool sort", ErrorCategory::semantic);
+        for (const auto& i : p) if (i.op == Op::variable) referenced.emplace(i.name, i.width);
+    }
+    std::size_t bits = 0;
+    for (const auto& entry : referenced) {
+        const auto count = entry.second ? entry.second : 1;
+        if (count > max_bits - bits) return {CheckResult::unknown, {}, "BV search bit limit"};
+        bits += count;
+    }
+    BitBlast bb(work);
+    for (const auto& p : programs) if (!blast(p, bb)) return exhausted();
+    const auto result = bb.solve();
+    if (result.status == CheckResult::unknown) return exhausted();
+    if (result.status == CheckResult::unsat) return {CheckResult::unsat, {}, {}};
+    for (const auto& entry : bb.inputs()) {
+        if (!work.spend()) return exhausted();
+        const auto it = result.model.find(BitBlast::name(entry.second));
+        if (it == result.model.end()) return {CheckResult::unknown, {}, "invalid BV witness"};
+        if (it->second) model.at(entry.first.first) += Integer(1) << entry.first.second;
+    }
+    for (const auto& term : assertions) {
+        WideValue checked;
+        if (!evaluate_wide(term, env, model, checked, work, nullptr, cap)) return exhausted();
+        if (checked.width || checked.value != Integer(1)) return {CheckResult::unknown, {}, "invalid BV witness"};
+    }
+    return {CheckResult::sat, std::move(model), {}};
+}
+} // namespace detail
+
+// Additive arbitrary-width extended API. Widths up to limits.max_width are
+// handled by multi-word bit-blasting; a width above the configured size limit
+// is an `unsupported` Error (never a truncated value) and exhausted size/work
+// budgets return `unknown` (never a fabricated sat/unsat). Everything above is
+// strictly additive: the legacy width_wide/value_wide/literal_wide/check_wide
+// overloads keep their fixed 128-bit cap, and all pre-existing names are stable.
+inline unsigned width_arbitrary(const SExpr& term, const Environment& env,
+                                const WideLimits& limits = wide_default_limits) {
+    const unsigned cap = detail::wide_cap(limits.max_width);
+    detail::Program p;
+    return detail::compile(term, env, p, 0, nullptr, nullptr, cap);
+}
+inline Integer value_arbitrary(const SExpr& term, const Environment& env, const WideModel& model,
+                               const WideLimits& limits = wide_default_limits) {
+    const unsigned cap = detail::wide_cap(limits.max_width);
+    detail::Program p;
+    detail::compile(term, env, p, 0, nullptr, nullptr, cap);
+    sat_detail::WorkBudget work{static_cast<std::size_t>(-1)};
+    detail::WideValue value;
+    if (!detail::evaluate_wide(term, env, model, value, work, nullptr, cap))
+        throw std::logic_error("BV evaluation limit");
+    return value.value;
+}
+inline std::string literal_arbitrary(unsigned width, const Integer& n,
+                                     const WideLimits& limits = wide_default_limits) {
+    const unsigned cap = detail::wide_cap(limits.max_width);
+    if (width > cap)
+        throw Error({}, "BV width exceeds " + std::to_string(cap) + " bits", ErrorCategory::unsupported);
+    if (n.negative() || n.bit_length() > (width ? width : 1))
+        throw std::invalid_argument("out-of-sort BV literal");
+    if (!width) return n.is_zero() ? "false" : "true";
+    std::string text = "#b";
+    for (unsigned i = width; i; --i) text += n.test_bit(i - 1) ? '1' : '0';
+    return text;
+}
+inline WideResult check_arbitrary(const Environment& env, const std::vector<SExpr>& assertions,
+                                  const WideLimits& limits = wide_default_limits) {
+    return detail::check_wide_impl(env, assertions, detail::wide_cap(limits.max_width),
+                                   limits.max_bits, limits.max_work);
+}
+
 inline WideResult check_wide(const Environment& env, const std::vector<SExpr>& assertions,
                              std::size_t max_bits = 128, std::size_t max_work = 10000000) {
     const auto exhausted = [] { return WideResult{CheckResult::unknown, {}, "BV work limit"}; };

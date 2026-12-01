@@ -87,7 +87,33 @@ with tempfile.TemporaryDirectory() as tmp:
     assert not cli_error.stderr
     assert run(["./CLI"], data=("(set-logic QF_BV)(declare-const x (_ BitVec 17))"
                                 "(assert (= x x))(check-sat)")).stdout == "sat\n"
+    assert run(["./CLI", "--strict"], data="(check-sat)", status=1).stdout.startswith("(error ")
+    assert run(["./CLI", "--strict"], data="(set-logic QF_UF)(push)",
+               status=1).stdout.startswith("(error ")
+    strict_script = '(set-logic QF_UF)(echo"strict")(check-sat)'
+    assert run(["./CLI", "--strict"], data=strict_script).stdout == '"strict"\nsat\n'
+    output_file = work / 'quoted"channel.out'
+    output_file.write_text("existing\n")
+    redirected = run(["./CLI", "--strict"], data=(
+        '(set-option :print-success true)'
+        '(set-option :regular-output-channel "quoted""channel.out")'
+        '(get-option :regular-output-channel)(echo "file")'
+        '(set-option :unknown-option true)(reset)(echo "stdout")'))
+    assert redirected.stdout == 'success\nsuccess\n"stdout"\n', redirected.stdout
+    assert output_file.read_text() == 'existing\nsuccess\n"quoted""channel.out"\n"file"\nunsupported\n'
+    failed_redirect = run(["./CLI", "--strict"], data=(
+        '(set-option :regular-output-channel "quoted""channel.out")'
+        '(set-option :regular-output-channel "missing-dir/output")'), status=1)
+    assert failed_redirect.stdout == ""
+    assert output_file.read_text().endswith('(error "cannot open output channel")\n')
     assert "Usage:" in run(["./REPL", "-h"]).stdout
+    assert run(["./REPL", "--strict", "--no-prompt"], data=strict_script).stdout == '"strict"\nsat\n'
+    diagnostic_redirect = run(["./REPL", "--strict"], data=(
+        '(set-option :diagnostic-output-channel "diagnostics.out")\n'
+        '(get-option :diagnostic-output-channel)\n:quit\n'))
+    assert diagnostic_redirect.stdout == '"diagnostics.out"\n'
+    assert diagnostic_redirect.stderr == "smtlib2> "
+    assert (work / "diagnostics.out").read_text() == "smtlib2> smtlib2> "
     for options in [("--no-prompt=false",), ("--no-prompt", "--no-prompt"), ("--", "FILE")]:
         assert run(["./REPL", *options], status=2).stderr
     assert run(["./REPL"], data=":quit").stderr.startswith("smtlib2> ")

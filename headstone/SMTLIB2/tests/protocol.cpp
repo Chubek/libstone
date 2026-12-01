@@ -63,7 +63,7 @@ void report_and_continue() {
     require(session.exited() && input.peek() == 'u', "protocol read past exit");
     const auto replies = parse(buffer.str());
     require(replies.size() == 7 && buffer.flushes == 7, "wrong response or flush count");
-    require(print(replies[0]) == "(:error-behavior immediate-exit)", "wrong wire policy query");
+    require(print(replies[0]) == "(:error-behavior continued-execution)", "wrong wire policy query");
     require(is_wire_error(replies[1]) && is_wire_error(replies[2]) && is_wire_error(replies[3])
                 && is_wire_error(replies[4]),
             "missing errors for framed semantic, syntax, and lexical failures");
@@ -90,7 +90,8 @@ void behavior_query_follows_driver_policy() {
             }
         } else run_protocol(session, input, output, {}, policy);
         const auto replies = parse(output.str());
-        require(print(replies[0]) == "(:error-behavior immediate-exit)",
+        require(print(replies[0]) == (policy == ProtocolErrorPolicy::report_and_continue
+                    ? "(:error-behavior continued-execution)" : "(:error-behavior immediate-exit)"),
                 "behavior query misreported the driver policy");
         require(policy == ProtocolErrorPolicy::throw_error
                     ? replies.size() == 1 : replies.size() == 2 && is_wire_error(replies[1]),
@@ -119,22 +120,22 @@ void behavior_after_failures_and_driver_reuse() {
         const auto replies = parse(output.str());
         require(replies.size() == (policy == ProtocolErrorPolicy::throw_error ? 1u : 2u),
                 "wrong failure/query reply count");
-        require(print(replies.back()) == "(:error-behavior immediate-exit)",
+        require(print(replies.back()) == (policy == recover
+                    ? "(:error-behavior continued-execution)" : "(:error-behavior immediate-exit)"),
                 "driver misreported behavior after failure");
         require(session.execute("(get-info :error-behavior)").back().text
                     == "(:error-behavior continued-execution)",
                 "driver changed standalone behavior");
     }
     Session session;
-    std::istringstream terminal("(push 1025)(get-info :error-behavior)");
+    std::istringstream resource_failure("(push 1025)(get-info :error-behavior)");
     std::ostringstream output;
-    run_protocol(session, terminal, output, {}, recover);
-    require(terminal.peek() == '(', "resource error was not terminal");
-    run_protocol(session, terminal, output, {}, recover);
+    run_protocol(session, resource_failure, output, {}, recover);
+    require(resource_failure.eof(), "framed command resource error did not allow continuation");
     const auto replies = parse(output.str());
     require(replies.size() == 2 && is_wire_error(replies[0])
-                && print(replies[1]) == "(:error-behavior immediate-exit)",
-            "driver misreported behavior after terminal resource error");
+                && print(replies[1]) == "(:error-behavior continued-execution)",
+            "driver misreported behavior after framed command resource error");
 }
 
 void continuation_preserves_last_result() {
@@ -170,7 +171,6 @@ void terminal_wire_errors() {
     const Test tests[] = {
         {"(assert false extra)(exit)", {}, ProtocolErrorPolicy::report_and_stop, "", '('},
         {"!(exit)", {}, recover, "expected command list", '('},
-        {"(assert x\"bad\")(exit)", {}, recover, "invalid character in atom", 'b'},
         {"(assert |bad\\name|)(exit)", {}, recover, "backslash in quoted symbol", 'n'},
         {"(echo \"unterminated (exit)", {}, recover, "unterminated string", std::char_traits<char>::eof()},
         {"(check-sat   )(exit)", Limits{11, 20, 4}, recover, "input size limit", ' '},
@@ -178,7 +178,7 @@ void terminal_wire_errors() {
         {"(assert true)(exit)", Limits{32, 3, 4}, recover, "token limit", '('},
         {"(echo \"do not read me\")(exit)", Limits{64, 2, 4}, recover, "token limit", 'd'},
         {"(check-sat)(exit)", Limits{64, 0, 4}, recover, "token limit", 'c'},
-        {"(push 1025)(exit)", {}, recover, "scope limit", '('},
+        {"(push 1025)(exit)", {}, ProtocolErrorPolicy::report_and_stop, "scope limit", '('},
     };
     for (const auto& test : tests) {
         Session session;
@@ -396,8 +396,8 @@ void output_channels_use_only_the_supplied_wire_stream() {
     require(replies[0].atom == "success" && replies[1].atom == "success"
                 && replies[2].atom == "success" && replies[3].atom == "\"stdout\""
                 && replies[4].atom == "\"stderr\"" && replies[5].atom == "sat"
-                && is_wire_error(replies[6]) && replies[7].atom == "\"stdout\""
-                && is_wire_error(replies[8]) && replies[9].atom == "\"stderr\""
+                && replies[6].atom == "unsupported" && replies[7].atom == "\"stdout\""
+                && replies[8].atom == "unsupported" && replies[9].atom == "\"stderr\""
                 && replies[10].atom == "success",
             "channel routing, rejection, or reset reporting was incorrect");
 }
@@ -429,8 +429,26 @@ void info_levels_and_print_success_use_one_wire_boundary() {
             "disabling print-success emitted an extra success response");
 }
 
+void standard_stream_dispatch() {
+    Session session(SyntaxMode::smtlib26);
+    std::istringstream input("(echo\"hello\")(get-info :unsupported-feature)"
+                             "(set-option :optional-feature)(set-logic QF_MISSING)"
+                             "(set-logic QF_UF)(declare-const|p| Bool)"
+                             "(push)(assert p)(check-sat)");
+    CountingOutput buffer;
+    std::ostream output(&buffer);
+    run_protocol(session, input, output, {}, ProtocolErrorPolicy::report_and_continue);
+    const auto replies = parse(buffer.str());
+    require(replies.size() == 6 && buffer.flushes == 6
+                && replies[0].atom == "\"hello\"" && replies[1].atom == "unsupported"
+                && replies[2].atom == "unsupported" && replies[3].atom == "unsupported"
+                && is_wire_error(replies[4]) && replies[5].atom == "sat",
+            "wire did not use Session syntax mode, adjacent delimiters or unsupported responses");
+}
+
 int main() {
     try {
+        standard_stream_dispatch();
         info_levels_and_print_success_use_one_wire_boundary();
         output_channels_use_only_the_supplied_wire_stream();
         default_errors_keep_stream_spans();

@@ -20,9 +20,12 @@ inline const char* to_string(CheckResult result) noexcept { return result == Che
 using BoolModel = std::map<std::string, bool>;
 struct SolveResult { CheckResult status = CheckResult::unknown; BoolModel model; };
 
-// Contract for a future DPLL(T) integrator; no current solver calls plugins.
-// A plugin receives assigned theory literals in trail order and a level for
-// each decision, and must restore exactly the requested prefix on backtrack.
+// Contract for a DPLL(T) integrator. The original single-plugin path
+// (session.hpp's direct use of ints::Plugin) is unchanged; additionally the
+// additive CDCLBoolSolver consults a TheoryPluginRegistry of such plugins per
+// check, and TheoryPluginRegistry defines their combination contract. A plugin
+// receives assigned theory literals in trail order and a level for each
+// decision, and must restore exactly the requested prefix on backtrack.
 // Conflict explanations must be theory-entailed and falsified by the trail.
 // This minimal interface does not expose theory propagation. A complete
 // consistent trail requires a model agreeing with every assigned theory
@@ -65,6 +68,89 @@ struct SatLimits {
     std::size_t max_depth = 512;
 };
 
+/// @implstring A generic, ordered, non-owning registry of BooleanTheoryPlugin
+/// instances for DPLL(T)-style checks. It lets MULTIPLE theory plugins take
+/// part in one Boolean search instead of wiring a single plugin by hand. All
+/// state stays in the plugin instances; the registry only holds borrowed
+/// pointers, so every check must use plugins whose lifetime outlives it and
+/// whose per-check state is fresh (or reset). Registration order is preserved
+/// and is the deterministic consultation order. Combination contract used by
+/// the CDCL engine (and exposed here so it can be tested independently):
+///  - assign_all(lit, level) forwards every trail assignment to every plugin;
+///  - backtrack_all(size) restores every plugin to that trail prefix;
+///  - check(explanation, is_false) consults every plugin at a propagation
+///    fixpoint. A plugin's `conflict` is trusted only if its explanation is a
+///    nonempty clause whose literals are ALL currently false under is_false;
+///    an empty/invalid explanation is downgraded to `incomplete` rather than
+///    trusted. Any valid conflict wins (first in registration order supplies
+///    the explanation); otherwise any incomplete yields incompleteness; only
+///    all-consistent yields consistent. This never turns incompleteness into a
+///    refutation.
+///  - construct_models() requires every plugin to build a validated model; a
+///    single failure makes a SAT claim unavailable (unknown), never sat.
+/// A single registered plugin follows the same rules, so this path is a strict
+/// generalization of the single-plugin case and does not alter it.
+class TheoryPluginRegistry {
+public:
+    // Borrowed pointer; null is ignored; duplicates are allowed and consulted
+    // in insertion order. Ownership and lifetime remain with the caller.
+    void add(BooleanTheoryPlugin* plugin) {
+        if (plugin) plugins_.push_back(plugin);
+    }
+    void clear() noexcept { plugins_.clear(); }
+    const std::vector<BooleanTheoryPlugin*>& plugins() const noexcept { return plugins_; }
+    std::size_t size() const noexcept { return plugins_.size(); }
+    bool empty() const noexcept { return plugins_.empty(); }
+
+    void assign_all(int literal, std::size_t decision_level) const {
+        for (auto* plugin : plugins_) plugin->assign(literal, decision_level);
+    }
+    void backtrack_all(std::size_t trail_size) const {
+        for (auto* plugin : plugins_) plugin->backtrack(trail_size);
+    }
+
+    // Combined theory consultation at a Boolean propagation fixpoint. On a
+    // validated conflict, `explanation` receives the winning clause and the
+    // result is `conflict`. An invalid conflict explanation is treated as
+    // `incomplete` so no refutation is fabricated from malformed input.
+    TheoryCheck check(std::vector<int>& explanation,
+                      const std::function<bool(int)>& is_false) const {
+        explanation.clear();
+        bool have_conflict = false;
+        bool saw_incomplete = false;
+        std::vector<int> winning;
+        for (auto* plugin : plugins_) {
+            std::vector<int> candidate;
+            const TheoryCheck r = plugin->check(candidate);
+            if (r == TheoryCheck::conflict) {
+                bool valid = !candidate.empty();
+                for (int lit : candidate)
+                    if (!lit || !is_false(lit)) { valid = false; break; }
+                if (valid) {
+                    if (!have_conflict) { winning = std::move(candidate); have_conflict = true; }
+                } else {
+                    saw_incomplete = true; // a malformed explanation is never trusted
+                }
+            } else if (r == TheoryCheck::incomplete) {
+                saw_incomplete = true;
+            }
+        }
+        if (have_conflict) { explanation = std::move(winning); return TheoryCheck::conflict; }
+        if (saw_incomplete) return TheoryCheck::incomplete;
+        return TheoryCheck::consistent;
+    }
+
+    // Every plugin must produce a validated, compatible model for SAT.
+    bool construct_models() const {
+        for (auto* plugin : plugins_)
+            if (!plugin->construct_model()) return false;
+        return true;
+    }
+
+private:
+    std::vector<BooleanTheoryPlugin*> plugins_;
+};
+
 namespace sat_detail {
 inline constexpr std::size_t default_max_variables = 65536;
 inline constexpr std::size_t safe_depth = 512;
@@ -78,6 +164,136 @@ struct WorkBudget {
         return true;
     }
 };
+
+// Pure-Boolean CDCL SAT search over a clause database `clauses` that already
+// includes the assertion/root unit clauses. Variable IDs are 1..variables.
+// Implements unit propagation to a fixpoint, 1-UIP conflict analysis producing
+// an asserting learned clause, non-chronological backjumping (explicit
+// backtracking), and a deterministic decision heuristic (lowest unassigned
+// variable, false first) matching the reference enumerator's variable order.
+// Learned clauses are resolution consequences of the input clauses, so they
+// cannot introduce spurious UNSAT. Returns sat only at a complete, consistent
+// assignment; the caller validates the projected model against the original
+// assertions. An exhausted work budget yields unknown, never unsat.
+inline CheckResult cdcl_search(const std::vector<std::vector<int>>& clauses,
+                               std::size_t variables, WorkBudget& work,
+                               std::vector<signed char>& value) {
+    const std::size_t kNoReason = std::numeric_limits<std::size_t>::max();
+    value.assign(variables + 1, 0);
+    std::vector<std::vector<int>> db = clauses;             // learned clauses appended
+    std::vector<int> lvl(variables + 1, 0);                 // decision level per var
+    std::vector<std::size_t> reason(variables + 1, kNoReason);
+    std::vector<int> trail;                                 // assigned literals, in order
+    std::vector<std::size_t> trail_lim(1, 0);               // start index of each level
+
+    auto var = [](int lit) -> std::size_t {
+        return static_cast<std::size_t>(lit < 0 ? -static_cast<std::int64_t>(lit)
+                                                : static_cast<std::int64_t>(lit));
+    };
+    auto lit_true = [&](int lit) { return value[var(lit)] == (lit > 0 ? 1 : -1); };
+    auto dlevel = [&]() -> std::size_t { return trail_lim.size() - 1; };
+
+    auto enqueue = [&](int lit, std::size_t rsn) {
+        const std::size_t v = var(lit);
+        value[v] = lit > 0 ? 1 : -1;
+        lvl[v] = static_cast<int>(dlevel());
+        reason[v] = rsn;
+        trail.push_back(lit);
+    };
+
+    auto backtrack_to = [&](std::size_t level) {
+        if (level >= dlevel()) return;
+        const std::size_t target = trail_lim[level + 1];
+        while (trail.size() > target) { value[var(trail.back())] = 0; trail.pop_back(); }
+        trail_lim.resize(level + 1);
+    };
+
+    // 1-UIP analysis of a clause `conflict` falsified by the trail. Produces
+    // `learned` with the asserting literal (negated UIP) at index 0 and the
+    // backjump `level`. Returns false only on an exhausted work budget.
+    auto analyze = [&](const std::vector<int>& conflict,
+                       std::vector<int>& learned, std::size_t& level) -> bool {
+        learned.clear();
+        learned.push_back(0);
+        std::vector<char> seen(variables + 1, 0);
+        int path = 0;
+        int p = 0;
+        std::size_t index = trail.size();
+        const std::vector<int>* c = &conflict;
+        for (;;) {
+            if (!work.spend()) return false;
+            for (int q : *c) {
+                if (p != 0 && q == p) continue;            // skip implied literal
+                const std::size_t v = var(q);
+                if (seen[v] || lvl[v] == 0) continue;
+                seen[v] = 1;
+                if (lvl[v] == static_cast<int>(dlevel())) ++path;
+                else learned.push_back(q);
+            }
+            bool found = false;
+            while (index > 0) { --index; if (seen[var(trail[index])]) { found = true; break; } }
+            if (!found) return false;                       // defensive
+            p = trail[index];
+            seen[var(p)] = 0;
+            --path;
+            if (path == 0) break;                           // p is the UIP
+            const std::size_t r = reason[var(p)];
+            if (r == kNoReason || r >= db.size()) return false; // defensive
+            c = &db[r];
+        }
+        learned[0] = -p;
+        level = 0;
+        for (std::size_t i = 1; i < learned.size(); ++i) {
+            const std::size_t l = static_cast<std::size_t>(lvl[var(learned[i])]);
+            if (l > level) level = l;
+        }
+        return true;
+    };
+
+    for (;;) {
+        const std::vector<int>* confl = nullptr;
+        bool exhausted = false, changed = true;
+        while (changed && !confl) {
+            changed = false;
+            for (std::size_t ci = 0; ci < db.size(); ++ci) {
+                if (!work.spend()) { exhausted = true; break; }
+                const auto& c = db[ci];
+                bool satisfied = false;
+                int unassigned = 0, unit = 0;
+                for (int lit : c) {
+                    if (!work.spend()) { exhausted = true; break; }
+                    if (lit_true(lit)) { satisfied = true; break; }
+                    if (value[var(lit)] == 0) { ++unassigned; unit = lit; }
+                }
+                if (exhausted) break;
+                if (satisfied) continue;
+                if (unassigned == 0) { confl = &db[ci]; break; } // falsified
+                if (unassigned == 1) { enqueue(unit, ci); changed = true; }
+            }
+        }
+        if (exhausted) return CheckResult::unknown;
+        if (confl) {
+            if (dlevel() == 0) return CheckResult::unsat;
+            std::vector<int> learned;
+            std::size_t back_level = 0;
+            if (!analyze(*confl, learned, back_level)) return CheckResult::unknown;
+            backtrack_to(back_level);
+            const std::size_t idx = db.size();
+            db.push_back(std::move(learned));
+            enqueue(db[idx][0], idx);
+            continue;
+        }
+        std::size_t next = 0;
+        for (std::size_t v = 1; v <= variables; ++v) {
+            if (!work.spend()) return CheckResult::unknown;
+            if (value[v] == 0) { next = v; break; }
+        }
+        if (next == 0) return CheckResult::sat;            // complete assignment
+        trail_lim.push_back(trail.size());
+        enqueue(-static_cast<int>(next), kNoReason);        // decide, false first
+    }
+}
+
 
 inline std::optional<std::string_view> symbol(const SExpr& e) {
     if (e.is_list || !e.children.empty()) return {};
@@ -265,6 +481,71 @@ public:
         return {CheckResult::sat, std::move(model)};
     }
 
+    // CDCL solve over the same definitional CNF. Uses 1-UIP learned clauses and
+    // explicit non-chronological backjumping (cdcl_search). SAT models are
+    // validated against the original terms exactly as solve() does.
+    SolveResult solve_cdcl(const std::vector<Literal>& roots,
+                           const std::vector<const SExpr*>& assertions) const {
+        if (roots.size() != assertions.size() || roots.size() > work_.remaining) return {};
+        auto work = work_;
+        std::vector<std::vector<int>> clauses = certificate_clauses(roots);
+        std::vector<signed char> values;
+        const auto status = cdcl_search(clauses, variable_count(), work, values);
+        if (status != CheckResult::sat) return {status, {}};
+        return build_model(values, assertions, work);
+    }
+
+    // Additive DPLL(T)-style check with a GENERIC registry of theory plugins.
+    // The pure-Boolean CDCL search proposes complete Boolean models; at each one
+    // the whole registry is consulted (assign_all / check / construct_models).
+    // Combination contract (see TheoryPluginRegistry): a validated theory
+    // conflict contributes its falsified explanation as a lemma and the search
+    // repeats with that lemma excluded; incompleteness or failed model building
+    // yields unknown, never unsat; SAT needs every plugin consistent with a
+    // validated model and a Boolean model validated against the assertions.
+    // UNSAT is reported only when CNF + theory lemmas has no Boolean model,
+    // which is sound because each lemma is theory-entailed by contract.
+    SolveResult solve_cdcl_with_plugins(const std::vector<Literal>& roots,
+                                        const std::vector<const SExpr*>& assertions,
+                                        TheoryPluginRegistry& registry) const {
+        if (roots.size() != assertions.size() || roots.size() > work_.remaining) return {};
+        auto work = work_;
+        std::vector<std::vector<int>> clauses = certificate_clauses(roots);
+        const std::size_t n = variable_count();
+        for (;;) {
+            if (!work.spend()) return {};                 // bounded lemma iterations
+            registry.backtrack_all(0);                    // fresh plugin trails
+            std::vector<signed char> values;
+            const auto status = cdcl_search(clauses, n, work, values);
+            if (status == CheckResult::unsat) return {CheckResult::unsat, {}};
+            if (status == CheckResult::unknown) return {};
+            for (std::size_t v = 1; v <= n; ++v) {        // deterministic full trail
+                if (!work.spend()) return {};
+                registry.assign_all(values[v] > 0 ? static_cast<int>(v)
+                                                   : -static_cast<int>(v), 0);
+            }
+            auto is_false = [&](int lit) {
+                const std::size_t v = static_cast<std::size_t>(lit < 0 ? -lit : lit);
+                return values[v] == (lit > 0 ? -1 : 1);
+            };
+            std::vector<int> explanation;
+            const TheoryCheck tc = registry.check(explanation, is_false);
+            if (tc == TheoryCheck::incomplete) return {};
+            if (tc == TheoryCheck::conflict) {
+                bool valid = !explanation.empty();
+                for (int lit : explanation)
+                    if (!lit || static_cast<std::size_t>(lit < 0 ? -lit : lit) > n
+                        || !is_false(lit)) { valid = false; break; }
+                if (!valid) return {};                    // never trust malformed
+                clauses.push_back(explanation);
+                continue;                                 // re-solve with the lemma
+            }
+            if (!registry.construct_models()) return {};  // every theory model valid
+            return build_model(values, assertions, work); // validated SAT model
+        }
+    }
+
+
     // A separate bounded exhaustive tree generator. It never turns an
     // interrupted search into a proof and does not change ordinary checks.
     std::optional<UnsatCertificate> certificate(const std::vector<Literal>& roots,
@@ -318,6 +599,79 @@ public:
             proof.preorder.push_back(next);
             values[variable(next)] = -1;
             stack.push_back({next, false});
+        }
+    }
+
+    // Additive, more efficient refutation generator (D7). Unlike certificate()
+    // it treats assertion roots as unit clauses in one combined set, branches
+    // on a variable drawn from a currently-unsatisfied clause (preferring unit
+    // clauses) instead of rescanning all variables, and stops with NO
+    // refutation as soon as every clause is satisfied (a genuine SAT witness).
+    // These make the bounded proof budget go much further, so certificates are
+    // available for more UNSAT checks. The emitted tree is still a full
+    // preorder binary decision tree whose every leaf is a falsified clause, so
+    // check_unsat_certificate accepts it independently; a satisfying partial
+    // assignment or an exhausted budget returns {} and is NEVER a fake proof.
+    // BoolSolver::check_certified keeps using certificate(); new APIs use this.
+    std::optional<UnsatCertificate> certificate_ex(const std::vector<Literal>& roots,
+                                                std::size_t max_work) const {
+        std::vector<signed char> values(variable(variables_) + 1, 0);
+        UnsatCertificate proof;
+        struct Frame { Literal var; bool second; };
+        std::vector<Frame> stack;
+        auto spend = [&]() { if (!max_work) return false; --max_work; return true; };
+        auto var = [](int lit) -> std::size_t {
+            return static_cast<std::size_t>(lit < 0 ? -static_cast<std::int64_t>(lit)
+                                                     : static_cast<std::int64_t>(lit));
+        };
+        // state: 1 = literal true, -1 = literal false, 0 = unassigned.
+        auto state = [&](int lit) -> int {
+            const signed char v = values[var(lit)];
+            if (v == 0) return 0;
+            return lit > 0 ? v : -v;
+        };
+        // One combined clause set: definitional clauses plus assertion units.
+        const std::vector<std::vector<int>> clauses = certificate_clauses(roots);
+        for (auto lit : roots)
+            if (!spend() || !lit || lit > variables_ || lit < -variables_) return {};
+        for (;;) {
+            if (!spend()) return {};
+            bool conflict = false;
+            int first_candidate = 0, unit_candidate = 0;
+            for (const auto& clause : clauses) {
+                if (!spend()) return {};
+                bool satisfied = false;
+                int unassigned = 0, candidate = 0;
+                for (int lit : clause) {
+                    if (!spend()) return {};
+                    const int s = state(lit);
+                    if (s == 1) { satisfied = true; break; }
+                    if (s == 0) { ++unassigned; candidate = static_cast<int>(var(lit)); }
+                }
+                if (satisfied) continue;
+                if (unassigned == 0) { conflict = true; break; } // falsified clause
+                if (first_candidate == 0) first_candidate = candidate;
+                if (unassigned == 1 && unit_candidate == 0) unit_candidate = candidate;
+            }
+            if (conflict) {
+                proof.preorder.push_back(0); // conflict leaf
+                while (!stack.empty() && stack.back().second) {
+                    if (!spend()) return {};
+                    values[var(stack.back().var)] = 0;
+                    stack.pop_back();
+                }
+                if (stack.empty()) return proof;
+                stack.back().second = true;
+                values[var(stack.back().var)] = 1; // explore the true branch
+                continue;
+            }
+            const int decision = unit_candidate ? unit_candidate : first_candidate;
+            // No decision means every clause is satisfied: a SAT witness, not
+            // a refutation. For an UNSAT CNF this branch is unreachable.
+            if (!decision) return {};
+            proof.preorder.push_back(decision);
+            values[var(decision)] = -1; // false branch first, as the checker does
+            stack.push_back({decision, false});
         }
     }
 
@@ -430,6 +784,26 @@ private:
         }
     }
 
+    // Project a complete signed assignment (1=true, -1=false, indices 1..N)
+    // into a named BoolModel and validate it against the original assertions.
+    // Shared by the CDCL and DPLL(T) checks; identical to solve()'s model step.
+    SolveResult build_model(const std::vector<signed char>& values,
+                            const std::vector<const SExpr*>& assertions,
+                            WorkBudget& work) const {
+        BoolModel model;
+        for (const auto& entry : symbols_) {
+            if (!work.spend()) return {};
+            model.emplace_hint(model.end(), entry.first,
+                               values[variable(entry.second)] > 0);
+        }
+        for (const auto* a : assertions) {
+            bool value;
+            if (!evaluate(*a, model, value, depth(), &work) || !value) return {};
+        }
+        return {CheckResult::sat, std::move(model)};
+    }
+
+
     CheckResult search(const std::vector<Literal>& roots, const std::vector<const SExpr*>& assertions,
                        std::vector<signed char>& assignment,
                        WorkBudget& work) const {
@@ -517,7 +891,12 @@ private:
 /// Unsupported terms or exhausted bounds give unknown. SAT models are checked
 /// against the original terms. No retained search state or theory solving.
 /// Optional bounded CNF refutations are independently checkable; the checker
-/// does not verify the source-to-CNF translation.
+/// does not verify the source-to-CNF translation. check_certified_ex is an
+/// additive sibling using a more efficient (D7) refutation generator and an
+/// independent re-check; the original check_certified is unchanged. A separate
+/// additive CDCLBoolSolver adds 1-UIP learned clauses, non-chronological
+/// backjumping and generic multi-plugin DPLL(T), without altering this class's
+/// check/check_certified results.
 class BoolSolver {
 public:
     static constexpr std::size_t default_max_variables = sat_detail::default_max_variables;
@@ -557,6 +936,44 @@ public:
         return output;
     }
 
+    // Additive D7 variant of check_certified. Uses the more efficient
+    // certificate_ex generator and independently re-checks every emitted
+    // refutation, so more UNSAT checks produce a valid, verifiable certificate
+    // (better availability) while exhaustion/incompleteness is NEVER exposed
+    // as a proof. The original check_certified is left completely unchanged.
+    CertifiedBoolResult check_certified_ex(const std::vector<std::string>& variables,
+                                           const std::vector<SExpr>& assertions,
+                                           std::size_t proof_work = 10000000) const {
+        CertifiedBoolResult output;
+        if (variables.size() > max_variables_) return output;
+        sat_detail::Cnf cnf(limits_);
+        for (const auto& name : variables)
+            if (!cnf.declare_symbol(name, max_variables_)) return output;
+        std::vector<sat_detail::Literal> roots;
+        std::vector<const SExpr*> originals;
+        for (const auto& assertion : assertions) {
+            const auto root = cnf.encode_root(assertion);
+            if (!root) return output;
+            roots.push_back(root);
+            originals.push_back(&assertion);
+        }
+        output.result = cnf.solve(roots, originals);
+        if (output.result.status == CheckResult::unsat) {
+            auto cert = cnf.certificate_ex(roots, proof_work);
+            if (cert) {
+                output.variables = cnf.variable_count();
+                output.clauses = cnf.certificate_clauses(roots);
+                const std::size_t check_budget = std::max(proof_work, limits_.max_work);
+                if (check_unsat_certificate(output.variables, output.clauses,
+                                            *cert, check_budget))
+                    output.certificate = std::move(cert);
+                else { output.variables = 0; output.clauses.clear(); }
+            }
+        }
+        return output;
+    }
+
+
     SolveResult check(const std::vector<std::string>& variables, const std::vector<SExpr>& assertions) const {
         if (variables.size() > max_variables_) return {};
         sat_detail::Cnf cnf(limits_);
@@ -577,6 +994,105 @@ private:
     std::size_t max_variables_;
     SatLimits limits_;
 };
+
+/// @implstring Additive CDCL solver over the same definitional Tseitin CNF as
+/// BoolSolver, adding 1-UIP learned clauses and explicit non-chronological
+/// backjumping (sat_detail::cdcl_search). It is deterministic (lowest
+/// unassigned variable, false first), so its sat/unsat results and validated
+/// SAT models agree with BoolSolver and the reference enumerator; unsupported
+/// terms or exhausted bounds give unknown. It additionally offers a generic
+/// DPLL(T)-style check that lets MULTIPLE BooleanTheoryPlugin instances (via a
+/// TheoryPluginRegistry) participate in one check under the documented
+/// combination contract. check_certified uses the more efficient certificate_ex
+/// generator (D7) and independently re-checks every emitted refutation, so a
+/// missing, exhausted, or failing certificate is NEVER exposed as a proof.
+/// All existing symbols and behavior of BoolSolver are unchanged.
+class CDCLBoolSolver {
+public:
+    static constexpr std::size_t default_max_variables = sat_detail::default_max_variables;
+    explicit CDCLBoolSolver(std::size_t max_variables = default_max_variables,
+                            SatLimits limits = {})
+        : max_variables_(max_variables), limits_(limits) {}
+
+    static bool evaluate(const SExpr& e, const BoolModel& model, bool& result) {
+        return sat_detail::evaluate(e, model, result, sat_detail::safe_depth);
+    }
+
+    // Pure-Boolean CDCL check.
+    SolveResult check(const std::vector<std::string>& variables,
+                      const std::vector<SExpr>& assertions) const {
+        Encoded e = encode(variables, assertions);
+        if (!e.ok) return {};
+        return e.cnf.solve_cdcl(e.roots, e.originals);
+    }
+
+    // Generic DPLL(T)-style check: multiple theory plugins participate.
+    // Overload does not disturb the single-plugin path (session.hpp's direct
+    // use of ints::Plugin) because it is a distinct, additive entry point.
+    SolveResult check(const std::vector<std::string>& variables,
+                      const std::vector<SExpr>& assertions,
+                      TheoryPluginRegistry& registry) const {
+        Encoded e = encode(variables, assertions);
+        if (!e.ok) return {};
+        return e.cnf.solve_cdcl_with_plugins(e.roots, e.originals, registry);
+    }
+
+    // CDCL check with an independently verified UNSAT certificate. The
+    // improved certificate_ex generator succeeds for more UNSAT checks (D7);
+    // a refutation is exposed only after check_unsat_certificate accepts it.
+    CertifiedBoolResult check_certified(const std::vector<std::string>& variables,
+                                        const std::vector<SExpr>& assertions,
+                                        std::size_t proof_work = 10000000) const {
+        CertifiedBoolResult output;
+        Encoded e = encode(variables, assertions);
+        if (!e.ok) return output;
+        output.result = e.cnf.solve_cdcl(e.roots, e.originals);
+        if (output.result.status == CheckResult::unsat) {
+            auto cert = e.cnf.certificate_ex(e.roots, proof_work);
+            if (cert) {
+                output.variables = e.cnf.variable_count();
+                output.clauses = e.cnf.certificate_clauses(e.roots);
+                const std::size_t check_budget =
+                    std::max(proof_work, limits_.max_work);
+                if (check_unsat_certificate(output.variables, output.clauses,
+                                            *cert, check_budget)) {
+                    output.certificate = std::move(cert);
+                } else {
+                    // Never fabricate: drop an unverifiable certificate.
+                    output.variables = 0;
+                    output.clauses.clear();
+                }
+            }
+        }
+        return output;
+    }
+
+private:
+    struct Encoded {
+        sat_detail::Cnf cnf;
+        std::vector<sat_detail::Literal> roots;
+        std::vector<const SExpr*> originals;
+        bool ok = false;
+    };
+    Encoded encode(const std::vector<std::string>& variables,
+                   const std::vector<SExpr>& assertions) const {
+        Encoded e{sat_detail::Cnf(limits_), {}, {}, false};
+        if (variables.size() > max_variables_) return e;
+        for (const auto& name : variables)
+            if (!e.cnf.declare_symbol(name, max_variables_)) return e;
+        for (const auto& assertion : assertions) {
+            const auto root = e.cnf.encode_root(assertion);
+            if (!root) return e;
+            e.roots.push_back(root);
+            e.originals.push_back(&assertion);
+        }
+        e.ok = true;
+        return e;
+    }
+    std::size_t max_variables_;
+    SatLimits limits_;
+};
+
 
 /// Truth-table reference for small differential tests.
 class ReferenceBoolSolver {

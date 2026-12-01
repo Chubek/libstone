@@ -2,7 +2,7 @@
 
 **This document does not claim conformance.** It records, command by command,
 what this component implements against the SMT-LIB 2.6 script/command language,
-what it explicitly rejects, and why full conformance is out of scope. The
+what it explicitly rejects, and what remains to reach conformance. The
 normative reference used for this audit is SMT-LIB 2.6, release 2024-09-20
 (`smt-lib-reference-v2.6-r2024-09-20.pdf`), obtained through `proxychains`
 because the direct HTTPS path was unavailable. That release changed the
@@ -14,14 +14,14 @@ inventories are those of §3.9 and §4.1 of the standard. Where the standard
 leaves a choice to the solver, the choice made here is stated below rather than
 hidden.
 
-Full SMT-LIB 2.6 conformance would require a decision procedure for every
-declared logic and every sort in the standard — Core, Ints, Reals, floating
-point, strings, arrays, datatypes, uninterpreted functions with arguments,
-bit-vectors of arbitrary width, and quantifiers — plus recursive definitions,
-model construction for all of them and proof production for each. This
-component is a bounded Boolean and `QF_BV` foundation. No amount of command
-processing can supply those theories. Any statement that this library is
-"SMT-LIB 2.6 conformant" would be false.
+The standard permits `unsupported` for unimplemented inputs and `unknown` for
+inconclusive checks. Syntax and protocol conformance are therefore distinct
+from supported-logic coverage and decision completeness. `Session` reaches
+only bounded Boolean and bit-vector fragments and a subset of integer
+arithmetic. Separate, opt-in, independently-checked decision procedures for
+Reals, unbounded LIA, arrays, strings, FP, datatypes and quantifiers now exist
+as standalone headers (§6, §7), but they are not composed into `check-sat`, so
+end-to-end theory coverage and decision completeness remain limited.
 
 §6 records which deviations have been closed since this matrix was first
 published and which remain open.
@@ -37,36 +37,38 @@ rejected with a categorized `unsupported` error.
 | 1 | `assert` | S | Boolean or `QF_BV` term. `:named` annotations are peeled for execution, retained by `get-assertions`, and drive `get-assignment`/`get-unsat-core`. |
 | 2 | `check-sat` | S | Returns `sat`, `unsat` or `unknown`; `sat` carries a validated model. |
 | 3 | `check-sat-assuming` | S / D | Arbitrary Boolean terms, including compound formulas and `QF_BV` comparisons. This is a deliberate superset of the standard's `⟨prop_literal⟩*` grammar (`symbol` or `(not symbol)`), recorded as deviation D14. |
-| 4 | `declare-const` | S | `Bool`, or `(_ BitVec n)` with `1 ≤ n ≤ 64` under `QF_BV`. |
+| 4 | `declare-const` | S | `Bool`, `(_ BitVec n)` with `1 ≤ n ≤ 64` under `QF_BV`, or `Int` under `QF_LIA`. |
 | 5 | `declare-datatype` | P | Typed syntax only; datatypes are not executed. |
 | 6 | `declare-datatypes` | P | Typed syntax only. |
 | 7 | `declare-fun` | S / U | Nullary functions only; non-nullary signatures are rejected. |
-| 8 | `declare-sort` | P | Typed syntax only. |
+| 8 | `declare-sort` | S / U | Nominal sorts under the Boolean fragment only; no solver for terms of the resulting uninterpreted sorts. |
 | 9 | `define-fun` | S / U | Nonrecursive definitions with sort-checked parameters: all-Bool fragment, plus `Bool` and 1–64-bit `(_ BitVec n)` parameters under `QF_BV`. QF_BV calls expand into simultaneous `let`s. QF_LIA definitions, QF_BV recursion and widths above 64 are unsupported. |
-| 10 | `define-fun-rec` | P | Typed syntax only; recursion is not executed. |
+| 10 | `define-fun-rec` | S / U | One active Boolean definition. If bounded unfolding cannot establish a total interpretation, the check is inconclusive. |
 | 11 | `define-funs-rec` | P | Typed syntax only. |
-| 12 | `define-sort` | P | Typed syntax only. |
+| 12 | `define-sort` | S / U | Sort aliases under the Boolean fragment only. |
 | 13 | `echo` | S | Returns the string literal with doubled quotes. |
 | 14 | `exit` | S | Resets all state and marks the session exited; later commands are errors. |
 | 15 | `get-assertions` | S | Requires `:produce-assertions`. |
-| 16 | `get-assignment` | S | Requires `:produce-assignments` and a current `sat`; `:produce-models` is independent. Reports closed Boolean named terms; named terms of other supported sorts are skipped. |
+| 16 | `get-assignment` | S / U | Requires `:produce-assignments` and sat mode (a current `sat` or `unknown`); `:produce-models` is independent. Reports supported closed Boolean named terms. Unsupported in `QF_LIA`. |
 | 17 | `get-info` | S | All seven standard info flags are answered, including `:assertion-stack-levels`; the implementation-specific `:smt-lib-version` and `:status` answers are also retained. Unknown keywords give an `unsupported` error. |
-| 18 | `get-model` | S | Requires `:produce-models` and a current `sat`. Boolean models include `define-fun` forms for declared definitions. |
+| 18 | `get-model` | S / U | Requires `:produce-models` and sat mode. Prints interpretations of user-declared constants as `define-fun` forms. An interpretation after `unknown` need not satisfy the assertions. |
 | 19 | `get-option` | S | Thirteen recognized predefined options; `:reproducible-resource-limit` reports its standard default `0` but cannot be set; unknown options give an `unsupported` error. |
-| 20 | `get-proof` | S / U | Requires `:produce-proofs` and a current `unsat`. Emits an independently re-checkable CNF refutation for Boolean and QF_BV `unsat`; a separately budgeted exhaustion is an `unsupported` error, never a fabricated proof. |
-| 21 | `get-unsat-assumptions` | S | Requires `:produce-unsat-assumptions` and an immediately preceding `check-sat-assuming` that returned `unsat`. The set is reduced by bounded deletion rechecks. |
-| 22 | `get-unsat-core` | S | Requires `:produce-unsat-cores` and a current `unsat`. The named core is reduced by bounded deletion rechecks. |
-| 23 | `get-value` | S | Requires `:produce-models` and a current `sat`. |
+| 20 | `get-proof` | S / U | Requires `:produce-proofs` and a current `unsat` with no assumptions. The Boolean and QF_BV CNF refutations and `QF_LIA` enumeration certificates have independent checkers. |
+| 21 | `get-unsat-assumptions` | S | Requires `:produce-unsat-assumptions` and a current `unsat`. The set is reduced by bounded deletion rechecks; an ordinary `check-sat` has the empty assumption set. |
+| 22 | `get-unsat-core` | S | Requires `:produce-unsat-cores` and a current `unsat` with no assumptions. The named core is reduced by bounded deletion rechecks. |
+| 23 | `get-value` | S / U | Requires `:produce-models` and sat mode. |
 | 24 | `pop` | S | Bounded to 1025 scopes; excess is a resource-limit error. The standard grammar requires a numeral; bare `(pop)` is a documented extension defaulting to 1. |
 | 25 | `push` | S | Bounded to 1025 scopes. Bare `(push)` is the same extension. |
 | 26 | `reset` | S | Clears options, declarations, assertions, assumptions, results and the declared logic. |
 | 27 | `reset-assertions` | S | Keeps options and first-level declarations; removes assertions, all assertion-stack levels beyond the first, and declarations from popped levels (unless `:global-declarations` is true). |
-| 28 | `set-info` | S / D | Validates `:smt-lib-version 2.6` and `:status`; other attributes are retained as metadata only. A valueless attribute such as `(set-info :status)` is rejected here, although §3.4 permits a bare keyword attribute — deviation D16. |
-| 29 | `set-logic` | S / U | Accepts `QF_UF`, `QF_BV`, `QF_LIA` and the `ALL` union; other logics give an `unsupported` error. A second `set-logic` before a full `reset` is a semantic `logic has already been set` error. A declared logic is enforced against its admitted sorts and operators; omitting it keeps compatibility mode — see D2. |
+| 28 | `set-info` | S | Checks values for `:smt-lib-version` and `:status`; other metadata attributes may be valueless and do not affect inference. |
+| 29 | `set-logic` | S / U | Accepts `QF_UF`, `QF_BV`, `QF_LIA` and Boolean-only `ALL`; other logics give an `unsupported` error. A second `set-logic` before a full `reset` is a semantic error. Strict frontends require logic selection before context commands — see D2. |
 | 30 | `set-option` | S / U | Thirteen recognized predefined options; `:reproducible-resource-limit` and other options give an `unsupported` error. Mode:start options are restricted as described in §2. |
 
-All 30 commands are parsed into typed syntax by `parse_script`. The typed layer
-also accepts the four nonstandard extensions listed in D15. Executed commands
+All 30 commands are parsed into typed syntax by `parse_script`.
+`SyntaxMode::smtlib26` checks the pinned script grammar, including predefined
+option shapes, and rejects the concrete syntax extensions in D14 and D15.
+The default syntax mode continues to accept those extensions. Executed commands
 are validated before any state changes; a failed command leaves the current
 context and last result intact.
 
@@ -82,25 +84,23 @@ context and last result intact.
 | `:produce-unsat-cores` | S | `false` | Gates `get-unsat-core`. |
 | `:produce-proofs` | S | `false` | Gates `get-proof`. |
 | `:global-declarations` | S | `false` | Keeps declarations across `pop` and `reset-assertions`. |
-| `:interactive-mode` | S | `false` | Recorded and reported; gates nothing. |
+| `:interactive-mode` | S | `false` | Deprecated alias for `:produce-assertions`. |
 | `:verbosity` | S | `0` | Numeral; `0` is an implementation choice because the 2024 release has no standard default. Recorded and reported by `get-option`; may be set at any point. |
 | `:random-seed` | S | `0` | Numeral; start-mode only. Recorded and reported by `get-option`. |
 | `:reproducible-resource-limit` | U | `0` | Standard optional option. `get-option` reports the default `0`; `set-option` is a categorized `unsupported` error because the resource-limit semantics are not implemented. |
-| `:diagnostic-output-channel` | S / U | `"stderr"` | Standard channel strings are validated and reported; redirection to any other destination is a categorized `unsupported` error, never a silent no-op. |
-| `:regular-output-channel` | S / U | `"stdout"` | As above, for the response channel. |
+| `:diagnostic-output-channel` | S / U | `"stderr"` | Selects an append-mode file in the strict frontends or when file routing is enabled by the embedding. Otherwise only the default is supported. |
+| `:regular-output-channel` | S / U | `"stdout"` | As above, for responses and wire errors. The new destination receives the response to the command setting it. |
 
 The mode:start options (`:produce-*`, `:global-declarations`,
 `:interactive-mode`, `:random-seed`) may be set only in start mode. Start mode
 ends at `set-logic`, or in compatibility mode at the first check command;
 `:global-declarations` must additionally precede declarations. `:verbosity`,
 the channel options and `:print-success` may be set later. `:verbosity`,
-`:random-seed` and `:reproducible-resource-limit` accept only numerals. The two
-output-channel options remain unsupported: this library does not own the output
-streams — `run_protocol` writes to an `std::ostream` supplied by the caller and
-the CLI writes to stdout/stderr — so accepting a channel name without
-redirecting it would be a silent no-op. Rejecting an unsupported option with an
-error is permitted by the standard; silently ignoring one is not, and this
-implementation does not ignore any.
+`:random-seed` and `:reproducible-resource-limit` accept only numerals. File
+routing is available through the frontends' `--strict` flag and
+`Session::enable_file_output_channels()`. Full `reset` restores the default
+destinations. An embedding that leaves file routing disabled uses its own
+streams and gets `unsupported` for attempts at file redirection.
 
 ## 3. Info keywords
 
@@ -109,12 +109,12 @@ implementation does not ignore any.
 | `:name` | `"SMTLIB2"` |
 | `:version` | `"0.1.0"` |
 | `:authors` | `"Libstone"` |
-| `:error-behavior` | `continued-execution` from a standalone `Session` (a caller catches the error and may issue another command); `immediate-exit` from the wire driver, whose framing and resource errors terminate the stream — see D12. |
+| `:error-behavior` | `continued-execution` from a standalone `Session` and the wire driver's `report_and_continue` policy; `immediate-exit` from the driver's other policies. Framing and resource failures terminate the stream. |
 | `:assertion-stack-levels` | Numeral equal to the number of levels besides the first assertion level. |
 | `:smt-lib-version` | `2.6` — implementation-specific keyword answer, retained deliberately. |
 | `:status` | The value set by `set-info :status`; a semantic error if unset. Implementation-specific keyword answer. |
 | `:reason-unknown` | Requires a current `unknown` result; otherwise a semantic error. |
-| `:all-statistics` | `()` — no statistics are collected; permitted only after a `sat` or `unsat` check result. |
+| `:all-statistics` | `(:assertion-count n)` after a current check, including `unknown` (sat mode). |
 
 The seven standard flags are all recognized; `:smt-lib-version` and `:status`
 are two additional, deliberately retained implementation answers. An
@@ -129,7 +129,7 @@ unrecognized keyword produces a categorized `unsupported` error.
 | Simultaneous `let` and nonrecursive Bool/BV `define-fun` | S in `QF_BV`; QF_BV recursion and QF_LIA definitions are unsupported. |
 | Sorted terms, attributes, qualified/indexed identifiers, annotations, `match`, `par`, quantifiers, recursive definitions | Parsed into typed syntax; execution is unsupported. |
 | `Bool` and 1–64-bit `(_ BitVec n)` sorts through `Session`; the extended BV API accepts up to 128 bits | S. Strict single-sort operand typing; `(_ bvN w)` denotes `N mod 2^w`, `#b`/`#x` retain exact digit-count width, and widths above the caps are unsupported rather than silently truncated. |
-| `Int` with `+`, `-`, `<=`, `<`, `>=`, `>`, `=`, `distinct` and integer literals under `QF_LIA` | S for conjunctions whose finite bounds are derivable from unit-coefficient constraints; other shapes return `unknown`. |
+| `Int` with `+`, `-`, signed numeral multiplication, `<=`, `<`, `>=`, `>`, `=`, `distinct` and integer literals under `QF_LIA` | S for conjunctions (including after lowering negation) whose finite bounds are derivable from single-variable comparisons. Unbounded dimensions can produce a validated SAT witness but exhaustion of a guessed box is inconclusive unless the inferred bounds contradict each other. |
 | `declare-sort`, `define-sort`, one active `define-fun-rec` with bounded unfolding | S in the Boolean fragment. |
 | Reals, Arrays, FP, Strings, datatype theory, UF with arguments, quantifiers, unbounded `QF_LIA`, logics other than `QF_UF`/`QF_BV`/`QF_LIA`/`ALL` | U. |
 | `QF_BV` operations | See `README.md`. `bvcomp` is supported with equal-width BV operands and a width-1 BV result; `bv2nat` and `(_ int2bv w)` remain unsupported because they cross into `Int`. Bit-blasting above 16 referenced bits is reachable from `Session` up to 64 referenced bits. |
@@ -148,40 +148,40 @@ reconstructed and validated independently with
 generation is exhausted or the certificate fails its own check.
 
 Unsat assumption and core sets are reduced by bounded deletion rechecks (at
-most 64 rechecks per query), so each is *locally minimal*: removing any single
-remaining element makes the set satisfiable again. Global minimality is not
-claimed. An exhausted recheck budget leaves a valid, possibly larger set.
+most 64 per query). Inconclusive or exhausted rechecks leave a sufficient,
+possibly nonminimal set.
 
 Errors are `smtlib2::Error` values with an `ErrorCategory` (`lexical`, `syntax`,
 `resource_limit`, `semantic`, `unsupported`, or legacy `unspecified`). The CLI,
-the wire driver and the optional C ABI render them as SMT-LIB `(error "...")`
-responses or as a borrowed diagnostic; direct `Session::execute` throws — see
-D9.
+the wire driver render unsupported features as `unsupported` and execution
+errors as `(error "...")` under their wire policies. The optional C ABI
+exposes a borrowed diagnostic; direct `Session::execute` throws — see D9.
 
 ## 6. Deviation ledger
 
 ### Closed in this revision
 
-- **D5 — non-minimal `get-unsat-assumptions`.** Closed to local minimality by
-  bounded deletion rechecks. The restriction that the preceding check must be
-  `check-sat-assuming` is retained as an explicit solver choice.
-- **D6 — non-minimal `get-unsat-core`.** Closed to local minimality by bounded
-  deletion rechecks over named assertions.
+- **D5/D6 — non-minimal unsat assumptions/cores.** Minimality is optional.
+  Bounded deletion rechecks return a sufficient subset; `check-sat` now
+  also permits an empty assumption response.
 - **D10 — `Session` QF_BV 16-bit cap.** Closed: `Session` now passes up to 64
   referenced bits, so script-level checks reach the bit-blasted backend. The
   C++ `bv_solver::check` cap remains caller-controlled.
 - **D11 — `:produce-models` default.** Closed: it defaults to the standard
   `false`.
-- **D12 — `:error-behavior`.** Closed: a standalone `Session` reports
-  `continued-execution` and the wire driver reports `immediate-exit`.
-- **D13 — typed options unsupported.** Partially closed: `:verbosity`,
-  `:random-seed`, the output-channel options and all production options are
-  validated and reported. Output-channel redirection remains unsupported for
-  the reason in §2.
+- **D12 — `:error-behavior`.** Closed: a standalone `Session` and the wire
+  continuation policy report `continued-execution`; other wire policies report
+  `immediate-exit`.
+- **D13 — typed options and file output channels.** The standard channel
+  options route to files in the strict frontends and opt-in embeddings.
+  `:verbosity`, `:random-seed` and the production options are validated and
+  reported. The optional `:reproducible-resource-limit` remains unsupported.
 - **xbind — no contract, no bindings.** Closed at the contract level: a real C
   ABI (`smtlib2_c.h` plus the single implementation TU `smtlib2_c.cpp`) and a
   schema-validated `SMTLIB2.xbind` exist. A generated Lua binding is checked
-  into `bindings/lua`; no other emitter is shipped.
+  into `bindings/lua`. XBind still has no Python emitter, so no *generated*
+  Python binding is shipped; a hand-written `ctypes` Python wrapper over the
+  same C ABI (with its own test) is now in `bindings/python`.
 - **Four-worker pass — command/option/BV defects.** `:assertion-stack-levels`
   is implemented; a second `set-logic` has an accurate semantic diagnostic;
   `get-assignment` no longer requires `:produce-models`; mode:start options are
@@ -193,23 +193,38 @@ D9.
 
 ### Still open and documented deviations
 
-- **D1 — No general theory solving.** Only bounded Boolean, `QF_BV` and a
-  finite-box `QF_LIA` conjunction fragment are decided. Reals, arrays, FP,
-  strings, datatype theory, uninterpreted functions with arguments, quantifiers
-  and unbounded integer arithmetic are unimplemented, so full SMT-LIB 2.6
-  conformance is still not claimed.
+- **D1 — No general theory solving *inside `Session`*.** `Session` still
+  reaches only bounded Boolean, `QF_BV` and a finite-box `QF_LIA` conjunction
+  fragment. However, standalone, opt-in, independently-checked decision
+  procedures now exist for Reals (`QF_LRA`), unbounded `QF_LIA`, arrays
+  (`QF_AX`), strings (bounded), FP (bounded ground), datatypes (mutually
+  recursive) and quantifiers (finite-domain instantiation). They are NOT wired
+  into `check-sat` and NOT composed into a DPLL(T) combination, so the
+  end-to-end solver gap remains open: uninterpreted functions with arguments,
+  theory combination, and a complete procedure for every standard logic are
+  still unimplemented. Full SMT-LIB 2.6 conformance is still not claimed.
 - **D2 — logic validation is partial.** `QF_UF`, `QF_BV`, `QF_LIA` and `ALL`
   are registered and enforced against the implemented fragments, and
-  `LogicMode::require_explicit` makes `set-logic` mandatory. `ALL` is still
-  Boolean-only, and validation covers what is implemented rather than complete
-  SMT-LIB logic definitions.
+  `LogicMode::require_explicit` makes `set-logic` mandatory. `logic.hpp` now
+  adds a metadata catalog of 53 standard logics and an honest `validate_logic`
+  that reports, per logic, which features have a wired bounded fragment and
+  which are `unsupported`/`unknown`; no logic is reported fully decided.
+  `set-logic` still gates on `find_logic`, so catalog-only names are never
+  silently accepted. `ALL` remains Boolean-only.
 - **D4 — recursive definitions and sorts are partial.** One active
   `define-fun-rec` with bounded unfolding, `declare-sort` and `define-sort` are
-  supported for the Boolean fragment. Mutual recursion, the datatype theory,
-  executable non-Boolean sorts and sort declarations under `QF_BV` are not.
+  supported for the Boolean fragment. A standalone `datatypes.hpp` now decides
+  a ground constructor/tester/selector theory over mutually recursive
+  algebraic datatypes (injectivity, disjointness, occurs-check), but it is not
+  reachable from `Session`. Executable non-Boolean sorts and sort declarations
+  under `QF_BV` are not implemented.
 - **D7 — proof availability.** Boolean and QF_BV refutations are emitted and
-  independently re-checkable, but certificate generation has its own budget and
-  can be unavailable; the result is then a categorized `unsupported` error.
+  independently re-checkable; certificate generation has its own budget and
+  can be unavailable, and the result is then a categorized `unsupported` error.
+  An additive, more efficient refutation generator
+  (`BoolSolver::check_certified_ex`, `CDCLBoolSolver::check_certified`) now
+  improves availability, but `Session` still uses the original
+  `check_certified` path, so the practical `get-proof` budget is unchanged.
 - **D8 — `unknown`** is distinct from errors. Exhausted budgets, unsupported
   combinations and incomplete proof searches never become `unsat`. This is a
   guarantee, not an open gap.
@@ -221,39 +236,109 @@ D9.
   CLI and the C ABI.
 - **D14 — `check-sat-assuming` is a deliberate superset.** The standard's
   grammar admits only `symbol` or `(not symbol)` propositional literals; this
-  implementation elaborates arbitrary Boolean terms, including compound
-  formulas and `QF_BV` comparisons. The superset is retained and tested; it is
-  not a conformance closure.
+  compatible parser and executor accept arbitrary Boolean terms, including
+  compound formulas and `QF_BV` comparisons. The strict syntax mode only
+  permits propositional-literal shapes; resolving the symbol's sort and
+  declaration belongs to execution.
 - **D15 — four concrete-syntax extensions.** The Boolean fragment accepts
   zero-argument applications of `and`/`or`/`xor`/`distinct` as identity forms
   and an empty `let` binding list; the QF_BV tape deliberately keeps the
   standard arities there and rejects these forms. The typed/command layer also
   accepts a zero-attribute `(! term)` annotation and bare `(push)`/`(pop)`
   defaulting to 1. SMT-LIB 2.6 requires one argument, one binding, one
-  attribute and one numeral respectively. These are documented extensions, not
-  claims of standard conformance.
-- **D16 — valueless `set-info`/`set-option` attributes are rejected.** §3.4
-  permits a bare keyword attribute, and `(set-info ⟨keyword⟩)` is grammatical;
-  this implementation requires a value for both commands. z3 5.0.0 also
-  rejects these forms, but the restriction is recorded rather than hidden.
+  attribute and one numeral respectively. The strict syntax mode rejects all
+  four forms; semantic operator arity checking belongs to execution.
+- **D16 — valueless attributes.** The parser accepts bare keywords where the
+  grammar permits them. Known `set-info` attributes that require a value
+  still reject an omitted value, and unknown options are unsupported.
 - **D17 — `:named` inline definitions are partial.** SMT-LIB 2.6 allows a
   `:named` annotation on any closed subterm in a command argument and defines
-  it as a fresh nullary function symbol. This implementation expands named
-  terms only in assertions, requires closed well-sorted terms of any supported
-  sort, keeps labels unique among active named terms and fresh against the
-  current signature, and permits reuse after `pop`/`reset-assertions`. Named
-  annotations in other command arguments raise categorized `unsupported`
-  errors.
-- **D18 — solver-choice restrictions.** `get-unsat-assumptions` requires an
-  immediately preceding `check-sat-assuming`, and unsat cores/assumptions are
-  locally rather than globally minimal. Both are permitted choices.
-- **D19 — output channels and width caps.** Redirection of
-  `:diagnostic-output-channel`/`:regular-output-channel` is unsupported;
-  `Session` caps bit-vectors at 64 bits and the extended API at 128. Reals,
-  arrays, datatypes, FP, strings, quantifiers and generated bindings for
-  targets other than Lua remain unimplemented.
+  it as a fresh nullary function symbol. The Boolean and BV fragments expand
+  them in assertions, nonrecursive definitions and compatible query arguments
+  with scope and freshness checks; `QF_LIA` still tracks assertion labels only.
+  Recursive definition bodies are unsupported.
+- **D19 — width caps, composition and bindings.** `Session` still caps
+  bit-vectors at 64 bits; the additive `bv_solver` arbitrary-width API
+  (`check_arbitrary` et al.) lifts the *extended API* cap to a configurable
+  default of 4096 bits but is opt-in and not used by `Session`. Standalone
+  procedures for Reals/arrays/datatypes/FP/strings/quantifiers now exist but
+  are not composed into `check-sat`. XBind still has no emitter for targets
+  other than Lua; a hand-written (not generated) Python `ctypes` binding is
+  shipped. Complete per-logic decision procedures, multi-theory DPLL(T)
+  composition, and script-level reachability of these fragments remain open.
 
 ## 7. Verification evidence
+
+The strict syntax/protocol and integer arithmetic changes passed all 14 GCC
+Debug CTests, including installed CLI/REPL tests for strict syntax and file
+output channels. The Firestone and frontend snapshot comparisons passed.
+Clang ASan/UBSan runs covered the syntax and Session suites; the parser fuzz
+target completed 20,000 sanitizer-backed runs. A 600-case differential over
+bounded `QF_LIA` conjunctions with scaled bounds reported no disagreements
+with Z3 (234 SAT, 366 UNSAT).
+
+### Twelve-worker gap pass (this revision)
+
+A follow-up pass launched one worker per documented gap. Each delivered a
+standalone, opt-in, independently-checked decision procedure (or an additive
+core enhancement) with its own test suite; none altered the `Session`
+`check-sat` execution path. On the merged tree:
+
+- Full GCC Debug CTest — **26/26 passed** (`smtlib2-final`), including the
+  clean-install frontend test and the Python `ctypes` binding test.
+- Full Clang `-fsanitize=address,undefined` CTest — **26/26 passed**
+  (`smtlib2-san`, `ASAN_OPTIONS=detect_leaks=0`).
+- `cmake --build ... --target smtlib2_regenerate_firestone` — both generated
+  snapshots reproducible against the local Amalgam8 tool and Libstone tree.
+- A single translation unit including the umbrella and **all** new standalone
+  headers (`reals/arrays/strings/fp/datatypes/quantifiers/unbounded_lia/types/
+  logic/lia_solver/ints`) compiled cleanly, confirming no namespace or ODR
+  collision across the new headers.
+- New standalone suites, each validated with GCC, Clang ASan/UBSan, `-Wall
+  -Wextra -Werror`, and two-TU ODR link: `reals` (QF_LRA Fourier–Motzkin +
+  Farkas), `lia` (unbounded QF_LIA, 240-case brute-force differential — 116
+  SAT / 124 UNSAT agreed), `arrays` (QF_AX read-over-write + extensionality,
+  76 checks), `strings` (bounded word equations, 93 asserts), `fp` (exact
+  IEEE-754 value layer), `datatypes` (mutually recursive constructor theory),
+  `quantifiers` (500-case differential vs an independent brute-force
+  evaluator), `cdcl` (900-case differential vs `BoolSolver`/`ReferenceBoolSolver`),
+  `logic_validation` (53-entry catalog), `types` (overloads/hash-consing), and
+  `bv_wide` (widths 129/256/512 vs the BitVector oracle, ≤128 regression).
+  Each gates SAT/UNSAT on an independent model/certificate checker and returns
+  `unknown` rather than fabricating an answer outside its fragment.
+- `bindings/python` — the hand-written ctypes wrapper compiled the C ABI into
+  a shared object and ran `test.py` ("hand-written ctypes Python binding: ok").
+- Session suite re-run under Clang ASan/UBSan — clean.
+
+### LibDSL toolkit pass
+
+Satie's `DSLtk.hpp` is the source of truth for a seven-mixin DSL toolkit;
+SMTLIB2 sources it from `firestone/libdsl/LibDSL.hpp`. Because the full C++20
+`LibDSL.hpp` is not bundleable, `amalgam8/extract_libdsl.py` produces
+`generated_libdsl.hpp` — a reviewed, pinned-hash C++17 extraction of only the
+mixin ranges, in the distinct namespace `smtlib2::detail::firestone_dsl`,
+with the bundled MIT notice. C++20-only facilities are omitted and documented.
+`dsl.hpp` (now in the umbrella) composes the mixins into `TermDSL`/`Cost`,
+providing a tested Boolean-term canonicalization DSL that changes no
+`Session`/`check-sat` path and claims no conformance. On the merged tree:
+- Full GCC Debug CTest — **28/28 passed**; full Clang ASan/UBSan CTest —
+  **28/28 passed**.
+- `smtlib2_regenerate_firestone` now verifies **three** generated snapshots
+  (`generated_firestone.hpp`, `generated_frontend.hpp`, `generated_libdsl.hpp`)
+  against pinned source hashes; the LibDSL SHA256 is
+  `8cafa81d9a2177afe27d95769e234dc668fe2d7e83c1be3544b59f9abea910e2`.
+- `tests/gen_libdsl.cpp` (extraction: reproducible `diff -q`, C++17 compile,
+  ASan/UBSan clean, `-Wall -Wextra -Werror` clean, two-TU ODR link) and
+  `tests/dsl.cpp` (the bridge: constructors/rendering, terminating canonicalization
+  fixpoint, composable predicates, pattern dispatch, width literals, fused
+  expressions) both pass.
+- A single TU including the umbrella and all standalone headers (now including
+  `dsl.hpp`) compiles cleanly; the `smtlib2_installed_frontends` clean-install
+  consumer confirms the umbrella still builds with the toolkit included.
+
+These building blocks are additive; they do not change the command matrix in §1
+or the supported-subset claims in §4. `TheoryCapabilities` still does not claim
+them and full conformance is still not claimed.
 
 The matrix above is backed by executed checks, not by inspection alone. The
 four-worker integration was verified on the merged tree:
@@ -326,13 +411,18 @@ contract blocker are closed with code and tests. D14–D19 record the remaining
 supersets, extensions, restrictions and unsupported features explicitly rather
 than treating them as conformance.
 
-Full SMT-LIB 2.6 conformance remains **open and is not claimed**, because the
-theory and term coverage in §4 is incomplete: implementing Ints/Reals/Arrays/
-FP/Strings/Datatypes/quantifiers, recursive definitions and arbitrary-width
-bit-vectors requires decision procedures this component does not have. Any
-future work that closes that gap must add those procedures, model construction
-and proofs, and must update this matrix, `README.md`, `AGENTS.md` and the
-`@implstring` contracts together.
+Full SMT-LIB 2.6 conformance remains **open and is not claimed**. A
+twelve-worker pass (§7) added standalone, opt-in, independently-checked
+decision procedures for Reals, unbounded LIA, arrays, strings, FP, datatypes
+and quantifiers, plus additive core enhancements (CDCL/DPLL(T) registry,
+53-logic catalog, typed-arena overloads/hash-consing, arbitrary-width BV API,
+Python ctypes binding). These close the *availability* of those theories as
+validated building blocks, but they are not composed into `Session`'s
+`check-sat` path, so end-to-end theory coverage, multi-theory DPLL(T)
+combination and complete per-logic decision procedures remain open. The
+protocol gaps in the ledger and the restricted `Session`-reachable theory
+coverage in §4 remain separate work. Future changes should update this matrix,
+`README.md`, `AGENTS.md` and the `@implstring` contracts together.
 
 ## 9. Revision history
 
@@ -356,3 +446,30 @@ terms, start-mode option gating, `reset-assertions` first-level declarations,
 `:all-statistics` mode gating and the unsupported standard option's default
 response. All documentation and `@implstring` contracts were reconciled with
 the executed behavior.
+
+A subsequent twelve-worker pass (one worker per remaining gap) added the
+standalone opt-in decision procedures and additive core enhancements described
+in §7 and §8: `reals.hpp`, `unbounded_lia.hpp`, `arrays.hpp`, `strings.hpp`,
+`fp.hpp`, `datatypes.hpp`, `quantifiers.hpp`, the `CDCLBoolSolver`/
+`TheoryPluginRegistry` in `solver.hpp`, the logic catalog in `logic.hpp`,
+Core overloads/hash-consing in `types.hpp`, the arbitrary-width BV API in
+`bv_solver.hpp`/`bv_bitblast.hpp`, and a hand-written Python ctypes binding.
+All new headers are opt-in and outside the umbrella; `Session`'s command
+matrix and `check-sat` execution path were deliberately left unchanged. GCC
+and Clang ASan/UBSan CTest both reached 26/26, and the Firestone snapshot and
+combined-header compile remained reproducible. D1, D2, D4, D7 and D19 were
+reworded to record the new building blocks explicitly; full conformance is
+still not claimed.
+
+A follow-up pass used satie's `DSLtk.hpp` as the source of truth for a
+seven-mixin DSL toolkit and sourced it from `firestone/libdsl/LibDSL.hpp`
+(per the request to "use LibDSL.hpp in SMTLIB2"). Because the full C++20
+header is not bundleable, it added `amalgam8/extract_libdsl.py` →
+`generated_libdsl.hpp` (a reviewed, pinned-hash C++17 extraction in a distinct
+namespace), plus `dsl.hpp` (now in the umbrella) composing the mixins into a
+tested Boolean-term canonicalization DSL. The `smtlib2_regenerate_firestone`
+target gained a third snapshot check; `tests/gen_libdsl.cpp` and
+`tests/dsl.cpp` were added. GCC and Clang ASan/UBSan CTest both reached 28/28
+and the clean-install consumer still builds the umbrella. The toolkit is a
+building block and changes no `check-sat` path; full conformance is still not
+claimed.

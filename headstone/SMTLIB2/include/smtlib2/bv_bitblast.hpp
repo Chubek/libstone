@@ -9,10 +9,14 @@
 
 namespace smtlib2::bv_solver::detail {
 /// @implstring Internal bounded bit-blasting into Boolean Core terms. Each
-/// gate has a fresh variable constrained in both directions. The existing
-/// bounded Boolean DPLL decides the resulting formula; callers must validate
-/// projected SAT models against the original BV source. Unsupported gates and
-/// exhausted construction/search budgets return unknown, never unsat. Optional
+/// gate has a fresh variable constrained in both directions. Words are vectors
+/// of bits, so a single gate layer is width-generic: the barrel shifter folds
+/// every shift-amount bit whose 2^k distance meets or exceeds the word width
+/// into one overflow mux, which keeps shifts correct at arbitrary widths (the
+/// former `k >= 7` shortcut assumed widths <= 128). The existing bounded
+/// Boolean DPLL decides the resulting formula; callers must validate projected
+/// SAT models against the original BV source. Unsupported gates and exhausted
+/// construction/search budgets return unknown, never unsat. Optional
 /// certificates certify the resulting CNF, not the source-to-CNF translation.
 class BitBlast {
 public:
@@ -91,15 +95,28 @@ public:
         return out;
     }
     Word shift(Word a, const Word& amount, bool left, bool arithmetic) {
-        for (std::size_t k = 0; k < amount.size(); ++k) {
-            const std::size_t distance = k >= 7 ? a.size() : std::size_t{1} << k;
-            Word shifted(a.size(), arithmetic ? a.back() : -1);
-            for (std::size_t i = 0; i < a.size(); ++i) {
-                if (left && i >= distance) shifted[i] = a[i-distance];
-                if (!left && distance < a.size() && i < a.size()-distance) shifted[i] = a[i+distance];
+        const std::size_t w = a.size();
+        const Bit fill = arithmetic ? a.back() : -1;
+        std::size_t k = 0;
+        // Barrel-shifter stages: amount bit k contributes a shift of 2^k. The
+        // old `k >= 7` shortcut assumed widths <= 128; for an arbitrary width a
+        // distance 2^k can still be < w for k > 7 and must be applied as a real
+        // stage. Once 2^k >= w every source bit is shifted out, so that bit and
+        // all higher ones fold into a single overflow mux to the all-fill word.
+        for (; k < amount.size(); ++k) {
+            if (k >= 63) break;                       // 2^k exceeds any feasible width; avoid shift UB
+            const std::size_t distance = std::size_t{1} << k;
+            if (distance >= w) break;                 // this and every higher distance clears the word
+            Word shifted(w, fill);
+            for (std::size_t i = 0; i < w; ++i) {
+                if (left) { if (i >= distance) shifted[i] = a[i - distance]; }
+                else      { if (i + distance < w) shifted[i] = a[i + distance]; }
             }
             a = choose(amount[k], shifted, a);
         }
+        Bit overflow = -1;
+        for (; k < amount.size(); ++k) overflow = lor(overflow, amount[k]);
+        a = choose(overflow, Word(w, fill), a);
         return a;
     }
     std::pair<Word, Word> divide(const Word& a, const Word& b) {

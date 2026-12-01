@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <fstream>
 #include <iostream>
+#include <optional>
 #include <stdexcept>
 #include <streambuf>
 #include <string>
@@ -83,7 +84,7 @@ inline int frontend_interact(Session& session, std::istream& in, bool prompts) {
         return frontend_repl::Evaluation{true, root.description};
     });
     while (!session.exited() && !done) {
-        if (prompts && !(std::cerr << "smtlib2> " << std::flush))
+        if (prompts && !(session.diagnostic_output(std::cerr) << "smtlib2> " << std::flush))
             throw std::ios_base::failure("REPL prompt output failed");
         int c;
         for (;;) {
@@ -112,7 +113,8 @@ inline int frontend_interact(Session& session, std::istream& in, bool prompts) {
             throw std::ios_base::failure("REPL input failed");
         auto answer = directives.dispatch(line).value();
         if (!answer.output.empty()) {
-            if (!(std::cout << (answer.success ? answer.output : protocol_error_text(answer.output))
+            if (!(session.regular_output(std::cout)
+                            << (answer.success ? answer.output : protocol_error_text(answer.output))
                             << '\n' << std::flush))
                 throw std::ios_base::failure("REPL output failed");
         }
@@ -123,18 +125,23 @@ inline int frontend_interact(Session& session, std::istream& in, bool prompts) {
 /// @implstring Parse a native Firestone command schema and drive one Session.
 /// Library users get no entry point unless they select an executable mode.
 inline int frontend_main(int argc, char** argv, bool repl) {
+    std::optional<Session> active_session;
     try {
         frontend_cli::Command cmd;
         cmd.name = repl ? "smtlib2-repl" : "smtlib2-cli";
         cmd.dialect = frontend_dialect();
+        frontend_cli::Option strict;
+        strict.name = "strict";
+        strict.description = "Check SMT-LIB 2.6 syntax, require set-logic, and allow file output channels.";
+        cmd.options.push_back(std::move(strict));
         if (repl) {
-            cmd.description = "Usage: smtlib2-repl [-h|--help] [--no-prompt]\n"
+            cmd.description = "Usage: smtlib2-repl [-h|--help] [--strict] [--no-prompt]\n"
                               "Enter SMT-LIB commands or :help.";
             frontend_cli::Option quiet;
             quiet.name = "no-prompt";
             cmd.options.push_back(std::move(quiet));
         } else {
-            cmd.description = "Usage: smtlib2-cli [-h|--help] [--] [FILE|-]\n"
+            cmd.description = "Usage: smtlib2-cli [-h|--help] [--strict] [--] [FILE|-]\n"
                               "Read SMT-LIB from FILE or stdin. Use -- before a dash-prefixed FILE.";
             frontend_cli::Positional file;
             file.name = "file";
@@ -153,7 +160,10 @@ inline int frontend_main(int argc, char** argv, bool repl) {
                 throw std::ios_base::failure("help output failed");
             return 0;
         }
-        Session session;
+        const bool strict_mode = args.has("strict");
+        auto& session = strict_mode ? active_session.emplace(SyntaxMode::smtlib26)
+                                    : active_session.emplace();
+        if (strict_mode) session.enable_file_output_channels();
         if (repl || args.positionals.empty() || args.positionals.front() == "-") {
             FrontendStdinBuffer buffer;
             std::istream input(&buffer);
@@ -174,10 +184,12 @@ inline int frontend_main(int argc, char** argv, bool repl) {
         }
         return 0;
     } catch (const Error& error) {
-        if (!(std::cout << protocol_error_text(error.what()) << '\n' << std::flush))
+        auto& output = active_session ? active_session->regular_output(std::cout) : std::cout;
+        if (!(output << protocol_error_text(error.what()) << '\n' << std::flush))
             std::cerr << "SMT-LIB protocol error output failed\n";
     } catch (const std::exception& error) {
-        std::cerr << error.what() << '\n';
+        auto& output = active_session ? active_session->diagnostic_output(std::cerr) : std::cerr;
+        output << error.what() << '\n';
     }
     return 1;
 }

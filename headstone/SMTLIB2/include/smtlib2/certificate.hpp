@@ -15,6 +15,10 @@ namespace smtlib2 {
 /// This certifies the supplied CNF only; callers must separately establish
 /// that any translation from source terms preserves satisfiability. Empty
 /// clauses are allowed; tautologies and duplicate literals are harmless.
+/// solver.hpp's certificate_ex is an additive, more efficient generator whose
+/// every emitted refutation is re-checked by this independent checker before
+/// being exposed (improved D7 availability); a missing, exhausted, truncated,
+/// or failing certificate is never returned as a proof.
 struct UnsatCertificate {
     std::vector<int> preorder;
 };

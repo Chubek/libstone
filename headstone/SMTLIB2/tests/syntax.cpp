@@ -63,7 +63,7 @@ void lexicon() {
     }
 
     for (const auto* text : {"00", "012.3", "1.", "1.2.3", "12x", "#b", "#x", "#b102", "#xABg", "#X1",
-                             ":", ":1st", ":let", ":assert", "a:b", "foo\\bar", "a\"b\"", "a|b|",
+                             ":", ":1st", ":let", ":assert", "a:b", "foo\\bar",
                               "\"abc", "\"\"\"", "|abc", "|abc\\def|", "\v", "\"\x7f\"", "|\x7f|", "\xc3\xa9"}) {
         rejects([&] { lex(text); }, ErrorCategory::lexical, text);
     }
@@ -72,6 +72,16 @@ void lexicon() {
     position(bad.begin, 2, 1, 3);
     position(bad.end, 3, 1, 4);
     require(lex(" \t;\")|comment without final newline").empty(), "comment leaked tokens");
+
+    constexpr std::string_view adjacent = R"((meta"x"|not bare|tail))";
+    const auto compact = lex(adjacent);
+    require(compact.size() == 6 && compact[1].kind == T::atom
+                && compact[2].kind == T::string_literal && compact[3].kind == T::quoted_symbol
+                && compact[4].kind == T::atom, "delimiters did not terminate bare tokens");
+    for (const auto& token : compact)
+        require(slice(adjacent, token.span) == token.text, "wrong adjacent token span");
+    require(print(parse(adjacent).front()) == R"((meta "x" |not bare| tail))",
+            "adjacent tokens did not print with separating spaces");
 
     constexpr std::string_view international = ";\xe9\r\n(\"\xc3\xa9\" |\xe9|)";
     const auto tokens = lex(international);
@@ -210,6 +220,17 @@ void recovery() {
     require(unterminated.diagnostics.size() == 2 && unterminated.roots.size() == 2
                 && unterminated.roots[1].failed && unterminated.roots[1].children.back().failed,
             "unterminated token recovery failed");
+    const auto right_after_bad_bare = parse_recover(R"smt(00"(a)" |b|)smt");
+    require(right_after_bad_bare.diagnostics.size() == 1 && right_after_bad_bare.roots.size() == 3
+                && right_after_bad_bare.roots[0].failed && print(right_after_bad_bare.roots[1]) == "\"(a)\""
+                && print(right_after_bad_bare.roots[2]) == "|b|", "recovery swallowed adjacent delimiters");
+    auto invalid_command = parse_recover("(check-sat").roots.front();
+    rejects([&] { make_command(invalid_command); }, ErrorCategory::syntax, "incomplete command");
+    rejects([&] { print(invalid_command); }, ErrorCategory::syntax, "incomplete command");
+    auto invalid_attribute = parse_recover("(set-info :meta (00))").roots.front();
+    const auto failed_span = rejects([&] { make_command(invalid_attribute); }, ErrorCategory::syntax, "failed attribute");
+    require(slice("(set-info :meta (00))", failed_span) == "00", "typed parser missed the recovered token");
+    rejects([&] { print(invalid_attribute); }, ErrorCategory::syntax, "failed descendant");
     const auto limited = parse_recover("a (b c)", {100, 3, 10});
     require(limited.diagnostics.size() == 1
                 && limited.diagnostics[0].category() == ErrorCategory::resource_limit
@@ -268,8 +289,10 @@ void scripts_and_typed_nodes() {
     }
     const auto script = parse_script(source);
     const auto again = parse_script(print(script));
+    const auto strict = parse_script(print(script), {}, SyntaxMode::smtlib26);
     require(script.commands.size() == sizeof(examples) / sizeof(*examples), "wrong command count");
-    require(print(again) == expected && print(script) == expected, "script did not round-trip");
+    require(print(again) == expected && print(script) == expected && print(strict) == expected,
+            "script did not round-trip");
     for (std::size_t i = 0; i < script.commands.size(); ++i) {
         const auto& command = script.commands[i];
         require(command.kind == examples[i].kind && again.commands[i].kind == command.kind, "wrong command variant");
@@ -422,14 +445,11 @@ void degenerate_core_and_command_forms() {
 
     for (const auto* text : {"(assert ())", "(assert (forall () true))",
                              "(push -1)", "(pop -1)", "(push x)", "(pop x)",
-                             "(push 1 2)", "(pop 1 2)",
-                             "(set-option :print-success)", "(set-info :status)",
-                             "(set-info :source)", "(set-option :produce-models)"}) {
+                             "(push 1 2)", "(pop 1 2)"}) {
         rejects([&] { parse_script(text); }, ErrorCategory::syntax, text);
     }
 
-    // Command surface: the default numeral reaches Session's scope stack, and
-    // valueless attributes remain syntax errors at execution time too.
+    // The default numeral reaches Session's scope stack.
     {
         Session session;
         session.execute("(set-logic QF_UF) (declare-const p Bool) (push) "
@@ -439,10 +459,51 @@ void degenerate_core_and_command_forms() {
         Session session;
         session.execute("(set-logic QF_UF) (push 1) (pop) (push 0) (pop 0)");
     }
-    for (const auto* text : {"(push -1)", "(push x)", "(push 1 2)",
-                             "(set-option :print-success)", "(set-info :status)"}) {
+    for (const auto* text : {"(push -1)", "(push x)", "(push 1 2)"}) {
         rejects([&] { Session session; session.execute(text); }, ErrorCategory::syntax, text);
     }
+}
+
+void standard_script_grammar() {
+    constexpr auto strict = SyntaxMode::smtlib26;
+    for (const auto* text : {"(set-info :source)", "(set-info :status)", "(set-option :custom)",
+                             "(set-option :custom (foo :flag))", "(set-option :print-success false)",
+                             "(set-option :random-seed 123456789012345678901234567890)",
+                             "(set-option :regular-output-channel \"stdout\")",
+                             "(check-sat-assuming (p |p q| (not |assert|)))", "(check-sat-assuming ())",
+                             "(push 0)", "(pop 0)", "(assert (f x))", "(assert f)", "(assert (and p))",
+                             "(assert (! x :flag))", "(assert (let ((x true)) x))"}) {
+        const auto script = parse_script(text, {}, strict);
+        require(script.commands.size() == 1 && print(script) == text, "standard form did not round-trip");
+    }
+
+    for (const auto* text : {"(set-info :source)", "(set-option :custom)"}) {
+        const auto script = parse_script(text);
+        const auto& attribute = std::get<AttributeSyntax>(script.commands.front().value);
+        require(!attribute.value && slice(text, attribute.span) == attribute.keyword,
+                "valueless attribute lost its shape or source span");
+    }
+
+    for (const auto* text : {"(assert (and))", "(assert ((as f S)))", "(assert (let () x))",
+                             "(assert (! x))", "(push)", "(pop)",
+                             "(check-sat-assuming ((or x y)))", "(check-sat-assuming ((not (not p))))",
+                             "(check-sat-assuming ((not)))", "(check-sat-assuming ((not x y)))",
+                             "(check-sat-assuming (123))", "(check-sat-assuming ((_ f 1)))",
+                             "(set-option :print-success)", "(set-option :print-success 1)",
+                             "(set-option :produce-proofs |true|)", "(set-option :global-declarations ())",
+                             "(set-option :regular-output-channel stdout)",
+                             "(set-option :diagnostic-output-channel)", "(set-option :random-seed -1)",
+                             "(set-option :reproducible-resource-limit 0.1)", "(set-option :verbosity)",
+                             "(set-option :custom :not-an-attribute-value)"}) {
+        rejects([&] { parse_script(text, {}, strict); }, ErrorCategory::syntax, text);
+    }
+    constexpr std::string_view bad_assumption = "(check-sat-assuming ((not (p x))))";
+    const auto span = rejects([&] { parse_script(bad_assumption, {}, strict); }, ErrorCategory::syntax, bad_assumption);
+    require(slice(bad_assumption, span) == "(p x)", "assumption diagnostic missed the invalid operand");
+    rejects([&] { make_term(parse("(f)").front(), strict); }, ErrorCategory::syntax, "standalone nullary application");
+    require(print(make_term(parse("(f x)").front(), strict)) == "(f x)", "standalone strict term did not round-trip");
+    require(print(parse_script(R"((echo"x")(declare-const|assert| Bool))", {}, strict)) ==
+            "(echo \"x\")\n(declare-const |assert| Bool)", "canonical script spacing lost adjacent tokens");
 }
 }
 
@@ -455,6 +516,7 @@ int main() {
         scripts_and_typed_nodes();
         rejects_bad_grammar();
         degenerate_core_and_command_forms();
+        standard_script_grammar();
     } catch (const std::exception& error) {
         std::cerr << error.what() << '\n';
         return 1;

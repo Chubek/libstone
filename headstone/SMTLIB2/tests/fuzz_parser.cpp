@@ -54,9 +54,22 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
                 || a.span().end.offset > size) std::abort();
             previous = a.span().begin.offset;
         }
-        for (std::size_t i = 0; i < first.roots.size(); ++i)
+        const auto rendered_root = [](const SExpr& node) {
+            try {
+                return std::pair{print(node), std::optional<Span>{}};
+            } catch (const Error& error) {
+                if (error.category() != ErrorCategory::syntax) std::abort();
+                return std::pair{std::string{}, std::optional<Span>{error.span()}};
+            }
+        };
+        for (std::size_t i = 0; i < first.roots.size(); ++i) {
+            const auto [a, a_error] = rendered_root(first.roots[i]);
+            const auto [b, b_error] = rendered_root(second.roots[i]);
             if (first.roots[i].failed != second.roots[i].failed
-                || print(first.roots[i]) != print(second.roots[i])) std::abort();
+                || a != b || bool(a_error) != bool(b_error)
+                || (a_error && (a_error->begin.offset != b_error->begin.offset
+                                || a_error->end.offset != b_error->end.offset))) std::abort();
+        }
     }
 
     std::vector<Token> tokens;
@@ -114,6 +127,18 @@ extern "C" int LLVMFuzzerTestOneInput(const std::uint8_t* data, std::size_t size
     if (print(reparsed) != rendered || reparsed.commands.size() != script.commands.size()) std::abort();
     for (std::size_t i = 0; i < reparsed.commands.size(); ++i)
         if (reparsed.commands[i].kind != script.commands[i].kind) std::abort();
+
+    std::optional<ScriptSyntax> standard_script;
+    try {
+        standard_script = parse_script(input, limits, SyntaxMode::smtlib26);
+    } catch (const Error& error) {
+        if (error.category() != ErrorCategory::syntax) std::abort();
+    }
+    if (standard_script) {
+        const auto standard_rendered = print(*standard_script);
+        const auto standard_reparse = parse_script(standard_rendered, canonical_limits, SyntaxMode::smtlib26);
+        if (standard_rendered != rendered || print(standard_reparse) != standard_rendered) std::abort();
+    }
 
     // Execute the same input in a deliberately tiny session. The fuzzer is
     // looking for crashes, silent acceptance of unsupported input, unbounded
