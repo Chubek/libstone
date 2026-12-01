@@ -24,7 +24,7 @@ perl cornerstone/LLSynth/scripts/llsynth.pl --mode=compile --program-target=rv \
 printf '1 16 2\n' | python3 select.py --compile > load.s
 cat load.s
 # .insn ld, 1, 2, 16
-sandstone-as --archml sandstone/archml/stdspec/riscv64.aml -o load.bin load.s
+sandstone-as --archml sandstone/archml/stdspec/riscv64.am -o load.bin load.s
 od -An -tx1 load.bin
 # 83 30 01 01
 ```
@@ -32,7 +32,7 @@ od -An -tx1 load.bin
 The example also defines backends `a64` and `x64`. With the same input,
 `--compile --target a64` emits `.insn ldr64, 1, 2, 16`; `--target x64`
 emits `.insn load64-base-disp32, 1, 2, 16`. Use the corresponding
-`arm64.aml` or `amd64.aml` when assembling.
+`arm64.am` or `amd64.am` when assembling.
 
 ## Block syntax and selection contract
 
@@ -46,7 +46,7 @@ emits `.insn load64-base-disp32, 1, 2, 16`. Use the corresponding
   and qualified imports both enable the directive in that unit. Indirect
   imports do not leak directives. The library needs Perl only at generation.
 * `PROFILE` is the stem of a file in [`sandstone/archml/stdspec`](../../../sandstone/archml/stdspec)
-  (`.aml`, then `.am`). Alternatively, use `from "path/to/profile.aml"`,
+  (`.am`, then `.aml`). Alternatively, use `from "path/to/profile.am"`,
   relative to the block's file, including outside a repository checkout.
   The profile and provider participate in manifests and depfiles; generated
   tools do not read them again. As shipped, `amd64`, `arm64`, and `riscv64`

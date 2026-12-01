@@ -63,7 +63,7 @@ sub expand {
     my ($target, $ir, $bundled, $path, $features) = ($1,$2,$3,$4,$5);
     if (defined $bundled) {
         my $dir = File::Spec->catdir(dirname(__FILE__), qw(.. .. .. sandstone archml stdspec));
-        ($path) = grep {-f $_} map {File::Spec->catfile($dir, "$bundled.$_")} qw(aml am);
+        ($path) = grep {-f $_} map {File::Spec->catfile($dir, "$bundled.$_")} qw(am aml);
         defined $path or main::fail("unknown ArchML stdspec profile '$bundled'", $file, $line);
     } else {
         $path = File::Spec->rel2abs($path, dirname(File::Spec->rel2abs($file)));

@@ -94,7 +94,7 @@ class ISAAnalysis(unittest.TestCase):
         return results[0]
 
     def test_profile_metadata_and_records(self):
-        path = PROFILES / "riscv64.aml"
+        path = PROFILES / "riscv64.am"
         self.assertEqual(self.query("name", path), "riscv64")
         metadata = json.loads(self.query("metadata", path))
         sym = lambda text: {"symbol": text}
@@ -109,7 +109,7 @@ class ISAAnalysis(unittest.TestCase):
         self.assertIsNone(json.loads(self.query("record", path, "instruction", "not-a-form")))
 
     def test_real_riscv_instructions(self):
-        report = json.loads(self.query("analyze", PROFILES / "riscv64.aml",
+        report = json.loads(self.query("analyze", PROFILES / "riscv64.am",
                                        "B3003100 \t83 30 01 01"))
         self.assertEqual((report["profile"], report["byteLength"]), ("riscv64", 8))
         add, load = report["instructions"]
@@ -127,7 +127,7 @@ class ISAAnalysis(unittest.TestCase):
         ])
 
     def test_variable_lengths_and_64_bit_values(self):
-        report = json.loads(self.query("analyze", PROFILES / "amd64.aml",
+        report = json.loads(self.query("analyze", PROFILES / "amd64.am",
                                        "90 eb fe 48 b8 ff ff ff ff ff ff ff ff c3"))
         self.assertEqual(report["byteLength"], 14)
         instructions = report["instructions"]
@@ -138,7 +138,7 @@ class ISAAnalysis(unittest.TestCase):
         self.assertEqual(instructions[2]["operands"][1]["value"], "18446744073709551615")
 
     def test_diagnostics_and_text_only_operations(self):
-        path = PROFILES / "riscv64.aml"
+        path = PROFILES / "riscv64.am"
         self.assertEqual(json.loads(self.query("analyze", path)),
                          {"profile": "riscv64", "byteLength": 0, "instructions": []})
         self.query("analyze", path, "b3 00 31 00 ff", error="code byte offset 4")

@@ -20,7 +20,7 @@ root:
 .import std.isa as ISA
 .rule Start
 'syntax: EOF
-'semantics: return ISA:analyze("sandstone/archml/stdspec/riscv64.aml", "b3 00 31 00 83 30 01 01");
+'semantics: return ISA:analyze("sandstone/archml/stdspec/riscv64.am", "b3 00 31 00 83 30 01 01");
 .end
 ```
 

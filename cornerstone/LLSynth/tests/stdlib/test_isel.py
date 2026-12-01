@@ -60,7 +60,7 @@ class ISelTests(unittest.TestCase):
                 json.loads((self.work / "manifest.json").read_text())["dependencies"]}
         depfile = (self.work / "tool.d").read_text()
         for path in [LLS / "stdlib" / "ISel.llsynth", LLS / "stdlib" / "ArchMLSelection.pm",
-                     *(PROFILES / (name + ".aml") for name, _, _ in LOADS.values())]:
+                     *(PROFILES / (name + ".am") for name, _, _ in LOADS.values())]:
             self.assertEqual(deps[path], hashlib.sha256(path.read_bytes()).hexdigest())
             self.assertIn(str(path), depfile)
         self.check_loads(sys.executable, "tool.py")
@@ -81,7 +81,7 @@ class ISelTests(unittest.TestCase):
                 asm = self.cmd(sys.executable, "tool.py", "--compile", "--target", target,
                                data="1 16 2").stdout
                 (self.work / "out.s").write_text(asm)
-                self.cmd(SAND_AS, "--archml", PROFILES / (profile + ".aml"),
+                self.cmd(SAND_AS, "--archml", PROFILES / (profile + ".am"),
                          "-o", "out.bin", "out.s")
                 self.assertEqual((self.work / "out.bin").read_bytes(), bytes.fromhex(encoding))
 
@@ -121,7 +121,7 @@ class ISelTests(unittest.TestCase):
         fragment = folder / "block.llsynth"
         fragment.write_text('.isel x64 for Machine from "mine.aml"\n'
                             '.select Load(reg, disp, base) => load i32\n.end\n')
-        (folder / "mine.aml").write_bytes((PROFILES / "amd64.aml").read_bytes())
+        (folder / "mine.aml").write_bytes((PROFILES / "amd64.am").read_bytes())
         begin, rest = EXAMPLE.split(".isel x64", 1)
         source = begin + '.include "fragment/block.llsynth"\n' + rest.split(".end", 1)[1]
         err = json.loads(self.generate(source, "--check", "--diagnostics=json", ok=False).stderr)
@@ -155,7 +155,7 @@ class ISelTests(unittest.TestCase):
     def test_profile_edits_drive_selection_and_cost(self):
         # Introduce a second rule using the real SUB record. Same operands but
         # different instruction ID, so the output discriminates the winner.
-        src = (PROFILES / "riscv64.aml").read_text()
+        src = (PROFILES / "riscv64.am").read_text(encoding="utf-8")
         first = "(selection sub\n    (pattern (ir-op sub i64))"
         self.assertIn(first, src)
         src = src.replace(first, "(selection aaa\n    (pattern (ir-op add i64))")
