@@ -491,8 +491,11 @@ class Writer {
             count(0);
         else
             text(program.source_name);
-        count(id == program.main ? 0 : p.spans.front().begin.line);
-        count(id == program.main ? 0 : p.spans.back().end.line);
+        // Lua's header lines: the `function` keyword of a nested prototype, or 0
+        // for the main chunk. Instruction spans cover only the body, so the
+        // prototype's own definition span is the truthful source.
+        count(id == program.main ? 0 : p.definition_span.begin.line);
+        count(id == program.main ? 0 : p.definition_span.end.line);
         byte(p.num_params);
         byte(p.vararg);
         byte(stack);

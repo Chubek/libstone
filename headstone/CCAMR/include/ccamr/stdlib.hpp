@@ -261,6 +261,7 @@ inline constexpr std::string_view kNames[] = {
     "next", "pairs", "print", "rawget", "rawlen", "rawset", "rawequal", "select",
     "tonumber", "tostring", "type",
     "math.abs", "math.acos", "math.asin", "math.atan", "math.ceil", "math.cos",
+    "math.deg", "math.rad",
     "math.exp", "math.floor", "math.fmod", "math.log", "math.max", "math.min",
     "math.modf", "math.random", "math.randomseed", "math.sin", "math.sqrt",
     "math.tan", "math.tointeger", "math.type", "math.ult",

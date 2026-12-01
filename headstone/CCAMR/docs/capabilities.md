@@ -125,9 +125,10 @@ deterministic testing.
 - `collectgarbage` is dispatched through the `__ccamr.gc.control` seam that the
   VM registers; the seam calls task-2's `gc_control` with the optional extra
   argument. Supported: `collect`, `step`, `count`, `stop`, `restart`,
-  `isrunning`, and the no-argument form (= `collect`). `generational`,
-  `incremental`, `setpause`, `setstepmul` and friends raise
-  `ErrorKind::unsupported` with the collector's explanation. A state with no
+  `isrunning`, `incremental`, `generational`, `setpause`, `setstepmul`, and the
+  no-argument form (= `collect`). The two modes really switch the collector
+  (`docs/gc.md` lists the tuning arguments); an unknown option raises Lua's
+  `bad argument #1 to 'collectgarbage' (invalid option '<x>')`. A state with no
   running VM reports its allocation accounting for `count` and refuses the
   rest.
 - The heap lives in the VM; `State` borrows it (`attach_gc_heap`/`gc_heap`), and
@@ -242,21 +243,40 @@ Honest limits:
 
 `resume`/`yield` call the frozen seams `coroutine_resume`/`coroutine_yield`
 declared in `state.hpp` and defined by `vm.hpp`. `create`, `status`, `running`,
-`close` and `isyieldable` use the optional per-state seams
-`__ccamr.coroutine.*`; `wrap` is refused. All functions register a
-multi-result entry, so `local ok, v = coroutine.resume(co)` receives
-`true, v` rather than only `true`; the resumed body still uses the
-single-value seam, so further values from `return a, b` are **not** delivered
-(a documented gap). A thread value that no VM produced is rejected by the
+`close`, `isyieldable` and `wrap` use the optional per-state seams
+`__ccamr.coroutine.*`. `isyieldable` takes Lua 5.4's optional thread argument:
+no argument asks about the caller, every present argument must be a thread
+(`nil` raises `thread expected, got nil`), a fresh, suspended or dead coroutine
+reports yieldable, the main thread never does, and a running coroutine is
+blocked only while a native callback sits under the yield point. All functions
+register a multi-result entry, and
+`resume`, `running` and `close` use the multi-result seams, so every yielded and
+returned value crosses the native ABI (`local ok, a, b = coroutine.resume(co)`
+receives the full list) and `close` can return `false, error`. `wrap` asks the VM
+for a callable wrapper that forwards all arguments and results and propagates
+the exact error value. A thread value that no VM produced is rejected by the
 seams, not guessed at.
 
 ## `debug`
 
 - `debug.traceback` returns the message plus `stack traceback:`; frame text
   comes from `__ccamr.debug.frames` (absent = says so explicitly).
-- `debug.getinfo(level [, what])` supports levels 0/1 and builds its table only
-  through the table seams; without them it raises `unsupported`.
-- `debug.sethook`/`gethook`/`debug.debug`, local/upvalue inspection and
+- `debug.getinfo([thread,] f [, what])` keeps Lua 5.4's protocol: level 0 is the
+  running C function, the retained Lua frames follow innermost first, a real C
+  call owns one level while a metamethod the interpreter invokes keeps the
+  caller's level, and a level past the outermost frame is `nil`. The default
+  `what` is `"flnStur"`; `S`, `l`, `u`, `n`, `f`, `t`, `L` and `r` select the
+  reference field sets, `activelines` comes from the retained instruction spans
+  plus the closing `end` line, and invalid letters or subjects raise Lua's
+  argument errors. The table is built through the table seams and the fields come
+  from `__ccamr.debug.getinfo`; without a VM it raises `unsupported`. A thread
+  argument describes a function subject on any thread, but a non-running
+  coroutine's levels are refused rather than renumbered, and `istailcall` is
+  always false because the lowerer emits no tail calls.
+- `debug.getupvalue`, `setupvalue`, `upvalueid` and `upvaluejoin` are forwarded
+  to the attached VM through the `__ccamr.debug.upvalues` seam; without a VM
+  they raise `unsupported`.
+- `debug.sethook`/`gethook`/`debug.debug`, local-variable inspection and
   registry access are not provided.
 
 ## Limits and determinism
@@ -285,8 +305,8 @@ unreferenced handles, denied capabilities, and 200-handle open/close churn
   `package.loadlib` with the documented `StateError` kind and message;
 - a `development(root)` policy really writing and reading a temp file, plus the
   capability record alone (no `install_host_policy`) enabling io;
-- `collectgarbage('count')`/`'step'`/no-argument and the explicit
-  `generational` refusal;
+- `collectgarbage('count')`/`'step'`/`'stop'`/`'restart'`/no-argument and the
+  `incremental` -> `generational` mode switch returning the previous mode;
 - a table mutated after `collectgarbage('collect')` keeping both its old and
   new values alive;
 - real coroutine create/resume/yield through `run()`, including the yielded
@@ -318,6 +338,9 @@ g++ -std=c++17 -Iinclude -Wall -Wextra -Wpedantic -Werror \
   `io.*` global fields.
 - Custom `package.searchers`.
 - Native C module loading, subprocess execution, process exit.
-- Generational/incremental GC tuning (the collector refuses it), concurrent GC.
-- Debug hooks and full frame/local/upvalue inspection.
-- `coroutine.wrap` and coroutine coercion of arbitrary values.
+- Generational/incremental GC tuning that matches Lua's schedule, and
+  concurrent GC: both modes exist, but ages, work units and adaptive fallback
+  are CCAMR's.
+- Debug hooks and full frame/local-variable inspection (upvalue operations do
+  work through the VM seam).
+- Coroutine coercion of arbitrary values.

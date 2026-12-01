@@ -1,0 +1,6 @@
+print(math.deg(math.pi), math.rad("180") == math.pi, math.type(math.rad(0)))
+print(math.fmod(5, 2), math.fmod(5.0, 2), math.fmod("5", 2))
+local whole, fraction = math.modf(-5.0)
+print(whole, 1 / fraction)
+print(math.tointeger(false), math.tointeger(nil), pcall(function() math.tointeger() end))
+print(math.log(2, 0) == 0, math.atan(1, nil) == math.atan(1, 1))

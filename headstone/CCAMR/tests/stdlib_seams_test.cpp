@@ -136,6 +136,15 @@ int main() {
     expect("sort without a comparator is unchanged",
            "local t = {3, 1, 2}; table.sort(t); return table.concat(t, ',')\n",
            "1,2,3");
+    expect("table.insert honours a non-integer __len",
+           "local t = setmetatable({}, {__len = function() return 'abc' end})\n"
+           "local ok, e = pcall(table.insert, t, 1)\n"
+           "return tostring(ok) .. '|' .. tostring(e:find('object length is not an integer') ~= nil)\n",
+           "false|true");
+    expect("table.unpack uses __len as the default last index",
+           "local t = setmetatable({10, 20, 30, 40}, {__len = function() return 2 end})\n"
+           "return table.concat({table.unpack(t)}, ',')\n",
+           "10,20");
     expect("sort comparator cannot yield across the library seam",
            "local co = coroutine.create(function()\n"
            "  local ok, e = pcall(table.sort, {2, 1}, function(a, b)\n"

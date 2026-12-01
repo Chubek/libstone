@@ -13,8 +13,8 @@ namespace ccamr::stdlib::string {
 namespace pat {
 
 constexpr char kEsc = '%';
-constexpr std::int32_t kCapUnfinished = -1;
-constexpr std::int32_t kCapPosition = -2;
+constexpr std::ptrdiff_t kCapUnfinished = -1;
+constexpr std::ptrdiff_t kCapPosition = -2;
 constexpr std::size_t kMaxCaptures = 32;
 constexpr std::size_t kMaxMatchCalls = 200;
 
@@ -41,8 +41,8 @@ inline bool is_special(char c) {
 }
 
 struct Capture {
-    std::int32_t init = 0;
-    std::int32_t len = 0;
+    std::ptrdiff_t init = 0;
+    std::ptrdiff_t len = 0;
 };
 
 /// Pattern-matching state; `src` and `pat` must outlive it.
@@ -74,7 +74,8 @@ inline const char* class_end(MatchState& ms, const char* p) {
         do {  // look for a ']'
             if (p == ms.pat_end) ms.fail("malformed pattern (missing ']')");
             if (*(p++) == kEsc && p < ms.pat_end) ++p;  // skip escapes like '%]'
-        } while (*p != ']');
+        } while (p < ms.pat_end && *p != ']');
+        if (p == ms.pat_end) ms.fail("malformed pattern (missing ']')");
         return p + 1;
     default:
         return p;
@@ -82,8 +83,9 @@ inline const char* class_end(MatchState& ms, const char* p) {
 }
 
 inline bool match_class(int c, int cl) {
+    const bool negate = c_upper(cl);
     bool res = false;
-    switch (std::tolower(static_cast<unsigned char>(cl))) {
+    switch (negate ? cl - 'A' + 'a' : cl) {
     case 'a': res = c_alpha(c); break;
     case 'c': res = c_cntrl(c); break;
     case 'd': res = c_digit(c); break;
@@ -97,7 +99,7 @@ inline bool match_class(int c, int cl) {
     case 'z': res = c == 0; break;
     default: return cl == c;
     }
-    return c_upper(cl) ? !res : res;
+    return negate ? !res : res;
 }
 
 inline bool match_bracket_class(int c, const char* p, const char* ec) {
@@ -138,7 +140,7 @@ inline const char* match_balance(MatchState& ms, const char* s, const char* p) {
     if (s >= ms.src_end || *s != *p) return nullptr;
     const int b = static_cast<unsigned char>(*p);
     const int e = static_cast<unsigned char>(*(p + 1));
-    int cont = 1;
+    std::ptrdiff_t cont = 1;
     while (++s < ms.src_end) {
         if (static_cast<unsigned char>(*s) == e) {
             if (--cont == 0) return s + 1;
@@ -175,8 +177,8 @@ inline const char* start_capture(MatchState& ms, const char* s, const char* p,
                                  std::ptrdiff_t what) {
     const std::size_t level = ms.level;
     if (level >= kMaxCaptures) ms.fail("too many captures");
-    ms.cap(level).len = static_cast<std::int32_t>(what);
-    ms.cap(level).init = static_cast<std::int32_t>(s - ms.src_init);
+    ms.cap(level).len = what;
+    ms.cap(level).init = s - ms.src_init;
     ms.level = level + 1;
     const char* res = do_match(ms, s, p);
     if (res == nullptr) --ms.level;  // undo capture
@@ -202,10 +204,10 @@ inline std::int32_t capture_to_close(MatchState& ms) {
 
 inline const char* end_capture(MatchState& ms, const char* s, const char* p) {
     const std::int32_t l = capture_to_close(ms);
-    ms.cap(static_cast<std::size_t>(l)).len = static_cast<std::int32_t>(s - ms.src_init) -
-                                              ms.cap(static_cast<std::size_t>(l)).init;
+    Capture& capture = ms.cap(static_cast<std::size_t>(l));
+    capture.len = (s - ms.src_init) - capture.init;
     const char* res = do_match(ms, s, p);
-    if (res == nullptr) ms.cap(static_cast<std::size_t>(l)).len = kCapUnfinished;
+    if (res == nullptr) capture.len = kCapUnfinished;
     return res;
 }
 
@@ -310,8 +312,8 @@ inline const char* do_match(MatchState& ms, const char* s, const char* p) {
             continue;
         }
         case '+':
-            ++ms.matchdepth;
-            return max_expand(ms, s + 1, p, ep);
+            ++s;
+            [[fallthrough]];
         case '*':
             ++ms.matchdepth;
             return max_expand(ms, s, p, ep);
@@ -407,13 +409,14 @@ inline ResultList rep_fn(State&, std::span<const Value> args, Span where) {
     const std::string sep = (args.size() > 2 && !args[2].is_nil())
                                 ? stdlib::detail::check_string(args, 2, f, where)
                                 : std::string();
-    if (n <= 0) return one(Value(std::string()));
-    constexpr std::int64_t max_size = 0x7fffffff;
-    const std::int64_t piece = stdlib::detail::size_as_integer(s.size()) + stdlib::detail::size_as_integer(sep.size());
-    if (piece > 0 && n > (max_size + 1) / piece)
+    if (n <= 0 || (s.empty() && sep.empty())) return one(Value(std::string()));
+    constexpr std::uint64_t max_size = std::numeric_limits<int>::max();
+    const std::uint64_t piece_limit = max_size / static_cast<std::uint64_t>(n);
+    if (s.size() > piece_limit || sep.size() > piece_limit - s.size())
         stdlib::detail::runtime_error(where, "resulting string too large");
     std::string out;
-    out.reserve(static_cast<std::size_t>((stdlib::detail::size_as_integer(s.size()) + stdlib::detail::size_as_integer(sep.size())) * n));
+    const auto copies = static_cast<std::size_t>(n);
+    out.reserve(copies * s.size() + (copies - 1) * sep.size());
     for (std::int64_t k = 0; k < n; ++k) {
         if (k != 0) out += sep;
         out += s;
@@ -431,8 +434,9 @@ inline ResultList byte_fn(State&, std::span<const Value> args, Span where) {
     const std::string_view f = "byte";
     const std::string s = stdlib::detail::check_string(args, 0, f, where);
     const std::int64_t len = stdlib::detail::size_as_integer(s.size());
-    std::int64_t i = stdlib::detail::posrelat(stdlib::detail::opt_integer(args, 1, f, 1, where), s.size());
-    std::int64_t j = stdlib::detail::posrelat(stdlib::detail::opt_integer(args, 2, f, i, where), s.size());
+    const auto start = stdlib::detail::opt_integer(args, 1, f, 1, where);
+    std::int64_t i = stdlib::detail::posrelat(start, s.size());
+    std::int64_t j = stdlib::detail::posrelat(stdlib::detail::opt_integer(args, 2, f, start, where), s.size());
     if (i < 1) i = 1;
     if (j > len) j = len;
     ResultList out;
@@ -513,8 +517,11 @@ inline ResultList match_fn(State& s, std::span<const Value> a, Span w) { return 
 inline ResultList gmatch_fn(State& state, std::span<const Value> args, Span where) {
     const std::string subject = stdlib::detail::check_string(args, 0, "gmatch", where);
     const std::string pattern = stdlib::detail::check_string(args, 1, "gmatch", where);
-    const auto init = stdlib::detail::posrelat(
-        stdlib::detail::opt_integer(args, 2, "gmatch", 1, where), subject.size());
+    const std::int64_t len = stdlib::detail::size_as_integer(subject.size());
+    std::int64_t pos = posrelat_i(stdlib::detail::opt_integer(args, 2, "gmatch", 1, where),
+                                 subject.size()) -
+                      1;
+    if (pos > len) pos = len + 1;
     const auto* closure = state.find_multi_function(native_seams::kGmatchClosure);
     const Value iter = closure == nullptr
                            ? native_seams::callable(state, native_seams::kIterGmatch, where) : Value();
@@ -526,7 +533,7 @@ inline ResultList gmatch_fn(State& state, std::span<const Value> args, Span wher
     const Value loop_state = stdlib::detail::table_new(state, where);
     stdlib::detail::table_set(state, loop_state, keys[0], Value(subject), where);
     stdlib::detail::table_set(state, loop_state, keys[1], Value(pattern), where);
-    stdlib::detail::table_set(state, loop_state, keys[2], Value(std::max(std::int64_t{1}, init) - 1), where);
+    stdlib::detail::table_set(state, loop_state, keys[2], Value(pos), where);
     stdlib::detail::table_set(state, loop_state, keys[3], Value(std::int64_t(-1)), where);
     if (closure != nullptr) {
         const Value captured[] = {loop_state};
@@ -964,6 +971,8 @@ namespace pk {
 
 constexpr std::size_t kMaxIntSize = 16;
 constexpr std::size_t kIntSize = 8;  // sizeof(lua_Integer)
+constexpr std::size_t kMaxSize = static_cast<std::size_t>(std::numeric_limits<int>::max());
+constexpr std::size_t kNativeMaxAlign = 8;  // offsetof({char; max-align union}) on LP64
 
 inline bool is_digit(char c) { return c >= '0' && c <= '9'; }
 
@@ -978,9 +987,11 @@ inline std::size_t getnum(std::string_view f, std::size_t& p, long long fallback
     if (p >= f.size() || !is_digit(f[p])) return static_cast<std::size_t>(fallback);
     std::size_t a = 0;
     do {
-        a = a * 10 + static_cast<std::size_t>(f[p] - '0');
+        const std::size_t digit = static_cast<std::size_t>(f[p] - '0');
+        if (a > kMaxSize / 10 || a * 10 > kMaxSize - digit) return kMaxSize + 1;
+        a = a * 10 + digit;
         ++p;
-    } while (p < f.size() && is_digit(f[p]) && a <= 100000000);
+    } while (p < f.size() && is_digit(f[p]));
     return a;
 }
 
@@ -1029,7 +1040,7 @@ inline Option getoption(Span where, std::string_view f, std::size_t& p, Header& 
     case '<': h.little = true; break;
     case '>': h.little = false; break;
     case '=': h.little = native_little_endian(); break;
-    case '!': h.maxalign = getnumlimit(where, f, p, 1); break;
+    case '!': h.maxalign = getnumlimit(where, f, p, static_cast<long long>(kNativeMaxAlign)); break;
     case 'X': break;  // handled by getdetails
     default:
         throw Error(where, std::string("invalid format option '") + opt + "'");
@@ -1100,6 +1111,9 @@ inline ResultList pack_fn(State&, std::span<const Value> args, Span where) {
         if (opt.opt == '>') { h.little = false; continue; }
         if (opt.opt == '=') { h.little = pk::native_little_endian(); continue; }
         if (opt.opt == '!') continue;
+        const std::size_t extra = d.padding + ((d.align_only || opt.opt == ' ') ? 0 : opt.size);
+        if (totalsize > pk::kMaxSize - extra)
+            stdlib::detail::arg_error(where, fname, argi + 1, "result too long");
         out.append(d.padding, '\0');
         totalsize += d.padding;
         if (d.align_only) continue;
@@ -1215,11 +1229,12 @@ inline ResultList packsize_fn(State&, std::span<const Value> args, Span where) {
         if (opt.opt == '>') { h.little = false; continue; }
         if (opt.opt == '=') { h.little = pk::native_little_endian(); continue; }
         if (opt.opt == '!') continue;
-        totalsize += d.padding;
-        if (d.align_only || opt.opt == ' ') continue;
-        if (opt.opt == 's' || opt.opt == 'z')
+        if (!d.align_only && (opt.opt == 's' || opt.opt == 'z'))
             stdlib::detail::arg_error(where, "packsize", 1, "variable-length format");
-        totalsize += opt.size;
+        const std::size_t extra = d.padding + ((d.align_only || opt.opt == ' ') ? 0 : opt.size);
+        if (totalsize > pk::kMaxSize - extra)
+            stdlib::detail::arg_error(where, "packsize", 1, "format result too large");
+        totalsize += extra;
     }
     return stdlib::detail::one(Value(static_cast<std::int64_t>(totalsize)));
 }
@@ -1253,9 +1268,10 @@ inline ResultList unpack_fn(State&, std::span<const Value> args, Span where) {
     const std::string_view fname = "unpack";
     const std::string format = stdlib::detail::check_string(args, 0, fname, where);
     const std::string data = stdlib::detail::check_string(args, 1, fname, where);
-    std::int64_t pos = stdlib::detail::opt_integer(args, 2, fname, 1, where);
-    if (pos < 0) pos = stdlib::detail::size_as_integer(data.size()) + pos + 1;
-    if (pos < 1 || pos > stdlib::detail::size_as_integer(data.size()) + 1)
+    const std::int64_t len = stdlib::detail::size_as_integer(data.size());
+    const std::int64_t pos =
+        posrelat_i(stdlib::detail::opt_integer(args, 2, fname, 1, where), data.size());
+    if (pos > len + 1)
         stdlib::detail::arg_error(where, fname, 3, "initial position out of string");
     pk::Header h;
     h.little = pk::native_little_endian();
@@ -1342,7 +1358,7 @@ inline ResultList unpack_fn(State&, std::span<const Value> args, Span where) {
 inline bool dispatch(std::string_view name, State& state, std::span<const Value> args, Span where,
                      ResultList& out) {
     if (name == "string.dump") {
-        if (!as_function_object(stdlib::detail::arg(args, 0)))
+        if (std::string_view(stdlib::detail::arg(args, 0).type()) != "function")
             stdlib::detail::type_error(where, "dump", 1, "function", stdlib::detail::arg_type(args, 0));
         const auto* dump = state.find_multi_function("__ccamr.string.dump");
         if (!dump) stdlib::detail::unsupported(where, "string.dump", "no attached VM");

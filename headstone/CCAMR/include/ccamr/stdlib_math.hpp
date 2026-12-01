@@ -1,7 +1,7 @@
 #pragma once
 /// @implstring `math` exactly as Lua 5.4: every documented function, 64-bit
-/// integer results preserved where Lua preserves them (`floor`, `ceil`, `fmod`,
-/// `modf`, `min`, `max`, `tointeger`), float results elsewhere, and a
+/// integer results preserved where Lua preserves them, float results for
+/// transcendental functions and angle conversions, and a
 /// deterministic xoshiro256** generator matching Lua's `math.random` projection
 /// and `randomseed` seeding. The generator state lives in the per-state
 /// registry (four int64 words), never in a global. `math.type` does not coerce
@@ -124,27 +124,31 @@ inline ResultList floor_fn(State&, std::span<const Value> args, Span where) {
 
 inline ResultList fmod_fn(State&, std::span<const Value> args, Span where) {
     const std::string_view f = "fmod";
-    const Number a = stdlib::detail::check_number(args, 0, f, where);
-    const Number b = stdlib::detail::check_number(args, 1, f, where);
-    if (a.is_integer() && b.is_integer()) {
-        if (b.integer == 0) stdlib::detail::arg_error(where, f, 2, "zero");
-        if (b.integer == -1) return one(Value(std::int64_t(0)));
+    const auto* a = stdlib::detail::arg(args, 0).as_integer();
+    const auto* b = stdlib::detail::arg(args, 1).as_integer();
+    if (a && b) {
+        if (*b == 0) stdlib::detail::arg_error(where, f, 2, "zero");
+        if (*b == -1) return one(Value(std::int64_t(0)));
         // C's remainder truncates toward zero, which is Lua's fmod.
-        return one(Value(a.integer % b.integer));
+        return one(Value(*a % *b));
     }
-    const double x = a.is_integer() ? static_cast<double>(a.integer) : a.real;
-    const double y = b.is_integer() ? static_cast<double>(b.integer) : b.real;
-    return one(rng::push_number(std::fmod(x, y)));
+    const double x = stdlib::detail::check_float(args, 0, f, where);
+    const double y = stdlib::detail::check_float(args, 1, f, where);
+    return one(Value(std::fmod(x, y)));
 }
 
 inline ResultList modf_fn(State&, std::span<const Value> args, Span where) {
     const std::string_view f = "modf";
-    const Number n = stdlib::detail::check_number(args, 0, f, where);
-    if (n.is_integer()) return ResultList{Value(n.integer), Value(0.0)};
+    if (const auto* n = stdlib::detail::arg(args, 0).as_integer())
+        return ResultList{Value(*n), Value(0.0)};
+    const double x = stdlib::detail::check_float(args, 0, f, where);
     double ip = 0.0;
-    const double fp = std::modf(n.real, &ip);
+    std::modf(x, &ip);
+    const double fp = x == ip ? 0.0 : x - ip;
     return ResultList{rng::push_number(ip), Value(fp)};
 }
+
+inline constexpr double kRadiansPerDegree = 3.141592653589793238462643383279502884 / 180.0;
 
 #define CCAMR_MATH_FLOAT1(cname, expr)                                             \
     inline ResultList cname##_fn(State&, std::span<const Value> args, Span where) { \
@@ -159,22 +163,23 @@ CCAMR_MATH_FLOAT1(cos, std::cos(x))
 CCAMR_MATH_FLOAT1(tan, std::tan(x))
 CCAMR_MATH_FLOAT1(asin, std::asin(x))
 CCAMR_MATH_FLOAT1(acos, std::acos(x))
+CCAMR_MATH_FLOAT1(deg, x / kRadiansPerDegree)
+CCAMR_MATH_FLOAT1(rad, x * kRadiansPerDegree)
 #undef CCAMR_MATH_FLOAT1
 
 inline ResultList atan_fn(State&, std::span<const Value> args, Span where) {
     const double y = stdlib::detail::check_float(args, 0, "atan", where);
-    if (args.size() > 1 && !args[1].is_nil())
-        return one(Value(std::atan2(y, stdlib::detail::check_float(args, 1, "atan", where))));
-    return one(Value(std::atan(y)));
+    const double x = stdlib::detail::arg(args, 1).is_nil()
+        ? 1.0 : stdlib::detail::check_float(args, 1, "atan", where);
+    return one(Value(std::atan2(y, x)));
 }
 
 inline ResultList log_fn(State&, std::span<const Value> args, Span where) {
     const double x = stdlib::detail::check_float(args, 0, "log", where);
-    double base = 0.0;
-    if (args.size() > 1 && !args[1].is_nil()) base = stdlib::detail::check_float(args, 1, "log", where);
+    if (stdlib::detail::arg(args, 1).is_nil()) return one(Value(std::log(x)));
+    const double base = stdlib::detail::check_float(args, 1, "log", where);
     if (base == 2.0) return one(Value(std::log2(x)));
     if (base == 10.0) return one(Value(std::log10(x)));
-    if (base == 0.0) return one(Value(std::log(x)));
     return one(Value(std::log(x) / std::log(base)));
 }
 
@@ -197,13 +202,9 @@ inline ResultList max_fn(State&, std::span<const Value> args, Span where) {
 }
 
 inline ResultList tointeger_fn(State&, std::span<const Value> args, Span where) {
-    const Value& v = stdlib::detail::arg(args, 0);
+    if (args.empty()) stdlib::detail::arg_error(where, "tointeger", 1, "value expected");
     std::int64_t out = 0;
-    if (!tointeger(v, out)) {
-        if (!v.is_number() && !v.is_string())
-            stdlib::detail::arg_error(where, "tointeger", 1, "number expected, got " + std::string(v.type()));
-        return one(Value());
-    }
+    if (!tointeger(stdlib::detail::arg(args, 0), out)) return one(Value());
     return one(Value(out));
 }
 
@@ -276,6 +277,8 @@ inline bool dispatch(std::string_view name, State& state, std::span<const Value>
     if (name == "math.asin") { out = asin_fn(state, args, where); return true; }
     if (name == "math.acos") { out = acos_fn(state, args, where); return true; }
     if (name == "math.atan") { out = atan_fn(state, args, where); return true; }
+    if (name == "math.deg") { out = deg_fn(state, args, where); return true; }
+    if (name == "math.rad") { out = rad_fn(state, args, where); return true; }
     if (name == "math.min") { out = min_fn(state, args, where); return true; }
     if (name == "math.max") { out = max_fn(state, args, where); return true; }
     if (name == "math.tointeger") { out = tointeger_fn(state, args, where); return true; }

@@ -40,8 +40,15 @@ if(NOT result EQUAL 0)
   message(FATAL_ERROR "consumer_smoke: build failed (${result})")
 endif()
 
+# Run outside the checkout with no external commands or Lua search paths.
+set(runtime_dir "${CCAMR_CONSUMER_BUILD}/isolated-runtime")
+file(MAKE_DIRECTORY "${runtime_dir}")
 execute_process(
-  COMMAND "${CCAMR_CONSUMER_BUILD}/ccamr_consumer"
+  COMMAND "${CMAKE_COMMAND}" -E env "PATH=${runtime_dir}"
+    --unset=LUA54 --unset=LUA_INIT --unset=LUA_INIT_5_4
+    --unset=LUA_PATH --unset=LUA_PATH_5_4 --unset=LUA_CPATH --unset=LUA_CPATH_5_4
+    "${CCAMR_CONSUMER_BUILD}/ccamr_consumer"
+  WORKING_DIRECTORY "${runtime_dir}"
   RESULT_VARIABLE result)
 if(NOT result EQUAL 0)
   message(FATAL_ERROR "consumer_smoke: consumer exited ${result}")

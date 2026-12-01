@@ -4,7 +4,8 @@
 /// VMWeave tape ABI pinned by `vmweave/ccamr_bytecode.lua` and
 /// `amalgam8/Opcodes.am8`: fixed opcode numbers, one flat constant pool per
 /// prototype, operand cells in the exact order the spec declares, plus
-/// frames/upvalues/call/error/yield metadata. `lower_to_tape` rejects every
+/// frames/upvalues/call/error/yield metadata and the prototype definition spans
+/// `debug.getinfo` reports. `lower_to_tape` rejects every
 /// instruction whose operands the pinned tape ABI cannot carry instead of
 /// emitting a tape that drops information. `verify_tape` is the runtime gate;
 /// `tape_to_program` reconstructs verified bytecode for round trips and for
@@ -197,6 +198,10 @@ struct TapePrototype {
     std::vector<TapeSafepoint> safepoints;
     std::vector<TapeRegion> regions;
     std::vector<OperandDiagnostic> operand_diagnostics;
+    /// Prototype header lines, carried so a tape projection keeps describing
+    /// its functions to `debug.getinfo` exactly like the source program.
+    Span definition_span{};
+    unsigned definition_line = 0;
 };
 
 /// A complete lowered tape. `slot_limit` mirrors the spec's
@@ -350,6 +355,8 @@ inline Tape lower_to_tape(const Program& program, Limits limits = {}) {
         out.safepoints = tape_detail::to_tape(fn.safepoints);
         out.regions = tape_detail::to_tape(fn.regions);
         out.operand_diagnostics = fn.operand_diagnostics;
+        out.definition_span = fn.definition_span;
+        out.definition_line = fn.definition_line;
         out.upvalues.reserve(fn.upvalues.size());
         for (const UpvalueDesc& uv : fn.upvalues) {
             TapeUpvalue t;
@@ -573,6 +580,8 @@ inline Program project_tape(const Tape& tape, Limits limits) {
         out.safepoints = tape_detail::to_bytecode_safepoints(fn.safepoints);
         out.regions = tape_detail::to_bytecode_regions(fn.regions);
         out.operand_diagnostics = fn.operand_diagnostics;
+        out.definition_span = fn.definition_span;
+        out.definition_line = fn.definition_line;
         for (const TapeUpvalue& uv : fn.upvalues) {
             UpvalueDesc desc;
             desc.name = uv.name;

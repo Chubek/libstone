@@ -51,10 +51,10 @@ corpus so CTest never counts a skip as a pass):
 | Every listed test is skipped | entire upstream gate is `SKIP` |
 
 Promoting a file is a claim that CCAMR produces the same observable output; add
-the matching local corpus case at the same time. The local corpus (62 programs:
-62 passing, no skips) remains the default-gate
-differential check; the upstream hook is a place to grow coverage once a
-feature is implemented, not evidence that the full suite passes.
+the matching local corpus case at the same time. The local corpus (78 programs:
+78 passing, no skips) remains the default-gate differential check; the upstream
+hook is a place to grow coverage once a feature is implemented, not evidence
+that the full suite passes.
 
 ### Local corpus skip policy
 
@@ -131,7 +131,7 @@ where practical, a corpus case compared against the pinned Lua.
 | Native backends | amd64/AArch64/riscv64 | verified scalar subsets on Linux x86-64, AArch64, and RV64 | `native_test`, `native_risc_test`, and QEMU execution of Arm/RISC-V JIT and linked objects |
 | CLI/REPL | `lua`/`lua -i` behaviour | optional dev tools, linewise, no multiline | keep off by default and outside the consumer interface |
 | Serialization | not part of Lua's public ABI | no stable format | versioned after verifier exists |
-| Differential gate | corpus grows with each promoted feature | 62 local programs and six selected official-suite files passing | add a corpus case for every behavior change |
+| Differential gate | corpus grows with each promoted feature | 78 local programs passing with no skips; the last recorded upstream run passed six of the seven files in `upstream_manifest.txt` (see `docs/STATUS.md`) | add a corpus case for every behavior change |
 
 ### Known differential gaps found by the gate
 

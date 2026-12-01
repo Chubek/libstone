@@ -153,15 +153,19 @@ callable. Internal layouts may be redesigned; announce them by message.
   ```
   Compile from the worktree root, and build artifacts in `/tmp` or a
   `build/` directory inside your worktree — never in the source tree.
-- Do not "fix" unrelated failing files (the legacy `tests/tests.cpp`,
-  `examples/basic.cpp`, `ccamr.hpp`, `CMakeLists.txt`). Report them instead.
+- Do not "fix" unrelated files outside your scope (the legacy `tests/tests.cpp`
+  is now the positive smoke suite registered as `ccamr_tests`, and
+  `examples/basic.cpp`, `ccamr.hpp` and `CMakeLists.txt` remain owned by
+  others). Report them instead.
 - Keep public behaviour of the scaffold's existing subset working where your
   task is allowed to preserve it; extend additively.
 
 ## 6. Coordination
 
 - Your roster, role, owned paths, dependencies and **your message-queue
-  names** are in `/dev/shm/SWARM.json`. Read it first.
+  names** are in `/dev/shm/SWARM.json`. Read it first. (That file belongs to
+  the original wave's run and is not part of this tree; nothing here depends
+  on it.)
 - Private peer messages go through the orchestrator:
   ```sh
   "$SWARM_PYTHON" "$SWARM_CTL" peers

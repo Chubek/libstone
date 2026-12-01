@@ -3,7 +3,12 @@
 /// @implstring Lua 5.4 `coroutine` over registry seams registered by the VM
 /// (`__ccamr.coroutine.*`). Argument validation for the functions that take a
 /// thread follows Lua 5.4 (`bad argument #1 ... thread expected`), while an
-/// absent seam raises `ErrorKind::unsupported`. `resume` and `close` use
+/// absent seam raises `ErrorKind::unsupported`. `isyieldable` takes an optional
+/// thread: no argument asks about the caller, but an explicit value -- `nil`
+/// included -- must be a thread, exactly as Lua 5.4's `luaB_yieldable` maps only
+/// "no value" onto the running thread. Its argument error is raised through
+/// `stdlib::detail::type_error` so the VM can render Lua's call-site name and
+/// location prefix. `resume` and `close` use
 /// multi-result seams, so every yielded/returned value crosses the native ABI
 /// and `coroutine.close` can return `false, error`; `running` returns
 /// `thread, is_main`; `yield` throws `YieldSignal` and its resume values are
@@ -125,10 +130,14 @@ inline ResultList close(State& state, std::span<const Value> args, Span where) {
 }
 
 inline ResultList isyieldable(State& state, std::span<const Value> args, Span where) {
-    (void)args;
     const NativeFn& fn =
         detail::seam_or_raise(state, kIsYieldableSeam, where, "coroutine.isyieldable");
-    return detail::call_one(state, fn, std::span<const Value>(), where);
+    // Only an absent argument means "the caller": Lua's `luaB_yieldable`
+    // applies `getco` to every present value, and `getco` rejects nil.
+    if (!args.empty() && !is_thread(args[0]))
+        stdlib::detail::type_error(where, "coroutine.isyieldable", 1, "thread",
+                                   detail::argument_type(args, 0));
+    return detail::call_one(state, fn, args, where);
 }
 
 inline ResultList wrap(State& state, std::span<const Value> args, Span where) {

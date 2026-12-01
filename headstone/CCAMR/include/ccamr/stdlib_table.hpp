@@ -1,9 +1,11 @@
 #pragma once
 /// @implstring Lua 5.4's `table` library on top of the object model's raw
-/// primitives. The primitives are discovered per state in the `LibraryRegistry`
-/// (`__ccamr.table.new/get/set/len/next`); until an object model registers
-/// them every table function raises `ErrorKind::unsupported` instead of
-/// pretending. No table layout, hash or GC policy lives here.
+/// primitives. Sequence length (`concat`/`insert`/`remove`/`unpack`/`sort`)
+/// honours `__len` with Lua's `object length is not an integer` error, falling
+/// back to `__ccamr.table.len`. The primitives are discovered per state in the
+/// `LibraryRegistry` (`__ccamr.table.new/get/set/len/next`); until an object
+/// model registers them every table function raises `ErrorKind::unsupported`
+/// instead of pretending. No table layout, hash or GC policy lives here.
 #include "stdlib.hpp"
 
 namespace ccamr::stdlib {
@@ -63,10 +65,21 @@ inline void table_set_int(State& state, const Value& table, std::int64_t index,
     table_set(state, table, Value(index), value, where);
 }
 
-/// `luaL_len`: integer length, raising on a non-integer result.
+/// `luaL_len`: integer length, honouring `__len`, raising on a non-integer result.
 inline std::int64_t table_sequence_length(State& state, const Value& table, std::string_view fname,
                                           Span where) {
     check_table_arg(state, table, 0, fname, where);
+    const Value mm = native_seams::metamethod_field(state, table, "__len", where);
+    if (!mm.is_nil()) {
+        const std::array<Value, 1> self{{table}};
+        const ValueList produced = native_seams::call_value(
+            state, mm, std::span<const Value>(self.data(), self.size()), where);
+        const Value length = produced.empty() ? Value() : produced[0];
+        if (const std::int64_t* i = length.as_integer()) return *i;
+        std::int64_t out = 0;
+        if (tointeger(length, out)) return out;
+        runtime_error(where, "object length is not an integer");
+    }
     return table_len(state, table, where);
 }
 
@@ -84,7 +97,8 @@ inline ResultList concat_fn(State& state, std::span<const Value> args, Span wher
                                 ? std::string()
                                 : detail::check_string(args, 1, f, where);
     const std::int64_t i = detail::opt_integer(args, 2, f, 1, where);
-    const std::int64_t j = detail::opt_integer(args, 3, f, detail::table_len(state, t, where), where);
+    const std::int64_t j =
+        detail::opt_integer(args, 3, f, detail::table_sequence_length(state, t, f, where), where);
     std::string out;
     for (std::int64_t k = i; k <= j;) {
         const Value v = detail::table_get_int(state, t, k, where);
@@ -106,7 +120,7 @@ inline ResultList insert_fn(State& state, std::span<const Value> args, Span wher
     const std::string_view f = "insert";
     const Value& t = detail::arg(args, 0);
     detail::check_table_arg(state, t, 0, f, where);
-    const std::int64_t n = detail::table_len(state, t, where);
+    const std::int64_t n = detail::table_sequence_length(state, t, f, where);
     std::int64_t pos = n + 1;
     const Value* value = nullptr;
     if (args.size() == 2) {
@@ -128,7 +142,7 @@ inline ResultList remove_fn(State& state, std::span<const Value> args, Span wher
     const std::string_view f = "remove";
     const Value& t = detail::arg(args, 0);
     detail::check_table_arg(state, t, 0, f, where);
-    const std::int64_t size = detail::table_len(state, t, where);
+    const std::int64_t size = detail::table_sequence_length(state, t, f, where);
     const std::int64_t pos = detail::opt_integer(args, 1, f, size, where);
     if (pos != size && (pos < 1 || pos > size + 1))
         detail::arg_error(where, f, 2, "position out of bounds");
@@ -190,7 +204,7 @@ inline ResultList unpack_fn(State& state, std::span<const Value> args, Span wher
     detail::check_table_arg(state, t, 0, f, where);
     const std::int64_t i = detail::opt_integer(args, 1, f, 1, where);
     const std::int64_t j =
-        detail::opt_integer(args, 2, f, detail::table_len(state, t, where), where);
+        detail::opt_integer(args, 2, f, detail::table_sequence_length(state, t, f, where), where);
     if (i > j) return ResultList{};
     constexpr std::uint64_t max_results = 1000000;
     const std::uint64_t distance = unsigned_bits(j) - unsigned_bits(i);
@@ -212,7 +226,7 @@ inline ResultList sort_fn(State& state, std::span<const Value> args, Span where)
     const std::string_view f = "table.sort";
     const Value& t = detail::arg(args, 0);
     detail::check_table_arg(state, t, 0, f, where);
-    const std::int64_t n = detail::table_len(state, t, where);
+    const std::int64_t n = detail::table_sequence_length(state, t, f, where);
     if (n <= 1) return ResultList{};
     const bool has_comparator = args.size() > 1 && !args[1].is_nil();
     Value comparator{};

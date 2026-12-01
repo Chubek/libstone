@@ -37,6 +37,10 @@ ctest --test-dir build --output-on-failure
 targets. It is intentionally not propagated through the interface target, so a
 consumer never inherits CCAMR's warning policy.
 
+The registration list for this snapshot is 36 tests and all of them pass under
+`-DCCAMR_STRICT=ON`; `stdlib_test` now expects the 70 library names
+`stdlib::register_library` registers.
+
 Build artifacts belong in `build/` or `/tmp`, never in the source tree. The
 configure step writes generated header-check translation units to
 `build/header_checks/`; `file(GLOB ... CONFIGURE_DEPENDS)` refreshes the test
@@ -130,7 +134,7 @@ build-fuzz/ccamr_fuzz_compile -max_total_time=30 \
 
 `CCAMR_BUILD_FUZZERS` is `OFF` by default and the target is not installed.
 
-## Sanitizers
+## Sanitizer helper script
 
 `CCAMR_SANITIZE` is a comma-separated sanitizer list applied to first-party
 executables and header checks; the consumer interface remains sanitizer-free.
@@ -201,7 +205,7 @@ Configure and run with and without a reference interpreter:
 # with lua5.4 (or set LUA54=/path/to/lua5.4)
 cmake -S . -B build -DCCAMR_STRICT=ON -DCMAKE_BUILD_TYPE=Debug
 cmake --build build -j
-ctest --test-dir build -R conformance --output-on-failure   # runs 56 programs
+ctest --test-dir build -R conformance --output-on-failure   # runs 78 programs
 
 # without lua5.4: same command prints SKIP and CTest reports Skipped, never Passed
 env -u LUA54 PATH=/usr/bin:/bin ctest --test-dir build -R conformance -V
@@ -242,7 +246,8 @@ Corpus size is measured, not implied:
 | --- | --- | --- | --- |
 | wave-1 integration scaffold | 8 | 8 | 0 |
 | wave-2 baseline | 26 | 26 | 0 |
-| this conformance task | 56 | 49 | 7 |
+| conformance task (round 3) | 56 | 49 | 7 |
+| current tree (this snapshot) | 78 | 78 | 0 |
 
 The added programs cover metatables/metamethods (`__index`, `__newindex`,
 `__add`, `__eq`, `__lt`, `__le`, `__call`, `__len`, `__concat`, prototype
@@ -284,7 +289,7 @@ implementation gap rather than a documented refusal.
 The default-gate summary is machine-checkable, for example:
 
 ```text
-conformance passed: 49 passed, 7 skipped, 0 failed (56 total) against ...
+conformance passed: 78 passed, 0 skipped, 0 failed (78 total) against /usr/bin/lua5.4
 ```
 
 A failing run exits 1 and lists every failing program with the differing
@@ -303,8 +308,9 @@ ctest --test-dir build -R upstream --output-on-failure
 ```
 
 The hook registers `ccamr_lua_upstream` only when `CCAMR_LUA_TESTS_DIR` is set.
-`tests/conformance/upstream_manifest.txt` lists the files opted into the gate
-(empty by default, which reports an explicit `SKIP`). A user-supplied manifest
+`tests/conformance/upstream_manifest.txt` lists the files opted into the gate;
+seven files are listed today, and an empty manifest reports an explicit `SKIP`.
+A user-supplied manifest
 path can be selected without editing the checked-in file:
 
 ```sh

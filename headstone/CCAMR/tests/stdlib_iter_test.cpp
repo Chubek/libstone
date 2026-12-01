@@ -150,6 +150,18 @@ int main() {
     check(error_of(state, "for w in ('x'):gmatch('%') do end").find("malformed pattern") !=
               std::string::npos,
           "malformed pattern raises Lua's error");
+    check(text_of(state,
+                 "local s = 0 for k in string.gmatch('10 20 30', '%d+', 3) do s = s + tonumber(k) "
+                 "end return s") == "50",
+          "gmatch init skips a prefix");
+    check(text_of(state,
+                 "local n = 0 for _ in string.gmatch('11 21 31', '%w*', 9) do n = n + 1 end "
+                 "return n") == "1",
+          "gmatch init at the subject end still yields the empty match");
+    check(text_of(state,
+                 "local n = 0 for _ in string.gmatch('11 21 31', '%w*', 10) do n = n + 1 end "
+                 "return n") == "0",
+          "gmatch init after the subject end yields nothing");
 
     // --- utf8.codes -------------------------------------------------------
     check(text_of(state,

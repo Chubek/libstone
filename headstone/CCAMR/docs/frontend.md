@@ -103,11 +103,13 @@ with `load("return " .. literal)`: acceptance/rejection agreed on every case,
 including `0x.8p1`, `1.`, `.5`, `1e400`, `0xFFFFFFFFFFFFFFFF`,
 `9223372036854775808`, `\u{7FFFFFFF}`, `\300`, `\x1`, `--[x`, `[=[a]]b]=]`
 and the malformed-number group. Long-bracket newline normalisation and the
-first-newline skip rule were checked against the same interpreter.
+first-newline skip rule were checked against the same interpreter. That driver
+is not committed, so the run is a historical snapshot; `tests/lexer_test.cpp`
+and the corpus cases are the checks that run here.
 
 ## Known interaction with the scaffold's legacy subset
 
-`tests/tests.cpp` (owned by Radia) still asserts that
-`run("--[[long]]\nreturn 1")` fails. Long comments are now lexed (correctly),
-so that program succeeds and the legacy assertion must be updated by its
-owner. The other entries in that list still fail for parser/runtime reasons.
+The scaffold's legacy assertions are gone: `tests/tests.cpp` is now the positive
+smoke suite registered as `ccamr_tests`, it exercises the documented top-level
+API rather than asserting that unimplemented features fail, and it passes.
+`tests/lexer_test.cpp` covers long comments directly.

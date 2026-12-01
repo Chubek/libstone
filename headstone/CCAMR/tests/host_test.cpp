@@ -429,7 +429,7 @@ int main() {
         CHECK(text == "coroutines ok");
     }
 
-    // ---- debug: traceback, getinfo limits, refused hooks ------------------
+    // ---- debug: traceback, getinfo without a VM, refused hooks -----------
     {
         ccamr::State state;
         register_all(state);
@@ -445,10 +445,12 @@ int main() {
         CHECK(framed.find("[C]: in ?") != std::string::npos);
         CHECK(denied([&] { call(state, "debug.sethook", {ccamr::Value("f")}); }, "hooks"));
         CHECK(denied([&] { call(state, "debug.gethook"); }, "hooks"));
+        // A bare `State` has no frame stack and no prototypes: `getinfo` must
+        // say that the data seam is missing rather than invent a description.
         CHECK(denied([&] { call(state, "debug.getinfo", {ccamr::Value(std::int64_t{0})}); },
-                     "table construction seam"));
+                     "__ccamr.debug.getinfo"));
         CHECK(denied([&] { call(state, "debug.getinfo", {ccamr::Value(std::int64_t{7})}); },
-                     "level 0/1"));
+                     "retains no function or frame"));
     }
 
     // ---- end to end: registration, capabilities, collector --------------

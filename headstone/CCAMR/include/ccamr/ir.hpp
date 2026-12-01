@@ -1254,10 +1254,15 @@ private:
         return index;
     }
 
-    /// Emit a fresh block plus `return 0` when the body fell through.
+    /// Emit a fresh block plus `return 0` when the body fell through. Lua
+    /// attributes that implicit return to the last token of the function, which
+    /// is the closing `end` (or the last token of the chunk), so it carries the
+    /// function's end position instead of an empty span: `debug.getinfo`'s
+    /// `activelines` includes it.
     void finish(FuncState& fs) {
         if (!fs_->terminated) {
-            terminate(Op::return_, Span{}, 0, 0, 0, 0);
+            const Position end = fs.proto.span.end;
+            terminate(Op::return_, Span{end, end}, 0, 0, 0, 0);
             reset_temps();
         }
         // Gotos can jump over a scope's normal CLOSE, including backward

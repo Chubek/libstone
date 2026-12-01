@@ -139,6 +139,12 @@ struct Prototype {
     std::vector<OperandDiagnostic> operand_diagnostics;
     std::vector<LocalDebugRange> local_ranges;
     unsigned definition_line = 0;
+    /// Source span of the whole function literal (`function` keyword through the
+    /// closing `end`), or the chunk span for the main chunk. `debug.getinfo`
+    /// reports `linedefined`/`lastlinedefined` from it, since instruction spans
+    /// cover only the body. Binary chunks supply the prototype header lines
+    /// instead (see `definition_line`).
+    Span definition_span{};
 };
 
 /// A complete executable program. Prototypes are referenced by index; `main`
@@ -299,6 +305,7 @@ inline Program compile_module(const ir::Module& module, Limits limits) {
         Prototype fn;
         fn.name = proto.name;
         fn.parent = proto.parent;
+        fn.definition_span = proto.span;
         fn.num_params = proto.num_params;
         fn.num_slots = proto.num_registers == 0 ? 1u : proto.num_registers;
         fn.vararg = proto.vararg;

@@ -204,10 +204,11 @@ Same `Limits` object as the lexer; no new fields were added.
 
 ## Known gaps (explicit)
 
-- **No `<const>`/`<close>` enforcement.** `local x <const> = 1; x = 2` parses;
-  Lua rejects it during compilation (`attempt to assign to const variable
-  'x'`). This is a scope/semantic check and belongs to the IR/resolver, which
-  has the declaration information in `LocalDecl::attr`.
+- **`<const>` is enforced after parsing, not by the parser.** `local x <const>
+  = 1; x = 2` parses; the compiler rejects it with Lua's message
+  (`attempt to assign to const variable 'x'`). The check belongs to the
+  IR/resolver, which has the declaration information in `LocalDecl::attr`.
+  Runtime `<close>` behaviour is the VM's.
 - **No "to-be-closed must be last" rule**, because Lua 5.4.9 itself accepts
   `local x <close>, y = 1, 2` (verified). Only the multiple-`<close>` rule is
   enforced. Runtime closing behaviour is the VM's.
@@ -222,11 +223,6 @@ Same `Limits` object as the lexer; no new fields were added.
 - **String tokens in `near` positions** show decoded bytes
   (`near '"b"'`) instead of the raw spelling with escapes, because the frozen
   `Token` does not keep raw text for strings.
-- **`bytecode.hpp` no longer compiles against the new AST.** It still uses the
-  scaffold's `chunk.statements` / `ExprKind::literal` / `Expr::children` /
-  `Expr::op` shape. Its owner (Ken) must port it to `Chunk::body` +
-  `std::variant` nodes; this parser change is additive in intent but
-  incompatible in layout, which is why the layout is documented here and was
-  announced by message.
-- **Legacy `tests/tests.cpp` expectations** for `parse("return 42")` still hold,
-  but anything touching `Chunk::statements` must move to `Chunk::body`.
+- **`tests/tests.cpp` is a positive smoke suite** over the documented top-level
+  API; it no longer asserts that unimplemented features are rejected, and
+  nothing in the tree reads the scaffold's removed `Chunk::statements` field.

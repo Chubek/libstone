@@ -177,19 +177,16 @@ bool executable(const std::string& path) {
     return !path.empty() && std::system(("test -x " + shell_quote(path)).c_str()) == 0;
 }
 
-// VMWeave is a build-time generator: run it only when the CLI is present.
+// VMWeave is a build-time generator: run it only when explicitly selected.
 // Absence is a clean skip, never a silent pass of generated behavior.
 void check_vmweave_cli() {
-    const std::string base = root();
     std::string cli;
     if (const char* env = std::getenv("VMWEAVE_CLI")) cli = env;
-    if (cli.empty()) {
-        cli = "/mnt/nvme/libstone/build/llsynth-vmgen-limestone-mk/vmweave/vmweave-cli";
-    }
     if (!executable(cli)) {
-        std::cout << "backend_test: vmweave-cli unavailable, skipping generation check\n";
+        std::cout << "backend_test: set VMWEAVE_CLI to run the optional generation check\n";
         return;
     }
+    const std::string base = root();
     namespace fs = std::filesystem;
     struct Scratch {
         fs::path path;

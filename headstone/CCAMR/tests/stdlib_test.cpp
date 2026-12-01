@@ -153,7 +153,9 @@ static Value make_table(State& st) {
 
 int main() {
     State st;
-    CHECK(stdlib::register_library(st) == 67);
+    // One entry per registered library name (base, math, string, utf8 and
+    // table); the exact count catches accidental additions and removals.
+    CHECK(stdlib::register_library(st) == 70);
     open_seams(st);
     const Span where{};
 
@@ -344,6 +346,16 @@ int main() {
           "format asks for alignment not power of 2");
     CHECK(error_text([&] { call1(st, "string.packsize", {Value("i17")}); }) ==
           "integral size (17) out of limits [1,16]");
+    CHECK(call_text(st, "string.packsize", {Value("!xXi16")}) == "8");
+    CHECK(error_text([&] {
+              std::string fmt;
+              for (int i = 0; i < 8; ++i) fmt += "c268435456";
+              call1(st, "string.packsize", {Value(fmt)});
+          }).find("too large") != std::string::npos);
+    CHECK(error_text([&] {
+              call1(st, "string.packsize", {Value("c1" + std::string(40, '0'))});
+          }).find("invalid format") != std::string::npos);
+    CHECK(call_join(st, "string.unpack", {Value("c1"), Value("ab"), Value(0)}) == "a,2");
     CHECK(call_text(st, "string.pack", {Value("<i4"), Value(-2)}) == std::string("\xfe\xff\xff\xff", 4));
     CHECK(call_text(st, "string.pack", {Value(">i4"), Value(-2)}) == std::string("\xff\xff\xff\xfe", 4));
     CHECK(call_text(st, "string.pack", {Value("s1s1"), Value("hi"), Value("X")}) ==

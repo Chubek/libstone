@@ -211,7 +211,8 @@ if(BUILD_TESTING)
   endforeach()
 
   # Install-tree consumer smoke test: install this build, then configure,
-  # build and run a tiny external project against Headstone::CCAMR only.
+  # build an external project against Headstone::CCAMR only, then exercise the
+  # installed runtime without external commands on PATH.
   add_test(NAME ccamr_install_consumer
     COMMAND ${CMAKE_COMMAND}
       -DCCAMR_BUILD_DIR=${CMAKE_CURRENT_BINARY_DIR}

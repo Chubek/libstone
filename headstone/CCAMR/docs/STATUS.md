@@ -1,19 +1,21 @@
 # CCAMR integration status
 
 The compatibility target is Lua 5.4.9 ([specification](spec/lua54.md)).
-The default differential corpus has **62 passing programs and no skips** when
+The default differential corpus has **78 passing programs and no skips** when
 run against Lua 5.4.9. CTest skips the differential gate if Lua 5.4 is absent.
+Passing that corpus is a differential smoke check, not a Lua 5.4 conformance
+claim, and the runtime is not a sandbox.
 
 ## Current status
 
 | Area | Tested behavior and remaining gaps |
 | --- | --- |
 | Frontend and reference VM | The verified pipeline supports closures, varargs, multi-result calls, metatables, protected calls and coroutines. For-loop variables and block locals get fresh captures on each iteration. Scope exits via `break` and `goto` close abandoned locals. Globals use the lexically visible `_ENV`, and open returns keep their fixed prefix. Numeric `for` handles Lua coercion, integer boundaries and float steps; some error diagnostics still diverge. |
-| Libraries | `load` accepts verified text from strings or readers. `loadfile`, `dofile`, and source `require` honor host policy. Binary chunks, custom package searchers and parts of `debug` remain unavailable. `tostring`, `print`, and `%s` honor `__tostring`; the clock capability enables calendar tables. |
+| Libraries | `load` accepts verified text from strings or readers, and Lua 5.4 binary chunks written by `string.dump` once the chunk reader has checked byte order, instruction width and number format. `loadfile`, `dofile`, and source `require` honor host policy; stdin chunk loading needs a host-supplied stream. Custom package searchers and parts of `debug` (`sethook`, `gethook`, `debug.debug`, locals, registry) remain unavailable. `debug.getinfo` implements Lua 5.4's level and function forms, the `what` letter set with Lua's default, `source`/`short_src`/`linedefined`/`lastlinedefined`/`currentline`/`name`/`namewhat`/`nparams`/`isvararg`/`nups`/`func`/`istailcall`/`activelines` and `ftransfer`/`ntransfer`, with Lua's argument errors; it describes a non-running coroutine only when the subject is a function, and `istailcall` is always false because the source lowerer emits no tail calls (see `docs/vm.md`). `tostring`, `print`, and `%s` honor `__tostring`; the clock capability enables calendar tables. |
 | GC and embedding | Incremental and generational modes, weak tables and finalizers. Scheduling heuristics and byte accounting still differ from upstream. Retained C++ results keep their heap alive; non-retained calls return scalars. The single-threaded C ABI 1.0 includes value lists and raw table accessors. |
 | VMWeave | Generated C++17 dispatch directly over verified tape ABI 4 cells for scalar and managed frames; the opcode semantics, frames and GC are shared with the reference VM. Dynamically loaded bytecode is reported as mixed execution. |
-| Native | Scalar emitters for Linux x86-64, AArch64 and RV64. AArch64 AAPCS64 and RV64 LP64D JITs and linked ELF64 objects ran under QEMU. Managed Lua values and full native Lua execution remain unsupported. |
-| Test coverage | GCC strict: 33/33 CTests passed, including standalone-header builds, multi-TU checks, the install consumer, and the Lua 5.4.9 corpus. All six opt-in official files passed: `bwcoercion.lua`, `closure.lua`, `gengc.lua`, `goto.lua`, `utf8.lua`, and `vararg.lua`. |
+| Native | Scalar machine-code emitters and relocatable ELF64 object writers for Linux x86-64, AArch64 (AAPCS64) and RV64 (LP64D). `backend_status` reports amd64 available only for an explicit `x86_64-*-linux-gnu` target on an x86-64 host; the Arm and RISC-V JITs need a matching host and are unavailable on this x86-64 machine, which can still cross-emit their objects. The AArch64/RV64 JIT and linked-object runs under QEMU user emulation were recorded at an earlier milestone and were not repeated here. Managed Lua values and full native Lua execution remain unsupported. |
+| Test coverage | GCC strict, this snapshot: 36 registered CTests, all passing. Coverage includes the standalone-header builds, the two-TU ODR check, the install consumer, the C11 embedding fixtures, the `debug.getinfo` suite and the 78-program Lua 5.4.9 corpus. |
 
 The official-suite runner explicitly enables builtin module access for files
 that require `debug`, without granting filesystem or native-module access.
@@ -21,16 +23,25 @@ that require `debug`, without granting filesystem or native-module access.
 The VM implements `debug.getupvalue`, `debug.setupvalue`, `debug.upvalueid`,
 and `debug.upvaluejoin`, including joins affecting active and suspended calls.
 `string.gmatch` iterators are independent, but their debug-visible native
-captures differ from Lua's. Known upstream failures include incremental GC
-step pacing in `gc.lua` and a malformed-pattern assertion in `pm.lua`.
-Shutdown runs reachable Lua `__gc` finalizers. `string.dump` emits Lua 5.4 chunks for a [documented subset of closures](stdlib.md).
+captures differ from Lua's. Shutdown runs reachable Lua `__gc` finalizers.
+`string.dump` emits Lua 5.4 chunks for a [documented subset of closures](stdlib.md).
+
+At the last recorded upstream-suite run, six of the seven files listed in
+`tests/conformance/upstream_manifest.txt` passed: `bwcoercion.lua`,
+`closure.lua`, `gengc.lua`, `goto.lua`, `utf8.lua` and `vararg.lua`. Known
+failures at that run included incremental GC step pacing in `gc.lua` and the
+malformed-pattern assertion in `pm.lua`. `pm.lua` is still listed in the
+manifest and no later milestone records a fix, so unless that assertion is fixed
+or the entry is removed the opt-in upstream gate reports a failure rather than a
+pass. The suite is not installed on this host, so the run was not repeated.
 
 ## Integration history
 
 The following sections record earlier snapshots. Their test counts and
-limitations reflect those milestones.
+limitations reflect those milestones only: where a snapshot contradicts the
+current table above, the current table and `backend_status` win.
 
-### Evidence baseline
+### Evidence baseline (round 2)
 
 All commands run from the worktree root, with build directories outside the
 source tree:
@@ -61,20 +72,23 @@ With `lua5.4` on `PATH` (5.4.9) `ccamr_conformance` runs **26 corpus programs
 and passes**. Without a reference Lua it exits 77 and CTest reports
 `Skipped`; that is not a pass and is never counted as one.
 
+Phase state recorded at this snapshot. Later rounds changed several rows; the
+current table above is authoritative.
+
 | Area | State | Evidence |
 | --- | --- | --- |
 | Phase 1: Lua 5.4 pin / divergence policy | partial | `docs/spec/lua54.md`, `tests/conformance/` corpus (26 programs); no upstream suite import |
 | Phase 2: lexer, source spans, parser, AST, labels | implemented for the documented grammar | `lexer.hpp`, `parser.hpp`, `ast.hpp`, `docs/frontend.md`, `docs/parser.md`, `tests/lexer_test.cpp`, `tests/parser_test.cpp` |
 | Phase 3: values, tables, objects, GC, closures, coroutines | implemented subset, bounded | `value.hpp`, `number.hpp`, `table.hpp`, `object.hpp`, `gc.hpp`, `metamethod.hpp`, `docs/values.md`, `docs/tables.md`, `docs/gc.md`, `tests/value_test.cpp`, `tests/table_test.cpp`, `tests/gc_test.cpp` |
 | Phase 4: IR, verifier, optimisation, serialization, bytecode, interpreter | implemented subset, verifier-gated | `ir.hpp`, `ir_verify.hpp`, `serialize.hpp`, `bytecode.hpp`, `callframe.hpp`, `vm.hpp`, `docs/ir.md`, `docs/bytecode.md`, `docs/vm.md`, `tests/ir_test.cpp`, `tests/bytecode_test.cpp`, `tests/vm_test.cpp` |
-| Phase 5: base/math/string/utf8/table libraries | implemented except the explicit refusals below | `stdlib*.hpp`, `docs/stdlib.md`, `tests/stdlib_test.cpp`, `tests/stdlib_iter_test.cpp`, `tests/native_multi_test.cpp` |
+| Phase 5: base/math/string/utf8/table libraries | implemented except the round-2 refusals below | `stdlib*.hpp`, `docs/stdlib.md`, `tests/stdlib_test.cpp`, `tests/stdlib_iter_test.cpp`, `tests/native_multi_test.cpp` |
 | Phase 5: io/os/package/coroutine/debug + policy | policy-gated subset, one capability record | `host_policy.hpp`, `stdlib_io/os/package/coroutine/debug.hpp`, `docs/capabilities.md`, `tests/host_test.cpp` |
 | Phase 6: VMWeave | tape lowering + differential-tested executor subset | `tape.hpp`, `vmweave_runtime.hpp`, `vmweave/`, `docs/backends.md`, `tests/backend_test.cpp`; generated C deliberately not shipped |
-| Phase 7: native amd64/aarch64/riscv64 | **unavailable** | no Lua code generation; only a non-installed four-instruction amd64 W^X proof of concept |
+| Phase 7: native amd64/aarch64/riscv64 | **unavailable at this snapshot** | at this milestone only the non-installed four-instruction `native/amd64_emit.hpp` W^X proof of concept existed; `native_amd64.hpp` and `native_risc.hpp` landed in round 3 and later, see the current Native row and `docs/backends.md` |
 | Phase 8: embedding and C surface | implemented subset, C ABI 1.0 | `state.hpp`, `embed.hpp`, `ccamr_c.h`, `docs/embedding.md`, `tests/embed_test.cpp`, `tests/embed_c_test.c`, `tests/embed_helpers.hpp` |
 | Phase 9: quality gates | implemented | strict header checks, ODR two-TU test, sanitizer configuration + presence check, opt-in clang libFuzzer smoke (`CCAMR_BUILD_FUZZERS=ON`), install consumer, malformed-input/limit tests (`tests/quality_test.cpp`, `tests/backend_test.cpp`, `tests/integration_test.cpp`) |
 
-### Executable end-to-end subset
+### Executable end-to-end subset (round 2)
 
 The reference interpreter executes the verified bytecode produced from source
 for: integer/float arithmetic and comparisons; strings and concatenation;
@@ -82,9 +96,12 @@ tables, field/index access, constructors and the `table` library bridge;
 globals through `_ENV`; closures and shared upvalues; calls, method calls and
 tail calls; fixed and open multi-result lists, varargs and adjustment;
 `if`/`while`/`repeat`/numeric and generic `for`/`break`; `goto`; errors with
-spans; and basic coroutine resume/yield.
+spans; and basic coroutine resume/yield. Calls are real calls, not tail calls:
+the interpreter implements `TAILCALL`, but the source lowerer never emits it, so
+`return f(x)` still consumes a frame and `debug.getinfo`'s `istailcall` is
+always false.
 
-Round 2 added and `tests/integration_test.cpp` now asserts:
+Round 2 added, and `tests/integration_test.cpp` asserts:
 
 - full result lists through the `NativeMultiFn` registry (`string.find`,
   `table.unpack`, `select('#', ...)` including an open call argument);
@@ -95,12 +112,26 @@ Round 2 added and `tests/integration_test.cpp` now asserts:
 - sandboxed vs development host policy through the same `run()` entry point
   (denial is `ErrorKind::unsupported`; `HostPolicy::development(root)` allows
   the same operation);
-- source-level `collectgarbage('count')` on the executing VM heap, and explicit
-  refusal of `generational`/`incremental`;
+- source-level `collectgarbage('count')` on the executing VM heap, plus
+  `generational`/`incremental` mode switches (round 4 added the modes; this
+  bullet originally recorded their explicit refusal);
 - the frozen C ABI constants in a C++ consumer, plus the link-level `embed_c`
   (pure C11) and `embed_two_unit` fixtures now registered in the default gate.
 
-### Explicit refusals
+### Explicit refusals (round 2)
+
+Rounds 3 and 4 implemented most of this list: protected calls (including
+yields inside a protected body), the full `coroutine` surface including `wrap`,
+`string.gsub` function replacements and function-valued `table.sort`
+comparators, `dofile`/`load`/`loadfile`, file userdata with `io.lines` and
+handle methods, the raw `ccamr_c.h` table accessors, `collectgarbage`
+step/stop/restart/tuning, and VMWeave tape execution of tables, calls,
+closures, metamethods and multiple results; the generational mode followed
+later. Still refused today: `os.execute`, `os.exit`,
+`io.popen`, native C modules, coroutine/`pcall` entry points from C, non-`"C"`
+locales, and `JMP` goto/live-local metadata in the tape ABI. Object results
+still decay from `run()`/`VM::execute`/`state_execute`; the retained variants
+keep them alive.
 
 - `pcall`/`xpcall`; no Lua-level error catching.
 - `coroutine.resume` beyond `ok` plus the first value; `coroutine.wrap`.
@@ -118,10 +149,11 @@ Round 2 added and `tests/integration_test.cpp` now asserts:
 - VMWeave tape execution of tables, calls, closures/upvalues, varargs,
   coroutines, to-be-closed and GC hooks; `SETLIST` and `JMP`-metadata lowering.
 
-### Work remaining at the time
+### Work remaining after wave 4
 
-Measured after the fourth wave. Everything below either refuses explicitly or
-is documented as a divergence.
+Measured after the fourth wave. Items 2, 4 and 7 have since been implemented;
+the list is kept as the record of that milestone. Everything below either
+refuses explicitly or is documented as a divergence.
 
 1. **Independent tape object runtime.** Lowering and a validated tape ABI
    exist, but tables, calls, closures and metamethods still execute by decoding
@@ -129,14 +161,16 @@ is documented as a divergence.
    shipped. An independent tape object runtime is the remaining phase-6 work.
 2. **Native breadth.** amd64 is a prototype emitter for a documented
    integer/float subset and now also writes a relocatable ELF64 object
-   (sections, symbols, `SHT_RELA`); AArch64 and RISC-V have no emitter, and no
-   linker/ABI end-to-end exists for any target.
+   (sections, symbols, `SHT_RELA`); at that point AArch64 and RISC-V had no
+   emitter, and no linker/ABI end-to-end exists for any target. The AArch64 and
+   RV64 scalar emitters and their ELF64 objects landed afterwards.
 3. **Upstream Lua suite.** The opt-in `-DCCAMR_LUA_TESTS_DIR` manifest hook
    exists; no upstream copy is supplied or imported, so breadth is limited to
    the committed corpus.
 4. **GC parity.** Incremental mark/sweep with `pause`/`stepmul`/`stepsize`
-   tuning and exact byte accounting; generational/concurrent collection is
-   refused, and Lua strings remain `Value` payloads rather than GC objects.
+   tuning and exact byte accounting; generational collection was refused at
+   that point (both modes now operate, with implementation-specific scheduling),
+   and Lua strings remain `Value` payloads rather than GC objects.
 5. **Conformance polish.** Some diagnostic argument names still differ from Lua
    (for example `sort` where Lua says `table.sort`), long-running
    malformed-input campaigns are opt-in, and `<close>` on coroutine close is
@@ -144,7 +178,8 @@ is documented as a divergence.
 6. **Threading.** The C ABI is frozen at 1.0 for single-threaded use; no
    thread-safe state handoff or locking policy is specified.
 7. **Library policy surface.** `io.popen`, `os.execute` and `os.exit` remain
-   policy refusals, and `dofile`/`load` are unavailable.
+   policy refusals; `dofile`/`load` were unavailable then and are implemented
+   now.
 
 ### Round-4 outcome
 
@@ -197,7 +232,8 @@ Wave 3 (seven workers, one per remaining issue) landed:
 
 - **Protected calls:** `pcall`, `xpcall` and `error(value, level)` with arbitrary
   error values, handler failures and exact positioning; a non-string error
-  object survives every level. Yields inside pcall are refused explicitly.
+  object survives every level. Yields inside pcall were refused at that point
+  (round 4 made protected frames resumable).
 - **Coroutines:** all values in both directions on `resume`/`yield`, return
   values on completion, `wrap`, truthful `status`, `running`, `isyieldable`,
   `close`, and stacks traced as GC roots.
@@ -255,4 +291,5 @@ These were fixed surgically during this integration pass:
   `tests/backend_test.cpp`'s differential corpus).
 - `docs/backends.md`, `docs/vm.md` and the `backend_status` reference-VM
   blockers were updated: iterators are no longer refused; `pcall`/`xpcall`,
-  comparators, replacements and object-result transport are the real gaps.
+  comparators, replacements and object-result transport were the real gaps at
+  that point.

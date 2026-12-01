@@ -6,7 +6,10 @@
 /// Captured locals use cells that refer to frame slots while open. Closing a
 /// scope copies their values into the cells, where they remain shared with
 /// every closure that captured them. Frames are heap-owned so tail calls can reuse a frame and
-/// coroutines can suspend without a host C stack. See docs/vm.md.
+/// coroutines can suspend without a host C stack. A frame also carries what
+/// `debug.getinfo` and `error`'s level argument need: the call-site name, the
+/// call span, whether a native call entered it, and whether a tail call replaced
+/// it. See docs/vm.md.
 #include "bytecode.hpp"
 #include "object.hpp"
 #include "state.hpp"
@@ -75,6 +78,14 @@ struct CallFrame {
     /// True when this frame was entered from a native (C) call, so `error`'s
     /// level walking inserts a source-less level at that boundary.
     bool native_caller = false;
+    /// True when the frame was entered by a tail call: Lua's `CIST_TAIL` marks
+    /// the replacing frame, which `debug.getinfo` reports as `istailcall`.
+    bool tail_call = false;
+    /// Name the native call used to reach this frame when it was entered from a
+    /// native (C) boundary. That boundary is one level of Lua's stack, and Lua
+    /// takes its `name`/`namewhat` from the calling instruction, which is the
+    /// same name this native call carried.
+    diagnostic_detail::Name native_caller_name{};
 
     ~CallFrame() { close_from(0, true); }
 

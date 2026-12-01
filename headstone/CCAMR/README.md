@@ -59,7 +59,10 @@ exercises that path through the umbrella header.
 - **Dynamic loading:** `load` compiles verified text from a string or reader
   into a closure with its own source name and optional environment.
   `loadfile` and `dofile` honor the host read policy. `require` supports
-  preloads and Lua source modules. Binary chunks and stdin loading are refused.
+  preloads and Lua source modules. `load` also accepts Lua 5.4 binary chunks
+  written by `string.dump`, after the chunk reader checks byte order, 4-byte
+  instructions, 64-bit integers and binary64 numbers; stdin chunk loading needs
+  a host-supplied stream and is otherwise refused.
 - **Host libraries:** `State::capabilities()` is the single authority for
   `io`, `os`, `package`, `coroutine` and `debug`; `HostPolicy` is a builder
   onto it. A default `State` denies host capabilities;
@@ -69,9 +72,10 @@ exercises that path through the umbrella header.
   absence of IO is not a sandbox, and subprocesses are outside the hermetic
   contract.
 - **GC wiring:** source-level `collectgarbage('count'/'step'/'collect'/'stop'/
-  'restart'/'isrunning')` is routed to the executing VM's `GcHeap`, with
-  automatic table-store barriers and frame roots; unsupported Lua modes refuse
-  explicitly. Strings are values, not GC objects (see `docs/gc.md`).
+  'restart'/'isrunning'/'incremental'/'generational'/'setpause'/'setstepmul')`
+  is routed to the executing VM's `GcHeap`, with automatic table-store barriers
+  and frame roots; an unknown option raises Lua's `invalid option` error.
+  Strings are values, not GC objects (see `docs/gc.md`).
 - **Embedding:** isolated `State`, per-state registries and limits, protected
   calls, an `Engine` facade, and a versioned dual-language C11 `ccamr_c.h`
   (ABI 1.0) with a tagged value transport, C callbacks and no exception
@@ -103,13 +107,19 @@ uses reference dispatch and is reported as mixed execution.
 These are explicit, not silent: unsupported operations raise
 `ErrorKind::unsupported` or `ccamr::Error` with a diagnostic.
 
-All 62 programs in the differential corpus pass against Lua 5.4.9. The
+All 78 programs in the differential corpus pass against Lua 5.4.9. The
 default CTest gate reports `Skipped` if no reference `lua5.4` is available.
 
 - `pcall`, `xpcall` and `error(value, level)` are implemented with arbitrary
   error values and handler failures, and a yield inside a protected call works:
   protected frames are resumable. `<close>` handlers run on error in reverse
   order.
+- Source-level tail calls are **not** implemented: the interpreter executes
+  `TAILCALL`, but the lowerer never emits it, so `return f(x)` still consumes a
+  frame (deep tail recursion can hit the stack limit) and `debug.getinfo`'s
+  `istailcall` is always false. `debug.getinfo` otherwise answers Lua 5.4's
+  level and function forms, but refuses the level form for a coroutine that is
+  not running rather than renumbering its stack.
 - `coroutine.resume`/`yield` carry all values in both directions, return values
   arrive on completion, and `wrap`, `status`, `running`, `isyieldable` and
   `close` are implemented.

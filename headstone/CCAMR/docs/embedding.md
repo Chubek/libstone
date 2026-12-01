@@ -399,17 +399,19 @@ ctest --test-dir /tmp/build --output-on-failure     # embed_c, embed_two_unit
 ```
 
 `cmake/embed_abi.cmake` is the fixture that adds `embed_c` (C11) and
-`embed_two_unit` to CTest. The permanent integration is a single line in
-`CMakeLists.txt` after the `tests/*_test.cpp` loop:
+`embed_two_unit` to CTest. It is included from `CMakeLists.txt` after the
+`tests/*_test.cpp` loop:
 
 ```cmake
 include(${CMAKE_CURRENT_SOURCE_DIR}/cmake/embed_abi.cmake)
 ```
 
-Until that line exists, use the `CMAKE_PROJECT_INCLUDE` form above; the fixture
-then defers itself until the top-level directory is fully configured. The plain
-`ctest` gate always contains `embed_test` (globbed single TU); `embed_c` and
-`embed_two_unit` are added by this fixture.
+That line is present, so `ctest` registers `embed_test`, `embed_c` and
+`embed_two_unit` in the default gate (tests 8, 35 and 36 of the 36 registered
+entries in this snapshot). The `CMAKE_PROJECT_INCLUDE` form above still works
+because the fixture defers itself until the top-level directory is fully
+configured.
 
-The default gate is green in both cases: 20/20 without the fixture, 22/22 with
-it (measured in this worktree, `-DCCAMR_STRICT=ON`, GCC).
+The gate is green here: `-DCCAMR_STRICT=ON`, GCC, 36 registered tests, all
+passing, including the three embedding fixtures. The earlier 20-without/22-with
+counts were measured before the later test files landed and are historical.

@@ -38,7 +38,8 @@ guide consistent as code progresses.
 - Do not claim native target support based on a target enum or on compiling a
   C interpreter with a host compiler. Record real target triples, ABI, object
   format, relocation, machine code and linker/toolchain availability. The
-  backend-status API intentionally says unavailable until implemented.
+  backend-status API reports a target unavailable whenever no tested artifact
+  exists for it.
 
 ## Current boundaries
 
@@ -68,10 +69,14 @@ summary; both must match tested behaviour. In brief:
   execution when a C++ object result needs its heap to stay alive.
 - VMWeave is a validated prototype with generated inline tape dispatch.
   The amd64 scalar subset has an in-process Linux emitter and ELF64 object
-  writer. AArch64 (AAPCS64) and RV64 (LP64D, M/F/D) have Linux W^X execution
-  and cross-host ELF64 object emission for the scalar subset of verified
-  bytecode. Their object entry points require a native context and prototype
-  function table; both linked objects and JIT images are tested under QEMU.
+  writer, reachable only through an explicit `x86_64-*-linux-gnu` target.
+  AArch64 (AAPCS64) and RV64 (LP64D, M/F/D) have Linux W^X execution on a
+  matching host and cross-host ELF64 object emission for the scalar subset of
+  verified bytecode. Their object entry points require a native context and
+  prototype function table; at the milestone that recorded the evidence, both
+  linked objects and JIT images ran under QEMU user emulation. That run is a
+  historical record, not something this tree re-executes; `backend_status` is
+  authoritative for a given host.
 - No Lua 5.4 conformance claim is made. The reference evaluator is not a
   security boundary or a sandbox.
 
@@ -152,7 +157,8 @@ C++17, so it cannot be used in the consumer path.
 
 ## Development checks
 
-Follow the build, regeneration and optional VMWeave smoke commands in
-`README.md`. Regenerate `Opcodes.am8` in a temporary directory and review the
+Follow the build commands in `README.md` and `docs/build.md`, and the
+regeneration plus optional VMWeave smoke commands in `docs/backends.md`.
+Regenerate `Opcodes.am8` in a temporary directory and review the
 output before replacing the checked-in header. Extend tests with each change;
 keep support claims in `README.md` and `backend_status` aligned with reality.

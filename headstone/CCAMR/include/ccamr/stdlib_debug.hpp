@@ -3,12 +3,32 @@
 /// @implstring Bounded subset of Lua 5.4 `debug`. `traceback` returns the
 /// caller's message plus an optional frame listing from the VM seam
 /// `__ccamr.debug.frames`; with no seam it says so explicitly instead of
-/// pretending a stack exists. `getinfo` builds a table through the table seams
-/// and reports the documented native-function subset; absent table seams are
-/// an explicit unsupported error. `sethook`/`gethook` (and the debugger entry
-/// point `debug.debug`) are always refused. Upvalue operations use the attached
-/// VM seam; locals and the registry are not exposed by this library subset.
+/// pretending it can list frames. `getinfo` keeps Lua 5.4's argument protocol --
+/// `debug.getinfo([thread,] f [, what])` with the default option string
+/// `"flnStur"` (5.4.9 includes the transfer counters), the thread form accepted
+/// for a function subject on any thread and for a level only on the running
+/// thread, and the reference argument errors ("number
+/// expected, got ...", "number has no integer representation", "string
+/// expected, got ...", "invalid option" at the shifted index) -- and takes every
+/// field from the VM seam `__ccamr.debug.getinfo`, which returns field/value
+/// pairs. Field availability is the reference set: an unknown name has no `name`
+/// member, `activelines` exists only for Lua closures, and `func` is absent at a
+/// native call boundary, which retains the C function's call-site name but not
+/// its value. `activelines` is derived from the retained per-instruction source
+/// spans, so a multi-line construct is attributed to one line, plus the
+/// function's closing `end` line, where the reference's always-emitted final
+/// `RETURN` sits. `ftransfer`/`ntransfer` are always 0 because Lua only sets
+/// them while a hook runs and hooks are unsupported. Stack levels count the
+/// running C function, then the retained Lua frames innermost first, with one
+/// level for each real C function call and none for a metamethod the interpreter
+/// invokes on the caller's behalf (Lua runs that in the caller's frame), and
+/// nothing below the active coroutine's base frame -- the numbering `error`'s
+/// level argument uses. Without the seam, `getinfo` is an explicit unsupported
+/// error. `sethook`/`gethook` (and the debugger entry point `debug.debug`) are
+/// always refused. Upvalue operations use the attached VM seam; locals and the
+/// registry are not exposed by this library subset.
 #include "diagnostic.hpp"
+#include "object.hpp"
 #include "state.hpp"
 #include "stdlib.hpp"
 #include "value.hpp"
@@ -23,6 +43,7 @@ namespace ccamr::stdlib::debug {
 
 inline constexpr const char* kFramesSeam = "__ccamr.debug.frames";
 inline constexpr const char* kUpvaluesSeam = "__ccamr.debug.upvalues";
+inline constexpr const char* kGetInfoSeam = "__ccamr.debug.getinfo";
 
 namespace detail {
 
@@ -72,24 +93,45 @@ inline ResultList traceback(State& state, std::span<const Value> args, Span wher
                          "debug.traceback: '" + std::string(kFramesSeam) +
                              "' must return a string of frames");
     }
-    message += "\n\t(no frame seam is registered; this runtime does not retain a VM stack)";
+    message += "\n\t(no frame seam is registered; this library cannot list frames without one)";
     return {Value(std::move(message))};
 }
 
 inline ResultList getinfo(State& state, std::span<const Value> args, Span where) {
-    const Value& subject = detail::arg(args, 0);
-    std::string what = "nSluf";
-    if (args.size() > 1 && !args[1].is_nil()) what = detail::check_string(args, 1, "getinfo", where);
-    (void)what;  // full native description is returned regardless; documented subset
-    if (subject.is_nil())
-        throw Error(where, "debug.getinfo: function or level expected");
-    if (std::string_view(subject.type()) == "number") {
-        const auto* level = std::get_if<std::int64_t>(&subject.storage());
-        if (level == nullptr || *level < 0 || *level > 1)
-            throw StateError(ErrorKind::unsupported, where,
-                             "debug.getinfo: only level 0/1 of the current native frame is "
-                             "described by this subset");
-    }
+    using namespace stdlib::detail;
+    // `getthread`: only argument #1 can select a thread, and a thread shifts
+    // every other argument one position to the right.
+    const std::size_t base = (!args.empty() && is_thread(args[0])) ? 1 : 0;
+    // The option string's type is checked first (Lua's `luaL_optstring` accepts
+    // numbers by coercion); an invalid letter is only reported once the subject
+    // resolved to a real function or frame.
+    std::string what = "flnStur";
+    if (base + 1 < args.size() && !args[base + 1].is_nil())
+        what = check_string(args, base + 1, "getinfo", where);
+    // The subject is a function or a stack level; `check_integer` reproduces
+    // `luaL_checkinteger`, numeric strings and "number has no integer
+    // representation" included.
+    Value subject;
+    if (is_function(arg(args, base)))
+        subject = args[base];
+    else
+        subject = Value(check_integer(args, base, "getinfo", where));
+    const NativeMultiFn* seam = state.find_multi_function(kGetInfoSeam);
+    if (seam == nullptr)
+        throw StateError(ErrorKind::unsupported, where,
+                         "debug.getinfo: seam '" + std::string(kGetInfoSeam) +
+                             "' is not registered; this runtime retains no function or frame "
+                             "metadata without a VM");
+    const Value seam_args[] = {base == 1 ? args[0] : Value(), std::move(subject), Value(what)};
+    const ValueList pairs =
+        (*seam)(state, std::span<const Value>(seam_args, 3), where);
+    // A single nil means the level has no frame, which Lua reports as nil. An
+    // empty list is a real table with no fields, as for `debug.getinfo(1, "")`.
+    if (pairs.size() == 1 && pairs[0].is_nil()) return {Value()};
+    if (pairs.size() % 2 != 0)
+        throw StateError(ErrorKind::unsupported, where,
+                         "debug.getinfo: seam '" + std::string(kGetInfoSeam) +
+                             "' must return field/value pairs");
     const NativeFn* new_table = state.find_function(::ccamr::stdlib::detail::kTableNew);
     if (new_table == nullptr)
         throw StateError(ErrorKind::unsupported, where,
@@ -99,18 +141,14 @@ inline ResultList getinfo(State& state, std::span<const Value> args, Span where)
     if (std::string_view(table.type()) != "table")
         throw StateError(ErrorKind::unsupported, where,
                          "debug.getinfo: table seam did not return a table");
-    detail::set_field(state, table, "source", Value("=[C]"), where);
-    detail::set_field(state, table, "short_src", Value("[C]"), where);
-    detail::set_field(state, table, "what", Value("C"), where);
-    detail::set_field(state, table, "namewhat", Value(""), where);
-    detail::set_field(state, table, "currentline", Value(std::int64_t{-1}), where);
-    detail::set_field(state, table, "linedefined", Value(std::int64_t{-1}), where);
-    detail::set_field(state, table, "lastlinedefined", Value(std::int64_t{-1}), where);
-    detail::set_field(state, table, "nparams", Value(std::int64_t{0}), where);
-    detail::set_field(state, table, "isvararg", Value(true), where);
-    detail::set_field(state, table, "nups", Value(std::int64_t{0}), where);
-    detail::set_field(state, table, "istailcall", Value(false), where);
-    detail::set_field(state, table, "func", subject, where);
+    for (std::size_t i = 0; i < pairs.size(); i += 2) {
+        const std::string* key = pairs[i].as_string();
+        if (key == nullptr)
+            throw StateError(ErrorKind::unsupported, where,
+                             "debug.getinfo: seam '" + std::string(kGetInfoSeam) +
+                                 "' returned a non-string field name");
+        detail::set_field(state, table, *key, pairs[i + 1], where);
+    }
     return {table};
 }
 

@@ -365,6 +365,14 @@ destroyed.
   not detected, and captured locals are not closed at source scope exits (the
   executor implements `CLOSE`, but the lowerer must emit it). Until then a
   captured slot can be reused by a later local in the same prototype.
+* `debug.getinfo` is served by `Machine::debug_getinfo` through the
+  `__ccamr.debug.getinfo` seam. Level 0 is the running C function, the retained
+  Lua frames follow innermost first, each real C call owns one level, and a
+  metamethod the interpreter invokes for a bytecode operation keeps the
+  caller's level, as in Lua; `error`'s level walk uses the same numbering. A
+  non-running coroutine's levels are refused rather than renumbered (its C yield
+  frame is not retained), and `istailcall` is always false until the lowerer
+  emits `TAILCALL`.
 * The single-value `NativeFn` adapter transports one `Value`; full result
   lists use the additive `NativeMultiFn` registry. `coroutine.resume` and
   `coroutine.close` use the multi-result seams, so every yielded/returned value
@@ -385,9 +393,9 @@ destroyed.
 * `pcall`/`xpcall` unwind `__close` handlers; `tests/close_unwind_test.cpp`
   covers nesting, reverse order, error replacement, a table error value and
   `coroutine.close`. `<close>` variables are closed on function return, error
-  unwinding and coroutine close; the lowerer does not yet emit scope-exit
-  `CLOSE` for `break`/`goto` leaving an inner block, so those skip the block's
-  handlers (documented gap, unlike Lua).
+  unwinding, `break`/`goto` leaving an inner block and coroutine close, but the
+  test has no `break`/`goto` case yet, so that variation has no committed
+  regression test.
 * Library callbacks (`string.gsub` replacement, `table.sort` comparator, a
   metamethod invoked from a native seam) run on a C++ stack frame and cannot
   suspend: a `coroutine.yield()` there is refused with the catchable
@@ -428,6 +436,10 @@ through the frozen seams.
 `tests/pcall_yield_test.cpp` covers resumable protected bodies (one and many
 yields, xpcall, yield after a caught error, nested pcall, `pcall(coroutine.yield,
 ...)`, status/isyieldable and a failure after a suspension).
+`tests/debug_getinfo_test.cpp` covers the level and function forms, the option
+letters and their field sets, Lua's argument errors, `activelines`, and the
+documented limits of the thread form and of native call boundaries.
+
 `tests/close_unwind_test.cpp` covers nested/reverse `<close>` unwinding, error
 replacement, error values passed to handlers, protected calls and
 `coroutine.close`.

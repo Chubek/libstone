@@ -143,6 +143,61 @@ return 'ok'
                      "cannot close a running coroutine"));
 }
 
+void test_isyieldable_argument() {
+    // Lua 5.4 `coroutine.isyieldable([co])`: no argument asks about the caller,
+    // but every present argument must be a thread -- nil included -- and a
+    // thread argument reports that thread's own state.
+    CHECK(runs(R"LUA(
+local main = coroutine.running()
+assert(coroutine.isyieldable() == false)
+assert(coroutine.isyieldable(main) == false)
+local fresh = coroutine.create(function() coroutine.yield() end)
+assert(coroutine.status(fresh) == 'suspended')
+assert(coroutine.isyieldable(fresh) == true)
+assert(coroutine.resume(fresh))
+assert(coroutine.isyieldable(fresh) == true)
+assert(coroutine.resume(fresh))
+assert(coroutine.status(fresh) == 'dead')
+assert(coroutine.isyieldable(fresh) == true, 'a dead coroutine has no C boundary')
+assert(coroutine.isyieldable(fresh, 'surplus') == true)
+local co = coroutine.create(function()
+  assert(coroutine.isyieldable() == true)
+  assert(coroutine.isyieldable(coroutine.running()) == true)
+  assert(coroutine.isyieldable(main) == false)
+  local seen
+  table.sort({2, 1}, function(a, b) seen = coroutine.isyieldable() return a < b end)
+  assert(seen == false, 'a native callback is not a yield point')
+  assert(coroutine.isyieldable() == true)
+end)
+assert(coroutine.resume(co))
+return 'ok'
+)LUA"));
+    // An explicit non-thread argument is an error. A direct call carries the
+    // `chunk:line:` prefix and the name the calling instruction used; a value
+    // handed to pcall has neither.
+    CHECK(runs(R"LUA(
+local patterns = {
+  {nil, 'nil'}, {'x', 'string'}, {2.5, 'number'}, {{}, 'table'}, {false, 'boolean'},
+}
+for _, case in ipairs(patterns) do
+  local ok, err = pcall(function() return coroutine.isyieldable(case[1]) end)
+  assert(ok == false)
+  local prefix, line, fname, why =
+    err:match('^(.-):(%d+): bad argument #1 to \'(.+)\' %((.-)%)$')
+  assert(prefix ~= nil and tonumber(line) ~= nil, err)
+  assert(fname == 'isyieldable' and why == 'thread expected, got ' .. case[2], err)
+end
+local ok, err = pcall(coroutine.isyieldable, nil)
+assert(ok == false)
+assert(err == "bad argument #1 to 'coroutine.isyieldable' (thread expected, got nil)", err)
+local ok2, err2 = pcall(coroutine.isyieldable, 'x')
+assert(ok2 == false)
+assert(err2 == "bad argument #1 to 'coroutine.isyieldable' (thread expected, got string)", err2)
+return 'ok'
+)LUA"));
+    CHECK(fails_with("return coroutine.isyieldable(nil)", "thread expected, got nil"));
+}
+
 void test_close() {
     CHECK(runs(R"LUA(
 local log = {}
@@ -315,6 +370,7 @@ int main() {
     test_many_return_values();
     test_wrap();
     test_status_transitions_and_running();
+    test_isyieldable_argument();
     test_close();
     test_error_objects_and_yield_seam();
     test_gc_releases_dead_stacks();

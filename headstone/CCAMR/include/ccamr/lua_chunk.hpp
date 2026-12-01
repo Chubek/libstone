@@ -615,7 +615,9 @@ class Reader {
             program.source_name = name.empty() ? "=?" : std::string(name);
         unsigned first_line = count();
         p.definition_line = first_line;
-        count(); // last definition line
+        const unsigned last_definition_line = count();
+        p.definition_span =
+            Span{Position{0, first_line, 1}, Position{0, last_definition_line, 1}};
         p.num_params = byte();
         unsigned vararg = byte();
         p.vararg = vararg != 0;

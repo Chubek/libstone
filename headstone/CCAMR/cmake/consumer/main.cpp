@@ -2,7 +2,9 @@
 #include <cstdint>
 #include <variant>
 int main() {
-    const auto value = ccamr::run("return 6 * 7");
-    if (!std::holds_alternative<std::int64_t>(value.storage())) return 1;
-    return std::get<std::int64_t>(value.storage()) == 42 ? 0 : 2;
+    constexpr auto source = "return math.floor(6.5) * string.len('1234567')";
+    const auto value = ccamr::run(source);
+    if (value.storage() != ccamr::Value(std::int64_t(42)).storage()) return 1;
+    const auto tape_value = ccamr::vmweave::run_tape(ccamr::compile(source));
+    return tape_value.storage() == value.storage() ? 0 : 2;
 }

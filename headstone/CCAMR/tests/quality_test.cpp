@@ -132,7 +132,6 @@ int main() {
             "return string.pack('I3', -1)",
             "return string.unpack('i4', 'ab')",
             "return string.unpack('i4', string.pack('i4', 1), 9)",
-            "return string.unpack('i4', string.pack('i4', 1), 0)",
             "return string.packsize('z')",
             "return string.packsize('s')",
         };
@@ -143,6 +142,10 @@ int main() {
         // Valid counterparts still work and the malformed diagnostics repeat.
         assert(accepts("local s = string.pack('<i4I4d', -2, 7, 1.5);"
                        "local a, b, c = string.unpack('<i4I4d', s); return a + b + c > 0"));
+        // Lua 5.4's `posrelatI` maps an initial position of 0 to 1, so this is a
+        // valid call that returns the first value and the next position.
+        assert(accepts("local a, b = string.unpack('i4', string.pack('i4', 1), 0);"
+                       "return a == 1 and b == 5"));
         assert(accepts("return string.find('abc123', '%d+')"));
         const std::string bad = "return string.pack('w', 1)";
         const std::string first = error_message(bad);

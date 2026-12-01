@@ -125,18 +125,21 @@ Tape ABI 3 widened `SETLIST` to its four real operands (`a,b,c,aux`). Tape ABI
 call (for example `{0, f()}`) unlowerable; ABI 3 round-trips and executes them
 through the decoded reference-machine path.
 
-Differential evidence (`tests/backend_test.cpp`, printed on every run): 49
+Differential evidence (`tests/backend_test.cpp`, printed on every run): 50
 source programs are lowered to tapes and compared with `run()`; every value is
-identical and every error has identical text, 0 mismatches. The managed corpus
-covers table construction/index/assign, calls, method calls, tail calls,
-closures with shared upvalues, varargs, `__index`/`__newindex`/`__add`/`__eq`/
+identical and every error has identical text, 0 mismatches, all through
+`TapePath::generated_dispatch` with zero fallbacks. The managed corpus covers
+table construction/index/assign, calls, method calls, tail calls, closures with
+shared upvalues, varargs, `__index`/`__newindex`/`__add`/`__eq`/
 `__len`/`__concat`/`__call`, multiple results and coroutine resume. A separate
-25-program test asserts which engine ran (`cell_interpreter` for 3 pure-value
-programs, `reference_machine` for 22 managed programs) and checks exact error
-parity for `'x' + 1`, `1 // 0`, a nil index chain, `error('boom')` and an error
-object. The reference interpreter is the oracle; the tape path is never allowed
-to return a wrong value silently. There is still no Lua 5.4 conformance claim
-for either path.
+29-program block asserts `generated_dispatch` with zero fallbacks for managed
+frames, and seven error programs check exact error parity for `'x' + 1`,
+`1 // 0`, a nil index chain, `error('boom')`, an error object and two malformed
+numeric `for` ranges. The `cell_interpreter` and `reference_machine` paths
+remain in the `TapePath` enum as legacy values but are no longer produced. The
+reference interpreter is the oracle; the tape path is never allowed to return a
+wrong value silently. There is still no Lua 5.4 conformance claim for either
+path.
 
 ### Why generated C is not embedded as a header
 
@@ -183,9 +186,9 @@ by any CMake target: it exists only so reviewers can diff generated output and
 so the ABI provenance is reproducible. Reproducing generation must produce
 byte-identical output; the command above diffs the two trees.
 
-`tests/backend_test.cpp` also round-trips the tape, checks each of the 62 pinned
+`tests/backend_test.cpp` also round-trips the tape, checks each of the 64 pinned
 operand counts against the spec, feeds malformed tapes to the runtime gate, and
-differentially executes both engines against `run()`.
+differentially executes the generated dispatch against `run()`.
 
 `tests/backend_test.cpp` runs `--check` and `--generate` when `$VMWEAVE_CLI` (or
 the prebuilt path above) is executable, verifies pinned `#define` opcode values
@@ -455,8 +458,12 @@ upvalues, variadic closures, tail calls and open call arguments are refused.
 Numeric `for` uses `FORPREP` and `FORLOOP` in the reference and VMWeave VMs;
 the three native backends currently reject these opcodes at preflight.
 `tests/native_risc_test.cpp` exercises both emitters and, on matching targets,
-execution. QEMU user 11.1.3 ran the W^X JIT and statically linked ELF64 object
-on each target with Linux-musl fixtures. No hardware run is claimed.
+execution. At the milestone that recorded it, QEMU user emulation (reported then
+as version 11.1.3) ran the W^X JIT and a statically linked ELF64 object on each
+target with Linux-musl fixtures. No hardware run is claimed. This host has no
+QEMU and no Arm or RISC-V target, so those runs were not repeated here;
+`backend_status` reports both JITs unavailable on it and the test asserts that
+the foreign JIT is refused while the objects still emit.
 
 ## Not implemented
 

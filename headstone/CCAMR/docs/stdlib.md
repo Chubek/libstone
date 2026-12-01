@@ -37,7 +37,7 @@ std::vector<Value> ccamr::stdlib::call(State&, std::string_view name,
                                        std::span<const Value> args, Span = {});
 Value ccamr::stdlib::invoke(const std::string& name,
                             const std::vector<Value>& args, Span = {});  // shim
-std::size_t ccamr::stdlib::register_library(State&);  // 67 names + values
+std::size_t ccamr::stdlib::register_library(State&);  // 70 names + values
 ```
 
 `invoke` keeps the scaffold's original signature working (it creates a
@@ -140,7 +140,7 @@ message; they never fake a result:
 | `pairs`, `ipairs`, `string.gmatch`, `utf8.codes` **without a VM** | an iterator is a Lua closure; no `__ccamr.native.value` seam means no function value can be produced |
 | `getmetatable`, `setmetatable` **without a VM** | no `__ccamr.metamethod.metatable`/`.set` seam means no metatable storage |
 | `print` | needs a host sink (see below) |
-| `load`, `loadfile`, `dofile` | text and native Lua 5.4 binary chunks in the VM; binary input requires the host byte order, 32-bit instruction words, 64-bit integers and binary64 numbers, and passes bytecode verification and resource limits; stdin loading requires a host-supplied stream |
+| `load`, `loadfile`, `dofile` **without a VM** | text and native Lua 5.4 binary chunks in the VM; binary input requires the host byte order, 32-bit instruction words, 64-bit integers and binary64 numbers, and passes bytecode verification and resource limits; stdin loading requires a host-supplied stream |
 | `tostring`, `print`, or `string.format("%s", x)` with a **heap object** outside the VM | formatting requires the VM's object model |
 | `pcall`, `xpcall` **without a VM** | catching an error needs the VM's live frame chain, stack restoration and GC roots; a plain `State` has no VM heap attached |
 | `collectgarbage` except `"count"` | this header owns no collector (`gc.hpp` does); `"count"` reports real accounting in KiB |
@@ -149,8 +149,8 @@ message; they never fake a result:
 `collectgarbage("collect")` etc. are refused by the pure library rather than
 pretending to collect; `collectgarbage("count")` returns
 `state.account().stats().bytes_in_use / 1024`. The VM registers its own
-`collectgarbage` seam (see `docs/gc.md`), so inside `run()` the collector
-modes documented there are available.
+`collectgarbage` seam (see `docs/gc.md`), so inside `run()` every collector
+mode documented there is available.
 
 ## Function-valued library seams
 
