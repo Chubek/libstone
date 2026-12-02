@@ -178,9 +178,14 @@ label. CLI SSA modes without that contract reject such declarations. See
 catalogue and explicit truth conditions.
 
 `dynamo verify --stack-program` uses the same path and validation rules.
-It checks the stack effects and return shape of the program using Firestone.
-Pass `--steps COUNT` to also run it; a trap or an exhausted budget exits
-unsuccessfully. See [Stack VM programs](../docs/09-stack-vm-programs.md).
+It checks control targets, fall-off, reachable stack heights at joins and
+return shape using Firestone. Signed i32 programs may use stack manipulation,
+branches and loops; unreachable stack states are ignored, while instruction
+fields and targets are always checked. `targets` contains source instruction
+indices. Pass `--steps COUNT` to also run it; a trap or an exhausted budget exits
+unsuccessfully, with no value. Each source instruction (including a branch,
+jump or return) counts as one step. Structural verification does not prove
+termination or absence of overflow. See [Stack VM programs](../docs/09-stack-vm-programs.md).
 
 `dynamo verify --register-program` checks the same contract rules and uses the
 same execution statuses. Branches and jumps use instruction indices; the

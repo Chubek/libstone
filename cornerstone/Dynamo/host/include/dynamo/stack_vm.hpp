@@ -34,6 +34,7 @@ struct StackVmProfile {
 struct StackVmOperation {
     std::string op;
     std::optional<std::int32_t> immediate;
+    std::vector<std::size_t> targets; // Zero-based source instruction indices.
 };
 
 struct StackVmProgram {
@@ -48,7 +49,7 @@ using StackVmResult = VmProgramResult<std::int32_t>;
 // Throws std::invalid_argument on malformed dynamo.stack-program.v1 JSON.
 StackVmProgram parse_stack_vm_program(std::string_view json);
 
-// Verify the declared straight-line i32 subset. With a budget, also execute it.
+// Verify the declared i32 CFG and reachable stack heights. With a budget, execute it.
 StackVmResult check_stack_vm_program(const Model &model, const StackVmProgram &program,
                                     std::optional<std::size_t> step_budget = std::nullopt);
 

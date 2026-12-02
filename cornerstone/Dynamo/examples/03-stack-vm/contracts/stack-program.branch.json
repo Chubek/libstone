@@ -1,0 +1,55 @@
+{
+  "protocol": "dynamo.stack-program.v1",
+  "ir": "stackvm",
+  "instructions": [
+    {
+      "op": "iconst",
+      "imm": 0
+    },
+    {
+      "op": "ibranchz",
+      "targets": [
+        2,
+        5
+      ]
+    },
+    {
+      "op": "iconst",
+      "imm": 40
+    },
+    {
+      "op": "iconst",
+      "imm": 2
+    },
+    {
+      "op": "ijump",
+      "targets": [
+        7
+      ]
+    },
+    {
+      "op": "iconst",
+      "imm": 100
+    },
+    {
+      "op": "iconst",
+      "imm": 200
+    },
+    {
+      "op": "iswap"
+    },
+    {
+      "op": "ipop"
+    },
+    {
+      "op": "iconst",
+      "imm": 40
+    },
+    {
+      "op": "iadd"
+    },
+    {
+      "op": "ireturn"
+    }
+  ]
+}
