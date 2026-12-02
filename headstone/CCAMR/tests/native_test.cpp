@@ -143,7 +143,7 @@ static void check_encodings() {
     }
     const auto call = compile_native("local function f() return 7 end return f()");
     if (call.supported()) {
-        check(contains(call.functions()[0].code, {0xff, 0xd0}), "call rax present");
+        check(contains(call.functions()[0].code, {0xff, 0xe0}), "tail jump through rax present");
         check(contains(call.functions()[0].code, {0xc3}), "ret present");
     }
 }
@@ -589,6 +589,7 @@ int main() {
             "local i=0 while i<10 do i=i+1 end return i",
             "local function f(a,b) return a+b end return f(2,3)",
             "local function f() return 7 end return f()",
+            "local function f(self,n) if n==0 then return n end return self(self,n-1) end return f(f,2000)",
             ("local function g() local function f() return 2,3 end return 1,f() end "
              "local a,b,c = g() return a + 10*b + 100*c"),
             "local function f(a,b) return a+b, a*b end local x,y=f(3,4) return y",

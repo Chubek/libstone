@@ -154,6 +154,7 @@ int main(int argc, char** argv) {
             std::cerr << name << ": " << read_error << '\n';
             return kExitError;
         }
+        ccamr::bytecode_detail::skip_file_header(source);
     }
 
     ccamr::State state;

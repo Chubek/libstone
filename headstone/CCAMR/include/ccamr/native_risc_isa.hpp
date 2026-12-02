@@ -95,6 +95,8 @@ struct A64 : Branches {
         jump(target);
     }
     void entry_marker() { word(0xd503245f); }  // bti c (hint on older A64)
+    void tail_marker() { word(0xd503249f); }  // bti j
+    void jump_tail(unsigned reg) { add_imm(reg, reg, 8); word(0xd61f0000 | (reg << 5)); }
     void call(unsigned reg) { word(0xd63f0000 | (reg << 5)); }
     void ret() { word(0xd65f03c0); }
     bool resolve() {
@@ -185,6 +187,8 @@ struct RV64 : Branches {
         jump(target);
     }
     void entry_marker() {}
+    void tail_marker() {}
+    void jump_tail(unsigned reg) { word(i(0x67, zero, reg, 8)); }
     void call(unsigned reg) { word(i(0x67, link, reg, 0)); }
     void ret() { word(i(0x67, zero, link, 0)); }
     bool resolve() {

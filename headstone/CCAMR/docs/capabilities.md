@@ -272,8 +272,8 @@ seams, not guessed at.
   argument errors. The table is built through the table seams and the fields come
   from `__ccamr.debug.getinfo`; without a VM it raises `unsupported`. A thread
   argument describes a function subject on any thread, but a non-running
-  coroutine's levels are refused rather than renumbered, and `istailcall` is
-  always false because the lowerer emits no tail calls.
+  coroutine's levels are refused rather than renumbered. `istailcall` is set
+  when a Lua callee replaces its caller.
 - `debug.getupvalue`, `setupvalue`, `upvalueid` and `upvaluejoin` are forwarded
   to the attached VM through the `__ccamr.debug.upvalues` seam; without a VM
   they raise `unsupported`.
@@ -283,8 +283,7 @@ seams, not guessed at.
   registry's weak-key thread table; callbacks suppress recursive delivery on
   their thread and run within the instruction budget. Count intervals measure
   CCAMR instructions; their timing need not match PUC opcodes. Lua `TAILCALL`
-  instructions produce tail-call events, but the source lowerer does not
-  perform tail-call optimization. Special VM paths such as resumable protected
+  instructions entering a Lua function produce tail-call events. Special VM paths such as resumable protected
   calls do not yet model every C call frame. `debug.debug` is not provided.
 - `debug.getlocal` and `setlocal` inspect named frame slots and varargs;
   the function form of `getlocal` returns parameter names. Temporary slots

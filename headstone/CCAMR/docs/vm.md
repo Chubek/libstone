@@ -360,19 +360,18 @@ destroyed.
 
 * `SETLIST` carries the constructor's starting array index in operand `c`
   (integration fix). `c=0` is interpreted as index 1 for older tapes.
-* IR format 1 emits no `METHOD`, `MM`, `MMUN`, `RESUME`, `TAILCALL` or `CLOSE`
-  instructions in general: methods lower to `GETFIELD`+`CALL`, tail calls are
-  not detected, and captured locals are not closed at source scope exits (the
-  executor implements `CLOSE`, but the lowerer must emit it). Until then a
-  captured slot can be reused by a later local in the same prototype.
+* A single unparenthesized returned call or method call lowers to `TAILCALL`
+  unless a to-be-closed local is in scope (including a generic-for's closing
+  value). Lua callees inherit the result sink and detach the old frame's
+  upvalues; native callees keep the Lua frame visible until their results
+  arrive, including after a yield.
 * `debug.getinfo` is served by `Machine::debug_getinfo` through the
   `__ccamr.debug.getinfo` seam. Level 0 is the running C function, the retained
   Lua frames follow innermost first, each real C call owns one level, and a
   metamethod the interpreter invokes for a bytecode operation keeps the
   caller's level, as in Lua; `error`'s level walk uses the same numbering. A
   non-running coroutine's levels are refused rather than renumbered (its C yield
-  frame is not retained), and `istailcall` is always false until the lowerer
-  emits `TAILCALL`.
+  frame is not retained). `istailcall` identifies Lua frames entered by tail call.
 * The single-value `NativeFn` adapter transports one `Value`; full result
   lists use the additive `NativeMultiFn` registry. `coroutine.resume` and
   `coroutine.close` use the multi-result seams, so every yielded/returned value

@@ -834,6 +834,18 @@ inline Program compile_text(std::string_view source, Limits limits, bool check_t
     return compile(chunk, limits);
 }
 
+// Lua file inputs (unlike string readers) discard a BOM and the first line
+// starting with '#'. Keep the text newline for diagnostics; a binary chunk
+// following the header must start directly at its signature.
+inline void skip_file_header(std::string& source) {
+    if (source.compare(0, 3, "\xef\xbb\xbf") == 0) source.erase(0, 3);
+    if (source.empty() || source.front() != '#') return;
+    const auto newline = source.find('\n');
+    const auto end = newline == std::string::npos ? source.size() : newline;
+    if (end + 1 < source.size() && source[end + 1] == '\x1b') source.erase(0, end + 1);
+    else std::fill_n(source.begin(), end, ' ');
+}
+
 inline Program compile_source(std::string_view source, Limits limits, bool check_types) {
     if (!source.empty() && source.front() == '\x1b') return read_binary_chunk(source, "=?", limits);
     Program program = compile_text(source, limits, check_types);

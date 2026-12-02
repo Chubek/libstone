@@ -1,7 +1,7 @@
 # CCAMR integration status
 
 The compatibility target is Lua 5.4.9 ([specification](spec/lua54.md)).
-The default differential corpus has **83 passing programs and no skips** when
+The default differential corpus has **84 passing programs and no skips** when
 run against Lua 5.4.9. CTest skips the differential gate if Lua 5.4 is absent.
 Passing that corpus is a differential smoke check, not a Lua 5.4 conformance
 claim, and the runtime is not a sandbox.
@@ -12,7 +12,7 @@ claim, and the runtime is not a sandbox.
 | --- | --- |
 | Frontend and reference VM | The verified pipeline supports closures, varargs, multi-result calls, metatables, protected calls and coroutines. For-loop variables and block locals get fresh captures on each iteration. Scope exits via `break` and `goto` close abandoned locals. Globals use the lexically visible `_ENV`, and open returns keep their fixed prefix. Numeric `for` handles Lua coercion, integer boundaries and float steps; some error diagnostics still diverge. |
 | Gradual typing | Optional annotations survive AST serialization and PPX/meta round trips. Source checking is opt-in for the CLI and C++ states, including dynamically loaded text. See [Gradual typing](typing.md). |
-| Libraries | `load` accepts verified text and supported Lua 5.4 binary chunks. `loadfile`, `dofile`, and source `require` honor host policy; stdin chunk loading needs a host-supplied stream. The VM supports per-thread debug hooks, hook transfer values, parameter and local inspection, and a Lua-visible registry. Non-running stack inspection, temporary register layout and source tail calls still differ from PUC Lua. See [capabilities.md](capabilities.md). Custom package searchers and `debug.debug` remain unavailable. |
+| Libraries | `load` accepts verified text and supported Lua 5.4 binary chunks. `loadfile`, `dofile`, and source `require` honor host policy; stdin chunk loading needs a host-supplied stream. The VM supports per-thread debug hooks, hook transfer values, parameter and local inspection, and a Lua-visible registry. Non-running stack inspection and temporary register layout still differ from PUC Lua. See [capabilities.md](capabilities.md). Custom package searchers and `debug.debug` remain unavailable. |
 | Extension libraries | `functools` (map/apply/folds/filter/zip/compose/partial/curry and parallel `pmap`), `csp` (Hoare CSP over cooperative fibers: channels, `poll`/select, `spawn`/`join`), `meta` (frontend, S-expression/JSON/YAML/BSON AST serialization, symbol tables, `{!...}` directives, in-place rewriting and procedural macros) and `ppx` (out-of-process preprocessor plus node helpers). `ast_sexpr.hpp` writes through string, file and memory-mapped sinks. Process spawning and `dlopen` live only in the development `tools/` adapters behind capabilities and seams. See `docs/meta.md` and `docs/stdlib.md`. |
 | GC and embedding | Incremental and generational modes, weak tables and finalizers. Scheduling heuristics and byte accounting still differ from upstream. Retained C++ results keep their heap alive; non-retained calls return scalars. The single-threaded C ABI 1.0 includes value lists and raw table accessors. |
 | VMWeave | Generated C++17 dispatch directly over verified tape ABI 4 cells for scalar and managed frames; the opcode semantics, frames and GC are shared with the reference VM. Dynamically loaded bytecode is reported as mixed execution. |
@@ -33,7 +33,7 @@ With `CCAMR_STRICT=ON`, GCC 16.2.1, `/usr/bin/lua5.4` (5.4.9), and
 [official 5.4.9 tests](https://www.lua.org/tests/lua-5.4.9-tests.tar.gz),
 `ctest --test-dir build -L conformance -V` passed all three gates:
 
-- Local corpus: 83 passed, 0 skipped, 0 failed.
+- Local corpus: 84 passed, 0 skipped, 0 failed.
 - Upstream manifest: 9 passed, 0 skipped, 0 failed (`bwcoercion`, `closure`,
   `gengc`, `goto`, `pm`, `strings` in portable mode, `tpack`, `utf8`, `vararg`).
 - Imported errors: all eight compiled-chunk comparisons (four programs,
@@ -50,7 +50,9 @@ both in `all.lua` and when run directly: while evaluating `(a+1) + f()`,
 PUC Lua puts the first intermediate in unnamed slot 3. CCAMR reserves a
 destination there and holds the intermediate in slot 4. A reduced probe with
 `a = b = 0` reports `nil` versus `1` for slot 3; both compute `21` without
-debug mutation. This is a compiler register-layout difference. See
+debug mutation. Lua 5.4 §6.10 permits internal variables to be exposed by
+`debug.getlocal`; it does not prescribe a register allocation for expression
+temporaries. This assertion is not a language-level tail-call failure. See
 [build.md](build.md) for reproduction commands and profile permissions.
 
 The `78-debug-hooks-locals.lua` differential covers shadowed locals, field and
@@ -59,13 +61,30 @@ coroutine-specific count hooks under GC. Cross-loading its unstripped
 `invoke` function (CCAMR → Lua 5.4.9 and Lua 5.4.9 → CCAMR) also produced
 the same parameter, local, field and method names.
 
-Single-file portable runs of `sort.lua`, `strings.lua`, `constructs.lua`,
-`math.lua`, and `gc.lua` reached `OK` (exit 0). These are separate runs, not
-five additional passes inside `all.lua`. `locals.lua:493` fails because a
-traceback lacks `in metamethod 'close'`; `nextvar.lua` timed out after 25s.
-`literals.lua:297` encounters the deliberate refusal to change the process
-locale. Portable mode skips nonportable and C-internal tests upstream; it
-does not imply full Lua conformance.
+**Proper tail calls (§3.4.10).** A source-compiled 30,000-deep recursion runs
+with a 16-frame limit. On CCAMR and Lua 5.4.9, a 50,000-iteration mutually
+tail-recursive pair had no frame at level 6 and returned `2, nil, 4, nil`.
+A dumped vararg tail recursion also ran 30,000 calls after cross-loading in
+both directions and returned all three values of `nil, 3, nil`.
+`79-tail-calls.lua` compares hooks, method calls before and after a dump,
+upvalue lifetime, result arity, yield/resume, protected calls and the
+to-be-closed exception (including a generic-for iterator's closing value).
+
+**Independent portable runs.** Each file below ran from the upstream tests
+directory as `ccamr_conformance_driver --suite-profile FILE.lua`. These are
+fresh main chunks; `all.lua` also dumps/reloads some files and shares globals.
+
+| Result | Files |
+| --- | --- |
+| Exited 0 | `gc`, `strings`, `tpack`, `gengc`, `constructs`, `cstack`, `pm`, `utf8`, `vararg`, `closure`, `goto`, `math`, `sort`, `bitwise`, `verybig` |
+| Skipped by the upstream portable flags or absence of testC | `main`, `code`, `api` (exit 0); `all.lua` does not invoke `big` in soft mode |
+| Debug or diagnostic differences | `db:411` (temporary ordinal); `locals:493` (close traceback); `events:146` via line 180 (dummy second `__len` operand); `errors:30` via line 148 (arithmetic metamethod diagnostic); `files:22` via line 32 (missing file receiver diagnostic); `attrib:67` (exact require searcher message) |
+| Other gaps | `calls` passes both 30,000-deep recursions, then reaches the dump writer's register limit; `nextvar:488` fails the table-insertion proxy test; `coroutine:352` fails the event count across a native yield; `literals:297` hits the host locale policy |
+
+These runs exposed and now cover chained `__call`, host stack exhaustion in
+nested protected calls, `table.remove(t, #t+1)`, search-path miss reporting,
+reentrant and repeated coroutine close, and completion of nested protected
+calls after yield. Portable mode does not imply full Lua conformance.
 
 ## Integration history
 
@@ -129,10 +148,8 @@ tables, field/index access, constructors and the `table` library bridge;
 globals through `_ENV`; closures and shared upvalues; calls, method calls and
 tail calls; fixed and open multi-result lists, varargs and adjustment;
 `if`/`while`/`repeat`/numeric and generic `for`/`break`; `goto`; errors with
-spans; and basic coroutine resume/yield. Calls are real calls, not tail calls:
-the interpreter implements `TAILCALL`, but the source lowerer never emits it, so
-`return f(x)` still consumes a frame and `debug.getinfo`'s `istailcall` is
-always false.
+spans; and basic coroutine resume/yield. Source-level proper tail calls and
+their debug events are covered by `79-tail-calls.lua`.
 
 Round 2 added, and `tests/integration_test.cpp` asserts:
 

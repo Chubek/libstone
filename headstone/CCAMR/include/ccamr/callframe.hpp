@@ -83,6 +83,7 @@ struct CallFrame {
     /// True when the frame was entered by a tail call: Lua's `CIST_TAIL` marks
     /// the replacing frame, which `debug.getinfo` reports as `istailcall`.
     bool tail_call = false;
+    bool returning_from_native_tail = false;
     /// Name the native call used to reach this frame when it was entered from a
     /// native (C) boundary. That boundary is one level of Lua's stack, and Lua
     /// takes its `name`/`namewhat` from the calling instruction, which is the

@@ -285,15 +285,12 @@ return 'ok'
 )LUA"));
 }
 
-void test_tail_call_is_not_fabricated() {
-    // This runtime's lowering has no tail-call form, so no frame is ever
-    // entered by one and `istailcall` stays false instead of claiming a flag
-    // the interpreter cannot observe.
+void test_tail_call_flag() {
     CHECK(runs(R"LUA(
 local function inner() return debug.getinfo(1, 't') end
 local function outer() return inner() end
-local i = outer()
-assert(i.istailcall == false)
+assert(outer().istailcall)
+assert(not inner().istailcall)
 return 'ok'
 )LUA"));
 }
@@ -392,7 +389,7 @@ int main() {
     test_argument_protocol();
     test_native_boundary();
     test_dump_round_trip();
-    test_tail_call_is_not_fabricated();
+    test_tail_call_flag();
     test_thread_form_limits();
     test_without_vm();
     test_tape_parity();

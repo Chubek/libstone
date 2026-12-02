@@ -572,7 +572,7 @@ inline bool opcode_supported(ccamr_opcode op) noexcept {
     case CCAMR_OP_LE: case CCAMR_OP_GT: case CCAMR_OP_GE:
     case CCAMR_OP_NOT:
     case CCAMR_OP_JMP: case CCAMR_OP_BRANCH: case CCAMR_OP_RETURN:
-    case CCAMR_OP_CLOSURE: case CCAMR_OP_CALL:
+    case CCAMR_OP_CLOSURE: case CCAMR_OP_CALL: case CCAMR_OP_TAILCALL:
     case CCAMR_OP_SAFEPOINT: case CCAMR_OP_ERROR:
         return true;
     default:
@@ -671,7 +671,7 @@ inline bool validate_prototype(const Program& program, std::uint32_t index,
                 return false;
             }
             break;
-        case CCAMR_OP_CALL:
+        case CCAMR_OP_CALL: case CCAMR_OP_TAILCALL:
             if (in.a >= slots || in.b >= slots || in.aux == kOpen ||
                 in.b + 1 + in.aux > slots) {
                 error = "prototype '" + proto.name + "': CALL argument list is outside the native subset";
@@ -1174,6 +1174,13 @@ inline void emit_call(CodeBuffer& buf, int epilogue, const Prototype& proto,
     buf.mov_rr64(RDI, RBX);
     buf.lea(RSI, R14, slot_disp(in.b + 1));
     buf.mov_ri32(RDX, in.aux);
+    if (in.op == CCAMR_OP_TAILCALL) {
+        // Skip the entry's five-byte JMP. Keep the current frame and
+        // its original output pointer, capacity and result count.
+        buf.lea(RAX, RAX, 5);
+        buf.u8(0xff); buf.modrm(3, 4, RAX);  // jmp rax
+        return;
+    }
     buf.lea(RCX, R14, slot_disp(in.a));
     buf.mov_ri32(R8, proto.num_slots - in.a);
     buf.lea(R9, R14, loc_tmp);
@@ -1200,10 +1207,9 @@ inline void emit_call(CodeBuffer& buf, int epilogue, const Prototype& proto,
     }
 }
 
-inline bool emit_prototype(const Program& program, std::uint32_t index,
+inline bool emit_prototype(const Program& program, std::uint32_t index, std::uint32_t slots,
                            NativeFunctionCode& out, std::string& error) {
     const Prototype& proto = program.functions[index];
-    const std::uint32_t slots = proto.num_slots;
     const std::uint32_t frame = detail::frame_size(slots);
     if (frame > 0x7fffffffU) {
         error = "prototype '" + proto.name + "': native frame too large";
@@ -1216,7 +1222,10 @@ inline bool emit_prototype(const Program& program, std::uint32_t index,
     std::vector<int> pc_labels(proto.code.size());
     for (int& label : pc_labels) label = buf.new_label();
     const int epilogue = buf.new_label();
-
+    const int enter = buf.new_label(), parameters = buf.new_label();
+    buf.jmp_label(enter);
+    buf.jmp_label(parameters);  // tail entry, same physical slot count across the module
+    buf.bind(enter);
     buf.push(RBX); buf.push(R12); buf.push(R13); buf.push(R14); buf.push(R15);
     buf.mov_rr64(RBX, RDI);
     buf.mov_rr64(R12, RCX);
@@ -1228,13 +1237,18 @@ inline bool emit_prototype(const Program& program, std::uint32_t index,
     buf.mov_ri32(RCX, frame / 8);
     buf.xor32(RAX, RAX);
     buf.rep_stosq();
+    buf.bind(parameters);
     const std::uint32_t params = proto.num_params < slots ? proto.num_params : slots;
     for (std::uint32_t i = 0; i < params; ++i) {
         const int skip = buf.new_label();
         buf.cmp_ri32(RDX, i + 1);
-        buf.jcc_label(2, skip);  // jb: nargs < i+1
+        const int missing = buf.new_label();
+        buf.jcc_label(2, missing);
         detail::copy_value(buf, R14, detail::slot_disp(i), RSI,
                            static_cast<std::int32_t>(i * 16));
+        buf.jmp_label(skip);
+        buf.bind(missing);
+        detail::store_value(buf, R14, detail::slot_disp(i), NativeValue::nil());
         buf.bind(skip);
     }
 
@@ -1289,7 +1303,7 @@ inline bool emit_prototype(const Program& program, std::uint32_t index,
             detail::store_value(buf, R14, detail::slot_disp(in.a),
                                 NativeValue::closure(in.b));
             break;
-        case CCAMR_OP_CALL:
+        case CCAMR_OP_CALL: case CCAMR_OP_TAILCALL:
             detail::emit_call(buf, epilogue, proto, in, loc_tmp,
                               loc_open_base, loc_open_count);
             break;
@@ -1379,10 +1393,13 @@ inline NativeModule NativeModule::compile(const Program& program, Limits limits)
     }
     std::vector<NativeFunctionCode> functions;
     functions.reserve(program.functions.size());
+    std::uint32_t physical_slots = 0;
+    for (const auto& proto : program.functions)
+        physical_slots = std::max(physical_slots, proto.num_slots);
     for (std::uint32_t i = 0; i < program.functions.size(); ++i) {
         NativeFunctionCode code;
         std::string error;
-        if (!detail::emit_prototype(program, i, code, error)) {
+        if (!detail::emit_prototype(program, i, physical_slots, code, error)) {
             module.error_ = error;
             return module;
         }

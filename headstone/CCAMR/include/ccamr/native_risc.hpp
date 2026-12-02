@@ -135,6 +135,13 @@ struct Lowering : Encoder {
 
     void prologue(unsigned params) {
         this->entry_marker();
+        const auto normal = label(), parameters = label();
+        jump(normal);
+        // A64's marker + B and RV64's AUIPC/JALR both occupy eight bytes.
+        // Tail entry reuses this module's uniform frame and budget charge.
+        this->tail_marker();
+        jump(parameters);
+        bind(normal);
         const auto exhausted = label();
         const auto enter = label();
         load(tmp0, arg(0), offsetof(NativeContext, slot_bytes_remaining));
@@ -163,6 +170,7 @@ struct Lowering : Encoder {
         this->unsigned32(arg(2), arg(2));
         adjust_stack(true);
         move(slots, sp);
+        bind(parameters);
 
         // Only parameters need initializing: verification proves all other
         // scalar reads have a definition on every reachable incoming path.
@@ -368,6 +376,10 @@ struct Lowering : Encoder {
         move(arg(0), ctx);
         address_of(arg(1), slots, callee + slot_bytes);
         immediate(arg(2), in.aux);
+        if (in.op == CCAMR_OP_TAILCALL) {
+            this->jump_tail(tmp2);
+            return;
+        }
         address_of(arg(3), slots, dst);
         const unsigned requested = in.c == kOpen ? physical_slots - in.a : in.c;
         immediate(arg(4), requested);
@@ -464,7 +476,7 @@ struct Lowering : Encoder {
             case CCAMR_OP_JMP: jump(labels[in.a]); break;
             case CCAMR_OP_BRANCH: truthy(dst, labels[in.b], labels[in.c]); break;
             case CCAMR_OP_CLOSURE: store_constant(dst, NativeValue::closure(in.b)); break;
-            case CCAMR_OP_CALL: emit_call(in); break;
+            case CCAMR_OP_CALL: case CCAMR_OP_TAILCALL: emit_call(in); break;
             case CCAMR_OP_RETURN: emit_return(in); break;
             case CCAMR_OP_ERROR:
                 move(arg(0), ctx);
