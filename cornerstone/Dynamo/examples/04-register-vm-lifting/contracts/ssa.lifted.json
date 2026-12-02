@@ -1,0 +1,120 @@
+{
+  "protocol": "dynamo.ssa-program.v1",
+  "ir": "regvm",
+  "entry": "b0",
+  "parameters": [],
+  "blocks": [
+    {
+      "id": "b0",
+      "instructions": [
+        {
+          "op": "const",
+          "result": "v0",
+          "type": "i64",
+          "args": [
+            {
+              "imm": 45,
+              "type": "i64"
+            }
+          ]
+        },
+        {
+          "op": "const",
+          "result": "v1",
+          "type": "i64",
+          "args": [
+            {
+              "imm": 3,
+              "type": "i64"
+            }
+          ]
+        },
+        {
+          "op": "eq",
+          "result": "v2",
+          "type": "i1",
+          "args": [
+            "v0",
+            "v1"
+          ]
+        },
+        {
+          "op": "branch",
+          "args": [
+            "v2"
+          ],
+          "targets": [
+            "b4",
+            "b6"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "b4",
+      "instructions": [
+        {
+          "op": "add",
+          "result": "v4",
+          "type": "i64",
+          "args": [
+            "v0",
+            "v1"
+          ]
+        },
+        {
+          "op": "jump",
+          "targets": [
+            "b7"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "b6",
+      "instructions": [
+        {
+          "op": "sub",
+          "result": "v6",
+          "type": "i64",
+          "args": [
+            "v0",
+            "v1"
+          ]
+        },
+        {
+          "op": "jump",
+          "targets": [
+            "b7"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "b7",
+      "instructions": [
+        {
+          "op": "phi",
+          "result": "p7r0",
+          "type": "i64",
+          "incoming": [
+            {
+              "block": "b4",
+              "value": "v4"
+            },
+            {
+              "block": "b6",
+              "value": "v6"
+            }
+          ]
+        },
+        {
+          "op": "ret",
+          "args": [
+            "p7r0"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "protocol": "dynamo.register-program.v1",
+  "ir": "regvm",
+  "instructions": [
+    {
+      "op": "jump",
+      "targets": [
+        0
+      ]
+    }
+  ]
+}

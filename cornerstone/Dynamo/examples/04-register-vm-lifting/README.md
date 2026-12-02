@@ -3,7 +3,9 @@
 **Status:** `dynamo check` validates the JSON contracts, and `dynamo doc`
 shows the register state, operations, execution bindings and lifting
 declarations. `dynamo verify --register-program` checks and runs a decoded
-integer program. The lifter, decoder and object reader remain illustrative.
+integer program. With `--lift`, it lifts bounded acyclic decoded programs to
+verified SSA and compares concrete returns. The decoder and object reader
+remain illustrative.
 
 ## What it demonstrates
 
@@ -18,8 +20,10 @@ need. The addresses and symbols are illustrative.
 | `facets/ir.regvm.lua` | Registers, memory, PC and the lifting normalisation/recovery steps. |
 | `facets/analysis.regvm.lua` | Branch targets, call sites, stack accesses, path constraints and budgets. |
 | `contracts/lifted-facts.schema.json` | Schema for recovered facts, with explicit confidence. |
-| `contracts/lifted-facts.json` | An authored fact table. |
+| `contracts/lifted-facts.json` | An illustrative, authored fact table; not lifter output. |
 | `contracts/register-program.json`, `contracts/register-program.schema.json` | Executable register program and its schema. |
+| `contracts/register-program.*.json` | Lifting fixtures: join order, multiple returns, Boolean phis, dead register kinds, invalid assignment, loops and checked overflow. The last three exercise rejection. |
+| `contracts/ssa.lifted.json`, `contracts/ssa.schema.json` | Expected SSA lift of `register-program.json`, using the existing SSA interchange schema. |
 | `contracts/symbols.csv` | A symbol table as a CSV contract. |
 | `contracts/symbols.schema.json` | Schema for the symbol table's canonical JSON view. |
 | `contracts/relocations.yaml` | Relocation expressions as a YAML contract. |
@@ -30,6 +34,7 @@ need. The addresses and symbols are illustrative.
 | Concern | Pebble |
 | --- | --- |
 | Verification and execution | `firestone/libvm` |
+| Decoded acyclic SSA lifting | Firestone graph and dataflow utilities, `firestone/libir/SimpleSSAGraph`, existing Dynamo VM and SSA evaluators |
 | Encoding and decoding | `sandstone/decoder`, `sandstone/dsymspec` |
 | Object inspection | `yellowstone/qbfd`, `yellowstone/qdwarf`, `yellowstone/ld` |
 | Binary translation | `limestone/bin2bin`, `limestone/metacode/machine-ir` |
@@ -52,7 +57,14 @@ dynamo check
 dynamo doc
 dynamo verify --register-program contracts/register-program.json
 dynamo verify --register-program contracts/register-program.json --steps 6
+dynamo verify --register-program contracts/register-program.json --lift
+dynamo verify --register-program contracts/register-program.json --lift --steps 6
 ```
 
-The last command takes the false branch and returns `42`. See
+The concrete execution takes the false branch and returns `42`. With `--lift`,
+stdout is the SSA document; the optional `--steps` execution report goes to
+stderr. SSA verification and a matching concrete empty-input return are
+required for every lift; no SMT equivalence proof is claimed. Loops and
+trapping executions are explicitly refused. See
+[Binary lifting](../../docs/11-binary-lifting.md) and
 [Register VM programs](../../docs/10-register-vm-programs.md) for the execution subset.

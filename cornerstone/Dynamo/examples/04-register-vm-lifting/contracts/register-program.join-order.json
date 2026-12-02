@@ -1,0 +1,82 @@
+{
+  "protocol": "dynamo.register-program.v1",
+  "ir": "regvm",
+  "instructions": [
+    {
+      "op": "const",
+      "dst": 0,
+      "imm": 5
+    },
+    {
+      "op": "const",
+      "dst": 1,
+      "imm": 1
+    },
+    {
+      "op": "eq",
+      "dst": 2,
+      "args": [
+        0,
+        1
+      ]
+    },
+    {
+      "op": "branch",
+      "args": [
+        2
+      ],
+      "targets": [
+        9,
+        7
+      ]
+    },
+    {
+      "op": "add",
+      "dst": 0,
+      "args": [
+        0,
+        1
+      ]
+    },
+    {
+      "op": "ret",
+      "args": [
+        0
+      ]
+    },
+    {
+      "op": "ret",
+      "args": [
+        0
+      ]
+    },
+    {
+      "op": "sub",
+      "dst": 0,
+      "args": [
+        0,
+        1
+      ]
+    },
+    {
+      "op": "jump",
+      "targets": [
+        4
+      ]
+    },
+    {
+      "op": "add",
+      "dst": 0,
+      "args": [
+        0,
+        1
+      ]
+    },
+    {
+      "op": "jump",
+      "targets": [
+        4
+      ]
+    }
+  ]
+}
