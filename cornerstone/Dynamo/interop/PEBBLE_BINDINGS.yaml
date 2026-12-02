@@ -8,6 +8,14 @@ default_trust: checked
 bindings:
   - pebble: headstone/CCAMR
     facet: control_plane
+    adapter: host/src/lua_invariant.cpp
+    contract: dynamo.invariants.v1
+    trust: checked
+    usage: "Explicitly opt-in bounded parsing of pure Lua return expressions over immutable verified SSA views; Dynamo interprets only the documented subset, without a Lua VM, host capabilities or callbacks. Unsupported source, errors and resource exhaustion report unknown."
+    example: examples/02-graphical-ssa
+
+  - pebble: headstone/CCAMR
+    facet: control_plane
     adapter: interop/adapters/ccamr-ast.lua
     contract: dynamo.ast.v1
     trust: checked

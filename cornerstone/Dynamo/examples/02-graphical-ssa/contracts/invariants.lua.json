@@ -1,0 +1,24 @@
+{
+  "protocol": "dynamo.invariants.v1",
+  "ir": "gssa",
+  "invariants": [
+    {
+      "name": "project_shape",
+      "kind": "lua_predicate",
+      "params": {
+        "source": "return #program.blocks <= 4 and #program.parameters == 1 and program.parameters[1].type == 'i1'"
+      }
+    },
+    {
+      "name": "entry_is_first",
+      "kind": "lua_predicate",
+      "params": {
+        "source": "return program.blocks[1].id == program.entry and program.blocks[1].instructions[1].op == 'branch'"
+      }
+    },
+    {
+      "name": "return_shape",
+      "kind": "single_return_block"
+    }
+  ]
+}

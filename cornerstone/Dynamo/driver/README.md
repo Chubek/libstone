@@ -191,6 +191,15 @@ label. CLI SSA modes without that contract reject such declarations. See
 [Project-defined SSA invariants](../docs/12-project-invariants.md) for the
 catalogue and explicit truth conditions.
 
+Add `--allow-lua-invariants` to explicitly enable `lua_predicate` entries in
+that contract. Each carries `params.source`, a single `return EXPR` in the
+bounded pure subset documented in the same reference. CCAMR parses the source;
+Dynamo interprets comparisons, boolean operators, lengths and field/index
+access over immutable verified SSA records. Calls, functions, loops, mutation
+and host facilities are unsupported. Lua entries are `unknown` without opt-in;
+unsupported source, evaluator errors and exhausted limits are also `unknown`
+and fail the command. This does not execute the project's facet callbacks.
+
 `dynamo verify --stack-program` uses the same path and validation rules.
 It checks control targets, fall-off, reachable stack heights at joins and
 return shape using Firestone. Signed i32 programs may use stack manipulation,

@@ -36,6 +36,7 @@ add_library(ldynamo STATIC
   src/facet.cpp
   src/ldynamo.cpp
   src/invariants.cpp
+  src/lua_invariant.cpp
   src/model.cpp
   src/register_vm.cpp
   src/register_vm_bytecode.cpp
@@ -144,6 +145,16 @@ if(BUILD_TESTING)
 
   add_test(NAME dynamo.invariants-cli
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/invariants_cli.py"
+            "${dynamo_driver}" "${graphical_example}"
+  )
+
+  add_executable(dynamo-lua-invariants-test tests/lua_invariants_test.cpp)
+  target_link_libraries(dynamo-lua-invariants-test PRIVATE ldynamo)
+  add_test(NAME dynamo.lua-invariants COMMAND dynamo-lua-invariants-test "${graphical_example}")
+  set_tests_properties(dynamo.lua-invariants PROPERTIES TIMEOUT 10)
+
+  add_test(NAME dynamo.lua-invariants-cli
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/lua_invariants_cli.py"
             "${dynamo_driver}" "${graphical_example}"
   )
 

@@ -71,6 +71,21 @@ any additional name requires an exact contract label. See
 truth conditions and the mapping rule. This mode is mutually exclusive with
 `--against` and `--rewrite`.
 
+For project-specific expressions, a separate executable fixture uses the
+explicitly enabled bounded pure Lua subset:
+
+```sh
+"$build_dir/dynamo" verify --program "$project/contracts/ssa.diamond.json" \
+  --invariants "$project/contracts/invariants.lua.json" --allow-lua-invariants "$project"
+```
+
+Its two Lua expressions inspect block count, parameter type and entry shape;
+a catalogue entry checks the return count. Without opt-in the Lua entries are
+`unknown` and the command fails. Only one returned expression is supported,
+over immutable verified SSA views, with fixed parser and evaluation budgets.
+Full Lua, host functions, mutation, loops and facet callbacks are unsupported;
+see the linked invariant reference for the grammar and limits.
+
 ## Compare two verified SSA programs
 
 With the same working directory and variables:
@@ -185,6 +200,7 @@ returns `unknown` for loops. See the
 | `contracts/program.before.json`, `program.after.json` | Illustrative graph endpoints, not `--program` inputs. |
 | `contracts/program.schema.json` | Legacy schema governing both graph endpoints. |
 | `contracts/invariants.schema.json`, `invariants.diamond.json` | Closed `dynamo.invariants.v1` contract and executed eight-predicate fixture. |
+| `contracts/invariants.lua.json` | Executable restricted Lua predicates; requires `--allow-lua-invariants`. |
 | `contracts/ssa.schema.json`, `ssa.diamond.json`, `ssa.invalid-dominance.json` | Structural SSA contract and two inputs for `verify --program`. |
 | `contracts/ssa.compare-source.json`, `ssa.compare-equivalent.json`, `ssa.compare-different.json` | Single-block SSA contracts for `verify --program … --against …`: add zero, copy, and add one. |
 | `contracts/ssa.dead-code.json` | Source input for `verify --program … --rewrite rooted-dce`. |

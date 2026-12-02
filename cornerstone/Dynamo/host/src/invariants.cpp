@@ -1,6 +1,7 @@
 #include <dynamo/invariants.hpp>
 
 #include "json_integer.hpp"
+#include "lua_invariant.hpp"
 
 #include <algorithm>
 #include <initializer_list>
@@ -68,6 +69,13 @@ void contract_shape(const InvariantsContract &contract) {
             malformed(entry.name + ": " + entry.kind + " requires params.value");
         if (known(entry.kind) && !size_predicate(entry.kind) && entry.value)
             malformed(entry.name + ": " + entry.kind + " does not accept params.value");
+        if (entry.kind == "lua_predicate") {
+            if (!entry.source || entry.source->empty() || entry.source->find('\0') != std::string::npos)
+                malformed(entry.name + ": lua_predicate requires nonempty params.source without NUL");
+            if (entry.value) malformed(entry.name + ": lua_predicate does not accept params.value");
+        } else if (entry.source) {
+            malformed(entry.name + ": " + entry.kind + " does not accept params.source");
+        }
     }
 }
 
@@ -202,11 +210,13 @@ InvariantsContract parse_invariants_contract(std::string_view json) {
                         read_text(item["kind"], path + ".kind"), {}};
         if (item.isMember("params")) {
             const auto &params = item["params"];
-            members(params, path + ".params", {}, {"value"});
+            members(params, path + ".params", {}, {"value", "source"});
             if (params.isMember("value")) {
                 entry.value = detail::json_integer(params["value"], json);
                 if (!entry.value) malformed(path + ".params.value must be a signed 64-bit JSON integer");
             }
+            if (params.isMember("source"))
+                entry.source = read_text(params["source"], path + ".params.source");
         }
         contract.invariants.push_back(std::move(entry));
     }
@@ -229,13 +239,27 @@ void validate_invariants_contract(const Model &model, const InvariantsContract &
 
 std::vector<InvariantResult> evaluate_invariants(const Model &model, const SsaProgram &program,
                                                 const InvariantsContract &contract) {
+    return evaluate_invariants(model, program, contract, {});
+}
+
+std::vector<InvariantResult> evaluate_invariants(const Model &model, const SsaProgram &program,
+                                                const InvariantsContract &contract,
+                                                const InvariantEvaluationOptions &options) {
     validate_invariants_contract(model, contract);
     const auto diagnostics = verify_ssa_program(model, program);
     if (!diagnostics.empty())
         malformed("SSA verification failed [" + diagnostics.front().code + "]: " + diagnostics.front().message);
     const Facts facts(program);
+    detail::LuaInvariantBudget budget{std::min(options.lua_steps, std::size_t{4096})};
     std::vector<InvariantResult> results;
     for (const auto &entry : contract.invariants) {
+        if (entry.kind == "lua_predicate") {
+            if (!options.allow_lua)
+                results.push_back({entry.name, entry.kind, InvariantStatus::unknown,
+                                   "Lua predicates disabled; explicit allow_lua opt-in required (--allow-lua-invariants)"});
+            else results.push_back(detail::evaluate_lua_invariant(program, entry, budget));
+            continue;
+        }
         if (!known(entry.kind)) {
             results.push_back({entry.name, entry.kind, InvariantStatus::unknown,
                                "unsupported invariant kind '" + entry.kind + "'"});
