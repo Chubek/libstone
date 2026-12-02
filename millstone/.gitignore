@@ -8,6 +8,7 @@ AUROCKS_STRPOOL
 
 # Agent Residue
 AGENTS.md
+PROMPT.md
 .agents
 .aws
 .gapcode
