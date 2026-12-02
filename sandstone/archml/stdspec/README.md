@@ -1,8 +1,10 @@
 # ArchML compiler profiles
 
-Load these version-1 S-expression descriptions with `sandstone_archml_load`,
+Load these version-1 s7 Scheme declarations with `sandstone_archml_load`,
 `sandstone::archml::Document::load`, or the `archml` CLI. All shipped profiles
 use `.am`; the loader accepts ArchML documents regardless of filename extension.
+Semantics, rules, constraints, and coverage contracts are structured
+expressions available through record queries and generated metadata.
 
 | File | Default compiler profile | Concrete forms |
 |---|---|---:|
@@ -96,7 +98,7 @@ The additional profiles preserve important target distinctions:
 ## Local source provenance
 
 Reviewed facts come from `/mnt/lambda/ArchTk/infobank/` (paths below are relative
-to that directory); regeneration does not require the corpus:
+to that directory); loading the profiles does not require the corpus:
 
 | Profile | Source files |
 |---|---|
@@ -168,8 +170,9 @@ backend data foundation, not a claim of a complete production compiler target.
 See the [ArchML guide](../README.md) for the public interfaces and ownership
 contracts. The [bank catalog](banks.am) is a standalone ArchML document with
 queryable `x-bank` records and no instruction forms.
-[Profile supplements](metadata/profile-supplements.json) record the historical
-provenance and descriptive metadata already present in the shipped `.am` files.
+[Profile supplements](metadata/profile-supplements.json) index provenance and
+other records in the shipped `.am` files by kind and record name. A string entry
+is shorthand for an `x-bank` record name.
 Loading a profile requires only that file. The supplements supply no instruction
 encodings or measured timing.
 

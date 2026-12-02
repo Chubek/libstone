@@ -1,7 +1,8 @@
 # ArchML
 
-ArchML compiles version-1 architecture descriptions into reusable code-generator
-data and standalone C++20 encoding libraries. The 23 `.am` profiles in
+ArchML is an s7 Scheme DSL for architecture descriptions. It compiles
+version-1 profiles into reusable code-generator data and standalone C++20
+encoding libraries. The 23 `.am` profiles in
 [`stdspec/`](stdspec/) contain 764 concrete instruction forms and 23 text/IR
 operations. The directory also ships `banks.am`, a queryable provenance catalog.
 
@@ -20,13 +21,14 @@ build-archml/archml --target json -o riscv64.json sandstone/archml/stdspec/riscv
 build-archml/archml --target archml -o normalized.am sandstone/archml/stdspec/riscv64.am
 ```
 
-Requirements: CMake 3.20+, Perl 5.14+, C11 and C++20 compilers; tests also use
-Python 3. ArchML is included in the Sandstone build with
+Requirements: CMake 3.20+, C11 and C++20 compilers, and the vendored
+[`third_party/S7`](../../third_party/S7) sources; tests also use Python 3.
+ArchML is included in the Sandstone build with
 `SANDSTONE_BUILD_ARCHML=ON` (default). `SANDSTONE_BUILD_TOOLS` controls the CLI,
-and `SANDSTONE_BUILD_TESTS` controls tests. No external parser library is required.
+and `SANDSTONE_BUILD_TESTS` controls tests.
 
-The generated parser embeds its strings rather than opening a relative string
-pool, so installed tools and `.insn` consumers can run from any directory.
+The loader embeds the Scheme prelude, so installed tools and `.insn` consumers
+can run from any directory.
 Generated metadata uses constexpr byte storage, preserving `metadata_json` as
 a contiguous string view without exceeding Clang's string-literal size limit.
 
@@ -87,7 +89,7 @@ NVPTX and DirectX operations expose templates and metadata. Their `base` is empt
 encoding them raises an error, and the binary decoder skips them. Consumers
 provide the surrounding PTX/DXIL module and value declarations.
 
-Feature/mode selection, prose constraints, P-code execution, instruction
+Feature/mode selection, semantic constraints, P-code execution, instruction
 selection, register allocation, scheduling, relocation and ABI lowering belong
 to the consuming compiler. Explicit feature/mode dependencies are retained in
 the generated descriptors. Structured metadata remains available to implement
@@ -112,9 +114,9 @@ auto source = sandstone::archml::generate(doc, "cpp", {"my_riscv"});
 
 `Document::parse(text, source_name)` reads memory. Documents own their trees and
 are copyable/movable. Query pointers remain valid until the owning document is
-destroyed, moved or assigned. Concurrent parsing is supported; the Aurocks parser
-is serialized internally, while validation and immutable document queries are
-independent. `Error` carries a `Location` and a formatted diagnostic.
+destroyed, moved or assigned. The s7 reader and evaluator are serialized
+internally; validation and immutable document queries are independent.
+`Error` carries a `Location` and a formatted diagnostic.
 
 [`ArchML.h`](ArchML.h) is the C interface. It provides load/parse, document
 lifetime, record lookup as JSON, generation, encoding and decoding. Errors are
@@ -127,13 +129,14 @@ Installation places the library in `lib`, headers in `include/sandstone/archml`,
 the CLI in `bin`, and the profiles and provenance data in `share/sandstone/archml/stdspec` (subject to
 CMake's standard installation-directory settings).
 
-## Syntax, AST and validation
+## Scheme declarations and validation
 
-```lisp
+```scheme
 ; Comments extend to the end of the line.
 (archml 1 example
   (target example (bits 64) (endian little))
-  (pcode-op nop (arity 0 0))
+  (pcode-op nop (arity 0 0)
+    (semantics (lambda () (preserve architectural-state))))
   (instruction nop
     (operands)
     (encoding (base "90"))
@@ -141,23 +144,42 @@ CMake's standard installation-directory settings).
     (assembly "nop")))
 ```
 
-Source and strings are UTF-8. Symbols are unquoted atoms; strings support `\"`,
-`\\`, `\n`, `\r`, `\t`, `\b`, `\f` and two-digit `\xHH` byte escapes. Escaped
-strings must also be valid UTF-8; `\x00` is permitted inside strings. Raw NUL,
-trailing input, malformed strings and excessive nesting are diagnosed.
+[`ArchML.scm`](ArchML.scm) defines the `archml` declaration macro. In a
+literal declaration the record body is data. The loader reads it with s7,
+expands the macro, and keeps source positions and the original atom spellings.
+Semantic expressions, rules, and constraints remain queryable trees, including
+references, numeric values and predicates. Strings serve as literals for
+items such as encoding bytes, assembly templates and provenance paths.
 
-`ArchML.g` is compiled by native Aurocks; `ArchML.asdl` is compiled by
-`../../scripts/asdl.pl`. CMake generates both in the build directory. The ASDL
-arena owns the document and source-offset-bearing symbol/string/list nodes,
-including abandoned parse alternatives. A C bridge keeps generated C11 AST
-implementation details out of the C++ API. Aurocks runtime symbols are prefixed
-to permit linking other generated parsers into the same application.
+Literal input uses UTF-8. Strings support `\"`, `\\`, `\n`, `\r`, `\t`, `\b`,
+`\f` and two-digit `\xHH` byte escapes. Escaped strings must also be valid
+UTF-8; `\x00` is permitted inside strings. Raw NUL, trailing input, malformed
+strings and excessive nesting are diagnosed.
+
+Use `archml --scheme ...`, `Document::parse_scheme` or
+`Document::load_scheme` to evaluate trusted Scheme source that computes its
+records. The source must be one Scheme expression (use `begin` for multiple
+forms) returning a document. For example:
+
+```scheme
+(let ((word-bits (* 8 8)))
+  (archml-build 1 'example
+    (list `(target example (bits ,word-bits) (endian little)))))
+```
+
+The result uses proper lists, symbols, strings, integers, and booleans. Use
+`--scheme --target archml` to materialize a literal `.am` profile for other
+consumers. The regular loader, including the C and assembler interfaces,
+loads literal declarations without executing arbitrary Scheme expressions.
 
 The semantic pass checks the version and target, unique records/properties,
 references and feature cycles, register storage bounds, operand declarations,
 P-code operators/arities/operand references, assembly placeholders, and encoding
 field bounds, coverage and overlaps. Unknown named metadata records and
 properties remain in the tree for downstream compiler extensions.
+Architecture-dependent primitives in structured P-code definitions describe
+architectural behavior for those consumers; loading a profile does not
+simulate an instruction or run a rewrite.
 
 The JSON backend represents lists as arrays, strings as JSON strings and symbols
 as `{"symbol":"spelling"}`. Numeric and boolean atoms preserve their original

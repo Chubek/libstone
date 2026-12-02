@@ -1,106 +1,45 @@
 #include "ArchML.hpp"
-#include "Parser.h"
+#include "Scheme.hpp"
 #include <charconv>
 #include <fstream>
 #include <functional>
 #include <iterator>
-#include <mutex>
-#include <memory>
 #include <set>
 #include <sstream>
 
 namespace sandstone::archml {
 namespace {
-Location locate(const std::vector<std::size_t> &lines, std::size_t offset) {
-    const auto line = std::upper_bound(lines.begin(), lines.end(), offset) - lines.begin();
-    return {offset, static_cast<std::size_t>(line), offset - lines[line - 1] + 1};
-}
 int hex(char c) {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
     return -1;
 }
-std::size_t invalid_utf8(std::string_view text) {
-    for (std::size_t i = 0; i < text.size();) {
-        const auto start = i;
-        const auto first = static_cast<unsigned char>(text[i++]);
-        if (first < 0x80) continue;
-        unsigned count = 0, value = 0, minimum = 0;
-        if (first >= 0xc2 && first <= 0xdf) { count = 1; value = first & 0x1f; minimum = 0x80; }
-        else if (first >= 0xe0 && first <= 0xef) { count = 2; value = first & 0x0f; minimum = 0x800; }
-        else if (first >= 0xf0 && first <= 0xf4) { count = 3; value = first & 7; minimum = 0x10000; }
-        else return start;
-        if (text.size() - i < count) return start;
-        while (count--) {
-            const auto next = static_cast<unsigned char>(text[i++]);
-            if ((next & 0xc0) != 0x80) return start;
-            value = (value << 6) | (next & 0x3f);
-        }
-        if (value < minimum || value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) return start;
-    }
-    return std::string_view::npos;
-}
-Node convert(const archml_syntax_node *expr, const std::vector<std::size_t> &lines,
-             const std::string &source, unsigned depth = 0) {
-    if (!expr) throw std::bad_alloc();
-    Node node;
-    node.location = locate(lines, archml_syntax_offset(expr));
-    if (depth >= 512) throw Error(source, node.location, "ArchML nesting limit exceeded");
-    if (archml_syntax_kind(expr) == ARCHML_LIST) {
-        node.kind = Node::Kind::List;
-        const auto count = archml_syntax_count(expr);
-        node.children.reserve(count);
-        for (std::size_t i = 0; i < count; ++i)
-            node.children.push_back(convert(archml_syntax_child(expr, i), lines, source, depth + 1));
-    } else if (archml_syntax_kind(expr) == ARCHML_SYMBOL) {
-        std::size_t size;
-        const auto *text = archml_syntax_text(expr, &size);
-        node.text.assign(text, size);
-    } else {
-        node.kind = Node::Kind::String;
-        std::size_t size;
-        const auto *spelling = archml_syntax_text(expr, &size);
-        std::string_view text(spelling, size);
-        for (std::size_t i = 1; i + 1 < text.size(); ++i) {
-            char c = text[i];
-            if (c == '\\') {
-                c = text[++i];
-                switch (c) {
-                case 'n': c = '\n'; break;
-                case 'r': c = '\r'; break;
-                case 't': c = '\t'; break;
-                case 'b': c = '\b'; break;
-                case 'f': c = '\f'; break;
-                case '\\': case '"': break;
-                case 'x':
-                    if (i + 2 >= text.size() - 1 || hex(text[i + 1]) < 0 || hex(text[i + 2]) < 0)
-                        throw Error(source, node.location, "expected two hexadecimal digits after \\x");
-                    c = static_cast<char>(hex(text[i + 1]) * 16 + hex(text[i + 2]));
-                    i += 2;
-                    break;
-                default: throw Error(source, node.location, "unknown string escape");
-                }
-            }
-            node.text += c;
-        }
-        if (invalid_utf8(node.text) != std::string_view::npos)
-            throw Error(source, node.location, "string is not valid UTF-8");
-    }
-    return node;
-}
 std::uint64_t integer(const Node &node, const std::string &source, bool allow_negative = false) {
     auto text = std::string_view(node.text);
     bool negative = !text.empty() && text.front() == '-';
     if (negative) text.remove_prefix(1);
     int base = 10;
-    if (text.starts_with("0x") || text.starts_with("0X")) { base = 16; text.remove_prefix(2); }
+    if (text.starts_with("0x") || text.starts_with("0X") || text.starts_with("#x") || text.starts_with("#X")) {
+        base = 16; text.remove_prefix(2);
+    } else if (text.starts_with("#b") || text.starts_with("#B")) {
+        base = 2; text.remove_prefix(2);
+    } else if (text.starts_with("#o") || text.starts_with("#O")) {
+        base = 8; text.remove_prefix(2);
+    }
     std::uint64_t value = 0;
     const auto result = std::from_chars(text.data(), text.data() + text.size(), value, base);
     if (node.kind != Node::Kind::Symbol || text.empty() || result.ec != std::errc{} ||
         result.ptr != text.data() + text.size() || (negative && (!allow_negative || value > (UINT64_C(1) << 63))))
         throw Error(source, node.location, "invalid or out-of-range integer '" + node.text + "'");
     return negative ? std::uint64_t(0) - value : value;
+}
+std::string read_file(const std::string &path) {
+    std::ifstream input(path, std::ios::binary);
+    if (!input) throw std::runtime_error("cannot open " + path);
+    std::string text{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    if (input.bad()) throw std::runtime_error("cannot read " + path);
+    return text;
 }
 } // namespace
 
@@ -121,33 +60,24 @@ const Node *Node::property(std::string_view name) const {
     throw Error(source_, node.location, message);
 }
 Document Document::parse(std::string_view text, std::string source) {
-    std::vector<std::size_t> lines{0};
-    for (std::size_t i = 0; i < text.size(); ++i) if (text[i] == '\n') lines.push_back(i + 1);
-    if (const auto nul = text.find('\0'); nul != std::string_view::npos)
-        throw Error(source, locate(lines, nul), "NUL byte in source");
-    if (const auto invalid = invalid_utf8(text); invalid != std::string_view::npos)
-        throw Error(source, locate(lines, invalid), "source is not valid UTF-8");
-    std::string input(text);
-    std::unique_ptr<archml_syntax, decltype(&archml_syntax_free)> ast(nullptr, archml_syntax_free);
-    std::size_t error = 0;
-    {
-        static std::mutex parser_mutex;
-        std::lock_guard lock(parser_mutex);
-        ast.reset(archml_parse_syntax(input.c_str(), &error));
-    }
-    if (!ast) throw Error(source, locate(lines, error), "invalid ArchML syntax (or nesting limit exceeded)");
     Document doc;
     doc.source_ = std::move(source);
-    doc.root_ = convert(archml_syntax_root(ast.get()), lines, doc.source_);
+    doc.root_ = read_scheme(text, doc.source_);
     doc.validate();
     return doc;
 }
 Document Document::load(const std::string &path) {
-    std::ifstream input(path, std::ios::binary);
-    if (!input) throw std::runtime_error("cannot open " + path);
-    std::string text{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
-    if (input.bad()) throw std::runtime_error("cannot read " + path);
-    return parse(text, path);
+    return parse(read_file(path), path);
+}
+Document Document::parse_scheme(std::string_view text, std::string source) {
+    Document doc;
+    doc.source_ = std::move(source);
+    doc.root_ = eval_scheme(text, doc.source_);
+    doc.validate();
+    return doc;
+}
+Document Document::load_scheme(const std::string &path) {
+    return parse_scheme(read_file(path), path);
 }
 const Node *Document::find(std::string_view kind, std::string_view name) const {
     auto entry = records_.find({std::string(kind), std::string(name)});
@@ -312,8 +242,9 @@ void Document::validate() {
             if (bits == 0 || bits > 64) fail(node, "operand width must be between 1 and 64");
             operand.bits = static_cast<unsigned>(bits);
             const auto &sign = symbol(scalar(node, "signed"));
-            if (sign != "true" && sign != "false") fail(node, "signed must be true or false");
-            operand.is_signed = sign == "true";
+            if (sign != "true" && sign != "false" && sign != "#t" && sign != "#f")
+                fail(node, "signed must be true or false");
+            operand.is_signed = sign == "true" || sign == "#t";
             operand.scale = number(scalar(node, "scale"));
             if (operand.scale == 0 || operand.scale > INT64_MAX) fail(node, "invalid operand scale");
             const auto &access = symbol(scalar(node, "access"));

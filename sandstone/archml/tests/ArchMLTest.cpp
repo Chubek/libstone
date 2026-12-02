@@ -10,8 +10,11 @@ extern "C" int archml_c_test(const char *path);
 namespace {
 void check(bool ok, const std::string &message) { if (!ok) throw std::runtime_error(message); }
 constexpr std::string_view minimal = "(archml 1 test (target test (bits 64) (endian little)))";
-void rejects(std::string text, std::string_view message) {
-    try { auto doc = Document::parse(text, "test.aml"); (void)doc; }
+void rejects(std::string text, std::string_view message, bool scheme = false) {
+    try {
+        auto doc = scheme ? Document::parse_scheme(text, "test.aml") : Document::parse(text, "test.aml");
+        (void)doc;
+    }
     catch (const Error &error) {
         check(std::string_view(error.what()).find(message) != std::string_view::npos,
               "wrong error: " + std::string(error.what()));
@@ -103,8 +106,20 @@ int main() {
         rejects(std::string(600, '(') + std::string(600, ')'), "nesting");
         rejects("(archml 1 test (target test (bits 64) (endian little) (doc \"bad\\q\")))", "escape");
         const auto escaped = Document::parse(R"((archml 1 test ; comment
-          (target test (bits 64) (endian little) (doc "quote\" slash\\ newline\n tab\t zero\x00 literal\\u0001"))))");
+          (target test (bits 64) (endian little) (doc "quote\" slash\\ newline\n tab\t zero\x00 literal\\u0001")
+            (x-atoms . #old 0001 18446744073709551615 0xFFFFFFFFFFFFFFFF))))");
         check(json(Document::parse(generate(escaped, "archml")).root()) == json(escaped.root()), "escaped strings did not roundtrip");
+        const auto computed = Document::parse_scheme(R"(
+          (let ((bits (* 8 8)))
+            (archml-build 1 'test
+              (list `(target test (bits ,bits) (endian little))))))");
+        check(json(computed.root()) == json(Document::parse(minimal).root()), "Scheme result did not lower to ArchML");
+        check(Document::parse(R"((archml 1 test (target test (bits 64) (endian little)
+                    (semantics (error "this is architecture data")))))").name() == "test",
+              "literal profile evaluated a metadata expression");
+        rejects("(archml 1 test) (archml 1 test)", "one Scheme expression", true);
+        rejects(R"((let ((record (list 'target))) (set-cdr! record record) record))",
+                "acyclic lists", true);
         std::vector<std::future<void>> futures;
         for (int i = 0; i < 8; ++i) futures.push_back(std::async(std::launch::async, [] {
             for (int j = 0; j < 20; ++j) check(Document::parse(minimal).name() == "test", "parallel parse failed");
@@ -120,6 +135,25 @@ int main() {
             const auto regenerated = generate(doc, "archml");
             check(json(Document::parse(regenerated).root()) == json(doc.root()), "profile metadata lost in roundtrip");
             check(generate(doc, "json") == json(doc.root()) + '\n', "JSON backend mismatch");
+            check(json(Document::load_scheme(entry.path().string()).root()) == json(doc.root()),
+                  "literal and Scheme compilation differ for " + doc.name());
+            for (std::size_t i = 3; i < doc.root().children.size(); ++i) {
+                const auto &record = doc.root().children[i];
+                if (record.head() == "pcode-op") {
+                    const auto *semantics = record.property("semantics");
+                    check(semantics && semantics->children.size() > 1 && semantics->children[1].head() == "lambda",
+                          doc.name() + " lacks a structured definition for " + record.children[1].text);
+                }
+                for (std::size_t j = 2; j < record.children.size(); ++j) {
+                    const auto &property = record.children[j];
+                    for (auto key : {"semantics", "rules", "constraints", "recipe", "doc", "contract"}) {
+                        if (property.head() != key) continue;
+                        check(std::none_of(property.children.begin() + 1, property.children.end(),
+                                          [](const Node &value) { return value.kind == Node::Kind::String; }),
+                              doc.name() + " has prose in " + std::string(record.head()) + " " + key);
+                    }
+                }
+            }
             if (doc.name() == "banks") {
                 saw_catalog = true;
                 check(doc.find("coverage", "source-catalog") && doc.find("x-bank", "LLVM-Target"),

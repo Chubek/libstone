@@ -71,7 +71,7 @@ binary emission and local branch fixups. Build with
 The [ArchML compiler](archml/README.md) validates `.am`/`.aml` architecture
 profiles and generates standalone C++20 encoders/decoders, assembly templates,
 and compiler metadata. It also emits JSON and canonical ArchML.
-Build with `SANDSTONE_BUILD_ARCHML=ON` (default; requires Perl).
+Build with `SANDSTONE_BUILD_ARCHML=ON` (default; uses vendored s7 Scheme).
 
 ```sh
 ./build/archml/archml --target cpp -o riscv64.hpp archml/stdspec/riscv64.am

@@ -27,6 +27,9 @@ class Document {
 public:
     static Document parse(std::string_view text, std::string source = "<memory>");
     static Document load(const std::string &path);
+    // Evaluate a trusted Scheme expression that returns an ArchML document.
+    static Document parse_scheme(std::string_view text, std::string source = "<memory>");
+    static Document load_scheme(const std::string &path);
     const std::string &name() const { return name_; }
     const Node &root() const { return root_; }
     const Node *find(std::string_view kind, std::string_view name) const;

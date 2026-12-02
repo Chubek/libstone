@@ -1,0 +1,3 @@
+inline constexpr char archml_scheme_source[] = R"archml(
+@ARCHML_SCHEME_SOURCE@
+)archml";

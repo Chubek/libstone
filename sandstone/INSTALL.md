@@ -10,7 +10,8 @@
 | zlib | any | **Required**: default SymAS payload codec |
 | Boost.JSON | 1.75+ | Required when building the spec compiler; also used by `Symspec.hpp` |
 | Python | 3.9+ | Generating the default SandAS backend; also used by scripts and tests |
-| Perl | 5 | Generating the DSymspec and ArchML frontends |
+| Perl | 5 | Generating the DSymspec frontend |
+| Bundled s7 Scheme | `third_party/S7` | Required when ArchML is enabled |
 | stock Lua | 5.3+ | Running legacy `compiler/stdspec` sources (any `lua` on `PATH`) |
 | DSL runtime | `compiler/stdspec/dsl.lua` | Shipped deterministic collector; C++ validates semantics |
 | libzstd | any | Optional: zstd banks (auto-detected) |
@@ -39,7 +40,7 @@ Useful flags:
 -DSANDSTONE_BUILD_ASSEMBLER=ON  # assembler + sandstone-as (default ON)
 -DSANDSTONE_ASSEMBLER_DSYMAS=ON # embed DSymspec profiles in SandAS (default ON)
 -DSANDSTONE_BUILD_DSYMSPEC=ON  # also install the standalone generated headers (default OFF)
--DSANDSTONE_BUILD_ARCHML=ON     # .insn profile support (default ON; requires Perl)
+-DSANDSTONE_BUILD_ARCHML=ON     # .insn profile support (default ON)
 -DSANDSTONE_BUILD_TESTS=ON      # smoke + pipeline + ISA tests (default ON)
 -DSANDSTONE_BUILD_DOCS=ON       # Doxygen reference (default OFF)
 -DSANDSTONE_WITH_MUNE=ON        # legacy DomMune CLI (needs DomWEAVE sources)

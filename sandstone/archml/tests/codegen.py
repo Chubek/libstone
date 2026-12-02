@@ -81,4 +81,7 @@ invalid = subprocess.run([cli, "--check", "--target", "json", str(documents[0])]
 assert invalid.returncode
 result = subprocess.check_output([cli, "--namespace", "custom_profile", "-"], input=documents[0].read_bytes())
 assert b"namespace custom_profile {" in result
+source = b"(archml-build 1 'computed '((target computed (bits 64) (endian little))))"
+computed = subprocess.check_output([cli, "--scheme", "--target", "archml", "-"], input=source)
+subprocess.run([cli, "--check", "-"], input=computed, check=True)
 print(f"Compiled and exercised standalone headers for {len(documents)} stdspec documents")
