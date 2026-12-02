@@ -34,22 +34,22 @@ rejected with a categorized `unsupported` error.
 
 | # | Command | Status | Preconditions / response |
 |---|---|---|---|
-| 1 | `assert` | S | Boolean or `QF_BV` term. `:named` annotations are peeled for execution, retained by `get-assertions`, and drive `get-assignment`/`get-unsat-core`. |
+| 1 | `assert` | S | Any supported term of sort Bool. `:named` annotations are peeled for execution, retained by `get-assertions`, and drive `get-assignment`/`get-unsat-core`. |
 | 2 | `check-sat` | S | Returns `sat`, `unsat` or `unknown`; `sat` carries a validated model. |
-| 3 | `check-sat-assuming` | S / D | Arbitrary Boolean terms, including compound formulas and `QF_BV` comparisons. This is a deliberate superset of the standard's `⟨prop_literal⟩*` grammar (`symbol` or `(not symbol)`), recorded as deviation D14. |
-| 4 | `declare-const` | S | `Bool`, `(_ BitVec n)` with `1 ≤ n ≤ 4096` under `QF_BV`, or `Int` under `QF_LIA`. |
+| 3 | `check-sat-assuming` | S / D | In compatibility mode only: arbitrary Boolean terms, including compound formulas and `QF_BV` comparisons. This is a deliberate superset of the standard's `⟨prop_literal⟩*` grammar (`symbol` or `(not symbol)`), recorded as deviation D14. |
+| 4 | `declare-const` | S | `Bool`, `(_ BitVec n)` with `1 ≤ n ≤ 4096` under `QF_BV`, `Bool`/`Int` under `QF_LIA`, or all three under `ALL`. |
 | 5 | `declare-datatype` | P | Typed syntax only; datatypes are not executed. |
 | 6 | `declare-datatypes` | P | Typed syntax only. |
 | 7 | `declare-fun` | S / U | Nullary functions only; non-nullary signatures are rejected. |
-| 8 | `declare-sort` | S / U | Nominal sorts under the Boolean fragment only; no solver for terms of the resulting uninterpreted sorts. |
-| 9 | `define-fun` | S / U | Nonrecursive definitions with sort-checked parameters: all-Bool fragment, plus `Bool` and 1–4096-bit `(_ BitVec n)` parameters under `QF_BV`. QF_BV calls expand into simultaneous `let`s. QF_LIA definitions, QF_BV recursion and widths above 4096 are unsupported. |
+| 8 | `declare-sort` | S / U | Nominal sorts in the Boolean fragment and `ALL`; no solver for terms of the resulting uninterpreted sorts. |
+| 9 | `define-fun` | S / U | Nonrecursive definitions with sort-checked parameters: all-Bool fragment, plus `Bool` and 1–4096-bit `(_ BitVec n)` parameters under `QF_BV`. QF_BV calls expand into simultaneous `let`s. QF_LIA and ALL support sorted nonrecursive definitions; BV recursion and widths above 4096 are unsupported. |
 | 10 | `define-fun-rec` | S / U | One active Boolean definition. If bounded unfolding cannot establish a total interpretation, the check is inconclusive. |
 | 11 | `define-funs-rec` | P | Typed syntax only. |
 | 12 | `define-sort` | S / U | Scoped, parameterized aliases of supported sorts in the Boolean, `QF_BV` and `QF_LIA` fragments. |
 | 13 | `echo` | S | Returns the string literal with doubled quotes. |
 | 14 | `exit` | S | Resets all state and marks the session exited; later commands are errors. |
 | 15 | `get-assertions` | S | Requires `:produce-assertions`. |
-| 16 | `get-assignment` | S / U | Requires `:produce-assignments` and sat mode (a current `sat` or `unknown`); `:produce-models` is independent. Reports supported closed Boolean named terms. Unsupported in `QF_LIA`. |
+| 16 | `get-assignment` | S / U | Requires `:produce-assignments` and sat mode (a current `sat` or `unknown`); `:produce-models` is independent. Reports every visible closed Bool label in the supported fragments, including `QF_LIA`. |
 | 17 | `get-info` | S | All seven standard info flags are answered, including `:assertion-stack-levels`; the implementation-specific `:smt-lib-version` and `:status` answers are also retained. Unknown keywords give an `unsupported` error. |
 | 18 | `get-model` | S / U | Requires `:produce-models` and sat mode. Prints interpretations of user-declared constants as `define-fun` forms. An interpretation after `unknown` need not satisfy the assertions. |
 | 19 | `get-option` | S | Thirteen recognized predefined options; `:reproducible-resource-limit` reports its standard default `0` but cannot be set; unknown options give an `unsupported` error. |
@@ -62,7 +62,7 @@ rejected with a categorized `unsupported` error.
 | 26 | `reset` | S | Clears options, declarations, assertions, assumptions, results and the declared logic. |
 | 27 | `reset-assertions` | S | Strict mode keeps options and global declarations and clears the entire local context. Compatibility mode also retains first-level declarations. |
 | 28 | `set-info` | S | Checks values for `:smt-lib-version` and `:status`; other metadata attributes may be valueless and do not affect inference. |
-| 29 | `set-logic` | S / U | Accepts `QF_UF`, `QF_BV`, `QF_LIA` and Boolean-only `ALL`; other logics give an `unsupported` error. A second `set-logic` before a full `reset` is a semantic error. Strict frontends require logic selection before context commands — see D2. |
+| 29 | `set-logic` | S / U | Accepts `QF_UF`, `QF_BV`, `QF_LIA` and the solver-specific Bool/Int/BV `ALL`; other logics give an `unsupported` error. A second `set-logic` before a full `reset` is a semantic error. Strict frontends require logic selection before context commands — see D2. |
 | 30 | `set-option` | S / U | Thirteen recognized predefined options; `:reproducible-resource-limit` and other options give an `unsupported` error. Mode:start options are restricted as described in §2. |
 
 All 30 commands are parsed into typed syntax by `parse_script`.
@@ -126,7 +126,7 @@ unrecognized keyword produces a categorized `unsupported` error.
 |---|---|
 | Core Boolean connectives (`not`, `and`, `or`, `xor`, `=>`, `=`, `distinct`, `ite`, `true`, `false`) | S with binary declarations and the standard n>2 associative/chainable/pairwise sugar; `=>` is right-associative. Zero/one-argument `and`/`or`/`xor`/`distinct` are documented identity extensions in the Boolean fragment only — D15. |
 | Simultaneous `let`, lexical shadowing, nonrecursive Boolean `define-fun` | S in the Boolean fragment. An empty binding list is a documented extension there only — D15; the QF_BV tape keeps the standard one-or-more binding grammar. |
-| Simultaneous `let` and nonrecursive Bool/BV `define-fun` | S in `QF_BV`; QF_BV recursion and QF_LIA definitions are unsupported. |
+| Simultaneous `let` and nonrecursive Bool/BV `define-fun` | S in `QF_BV`; also supported over QF_LIA and ALL scalar sorts. |
 | Result-sort qualifiers `(as identifier sort)` | S in `QF_BV` for supported identifiers (including indexed identifiers), constants and function applications; execution checks the actual result sort. |
 | `match`, `par`, quantifiers, mutually recursive definitions | Parsed into typed syntax; execution is unsupported. |
 | `Bool` and 1–4096-bit `(_ BitVec n)` sorts through `Session`; the extended BV API accepts up to 128 bits | S. Strict single-sort operand typing; `(_ bvN w)` denotes `N mod 2^w`, `#b`/`#x` retain exact digit-count width, and widths above the caps are unsupported rather than silently truncated. |
@@ -210,7 +210,7 @@ exposes a borrowed diagnostic; direct `Session::execute` throws — see D9.
   that reports, per logic, which features have a wired bounded fragment and
   which are `unsupported`/`unknown`; no logic is reported fully decided.
   `set-logic` still gates on `find_logic`, so catalog-only names are never
-  silently accepted. `ALL` remains Boolean-only.
+  silently accepted. `ALL` advertises the combined executable scalar signature.
 - **D4 — recursive definitions and sorts are partial.** One active
   `define-fun-rec` with bounded unfolding, `declare-sort` and `define-sort` are
   supported for the Boolean fragment. `define-sort` is also executable in
@@ -251,9 +251,9 @@ exposes a borrowed diagnostic; direct `Session::execute` throws — see D9.
   still reject an omitted value, and unknown options are unsupported.
 - **D17 — `:named` inline definitions are partial.** SMT-LIB 2.6 allows a
   `:named` annotation on any closed subterm in a command argument and defines
-  it as a fresh nullary function symbol. The Boolean and BV fragments expand
+  it as a fresh nullary function symbol. The executable scalar fragments expand
   them in assertions, nonrecursive definitions and compatible query arguments
-  with scope and freshness checks; `QF_LIA` still tracks assertion labels only.
+  with scope, closure and freshness checks, including under `QF_LIA`.
   Recursive definition bodies are unsupported.
 - **D19 — width caps, composition and bindings.** `Session` supports widths
   1–4096 including intermediate results and exact model queries. The direct
@@ -265,6 +265,52 @@ exposes a borrowed diagnostic; direct `Session::execute` throws — see D9.
   composition, and script-level reachability of these fragments remain open.
 
 ## 7. Verification evidence
+
+### QF_LIA queries and the solver-specific ALL signature
+
+Section 4.1.6 specifies postorder inline definitions. Section 4.2.6 requires
+one interpretation across model queries until the next check or mode change:
+`get-model` lists all and only declared functions; `get-assignment` lists all
+and only visible Boolean labels; `get-value` returns each requested term at
+its own sort. These obligations still apply after `unknown`, although the
+interpretation then need not satisfy the assertions. The QF_LIA and ALL wire
+tests exercise local and global definitions, mixed ordered replies, independent
+production options, query-defined labels, and rollback on a bad query.
+
+Section 4.2.1 defines `ALL` as the most general **solver-supported** logic.
+This implementation combines its executable Bool, Int and bounded BV sorts;
+metadata no longer describes `ALL` as all theories or as Boolean-only.
+The search separates conjuncts and validates their candidate models together,
+including mixed `ite` terms and assumptions. A component conflict suffices for
+`unsat`; failure to combine candidate models does not. Standalone theory APIs
+are not script-level signatures. Quantifiers, general UF and mixed-theory
+proof search are not advertised as decision procedures.
+
+**Mandatory behavior audited.** Sections 3.3/3.6 distinguish sort-parameter
+shadowing (allowed) from binding a theory function symbol (forbidden).
+Duplicate declarations, bad qualifiers, undeclared indexed identifiers,
+ill-sorted terms and disallowed query modes give `(error ...)`. A supported
+query option cannot be enabled and then disregarded: in strict Boolean mode
+an uncertifiable recursive definition that would prevent model inspection is
+refused up front if model or assignment production is enabled. Its rejection
+leaves the previous model available. Section 4.1.2 permits `unsupported` for
+an unimplemented input such as a new non-nullary UF; that response is distinct
+from both an erroneous redeclaration and a well-sorted but inconclusive check.
+Required file output options work in the strict CLI; an embedding that disables
+file routing cannot claim the full required option interface (§4.1.7).
+The continuation driver stops on unframed errors even though it reports
+`continued-execution`; §4.1.8’s recovery guarantee is only implemented for
+fully framed commands there. These are protocol boundaries, not search results.
+
+**Reproduction.** With the strict CLI, Z3 5.0.0, and the `z3test` revision
+pinned below:
+
+| Check | Result |
+|---|---|
+| `python3 tests/profile_reference.py CLI z3` | 48 QF_LIA/ALL scripts: 144 checks, 48 mixed value lists and 48 assignment lists matched. |
+| `python3 tests/sort_reference.py CLI z3` | 207/207 check replies matched. |
+| `python3 tests/reference_corpus.py CLI .../regressions/smtlib-qfbv` | 151 `unsat`, 149 `unknown`, no errors (300 files). |
+| Same runner on `.../regressions/smtlib-sample/QF_LIA` | All 25 labeled `unsat`: 22 `unknown`; three valid `nec-smt/large` files exceeded the 512-level reader limit and exited with an error before checking. The runner correctly exits nonzero; these are neither decisions nor `unknown` replies. |
 
 ### Strict protocol and script-level wide BV audit
 
@@ -307,13 +353,8 @@ five valid scripts exhausted the expanded BV tape while checking the sort of
 a `let`. Sort checking now follows binding sorts without building that tape;
 exhaustion during a check returns `unknown`.
 
-**Remaining boundaries.** The 4096-bit width limit, bounded search, and
-unsupported logics are capability limits; an inconclusive search is permitted
-to report `unknown`. They are distinct from protocol gaps. In particular,
-`ALL` selects the Boolean fragment rather than admitting every theory the
-library can handle individually (§4.2.1). `QF_LIA` does not provide general
-Boolean model-value/assignment queries or reusable `:named` definitions.
-This audit does not establish full protocol or logic conformance.
+**Follow-up.** The QF_LIA query and `ALL` issues identified in this run are
+addressed in the scalar-profile audit above. The width and search limits remain.
 
 ### Sort aliases and qualified identifiers
 

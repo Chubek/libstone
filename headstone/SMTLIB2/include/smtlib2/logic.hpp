@@ -25,7 +25,7 @@ struct LogicCapabilities {
 };
 
 /// @implstring Registry of the accepted logic names and the executable subset
-/// of each. ALL deliberately retains the compatibility Boolean backend; it
+/// of each. ALL selects the union of the executable scalar fragments; it
 /// does not claim support for all SMT-LIB theories. QF_UF permits nullary
 /// declarations but UF with arguments is not implemented. QF_BV admits the
 /// implemented fixed-width BV operators, not every SMT-LIB BV operation.
@@ -55,8 +55,8 @@ struct LogicCapabilities {
 /// QF_LIA and ALL, whose executable fragments are explicitly bounded.
 inline constexpr std::array<LogicCapabilities, 3> logic_registry{{
     {"QF_UF", true, false, true, false, true, false, true, false},
-    {"QF_BV", true, true, true, true, true, false, false, false},
-    {"ALL", true, false, true, false, true, false, true, false},
+    {"QF_BV", true, true, true, true, true, false, true, false},
+    {"ALL", true, true, true, true, true, false, true, false},
 }};
 
 inline constexpr const LogicCapabilities* find_logic(std::string_view name) noexcept {
@@ -227,7 +227,10 @@ inline constexpr std::array<LogicCatalogEntry, 53> logic_catalog{{
     {"ABV",    "Q", "Arrays and bit vectors with quantifiers", logic_detail::core | logic_detail::ax | logic_detail::bv | logic_detail::q},
     {"FP",     "Q", "Floating-point arithmetic with quantifiers", logic_detail::core | logic_detail::fp | logic_detail::q},
     // ---- Umbrella --------------------------------------------------------
-    {"ALL", "ALL", "The main SMT-LIB logic: all sorts, theories, functions and quantifiers", logic_feature::all},
+    {"ALL", "ALL", "Solver-specific most general supported logic (SMT-LIB 2.6 section 4.2.1)",
+     logic_feature::sort_bool | logic_feature::sort_int | logic_feature::sort_bitvec | logic_feature::theory_core |
+     logic_feature::theory_lia | logic_feature::theory_bv | logic_feature::fn_core | logic_feature::fn_arith |
+     logic_feature::fn_bv | logic_feature::fn_indexed | logic_feature::fn_nullary},
 }};
 
 inline constexpr const LogicCatalogEntry* find_catalog_logic(std::string_view name) noexcept {
@@ -324,12 +327,10 @@ inline constexpr std::array<ExecutableFragment, 4> executable_fragments{{
      {"unbounded linear integer arithmetic", "non-conjunctive Boolean combinations",
       "mixed Int/Real arithmetic", "the full Ints theory", "", "", "", ""}, 4},
     {"ALL",
-     logic_feature::sort_bool | logic_feature::theory_core | logic_feature::fn_core | logic_feature::fn_nullary,
-     "compatibility Boolean backend only",
-     {"every theory except the bounded Boolean fragment",
-      "quantifiers", "uninterpreted functions with arguments",
-      "arrays, reals, FP, strings and datatypes",
-      "the full main SMT-LIB logic", "", "", ""}, 5},
+     find_catalog_logic("ALL")->features,
+     "combined Bool, bounded bit-vector and linear integer fragments",
+     {"incomplete mixed-theory search", "quantifiers", "uninterpreted functions with arguments",
+      "arrays, reals, FP, strings and datatypes", "bit-vector widths above 4096", "", "", ""}, 5},
 }};
 
 inline constexpr const ExecutableFragment* find_executable_fragment(std::string_view name) noexcept {
