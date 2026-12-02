@@ -7,6 +7,7 @@
 /// model registers them every table function raises `ErrorKind::unsupported`
 /// instead of pretending. No table layout, hash or GC policy lives here.
 #include "stdlib.hpp"
+#include "metamethod.hpp"
 
 namespace ccamr::stdlib {
 namespace detail {
@@ -153,18 +154,21 @@ inline ResultList remove_fn(State& state, std::span<const Value> args, Span wher
     return one(std::move(removed));
 }
 
-inline ResultList move_fn(State& state, std::span<const Value> args, Span where) {
+inline Value move_sequence(State& state, std::span<const Value> args, Span where,
+                           MetamethodHost* host) {
     const std::string_view f = "move";
     const Value& a1 = detail::arg(args, 0);
-    detail::check_table_arg(state, a1, 0, f, where);
     const std::int64_t from = detail::check_integer(args, 1, f, where);
     const std::int64_t to = detail::check_integer(args, 2, f, where);
     const std::int64_t target = detail::check_integer(args, 3, f, where);
-    Value a2 = a1;
-    if (args.size() > 4 && !args[4].is_nil()) {
-        a2 = args[4];
-        detail::check_table_arg(state, a2, 4, f, where);
-    }
+    const std::size_t destination = detail::arg(args, 4).is_nil() ? 0 : 4;
+    const Value& a2 = args[destination];
+    auto check_access = [&](const Value& value, std::size_t arg, MetaEvent event) {
+        if (host && !metamethod_raw(*host, value, event).is_nil()) return;
+        detail::check_table_arg(state, value, arg, f, where);
+    };
+    check_access(a1, 0, MetaEvent::index);
+    check_access(a2, destination, MetaEvent::newindex);
     if (to >= from) {  // non-empty range
         const std::uint64_t count = unsigned_bits(to) - unsigned_bits(from);
         constexpr auto max_integer = std::numeric_limits<std::int64_t>::max();
@@ -172,22 +176,29 @@ inline ResultList move_fn(State& state, std::span<const Value> args, Span where)
             detail::arg_error(where, f, 3, "too many elements to move");
         if (target > max_integer - static_cast<std::int64_t>(count))
             detail::arg_error(where, f, 4, "destination wrap around");
-        if (count >= state.limits().instructions)
-            throw StateError(ErrorKind::limit, where, "table.move: element count exceeds Limits::instructions");
-        const bool same = raw_equal(a1, a2);
-        if (same && target > from && target <= to) {
-            for (std::int64_t step = count + 1; step > 0; --step) {
-                const std::int64_t k = from + (step - 1);
-                detail::table_set_int(state, a2, target + (step - 1),
-                                      detail::table_get_int(state, a1, k, where), where);
+        const bool reverse = target > from && target <= to &&
+            (host ? metamethod_equal(*host, a1, a2, where) : raw_equal(a1, a2));
+        for (std::uint64_t step = 0; step <= count; ++step) {
+            if (step >= state.limits().instructions)
+                throw StateError(ErrorKind::limit, where, "table.move: element count exceeds Limits::instructions");
+            const auto offset = static_cast<std::int64_t>(reverse ? count - step : step);
+            if (host) {
+                const Value item = metamethod_get(*host, a1, Value(from + offset), where);
+                metamethod_set(*host, a2, Value(target + offset), item, where);
+            } else {
+                detail::table_set_int(state, a2, target + offset,
+                                      detail::table_get_int(state, a1, from + offset, where), where);
             }
-        } else {
-            for (std::int64_t k = 0; k <= static_cast<std::int64_t>(count); ++k)
-                detail::table_set_int(state, a2, target + k,
-                                      detail::table_get_int(state, a1, from + k, where), where);
         }
     }
-    return one(std::move(a2));
+    return a2;
+}
+
+inline ResultList move_fn(State& state, std::span<const Value> args, Span where) {
+    if (state.gc_heap())
+        if (auto* move = state.find_function("__ccamr.table.move"))
+            return one((*move)(state, args, where));
+    return one(move_sequence(state, args, where, nullptr));
 }
 
 inline ResultList pack_fn(State& state, std::span<const Value> args, Span where) {
@@ -218,16 +229,21 @@ inline ResultList unpack_fn(State& state, std::span<const Value> args, Span wher
     return out;
 }
 
-/// Sorts the 1..n sequence in place. With no comparator the deterministic
-/// insertion sort uses the ordinary value order (stable for equal elements).
+/// Sorts the 1..n sequence with the shared stable merge sort.
 /// A comparator is called through the VM call seam; its first result is
 /// tested for truthiness, and its errors propagate unchanged.
-inline ResultList sort_fn(State& state, std::span<const Value> args, Span where) {
+template<class RootValues>
+inline void sort_sequence(State& state, std::span<const Value> args, Span where,
+                          MetamethodHost* host, RootValues root_values) {
     const std::string_view f = "table.sort";
     const Value& t = detail::arg(args, 0);
     detail::check_table_arg(state, t, 0, f, where);
     const std::int64_t n = detail::table_sequence_length(state, t, f, where);
-    if (n <= 1) return ResultList{};
+    if (n <= 1) return;
+    if (n >= std::numeric_limits<int>::max())
+        detail::arg_error(where, f, 1, "array too big");
+    if (static_cast<std::uint64_t>(n) > state.limits().instructions)
+        throw StateError(ErrorKind::limit, where, "table.sort: element count exceeds Limits::instructions");
     const bool has_comparator = args.size() > 1 && !args[1].is_nil();
     Value comparator{};
     if (has_comparator) {
@@ -237,25 +253,36 @@ inline ResultList sort_fn(State& state, std::span<const Value> args, Span where)
                               "function expected, got " + std::string(comparator.type()));
     }
     auto less = [&](const Value& a, const Value& b) -> bool {
-        if (!has_comparator) return value_less(a, b, where);
+        if (!has_comparator)
+            return host ? metamethod_less(*host, a, b, where) : value_less(a, b, where);
         const std::array<Value, 2> call_args{{a, b}};
         const ValueList verdict = native_seams::call_value(
             state, comparator,
             std::span<const Value>(call_args.data(), call_args.size()), where);
         return !verdict.empty() && verdict[0].truthy();
     };
-    for (std::int64_t i = 2; i <= n; ++i) {
-        const Value key = detail::table_get_int(state, t, i, where);
-        std::int64_t j = i - 1;
-        while (j >= 1) {
-            const Value prev = detail::table_get_int(state, t, j, where);
-            if (!less(key, prev)) break;
-            detail::table_set_int(state, t, j + 1, prev, where);
-            --j;
-        }
-        detail::table_set_int(state, t, j + 1, key, where);
+    // Callbacks can mutate the table and collect; keep the original elements
+    // rooted while the merge buffer and the table change beneath them.
+    std::vector<Value> original(static_cast<std::size_t>(n));
+    [[maybe_unused]] auto roots = root_values(original);
+    for (std::int64_t i = 1; i <= n; ++i)
+        original[i - 1] = host ? metamethod_get(*host, t, Value(i), where)
+                               : detail::table_get_int(state, t, i, where);
+    auto sorted = original;
+    table_detail::merge_sort_values(sorted, [](const Value& a, const Value& b, void* context) {
+        return (*static_cast<decltype(less)*>(context))(a, b);
+    }, &less);
+    for (std::int64_t i = 1; i <= n; ++i) {
+        if (host) metamethod_set(*host, t, Value(i), sorted[i - 1], where);
+        else detail::table_set_int(state, t, i, sorted[i - 1], where);
     }
-    return ResultList{};
+}
+
+inline ResultList sort_fn(State& state, std::span<const Value> args, Span where) {
+    const auto* sort = state.gc_heap() ? state.find_function("__ccamr.table.sort") : nullptr;
+    if (sort) (*sort)(state, args, where);
+    else sort_sequence(state, args, where, nullptr, [](const auto&) { return nullptr; });
+    return {};
 }
 
 inline bool dispatch(std::string_view name, State& state, std::span<const Value> args, Span where,

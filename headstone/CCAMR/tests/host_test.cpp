@@ -444,7 +444,7 @@ int main() {
                                                    {ccamr::Value("oops")})[0]);
         CHECK(framed.find("[C]: in ?") != std::string::npos);
         CHECK(denied([&] { call(state, "debug.sethook", {ccamr::Value("f")}); }, "hooks"));
-        CHECK(denied([&] { call(state, "debug.gethook"); }, "hooks"));
+        CHECK(call(state, "debug.gethook")[0].is_nil());
         // A bare `State` has no frame stack and no prototypes: `getinfo` must
         // say that the data seam is missing rather than invent a description.
         CHECK(denied([&] { call(state, "debug.getinfo", {ccamr::Value(std::int64_t{0})}); },

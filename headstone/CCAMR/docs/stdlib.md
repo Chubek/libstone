@@ -183,15 +183,12 @@ returns its full result list; without a VM both refuse explicitly with
   table with `__call`, a number, a string, etc. is the normal
   `bad argument #2 to 'sort' (function expected, got <type>)`; Lua 5.4 does
   not honour `__call` here either;
-* it must return a boolean. A non-boolean result (including no result) raises
-  `invalid order function for sorting`;
+* its first result is tested for truthiness; no result counts as false;
 * an error raised by the comparator propagates unchanged; a yield inside the
   comparator is refused exactly like a `gsub` replacement (native callback
   frame);
-* the sort remains the deterministic, stable insertion sort documented below,
-  so an inconsistent comparator (for example always returning `true`) produces
-  a deterministic but unspecified permutation instead of Lua's unspecified
-  order. Like Lua, the order it produces is not a contract;
+* the stable merge sort checks for reflexive or contradictory comparisons
+  and raises `invalid order function for sorting` when it detects one;
 * the comparator may call back into Lua, including `table.sort` recursively on
   a different table, bounded by `Limits::stack` and the instruction budget.
 
@@ -258,11 +255,10 @@ is silently treated as an empty table. `string.gsub`'s table replacement uses
 6. **`tostring`, `print`, and `string.format` with `%s` use the VM's object
    model.** They honor `__tostring` when present; `print` sends the rendered
    text to the host sink.
-7. **`table.sort` is an insertion sort** (stable, deterministic) rather than
+7. **`table.sort` is a stable merge sort** rather than
    Lua's quicksort; for a consistent comparator the distinct keys end up in
    the same order (Lua is not stable, so equal keys may be ordered differently).
-   An inconsistent comparator produces a deterministic but unspecified
-   permutation instead of Lua's undefined result.
+   The sequence and number of comparator calls can differ from Lua's.
 8. **`utf8.charpattern` is a `Value` string** in the registry (Lua stores it in
    the library table); `utf8.charpattern` is also available from
    `ccamr::stdlib::utf8::charpattern()`.

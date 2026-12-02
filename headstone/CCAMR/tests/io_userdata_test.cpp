@@ -174,6 +174,36 @@ int main() {
 
     // ---- io.type on non-files, io.input/io.output per-state state ----------
     {
+        std::FILE* input = std::tmpfile();
+        CHECK(input != nullptr);
+        if (input) {
+            std::fputs("one\ntwo\nthree\n", input);
+            std::rewind(input);
+            auto options = options_for(root);
+            options.capabilities.chunk_stdin = input;
+            ccamr::State state(options);
+            CHECK(as_integer(execute(state, R"(
+                assert(io.input() == io.stdin and io.output() == io.stdout)
+                assert(io.read() == 'one' and io.stdin:read() == 'two')
+                for line in io.stdin:lines() do assert(line == 'three') end
+                local ok, err = io.stdin:close()
+                assert(ok == nil and err == 'cannot close standard file')
+                assert(io.type(io.stdin) == 'file' and io.write('') == io.stdout)
+                local keep = io.input()
+                io.stdin = nil
+                collectgarbage()
+                assert(io.input() == keep)
+                return 1
+            )")) == 1);
+            std::rewind(input);
+            CHECK(std::fgetc(input) == 'o');  // teardown did not close the borrowed stream
+            std::fclose(input);
+        }
+        ccamr::State no_input(options_for(root));
+        CHECK(throws_with([&] { execute(no_input, "return io.stdin:read()"); }, "no host stdin"));
+        CHECK(throws_with([&] { execute(no_input, "for l in io.lines() do end"); }, "no host stdin"));
+    }
+    {
         ccamr::State first(options_for(root));
         ccamr::State second(options_for(root));
         const fs::path one = root / "one.txt";

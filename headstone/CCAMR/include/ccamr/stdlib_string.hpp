@@ -788,45 +788,36 @@ struct Spec {
     bool has_modifier = false;
 };
 
-[[noreturn]] inline void bad_spec(Span where, std::string_view whole, std::size_t at) {
-    throw Error(where, "invalid conversion specification: '" + std::string(whole.substr(at)) + "'");
-}
-
-/// Lua's `scanformat`: flags/width/precision then the conversion character.
+/// Separate the bounded specification from the rest of the binary string.
 inline Spec parse_spec(Span where, std::string_view f, std::size_t start) {
-    std::size_t p = start + 1;  // just past '%'
+    const auto end = f.find_first_not_of("-+ #0123456789.", start + 1);
+    const auto p = end == std::string_view::npos ? f.size() : end;
+    if (p - start >= 22) throw Error(where, "invalid format (too long)");
     Spec out;
-    out.head = "%";
-    std::size_t flags = 0;
-    while (p < f.size() && std::strchr("-+ #0", f[p]) != nullptr && f[p] != '\0') {
-        out.head.push_back(f[p++]);
-        ++flags;
-    }
-    int digits = 0;
-    while (p < f.size() && f[p] >= '0' && f[p] <= '9' && digits < 2) {
-        out.head.push_back(f[p++]);
-        ++digits;
-    }
-    if (p < f.size() && f[p] >= '0' && f[p] <= '9') bad_spec(where, f, start);
-    if (p < f.size() && f[p] == '.') {
-        out.head.push_back(f[p++]);
-        digits = 0;
-        while (p < f.size() && f[p] >= '0' && f[p] <= '9' && digits < 2) {
-            out.head.push_back(f[p++]);
-            ++digits;
-        }
-        if (p < f.size() && f[p] >= '0' && f[p] <= '9') bad_spec(where, f, start);
-    }
-    if (p >= f.size()) bad_spec(where, f, start);
-    out.conv = f[p++];
-    if (out.conv == 'p') {
-        // Lua 5.4.9 getformat reserves ten bytes of its 32-byte buffer.
-        if (p - start - 1 >= 22) throw Error(where, "invalid format (too long)");
-    } else if (flags >= 6) {
-        bad_spec(where, f, start);
-    }
+    out.head = f.substr(start, p - start);
+    out.conv = p < f.size() ? f[p] : '\0';
     out.has_modifier = out.head.size() > 1;
     return out;
+}
+
+inline void check_spec(Span where, const Spec& spec, std::string_view flags, bool precision) {
+    std::string_view rest(spec.head);
+    rest.remove_prefix(1);
+    while (!rest.empty() && flags.find(rest.front()) != std::string_view::npos)
+        rest.remove_prefix(1);
+    auto digits = [&] {
+        for (int i = 0; i < 2 && !rest.empty() && rest.front() >= '0' && rest.front() <= '9'; ++i)
+            rest.remove_prefix(1);
+    };
+    if (!rest.empty() && rest.front() != '0') {
+        digits();
+        if (precision && !rest.empty() && rest.front() == '.') {
+            rest.remove_prefix(1);
+            digits();
+        }
+    }
+    if (!rest.empty())
+        throw Error(where, "invalid conversion specification: '" + spec.head + spec.conv + "'");
 }
 
 /// Adds a literal form of `v` for `%q` (lstrlib.c `addliteral`).
@@ -899,6 +890,7 @@ inline ResultList format_fn(State& state, std::span<const Value> args, Span wher
         const std::size_t value_index = arg - 1;
         switch (spec.conv) {
         case 'c': {
+            pat::check_spec(where, spec, "-", false);
             const std::int64_t n = stdlib::detail::check_integer(args, value_index, f, where);
             out += pat::snprintf_char(where, spec.head + "c",
                                       static_cast<int>(static_cast<unsigned char>(n)));
@@ -906,26 +898,25 @@ inline ResultList format_fn(State& state, std::span<const Value> args, Span wher
         }
         case 'd': case 'i': {
             const std::int64_t n = stdlib::detail::check_integer(args, value_index, f, where);
+            pat::check_spec(where, spec, "-+0 ", true);
             out += pat::snprintf_ll(where, spec.head + "ll" + spec.conv, n);
             break;
         }
         case 'o': case 'u': case 'x': case 'X': {
             const std::int64_t n = stdlib::detail::check_integer(args, value_index, f, where);
+            pat::check_spec(where, spec, spec.conv == 'u' ? "-0" : "-#0", true);
             out += pat::snprintf_ull(where, spec.head + "ll" + spec.conv, unsigned_bits(n));
             break;
         }
-        case 'a': case 'A': case 'e': case 'E': case 'f': case 'F':
+        case 'a': case 'A': case 'e': case 'E': case 'f':
         case 'g': case 'G': {
             const double d = stdlib::detail::check_float(args, value_index, f, where);
+            pat::check_spec(where, spec, "-+#0 ", true);
             out += pat::snprintf_double(where, spec.head + spec.conv, d);
             break;
         }
         case 'p': {
-            const auto width = spec.head.find_first_not_of('-', 1);
-            if (width != std::string::npos &&
-                (spec.head[width] == '0' ||
-                 spec.head.find_first_not_of("0123456789", width) != std::string::npos))
-                throw Error(where, "invalid conversion specification: '" + spec.head + "p'");
+            pat::check_spec(where, spec, "-", false);
             const Value& value = args[value_index];
             const void* pointer = value.as_object();
             if (const auto* light = value.as_light_userdata())
@@ -953,12 +944,13 @@ inline ResultList format_fn(State& state, std::span<const Value> args, Span wher
             }
             if (text.find('\0') != std::string::npos)
                 stdlib::detail::arg_error(where, f, arg, "string contains zeros");
+            pat::check_spec(where, spec, "-", true);
             out += pat::snprintf_pointer_arg(where, spec.head + "s", text.c_str());
             break;
         }
         default:
-            throw Error(where, "invalid conversion '%" + std::string(1, spec.conv) +
-                                   "' to 'format'");
+            throw Error(where, "invalid conversion '" + spec.head +
+                                   (spec.conv ? std::string(1, spec.conv) : "") + "' to 'format'");
         }
     }
     return stdlib::detail::one(Value(std::move(out)));

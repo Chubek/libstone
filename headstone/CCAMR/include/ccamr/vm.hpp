@@ -189,7 +189,7 @@ struct ProtectedCallOutcome {
 
 /// Host-side prototype descriptors are kept in stable deques because function
 /// objects borrow a pointer to them.
-class Machine final : public MetamethodHost {
+class Machine final : public MetamethodHost, public stdlib::io::methods::FileState {
 public:
     Machine(State& state, const Program& program, Limits limits);
     ~Machine();
@@ -815,7 +815,7 @@ inline Machine::~Machine() {
 /// Lua's `luaO_chunkid`: `@name` is a file name, `=name` is verbatim, anything
 /// else is literal source text rendered (and truncated) as `[string "..."]`.
 inline std::string chunk_id(const std::string& name) {
-    if (name.empty()) return std::string();
+    if (name.empty()) return "[string \"\"]";
     constexpr std::size_t max_id = 59;  // LUA_IDSIZE includes the terminator
     if (name[0] == '=') return name.substr(1, max_id);
     if (name[0] == '@') {
@@ -1081,6 +1081,19 @@ inline void Machine::install_coroutine_seams() {
 }
 
 inline void Machine::install_table_seams() {
+    state_->register_function("__ccamr.table.move",
+                              [](State& st, std::span<const Value> args, Span where) {
+        return stdlib::table::move_sequence(st, args, where, vm_current_machine(st));
+    });
+    state_->register_function("__ccamr.table.sort",
+                              [](State& st, std::span<const Value> args, Span where) {
+        auto* machine = vm_current_machine(st);
+        if (!machine) raise(ErrorKind::runtime, where, "table.sort: no VM");
+        stdlib::table::sort_sequence(st, args, where, machine, [&](const auto& values) {
+            return GcRootScope(machine->heap_, values);
+        });
+        return Value();
+    });
     // The `table` library reaches table storage through per-state seams; the
     // machine owns the heap, so this is where the bridge belongs.
     state_->register_function(stdlib::detail::kTableNew,
@@ -1236,11 +1249,25 @@ inline void Machine::install_globals() {
                              "package", "string", "table", "utf8"}) {
         table_of(package_loaded_)->raw_set(Value(name), table->raw_get(Value(name)), Span{});
     }
+    state_->attach_globals(globals_);
+    namespace file = stdlib::io::methods;
+    heap_.register_root(&file_metatable);
+    auto publish_stream = [&](const char* name, std::FILE* fp, file::FileKind kind) {
+        const Value handle = file::create(*state_, fp, -static_cast<int>(kind), kind, false);
+        if (!file::install_metatable(*state_, handle))
+            throw Error({}, "missing standard file methods", ErrorCategory::internal);
+        put(name, handle);
+        return handle;
+    };
+    input_file = publish_stream("io.stdin", stdin, file::FileKind::stdin_stream);
+    output_file = publish_stream("io.stdout", stdout, file::FileKind::stdout_stream);
+    publish_stream("io.stderr", stderr, file::FileKind::stderr_stream);
+    heap_.register_root(&input_file);
+    heap_.register_root(&output_file);
     for (const std::string& name : state_->global_names()) {
         const Value value = state_->get_global(name);
         table->raw_set(Value(name), value, Span{});
     }
-    state_->attach_globals(globals_);
 }
 
 inline void Machine::install_string_metatable() {
@@ -2495,7 +2522,6 @@ inline const std::string& Machine::current_source_name() const {
 }
 
 inline std::string Machine::position_prefix(Span where, const std::string& source) const {
-    if (source.empty()) return {};
     return chunk_id(source) + ":" + (where.begin.line ? std::to_string(where.begin.line) : "-1") + ": ";
 }
 

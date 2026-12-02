@@ -31,6 +31,19 @@
 
 namespace ccamr::stdlib::io::methods {
 
+/// VM-owned roots. Retained VMs may share an embedding State, but their
+/// default streams and their Lua file metatables belong to separate heaps.
+struct FileState {
+    Value input_file;
+    Value output_file;
+    Value file_metatable;
+};
+
+inline FileState* active_files(State& state) {
+    return state.gc_heap()
+        ? dynamic_cast<FileState*>(state.gc_heap()->metamethod_host()) : nullptr;
+}
+
 /// Registry names of the method function values. They are registered as
 /// ordinary library functions (so the VM turns them into callable values) but
 /// live under the internal `__ccamr` namespace, never as `io.*` globals.
@@ -144,6 +157,11 @@ inline bool install_metatable(State& state, const Value& value) {
     UserdataObject* object = object_of(value);
     GcHeap* heap = state.gc_heap();
     if (object == nullptr || heap == nullptr) return false;
+    FileState* files = active_files(state);
+    if (files && !files->file_metatable.is_nil()) {
+        object->set_metatable(files->file_metatable);
+        return true;
+    }
     struct Entry {
         const char* field;
         const char* method;
@@ -163,7 +181,9 @@ inline bool install_metatable(State& state, const Value& value) {
         table->raw_set(Value(std::string_view(entry.field)), fn, Span{});
     }
     table->raw_set(Value(std::string_view("__index")), metatable, Span{});
+    table->raw_set(Value("__name"), Value("FILE*"), Span{});
     object->set_metatable(metatable);
+    if (files) files->file_metatable = metatable;
     return true;
 }
 

@@ -174,9 +174,11 @@ function value plus the file userdata as the generic-for state. `io.lines`
 with a filename also returns the handle as the 4th closing value, so `break`
 runs `__close`. Formats are stored per handle in the state registry.
 
-`io.input`/`io.output` keep their default handle in the `State` registry, never
-in a global. Opening a path promotes it to userdata when a VM is present; the
-compatibility string defaults are promoted lazily on first use.
+`io.stdin`, `io.stdout`, and `io.stderr` are userdata sharing the file
+metatable. Each VM roots its own default input and output handles, initially
+`io.stdin` and `io.stdout`. Reassigning the public fields does not redirect
+these defaults. `f:close()` on a standard stream returns `nil, "cannot close
+standard file"`; the VM never closes a borrowed stream.
 
 ### Compatibility path (no VM)
 
@@ -204,9 +206,8 @@ Honest limits:
 - `io.popen` is refused with `ErrorKind::unsupported` even when the process
   capability is on: this hermetic header-only runtime never starts a
   subprocess. `os.execute`/`os.exit` remain refused for the same reason.
-- `io.stdin`/`io.stdout`/`io.stderr` remain registry values rather than global
-  `io` fields in this scaffold; `io.input()`/`io.output()` and explicit paths
-  are the supported way to reach them.
+- Reading `io.stdin` requires both the I/O capability and an explicit
+  `chunk_stdin` stream supplied by the embedder.
 - The last loop-local handle may stay in a live frame slot until the frame is
   released, so a `collectgarbage` inside the same chunk can leave one handle
   for the collector's next cycle. That is ordinary reachability, not a leak.
@@ -276,8 +277,8 @@ seams, not guessed at.
 - `debug.getupvalue`, `setupvalue`, `upvalueid` and `upvaluejoin` are forwarded
   to the attached VM through the `__ccamr.debug.upvalues` seam; without a VM
   they raise `unsupported`.
-- `debug.sethook`/`gethook`/`debug.debug`, local-variable inspection and
-  registry access are not provided.
+- `debug.gethook()` returns one nil (no hook). Installing a hook,
+  `debug.debug`, local-variable inspection and registry access are not provided.
 
 ## Limits and determinism
 
@@ -334,8 +335,7 @@ g++ -std=c++17 -Iinclude -Wall -Wextra -Wpedantic -Werror \
 ## Not done (explicit, never silent)
 
 - `io.popen`, subprocess execution, process exit (refused, never emulated).
-- Lua-closure-based `io.lines` captures and `io.stdin`/`stdout`/`stderr` as
-  `io.*` global fields.
+- Lua-closure-based `io.lines` captures.
 - Custom `package.searchers`.
 - Native C module loading, subprocess execution, process exit.
 - Generational/incremental GC tuning that matches Lua's schedule, and
