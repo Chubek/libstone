@@ -13,12 +13,15 @@ supplies measurements.
 > `facet`, `verify`, `doc`, and opt-in `bench`. `ldynamo` generates a C11 header with operation
 > descriptors and structural operation and program builders for linear CCAMR
 > profiles, and a Markdown reference for linear, graphical, tree, stack-VM and
-> register-VM profiles. `verify` checks typed SSA and can compare acyclic SSA
-> programs or run a proved rewrite pipeline (`rooted-dce`, `const-fold`,
-> `copy-prop`) that releases a candidate only after structural verification and
-> a return-value proof. It also checks
-> explicit SMT-LIB2 obligations and can execute stack- or register-VM programs
-> under a budget. C++ hosts can also evaluate the integer SSA subset. See
+> register-VM profiles. `verify` checks typed SSA, compares acyclic SSA
+> programs, evaluates project-defined structural invariants from a validated
+> contract, and runs a proved rewrite pipeline (`rooted-dce`, `const-fold`,
+> `copy-prop`, `const-prop`, `algebraic`, `cse`) that releases a candidate only
+> after structural verification and a return-value proof. It also discharges
+> explicit SMT-LIB2 obligations, executes stack- and register-VM programs under
+> a budget (the stack VM includes bounded control flow), and lifts a decoded
+> acyclic register program to verified SSA. C++ hosts can also evaluate the
+> integer SSA subset. See
 > [docs/STATUS.md](docs/STATUS.md) for supported scope and limitations.
 
 ## The idea in one paragraph
