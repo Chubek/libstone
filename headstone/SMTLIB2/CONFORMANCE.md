@@ -44,7 +44,7 @@ rejected with a categorized `unsupported` error.
 | 8 | `declare-sort` | S / U | Nominal sorts in the Boolean fragment and `ALL`; no solver for terms of the resulting uninterpreted sorts. |
 | 9 | `define-fun` | S / U | Nonrecursive definitions with sort-checked parameters: all-Bool fragment, plus `Bool` and 1–4096-bit `(_ BitVec n)` parameters under `QF_BV`. QF_BV calls expand into simultaneous `let`s. QF_LIA and ALL support sorted nonrecursive definitions; BV recursion and widths above 4096 are unsupported. |
 | 10 | `define-fun-rec` | S / U | One active Boolean definition. If bounded unfolding cannot establish a total interpretation, the check is inconclusive. |
-| 11 | `define-funs-rec` | U | Strict mode validates signatures and executable scalar body terms before declining execution. |
+| 11 | `define-funs-rec` | U | Strict mode validates signatures, scalar bodies and inline labels before declining execution. |
 | 12 | `define-sort` | S / U | Scoped, parameterized aliases of supported sorts in the Boolean, `QF_BV` and `QF_LIA` fragments. |
 | 13 | `echo` | S | Returns the string literal with doubled quotes. |
 | 14 | `exit` | S | Resets all state and marks the session exited; later commands are errors. |
@@ -253,7 +253,8 @@ exposes a borrowed diagnostic; direct `Session::execute` throws — see D9.
   it as a fresh nullary function symbol. The executable scalar fragments expand
   them in assertions, nonrecursive definitions and compatible query arguments
   with scope, closure and freshness checks, including under `QF_LIA`.
-  Recursive definition bodies are unsupported.
+  Recursive bodies are validated in strict mode, including their inline
+  labels. Execution of recursive commands with inline labels is unsupported.
 - **D19 — width caps, composition and bindings.** `Session` supports widths
   1–4096 including intermediate results and exact model queries. The direct
   `check_arbitrary` API exposes configurable width and work limits. Standalone
@@ -328,10 +329,26 @@ datatype check matched an independent fixed-point oracle (51 productive and
 and 149 `unknown`; all 25 pinned QF_LIA scripts still reached `check-sat` and
 returned `unknown` with a 512 KiB process stack. Neither corpus produced errors.
 
-**Remaining validation gap:** body forms outside the scalar validation
-path can still short-circuit the mandatory §4.2.3 checks. For example,
-`(define-fun-rec f () Int (! true :named label))` in strict `ALL` receives
-`unsupported` before the result-sort mismatch is checked.
+### Recursive body and inline-definition validation
+
+Sections 4.1.6 and 4.2.3: strict sessions check `:named` values, closure,
+freshness, and visibility in left-to-right postorder across all recursive
+bodies. A label's defining term does not see functions introduced by the
+enclosing recursive command. The bodies see earlier inline labels and the
+whole recursive signature. For example, `(define-fun-rec f () Int (! true
+:named label))` in strict `ALL` reports the result-sort error. Valid scalar
+recursive commands with inline labels receive `unsupported`; neither reply
+changes the prior result, assertion stack or signature.
+
+The audit also checks scalar quantified bodies and integer operator ranks
+in unsupported `ALL` recursive commands, rejects `match` in strict sessions
+whose signature has no datatypes, and validates calls to an existing Boolean
+recursive function by rank without unfolding it.
+
+**Remaining validation limit:** non-scalar ranks still bypass body checking.
+For example, after `(declare-sort U 0)` in strict `ALL`, the ill-sorted
+`(define-fun-rec f () U true)` receives `unsupported` before the result-sort
+mismatch is checked.
 The flat QF_LIA reader still covers only its documented grammar subset.
 Width limits, unavailable optional features and inconclusive checks are
 separate capability limits. This audit does not establish full conformance.

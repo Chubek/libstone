@@ -879,6 +879,7 @@ private:
     // A null local marks an enclosing binder forbidden in a closed :named term.
     using ProfileLocals = std::map<std::string, std::shared_ptr<const ProfileTerm>>;
     using ProfileModel = std::map<std::string, Integer>;
+    enum class ProfileUse { evaluate, validate };
     struct ProfileDefinition {
         std::vector<std::pair<std::string, int>> parameters;
         SExpr body;
@@ -904,18 +905,22 @@ private:
     static std::string scalar_text(const ScalarValue& v) {
         return v.width < 0 ? int_literal(v.value) : bv_solver::literal_arbitrary(v.width, v.value);
     }
+    static SExpr scalar_zero(int width, Span span) {
+        return token(width < 0 ? TokenKind::numeral : width == 0 ? TokenKind::atom : TokenKind::binary,
+                     scalar_text({width, 0}), span);
+    }
     ProfileTerm profile_term(const SExpr& source, const ProfileModel& model = {},
-                             const ProfileLocals& locals = {}) const {
+                             const ProfileLocals& locals = {}, ProfileUse use = ProfileUse::evaluate) const {
         std::size_t budget = 100000;
-        return elaborate_profile(source, model, locals, budget, 0);
+        return elaborate_profile(source, model, locals, budget, 0, use);
     }
     ProfileTerm elaborate_profile(const SExpr& e, const ProfileModel& model, const ProfileLocals& locals,
-                                  std::size_t& budget, unsigned depth) const {
+                                  std::size_t& budget, unsigned depth, ProfileUse use) const {
         if (!budget || depth > 256)
             throw Error(e.span, "term expansion limit exceeded", ErrorCategory::resource_limit);
         --budget;
         auto visit = [&](const SExpr& child, const ProfileLocals& scope) {
-            return elaborate_profile(child, model, scope, budget, depth + 1);
+            return elaborate_profile(child, model, scope, budget, depth + 1, use);
         };
         if (annotation(e)) return visit(e.children[1], locals);
         if (form(e, "let")) {
@@ -940,7 +945,22 @@ private:
                 throw Error(q.span, "qualified identifier has the wrong result sort", ErrorCategory::semantic);
             return result;
         }
-        if (form(e, "forall") || form(e, "exists") || form(e, "match"))
+        const bool quantifier = form(e, "forall") || form(e, "exists");
+        if (quantifier && use == ProfileUse::validate && bv_logic_) {
+            auto nested = locals;
+            for (const auto& binder : e.children[1].children) {
+                const auto name = bool_symbol(binder.children[0]);
+                if (profile_builtin(name))
+                    throw Error(binder.span, "reserved quantified variable", ErrorCategory::semantic);
+                const auto sort = make_sort(binder.children[1]);
+                const auto w = profile_sort(resolve_sort(sort.arena, sort.root), binder.span);
+                nested[name] = std::make_shared<ProfileTerm>(ProfileTerm{scalar_zero(w, binder.span), {w, 0}});
+            }
+            if (visit(e.children[2], nested).scalar.width != 0)
+                throw Error(e.span, "quantifier body must have sort Bool", ErrorCategory::semantic);
+            return {scalar_zero(0, e.span), {0, 0}};
+        }
+        if (quantifier || form(e, "match"))
             throw Error(e.span, "unsupported term form", ErrorCategory::unsupported);
         if (!e.is_list && e.kind == TokenKind::numeral)
             return {e, {-1, parse_numeral(e.atom)}, true};
@@ -998,10 +1018,10 @@ private:
             args.push_back(std::move(arg.scalar));
             out.term.children.push_back(std::move(arg.term));
         }
-        out.scalar = evaluate_scalar(out.term, args);
+        out.scalar = evaluate_scalar(out.term, args, use);
         return out;
     }
-    ScalarValue evaluate_scalar(const SExpr& e, const std::vector<ScalarValue>& args) const {
+    ScalarValue evaluate_scalar(const SExpr& e, const std::vector<ScalarValue>& args, ProfileUse use) const {
         const auto& head = e.children.front();
         const auto name = ints::op(head);
         auto require = [&](bool ok) {
@@ -1044,6 +1064,7 @@ private:
             return {0, b};
         } else if (name == "+" || name == "-" || name == "*") {
             require(all(-1) && (name == "-" || n >= 2));
+            if (use == ProfileUse::validate) return {-1, 0};
             if (name == "*" && !(n == 2 && (ints::integer_literal(e.children[1]) || ints::integer_literal(e.children[2]))))
                 throw Error(e.span, "only multiplication by an integer coefficient is supported", syntax_mode_ == SyntaxMode::smtlib26 && !bv_logic_ ? ErrorCategory::semantic : ErrorCategory::unsupported);
             Integer v = args.front().value;
@@ -1063,6 +1084,9 @@ private:
                 b &= name == "<" ? a < c : name == "<=" ? a <= c : name == ">" ? a > c : a >= c;
             }
             return {0, b};
+        } else if (use == ProfileUse::validate && bv_logic_ && (name == "div" || name == "mod" || name == "abs")) {
+            require(all(-1) && (name == "div" ? n >= 2 : n == (name == "mod" ? 2 : 1)));
+            return {-1, 0};
         } else if (bv_logic_ && !ints::builtin(name)) {
             SExpr concrete = e;
             for (std::size_t i = 0; i < n; ++i) {
@@ -1665,29 +1689,60 @@ private:
     // Validate unsupported recursive definitions using opaque, sorted results
     // for recursive calls. These placeholders never enter the assertion stack
     // or survive this command.
-    void validate_recursive_bodies(const SyntaxArena& arena,
+    bool validate_recursive_bodies(const SyntaxArena& arena,
                                    const std::vector<FunctionSignatureSyntax>& signatures,
                                    const std::vector<SExpr>& bodies) {
         std::vector<std::string> names;
         names.reserve(signatures.size());
         for (const auto& sig : signatures) names.push_back(sig.symbol.name());
+        std::vector<NamedTerm> entries;
+        for (const auto& body : bodies) collect_named(body, entries);
+        const auto pending = inline_definition_names(entries);
+        for (const auto& sig : signatures)
+            if (pending.count(sig.symbol.name()))
+                throw Error(sig.symbol.span, "recursive function conflicts with :named label", ErrorCategory::semantic);
+        std::set<std::string> staged;
+        const auto prior_names = frames_.back().names.size();
+        // An existing Boolean recursive function has a known rank even when
+        // unfolding its body is inconclusive. Use that rank during validation.
+        BoolDefinition* existing = nullptr;
+        std::optional<SExpr> existing_body;
+        for (auto& entry : environment_) {
+            if (!entry.second.recursive) continue;
+            existing_body = scalar_zero(0, signatures.front().span);
+            existing = &entry.second;
+            existing->body.swap(existing_body);
+            existing->recursive = false;
+            break;
+        }
         auto clear = [&] {
+            discard_inline_definitions(staged, prior_names);
             for (const auto& name : names) {
                 if (lia_logic_) profile_definitions_.erase(name);
                 else if (bv_logic_) bv_definitions_.erase(name);
                 else environment_.erase(name);
             }
-        };
-        auto zero = [](int width, Span span) {
-            return token(width < 0 ? TokenKind::numeral : width == 0 ? TokenKind::atom : TokenKind::binary,
-                         scalar_text({width, 0}), span);
+            if (existing) {
+                existing->body.swap(existing_body);
+                existing->recursive = true;
+            }
         };
         try {
+            // Section 4.1.6 declares inline names before the containing
+            // command. Only the bodies, not the label definitions, see the
+            // new recursive signature.
+            if (!pending.empty()) {
+                for (std::size_t i = 0; i < signatures.size(); ++i) {
+                    std::set<std::string> bound;
+                    for (const auto& param : signatures[i].parameters) bound.insert(param.symbol.name());
+                    add_inline_definitions(bodies[i], bound, pending, staged, ProfileUse::validate);
+                }
+            }
             for (std::size_t i = 0; i < signatures.size(); ++i) {
                 const auto& sig = signatures[i];
                 if (lia_logic_) {
                     ProfileDefinition stub;
-                    stub.body = zero(profile_sort(resolve_sort(arena, sig.result), sig.span), sig.span);
+                    stub.body = scalar_zero(profile_sort(resolve_sort(arena, sig.result), sig.span), sig.span);
                     for (const auto& param : sig.parameters)
                         stub.parameters.emplace_back(param.symbol.name(),
                             profile_sort(resolve_sort(arena, param.sort), param.span));
@@ -1695,7 +1750,7 @@ private:
                 } else if (bv_logic_) {
                     BVDefinition stub;
                     stub.result = bv_sort_width(arena, sig.result);
-                    stub.body = zero(static_cast<int>(stub.result), sig.span);
+                    stub.body = scalar_zero(static_cast<int>(stub.result), sig.span);
                     for (const auto& param : sig.parameters)
                         stub.parameters.emplace_back(param.symbol.name(), bv_sort_width(arena, param.sort));
                     bv_definitions_.emplace(names[i], std::move(stub));
@@ -1706,21 +1761,20 @@ private:
                         require_bool_sort(arena, param.sort);
                         parameters.push_back(param.symbol.name());
                     }
-                    environment_.emplace(names[i], BoolDefinition{std::move(parameters), zero(0, sig.span)});
+                    environment_.emplace(names[i], BoolDefinition{std::move(parameters), scalar_zero(0, sig.span)});
                 }
             }
             for (std::size_t i = 0; i < signatures.size(); ++i) {
                 const auto& sig = signatures[i];
-                reject_named_annotations(bodies[i], sig.span);
                 const auto body = strip_all_annotations(bodies[i]);
                 bool sorted = true;
                 if (lia_logic_) {
                     ProfileLocals locals;
                     for (const auto& param : profile_definitions_.at(names[i]).parameters) {
-                        auto formal = ProfileTerm{zero(param.second, sig.span), {param.second, 0}};
+                        auto formal = ProfileTerm{scalar_zero(param.second, sig.span), {param.second, 0}};
                         locals.emplace(param.first, std::make_shared<ProfileTerm>(std::move(formal)));
                     }
-                    sorted = profile_term(body, {}, locals).scalar.width
+                    sorted = profile_term(body, {}, locals, ProfileUse::validate).scalar.width
                         == profile_sort(resolve_sort(arena, sig.result), sig.span);
                 } else if (bv_logic_) {
                     BVLocals locals;
@@ -1742,6 +1796,7 @@ private:
             throw;
         }
         clear();
+        return !pending.empty();
     }
     void validate_datatypes(const CommandSyntax& command) const {
         std::map<std::string, std::size_t> group;
@@ -1942,7 +1997,7 @@ private:
                         ErrorCategory::unsupported);
     }
     void add_inline_definition(const NamedTerm& entry, const std::set<std::string>& bound,
-                               std::set<std::string>& staged) {
+                               std::set<std::string>& staged, ProfileUse use_mode) {
         const auto& plain = entry.term;
         const auto use = plain.span;
         require_user_name(entry.name, use);
@@ -1956,8 +2011,9 @@ private:
         if (lia_logic_) {
             ProfileLocals forbidden;
             for (const auto& name : bound) forbidden.emplace(name, nullptr);
-            auto typed = profile_term(plain, {}, forbidden);
-            profile_definitions_.emplace(entry.name, ProfileDefinition{{}, std::move(typed.term)});
+            auto typed = profile_term(plain, {}, forbidden, use_mode);
+            auto body = use_mode == ProfileUse::validate ? scalar_zero(typed.scalar.width, use) : std::move(typed.term);
+            profile_definitions_.emplace(entry.name, ProfileDefinition{{}, std::move(body)});
         } else if (bv_logic_) {
             auto env = bv_environment_;
             for (const auto& name : bound) env.erase(name);
@@ -1991,7 +2047,8 @@ private:
         if (!options_.global_declarations) frames_.back().names.push_back(entry.name);
     }
     void add_inline_definitions(const SExpr& e, const std::set<std::string>& bound,
-                                const std::set<std::string>& pending, std::set<std::string>& staged) {
+                                const std::set<std::string>& pending, std::set<std::string>& staged,
+                                ProfileUse use = ProfileUse::evaluate) {
         if (!e.is_list) {
             if (e.kind == TokenKind::atom || e.kind == TokenKind::quoted_symbol) {
                 const auto name = bool_symbol(e);
@@ -2002,12 +2059,12 @@ private:
             return;
         }
         if (annotation(e)) {
-            add_inline_definitions(e.children[1], bound, pending, staged);
+            add_inline_definitions(e.children[1], bound, pending, staged, use);
             for (std::size_t i = 2; i < e.children.size(); ++i) {
                 const auto& key = e.children[i];
                 if (!key.is_list && key.kind == TokenKind::keyword && key.atom == ":named")
                     add_inline_definition({named_value(e.children, i), strip_all_annotations(e.children[1])},
-                                          bound, staged);
+                                          bound, staged, use);
             }
             return;
         }
@@ -2016,7 +2073,7 @@ private:
         if (form(e, "_")) return;
         if (form(e, "as") && e.children.size() == 3) {
             // Only the identifier can reference an inline term definition.
-            add_inline_definitions(e.children[1], bound, pending, staged);
+            add_inline_definitions(e.children[1], bound, pending, staged, use);
             return;
         }
         if (form(e, "let") && e.children.size() == 3 && e.children[1].is_list) {
@@ -2027,8 +2084,8 @@ private:
                         binding.children[0], binding.children[0].span)));
             for (const auto& binding : e.children[1].children)
                 if (binding.is_list && binding.children.size() == 2)
-                    add_inline_definitions(binding.children[1], bound, pending, staged);
-            add_inline_definitions(e.children[2], nested, pending, staged);
+                    add_inline_definitions(binding.children[1], bound, pending, staged, use);
+            add_inline_definitions(e.children[2], nested, pending, staged, use);
             return;
         }
         if ((form(e, "forall") || form(e, "exists")) && e.children.size() == 3
@@ -2038,11 +2095,28 @@ private:
                 if (variable.is_list && !variable.children.empty())
                     nested.insert(std::string(bool_elaboration::symbol_view(
                         variable.children[0], variable.children[0].span)));
-            add_inline_definitions(e.children[2], nested, pending, staged);
+            add_inline_definitions(e.children[2], nested, pending, staged, use);
             return;
         }
         for (const auto& child : e.children)
-            add_inline_definitions(child, bound, pending, staged);
+            add_inline_definitions(child, bound, pending, staged, use);
+    }
+    static std::set<std::string> inline_definition_names(const std::vector<NamedTerm>& entries) {
+        std::set<std::string> pending;
+        for (const auto& entry : entries) {
+            if (!pending.insert(entry.name).second)
+                throw Error(entry.term.span, "duplicate :named label: " + entry.name,
+                            ErrorCategory::semantic);
+        }
+        return pending;
+    }
+    void discard_inline_definitions(const std::set<std::string>& staged, std::size_t prior_names) {
+        for (const auto& name : staged) {
+            environment_.erase(name);
+            bv_definitions_.erase(name);
+            profile_definitions_.erase(name);
+        }
+        frames_.back().names.resize(prior_names);
     }
     template <class Action>
     void with_inline_definitions(const SExpr& source, const std::vector<NamedTerm>& entries,
@@ -2053,13 +2127,8 @@ private:
         }
         // Stage signature additions and roll them back if any label, or the
         // surrounding command, fails. Existing declarations are never replaced.
-        std::set<std::string> pending;
+        const auto pending = inline_definition_names(entries);
         std::set<std::string> staged;
-        for (const auto& entry : entries) {
-            if (!pending.insert(entry.name).second)
-                throw Error(entry.term.span, "duplicate :named label: " + entry.name,
-                            ErrorCategory::semantic);
-        }
         const auto prior_names = frames_.back().names.size();
         auto& labels = (options_.global_declarations
                         ? frames_.front() : frames_.back()).named_definitions;
@@ -2069,12 +2138,7 @@ private:
             for (const auto& entry : entries) labels.push_back(entry.name);
             action();
         } catch (...) {
-            for (const auto& name : staged) {
-                environment_.erase(name);
-                bv_definitions_.erase(name);
-                profile_definitions_.erase(name);
-            }
-            frames_.back().names.resize(prior_names);
+            discard_inline_definitions(staged, prior_names);
             labels.resize(prior_labels);
             throw;
         }
@@ -2312,6 +2376,9 @@ private:
                 for (const auto& binder : quantifier->variables)
                     require_user_name(binder.symbol.name(), binder.symbol.span);
             } else if (const auto* match = std::get_if<MatchSyntax>(&term.value)) {
+                if (syntax_mode_ == SyntaxMode::smtlib26)
+                    throw Error(term.span, "match requires a datatype sort in the current signature",
+                                ErrorCategory::semantic);
                 for (const auto& branch : match->cases)
                     for (const auto& binder : branch.pattern.variables)
                         require_user_name(binder.name(), binder.span);
@@ -2452,8 +2519,9 @@ private:
             const bool recursive = command.kind == Kind::define_fun_rec;
             if (recursive && syntax_mode_ == SyntaxMode::smtlib26) {
                 validate_recursive_signature(definition.signature, command.arena);
-                if (lia_logic_ || bv_logic_)
-                    validate_recursive_bodies(command.arena, {definition.signature}, {children[4]});
+                if (validate_recursive_bodies(command.arena, {definition.signature}, {children[4]}))
+                    throw Error(span, ":named annotations in recursive definitions are not executable",
+                                ErrorCategory::unsupported);
             }
             if ((lia_logic_ && recursive) || (!lia_logic_ && logic_ && !logic_->boolean_definitions && !bv_logic_))
                 throw Error(span, "define-fun unsupported in this logic's executable fragment",

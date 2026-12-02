@@ -180,8 +180,8 @@ standalone, independently-checked additive building block (see above), but
 none of them is composed into `Session`'s DPLL(T) execution path. What remains
 open is precisely that composition and the resulting end-to-end coverage:
 multi-theory combination inside `check-sat`, a complete decision procedure for
-every standard logic, script-level widths above 4096, `:named` inline
-definitions in `QF_LIA`/recursive bodies, and generated bindings from XBind
+every standard logic, script-level widths above 4096, execution of recursive
+definitions with `:named` labels (validated in strict mode), and generated bindings from XBind
 for targets other than Lua. Full SMT-LIB 2.6 conformance is not claimed. Each
 deviation is stated precisely in `CONFORMANCE.md` and `README.md`.
 

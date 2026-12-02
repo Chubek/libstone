@@ -624,9 +624,93 @@ void strict_protocol_modes() {
     expect("(get-value (x positive))(get-assignment)", "((x 0) (positive false))\n((positive false))\n");
 }
 
+void strict_recursive_inline_validation() {
+    for (const char* global : {"false", "true"}) {
+        for (const std::string logic : {"ALL", "QF_UF", "QF_BV", "QF_LIA"}) {
+            Session session(SyntaxMode::smtlib26);
+            auto wire = [&](const std::string& command) {
+                std::istringstream input(command);
+                std::ostringstream output;
+                run_protocol(session, input, output, {}, ProtocolErrorPolicy::report_and_continue);
+                return output.str();
+            };
+            const auto expect_error = [&](const std::string& command) {
+                const auto replies = parse(wire(command));
+                require(replies.size() == 1 && is_wire_error(replies.front()), command.c_str());
+            };
+            require(wire(std::string("(set-option :global-declarations ") + global
+                         + ")(set-option :produce-models true)(set-option :produce-assignments true)"
+                           "(set-option :produce-assertions true)(set-logic " + logic
+                         + ")(push 1)(declare-const p Bool)(assert (! p :named keep))(check-sat)") == "sat\n",
+                    "recursive validation fixture failed to establish a model");
+            const std::string inspection = "(get-model)(get-assignment)(get-assertions)"
+                                           "(get-info :assertion-stack-levels)(get-value (p keep))";
+            const auto before = wire(inspection);
+            const auto expect_unsupported = [&](const char* command) {
+                require(wire(command) == "unsupported\n", command);
+            };
+            for (const char* malformed : {
+                     "(define-fun-rec f ((parameter Bool)) Bool (! parameter :named tmp))",
+                     "(define-fun-rec f () Bool (let ((p false)) (! p :named tmp)))",
+                     "(define-fun-rec f () Bool (! true :named 0))",
+                     "(define-fun-rec f () Bool (! true :named p))",
+                     "(define-fun-rec f () Bool (! true :named f))",
+                     "(define-fun-rec f () Bool (! f :named tmp))",
+                     "(define-fun-rec f () Bool (and tmp (! true :named tmp)))",
+                     "(define-fun-rec f () Bool (and (! true :named tmp) (not tmp tmp)))",
+                     "(define-fun-rec f () Bool (match true ((v v))))",
+                     "(define-funs-rec ((f () Bool) (g () Bool)) (tmp (! true :named tmp)))",
+                     "(define-funs-rec ((f () Bool) (g () Bool)) ((! true :named tmp) (! false :named |tmp|)))",
+                     "(define-funs-rec ((f () Bool) (g () Bool)) ((! true :named tmp) (not tmp tmp)))"})
+                expect_error(malformed);
+            expect_unsupported("(define-fun-rec f () Bool (and (! (! true :named inner) :named tmp) inner tmp))");
+            expect_unsupported("(define-fun-rec f () Bool (ite (! p :named tmp) tmp f))");
+            expect_unsupported("(define-funs-rec ((f () Bool) (g ((tmp Bool)) Bool)) "
+                               "((and (! p :named tmp) (g tmp)) (or f tmp)))");
+            if (logic == "ALL" || logic == "QF_LIA") {
+                expect_error("(define-fun-rec f () Int (! true :named tmp))");
+                expect_error("(define-fun-rec f () Bool (! 0 :named tmp))");
+                expect_unsupported("(define-fun-rec f () Int (! 0 :named tmp))");
+            }
+            if (logic == "QF_BV") {
+                expect_error("(define-fun-rec f () (_ BitVec 2) (! #b0 :named tmp))");
+                expect_unsupported("(define-fun-rec f ((x (_ BitVec 2))) (_ BitVec 2) "
+                                   "(ite (! p :named tmp) x (f #b01)))");
+            }
+            if (logic == "ALL") {
+                expect_error("(define-fun-rec f () Bool (! (abs 0) :named tmp))");
+                expect_error("(define-fun-rec f () Int (mod 0 true))");
+                expect_error("(define-fun-rec f () Bool (forall ((x Int)) x))");
+                expect_error("(define-fun-rec f () Bool (forall ((x Bool)) (! x :named tmp)))");
+                expect_unsupported("(define-fun-rec f () Int (+ (! (div 2 0) :named tmp) tmp))");
+                expect_unsupported("(define-fun-rec f () Bool (forall ((x Int) (x Bool)) (and x (! p :named tmp))))");
+            }
+            require(wire(inspection) == before, "recursive validation changed the previous model or stack");
+            for (const auto* name : {"f", "g", "tmp", "inner"})
+                expect_error(std::string("(get-value (") + name + "))");
+            require(wire("(declare-const f Bool)(declare-const g Bool)(declare-const tmp Bool)"
+                         "(declare-const inner Bool)(assert tmp)(check-sat)(get-assignment)") ==
+                        "sat\n((keep true))\n",
+                    "temporary recursive signatures or inline labels survived validation");
+        }
+    }
+
+    Session session(SyntaxMode::smtlib26);
+    std::istringstream input("(set-logic QF_UF)(define-fun-rec loop () Bool (not loop))(check-sat)"
+                             "(define-fun-rec f () Bool (and (! loop :named tmp) (not tmp tmp)))"
+                             "(define-fun-rec f () Bool (! loop :named tmp))(check-sat)");
+    std::ostringstream output;
+    run_protocol(session, input, output, {}, ProtocolErrorPolicy::report_and_continue);
+    const auto replies = parse(output.str());
+    require(replies.size() == 4 && replies[0].atom == "unknown" && is_wire_error(replies[1])
+                && replies[2].atom == "unsupported" && replies[3].atom == "unknown",
+            "validation unfolded or replaced a previous recursive definition");
+}
+
 int main() {
     try {
         strict_protocol_modes();
+        strict_recursive_inline_validation();
         standard_stream_dispatch();
         info_levels_and_print_success_use_one_wire_boundary();
         output_channels_use_only_the_supplied_wire_stream();

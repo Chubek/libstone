@@ -222,6 +222,12 @@ Strict sessions check datatype declarations for signature errors and well-founde
 constructors. A valid declaration receives `unsupported` because datatypes
 cannot be installed in a `Session`.
 
+Strict sessions also check recursive bodies over scalar sorts, including
+`:named` labels, before declining unsupported recursive definitions. Labels
+must be closed and fresh; they cannot refer to functions introduced by the
+enclosing recursive command. A declined command leaves the previous result,
+assertions and visible names intact.
+
 ## Opt-in building blocks
 
 These headers are additive building blocks; none of them adds a new SMT-LIB
