@@ -7,7 +7,7 @@
 local profile = {
     facet = "synthesis",
     ir = "superopt",
-    form = "graphical",
+    form = "linear",
 
     algorithm = "CEGIS",
     grammar = "contracts/grammar.json",

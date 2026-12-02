@@ -1,0 +1,12 @@
+{
+  "protocol": "dynamo.obligation.v1",
+  "id": "refinement-rooted-dce",
+  "kind": "refinement",
+  "source": "contracts/program.before.json",
+  "candidate": "contracts/program.after.json",
+  "logic": "QF_BV",
+  "expect": "unsat",
+  "smt": "(set-logic QF_BV)\n; rooted-dce removed the zero-use constant node (7); only the returned\n; value is observable. Obligation: the negated goal, that add(42, 42) is\n; not 84, must be unsatisfiable.\n(assert (not (= (bvadd #x000000000000002a #x000000000000002a)\n                #x0000000000000054)))\n(check-sat)\n",
+  "assumptions": [],
+  "bounds": { "max_variables": 65536, "max_work": 10000000 }
+}

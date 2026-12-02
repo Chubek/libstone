@@ -1,7 +1,10 @@
 # 06 — Bounded SMT superoptimization
 
-**Status: illustrative.** No solver, search or proof checker has run these
-files; no candidate has been synthesised or verified.
+**Status: partly executable.** The synthesis grammar contract
+(`contracts/grammar.json`) is executed by the synthesis facet adapter against
+real `headstone/SMTLIB2`; the remaining files (the objective, the standalone
+`equivalence.smt2` script and the facet profiles) are illustrative and are not
+executed by any solver or proof checker.
 
 ## What it demonstrates
 
@@ -41,14 +44,20 @@ solver yields `unknown`, which is never promoted. An `unknown` cost in
 Architectural undefined behaviour and compiler-IR poison remain distinct
 concepts; this example restricts itself to pure modular 64-bit arithmetic.
 
-## Planned workflow
+## Workflow
 
 ```sh
 dynamo check
 dynamo build
-dynamo facet synthesis --grammar contracts/grammar.json
-dynamo verify --certificate contracts/equivalence.smt2
+dynamo facet synthesis --run --contract contracts/grammar.json
+dynamo verify --certificate contracts/equivalence.smt2   # planned
 ```
+
+`dynamo facet synthesis --run --contract contracts/grammar.json` runs the
+bounded search through `headstone/SMTLIB2` and prints the checked candidate:
+for this contract it reports `proved` with `ADDI(x, 1)`, expression
+`(bvadd x (_ bv1 64))`. The candidate is reported with its own verification
+verdict; nothing is adopted automatically.
 
 `dynamo-ir.json` uses this project's `Dynamo.toml` and `grammar.json` as
 fixtures when a user asks for measurements, with a `candidates` metric emitted

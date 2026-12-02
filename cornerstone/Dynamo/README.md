@@ -9,9 +9,10 @@ to reimplement it: Firestone supplies IRs and rewriting engines, Wetstone and
 Weighstone supply analyses, Novostone and SMTLIB2 supply proofs, and Mahak
 supplies measurements.
 
-> **Status:** specification and illustrative example corpus. No `dynamo`
-> executable, `ldynamo` library or CMake target exists yet. Commands in these
-> documents describe the planned interface. See [docs/STATUS.md](docs/STATUS.md).
+> **Status:** the standalone driver supports `init`, `check`, `build`, and
+> `facet`. The `ldynamo` host can generate a C11 operation-descriptor header
+> from a linear CCAMR profile and look up facet descriptors.
+> See [docs/STATUS.md](docs/STATUS.md) for the remaining roadmap.
 
 ## The idea in one paragraph
 
@@ -95,6 +96,11 @@ measurements**; nothing in Dynamo enables it by default. See
 
 ## Building
 
-There is nothing to build. Once the driver exists this section will carry the
-CMake target and the `dynamo init` invocation; until then, treat every command
-in the docs and examples as illustrative.
+Build and test the standalone host as described in the
+[driver README](driver/README.md). With `build_dir` pointing at that build
+directory, run this from `cornerstone/Dynamo/`:
+
+```sh
+"$build_dir/dynamo" build --output-dir "$build_dir/generated" examples/01-linear-3ac
+"$build_dir/dynamo" facet analysis examples/01-linear-3ac
+```

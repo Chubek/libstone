@@ -1,0 +1,49 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "dynamo.obligation.v1",
+  "title": "Proof obligation",
+  "description": "A bounded SMT-LIB2 proof obligation. The negated-goal convention is the default: the `smt` script asserts the negation of the goal, and the solver's `check-sat` result is read against `expect` (unsat => the goal holds).",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol", "smt"],
+  "properties": {
+    "protocol": {
+      "type": "string",
+      "enum": ["dynamo.obligation.v1"]
+    },
+    "id": { "type": "string" },
+    "kind": {
+      "type": "string",
+      "enum": ["equivalence", "refinement", "rewrite-correctness", "translation-validation", "safety", "invariant"]
+    },
+    "source": { "type": "string" },
+    "candidate": { "type": "string" },
+    "logic": {
+      "type": "string",
+      "description": "SMT-LIB2 logic; defaults to Bool when omitted."
+    },
+    "expect": {
+      "type": "string",
+      "enum": ["unsat", "sat"],
+      "description": "The check-sat result that discharges the goal; defaults to unsat (negated-goal convention)."
+    },
+    "smt": {
+      "type": "string",
+      "description": "The SMT-LIB2 script to execute. The adapter injects :produce-models and strips a trailing (exit)."
+    },
+    "assumptions": {
+      "type": "array",
+      "description": "Declared, undischarged inputs. Nonempty here makes a discharged goal report 'trusted assumption'.",
+      "items": { "type": "string" }
+    },
+    "bounds": {
+      "type": "object",
+      "additionalProperties": false,
+      "description": "Bounded-solving budget; defaults are max_variables=65536, max_work=10000000.",
+      "properties": {
+        "max_variables": { "type": "integer", "minimum": 1 },
+        "max_work": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}

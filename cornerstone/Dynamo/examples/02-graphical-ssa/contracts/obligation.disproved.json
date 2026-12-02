@@ -1,0 +1,12 @@
+{
+  "protocol": "dynamo.obligation.v1",
+  "id": "phi-forward-without-preconditions",
+  "kind": "equivalence",
+  "source": "contracts/program.before.json",
+  "candidate": "contracts/program.after.json",
+  "logic": "QF_BV",
+  "expect": "unsat",
+  "smt": "(set-logic QF_BV)\n; phi-forward without its preconditions: claim that any two SSA values are\n; always equal. The solver finds a counterexample, so this obligation is\n; disproved and the model is reported.\n(declare-const x (_ BitVec 64))\n(declare-const y (_ BitVec 64))\n(assert (not (= x y)))\n(check-sat)\n",
+  "assumptions": [],
+  "bounds": { "max_variables": 65536, "max_work": 10000000 }
+}

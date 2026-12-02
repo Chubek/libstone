@@ -1,0 +1,262 @@
+// Proof facet adapter: binds to headstone/SMTLIB2 bounded solving to discharge
+// equivalence / refinement / rewrite-correctness / safety obligations.
+//
+// Contract: a `dynamo.obligation.v1` document (see
+// examples/02-graphical-ssa/contracts/obligation.schema.json). The adapter is
+// deliberately thin: it extracts the obligation fields, runs the SMT-LIB2
+// script through a real `smtlib2::Session`, and translates the bounded result
+// into one of the four Archon verdicts.
+//
+// Truth rules (cornerstone/Dynamo/AGENTS.md §7, docs/06-verification.md §6.2):
+//   - `unsat` (with `expect: unsat`, the negated-goal convention) => `proved`.
+//   - `sat` under that convention => `disproved`, and the model is reported as
+//     the counterexample.
+//   - a timeout, an exhausted budget, or an unsupported logic/feature =>
+//     `unknown`; it is NEVER promoted to `proved`.
+//   - `trusted assumption` is reported only when the obligation actually
+//     declares `assumptions` and the goal discharges conditional on them.
+#include "adapter.hpp"
+
+#include <smtlib2/smtlib2.hpp>
+#include <json/json.h>
+
+#include <cctype>
+#include <cstddef>
+#include <optional>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace dynamo::adapter {
+namespace detail {
+
+constexpr std::string_view kProtocol = "dynamo.obligation.v1";
+constexpr std::string_view kEngine = "headstone/SMTLIB2";
+
+// The bounded solver's documented defaults, kept as the adapter's own defaults
+// when an obligation does not declare tighter bounds. `max_variables` bounds
+// the referenced bit count for QF_BV; `max_work` is the structural budget.
+constexpr std::size_t kDefaultMaxVariables = 65536;
+constexpr std::size_t kDefaultMaxWork = 10000000;
+
+// Strip a trailing `(exit)` so the session stays usable for a follow-up
+// `(get-model)` after a sat result. The adapter owns the session lifecycle.
+std::string strip_trailing_exit(std::string script)
+{
+    const auto trim_space = [](std::string &text) {
+        while (!text.empty() &&
+               std::isspace(static_cast<unsigned char>(text.back())))
+            text.pop_back();
+    };
+    trim_space(script);
+    constexpr std::string_view exit_command = "(exit)";
+    if (script.size() >= exit_command.size() &&
+        script.compare(script.size() - exit_command.size(), exit_command.size(),
+                       exit_command) == 0) {
+        script.resize(script.size() - exit_command.size());
+        trim_space(script);
+    }
+    return script;
+}
+
+std::string reason_for(const smtlib2::Error &error)
+{
+    switch (error.category()) {
+    case smtlib2::ErrorCategory::resource_limit:
+        return "resource limit or budget exhausted";
+    case smtlib2::ErrorCategory::unsupported:
+        return "unsupported logic or feature";
+    case smtlib2::ErrorCategory::lexical:
+    case smtlib2::ErrorCategory::syntax:
+        return "malformed SMT-LIB2 script";
+    case smtlib2::ErrorCategory::semantic:
+        return "SMT-LIB2 semantic error";
+    case smtlib2::ErrorCategory::unspecified:
+    default:
+        return "solver error";
+    }
+}
+
+std::optional<smtlib2::CheckResult>
+last_check(const std::vector<smtlib2::Response> &responses)
+{
+    std::optional<smtlib2::CheckResult> result;
+    for (const auto &response : responses) {
+        if (response.kind == smtlib2::ResponseKind::check_result)
+            result = std::get<smtlib2::CheckResult>(response.payload);
+    }
+    return result;
+}
+
+std::string capture_model(smtlib2::Session &session)
+{
+    try {
+        std::string text;
+        for (const auto &response : session.execute("(get-model)")) {
+            if (response.kind == smtlib2::ResponseKind::model)
+                text += response.text;
+        }
+        return text;
+    } catch (...) {
+        // A model is informative, never the verdict itself.
+        return std::string{};
+    }
+}
+
+std::string json(const Json::Value &value)
+{
+    Json::StreamWriterBuilder writer;
+    return Json::writeString(writer, value);
+}
+
+ProofResult unknown_result(std::string reason, std::string error,
+                           std::string discharge)
+{
+    Json::Value detail(Json::objectValue);
+    detail["reason"] = std::move(reason);
+    if (!error.empty())
+        detail["error"] = std::move(error);
+    return ProofResult{"unknown", std::move(discharge), json(detail),
+                       std::string(kEngine)};
+}
+
+// Discharge one obligation through a real, bounded smtlib2::Session.
+// Separated from run_proof so the adapter can be exercised without a Model.
+ProofResult discharge_obligation(const std::string &contract_json)
+{
+    if (contract_json.empty())
+        throw std::runtime_error("proof facet requires a contract "
+                                 "(dynamo.obligation.v1), but none was provided");
+
+    Json::Value obligation;
+    Json::CharReaderBuilder reader;
+    std::string parse_errors;
+    std::istringstream stream(contract_json);
+    if (!Json::parseFromStream(reader, stream, &obligation, &parse_errors))
+        throw std::runtime_error("proof contract is not valid JSON: " + parse_errors);
+    if (!obligation.isObject() ||
+        obligation["protocol"].asString() != kProtocol)
+        throw std::runtime_error("proof contract must declare \"protocol\": \""
+                                 + std::string(kProtocol) + "\"");
+
+    const std::string smt = obligation["smt"].asString();
+    if (smt.empty())
+        throw std::runtime_error("proof obligation requires a nonempty \"smt\" "
+                                 "SMT-LIB2 script");
+
+    std::string expect = "unsat";
+    if (obligation.isMember("expect"))
+        expect = obligation["expect"].asString();
+    if (expect != "unsat" && expect != "sat")
+        throw std::runtime_error("proof obligation \"expect\" must be \"unsat\" "
+                                 "or \"sat\"");
+
+    std::vector<std::string> assumptions;
+    if (obligation.isMember("assumptions") && obligation["assumptions"].isArray()) {
+        for (const auto &entry : obligation["assumptions"]) {
+            if (entry.isString())
+                assumptions.push_back(entry.asString());
+        }
+    }
+
+    std::size_t max_variables = kDefaultMaxVariables;
+    std::size_t max_work = kDefaultMaxWork;
+    if (obligation.isMember("bounds") && obligation["bounds"].isObject()) {
+        const auto &bounds = obligation["bounds"];
+        if (bounds.isMember("max_variables"))
+            max_variables = bounds["max_variables"].asUInt64();
+        if (bounds.isMember("max_work"))
+            max_work = bounds["max_work"].asUInt64();
+    }
+
+    std::string logic = "Bool";
+    if (obligation.isMember("logic"))
+        logic = obligation["logic"].asString();
+
+    const std::string discharge =
+        std::string(kEngine) + " bounded " + logic + " (produce-models, "
+        "max_variables=" + std::to_string(max_variables) + ", max_work=" +
+        std::to_string(max_work) + ")";
+
+    // The negated-goal convention needs a model when a counterexample is
+    // found. Mode:start options must precede set-logic, so inject first.
+    std::string script = smt;
+    if (script.find(":produce-models") == std::string::npos)
+        script = "(set-option :produce-models true)\n" + script;
+    script = strip_trailing_exit(std::move(script));
+
+    smtlib2::SatLimits limits;
+    limits.max_work = max_work;
+    smtlib2::Session session(max_variables, limits,
+                             smtlib2::LogicMode::compatibility,
+                             smtlib2::SyntaxMode::compatible,
+                             smtlib2::FileOutputPolicy::streams_only);
+
+    std::optional<smtlib2::CheckResult> check;
+    try {
+        auto responses = session.execute(script);
+        check = last_check(responses);
+        if (!check) {
+            responses = session.execute("(check-sat)");
+            check = last_check(responses);
+        }
+    } catch (const smtlib2::Error &error) {
+        return unknown_result(reason_for(error), error.what(), discharge);
+    } catch (const std::exception &error) {
+        return unknown_result("solver error", error.what(), discharge);
+    }
+
+    if (!check)
+        return unknown_result("obligation produced no check-sat result",
+                              std::string{}, discharge);
+
+    if (*check == smtlib2::CheckResult::unknown)
+        return unknown_result("solver returned unknown", std::string{}, discharge);
+
+    const bool goal_holds = (*check == smtlib2::CheckResult::unsat)
+                                ? (expect == "unsat")
+                                : (expect == "sat");
+
+    if (!goal_holds) {
+        // A concrete counterexample (sat under expect:unsat) or the absence of
+        // any witness (unsat under expect:sat).
+        Json::Value detail(Json::objectValue);
+        if (*check == smtlib2::CheckResult::sat) {
+            const std::string model = capture_model(session);
+            detail["reason"] = "counterexample found";
+            if (!model.empty())
+                detail["model"] = model;
+        } else {
+            detail["reason"] = "goal unsatisfiable (no witness exists)";
+        }
+        return ProofResult{"disproved", discharge, json(detail),
+                           std::string(kEngine)};
+    }
+
+    if (!assumptions.empty()) {
+        Json::Value detail(Json::objectValue);
+        detail["reason"] = "goal discharged under declared assumptions";
+        Json::Value list(Json::arrayValue);
+        for (const auto &assumption : assumptions)
+            list.append(assumption);
+        detail["assumptions"] = std::move(list);
+        return ProofResult{"trusted assumption", discharge, json(detail),
+                           std::string(kEngine)};
+    }
+
+    Json::Value detail(Json::objectValue);
+    detail["reason"] = "negated goal unsatisfiable";
+    return ProofResult{"proved", discharge, json(detail), std::string(kEngine)};
+}
+
+} // namespace detail
+
+ProofResult run_proof(const FacetRun &run)
+{
+    return detail::discharge_obligation(run.contract_json);
+}
+
+} // namespace dynamo::adapter

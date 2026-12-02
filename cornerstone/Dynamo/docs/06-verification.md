@@ -41,16 +41,24 @@ semantics and cost data.
 
 ## 6.2 Obligations
 
-An obligation is a contract with `dynamo.obligation.v1` shape. It carries:
+An obligation is a contract with `dynamo.obligation.v1` shape
+(see `examples/02-graphical-ssa/contracts/obligation.schema.json`). Its input
+carries:
 
 | Field | Meaning |
 | --- | --- |
+| `protocol` | Always `dynamo.obligation.v1` |
 | `kind` | `equivalence`, `refinement`, `rewrite-correctness`, `translation-validation`, `safety`, `invariant` |
 | `source`, `candidate` | The two representations being compared |
 | `assumptions` | Preconditions, feature predicates and definedness conditions |
 | `smt` | The SMT-LIB2 script, or a reference to one |
-| `verdict` | One of `proved`, `disproved`, `unknown`, `trusted assumption` |
-| `checker` | The solver or checker that produced the verdict |
+| `logic` | The SMT-LIB2 logic the script is checked under (defaults to `Bool`) |
+| `expect` | The `check-sat` result that discharges the goal: `unsat` (the negated-goal convention, default) or `sat` |
+| `bounds` | The bounded-solving budget: `max_variables`, `max_work` |
+
+The discharge result — `verdict` (`proved`, `disproved`, `unknown`,
+`trusted assumption`) and `checker` — is the output of running the obligation
+through a Pebble, not an input field.
 
 A timeout, an exhausted budget or an unavailable solver yields `unknown`. An
 `unknown` is never promoted to `proved`, and a `trusted assumption` is reported

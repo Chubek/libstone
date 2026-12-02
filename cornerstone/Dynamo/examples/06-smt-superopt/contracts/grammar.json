@@ -2,9 +2,25 @@
   "ir": "superopt",
   "provenance": "authored",
   "instructions": ["ADD", "SUB", "ADDI", "AND", "OR", "XOR", "SLLI", "SRLI"],
+  "semantics": {
+    "ADD": { "op": "add", "kind": "reg_reg" },
+    "SUB": { "op": "sub", "kind": "reg_reg" },
+    "ADDI": { "op": "add", "kind": "reg_imm" },
+    "AND": { "op": "and", "kind": "reg_reg" },
+    "OR": { "op": "or", "kind": "reg_reg" },
+    "XOR": { "op": "xor", "kind": "reg_reg" },
+    "SLLI": { "op": "shl", "kind": "reg_imm" },
+    "SRLI": { "op": "lshr", "kind": "reg_imm" }
+  },
   "bounds": {
     "max_instructions": 4,
     "max_virtual_registers": 5,
     "max_expression_depth": 3
+  },
+  "immediates": [1, 2, 4, 8, 16, 32, 63],
+  "equivalence": {
+    "bit_width": 64,
+    "inputs": ["x"],
+    "source": "(bvadd x (_ bv1 64))"
   }
 }

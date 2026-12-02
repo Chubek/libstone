@@ -1,14 +1,23 @@
 # driver — the Dynamo command-line entry
 
-This directory holds the Phase 2 driver core: the `dynamo` script, the
-`dynamo-init.c` wrapper for `dynamo init`, and the pinned JSON Schema for
-`Dynamo.toml`. Build and test with:
+This directory holds the `dynamo` script, the `dynamo-init.c` wrapper for
+`dynamo init`, and the pinned JSON Schema for `Dynamo.toml`. From the
+Dynamo directory, build and test the standalone host and driver with:
 
 ```sh
-sh driver/build.sh        # builds driver/dynamo-init with cc
-sh driver/tests/run.sh    # full test suite (scratch space under
-                          # /mnt/warble/tempdir/opencode, never /tmp)
+build_dir=$(mktemp -d)
+cmake -S host -B "$build_dir"
+cmake --build "$build_dir"
+ctest --test-dir "$build_dir" --output-on-failure
+"$build_dir/dynamo" --help
 ```
+
+The standalone build uses CMake, a C11/C++17 toolchain, pkg-config and
+JsonCpp development files. The driver requires Python 3.11 or newer and
+its `jsonschema` package. CCAMR and valijson come from the checkout.
+For the original `init`/`check` workflow, `sh driver/build.sh` still
+builds `driver/dynamo-init` with `cc`, and `sh driver/tests/run.sh`
+runs the Phase 2 regression tests.
 
 ## Verbs
 
@@ -16,7 +25,9 @@ sh driver/tests/run.sh    # full test suite (scratch space under
 | --- | --- | --- |
 | `dynamo init [--scaffold-script SCRIPT] [--name NAME] [--ir-kind KIND] [--version VERSION] [--description DESC] [DIR]` | Implemented | Writes `DIR/Dynamo.toml` (default: current directory), refusing to overwrite an existing file. |
 | `dynamo check [PROJECT_DIR ...]` | Implemented | Validates each project's `Dynamo.toml` and data plane; exits nonzero on any failure. |
-| `dynamo build`, `dynamo facet …`, `dynamo verify`, `dynamo bench`, `dynamo doc` | Planned | Reserved by the pinned v1 verb table (docs/03 §3.7); the driver reports them as not implemented. |
+| `dynamo build [--output-dir DIR] [PROJECT_DIR]` | Phase 3 | Normalizes a linear control plane and emits a C11 descriptor header. |
+| `dynamo facet <analysis\|rewrite\|proof\|synthesis> [--name NAME] [PROJECT_DIR]` | Phase 3 | Dispatches to one kind of normalized facet descriptors. |
+| `dynamo verify`, `dynamo bench`, `dynamo doc` | Planned | Reserved by the pinned v1 verb table (docs/03 §3.7). |
 
 ## `dynamo init` and the dynamo-init boundary
 
@@ -52,10 +63,8 @@ For every project directory, in order:
 2. **Schema validation.** The parsed document (TOML → JSON) is validated
    against the pinned schema `driver/schema/dynamo-ir-v1.schema.json`
    (JSON Schema 2020-12, `additionalProperties: false` everywhere).
-   **Documented limitation:** the bridge uses Python `tomllib` +
-   `jsonschema` rather than the planned `third_party/tomlc99` +
-   `third_party/valijson` pairing. The schema document itself is the pinned
-   contract either way; the library pairing remains a Phase 3 item.
+    The driver uses Python `tomllib` and `jsonschema` for the manifest.
+    The data-plane validator uses `third_party/valijson`.
 3. **Referenced files.** `ir.profile`, `abi.header`, `control_plane.entry`,
    every `facets.*` entry and `data_plane.homoiconic` must exist; the
    `data_plane.schemas` glob must match at least one `*.schema.json` file,
@@ -63,20 +72,46 @@ For every project directory, in order:
 4. **Data-plane contract validator.** The validator is invoked as
    `<validator> --project <dir>` with exit code 0 = all data-plane
    documents valid, 1 = validation failures, 2 = operational error.
-   Lookup order: `$DYNAMO_CONTRACT_VALIDATOR`, `tools/contract-validate`,
-   `tools/validator/dynamo-validate`, and `tools/validator/build.sh`'s
-   default output path. If none is present or executable, `dynamo check`
-   prints a note and skips data-plane validation — the schema and
-   referenced-file checks still run.
+    Lookup order: `$DYNAMO_CONTRACT_VALIDATOR`, `dynamo-validate` next to
+    the invoked driver, `tools/contract-validate`,
+    `tools/validator/dynamo-validate`, and
+    `tools/validator/build.sh`'s default output path. If none is executable,
+    `dynamo check` prints a note and skips data-plane validation — the
+    schema and referenced-file checks still run.
 
 If `benchmark.enabled` is true a note reminds that measurement is opt-in
 only (docs/07-benchmarking.md); it is not an error.
+
+## `dynamo build` and `dynamo facet`
+
+Both use the same manifest and referenced-file checks, require the existing
+data-plane validator, and pass the project sources to `ldynamo`. The Phase 3
+path requires JSON contracts and schemas under `contracts/`, which is the
+validator's project scope. Other contract formats have the same limits as
+in `dynamo check`. The selected control plane must be linear, and `ir.profile`
+and `control_plane.entry` must resolve to the same file.
+
+`dynamo build` writes `<name>_generated.h` and prints its path. Specify an
+output directory outside the source project, or omit `--output-dir` to get
+a fresh temporary directory. The generated header provides the operation
+descriptors recovered from the CCAMR Lua declaration. It can be included
+alongside the authored `[abi].header`.
+
+`dynamo facet` prints a JSON array with descriptor kind, name, IR, form
+and source path. `--name` selects a profile by name within the chosen kind;
+when a profile omits a name its script basename without `.lua` is used.
+A missing kind or name is an error. This dispatch inspects declarations
+without running CCAMR Lua callbacks or Pebble adapters.
+
+Both commands default to the current project directory. The build directory
+contains the driver entry and its `dynamo-host` companion;
+`DYNAMO_HOST_BINARY` can select an alternate companion.
 
 ## Files
 
 | File | Purpose |
 | --- | --- |
-| `dynamo` | Driver entry (`init`, `check`; other verbs reserved). |
+| `dynamo` | Driver entry (`init`, `check`, `build`, `facet`). |
 | `dynamo-init.c` | C11 wrapper implementing `dynamo init` (POSIX process/pipe interfaces for the IPC boundary). |
 | `build.sh` | Standalone `cc` build of the wrapper; no CMake target (AGENTS.md §8). |
 | `schema/dynamo-ir-v1.schema.json` | The pinned `dynamo.ir/v1` schema. |

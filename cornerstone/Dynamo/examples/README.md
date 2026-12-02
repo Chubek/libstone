@@ -4,9 +4,9 @@ Six illustrative IR projects. Each one is a complete directory with a
 `Dynamo.toml`, a C11 ABI header, CCAMR Lua facet scripts, schema-governed
 contracts and a README that says which Pebbles it binds to.
 
-> **Status: illustrative.** No `dynamo` driver exists yet. These projects have
-> not been built, executed or measured. Their contract documents *are*
-> validated in this revision: every JSON contract is checked with
+> **Status:** the standalone driver builds C11 operation descriptors from
+> `01-linear-3ac`. The example IR semantics and facet callbacks remain
+> illustrative. Every JSON contract is checked with
 > `dynamo-validate` ([../tools/validator/README.md](../tools/validator/README.md))
 > and every YAML/CSV contract against its schema from its canonical JSON view
 > ([../tools/gates/dynamo-gates.sh](../tools/gates/dynamo-gates.sh)).
@@ -25,7 +25,7 @@ contracts and a README that says which Pebbles it binds to.
 
 ```
 <NN>-<name>/
-├── Dynamo.toml                 project declaration (planned schema)
+├── Dynamo.toml                 project declaration (dynamo.ir/v1 schema)
 ├── <name>.h                    C11 ABI declaration, no implementation
 ├── facets/
 │   ├── ir.<name>.lua           control plane

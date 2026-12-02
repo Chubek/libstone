@@ -1,27 +1,14 @@
 #!/usr/bin/env python3
-"""dynamo — driver entry for Dynamo (verbs: init, check).
+"""Dynamo project driver: init, check, build, and facet descriptor dispatch."""
 
-`dynamo init` delegates to the compiled C11 wrapper `dynamo-init` in this
-directory (build it with driver/build.sh). `dynamo check` validates a
-project's Dynamo.toml against the pinned schema driver/schema/
-dynamo-ir-v1.schema.json, checks that referenced control-plane files exist,
-and invokes Worker B's data-plane contract validator when it is present.
-
-Limitation (documented, acceptable for this regiment): the TOML -> JSON
-bridge uses Python's stdlib tomllib and the jsonschema package, not the
-planned third_party/tomlc99 + third_party/valijson stack. The planned
-library pairing remains the Phase 3 target; the schema document itself is
-the pinned contract either way.
-
-The remaining verbs in the v1 table (build, facet, verify, bench, doc) are
-planned and are not implemented here.
-"""
-
+import argparse
 import glob
 import json
 import os
+from pathlib import Path
 import subprocess
 import sys
+import tempfile
 
 try:
     import tomllib
@@ -33,21 +20,19 @@ try:
 except ModuleNotFoundError:  # pragma: no cover
     jsonschema = None
 
-DRIVER_DIR = os.path.dirname(os.path.abspath(__file__))
+BIN_DIR = os.path.dirname(os.path.abspath(__file__))
+DRIVER_DIR = os.path.dirname(os.path.realpath(__file__))
 DYNAMO_ROOT = os.path.dirname(DRIVER_DIR)
 SCHEMA_PATH = os.path.join(DRIVER_DIR, "schema", "dynamo-ir-v1.schema.json")
-INIT_BINARY = os.path.join(DRIVER_DIR, "dynamo-init")
 CONTRACT_VALIDATOR_CANDIDATES = (
-    # Interface agreed in the regiment mail; Worker B's implementation chose
-    # the second name and both are accepted (same CLI and exit codes:
-    # `--project <dir>`, 0 = valid, 1 = failures, 2 = environment error).
+    os.path.join(BIN_DIR, "dynamo-validate"),
     os.path.join(DYNAMO_ROOT, "tools", "contract-validate"),
     os.path.join(DYNAMO_ROOT, "tools", "validator", "dynamo-validate"),
 )
 
 PROJECT_FILE = "Dynamo.toml"
 
-PLANNED_VERBS = ("build", "facet", "verify", "bench", "doc")
+PLANNED_VERBS = ("verify", "bench", "doc")
 
 USAGE = """usage: dynamo <verb> [args]
 
@@ -58,7 +43,11 @@ Verbs:
   check [PROJECT_DIR ...]
       Validate Dynamo.toml (schema + referenced files) and run the
       data-plane contract validator when available. Implemented.
-  build | facet | verify | bench | doc
+   build [--output-dir DIR] [PROJECT_DIR]
+       Generate a C11 IR descriptor header from the CCAMR control plane.
+   facet <analysis|rewrite|proof|synthesis> [--name NAME] [PROJECT_DIR]
+       Dispatch to normalized facet descriptors and print them as JSON.
+   verify | bench | doc
       Planned; not implemented in this revision (docs/03 section 3.7).
 """
 
@@ -94,6 +83,9 @@ def load_project(project_dir):
             return tomllib.load(f), diags
     except tomllib.TOMLDecodeError as exc:
         diags.append(Diagnostic("error", "TOML parse error: %s" % exc))
+        return None, diags
+    except (OSError, UnicodeError) as exc:
+        diags.append(Diagnostic("error", "cannot read Dynamo.toml: %s" % exc))
         return None, diags
 
 
@@ -180,19 +172,27 @@ def find_contract_validator():
     return None
 
 
-def run_contract_validator(project_dir, diags):
+def run_contract_validator(project_dir, diags, *, required=False):
     """Invoke the data-plane contract validator if present; degrade
     gracefully if it has not been built yet."""
     validator = find_contract_validator()
     if validator is None:
-        diags.append(Diagnostic("note",
-                    "contract validator not found (tried tools/"
-                    "contract-validate and tools/validator/"
-                    "dynamo-validate); data-plane validation skipped"))
-        return True
-    proc = subprocess.run([validator, "--project", project_dir],
-                          capture_output=True, text=True)
+        if required:
+            diags.append(Diagnostic("error", "contract validator not found; "
+                                    "build the standalone Dynamo host"))
+        else:
+            diags.append(Diagnostic("note", "contract validator not found; "
+                                    "data-plane validation skipped"))
+        return not required
+    try:
+        proc = subprocess.run([validator, "--project", project_dir],
+                              capture_output=True, text=True)
+    except OSError as exc:
+        diags.append(Diagnostic("error", "cannot run contract validator: %s" % exc))
+        return False
     for line in (proc.stdout or "").splitlines():
+        diags.append(Diagnostic("error" if proc.returncode else "note", line))
+    for line in (proc.stderr or "").splitlines():
         diags.append(Diagnostic("error" if proc.returncode else "note", line))
     if proc.returncode == 1:
         diags.append(Diagnostic("error", "contract validator reported "
@@ -206,31 +206,52 @@ def run_contract_validator(project_dir, diags):
     return True
 
 
-def check_project(project_dir, out):
+def validate_project(project_dir, *, for_host=False):
     doc, diags = load_project(project_dir)
+    if doc is None or not validate_schema(doc, diags):
+        return None, diags
+
+    ok = check_references(doc, project_dir, diags)
+    if for_host:
+        # The existing validator's project mode reads JSON only in contracts/.
+        # Do not silently skip manifest-declared JSON outside that scope.
+        contracts = (Path(project_dir) / "contracts").resolve()
+        for key in ("schemas", "documents"):
+            pattern = os.path.join(project_dir, doc["data_plane"][key])
+            for path in glob.glob(pattern):
+                path = Path(path)
+                if path.suffix == ".json" and path.is_file() and path.parent.resolve() != contracts:
+                    diags.append(Diagnostic("error", "data_plane.%s: JSON outside "
+                                            "contracts/ cannot be validated: %s" % (key, path)))
+                    ok = False
+        if not ok:
+            return None, diags
+
+    ok = run_contract_validator(project_dir, diags, required=for_host) and ok
+    if doc["benchmark"]["enabled"]:
+        diags.append(Diagnostic("note",
+                    "benchmark.enabled is true; measurement is opt-in "
+                    "only (docs/07-benchmarking.md)"))
+    return (doc if ok else None), diags
+
+
+def check_project(project_dir, out):
+    doc, diags = validate_project(project_dir)
     ok = doc is not None
-    if doc is not None:
-        ok = validate_schema(doc, diags) and ok
-        ok = check_references(doc, project_dir, diags) and ok
-        ok = run_contract_validator(project_dir, diags) and ok
-        bench = doc.get("benchmark", {})
-        if bench.get("enabled"):
-            diags.append(Diagnostic("note",
-                        "benchmark.enabled is true; measurement is opt-in "
-                        "only (docs/07-benchmarking.md)"))
     status = "PASS" if ok else "FAIL"
-    print("dynamo check: %s: %s" % (status, project_dir))
+    print("dynamo check: %s: %s" % (status, project_dir), file=out)
     for d in diags:
-        print("  %s: %s" % (d.severity, d.message))
+        print("  %s: %s" % (d.severity, d.message), file=out)
     return ok
 
 
 def verb_init(args):
-    if not os.path.isfile(INIT_BINARY):
+    binary = os.path.join(BIN_DIR, "dynamo-init")
+    if not os.path.isfile(binary):
         print("dynamo init: error: %s not found; build it first with "
-              "driver/build.sh" % INIT_BINARY, file=sys.stderr)
+              "driver/build.sh or the standalone host CMake build" % binary, file=sys.stderr)
         return 1
-    cmd = [INIT_BINARY] + args
+    cmd = [binary] + args
     return subprocess.run(cmd).returncode
 
 
@@ -246,6 +267,108 @@ def verb_check(args):
     return 0 if ok else 1
 
 
+def host_request(project_dir, doc):
+    def source(rel):
+        # Read bytes so the parser sees the CCAMR source with original line endings.
+        return {"path": rel, "text": (project_dir / rel).read_bytes().decode("utf-8")}
+
+    profile, entry = doc["ir"]["profile"], doc["control_plane"]["entry"]
+    if not (project_dir / profile).samefile(project_dir / entry):
+        raise ValueError("Phase 3 requires ir.profile and control_plane.entry to name the same file")
+    return {
+        "protocol": "dynamo.host/v1",
+        "name": doc["name"],
+        "kind": doc["ir"]["kind"],
+        "control": source(entry),
+        "facets": [
+            {"kind": kind, "source": source(rel)}
+            for kind in FACET_KEYS for rel in doc["facets"][kind]
+        ],
+    }
+
+
+def write_header(project_dir, output_dir, name, contents):
+    if output_dir is None:
+        scratch = Path("/mnt/warble/tempdir/opencode")
+        default = scratch if scratch.is_dir() else tempfile.gettempdir()
+        base = Path(os.environ.get("TMPDIR") or default).resolve()
+        if base == project_dir or project_dir in base.parents:
+            raise ValueError("temporary directory must be outside the source project")
+        output_dir = Path(tempfile.mkdtemp(prefix="dynamo-", dir=base))
+    else:
+        output_dir = output_dir.resolve()
+        if output_dir == project_dir or project_dir in output_dir.parents:
+            raise ValueError("--output-dir must be outside the source project")
+        output_dir.mkdir(parents=True, exist_ok=True)
+
+    header = output_dir / (name + "_generated.h")
+    pending = tempfile.NamedTemporaryFile(dir=output_dir, delete=False)
+    temp_path = Path(pending.name)
+    try:
+        with pending:
+            pending.write(contents)
+        temp_path.replace(header)
+    finally:
+        temp_path.unlink(missing_ok=True)
+    return header
+
+
+def verb_host(verb, args):
+    parser = argparse.ArgumentParser(prog="dynamo " + verb)
+    if verb == "build":
+        parser.add_argument("--output-dir", type=Path, metavar="DIR")
+    else:
+        parser.add_argument("kind", choices=FACET_KEYS)
+        parser.add_argument("--name", metavar="NAME")
+        parser.add_argument("--run", action="store_true",
+                            help="execute the facet against its bound Pebble adapter")
+        parser.add_argument("--contract", type=Path, metavar="PATH",
+                            help="data-plane contract document to feed the facet (JSON)")
+    parser.add_argument("project_dir", nargs="?", type=Path, default=Path("."))
+    options = parser.parse_args(args)
+
+    try:
+        project_dir = options.project_dir.resolve()
+        doc, diags = validate_project(project_dir, for_host=True)
+        for diagnostic in diags:
+            if diagnostic.severity == "error":
+                print("dynamo %s: %s: %s" % (verb, diagnostic.severity, diagnostic.message),
+                      file=sys.stderr)
+        if doc is None:
+            return 1
+
+        binary = os.environ.get("DYNAMO_HOST_BINARY") or os.path.join(BIN_DIR, "dynamo-host")
+        if not os.path.isfile(binary):
+            raise ValueError("host binary not found; build the standalone Dynamo host "
+                             "and run its dynamo entry point")
+
+        request = host_request(project_dir, doc)
+        if verb == "facet" and options.run:
+            command = [binary, "run", options.kind]
+            if options.name is not None:
+                command.append(options.name)
+            if options.contract is None:
+                raise ValueError("--run requires --contract PATH (a JSON contract)")
+            with open(options.contract.resolve(), "r", encoding="utf-8") as f:
+                request["contract"] = json.load(f)
+        else:
+            command = [binary, verb]
+            if verb == "facet":
+                command.append(options.kind)
+                if options.name is not None:
+                    command.append(options.name)
+
+        data = json.dumps(request).encode("utf-8")
+        proc = subprocess.run(command, input=data,
+                              stdout=subprocess.PIPE if verb == "build" else None)
+        if proc.returncode == 0 and verb == "build":
+            print(write_header(project_dir, options.output_dir, doc["name"], proc.stdout))
+        return proc.returncode
+    except (OSError, ValueError, json.JSONDecodeError) as exc:
+        print("dynamo %s: error: %s" % (verb, exc), file=sys.stderr)
+        return 1
+
+
 def main(argv):
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(USAGE)
@@ -255,6 +378,8 @@ def main(argv):
         return verb_init(args)
     if verb == "check":
         return verb_check(args)
+    if verb in ("build", "facet"):
+        return verb_host(verb, args)
     if verb in PLANNED_VERBS:
         print("dynamo %s: planned but not implemented in this revision "
               "(docs/03-defining-an-ir.md section 3.7)" % verb, file=sys.stderr)

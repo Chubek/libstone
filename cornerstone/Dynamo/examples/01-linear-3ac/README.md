@@ -1,7 +1,8 @@
 # 01 — Linear three-address IR
 
-**Status: illustrative.** These files show the shape of a Dynamo IR project.
-No driver, validator or generator has run them; do not report their output.
+**Status:** the driver validates this project and generates a C11
+operation-descriptor header from its CCAMR Lua profiles. The authored IR
+functions, analysis and rewrite callbacks, and Pebble bindings are illustrative.
 
 ## What it demonstrates
 
@@ -26,18 +27,21 @@ semantic facet profiles and a validated data plane.
 | --- | --- | --- |
 | Control plane | `headstone/CCAMR` | `interop/adapters/ccamr-ast.lua` |
 | Analysis | `wetstone/dataflow-analysis`, `firestone/libir` | `interop/adapters/wetstone-analysis.lua` |
-| Rewrite | `blackstone/kernels` | `interop/adapters/blackstone-rewrite.lua` |
+| Rewrite | `blackstone/kernels` | `host/src/adapters/rewrite.cpp` |
 | Data plane | `third_party/valijson`, `third_party/sfsexp` | `interop/adapters/valijson-schema.lua` |
 | ABI | `tourchstone/xbind` | `interop/adapters/xbind-abi.lua` |
 
-## Planned workflow
+## Build and inspect
+
+Build the standalone driver using the [driver README](../../driver/README.md).
+From this example directory, with `build_dir` set to the absolute build path:
 
 ```sh
-dynamo init --scaffold-script ./scaffold.sh   # not implemented
-dynamo check                                 # parse TOML, facets, contracts
-dynamo build                                 # normalise the control plane
-dynamo facet analysis --contract contracts/constants.json
-dynamo facet rewrite --verify
+"$build_dir/dynamo" check
+"$build_dir/dynamo" build --output-dir "$build_dir/generated"
+"$build_dir/dynamo" facet analysis
+"$build_dir/dynamo" facet rewrite
+"$build_dir/dynamo" facet rewrite --run --contract contracts/rewrites.json .
 ```
 
 `[benchmark] enabled` is `false`. The Mahak profile `dynamo-ir.json` uses this

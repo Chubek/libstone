@@ -6,7 +6,7 @@
 local profile = {
     facet = "proof",
     ir = "superopt",
-    form = "graphical",
+    form = "linear",
 
     obligation = "semantic equivalence of source and candidate",
     script = "contracts/equivalence.smt2",

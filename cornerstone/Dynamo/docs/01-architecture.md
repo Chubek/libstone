@@ -61,11 +61,10 @@ or a memory buffer. Three properties matter to Dynamo:
    from them. The Lua source is the authoritative description; a derived
    analysis table is not a second source of truth.
 
-The planned `ldynamo` host library loads the CCAMR libraries by default and
-offers facilities drawn from the other Pebbles. It is a host library, not a
-general-purpose scripting environment: the metaprogramming layer generates
-descriptions and must not silently introduce arbitrary host behaviour into
-architectural semantics.
+The standalone `ldynamo` host links CCAMR and recovers supported declarations
+directly from its parsed AST without evaluating Lua. It normalises linear
+operation descriptors, indexes facet descriptors, and emits C11 metadata.
+Execution through Pebble adapters is a later phase.
 
 ## 1.4 The IR lifecycle
 
@@ -75,13 +74,15 @@ Dynamo.toml + <ir>.h + CCAMR facet scripts + contracts
         |                         +--> JSON Schema validation (valijson)
         |                         +--> optional contract synthesis (SMTLIB2 / openaipp)
         v                         v
-  CCAMR AST serialisation  --->  control-plane normalisation (planned ldynamo)
+  CCAMR AST ingestion      --->  control-plane normalisation (ldynamo)
         |
-        +--> facet dispatch: analysis / rewrite / proof / synthesis
+        +--> facet descriptor lookup: analysis / rewrite / proof / synthesis
         |
-        +--> Pebble adapters (interop/PEBBLE_BINDINGS.yaml)
+        +--> C11 operation-descriptor header
         |
-        +--> generated IR, builders, verifiers, documentation
+        +--> Pebble adapters (planned; interop/PEBBLE_BINDINGS.yaml)
+        |
+        +--> IR builders, verifiers, documentation (planned)
         |
         +--> opt-in measurement (moonstone/mahak, profile "dynamo")
 ```

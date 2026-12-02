@@ -30,12 +30,12 @@ scheduler or a register allocator that already exists in the Pebble.
 | Pebble | Facet | What Dynamo takes from it | Adapter / contract |
 | --- | --- | --- | --- |
 | `headstone/CCAMR` | `control_plane` | Lua profiles, `{!…}` directives, `typing.NewTerm`, multi-format AST serialisation, `meta`/`ppx` | `interop/adapters/ccamr-ast.lua` · `dynamo.ast.v1` |
-| `headstone/SMTLIB2` | `proof`, `synthesis` | SMT-LIB2 scripts, bounded solving, proof obligations | `interop/adapters/smtlib2-proof.lua` · `dynamo.obligation.v1` |
-| `firestone` | `control_plane`, `rewrite`, `analysis` | IR graphs (SSA, CFG, CPS, ANF, RVSDG), term rewriting, e-graphs, selection, scheduling, regalloc, VMs | `interop/adapters/firestone-ir.lua` · `dynamo.ir.v1` |
-| `blackstone` | `rewrite` | 191 Lua optimisation kernels with declared `requires`/`preserves` contracts | `interop/adapters/blackstone-rewrite.lua` · `dynamo.kernel.v1` |
+| `headstone/SMTLIB2` | `proof`, `synthesis` | **Proof:** bounded SMT-LIB2 obligation discharge — negated-goal `unsat` → `proved`, `sat` → `disproved` (with counterexample), timeout/unsupported → `unknown` (never `proved`); declared assumptions → `trusted assumption`. **Synthesis:** bounded CEGIS-style enumeration over the instruction grammar, each candidate checked with `(assert (not (= source candidate)))` through a real `smtlib2::Session`; the candidate is returned with its own `verification` verdict and is never adopted | `host/src/adapters/proof.cpp` · `dynamo.obligation.v1`; `host/src/adapters/synthesis.cpp` · `dynamo.contract.grammar.v1` |
+| `firestone` | `control_plane`, `rewrite`, `analysis` | IR graphs (SSA, CFG, CPS, ANF, RVSDG), term rewriting (`librewrite`), e-graphs, selection, scheduling, regalloc, VMs; a candidate fallback rewrite engine, not wired into the rewrite adapter in this revision | `interop/adapters/firestone-ir.lua` · `dynamo.ir.v1` |
+| `blackstone` | `rewrite` | 191 Lua optimisation kernels (`lrewrite`) with declared `requires`/`preserves`, run over a single-block SSA lift of the linear program through the `blackstone.h` C API; an unmatched or no-op rule reports `rejected` with no fabricated output. The kernel directory is taken from the contract `kernels` field, `DYNAMO_BLACKSTONE_KERNEL_DIR`, or the compile definition; a relative value such as `blackstone/kernels` resolves against the working directory and its ancestors, so the example runs from the repository root with no environment variable | `host/src/adapters/rewrite.cpp` · `dynamo.contract.rewrite.v1` |
 | `flintstone` | `control_plane`, `rewrite` | Parametric dialects, verified lowering, C ABI, SDK | `interop/adapters/flintstone-dialect.lua` · `dynamo.dialect.v1` |
 | `limestone` | `analysis`, `rewrite`, `control_plane` | Machine IR, metatracing, binary translation, equality saturation, scheduling | `interop/adapters/limestone-mir.lua` · `dynamo.mir.v1` |
-| `wetstone` | `analysis`, `proof` | Abstract interpretation, dataflow, alias/pointer, symbolic execution, verification, repair | `interop/adapters/wetstone-analysis.lua` · `dynamo.facts.v1` |
+| `wetstone` | `analysis` | Sparse forward constant propagation (`wetstone::df::sccp`) over the normalised linear control plane | `host/src/adapters/analysis.cpp` · `dynamo.facts.v1` |
 | `weighstone` | `analysis` | Exact integer, interval, congruence, polyhedral and dependence reasoning | `interop/adapters/weighstone-facts.lua` · `dynamo.facts.v1` |
 | `novostone` | `analysis`, `rewrite`, `proof` | Datalog/CCDB relational analysis, query-based rewrites, speculative IR, cost models, PCC, ActionSemantics | `interop/adapters/novostone-pcc.lua` · `dynamo.certificate.v1` |
 | `moonstone` | `control_plane`, `synthesis`, measurement | ExoML contract extraction, Supersonic synthesis, Prolific profiling, Mahak benchmarking | `interop/adapters/mahak-cost.lua` · `dynamo.cost.v1` |
@@ -67,6 +67,15 @@ reimplements liveness. See
 `requires`/`preserves` contract; SMTLIB2 discharges the equivalence obligation;
 `novostone/PCC` packages the artifact as proof-carrying output. See
 [../examples/02-graphical-ssa/](../examples/02-graphical-ssa/).
+
+The rewrite adapter itself is exercised end to end by
+`dynamo facet rewrite --run --contract
+examples/01-linear-3ac/contracts/rewrites.json examples/01-linear-3ac` from the
+repository root. That contract names `"kernels": "blackstone/kernels"`; the
+adapter resolves the relative path against the working directory and its
+ancestors, so no environment variable or absolute machine path is required. The
+`add`-zero program is rewritten by Blackstone's `add_zero` kernel to `copy`,
+reporting `status: applied`, `changed: true`.
 
 **Binary lifting.** A decoder from `sandstone` and object inspection from
 `yellowstone` produce a register-transfer control plane; Wetstone symbolic

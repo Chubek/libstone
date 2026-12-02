@@ -5,7 +5,7 @@ version = "0.1.0"
 description = "Bounded SMT-based superoptimization over a small instruction grammar"
 
 [ir]
-kind = "graphical"
+kind = "linear"
 profile = "facets/ir.superopt.lua"
 
 [abi]

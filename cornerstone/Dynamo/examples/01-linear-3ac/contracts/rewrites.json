@@ -1,0 +1,11 @@
+{
+  "ir": "threeaddr",
+  "facet": "rewrite",
+  "provenance": "authored",
+  "kernels": "blackstone/kernels",
+  "program": [
+    { "op": "const", "result": 1, "operands": [ { "imm": 5 } ] },
+    { "op": "add",   "result": 2, "operands": [ { "value": 1 }, { "imm": 0 } ] },
+    { "op": "ret",   "operands": [ { "value": 2 } ] }
+  ]
+}

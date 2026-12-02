@@ -16,26 +16,34 @@ bindings:
 
   - pebble: headstone/SMTLIB2
     facet: proof
-    adapter: interop/adapters/smtlib2-proof.lua
+    adapter: host/src/adapters/proof.cpp
     contract: dynamo.obligation.v1
     trust: checked
-    usage: "SMT-LIB2 obligations and bounded solving for proof and synthesis facets"
+    usage: "Bounded SMT-LIB2 discharge of dynamo.obligation.v1: negated-goal unsat proves, sat disproves with a counterexample, and a timeout or unsupported logic reports unknown (never proved); declared assumptions report trusted assumption"
     example: examples/02-graphical-ssa
+
+  - pebble: headstone/SMTLIB2
+    facet: synthesis
+    adapter: host/src/adapters/synthesis.cpp
+    contract: dynamo.contract.grammar.v1
+    trust: checked
+    usage: "Bounded CEGIS-style enumeration over dynamo.contract.grammar.v1: every candidate is checked against the source term through a real smtlib2::Session with (assert (not (= source candidate))), where unsat proves, sat disproves with a counterexample and unknown is never promoted; a term structurally identical to the source is proved by reflexivity of '='; the candidate is returned with a separate verification verdict and is never adopted"
+    example: examples/06-smt-superopt
 
   - pebble: firestone
     facet: control_plane
     adapter: interop/adapters/firestone-ir.lua
     contract: dynamo.ir.v1
     trust: verified
-    usage: "SSA/CFG/CPS/ANF graph representations, rewriting, e-graphs and selection plans"
+    usage: "SSA/CFG/CPS/ANF graph representations, term rewriting (librewrite), e-graphs and selection plans; a candidate fallback rewrite engine, not wired into host/src/adapters/rewrite.cpp in this revision (the rewrite facet binds to blackstone)"
     example: examples/02-graphical-ssa
 
   - pebble: blackstone
     facet: rewrite
-    adapter: interop/adapters/blackstone-rewrite.lua
-    contract: dynamo.kernel.v1
+    adapter: host/src/adapters/rewrite.cpp
+    contract: dynamo.contract.rewrite.v1
     trust: checked
-    usage: "Lua optimisation kernels with declared requirements and preservation contracts"
+    usage: "Lua optimisation kernels (lrewrite) with declared requires/preserves, run over a single-block SSA lift of the linear program through the blackstone.h C API; an unmatched or no-op rule reports rejected with no fabricated output, and only the representation and preservation contract the engine actually produced are reported. The kernel directory comes from the contract 'kernels' field, DYNAMO_BLACKSTONE_KERNEL_DIR, or the compile definition; a relative value such as 'blackstone/kernels' resolves against the working directory and its ancestors, so the example runs from the repository root with no environment variable"
     example: examples/01-linear-3ac
 
   - pebble: flintstone
@@ -56,10 +64,10 @@ bindings:
 
   - pebble: wetstone
     facet: analysis
-    adapter: interop/adapters/wetstone-analysis.lua
+    adapter: host/src/adapters/analysis.cpp
     contract: dynamo.facts.v1
     trust: checked
-    usage: "Abstract interpretation, dataflow, alias/pointer and symbolic analyses"
+    usage: "Sparse forward constant propagation (wetstone::df::sccp) over the normalised linear control plane"
     example: examples/01-linear-3ac
 
   - pebble: weighstone

@@ -195,16 +195,15 @@ Homoiconic contracts — data that is also a program — use `third_party/S7`.
 ## 3.7 Driver verbs
 
 The verb table is pinned for v1 (decision #5 in [STATUS.md](STATUS.md)).
-`init` and `check` are implemented in [../driver/](../driver/README.md); the
-remaining verbs are planned and keep their status lines so examples and
-future agents do not diverge.
+See the [driver README](../driver/README.md) for build instructions and the
+supported forms of each implemented command.
 
 | Verb | Purpose | State |
 | --- | --- | --- |
 | `dynamo init [--scaffold-script]` | Create a clean `Dynamo.toml` project. | Implemented ([../driver/](../driver/README.md)) |
-| `dynamo check` | Parse TOML, facet scripts and contracts; validate schemas. | Implemented ([../driver/](../driver/README.md)) |
-| `dynamo build` | Normalise the control plane and emit the generated IR. | Planned |
-| `dynamo facet <analysis|rewrite|proof|synthesis>` | Run one facet profile. | Planned |
+| `dynamo check` | Validate the TOML manifest and referenced paths; invoke the data-plane validator when available. | Implemented |
+| `dynamo build [--output-dir DIR] [PROJECT_DIR]` | Normalise a linear control plane and emit a C11 operation-descriptor header. | Implemented for linear profiles |
+| `dynamo facet <analysis\|rewrite\|proof\|synthesis> [--name NAME] [PROJECT_DIR]` | Report normalised facet descriptors. | Descriptor lookup implemented; backend execution planned |
 | `dynamo verify` | Discharge obligations and classify verdicts. | Planned |
 | `dynamo bench` | Run the Mahak profile, only when explicitly requested. | Planned |
 | `dynamo doc` | Emit reference documentation for the generated IR. | Planned |

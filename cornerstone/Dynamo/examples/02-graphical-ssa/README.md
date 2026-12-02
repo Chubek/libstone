@@ -20,6 +20,7 @@ the result is a proof-carrying certificate with an explicit verdict.
 | `contracts/rewrites.schema.json` | Schema for rewrite rules. |
 | `contracts/rewrites.json` | Two authored rules. |
 | `contracts/refinement.smt2` | The SMT-LIB2 obligation. |
+| `contracts/obligation.schema.json`, `obligation.json`, `obligation.disproved.json` | `dynamo.obligation.v1` input contracts the proof adapter discharges (a `proved` and a `disproved` case). |
 | `contracts/certificate.schema.json`, `certificate.json` | Proof-carrying output with `verdict: unknown`. |
 | `contracts/program.before.json`, `program.after.json` | The two graph endpoints of the obligation. |
 | `contracts/program.schema.json` | Schema governing both graph endpoints. |
