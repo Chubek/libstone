@@ -11,6 +11,7 @@ struct VmProgramDiagnostic {
     std::string code;
     std::string message;
     std::optional<std::size_t> instruction; // Zero-based.
+    std::optional<std::string> function; // Named register callee; absent for entry.
 };
 
 enum class VmProgramStatus { invalid, verified, returned, budget_exhausted, trapped };

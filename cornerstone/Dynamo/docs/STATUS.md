@@ -16,6 +16,7 @@ into an automatic optimization pipeline.
 | C11 generation | `build` emits operation and fixed-capacity program builders and structural verifiers for linear profiles. They check bounds, opcode, arity and presence of operand handles, not operand types, effects or control flow. | `host/src/emit_c11.cpp`, `dynamo.builder`, `dynamo.program` |
 | VM control planes | `stack_vm` preserves state, instruction encodings and stack effects and runs explicitly bound i32 programs. `register_vm` preserves register state and lifting declarations and runs explicitly bound i64 programs with branches and jumps. Both use Firestone. | [Stack VM programs](09-stack-vm-programs.md), [Register VM programs](10-register-vm-programs.md), `dynamo.vm-cli` |
 | Stack VM control flow | Signed i32 bindings include `dup`, `swap`, `pop`, jump and zero/nonzero branches. Firestone checks reachable join heights and executes loops under source-instruction budgets; unreachable stack states are ignored, but targets and fall-off are checked everywhere. Binary encodings and callbacks remain illustrative. | [Stack VM programs](09-stack-vm-programs.md), `dynamo.stack-vm`, `dynamo.vm-cli` |
+| Register VM cells and calls | Fixed explicitly initialized i64 cells, zero-argument internal i64 functions and recursion, private activation registers, shared run-local memory, call-depth limits and source-instruction budgets use Firestone typed objects and execution. Stack memory/calls and parameterized or native calls remain open. | [Register VM programs](10-register-vm-programs.md#fixed-cells-and-internal-calls), [example 07](../examples/07-register-memory-calls/README.md), `dynamo.register-memory-calls`, `dynamo.register-memory-calls-cli` |
 | Markdown generation | `doc` writes a reference for linear, graphical, tree and VM profiles without executing their declarations. | `host/src/documentation.cpp`, `dynamo.documentation`, `dynamo.model`, `dynamo.vm-cli` |
 | Analysis facet | Wetstone SCCP | `host/src/adapters/analysis.cpp`, `dynamo.analysis` |
 | Rewrite facet | Blackstone kernels over a single-block SSA lift | `host/src/adapters/rewrite.cpp`, `dynamo.e2e` |
@@ -38,10 +39,10 @@ into an automatic optimization pipeline.
 | Phase | Deliverable | Evidence or remaining work |
 | --- | --- | --- |
 | 1 | Specification, glossary, facet catalogue, examples, Pebble bindings, Mahak profile | [Documentation map](README.md) |
-| 2 | Project schema, `init`, `check`, contract validator | All six example projects are covered by the conformance suite. |
+| 2 | Project schema, `init`, `check`, contract validator | All seven example projects are covered by the conformance suite. |
 | 3 | CCAMR ingestion, descriptor dispatch, C11 emission | `dynamo.integration` builds a generated header and compiles a C11 consumer. |
 | 4 | Four Pebble adapters | Each facet runs against a real Pebble, covered by `dynamo.e2e`. |
-| 5 | Builders, verifiers, documentation and executed examples | Worked examples cover linear builders, typed SSA verification, an acyclic rewrite pipeline, the certified `loop-algebraic` pass, structural invariants, bounded VM execution, DRVM v1 toy byte ingestion and lifting, and explicit SMT-LIB2 obligations. Native byte/object ingestion, VM memory and calls, broader loop transformations and full Lua-defined invariants remain open. |
+| 5 | Builders, verifiers, documentation and executed examples | Worked examples cover linear builders, typed SSA verification, an acyclic rewrite pipeline, certified `loop-algebraic`, structural invariants and bounded Lua predicates, VM execution with register cells and internal calls, DRVM v1 byte ingestion and scalar lifting, and explicit SMT-LIB2 obligations. Native/object ingestion, stack-VM memory and calls, broader loop transformations and arbitrary Lua callbacks remain open. |
 
 ## Open decisions
 
