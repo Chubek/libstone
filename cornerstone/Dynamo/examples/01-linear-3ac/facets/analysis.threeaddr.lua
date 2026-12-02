@@ -1,4 +1,4 @@
--- Illustrative analysis facet: sparse constant propagation.
+-- Wetstone sparse constant propagation; the Lua callbacks are illustrative.
 -- {!dynamo.facet#analysis:(threeaddr)}
 -- {!dynamo.binds#wetstone:(dataflow-analysis)}
 -- {!dynamo.contract#facts:(constants.schema.json)}

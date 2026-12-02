@@ -1,0 +1,34 @@
+{
+  "protocol": "dynamo.ssa-program.v1",
+  "ir": "gssa",
+  "entry": "entry",
+  "parameters": [{"id": "condition", "type": "i1"}],
+  "blocks": [
+    {
+      "id": "entry",
+      "instructions": [
+        {"op": "branch", "args": ["condition"], "targets": ["left", "right"]}
+      ]
+    },
+    {
+      "id": "left",
+      "instructions": [
+        {"op": "const", "result": "left_value", "type": "i32", "args": [{"imm": 10, "type": "i32"}]},
+        {"op": "jump", "targets": ["join"]}
+      ]
+    },
+    {
+      "id": "right",
+      "instructions": [
+        {"op": "const", "result": "right_value", "type": "i32", "args": [{"imm": 20, "type": "i32"}]},
+        {"op": "jump", "targets": ["join"]}
+      ]
+    },
+    {
+      "id": "join",
+      "instructions": [
+        {"op": "ret", "args": ["left_value"]}
+      ]
+    }
+  ]
+}

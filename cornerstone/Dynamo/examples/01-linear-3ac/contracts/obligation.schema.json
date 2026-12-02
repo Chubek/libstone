@@ -1,0 +1,23 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "dynamo.contract.threeaddr.obligation.v1",
+  "title": "Three-address IR rewrite obligation",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol", "id", "ir", "facet", "provenance", "kind", "source",
+               "candidate", "logic", "expect", "smt", "assumptions"],
+  "properties": {
+    "protocol": { "type": "string", "enum": ["dynamo.obligation.v1"] },
+    "id": { "type": "string", "minLength": 1 },
+    "ir": { "type": "string", "enum": ["threeaddr"] },
+    "facet": { "type": "string", "enum": ["proof"] },
+    "provenance": { "type": "string", "enum": ["authored"] },
+    "kind": { "type": "string", "enum": ["rewrite-correctness"] },
+    "source": { "type": "string", "minLength": 1 },
+    "candidate": { "type": "string", "minLength": 1 },
+    "logic": { "type": "string", "enum": ["QF_BV"] },
+    "expect": { "type": "string", "enum": ["unsat"] },
+    "smt": { "type": "string", "minLength": 1 },
+    "assumptions": { "type": "array", "items": { "type": "string" }, "maxItems": 0 }
+  }
+}

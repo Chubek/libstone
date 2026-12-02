@@ -1,13 +1,14 @@
 # 04 — Register-VM lifting and binary analysis
 
-**Status: illustrative.** No lifter, decoder or object reader has run these
-files; the addresses and symbols are examples, not measurements.
+**Status:** `dynamo check` validates the JSON contract; `dynamo doc` reads
+and shows the register state, operations and lifting declarations. The
+lifter, decoder and object reader remain illustrative.
 
 ## What it demonstrates
 
-A **register VM** control plane recovered from object code, plus the
-object-level data plane that a binary-analysis facet needs. It shows how
-Dynamo binds to the binary-tooling Pebbles without reimplementing them.
+A **register VM** control plane of the kind a lifter would recover from
+object code, plus the object-level data plane a binary-analysis facet would
+need. The addresses and symbols are illustrative.
 
 | File | Role |
 | --- | --- |

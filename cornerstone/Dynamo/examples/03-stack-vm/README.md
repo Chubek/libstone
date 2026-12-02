@@ -1,7 +1,8 @@
 # 03 — Stack VM with homoiconic contracts
 
-**Status: illustrative.** No interpreter, validator or generator has run these
-files.
+**Status:** `dynamo check` validates the JSON contract; `dynamo doc` reads
+and shows the state, instruction encodings and stack effects. The interpreter,
+stack verifier and Scheme callback remain illustrative.
 
 ## What it demonstrates
 
@@ -9,7 +10,7 @@ Dynamo is not limited to register machines. This project describes a
 **stack-based virtual machine** — an operand stack, a call stack, an instruction
 pointer and a heap — and shows two things at once:
 
-1. a `stack_vm` control plane with stack effects and a stack verifier;
+1. a `stack_vm` control plane with stack effect and verifier declarations;
 2. a **homoiconic contract**: `contracts/homoiconic.scm` is both the data that
    declares stack effects and a small Scheme program that checks them.
 

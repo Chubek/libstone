@@ -1,0 +1,169 @@
+"""Exercise schema-gated SSA translation validation through the Dynamo driver."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+def comparison_cli(driver, example, scratch):
+    env = os.environ.copy()
+    env.pop("DYNAMO_HOST_BINARY", None)
+    env.pop("DYNAMO_CONTRACT_VALIDATOR", None)
+    project = scratch / "copied graphical SSA project"
+    shutil.copytree(example, project)
+    cwd = scratch / "unrelated working directory"
+    cwd.mkdir()
+    contracts = project / "contracts"
+    source = contracts / "ssa.compare-source.json"
+    equivalent = contracts / "ssa.compare-equivalent.json"
+    different = contracts / "ssa.compare-different.json"
+    diamond = contracts / "ssa.diamond.json"
+    invalid = contracts / "ssa.invalid-dominance.json"
+    obligation = contracts / "obligation.json"
+
+    def run(*args, status=0, errors=(), workdir=cwd):
+        proc = subprocess.run([driver, "verify", *args], cwd=workdir, env=env,
+                              capture_output=True, text=True, timeout=30)
+        assert proc.returncode == status, proc
+        if errors:
+            assert not proc.stdout, proc
+            for error in errors:
+                assert error in proc.stderr, proc
+        else:
+            assert not proc.stderr, proc
+        return proc.stdout
+
+    def compare(first, second, **kwargs):
+        return run("--program", first, "--against", second, project, **kwargs)
+
+    def diagnostics(entries, invalid_side):
+        assert isinstance(entries, list), entries
+        assert bool(entries) == invalid_side, entries
+        for entry in entries:
+            assert {"code", "message"} <= entry.keys() <= {
+                "code", "message", "block", "instruction"
+            }, entry
+            for key in ("code", "message"):
+                assert isinstance(entry[key], str) and entry[key], entry
+            if "block" in entry:
+                assert isinstance(entry["block"], str) and entry["block"], entry
+            if "instruction" in entry:
+                index = entry["instruction"]
+                assert type(index) is int and index >= 0, entry
+        if invalid_side:
+            assert any(d["code"] == "dominance" and d.get("block") == "join"
+                       and d.get("instruction") == 0 for d in entries), entries
+
+    def report(output, verdict, *, invalid_source=False, invalid_candidate=False):
+        data = json.loads(output)
+        assert set(data) == {"kind", "name", "source_diagnostics",
+                             "candidate_diagnostics", "result"}, data
+        assert data["kind"] == "ssa-comparison" and data["name"] == "gssa", data
+        diagnostics(data["source_diagnostics"], invalid_source)
+        diagnostics(data["candidate_diagnostics"], invalid_candidate)
+        result = data["result"]
+        if verdict is None:
+            assert result is None, data
+            return
+        assert set(result) == {"verdict", "discharge", "detail", "engine"}, data
+        assert result["verdict"] == verdict, data
+        for key in ("discharge", "detail", "engine"):
+            assert isinstance(result[key], str), data
+        detail = json.loads(result["detail"])
+        assert detail["reason"], data
+        if verdict in ("proved", "disproved"):
+            assert result["engine"] == "headstone/SMTLIB2", data
+            assert "QF_BV" in result["discharge"], data
+        return detail
+
+    report(compare(source, os.path.relpath(equivalent, cwd)), "proved")
+    report(run("--program", source.relative_to(project), "--against",
+               equivalent.relative_to(project), workdir=project), "proved")
+    counterexample = report(compare(source, different, status=1), "disproved")
+    assert "arg0" in counterexample["model"], counterexample
+
+    # Replace the diamond's phi and return with a return on each arm.
+    split_returns = contracts / "ssa.split-returns.json"
+    data = json.loads(diamond.read_bytes())
+    join = data["blocks"].pop()
+    incoming = {item["block"]: item["value"]
+                for item in join["instructions"][0]["incoming"]}
+    for block in data["blocks"][1:]:
+        block["instructions"][-1] = {"op": "ret", "args": [incoming[block["id"]]]}
+    split_returns.write_text(json.dumps(data), encoding="utf-8")
+    report(compare(diamond, split_returns), "proved")
+
+    straight_line = contracts / "ssa.straight-line.json"
+    return_ten = {"op": "ret", "args": [{"imm": 10, "type": "i32"}]}
+    data["blocks"] = [{"id": data["entry"], "instructions": [return_ten]}]
+    straight_line.write_text(json.dumps(data), encoding="utf-8")
+    counterexample = report(compare(straight_line, diamond, status=1), "disproved")
+    assert "arg0" in counterexample["model"], counterexample
+    report(compare(straight_line, source, status=1), "unknown")  # Signature mismatch.
+
+    cycle = contracts / "ssa.cycle.json"
+    data["blocks"] = [
+        {"id": data["entry"], "instructions": [{"op": "jump", "targets": ["loop"]}]},
+        {"id": "loop", "instructions": [
+            {"op": "branch", "args": [data["parameters"][0]["id"]],
+             "targets": ["loop", "exit"]}
+        ]},
+        {"id": "exit", "instructions": [return_ten]},
+    ]
+    cycle.write_text(json.dumps(data), encoding="utf-8")
+    detail = report(compare(diamond, cycle, status=1), "unknown")
+    assert "cycles" in detail["reason"], detail
+    for generated in (split_returns, straight_line, cycle):
+        generated.unlink()
+
+    report(compare(source, invalid, status=1), None, invalid_candidate=True)
+    report(compare(invalid, equivalent, status=1), None, invalid_source=True)
+    report(compare(invalid, invalid, status=1), None,
+           invalid_source=True, invalid_candidate=True)
+
+    run("--against", equivalent, project, status=2, errors=("--program", "--against"))
+    run("--contract", obligation, "--against", equivalent, project, status=2,
+        errors=("--program", "--against"))
+    run("--program", source, "--against", equivalent, "--name", "proof.gssa", project,
+        status=2, errors=("--name", "--program"))
+    run("--program", source, project, "--against", status=2,
+        errors=("--against", "expected one argument"))
+
+    original = equivalent.read_bytes()
+    malformed = json.loads(original)
+    malformed["unexpected"] = True  # Valid JSON, invalid under the SSA schema.
+    equivalent.write_text(json.dumps(malformed), encoding="utf-8")
+    compare(source, equivalent, status=1, errors=("contract validator reported",))
+    equivalent.write_bytes(original)
+    compare(source, obligation, status=1, errors=("--against", "dynamo.ssa-program.v1"))
+
+    external = cwd / equivalent.name
+    external.write_bytes(original)
+    scope_error = ("--against", "must select a JSON document")
+    compare(source, external.relative_to(cwd), status=1, errors=scope_error)
+    link = contracts / "ssa.external.json"
+    link.symlink_to(external)
+    compare(source, link, status=1, errors=scope_error)
+    link.unlink()
+
+    # Declare only the source: the second contract is in scope and schema-valid,
+    # but must not be selectable unless data_plane.documents declares it too.
+    manifest = project / "Dynamo.toml"
+    contents = manifest.read_text(encoding="utf-8")
+    declared = 'documents = "contracts/*"'
+    assert declared in contents, contents
+    manifest.write_text(contents.replace(declared, f'documents = "contracts/{source.name}"'),
+                        encoding="utf-8")
+    compare(source, equivalent, status=1,
+            errors=("--against", "not declared by data_plane.documents"))
+
+
+if __name__ == "__main__":
+    # Keep the invoked path: the driver's build-tree symlink locates its companions.
+    driver, example = (Path(arg).absolute() for arg in sys.argv[1:])
+    with tempfile.TemporaryDirectory(prefix="dynamo-ssa-compare-cli-") as temp:
+        comparison_cli(driver, example, Path(temp))

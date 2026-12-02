@@ -1,0 +1,74 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "dynamo.ssa-program.v1",
+  "title": "Dynamo graphical SSA program",
+  "description": "Structural contract for dynamo.ssa-program.v1. Instruction shape by opcode, typing and SSA graph rules are checked by the verifier.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol", "ir", "entry", "parameters", "blocks"],
+  "properties": {
+    "protocol": {"const": "dynamo.ssa-program.v1"},
+    "ir": {"$ref": "#/definitions/name"},
+    "entry": {"$ref": "#/definitions/name"},
+    "parameters": {"type": "array", "items": {"$ref": "#/definitions/parameter"}},
+    "blocks": {"type": "array", "items": {"$ref": "#/definitions/block"}}
+  },
+  "definitions": {
+    "name": {"type": "string", "minLength": 1, "pattern": "^[^\\u0000]+$"},
+    "valueType": {"enum": ["i1", "i8", "i16", "i32", "i64"]},
+    "parameter": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "type"],
+      "properties": {
+        "id": {"$ref": "#/definitions/name"},
+        "type": {"$ref": "#/definitions/valueType"}
+      }
+    },
+    "block": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "instructions"],
+      "properties": {
+        "id": {"$ref": "#/definitions/name"},
+        "instructions": {"type": "array", "items": {"$ref": "#/definitions/instruction"}}
+      }
+    },
+    "instruction": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["op"],
+      "properties": {
+        "op": {"enum": ["const", "copy", "add", "sub", "mul", "eq", "phi", "jump", "branch", "ret"]},
+        "result": {"$ref": "#/definitions/name"},
+        "type": {"$ref": "#/definitions/valueType"},
+        "args": {"type": "array", "items": {"$ref": "#/definitions/operand"}},
+        "targets": {"type": "array", "items": {"$ref": "#/definitions/name"}},
+        "incoming": {"type": "array", "items": {"$ref": "#/definitions/incoming"}}
+      }
+    },
+    "incoming": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["block", "value"],
+      "properties": {
+        "block": {"$ref": "#/definitions/name"},
+        "value": {"$ref": "#/definitions/operand"}
+      }
+    },
+    "operand": {
+      "oneOf": [
+        {"$ref": "#/definitions/name"},
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["imm", "type"],
+          "properties": {
+            "imm": {"type": "integer", "minimum": -9223372036854775808, "maximum": 9223372036854775807},
+            "type": {"$ref": "#/definitions/valueType"}
+          }
+        }
+      ]
+    }
+  }
+}

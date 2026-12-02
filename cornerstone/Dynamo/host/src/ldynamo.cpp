@@ -12,6 +12,15 @@ const std::string &Model::name() const noexcept { return ir_->name; }
 const std::string &Model::kind() const noexcept { return ir_->kind; }
 const std::vector<Operation> &Model::operations() const noexcept { return ir_->operations; }
 std::size_t Model::operation_count() const noexcept { return ir_->operations.size(); }
+const GraphicalProfile *Model::graphical_profile() const noexcept {
+    return ir_->graphical ? &*ir_->graphical : nullptr;
+}
+const StackVmProfile *Model::stack_vm_profile() const noexcept {
+    return ir_->stack_vm ? &*ir_->stack_vm : nullptr;
+}
+const RegisterVmProfile *Model::register_vm_profile() const noexcept {
+    return ir_->register_vm ? &*ir_->register_vm : nullptr;
+}
 const std::string &Model::control_ast() const noexcept { return ir_->serialized_ast; }
 const std::vector<FacetDescriptor> &Model::facets() const noexcept { return ir_->facets; }
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Dynamo project driver: init, check, build, and facet descriptor dispatch."""
+"""Dynamo project driver: validate projects, emit artifacts, and run facets."""
 
 import argparse
 import glob
@@ -32,7 +32,7 @@ CONTRACT_VALIDATOR_CANDIDATES = (
 
 PROJECT_FILE = "Dynamo.toml"
 
-PLANNED_VERBS = ("verify", "bench", "doc")
+PLANNED_VERBS = ("bench",)
 
 USAGE = """usage: dynamo <verb> [args]
 
@@ -43,12 +43,19 @@ Verbs:
   check [PROJECT_DIR ...]
       Validate Dynamo.toml (schema + referenced files) and run the
       data-plane contract validator when available. Implemented.
-   build [--output-dir DIR] [PROJECT_DIR]
-       Generate a C11 IR descriptor header from the CCAMR control plane.
-   facet <analysis|rewrite|proof|synthesis> [--name NAME] [PROJECT_DIR]
-       Dispatch to normalized facet descriptors and print them as JSON.
-   verify | bench | doc
-      Planned; not implemented in this revision (docs/03 section 3.7).
+  build [--output-dir DIR] [PROJECT_DIR]
+      Generate a C11 descriptor and operation-builder header for a linear IR.
+  doc [--output-dir DIR] [PROJECT_DIR]
+      Generate Markdown reference documentation for the IR.
+  facet <analysis|rewrite|proof|synthesis> [--name NAME] [--run --contract PATH] [PROJECT_DIR]
+      Report facet descriptors or run a facet against a JSON contract.
+  verify --contract PATH [--name NAME] [PROJECT_DIR]
+      Discharge a schema-validated project proof obligation; succeed only if proved.
+  verify --program PATH [--against CANDIDATE] [PROJECT_DIR]
+      Verify a schema-validated project SSA program; succeed only if valid.
+      With --against, succeed only if the programs are proved equivalent.
+  bench
+      Reserved; not implemented.
 """
 
 # Keys whose values are project-relative paths that must exist.
@@ -287,7 +294,7 @@ def host_request(project_dir, doc):
     }
 
 
-def write_header(project_dir, output_dir, name, contents):
+def write_artifact(project_dir, output_dir, filename, contents):
     if output_dir is None:
         scratch = Path("/mnt/warble/tempdir/opencode")
         default = scratch if scratch.is_dir() else tempfile.gettempdir()
@@ -301,22 +308,65 @@ def write_header(project_dir, output_dir, name, contents):
             raise ValueError("--output-dir must be outside the source project")
         output_dir.mkdir(parents=True, exist_ok=True)
 
-    header = output_dir / (name + "_generated.h")
+    artifact = output_dir / filename
     pending = tempfile.NamedTemporaryFile(dir=output_dir, delete=False)
     temp_path = Path(pending.name)
     try:
         with pending:
             pending.write(contents)
-        temp_path.replace(header)
+        temp_path.replace(artifact)
     finally:
         temp_path.unlink(missing_ok=True)
-    return header
+    return artifact
+
+
+def project_json_contract(project_dir, path, option):
+    # The validator visits only immediate JSON documents in contracts/.
+    # Resolve before checking scope so a symlink cannot select external input.
+    contract = path.resolve()
+    if (contract.parent != project_dir / "contracts" or contract.suffix != ".json"
+            or contract.name.endswith(".schema.json") or not contract.is_file()):
+        raise ValueError("%s must select a JSON document in the project's contracts/ directory" % option)
+    return contract
+
+
+def read_validated_snapshot(project_dir, declared, path, option, selected, snapshot,
+                            *, label_errors=False):
+    if selected not in declared:
+        raise ValueError("%s is not declared by data_plane.documents" % option)
+    # Send the snapshot only if the selected path and its contents are
+    # unchanged across the validator invocation.
+    if (project_json_contract(project_dir, path, option) != selected
+            or selected.read_bytes() != snapshot):
+        raise ValueError("%s changed during project validation" % option)
+    try:
+        text = snapshot.decode("utf-8")
+        return text, json.loads(text)
+    except ValueError as exc:
+        if label_errors:
+            raise ValueError("%s: %s" % (option, exc)) from exc
+        raise
+
+
+def require_ssa_program(document, option):
+    if not isinstance(document, dict) or document.get("protocol") != "dynamo.ssa-program.v1":
+        raise ValueError("%s must be a dynamo.ssa-program.v1 SSA program" % option)
 
 
 def verb_host(verb, args):
     parser = argparse.ArgumentParser(prog="dynamo " + verb)
-    if verb == "build":
+    extension = {"build": ".h", "doc": ".md"}.get(verb)
+    if extension:
         parser.add_argument("--output-dir", type=Path, metavar="DIR")
+    elif verb == "verify":
+        parser.add_argument("--name", metavar="NAME")
+        source = parser.add_mutually_exclusive_group(required=True)
+        source.add_argument("--contract", type=Path, metavar="PATH",
+                            help="proof obligation (project JSON document, path relative to the working directory)")
+        source.add_argument("--program", type=Path, metavar="PATH",
+                            help="SSA program (project JSON document, path relative to the working directory)")
+        parser.add_argument("--against", type=Path, metavar="CANDIDATE",
+                            help="compare --program with a candidate SSA program (same path rules)")
     else:
         parser.add_argument("kind", choices=FACET_KEYS)
         parser.add_argument("--name", metavar="NAME")
@@ -326,9 +376,23 @@ def verb_host(verb, args):
                             help="data-plane contract document to feed the facet (JSON)")
     parser.add_argument("project_dir", nargs="?", type=Path, default=Path("."))
     options = parser.parse_args(args)
+    verify_program = verb == "verify" and options.program is not None
+    if verb == "verify" and options.against is not None and not verify_program:
+        parser.error("--against requires --program and cannot be used with --contract")
+    if verify_program and options.name is not None:
+        parser.error("--name cannot be used with --program")
 
     try:
         project_dir = options.project_dir.resolve()
+        snapshots = []
+        if verb == "verify":
+            inputs = ([("--program", options.program)] if verify_program
+                      else [("--contract", options.contract)])
+            if options.against is not None:
+                inputs.append(("--against", options.against))
+            for option, path in inputs:
+                selected = project_json_contract(project_dir, path, option)
+                snapshots.append((path, option, selected, selected.read_bytes()))
         doc, diags = validate_project(project_dir, for_host=True)
         for diagnostic in diags:
             if diagnostic.severity == "error":
@@ -343,7 +407,31 @@ def verb_host(verb, args):
                              "and run its dynamo entry point")
 
         request = host_request(project_dir, doc)
-        if verb == "facet" and options.run:
+        if verb == "verify":
+            pattern = os.path.join(project_dir, doc["data_plane"]["documents"])
+            declared = {Path(os.path.abspath(path)) for path in glob.glob(pattern)}
+            documents = [read_validated_snapshot(project_dir, declared, *snapshot,
+                                                 label_errors=options.against is not None)
+                         for snapshot in snapshots]
+            text, document = documents[0]
+            if verify_program:
+                require_ssa_program(document, "--program")
+                # Preserve the validated inputs for the host parser, including
+                # JSON number spellings and any duplicate keys it must reject.
+                request["program"] = text
+                if options.against is not None:
+                    candidate_text, candidate = documents[1]
+                    require_ssa_program(candidate, "--against")
+                    request["candidate"] = candidate_text
+                command = [binary, "verify-program"]
+            else:
+                if not isinstance(document, dict) or document.get("protocol") != "dynamo.obligation.v1":
+                    raise ValueError("--contract must be a dynamo.obligation.v1 proof obligation")
+                request["contract"] = document
+                command = [binary, "verify"]
+                if options.name is not None:
+                    command.append(options.name)
+        elif verb == "facet" and options.run:
             command = [binary, "run", options.kind]
             if options.name is not None:
                 command.append(options.name)
@@ -351,6 +439,10 @@ def verb_host(verb, args):
                 raise ValueError("--run requires --contract PATH (a JSON contract)")
             with open(options.contract.resolve(), "r", encoding="utf-8") as f:
                 request["contract"] = json.load(f)
+            if options.kind == "rewrite":
+                # Give the adapter a lookup root without changing source paths
+                # used in descriptors and diagnostics.
+                request["project_root"] = str(project_dir)
         else:
             command = [binary, verb]
             if verb == "facet":
@@ -359,12 +451,12 @@ def verb_host(verb, args):
                     command.append(options.name)
 
         data = json.dumps(request).encode("utf-8")
-        proc = subprocess.run(command, input=data,
-                              stdout=subprocess.PIPE if verb == "build" else None)
-        if proc.returncode == 0 and verb == "build":
-            print(write_header(project_dir, options.output_dir, doc["name"], proc.stdout))
+        proc = subprocess.run(command, input=data, stdout=subprocess.PIPE if extension else None)
+        if proc.returncode == 0 and extension:
+            filename = doc["name"] + "_generated" + extension
+            print(write_artifact(project_dir, options.output_dir, filename, proc.stdout))
         return proc.returncode
-    except (OSError, ValueError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, RuntimeError) as exc:
         print("dynamo %s: error: %s" % (verb, exc), file=sys.stderr)
         return 1
 
@@ -378,7 +470,7 @@ def main(argv):
         return verb_init(args)
     if verb == "check":
         return verb_check(args)
-    if verb in ("build", "facet"):
+    if verb in ("build", "doc", "facet", "verify"):
         return verb_host(verb, args)
     if verb in PLANNED_VERBS:
         print("dynamo %s: planned but not implemented in this revision "

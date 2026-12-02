@@ -1,0 +1,15 @@
+{
+  "protocol": "dynamo.ssa-program.v1",
+  "ir": "gssa",
+  "entry": "entry",
+  "parameters": [{"id": "input", "type": "i8"}],
+  "blocks": [
+    {
+      "id": "entry",
+      "instructions": [
+        {"op": "add", "result": "next", "type": "i8", "args": ["input", {"imm": 1, "type": "i8"}]},
+        {"op": "ret", "args": ["next"]}
+      ]
+    }
+  ]
+}

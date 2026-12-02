@@ -82,7 +82,7 @@ Dynamo.toml + <ir>.h + CCAMR facet scripts + contracts
         |
         +--> Pebble adapters (planned; interop/PEBBLE_BINDINGS.yaml)
         |
-        +--> IR builders, verifiers, documentation (planned)
+        +--> C11 operation builders and structural checks; Markdown reference
         |
         +--> opt-in measurement (moonstone/mahak, profile "dynamo")
 ```

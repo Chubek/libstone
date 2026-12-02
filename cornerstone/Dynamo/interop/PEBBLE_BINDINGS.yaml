@@ -23,6 +23,14 @@ bindings:
     example: examples/02-graphical-ssa
 
   - pebble: headstone/SMTLIB2
+    facet: proof
+    adapter: host/src/ssa_compare.cpp
+    contract: dynamo.ssa-program.v1
+    trust: checked
+    usage: "Compare two structurally verified acyclic SSA endpoints by discharging a generated, bounded QF_BV obligation. Unsupported or unresolved comparisons report unknown."
+    example: examples/02-graphical-ssa
+
+  - pebble: headstone/SMTLIB2
     facet: synthesis
     adapter: host/src/adapters/synthesis.cpp
     contract: dynamo.contract.grammar.v1
@@ -36,6 +44,14 @@ bindings:
     contract: dynamo.ir.v1
     trust: verified
     usage: "SSA/CFG/CPS/ANF graph representations, term rewriting (librewrite), e-graphs and selection plans; a candidate fallback rewrite engine, not wired into host/src/adapters/rewrite.cpp in this revision (the rewrite facet binds to blackstone)"
+    example: examples/02-graphical-ssa
+
+  - pebble: firestone/libir
+    facet: control_plane
+    adapter: host/src/ssa_verify.cpp
+    contract: dynamo.ssa-program.v1
+    trust: checked
+    usage: "Structural verification of a typed SSA program via SimpleSSAGraph: control flow, types, definitions, dominance and phi predecessors. Reports program validity, not SMT proof or semantic equivalence."
     example: examples/02-graphical-ssa
 
   - pebble: blackstone

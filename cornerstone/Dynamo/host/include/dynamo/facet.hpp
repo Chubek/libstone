@@ -14,6 +14,9 @@ struct FacetRun {
     const Model &model;
     const FacetDescriptor &facet;
     std::string contract_json;
+    // Optional absolute project root for rewrite kernel lookup; empty preserves
+    // lookup through the working directory and absolute facet source paths.
+    std::string project_root = {};
 };
 
 // Truth conditions follow docs/02-semantic-facets.md and AGENTS.md section 7.

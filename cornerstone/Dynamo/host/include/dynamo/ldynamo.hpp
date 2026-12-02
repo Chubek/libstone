@@ -36,6 +36,12 @@ struct Operation {
     std::optional<std::string> result;
 };
 
+// Declaration metadata only; invariants are not checked against any graph.
+struct GraphicalProfile {
+    std::optional<std::string> node_type, edge_type;
+    std::vector<std::string> kinds, invariants, effects;
+};
+
 struct ProfileField;
 
 struct FunctionDeclaration {
@@ -62,6 +68,8 @@ struct FacetDescriptor {
     std::string serialized_ast; // CCAMR S-expression AST, including directives.
 };
 
+struct StackVmProfile;
+struct RegisterVmProfile;
 struct IrModel;
 
 // Immutable model. References returned by its accessors are tied to the
@@ -75,6 +83,10 @@ public:
     const std::string &kind() const noexcept;
     const std::vector<Operation> &operations() const noexcept;
     std::size_t operation_count() const noexcept;
+    // Null for non-graphical models; omitted lists are empty.
+    const GraphicalProfile *graphical_profile() const noexcept;
+    const StackVmProfile *stack_vm_profile() const noexcept;
+    const RegisterVmProfile *register_vm_profile() const noexcept;
     const std::string &control_ast() const noexcept;
     const std::vector<FacetDescriptor> &facets() const noexcept;
 
@@ -88,13 +100,14 @@ private:
 
     friend Model build(const Project &project);
     friend std::string emit_c11(const Model &model);
+    friend std::string emit_markdown(const Model &model);
 };
 
 // Parse and normalize the supported CCAMR declaration subset without executing
 // scripts or invoking backend engines. Invalid input throws std::runtime_error.
 Model build(const Project &project);
 
-// Emit a standalone, declaration-derived C11 metadata header.
+// Emit a standalone C11 header with operation metadata and structural helpers.
 std::string emit_c11(const Model &model);
 
 } // namespace dynamo

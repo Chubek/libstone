@@ -1,0 +1,14 @@
+{
+  "protocol": "dynamo.obligation.v1",
+  "id": "threeaddr.add-zero",
+  "ir": "threeaddr",
+  "facet": "proof",
+  "provenance": "authored",
+  "kind": "rewrite-correctness",
+  "source": "add(x, 0)",
+  "candidate": "copy(x)",
+  "logic": "QF_BV",
+  "expect": "unsat",
+  "smt": "(set-logic QF_BV)\n(declare-const x (_ BitVec 64))\n(assert (not (= (bvadd x (_ bv0 64)) x)))\n(check-sat)\n",
+  "assumptions": []
+}

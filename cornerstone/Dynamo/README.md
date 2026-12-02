@@ -9,10 +9,14 @@ to reimplement it: Firestone supplies IRs and rewriting engines, Wetstone and
 Weighstone supply analyses, Novostone and SMTLIB2 supply proofs, and Mahak
 supplies measurements.
 
-> **Status:** the standalone driver supports `init`, `check`, `build`, and
-> `facet`. The `ldynamo` host can generate a C11 operation-descriptor header
-> from a linear CCAMR profile and look up facet descriptors.
-> See [docs/STATUS.md](docs/STATUS.md) for the remaining roadmap.
+> **Status:** the standalone driver supports `init`, `check`, `build`,
+> `facet`, `verify`, and `doc`. `ldynamo` generates a C11 header with operation
+> descriptors and structural operation and program builders for linear CCAMR
+> profiles, and a Markdown reference for linear, graphical, stack-VM and
+> register-VM profiles. `verify` checks typed SSA, compares acyclic SSA rewrite
+> endpoints, or discharges an explicit SMT-LIB2 obligation. C++ hosts can also
+> evaluate the integer SSA subset with a step budget. See
+> [docs/STATUS.md](docs/STATUS.md) for supported scope and limitations.
 
 ## The idea in one paragraph
 
@@ -45,21 +49,16 @@ zero from which Dynamo recovers the semantics of a facet.
 ## A first look
 
 The smallest example is [examples/01-linear-3ac/](examples/01-linear-3ac/): a
-linear three-address IR with a constant-propagation analysis, a dead-code
-rewrite, a schema-validated contract set and a C11 ABI declaration. Its
+linear three-address IR with constant propagation, an add-zero rewrite,
+proof and synthesis requests, schema-validated contracts and a C11 ABI declaration. Its
 `README.md` says which parts are illustrative and which Pebbles it binds to.
 
 ```
 examples/01-linear-3ac/
 ├── Dynamo.toml
 ├── threeaddr.h
-├── facets/
-│   ├── analysis.threeaddr.lua
-│   └── rewrite.threeaddr.lua
-└── contracts/
-    ├── constants.schema.json
-    ├── constants.json
-    └── rewrites.sexp
+├── facets/                 IR and facet declarations in CCAMR Lua
+└── contracts/              data-plane documents and schemas
 ```
 
 The planned workflow, described in [docs/03-defining-an-ir.md](docs/03-defining-an-ir.md),
@@ -103,4 +102,5 @@ directory, run this from `cornerstone/Dynamo/`:
 ```sh
 "$build_dir/dynamo" build --output-dir "$build_dir/generated" examples/01-linear-3ac
 "$build_dir/dynamo" facet analysis examples/01-linear-3ac
+"$build_dir/dynamo" doc --output-dir "$build_dir/generated" examples/01-linear-3ac
 ```

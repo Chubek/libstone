@@ -1,0 +1,133 @@
+# 8. Verifying a typed SSA program
+
+`dynamo verify --program PATH [PROJECT_DIR]` checks one function in Dynamo's
+fixed, integer SSA interchange format. It loads a graphical project, validates
+the program document against the project's JSON Schema, and translates it to
+Firestone's `libir/SimpleSSAGraph`. This mode checks a concrete program, not the
+project's Lua callbacks or an SMT-LIB2 equivalence claim. Use `--contract`
+instead of `--program` to discharge a proof obligation.
+
+From the Dynamo directory, with `build_dir` pointing at the standalone build:
+
+```sh
+"$build_dir/dynamo" verify \
+  --program examples/02-graphical-ssa/contracts/ssa.diamond.json \
+  examples/02-graphical-ssa
+```
+
+The diamond branches to two blocks. Each arm defines a different value. A
+`phi` in the join selects the value for the incoming control-flow edge; the
+return uses the phi result. In `ssa.invalid-dominance.json`, the join instead
+uses a value defined on only one arm. That document passes schema validation
+but fails SSA verification: the definition does not dominate the use.
+
+`PATH` is absolute or relative to the working directory. It must name a
+schema-validated JSON document listed by the project's `data_plane.documents`
+glob in `contracts/`. For a program the host can read, the command prints a
+JSON report with `kind: "ssa-program"`, the project `name`, the Firestone
+`engine`, a Boolean `valid`, and `diagnostics`. A diagnostic has a `code` and
+`message`, plus a block identifier and zero-based instruction index where
+available. A valid program exits with status 0. An invalid program prints the
+report and exits nonzero; CLI, schema and input errors are reported separately.
+
+## The interchange format
+
+The schema is
+[examples/02-graphical-ssa/contracts/ssa.schema.json](../examples/02-graphical-ssa/contracts/ssa.schema.json).
+It checks document shape, not relationships between definitions, uses and
+blocks. The top-level object has these fields:
+
+| Field | Meaning |
+| --- | --- |
+| `protocol` | `dynamo.ssa-program.v1`. |
+| `ir` | Name of the selected graphical project. |
+| `entry` | ID of the entry block. |
+| `parameters` | Ordered array of `{id, type}` records. Parameters have definitions at function entry. |
+| `blocks` | Ordered array of `{id, instructions}` records. The entry is selected by ID, not array order. |
+
+An instruction has an `op` and, for value-producing operations, a `result`
+ID and `type`. Operand arguments belong in `args`; branch destinations belong
+in `targets`. A phi uses `incoming`, an array of `{block, value}` entries,
+rather than `args`. A value operand is a string naming an SSA value or an
+explicit integer literal `{ "imm": 42, "type": "i64" }`. Types are `i1`,
+`i8`, `i16`, `i32` and `i64`. An `i1` literal is `0` or `1`; wider literals
+must fit their signed width. These literal conventions do not make a claim
+about execution or arithmetic overflow.
+
+| Operation | Inputs and constraints |
+| --- | --- |
+| `const` | One literal of the result type. |
+| `copy` | One operand of the result type. |
+| `add`, `sub`, `mul` | Two operands of the result type. |
+| `eq` | Two operands of the same type; result is `i1`. |
+| `phi` | One incoming operand of the result type per predecessor, with no duplicate predecessor; phi instructions precede ordinary instructions. |
+| `jump` | One target, no value operands. |
+| `branch` | An `i1` condition and two distinct targets, true target first. |
+| `ret` | Zero or one operand, no targets. |
+
+Terminators have no result and must end each block. The entry block has no
+predecessors and cannot be a branch target. Values are defined once;
+a non-phi use must be dominated by its definition, including instruction
+order within the same block. A phi operand is used on its incoming edge, so
+its definition need only dominate the end of that predecessor. The verifier
+limits a program to 256 blocks and 4,096 parameters and instructions combined.
+
+This is a fixed, bounded SSA subset. The verifier does not interpret declared
+node kinds or effect names, execute instructions, validate a return signature,
+check arbitrary project invariants, or relate one program's behaviour to
+another's. The older `program.before.json` and `program.after.json` examples
+are a separate, illustrative rewrite contract, not inputs to this verifier.
+
+## Checking a rewrite candidate
+
+Pass `--against PATH` with `--program` to verify both endpoints and compare
+their return values. For example, from the Dynamo directory:
+
+```sh
+"$build_dir/dynamo" verify \
+  --program examples/02-graphical-ssa/contracts/ssa.compare-source.json \
+  --against examples/02-graphical-ssa/contracts/ssa.compare-equivalent.json \
+  examples/02-graphical-ssa
+```
+
+Both documents must meet the project contract rules above. If either fails
+SSA verification, the comparison reports source and candidate diagnostics and
+does not call the solver. Each endpoint must be a reachable, acyclic CFG with
+at most 16 blocks, 16 parameters, and 64 total instructions. Every `ret` must
+return one value, and all return sites must agree on its width. Ordered
+parameter widths and return widths must match across endpoints; SSA names
+need not. Loops, disconnected blocks, void returns and other unsupported
+cases yield `unknown` rather than a verdict about equivalence.
+
+The comparison gives `const` and `copy` their bit-vector values, interprets
+`add`, `sub` and `mul` modulo the result width, and gives `eq` the `i1` value
+`1` for equal operands and `0` otherwise. At a branch, the incoming path
+condition is split by the branch condition; `phi` selects the value on the
+taken predecessor edge, and the return is selected by the path that reaches
+it. These are fixed semantics, not semantics recovered from Lua. Dynamo builds a
+`QF_BV` obligation whose assertion says that the outputs differ on a shared
+positional input. An `unsat` result proves equivalence for all inputs under
+those rules. A `sat` result disproves it and can report a counterexample;
+solver limits are reported as `unknown`.
+
+The JSON response has `kind: "ssa-comparison"`, `name`, `source_diagnostics`,
+`candidate_diagnostics`, and `result`. `result` is `null` if either SSA check
+fails; otherwise it is the proof report. Only `proved` exits successfully.
+This is translation validation for two supplied endpoints. It does not
+produce a candidate, modify either program, or authorize an automatic rewrite.
+
+## Evaluating one input
+
+C++ hosts can call `dynamo::evaluate_ssa_program` from
+[`<dynamo/ssa_evaluate.hpp>`](../host/include/dynamo/ssa_evaluate.hpp). It first
+verifies the entire SSA program, then takes one unsigned bit pattern per
+parameter in declaration order. Bits above the declared width are rejected.
+Arithmetic wraps at the declared width; branches choose one successor and
+phis read all incoming values before updating any phi result.
+
+One step is charged per evaluated instruction, including phis and terminators.
+The smaller of the caller's budget and 100,000 steps is used. A return on the
+last allowed step succeeds; reaching the limit before a return gives
+`budget_exhausted` with no result. Evaluation supports loops under that limit
+and distinguishes a void return from failure. It checks just one concrete
+input, not equivalence, and executes neither Lua callbacks nor VM instructions.

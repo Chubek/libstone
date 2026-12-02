@@ -1,8 +1,8 @@
 # Dynamo documentation
 
-These are preliminary design documents. They specify Dynamo; they do not
-describe a working implementation. Every planned command, schema and API is
-marked as such, and the state of each part is recorded in [STATUS.md](STATUS.md).
+These documents describe the design and the currently supported subset.
+See [STATUS.md](STATUS.md) for what the standalone driver and host implement
+and what remains planned.
 
 ## Reading order
 
@@ -15,6 +15,7 @@ marked as such, and the state of each part is recorded in [STATUS.md](STATUS.md)
 | 5 | [05-interoperability.md](05-interoperability.md) | How does Dynamo bind to the other Pebbles? |
 | 6 | [06-verification.md](06-verification.md) | How do proof and synthesis use SMT-LIB2 and PCC? |
 | 7 | [07-benchmarking.md](07-benchmarking.md) | How is the Mahak profile used, and when? |
+| 8 | [08-ssa-programs.md](08-ssa-programs.md) | How does Dynamo verify a concrete typed SSA program? |
 | — | [STATUS.md](STATUS.md) | What exists, what is planned, what is open? |
 | — | [GLOSSARY.md](GLOSSARY.md) | What do the shared terms mean? |
 
@@ -37,7 +38,7 @@ repository-wide [PEBBLES.yaml](../../../PEBBLES.yaml).
 | Area | State |
 | --- | --- |
 | Concept, vocabulary, facet catalogue | Written here. |
-| Example projects | Written, illustrative. |
+| Example projects | `01-linear-3ac` exercises all four adapters; individual example READMEs distinguish working components from illustrative declarations. |
 | Pebble bindings | Written as a registry and adapter sketches. |
 | Mahak profile | Written and validated with `mahak validate`. |
-| Driver, TOML schema, `ldynamo`, generated IRs | Planned. |
+| Driver, TOML schema, `ldynamo`, generation | Standalone implementation; see [STATUS.md](STATUS.md) for its limits. |

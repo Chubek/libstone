@@ -1,106 +1,60 @@
 # Status and roadmap
 
-Dynamo includes a standalone driver and host library. This file records
-completion and open decisions for the implementation and example corpus.
+Dynamo builds as a standalone host library and driver. The implementation is
+progressive: it can inspect declarations and execute individual Pebble adapters,
+but it does not yet execute an IR's CCAMR Lua callbacks or compose the adapters
+into an automatic optimization pipeline.
 
 ## Completion
 
 | Area | State | Evidence |
 | --- | --- | --- |
-| Concept, vocabulary, two planes, four facets | Written | `01-architecture.md`, `GLOSSARY.md` |
-| Facet catalogue | Written | `02-semantic-facets.md` |
-| IR project specification (`Dynamo.toml`, ABI, facets, contracts) | Written; keys pinned as `dynamo.ir/v1` | `03-defining-an-ir.md`, `04-contracts.md` |
-| Worked example projects | Written, illustrative | `examples/` |
-| Pebble binding registry | Written | `interop/PEBBLE_BINDINGS.yaml` |
-| Interoperability design | Written | `05-interoperability.md` |
-| Verification and synthesis design | Written | `06-verification.md` |
-| Mahak profile | Written, validated and plannable | `moonstone/mahak/suites/dynamo-ir.json`; `mahak validate` and `mahak plan` succeed |
-| `dynamo init`, `dynamo-init.c` | Implemented | `driver/dynamo-init.c`, `driver/build.sh`, `driver/README.md`; 21 checks in `driver/tests/run.sh` pass |
-| `ldynamo` host library | Implemented for linear control-plane declarations | `host/include/`, `host/src/`, `01-architecture.md` |
-| `Dynamo.toml` schema | Implemented, pinned `dynamo.ir/v1` | `driver/schema/dynamo-ir-v1.schema.json`; enforced by `dynamo check` |
-| Data-plane contract validator | Implemented | `tools/validator/` (valijson); invoked by `dynamo check` |
-| Driver verbs | `init`, `check`, linear `build`, and facet descriptor lookup implemented; `verify`, `bench`, `doc` planned | `03-defining-an-ir.md` §3.7; `driver/dynamo` |
-| Generated IR artifacts | C11 operation-descriptor header for linear IRs; execution, builders, verifiers, and documentation planned | `host/src/emit_c11.cpp` |
-| CMake targets | Standalone host, driver companions, and tests | `host/CMakeLists.txt` |
-| Driver test suite | Written, passing | `driver/tests/run.sh` (21 checks) |
-| Validation gates (`AGENTS.md` §8) | Implemented, passing | `tools/gates/dynamo-gates.sh` (12 checks: JSON tooling, YAML registries, Pebble paths, link check, conformance run) |
-| Validator test suite | Written, passing | `tools/validator/tests/run-tests.sh` (14 checks) |
-| Analysis facet adapter | Implemented against real Wetstone SCCP | `host/src/adapters/analysis.cpp`, `host/tests/analysis_test.cpp` |
-| Synthesis facet adapter | Implemented against real `headstone/SMTLIB2` (bounded CEGIS enumeration, per-candidate equivalence check) | `host/src/adapters/synthesis.cpp`, `host/tests/synthesis_test.cpp`; `examples/06-smt-superopt/contracts/grammar.json` |
-| Rewrite facet adapter | Implemented against real `blackstone` (`blackstone.h` C API + `lrewrite` kernels over a single-block SSA lift) | `host/src/adapters/rewrite.cpp`; `examples/01-linear-3ac/contracts/rewrites.json` |
-
-**Checks run in this revision:** `python3 -m json.tool` over the Mahak suite
-and over `driver/schema/dynamo-ir-v1.schema.json`; `mahak validate` and
-`mahak plan` on the suite; a JSON parse of the example contracts;
-`driver/tests/run.sh` (21 checks: init, scaffold IPC, schema rejections,
-`dynamo check` over every example); the data-plane validator
-(`tools/validator`) run through `dynamo check` on every example. The standalone CTest suite passes (6/6),
-including generating the `01-linear-3ac` header
-and compiling and running a C11 consumer of its operation descriptors. The
-analysis facet now runs against real Wetstone (`wetstone::df::sccp`); the
-synthesis facet runs against real `headstone/SMTLIB2`, and
-`dynamo facet synthesis --run --contract
-examples/06-smt-superopt/contracts/grammar.json examples/06-smt-superopt`
-reports `proved` for the candidate `ADDI(x, 1)`. The rewrite facet runs
-against real Blackstone: `dynamo facet rewrite --run --contract
-examples/01-linear-3ac/contracts/rewrites.json examples/01-linear-3ac`, run from
-the repository root with no environment variable, reports `status: applied`,
-`changed: true` and rewrites the `add`-zero program to `copy` via the `add_zero`
-kernel. The contract's `"kernels": "blackstone/kernels"` is resolved relative to
-the working directory and its ancestors, so no absolute machine path is baked
-in. Benchmarks remain unrun.
-
-Phase 2 exit condition status: `dynamo check` passes all six example
-projects, with schema validation, referenced-file checks and the data-plane
-contract validator (`tools/validator`) all live.
-
-Phase 4 exit condition status: met. `dynamo facet <kind> --run --contract
-...` returns a real result from a real Pebble for each of the four facets, and
-the CTest suite exercises each adapter:
-
-| Facet | Command (run from the repository root) | Result |
-| --- | --- | --- |
-| analysis | `dynamo facet analysis --run --contract examples/01-linear-3ac/contracts/constants.json examples/01-linear-3ac` | `complete`; Wetstone SCCP facts `r0=2 r1=40 r2=top r3=bottom` |
-| rewrite | `dynamo facet rewrite --run --contract examples/01-linear-3ac/contracts/rewrites.json examples/01-linear-3ac` | `applied`; `add`→`copy` via the `add_zero` kernel |
-| proof | `dynamo facet proof --run --contract examples/02-graphical-ssa/contracts/obligation.json examples/02-graphical-ssa` | `proved`; negated goal `unsat` on `headstone/SMTLIB2` |
-| synthesis | `dynamo facet synthesis --run --contract examples/06-smt-superopt/contracts/grammar.json examples/06-smt-superopt` | `proved`; candidate `ADDI(x, 1)` |
-
-The standalone CTest suite passes 6/6 (`dynamo.ccamr-ingest`, `dynamo.model`,
-`dynamo.analysis`, `dynamo.proof`, `dynamo.synthesis`, `dynamo.integration`).
+| IR project specification | Pinned as `dynamo.ir/v1` | [Defining an IR](03-defining-an-ir.md), `driver/schema/dynamo-ir-v1.schema.json` |
+| Driver and contract validation | `init`, `check`; valijson validates project JSON contracts | [Driver](../driver/README.md), `tools/validator/` |
+| `ldynamo` | Normalizes linear operation signatures and graphical node and edge types, kinds, invariant names and effect names. Indexes facet descriptors without running Lua. | `host/src/model.cpp`, `dynamo.model`, `dynamo.graph-model` |
+| C11 generation | `build` emits operation and fixed-capacity program builders and structural verifiers for linear profiles. They check bounds, opcode, arity and presence of operand handles, not operand types, effects or control flow. | `host/src/emit_c11.cpp`, `dynamo.builder`, `dynamo.program` |
+| VM control planes | `stack_vm` preserves state, instruction encodings and stack effects; `register_vm` preserves register state, operation names and lifting declarations. Neither executes a VM. | `dynamo.stack-vm`, `dynamo.register-vm`, `dynamo.vm-cli` |
+| Markdown generation | `doc` writes a reference for linear, graphical and VM profiles without executing their declarations. | `host/src/documentation.cpp`, `dynamo.documentation`, `dynamo.vm-cli` |
+| Analysis facet | Wetstone SCCP | `host/src/adapters/analysis.cpp`, `dynamo.analysis` |
+| Rewrite facet | Blackstone kernels over a single-block SSA lift | `host/src/adapters/rewrite.cpp`, `dynamo.e2e` |
+| Proof facet | `verify --contract` discharges an explicit schema-validated JSON obligation on `headstone/SMTLIB2`. Only `proved` exits successfully. This verdict concerns the supplied obligation, not the whole IR. | `host/src/adapters/proof.cpp`, `dynamo.proof`, `dynamo.verify-cli` |
+| Typed SSA programs | `verify --program` checks concrete integer SSA programs with Firestone: terminators, branch targets, single assignment, dominance, types and phi edges. | [SSA format and verifier](08-ssa-programs.md), `dynamo.ssa`, `dynamo.ssa-cli` |
+| SSA translation validation | `verify --program ... --against ...` checks integer return-value equivalence on bounded acyclic CFGs, including branches and phis. It does not generate or adopt rewrites. | [Checking a rewrite candidate](08-ssa-programs.md#checking-a-rewrite-candidate), `dynamo.ssa-compare`, `dynamo.ssa-compare-cli` |
+| Concrete SSA evaluation | The C++ API evaluates verified integer SSA at one input. Loops are supported under an explicit step budget. | [Evaluating one input](08-ssa-programs.md#evaluating-one-input), `dynamo.ssa-evaluate` |
+| Synthesis facet | Bounded enumeration and candidate equivalence checking on `headstone/SMTLIB2` | `host/src/adapters/synthesis.cpp`, `dynamo.synthesis` |
+| Worked example | [01-linear-3ac](../examples/01-linear-3ac/README.md) uses all four adapters with separate contracts and generates documentation. The rewrite proof models add-zero; the synthesis request is independent. The CLI workflow is also exercised from outside the checkout. | `dynamo.e2e`, `dynamo.integration`, `dynamo.workflow-cli` |
+| Mahak profile | Defined; measurement is opt-in. The `bench` driver verb is planned. | [Benchmarking](07-benchmarking.md) |
 
 ## Roadmap
 
-| Phase | Deliverable | Exit condition |
+| Phase | Deliverable | Evidence or remaining work |
 | --- | --- | --- |
-| 1 | Specification, glossary, facet catalogue, example corpus, Pebble bindings, Mahak profile | This revision. |
-| 2 | `Dynamo.toml` schema, `dynamo init`, `dynamo-init.c`, contract validator on `valijson` | `dynamo check` validates every example project. |
-| 3 | `ldynamo` host: CCAMR embedding, AST ingestion, facet dispatch, C11 ABI emission | One example builds a generated IR from its facet scripts. |
-| 4 | Pebble adapters for analysis, rewrite, proof and synthesis | Each of the four facets runs against a real Pebble. |
-| 5 | IR builders, verifiers, documentation generator, executed end-to-end test | A test builds, analyses, rewrites, verifies and documents one IR. |
+| 1 | Specification, glossary, facet catalogue, examples, Pebble bindings, Mahak profile | [Documentation map](README.md) |
+| 2 | Project schema, `init`, `check`, contract validator | All six example projects are covered by the conformance suite. |
+| 3 | CCAMR ingestion, descriptor dispatch, C11 emission | `dynamo.integration` builds a generated header and compiles a C11 consumer. |
+| 4 | Four Pebble adapters | Each facet runs against a real Pebble, covered by `dynamo.e2e`. |
+| 5 | Builders, verifiers, documentation and an executed example | Worked examples exercise structural linear builders, typed SSA verification, acyclic translation validation, bounded concrete SSA evaluation and explicit SMT-LIB2 obligations. VM execution, automatic SSA rewriting and project-defined invariant verification remain open. |
 
 ## Open decisions
 
-1. **TOML schema version.** **Resolved:** pinned as `dynamo.ir/v1`. The key
-   set in `03-defining-an-ir.md` §3.2 is the contract, with one addition:
-   the optional `[data_plane] homoiconic` key (a string path) already used
-   by example 03. The pinned JSON Schema lives at
-   `driver/schema/dynamo-ir-v1.schema.json` and is enforced by `dynamo check`.
-2. **Facet ABI.** Phase 3 reads returned tables statically and indexes
+1. **TOML schema version.** **Resolved:** `dynamo.ir/v1`. The manifest keys in
+   [Defining an IR](03-defining-an-ir.md) include the optional
+   `[data_plane] homoiconic` path used by example 03.
+2. **Facet ABI.** Dynamo reads returned tables statically and indexes
    descriptors by kind and name. The backend callback ABI remains open.
 3. **Contract schema URIs.** Whether `$id` values are URNs, repository-relative
    paths or URLs, and where versioned schemas are stored.
-4. **Normalised control-plane model.** The initial linear model preserves
-   operation order, uses operation names as identifiers, and carries ordered
-   operands and optional result types. Models for other IR kinds remain open.
-5. **Driver CLI.** **Resolved:** the §3.7 verb table is final for v1:
-   `init`, `check`, `build`, `facet`, `verify`, `bench`, `doc`. `build` and
-   `facet` currently cover linear descriptors; `verify`, `bench`, and `doc`
-   remain planned.
+4. **Normalised control-plane model.** The linear model preserves operation
+   order and uses names as identifiers; it carries ordered operands and optional
+   result types. The graphical model supports declaration inspection; richer
+   graph semantics remain open. Stack and register VM declarations are
+   normalised, but tree and custom control-plane models remain open.
+5. **Driver CLI.** **Resolved:** the v1 verbs are `init`, `check`, `build`,
+   `facet`, `verify`, `bench`, `doc`. Only `bench` is reserved but unimplemented.
 6. **Adapter trust levels.** What evidence upgrades an `external` adapter to
    `checked`, and who records it.
 7. **Measurement integration.** Which driver verbs emit `MAHAK-METRIC` records
    and how cost contracts are versioned.
 
-Resolve one decision here, then update the affected examples, bindings and
-documents in the same change. Do not let an example silently adopt a different
-answer.
+Resolve decisions here and update the affected examples, bindings and documents
+in the same change.

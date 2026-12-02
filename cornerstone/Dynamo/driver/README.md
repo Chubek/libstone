@@ -12,7 +12,7 @@ ctest --test-dir "$build_dir" --output-on-failure
 "$build_dir/dynamo" --help
 ```
 
-The standalone build uses CMake, a C11/C++17 toolchain, pkg-config and
+The standalone build uses CMake, a C11/C++20 toolchain, pkg-config and
 JsonCpp development files. The driver requires Python 3.11 or newer and
 its `jsonschema` package. CCAMR and valijson come from the checkout.
 For the original `init`/`check` workflow, `sh driver/build.sh` still
@@ -25,9 +25,12 @@ runs the Phase 2 regression tests.
 | --- | --- | --- |
 | `dynamo init [--scaffold-script SCRIPT] [--name NAME] [--ir-kind KIND] [--version VERSION] [--description DESC] [DIR]` | Implemented | Writes `DIR/Dynamo.toml` (default: current directory), refusing to overwrite an existing file. |
 | `dynamo check [PROJECT_DIR ...]` | Implemented | Validates each project's `Dynamo.toml` and data plane; exits nonzero on any failure. |
-| `dynamo build [--output-dir DIR] [PROJECT_DIR]` | Phase 3 | Normalizes a linear control plane and emits a C11 descriptor header. |
-| `dynamo facet <analysis\|rewrite\|proof\|synthesis> [--name NAME] [PROJECT_DIR]` | Phase 3 | Dispatches to one kind of normalized facet descriptors. |
-| `dynamo verify`, `dynamo bench`, `dynamo doc` | Planned | Reserved by the pinned v1 verb table (docs/03 §3.7). |
+| `dynamo build [--output-dir DIR] [PROJECT_DIR]` | Implemented | Normalizes a linear control plane and emits a C11 header with operation descriptors and structural builders. |
+| `dynamo facet <analysis\|rewrite\|proof\|synthesis> [--name NAME] [PROJECT_DIR]` | Implemented | Lists normalized facet descriptors; `--run --contract PATH` executes a facet. |
+| `dynamo verify --contract PATH [--name NAME] [PROJECT_DIR]` | Implemented | Discharges one schema-validated proof obligation and exits successfully only if it is proved. |
+| `dynamo verify --program PATH [--against CANDIDATE] [PROJECT_DIR]` | Implemented | Checks typed SSA with Firestone. With `--against`, also checks return-value equivalence for supported acyclic CFGs via SMT-LIB2. |
+| `dynamo doc [--output-dir DIR] [PROJECT_DIR]` | Implemented | Emits a Markdown reference generated from the normalized IR. |
+| `dynamo bench` | Planned | Reserved by the pinned v1 verb table (docs/03 §3.7). |
 
 ## `dynamo init` and the dynamo-init boundary
 
@@ -82,28 +85,61 @@ For every project directory, in order:
 If `benchmark.enabled` is true a note reminds that measurement is opt-in
 only (docs/07-benchmarking.md); it is not an error.
 
-## `dynamo build` and `dynamo facet`
+## Host commands
 
-Both use the same manifest and referenced-file checks, require the existing
-data-plane validator, and pass the project sources to `ldynamo`. The Phase 3
-path requires JSON contracts and schemas under `contracts/`, which is the
-validator's project scope. Other contract formats have the same limits as
-in `dynamo check`. The selected control plane must be linear, and `ir.profile`
-and `control_plane.entry` must resolve to the same file.
+`build`, `facet`, `verify` and `doc` use the same manifest and referenced-file
+checks, require the data-plane validator, and pass the project sources to
+`ldynamo`. JSON contracts and schemas are validated under `contracts/`.
+Other contract formats have the same limits as in `dynamo check`.
+`ir.profile` and `control_plane.entry` must resolve to the same file.
 
 `dynamo build` writes `<name>_generated.h` and prints its path. Specify an
 output directory outside the source project, or omit `--output-dir` to get
 a fresh temporary directory. The generated header provides the operation
 descriptors recovered from the CCAMR Lua declaration. It can be included
-alongside the authored `[abi].header`.
+alongside the authored `[abi].header`. The generated `<prefix>_build_operation`
+and `<prefix>_verify_operation` helpers check the opcode (an index in the
+current descriptor table), operand arity and presence. Instances borrow the
+operands from the caller. The `<prefix>_init_program`,
+`<prefix>_append_operation` and `<prefix>_verify_program` helpers manage a
+fixed-capacity sequence backed by a caller-owned array. Append checks all
+live instances before adding a new one and leaves the array and count
+unchanged on rejection. These are structural checks, not type, effect or
+control-flow checks; the helpers allocate nothing and execute no IR.
+
+`dynamo doc` follows the same output rules and writes `<name>_generated.md`.
+It describes operations and facets without executing them. For graphical
+profiles it also lists node and edge types, kinds, invariants and effects as
+declared; it does not check whether a graph obeys them. The stack-VM and
+register-VM references likewise report declarations, not VM execution or
+binary lifting.
 
 `dynamo facet` prints a JSON array with descriptor kind, name, IR, form
 and source path. `--name` selects a profile by name within the chosen kind;
 when a profile omits a name its script basename without `.lua` is used.
-A missing kind or name is an error. This dispatch inspects declarations
-without running CCAMR Lua callbacks or Pebble adapters.
+A missing kind or name is an error. Listing inspects the declarations without
+running CCAMR Lua callbacks or Pebble adapters. For a Blackstone rewrite, run
+from the checkout or pass the example's absolute project path. For a relative
+kernel directory, the adapter searches the working directory and its ancestors
+before falling back to the project and its ancestors. The contract path itself
+is resolved from the working directory.
 
-Both commands default to the current project directory. The build directory
+`dynamo verify --contract` requires a project JSON proof obligation and an unambiguous
+proof profile. Pass a path relative to the working directory or an absolute
+path; the document must be declared by `data_plane.documents` and validated
+in the project's `contracts/` directory. Use `--name` to select a profile when there is more than one.
+The command prints the proof result as JSON and returns nonzero for a verdict
+other than `proved`. It checks the supplied SMT-LIB2 obligation, not the
+correctness of the entire IR or the equivalence of arbitrary programs.
+
+`dynamo verify --program` uses the same path and validation rules, but takes
+one JSON program and does not select or run a proof facet. It reports `valid`
+and Firestone-backed diagnostics for the supported SSA subset. Add `--against`
+to compare two project SSA contracts; only a `proved` equivalence succeeds.
+The contract and program modes are mutually exclusive. See
+[Verifying a typed SSA program](../docs/08-ssa-programs.md).
+
+These commands default to the current project directory. The build directory
 contains the driver entry and its `dynamo-host` companion;
 `DYNAMO_HOST_BINARY` can select an alternate companion.
 
@@ -111,7 +147,7 @@ contains the driver entry and its `dynamo-host` companion;
 
 | File | Purpose |
 | --- | --- |
-| `dynamo` | Driver entry (`init`, `check`, `build`, `facet`). |
+| `dynamo` | Driver entry (`init`, `check`, `build`, `facet`, `verify`, `doc`). |
 | `dynamo-init.c` | C11 wrapper implementing `dynamo init` (POSIX process/pipe interfaces for the IPC boundary). |
 | `build.sh` | Standalone `cc` build of the wrapper; no CMake target (AGENTS.md §8). |
 | `schema/dynamo-ir-v1.schema.json` | The pinned `dynamo.ir/v1` schema. |

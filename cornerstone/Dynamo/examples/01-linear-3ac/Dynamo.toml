@@ -1,9 +1,7 @@
-# Illustrative Dynamo project. The TOML schema is specified in
-# docs/03-defining-an-ir.md and is not implemented by a driver yet.
 schema = "dynamo.ir/v1"
 name = "threeaddr"
 version = "0.1.0"
-description = "Linear three-address code with constant propagation and dead-code elimination"
+description = "Linear three-address code with constant propagation, add-zero rewriting, proof and bounded synthesis"
 
 [ir]
 kind = "linear"
@@ -24,8 +22,8 @@ documents = "contracts/*"
 [facets]
 analysis = ["facets/analysis.threeaddr.lua"]
 rewrite = ["facets/rewrite.threeaddr.lua"]
-proof = []
-synthesis = []
+proof = ["facets/proof.threeaddr.lua"]
+synthesis = ["facets/synthesis.threeaddr.lua"]
 
 [benchmark]
 enabled = false

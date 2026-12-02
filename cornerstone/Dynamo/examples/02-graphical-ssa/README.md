@@ -1,14 +1,81 @@
 # 02 — Graphical SSA with a proof obligation
 
-**Status: illustrative.** No driver, solver or generator has run these files.
-The certificate verdict is deliberately `unknown`, not `proved`.
+**Status: structural SSA verification, bounded SSA translation validation,
+and explicit SMT-LIB2 obligation checking are implemented.** The Lua facet
+callbacks, legacy graph endpoints, C11 ABI declaration and proof-carrying
+certificate are illustrative. Verification does not run the Lua callbacks.
 
-## What it demonstrates
+## Verify an SSA program
 
-A **graphical** control plane whose rewrite facet is gated by a proof facet.
-The example shows the full chain: a rewrite rule states preconditions and a
-preservation contract; a proof facet emits an SMT-LIB2 refinement obligation;
-the result is a proof-carrying certificate with an explicit verdict.
+From `cornerstone/Dynamo/`, with `build_dir` pointing to the standalone build
+(see the [driver README](../../driver/README.md)):
+
+```sh
+project=examples/02-graphical-ssa
+"$build_dir/dynamo" check "$project"
+"$build_dir/dynamo" verify --program "$project/contracts/ssa.diamond.json" "$project"
+"$build_dir/dynamo" verify --program "$project/contracts/ssa.invalid-dominance.json" "$project"
+```
+
+Both fixtures pass `check`: [ssa.schema.json](contracts/ssa.schema.json)
+governs them by dotted prefix, and schema validation does not establish SSA
+validity. `--program` takes a path relative to the working directory or an
+absolute path. It must select a JSON document in the project's `contracts/`
+directory covered by `data_plane.documents`.
+
+The diamond branches to `left` on true and `right` on false. The `i32` phi in
+`join` merges the two branch-local definitions on their incoming edges. The
+first `verify` exits 0 and prints this JSON report:
+
+```json
+{"kind":"ssa-program","name":"gssa","engine":"firestone/libir/SimpleSSAGraph","valid":true,"diagnostics":[]}
+```
+
+The second `verify` exits 1 and prints the same report fields with
+`"valid": false` and a `dominance` diagnostic for block `join`, instruction `0`: the
+`ret` uses `left_value` directly, but the definition does not dominate `join`
+because execution can reach it from `right`. Diagnostics carry `code` and
+`message`, plus `block` and a zero-based `instruction` position when
+applicable. Malformed input and contract validation failures produce stderr
+errors instead of a JSON validity report.
+
+The verifier checks a fixed structural subset: typed parameters and values,
+integer immediates (`i1` uses `0` or `1`; `i8`, `i16`, `i32` and `i64`
+literals are signed),
+`const`, `copy`, `add`, `sub`, `mul`, `eq`, `phi`, `jump`, `branch` and `ret`.
+It checks control flow, unique definitions, types, dominance and phi inputs
+on predecessor edges. `--program` by itself does not evaluate programs,
+model effects, enforce a return signature, or prove program equivalence.
+
+## Compare two verified SSA programs
+
+With the same working directory and variables:
+
+```sh
+"$build_dir/dynamo" verify --program "$project/contracts/ssa.compare-source.json" \
+  --against "$project/contracts/ssa.compare-equivalent.json" "$project"
+"$build_dir/dynamo" verify --program "$project/contracts/ssa.compare-source.json" \
+  --against "$project/contracts/ssa.compare-different.json" "$project"
+```
+
+Both paths must select declared project JSON contracts. The source returns
+`x + 0` for an `i8` input. The first candidate copies its input, which has a
+different name; parameters are matched by position, not name. The second
+candidate adds one instead. Dynamo verifies each SSA program with Firestone,
+then generates a bounded QF_BV obligation with no assumptions. The first
+comparison is `proved` (exit 0); the second is `disproved` with a
+counterexample (nonzero exit).
+
+The comparison admits bounded acyclic programs, including branches, phi
+nodes and multiple return sites. Arithmetic wraps and `eq` produces an `i1`.
+The programs must have matching ordered parameter widths and all return sites
+must return one value of the same width. A valid but unsupported program pair, or a solver limit, yields
+`unknown`. The `ssa-comparison` report separates `source_diagnostics` from
+`candidate_diagnostics`; `result` is null if either program fails SSA
+verification. This is **translation validation** of two supplied programs,
+not execution or automatic rewriting or adoption of a candidate.
+
+## Contracts and declarations
 
 | File | Role |
 | --- | --- |
@@ -22,8 +89,10 @@ the result is a proof-carrying certificate with an explicit verdict.
 | `contracts/refinement.smt2` | The SMT-LIB2 obligation. |
 | `contracts/obligation.schema.json`, `obligation.json`, `obligation.disproved.json` | `dynamo.obligation.v1` input contracts the proof adapter discharges (a `proved` and a `disproved` case). |
 | `contracts/certificate.schema.json`, `certificate.json` | Proof-carrying output with `verdict: unknown`. |
-| `contracts/program.before.json`, `program.after.json` | The two graph endpoints of the obligation. |
-| `contracts/program.schema.json` | Schema governing both graph endpoints. |
+| `contracts/program.before.json`, `program.after.json` | Illustrative graph endpoints, not `--program` inputs. |
+| `contracts/program.schema.json` | Legacy schema governing both graph endpoints. |
+| `contracts/ssa.schema.json`, `ssa.diamond.json`, `ssa.invalid-dominance.json` | Structural SSA contract and two inputs for `verify --program`. |
+| `contracts/ssa.compare-source.json`, `ssa.compare-equivalent.json`, `ssa.compare-different.json` | Single-block SSA contracts for `verify --program … --against …`: add zero, copy, and add one. |
 
 ## Pebbles bound
 
@@ -34,22 +103,22 @@ the result is a proof-carrying certificate with an explicit verdict.
 | Proof | `headstone/SMTLIB2`, `novostone/PCC`, `wetstone/verification` |
 | Data plane | `third_party/valijson` |
 
-## Truth conditions
+## Check a separate proof obligation
 
-`certificate.json` records `unknown` because no solver has discharged the
-obligation in this revision. A timeout, an exhausted budget or an unavailable
-checker stays `unknown`; it never becomes `proved`. Only a replayed obligation
-may upgrade it. The `trusted assumption` verdict exists for declared inputs to
-a proof, not for discharged ones.
-
-## Planned workflow
+With the same working directory and variables:
 
 ```sh
-dynamo check
-dynamo build
-dynamo facet rewrite --contract contracts/rewrites.json --verify
-dynamo verify --certificate contracts/certificate.json
+"$build_dir/dynamo" verify --contract "$project/contracts/obligation.json" "$project"
+"$build_dir/dynamo" verify --contract "$project/contracts/obligation.disproved.json" "$project"
 ```
+
+These commands print `kind: proof` reports with `result.verdict` of `proved`
+(exit 0) and `disproved` (exit 1), respectively. They check the supplied
+SMT-LIB2 obligations, not the structural SSA fixtures or the equivalence of
+the legacy graph endpoints. The illustrative `certificate.json` stays
+`unknown` and is not read or updated by either command. A timeout, an
+exhausted budget or an unavailable checker must not become `proved`;
+`trusted assumption` is for declared assumptions, not discharged obligations.
 
 Benchmarking is disabled. `dynamo-ir.json` uses this project's `Dynamo.toml`
 and `rewrites.json` as fixtures when a user asks for measurements.

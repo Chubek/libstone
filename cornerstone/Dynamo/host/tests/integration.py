@@ -90,7 +90,17 @@ int main(void)
     rewrite = json.loads(run("facet", "rewrite", "--name", "rewrite.threeaddr"))
     assert [profile["name"] for profile in rewrite] == ["rewrite.threeaddr"]
     run("facet", "analysis", "--name", "absent", error="no analysis facet named 'absent'")
-    run("facet", "proof", error="no proof facet")
+    run("facet", "proof", "--name", "absent", error="no proof facet named 'absent'")
+    proof = json.loads(run("verify", "--contract", "contracts/obligation.json"))
+    assert proof["kind"] == "proof" and proof["result"]["verdict"] == "proved"
+
+    reference = Path(run("doc", "--output-dir", output))
+    assert reference == output / "threeaddr_generated.md"
+    markdown = reference.read_text(encoding="utf-8")
+    assert "threeaddr" in markdown and "ThreeAddr.Value" in markdown
+    assert "analysis.threeaddr" in markdown and str(project) not in markdown
+    assert Path(run("doc")).read_bytes() == reference.read_bytes()
+    run("doc", "--output-dir", project / "generated", error="outside the source project")
 
     control = project / "facets" / "ir.threeaddr.lua"
     source = control.read_text(encoding="utf-8")
@@ -98,6 +108,9 @@ int main(void)
     run("build", "--output-dir", output)
     updated = explicit.read_bytes()
     assert updated != expected and b'"sub"' in updated
+    run("doc", "--output-dir", output)
+    revised_reference = reference.read_text(encoding="utf-8")
+    assert revised_reference != markdown and "sub" in revised_reference
 
     manifest = project / "Dynamo.toml"
     original_manifest = manifest.read_text(encoding="utf-8")
@@ -109,7 +122,9 @@ int main(void)
     contract = project / "contracts" / "constants.json"
     contract.write_text('{"unknown": true}', encoding="utf-8")
     run("build", "--output-dir", output, error="contract validator reported")
+    run("doc", "--output-dir", output, error="contract validator reported")
     assert explicit.read_bytes() == updated
+    assert reference.read_text(encoding="utf-8") == revised_reference
     shutil.copyfile(example / "contracts" / "constants.json", contract)
 
     facet = project / "facets" / "analysis.threeaddr.lua"

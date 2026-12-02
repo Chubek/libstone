@@ -2,10 +2,10 @@
 
 A Dynamo IR project is a directory with four kinds of files. This chapter
 specifies them; the projects under [../examples/](../examples/README.md)
-instantiate them. `dynamo init`, `dynamo-init.c` and `dynamo check` are
-**implemented** — see [../driver/](../driver/README.md) — while the remaining
-driver verbs in §3.7 and the `ldynamo` host are **planned**. The example
-files are **illustrative** and have not been executed.
+instantiate them. The [driver README](../driver/README.md) describes the
+working commands; see [STATUS.md](STATUS.md) for what the host supports.
+Individual example READMEs distinguish tested fixtures from illustrative
+interfaces.
 
 ## 3.1 The minimum required set
 
@@ -202,8 +202,9 @@ supported forms of each implemented command.
 | --- | --- | --- |
 | `dynamo init [--scaffold-script]` | Create a clean `Dynamo.toml` project. | Implemented ([../driver/](../driver/README.md)) |
 | `dynamo check` | Validate the TOML manifest and referenced paths; invoke the data-plane validator when available. | Implemented |
-| `dynamo build [--output-dir DIR] [PROJECT_DIR]` | Normalise a linear control plane and emit a C11 operation-descriptor header. | Implemented for linear profiles |
-| `dynamo facet <analysis\|rewrite\|proof\|synthesis> [--name NAME] [PROJECT_DIR]` | Report normalised facet descriptors. | Descriptor lookup implemented; backend execution planned |
-| `dynamo verify` | Discharge obligations and classify verdicts. | Planned |
+| `dynamo build [--output-dir DIR] [PROJECT_DIR]` | Emit C11 operation descriptors, an operation builder and a structural verifier. | Implemented |
+| `dynamo facet <analysis\|rewrite\|proof\|synthesis> [--name NAME] [PROJECT_DIR]` | Report normalised facet descriptors; `--run --contract PATH` invokes the selected backend. | Implemented |
+| `dynamo verify --contract PATH [--name NAME] [PROJECT_DIR]` | Discharge a proof obligation and classify its verdict. | Implemented for explicit project JSON obligations |
+| `dynamo verify --program PATH [--against CANDIDATE] [PROJECT_DIR]` | Verify a typed SSA program; optionally compare its output with a candidate. | Implemented for the [integer SSA subset](08-ssa-programs.md); comparison is limited to acyclic CFGs |
 | `dynamo bench` | Run the Mahak profile, only when explicitly requested. | Planned |
-| `dynamo doc` | Emit reference documentation for the generated IR. | Planned |
+| `dynamo doc [--output-dir DIR] [PROJECT_DIR]` | Emit Markdown reference documentation for the normalised IR. | Implemented |

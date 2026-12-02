@@ -1,0 +1,16 @@
+{
+  "ir": "threeaddr",
+  "facet": "synthesis",
+  "provenance": "authored",
+  "instructions": ["add"],
+  "semantics": {
+    "add": { "op": "add", "kind": "reg_imm" }
+  },
+  "bounds": { "max_instructions": 1, "max_expression_depth": 2 },
+  "immediates": [0, 1],
+  "equivalence": {
+    "bit_width": 8,
+    "inputs": ["x"],
+    "source": "(bvadd (_ bv1 8) x)"
+  }
+}

@@ -1,7 +1,6 @@
--- Illustrative rewrite facet: dead-code elimination over a linear IR.
+-- Blackstone runs add-zero; the drop-dead rule remains illustrative.
 -- {!dynamo.facet#rewrite:(threeaddr)}
 -- {!dynamo.binds#blackstone:(kernels)}
--- {!dynamo.requires#analysis:(constants)}
 -- {!dynamo.preserves#cfg:(true)}
 
 local profile = {

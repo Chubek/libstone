@@ -31,10 +31,18 @@ endif()
 
 add_library(ldynamo STATIC
   src/ccamr_ingest.cpp
+  src/documentation.cpp
   src/emit_c11.cpp
   src/facet.cpp
   src/ldynamo.cpp
   src/model.cpp
+  src/register_vm.cpp
+  src/ssa_bitvectors.cpp
+  src/ssa_compare.cpp
+  src/ssa_evaluate.cpp
+  src/ssa_parse.cpp
+  src/ssa_verify.cpp
+  src/stack_vm.cpp
   src/adapters/analysis.cpp
   src/adapters/rewrite.cpp
   src/adapters/proof.cpp
@@ -79,6 +87,19 @@ if(BUILD_TESTING)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   set(linear_example "${CMAKE_CURRENT_SOURCE_DIR}/../examples/01-linear-3ac")
 
+  set(graphical_example "${CMAKE_CURRENT_SOURCE_DIR}/../examples/02-graphical-ssa")
+  set(stack_example "${CMAKE_CURRENT_SOURCE_DIR}/../examples/03-stack-vm")
+  set(register_example "${CMAKE_CURRENT_SOURCE_DIR}/../examples/04-register-vm-lifting")
+  set(dynamo_driver "$<TARGET_FILE_DIR:dynamo-host>/dynamo")
+
+  add_executable(dynamo-e2e-test tests/e2e_test.cpp)
+  target_link_libraries(dynamo-e2e-test PRIVATE ldynamo PkgConfig::JsonCpp)
+  add_test(NAME dynamo.e2e COMMAND dynamo-e2e-test "${linear_example}")
+
+  add_executable(dynamo-documentation-test tests/documentation_test.cpp)
+  target_link_libraries(dynamo-documentation-test PRIVATE ldynamo)
+  add_test(NAME dynamo.documentation COMMAND dynamo-documentation-test)
+
   add_executable(dynamo-ccamr-ingest-test tests/ccamr_ingest_test.cpp)
   target_include_directories(dynamo-ccamr-ingest-test PRIVATE src)
   target_link_libraries(dynamo-ccamr-ingest-test PRIVATE ldynamo Headstone::CCAMR)
@@ -87,6 +108,31 @@ if(BUILD_TESTING)
   add_executable(dynamo-model-test tests/model_test.cpp)
   target_link_libraries(dynamo-model-test PRIVATE ldynamo)
   add_test(NAME dynamo.model COMMAND dynamo-model-test "${linear_example}")
+
+  add_executable(dynamo-graph-model-test tests/graph_model_test.cpp)
+  target_link_libraries(dynamo-graph-model-test PRIVATE ldynamo)
+  add_test(NAME dynamo.graph-model COMMAND dynamo-graph-model-test "${graphical_example}")
+
+  add_executable(dynamo-stack-vm-test tests/stack_vm_test.cpp)
+  target_link_libraries(dynamo-stack-vm-test PRIVATE ldynamo)
+  add_test(NAME dynamo.stack-vm COMMAND dynamo-stack-vm-test "${stack_example}")
+
+  add_executable(dynamo-register-vm-test tests/register_vm_test.cpp)
+  target_link_libraries(dynamo-register-vm-test PRIVATE ldynamo)
+  add_test(NAME dynamo.register-vm COMMAND dynamo-register-vm-test "${register_example}")
+
+  add_executable(dynamo-ssa-test tests/ssa_test.cpp)
+  target_link_libraries(dynamo-ssa-test PRIVATE ldynamo)
+  add_test(NAME dynamo.ssa COMMAND dynamo-ssa-test "${graphical_example}")
+
+  add_executable(dynamo-ssa-compare-test tests/ssa_compare_test.cpp)
+  target_link_libraries(dynamo-ssa-compare-test PRIVATE ldynamo)
+  add_test(NAME dynamo.ssa-compare COMMAND dynamo-ssa-compare-test)
+  set_tests_properties(dynamo.ssa-compare PROPERTIES TIMEOUT 20)
+
+  add_executable(dynamo-ssa-evaluate-test tests/ssa_evaluate_test.cpp)
+  target_link_libraries(dynamo-ssa-evaluate-test PRIVATE ldynamo)
+  add_test(NAME dynamo.ssa-evaluate COMMAND dynamo-ssa-evaluate-test)
 
   add_executable(dynamo-analysis-test tests/analysis_test.cpp)
   target_link_libraries(dynamo-analysis-test PRIVATE ldynamo)
@@ -102,7 +148,35 @@ if(BUILD_TESTING)
 
   add_test(NAME dynamo.integration
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration.py"
-            "$<TARGET_FILE_DIR:dynamo-host>/dynamo" "${CMAKE_C_COMPILER}"
+            "${dynamo_driver}" "${CMAKE_C_COMPILER}"
             "${linear_example}" "${CMAKE_CURRENT_BINARY_DIR}"
+  )
+  add_test(NAME dynamo.builder
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/builder_compile.py"
+            "${dynamo_driver}" "${CMAKE_C_COMPILER}" "${linear_example}"
+  )
+  add_test(NAME dynamo.program
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/program_compile.py"
+            "${dynamo_driver}" "${CMAKE_C_COMPILER}" "${linear_example}"
+  )
+  add_test(NAME dynamo.verify-cli
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/verify_cli.py"
+            "${dynamo_driver}" "${graphical_example}"
+  )
+  add_test(NAME dynamo.workflow-cli
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/workflow_cli.py"
+            "${dynamo_driver}" "${linear_example}"
+  )
+  add_test(NAME dynamo.ssa-cli
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/ssa_cli.py"
+            "${dynamo_driver}" "${graphical_example}"
+  )
+  add_test(NAME dynamo.ssa-compare-cli
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/ssa_compare_cli.py"
+            "${dynamo_driver}" "${graphical_example}"
+  )
+  add_test(NAME dynamo.vm-cli
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/vm_cli.py"
+            "${dynamo_driver}" "${stack_example}" "${register_example}"
   )
 endif()

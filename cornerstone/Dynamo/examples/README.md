@@ -1,12 +1,11 @@
 # Dynamo examples
 
-Six illustrative IR projects. Each one is a complete directory with a
-`Dynamo.toml`, a C11 ABI header, CCAMR Lua facet scripts, schema-governed
-contracts and a README that says which Pebbles it binds to.
+Each project has a `Dynamo.toml`, a C11 ABI header, CCAMR Lua facet scripts,
+schema-governed contracts and a README that says which Pebbles it binds to.
 
-> **Status:** the standalone driver builds C11 operation descriptors from
-> `01-linear-3ac`. The example IR semantics and facet callbacks remain
-> illustrative. Every JSON contract is checked with
+> **Status:** the standalone driver generates a C11 header and a reference
+> document for `01-linear-3ac`. CTest `dynamo.e2e` exercises the four adapters
+> against that project; its Lua semantic callbacks remain illustrative. Every JSON contract is checked with
 > `dynamo-validate` ([../tools/validator/README.md](../tools/validator/README.md))
 > and every YAML/CSV contract against its schema from its canonical JSON view
 > ([../tools/gates/dynamo-gates.sh](../tools/gates/dynamo-gates.sh)).
@@ -14,12 +13,12 @@ contracts and a README that says which Pebbles it binds to.
 
 | # | Project | IR kind | Facets | Teaches |
 | --- | --- | --- | --- | --- |
-| 01 | [01-linear-3ac](01-linear-3ac/README.md) | `linear` | analysis, rewrite | The two planes in their smallest form; constant propagation and dead-code elimination. |
+| 01 | [01-linear-3ac](01-linear-3ac/README.md) | `linear` | analysis, rewrite, proof, synthesis | The two planes in their smallest form; constant propagation, add-zero rewriting, obligation discharge and bounded synthesis. |
 | 02 | [02-graphical-ssa](02-graphical-ssa/README.md) | `graphical` | rewrite, proof | A rewrite gated by an SMT-LIB2 obligation and a proof-carrying certificate. |
 | 03 | [03-stack-vm](03-stack-vm/README.md) | `stack_vm` | analysis | A non-register architecture and homoiconic contract data. |
 | 04 | [04-register-vm-lifting](04-register-vm-lifting/README.md) | `register_vm` | analysis | Binary lifting with symbol, section and relocation contracts. |
 | 05 | [05-tree-dialect-interop](05-tree-dialect-interop/README.md) | `tree` | analysis, rewrite | Equality saturation, exact integer facts and multi-Pebble interop. |
-| 06 | [06-smt-superopt](06-smt-superopt/README.md) | `graphical` | proof, synthesis | Bounded CEGIS search with equivalence obligations and a cost objective. |
+| 06 | [06-smt-superopt](06-smt-superopt/README.md) | `linear` | proof, synthesis | Bounded CEGIS search with equivalence obligations and a cost objective. |
 
 ## The common skeleton
 

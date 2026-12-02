@@ -9,9 +9,10 @@
 //
 // The kernels directory comes from the contract's "kernels" field,
 // DYNAMO_BLACKSTONE_KERNEL_DIR, or the compile definition of the same name. A
-// relative path is resolved against the working directory and its ancestors,
-// so a repository-relative value such as "blackstone/kernels" works from the
-// checkout root or any directory below it without an absolute machine path.
+// relative path is resolved against the working directory, absolute facet
+// source parent and optional project root, searching each one's ancestors.
+// This keeps a checkout-relative value such as "blackstone/kernels" usable
+// without embedding an absolute machine path.
 //
 // Truth contract (docs/02-semantic-facets.md, AGENTS.md §7):
 //   - a rule with no matching kernel, or a kernel that reports no change,
@@ -547,39 +548,28 @@ bool is_directory_path(const fs::path &path) {
     return fs::is_directory(path, error);
 }
 
-// Roots against which a relative contract path is resolved: the working
-// directory and each of its ancestors. The libstone checkout keeps the Pebble
-// data at <root>/blackstone/kernels, so a contract that names
-// "blackstone/kernels" resolves from the repository root or any directory
-// below it without embedding an absolute machine path. An absolute facet
-// source path contributes its own ancestors as well, so a driver that hands
-// the host an absolute project path is honoured too.
-std::vector<fs::path> resolution_roots(const FacetDescriptor &facet) {
+std::vector<fs::path> resolution_roots(const FacetRun &run) {
     std::vector<fs::path> roots;
-    std::error_code error;
-    fs::path directory = fs::current_path(error);
-    if (!error) {
-        for (;;) {
-            roots.push_back(directory);
-            const fs::path parent = directory.parent_path();
-            if (parent.empty() || parent == directory)
-                break;
-            directory = parent;
-        }
-    }
-
-    const fs::path source(facet.source_path);
-    if (!facet.source_path.empty() && source.is_absolute()) {
-        directory = source.parent_path();
-        for (;;) {
+    auto append_ancestors = [&](fs::path directory) {
+        while (directory.is_absolute()) {
             if (std::find(roots.begin(), roots.end(), directory) == roots.end())
                 roots.push_back(directory);
             const fs::path parent = directory.parent_path();
-            if (parent.empty() || parent == directory)
+            if (parent == directory)
                 break;
             directory = parent;
         }
-    }
+    };
+
+    // Keep existing CWD and absolute-source precedence for library callers.
+    std::error_code error;
+    const fs::path cwd = fs::current_path(error);
+    if (!error)
+        append_ancestors(cwd);
+    append_ancestors(fs::path(run.facet.source_path).parent_path());
+    // The CLI preserves project-relative descriptor paths; it sends the
+    // project root separately so the same ancestor search still reaches it.
+    append_ancestors(run.project_root);
     return roots;
 }
 
@@ -595,9 +585,9 @@ std::optional<std::string> requested_kernels_directory(const Contract &contract)
 
 // Resolve the kernels directory from (in order) the contract 'kernels' field,
 // DYNAMO_BLACKSTONE_KERNEL_DIR, or the DYNAMO_BLACKSTONE_KERNEL_DIR compile
-// definition. A relative path is resolved against the working directory and
-// its ancestors (see resolution_roots); an absolute path is used as given.
-std::string kernels_directory(const Contract &contract, const FacetDescriptor &facet) {
+// definition. Only the selected path is resolved: an unusable explicit path
+// does not fall back to another setting. Absolute paths are used as given.
+std::string kernels_directory(const Contract &contract, const FacetRun &run) {
     const auto requested = requested_kernels_directory(contract);
     if (!requested)
         throw std::runtime_error("blackstone kernels directory is unavailable: set the "
@@ -613,7 +603,7 @@ std::string kernels_directory(const Contract &contract, const FacetDescriptor &f
     }
 
     std::string tried;
-    for (const auto &root : resolution_roots(facet)) {
+    for (const auto &root : resolution_roots(run)) {
         const fs::path candidate = root / path;
         if (is_directory_path(candidate))
             return candidate.lexically_normal().string();
@@ -638,7 +628,7 @@ RewriteResult run_rewrite(const FacetRun &run)
         throw std::runtime_error("rewrite facet declares no rules");
 
     const Contract contract = read_contract(run);
-    const std::string kernels_dir = kernels_directory(contract, run.facet);
+    const std::string kernels_dir = kernels_directory(contract, run);
 
     Catalog catalog;
     catalog.load_directory(kernels_dir);

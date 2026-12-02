@@ -57,8 +57,14 @@ carries:
 | `bounds` | The bounded-solving budget: `max_variables`, `max_work` |
 
 The discharge result — `verdict` (`proved`, `disproved`, `unknown`,
-`trusted assumption`) and `checker` — is the output of running the obligation
-through a Pebble, not an input field.
+`trusted assumption`) and checker information — comes from the Pebble, not
+from an input field. `dynamo verify --contract PATH [--name NAME] [PROJECT_DIR]`
+checks one validated JSON obligation and exits successfully only for `proved`.
+That mode does not derive an obligation from an IR program, run a facet
+pipeline, or establish that the supplied formula faithfully models a
+transformation. For a fixed, acyclic integer SSA subset,
+[`verify --program ... --against ...`](08-ssa-programs.md#checking-a-rewrite-candidate)
+instead generates the obligation from two structurally verified programs.
 
 A timeout, an exhausted budget or an unavailable solver yields `unknown`. An
 `unknown` is never promoted to `proved`, and a `trusted assumption` is reported
