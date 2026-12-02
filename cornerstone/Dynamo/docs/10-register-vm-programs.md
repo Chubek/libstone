@@ -38,5 +38,7 @@ traps, and exhausted budgets exit unsuccessfully.
 
 C++ callers use `parse_register_vm_program` and
 `check_register_vm_program` in `<dynamo/register_vm.hpp>`. This interface works
-with decoded instructions; object-file ingestion, binary lifting, memory and
-native calls are outside the execution subset.
+with decoded instructions; object-file ingestion, memory and native calls are
+outside the execution subset. Add `--lift` for bounded acyclic SSA lifting;
+see [Binary lifting](11-binary-lifting.md) for its explicit refusals and
+concrete differential check.

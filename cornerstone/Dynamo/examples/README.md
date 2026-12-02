@@ -17,7 +17,7 @@ schema-governed contracts and a README that says which Pebbles it binds to.
 | 01 | [01-linear-3ac](01-linear-3ac/README.md) | `linear` | analysis, rewrite, proof, synthesis | The two planes in their smallest form; constant propagation, add-zero rewriting, obligation discharge and bounded synthesis. |
 | 02 | [02-graphical-ssa](02-graphical-ssa/README.md) | `graphical` | rewrite, proof | A rewrite gated by an SMT-LIB2 obligation and a proof-carrying certificate. |
 | 03 | [03-stack-vm](03-stack-vm/README.md) | `stack_vm` | analysis | Stack-VM declaration, verification and execution; illustrative homoiconic contracts. |
-| 04 | [04-register-vm-lifting](04-register-vm-lifting/README.md) | `register_vm` | analysis | Decoded register-program execution and illustrative lifting contracts. |
+| 04 | [04-register-vm-lifting](04-register-vm-lifting/README.md) | `register_vm` | analysis | Decoded register-program execution, bounded acyclic SSA lifting and illustrative object contracts. |
 | 05 | [05-tree-dialect-interop](05-tree-dialect-interop/README.md) | `tree` | analysis, rewrite | Tree declaration inspection and illustrative equality-saturation and analysis facets. |
 | 06 | [06-smt-superopt](06-smt-superopt/README.md) | `linear` | proof, synthesis | Bounded CEGIS search with equivalence obligations and a cost objective. |
 

@@ -37,6 +37,7 @@ add_library(ldynamo STATIC
   src/ldynamo.cpp
   src/model.cpp
   src/register_vm.cpp
+  src/register_vm_lift.cpp
   src/register_vm_program.cpp
   src/ssa_bitvectors.cpp
   src/ssa_compare.cpp
@@ -125,6 +126,10 @@ if(BUILD_TESTING)
   target_link_libraries(dynamo-register-vm-test PRIVATE ldynamo)
   add_test(NAME dynamo.register-vm COMMAND dynamo-register-vm-test "${register_example}")
 
+  add_executable(dynamo-register-vm-lift-test tests/register_vm_lift_test.cpp)
+  target_link_libraries(dynamo-register-vm-lift-test PRIVATE ldynamo)
+  add_test(NAME dynamo.register-vm-lift COMMAND dynamo-register-vm-lift-test "${register_example}")
+
   add_executable(dynamo-ssa-test tests/ssa_test.cpp)
   target_link_libraries(dynamo-ssa-test PRIVATE ldynamo)
   add_test(NAME dynamo.ssa COMMAND dynamo-ssa-test "${graphical_example}")
@@ -191,5 +196,9 @@ if(BUILD_TESTING)
   add_test(NAME dynamo.vm-cli
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/vm_cli.py"
             "${dynamo_driver}" "${stack_example}" "${register_example}"
+  )
+  add_test(NAME dynamo.register-lift-cli
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/register_vm_lift_cli.py"
+            "${dynamo_driver}" "${register_example}"
   )
 endif()

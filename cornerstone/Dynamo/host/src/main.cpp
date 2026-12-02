@@ -2,6 +2,7 @@
 #include <dynamo/facet.hpp>
 #include <dynamo/ldynamo.hpp>
 #include <dynamo/register_vm.hpp>
+#include <dynamo/register_vm_lift.hpp>
 #include <dynamo/ssa.hpp>
 #include <dynamo/ssa_compare.hpp>
 #include <dynamo/ssa_rewrite.hpp>
@@ -322,7 +323,7 @@ std::optional<std::size_t> step_budget(const char *steps)
 
 template<class Integer>
 int write_vm_result(const dynamo::Model &model, const char *kind,
-                    const dynamo::VmProgramResult<Integer> &result)
+                    const dynamo::VmProgramResult<Integer> &result, std::ostream &out = std::cout)
 {
     using enum dynamo::VmProgramStatus;
     Json::Value response(Json::objectValue);
@@ -350,8 +351,50 @@ int write_vm_result(const dynamo::Model &model, const char *kind,
             diagnostic["instruction"] = Json::UInt64(*failure.instruction);
         response["diagnostics"].append(std::move(diagnostic));
     }
-    std::cout << response << '\n';
-    return std::cout && (result.status == verified || result.status == returned) ? 0 : 1;
+    out << response << '\n';
+    return out && (result.status == verified || result.status == returned) ? 0 : 1;
+}
+
+int lift_register_program(const dynamo::Model &model, const dynamo::RegisterVmProgram &program,
+                          std::optional<std::size_t> budget)
+{
+    // The target is a fixed graphical view, not execution of project Lua.
+    // Decimal Lua byte escapes preserve arbitrary model names without injection.
+    std::string name = "\"";
+    for (unsigned char c : model.name()) {
+        name += '\\';
+        name += static_cast<char>('0' + c / 100);
+        name += static_cast<char>('0' + (c / 10) % 10);
+        name += static_cast<char>('0' + c % 10);
+    }
+    name += '"';
+    const auto target = dynamo::build({model.name(), "graphical",
+        {"register-lift.lua", "return {name = " + name + ", kind = 'graphical'}"}, {}});
+    const auto lifted = dynamo::lift_register_vm_program(model, program, target);
+    if (lifted.status != dynamo::RegisterVmLiftStatus::lifted) {
+        Json::Value response(Json::objectValue);
+        response["kind"] = "register-lift";
+        response["name"] = model.name();
+        response["status"] = lifted.status == dynamo::RegisterVmLiftStatus::invalid ? "invalid" : "refused";
+        response["diagnostics"] = Json::Value(Json::arrayValue);
+        for (const auto &failure : lifted.diagnostics) {
+            Json::Value diagnostic(Json::objectValue);
+            diagnostic["code"] = failure.code;
+            diagnostic["message"] = failure.message;
+            if (failure.instruction) diagnostic["instruction"] = Json::UInt64(*failure.instruction);
+            response["diagnostics"].append(std::move(diagnostic));
+        }
+        response["ssa_diagnostics"] = encode_diagnostics(lifted.ssa_diagnostics);
+        std::cerr << response << '\n';
+        return 1;
+    }
+    std::cout << dynamo::detail::encode_ssa_program(*lifted.program) << '\n';
+    if (budget) {
+        const auto status = write_vm_result(model, "register-program",
+            dynamo::check_register_vm_program(model, program, budget), std::cerr);
+        return std::cout ? status : 1;
+    }
+    return std::cout ? 0 : 1;
 }
 
 } // namespace
@@ -366,13 +409,14 @@ int main(int argc, char **argv)
     const bool is_rewrite = is_verify_program && argc > 2;
     const bool is_verify_stack = verb == "verify-stack-program" && (argc == 2 || argc == 3);
     const bool is_verify_register = verb == "verify-register-program" && (argc == 2 || argc == 3);
-    const bool is_verify_vm = is_verify_stack || is_verify_register;
+    const bool is_lift_register = verb == "lift-register-program" && (argc == 2 || argc == 3);
+    const bool is_verify_vm = is_verify_stack || is_verify_register || is_lift_register;
     const bool is_facet  = verb == "facet"  && (argc == 3 || argc == 4);
     const bool is_run    = verb == "run"    && (argc == 3 || argc == 4);
     if (!is_build && !is_doc && !is_verify && !is_verify_program && !is_verify_vm && !is_facet && !is_run) {
         std::cerr << "dynamo-host: expected build, doc, facet KIND [NAME], run KIND [NAME], "
                      "verify [NAME], verify-program [PASS ...], verify-stack-program [STEPS], "
-                     "or verify-register-program [STEPS]\n";
+                     "verify-register-program [STEPS], or lift-register-program [STEPS]\n";
         return 2;
     }
 
@@ -398,6 +442,8 @@ int main(int argc, char **argv)
                 return write_vm_result(model, "stack-program", dynamo::check_stack_vm_program(model, program, budget));
             }
             const auto program = dynamo::parse_register_vm_program(request.program_json);
+            if (is_lift_register)
+                return lift_register_program(model, program, budget);
             return write_vm_result(model, "register-program", dynamo::check_register_vm_program(model, program, budget));
         } else if (is_verify_program) {
             if (is_rewrite) {

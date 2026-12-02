@@ -31,6 +31,7 @@ runs the Phase 2 regression tests.
 | `dynamo verify --program PATH [--against CANDIDATE \| --rewrite PASS[,PASS...]] [PROJECT_DIR]` | Implemented | Checks typed SSA with Firestone. `--against` checks return-value equivalence; `--rewrite` applies `rooted-dce`, `const-fold` and `copy-prop` in order and proves the changed candidate against the source. |
 | `dynamo verify --stack-program PATH [--steps COUNT] [PROJECT_DIR]` | Implemented | Checks a straight-line stack-VM program. With `--steps`, runs it under an explicit instruction budget. |
 | `dynamo verify --register-program PATH [--steps COUNT] [PROJECT_DIR]` | Implemented | Checks register-VM control flow and definite assignment. With `--steps`, runs the program under an explicit instruction budget. |
+| `dynamo verify --register-program PATH --lift [--steps COUNT] [PROJECT_DIR]` | Implemented | Emits verified SSA for bounded acyclic decoded register programs after a concrete VM/SSA return check. Optional execution reports go to stderr. |
 | `dynamo doc [--output-dir DIR] [PROJECT_DIR]` | Implemented | Emits a Markdown reference generated from the normalized IR. |
 | `dynamo bench [--plan] [--mahak PATH] [--benchmark ID] [--store DIR] [--work-root DIR] [--format FMT]` | Implemented | Plans or explicitly runs the opt-in Mahak suite. |
 
@@ -159,6 +160,16 @@ unsuccessfully. See [Stack VM programs](../docs/09-stack-vm-programs.md).
 same execution statuses. Branches and jumps use instruction indices; the
 register file starts unassigned. See
 [Register VM programs](../docs/10-register-vm-programs.md).
+
+Add `--lift` to emit a `dynamo.ssa-program.v1` document directly on stdout.
+The input is checked first; reachable loops, incompatible live register kinds,
+SSA resource limits and trapping VM executions are refused. Every output
+passes SSA verification and a concrete empty-input return comparison, without
+an SMT proof. `--lift` requires `--register-program` and is mutually exclusive
+with `--against` and `--rewrite`. With `--steps`, the input VM runs after
+lifting and its existing execution report goes to stderr; a trap or exhausted
+budget exits nonzero. See [Binary lifting](../docs/11-binary-lifting.md) for
+the C++ API, output rules and limits.
 
 These commands default to the current project directory. The build directory
 contains the driver entry and its `dynamo-host` companion;

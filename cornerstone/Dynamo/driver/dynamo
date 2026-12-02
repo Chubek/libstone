@@ -58,8 +58,9 @@ Verbs:
        const-fold, copy-prop.
    verify --stack-program PATH [--steps COUNT] [PROJECT_DIR]
        Verify a stack-VM program and optionally execute it with a step budget.
-   verify --register-program PATH [--steps COUNT] [PROJECT_DIR]
+   verify --register-program PATH [--lift] [--steps COUNT] [PROJECT_DIR]
        Verify a register-VM program and optionally execute it with a step budget.
+       With --lift, emit acyclic SSA after verification and a concrete return check.
    bench [--plan] [--mahak PATH] [--benchmark ID] [--store DIR] [--work-root DIR] [--format FMT]
        Plan or explicitly run the Dynamo suite with Mahak.
 """
@@ -399,6 +400,8 @@ def verb_host(verb, args):
                                     metavar="PASS[,PASS...]",
                                     help="apply the named passes in order and prove the result "
                                          "(rooted-dce, const-fold, copy-prop)")
+        transformation.add_argument("--lift", action="store_true",
+                                    help="lift an acyclic --register-program to verified SSA")
         parser.add_argument("--steps", type=int, metavar="COUNT",
                             help="execute a VM program with this instruction budget")
     else:
@@ -421,6 +424,8 @@ def verb_host(verb, args):
         parser.error("--against requires --program and cannot be used with --contract or a VM program")
     if verb == "verify" and options.rewrite and not verify_program:
         parser.error("--rewrite requires --program")
+    if verb == "verify" and options.lift and options.register_program is None:
+        parser.error("--lift requires --register-program")
     if (verify_program or vm_program) and options.name is not None:
         parser.error("--name cannot be used with --program or a VM program")
     if verb == "verify" and options.steps is not None:
@@ -476,6 +481,8 @@ def verb_host(verb, args):
             if vm_program:
                 request["program"] = text
                 command = [binary, "verify-" + vm_program[0]]
+                if options.lift:
+                    command = [binary, "lift-register-program"]
                 if options.steps is not None:
                     command.append(str(options.steps))
             elif verify_program:
