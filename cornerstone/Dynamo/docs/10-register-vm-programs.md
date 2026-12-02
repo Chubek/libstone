@@ -38,9 +38,11 @@ traps, and exhausted budgets exit unsuccessfully.
 
 C++ callers use `parse_register_vm_program` and
 `check_register_vm_program` in `<dynamo/register_vm.hpp>`. This interface works
-with decoded instructions; object-file ingestion and native calls are
-outside the execution subset. The bounded cell/call extension below is separate
-from the scalar lifting subset. Add `--lift` for bounded acyclic SSA lifting;
+with decoded instructions. [DRVM v1 toy bytecode](13-register-bytecode.md)
+can supply scalar instructions through `--register-bytecode`. Object-file
+input and native calls are unsupported. The bounded cell/call extension below
+is separate from bytecode ingestion and scalar lifting. Add `--lift` for
+bounded acyclic SSA lifting;
 see [Binary lifting](11-binary-lifting.md) for its explicit refusals and
 concrete differential check.
 
