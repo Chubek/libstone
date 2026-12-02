@@ -1,6 +1,7 @@
 #include <dynamo/documentation.hpp>
 #include <dynamo/facet.hpp>
 #include <dynamo/ldynamo.hpp>
+#include <dynamo/invariants.hpp>
 #include <dynamo/register_vm.hpp>
 #include <dynamo/ssa.hpp>
 #include <dynamo/ssa_compare.hpp>
@@ -36,6 +37,7 @@ struct Request {
     std::string project_root;
     std::string program_json;
     std::optional<std::string> candidate_json;
+    std::optional<std::string> invariants_json;
 };
 
 Request read_request(bool require_program)
@@ -87,8 +89,14 @@ Request read_request(bool require_program)
             candidate = value.asString();
         }
     }
+    std::optional<std::string> invariants;
+    if (request.isMember("invariants")) {
+        if (!require_program || !request["invariants"].isString())
+            throw std::runtime_error("invalid driver request: invariants must contain the contract JSON text");
+        invariants = request["invariants"].asString();
+    }
     return {std::move(project), std::move(contract), std::move(project_root),
-            std::move(program), std::move(candidate)};
+            std::move(program), std::move(candidate), std::move(invariants)};
 }
 
 Json::Value describe(const dynamo::FacetDescriptor &facet)
@@ -246,6 +254,35 @@ Json::Value verify_program(const dynamo::Model &model, std::string_view program_
     return response;
 }
 
+int verify_invariants(const dynamo::Model &model, std::string_view program_json,
+                      std::string_view contract_json)
+{
+    const auto contract = dynamo::parse_invariants_contract(contract_json);
+    const auto program = dynamo::parse_ssa_program(program_json);
+    const auto results = dynamo::evaluate_invariants(model, program, contract);
+    Json::Value response(Json::objectValue);
+    response["kind"] = "ssa-invariants";
+    response["name"] = model.name();
+    response["invariants"] = Json::Value(Json::arrayValue);
+    bool all_satisfied = true;
+    for (const auto &result : results) {
+        Json::Value item(Json::objectValue);
+        item["name"] = result.name;
+        item["kind"] = result.kind;
+        item["detail"] = result.detail;
+        using enum dynamo::InvariantStatus;
+        switch (result.status) {
+        case satisfied: item["status"] = "satisfied"; break;
+        case violated: item["status"] = "violated"; break;
+        case unknown: item["status"] = "unknown"; break;
+        }
+        all_satisfied = all_satisfied && result.status == dynamo::InvariantStatus::satisfied;
+        response["invariants"].append(std::move(item));
+    }
+    std::cout << response << '\n';
+    return std::cout && all_satisfied ? 0 : 1;
+}
+
 dynamo::SsaProgram parse_comparison_side(std::string_view json, const char *side)
 {
     try {
@@ -390,6 +427,8 @@ int main(int argc, char **argv)
             if (response["result"]["verdict"] != "proved")
                 return 1;
         } else if (is_verify_vm) {
+            if (request.invariants_json)
+                throw std::invalid_argument("--invariants requires an SSA program");
             if (request.candidate_json)
                 throw std::invalid_argument("VM verification does not accept a candidate");
             const auto budget = step_budget(argc == 3 ? argv[2] : nullptr);
@@ -400,6 +439,12 @@ int main(int argc, char **argv)
             const auto program = dynamo::parse_register_vm_program(request.program_json);
             return write_vm_result(model, "register-program", dynamo::check_register_vm_program(model, program, budget));
         } else if (is_verify_program) {
+            if (request.invariants_json) {
+                if (is_rewrite || request.candidate_json)
+                    throw std::invalid_argument("--invariants cannot be used with --rewrite or --against");
+                return verify_invariants(model, request.program_json, *request.invariants_json);
+            }
+            dynamo::validate_invariants_contract(model, {model.name(), {}});
             if (is_rewrite) {
                 if (request.candidate_json)
                     throw std::invalid_argument("SSA rewriting does not accept a supplied candidate");

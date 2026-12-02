@@ -36,7 +36,8 @@ struct Operation {
     std::optional<std::string> result;
 };
 
-// Declaration metadata only; invariants are not checked against any graph.
+// Declaration metadata only. The SSA invariant API maps these names to
+// structural verification and explicit project contract predicates.
 struct GraphicalProfile {
     std::optional<std::string> node_type, edge_type;
     std::vector<std::string> kinds, invariants, effects;
