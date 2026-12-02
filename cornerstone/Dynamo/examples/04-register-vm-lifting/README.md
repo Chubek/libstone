@@ -4,8 +4,10 @@
 shows the register state, operations, execution bindings and lifting
 declarations. `dynamo verify --register-program` checks and runs a decoded
 integer program. With `--lift`, it lifts bounded acyclic decoded programs to
-verified SSA and compares concrete returns. The decoder and object reader
-remain illustrative.
+verified SSA and compares concrete returns. `--register-bytecode` decodes the
+[bounded DRVM v1 toy format](../../docs/13-register-bytecode.md) through the
+same path. Native decoding and object reading remain unimplemented; their
+declarations are illustrative.
 
 ## What it demonstrates
 
@@ -35,8 +37,8 @@ need. The addresses and symbols are illustrative.
 | --- | --- |
 | Verification and execution | `firestone/libvm` |
 | Decoded acyclic SSA lifting | Firestone graph and dataflow utilities, `firestone/libir/SimpleSSAGraph`, existing Dynamo VM and SSA evaluators |
-| Encoding and decoding | `sandstone/decoder`, `sandstone/dsymspec` |
-| Object inspection | `yellowstone/qbfd`, `yellowstone/qdwarf`, `yellowstone/ld` |
+| Native encoding and decoding (illustrative) | `sandstone/decoder`, `sandstone/dsymspec` |
+| Object inspection (illustrative) | `yellowstone/qbfd`, `yellowstone/qdwarf`, `yellowstone/ld` |
 | Binary translation | `limestone/bin2bin`, `limestone/metacode/machine-ir` |
 | Symbolic and pointer analysis | `wetstone/symbolic-exec`, `wetstone/pointer-analysis` |
 | ISA descriptions | `cornerstone/Archon`, `sandstone/archml` |

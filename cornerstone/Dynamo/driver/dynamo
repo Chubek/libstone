@@ -62,6 +62,8 @@ Verbs:
    verify --register-program PATH [--lift] [--steps COUNT] [PROJECT_DIR]
        Verify a register-VM program and optionally execute it with a step budget.
        With --lift, emit acyclic SSA after verification and a concrete return check.
+   verify --register-bytecode PATH [--lift] [--steps COUNT] [PROJECT_DIR]
+       Decode bounded DRVM v1 toy bytes, then use the same verifier and lifter.
    bench [--plan] [--mahak PATH] [--benchmark ID] [--store DIR] [--work-root DIR] [--format FMT]
        Plan or explicitly run the Dynamo suite with Mahak.
 """
@@ -78,6 +80,9 @@ FACET_KEYS = ("analysis", "rewrite", "proof", "synthesis")
 # SSA rewrite passes in the order the host documents them; --rewrite accepts a
 # comma-separated selection and applies it left to right.
 REWRITE_PASSES = ("rooted-dce", "const-fold", "copy-prop", "const-prop", "algebraic", "cse")
+
+# DRVM v1 wire bound; keep aligned with register_vm_bytecode.hpp and docs/13.
+MAX_REGISTER_BYTECODE_BYTES = 16 + 4096 * 24
 
 
 def rewrite_pipeline(text):
@@ -394,6 +399,8 @@ def verb_host(verb, args):
                             help="stack-VM program (project JSON document)")
         source.add_argument("--register-program", type=Path, metavar="PATH",
                             help="register-VM program (project JSON document)")
+        source.add_argument("--register-bytecode", type=Path, metavar="PATH",
+                            help="DRVM v1 toy bytecode file (relative to the working directory)")
         transformation = parser.add_mutually_exclusive_group()
         transformation.add_argument("--against", type=Path, metavar="CANDIDATE",
                                     help="compare --program with a candidate SSA program (same path rules)")
@@ -404,7 +411,7 @@ def verb_host(verb, args):
         transformation.add_argument("--invariants", type=Path, metavar="CONTRACT",
                                     help="evaluate project SSA invariants from a declared JSON contract")
         transformation.add_argument("--lift", action="store_true",
-                                    help="lift an acyclic --register-program to verified SSA")
+                                    help="lift an acyclic register program or bytecode to verified SSA")
         parser.add_argument("--steps", type=int, metavar="COUNT",
                             help="execute a VM program with this instruction budget")
     else:
@@ -423,19 +430,22 @@ def verb_host(verb, args):
             vm_program = ("stack-program", options.stack_program)
         elif options.register_program is not None:
             vm_program = ("register-program", options.register_program)
+        elif options.register_bytecode is not None:
+            vm_program = ("register-bytecode", options.register_bytecode)
     if verb == "verify" and options.against is not None and not verify_program:
         parser.error("--against requires --program and cannot be used with --contract or a VM program")
     if verb == "verify" and options.rewrite and not verify_program:
         parser.error("--rewrite requires --program")
     if verb == "verify" and options.invariants is not None and not verify_program:
         parser.error("--invariants requires --program")
-    if verb == "verify" and options.lift and options.register_program is None:
-        parser.error("--lift requires --register-program")
+    if (verb == "verify" and options.lift and
+            options.register_program is None and options.register_bytecode is None):
+        parser.error("--lift requires --register-program or --register-bytecode")
     if (verify_program or vm_program) and options.name is not None:
         parser.error("--name cannot be used with --program or a VM program")
     if verb == "verify" and options.steps is not None:
         if not vm_program:
-            parser.error("--steps requires --stack-program or --register-program")
+            parser.error("--steps requires --stack-program, --register-program or --register-bytecode")
         if options.steps < 0:
             parser.error("--steps must be nonnegative")
     run_facet = verb == "facet" and options.run
@@ -446,10 +456,20 @@ def verb_host(verb, args):
         project_dir = options.project_dir.resolve()
         snapshots = []
         inputs = []
+        bytecode_hex = None
         if verb == "verify":
             if vm_program:
                 kind, path = vm_program
-                inputs = [("--" + kind, path)]
+                if kind == "register-bytecode":
+                    # Snapshot the explicitly selected binary once, with a bound
+                    # before hex/JSON expansion. Binary sources are not contracts.
+                    with path.open("rb") as source:
+                        payload = source.read(MAX_REGISTER_BYTECODE_BYTES + 1)
+                    if len(payload) > MAX_REGISTER_BYTECODE_BYTES:
+                        raise ValueError("--register-bytecode exceeds the limit of 98320 bytes")
+                    bytecode_hex = payload.hex()
+                else:
+                    inputs = [("--" + kind, path)]
             elif verify_program:
                 inputs = [("--program", options.program)]
             else:
@@ -486,10 +506,12 @@ def verb_host(verb, args):
             text, document = documents[0]
         if verb == "verify":
             if vm_program:
-                request["program"] = text
+                # The private bytecode host verbs accept a bounded hex snapshot;
+                # all other program verbs retain the original validated JSON text.
+                request["program"] = bytecode_hex if bytecode_hex is not None else text
                 command = [binary, "verify-" + vm_program[0]]
                 if options.lift:
-                    command = [binary, "lift-register-program"]
+                    command = [binary, "lift-" + vm_program[0]]
                 if options.steps is not None:
                     command.append(str(options.steps))
             elif verify_program:

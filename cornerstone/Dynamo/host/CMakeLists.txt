@@ -38,6 +38,7 @@ add_library(ldynamo STATIC
   src/invariants.cpp
   src/model.cpp
   src/register_vm.cpp
+  src/register_vm_bytecode.cpp
   src/register_vm_lift.cpp
   src/register_vm_program.cpp
   src/ssa_bitvectors.cpp
@@ -139,6 +140,15 @@ if(BUILD_TESTING)
   add_executable(dynamo-register-vm-lift-test tests/register_vm_lift_test.cpp)
   target_link_libraries(dynamo-register-vm-lift-test PRIVATE ldynamo)
   add_test(NAME dynamo.register-vm-lift COMMAND dynamo-register-vm-lift-test "${register_example}")
+
+  add_executable(dynamo-register-bytecode-test tests/register_vm_bytecode_test.cpp)
+  target_link_libraries(dynamo-register-bytecode-test PRIVATE ldynamo)
+  add_test(NAME dynamo.register-bytecode COMMAND dynamo-register-bytecode-test "${register_example}")
+
+  add_test(NAME dynamo.register-bytecode-cli
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/register_vm_bytecode_cli.py"
+            "${dynamo_driver}" "${register_example}"
+  )
 
   add_executable(dynamo-ssa-test tests/ssa_test.cpp)
   target_link_libraries(dynamo-ssa-test PRIVATE ldynamo)
