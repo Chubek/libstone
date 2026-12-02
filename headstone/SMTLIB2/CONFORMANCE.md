@@ -17,8 +17,8 @@ hidden.
 The standard permits `unsupported` for unimplemented inputs and `unknown` for
 inconclusive checks. Syntax and protocol conformance are therefore distinct
 from supported-logic coverage and decision completeness. `Session` reaches
-only bounded Boolean and bit-vector fragments and a subset of integer
-arithmetic. Separate, opt-in, independently-checked decision procedures for
+bounded Boolean and bit-vector fragments, a subset of integer
+arithmetic and their solver-specific scalar `ALL` profile. Separate, opt-in, independently-checked decision procedures for
 Reals, unbounded LIA, arrays, strings, FP, datatypes and quantifiers now exist
 as standalone headers (§6, §7), but they are not composed into `check-sat`, so
 end-to-end theory coverage and decision completeness remain limited.
@@ -88,7 +88,7 @@ context and last result intact.
 | `:verbosity` | S | `0` | Numeral; `0` is an implementation choice because the 2024 release has no standard default. Recorded and reported by `get-option`; may be set at any point. |
 | `:random-seed` | S | `0` | Numeral; start-mode only. Recorded and reported by `get-option`. |
 | `:reproducible-resource-limit` | U | `0` | Standard optional option. `get-option` reports the default `0`; `set-option` is a categorized `unsupported` error because the resource-limit semantics are not implemented. |
-| `:diagnostic-output-channel` | S / U | `"stderr"` | Selects an append-mode file in the strict frontends or when file routing is enabled by the embedding. Otherwise only the default is supported. |
+| `:diagnostic-output-channel` | S / U | `"stderr"` | Selects an append-mode file in the strict profile. The restricted streams-only embedding permits only the default. |
 | `:regular-output-channel` | S / U | `"stdout"` | As above, for responses and wire errors. The new destination receives the response to the command setting it. |
 
 The mode:start options (`:produce-*`, `:global-declarations`,
@@ -97,10 +97,10 @@ ends at `set-logic`, or in compatibility mode at the first check command;
 `:global-declarations` must additionally precede declarations. `:verbosity`,
 the channel options and `:print-success` may be set later. `:verbosity`,
 `:random-seed` and `:reproducible-resource-limit` accept only numerals. File
-routing is available through the frontends' `--strict` flag and
-`Session::enable_file_output_channels()`. Full `reset` restores the default
-destinations. An embedding that leaves file routing disabled uses its own
-streams and gets `unsupported` for attempts at file redirection.
+routing is enabled by strict syntax by default, including in C++. Full `reset`
+restores default destinations. `FileOutputPolicy::streams_only` explicitly
+selects a restricted embedding with no script-selected files; this is also the
+compatibility default. It is not the full required option interface.
 
 ## 3. Info keywords
 
@@ -109,7 +109,7 @@ streams and gets `unsupported` for attempts at file redirection.
 | `:name` | `"SMTLIB2"` |
 | `:version` | `"0.1.0"` |
 | `:authors` | `"Libstone"` |
-| `:error-behavior` | `continued-execution` from a standalone `Session` and the wire driver's `report_and_continue` policy; `immediate-exit` from the driver's other policies. Framing and resource failures terminate the stream. |
+| `:error-behavior` | `continued-execution` from a standalone `Session` and the wire driver's `report_and_continue` policy; `immediate-exit` from the driver's other policies. Continuation discards the offending input to its lexical boundary; actual I/O failures propagate. |
 | `:assertion-stack-levels` | Numeral equal to the number of levels besides the first assertion level. |
 | `:smt-lib-version` | `2.6` — implementation-specific keyword answer, retained deliberately. |
 | `:status` | The value set by `set-info :status`; a semantic error if unset. Implementation-specific keyword answer. |
@@ -173,7 +173,7 @@ exposes a borrowed diagnostic; direct `Session::execute` throws — see D9.
   continuation policy report `continued-execution`; other wire policies report
   `immediate-exit`.
 - **D13 — typed options and file output channels.** The standard channel
-  options route to files in the strict frontends and opt-in embeddings.
+  options route to files in strict sessions, or by host opt-in in compatibility mode.
   `:verbosity`, `:random-seed` and the production options are validated and
   reported. The optional `:reproducible-resource-limit` remains unsupported.
 - **xbind — no contract, no bindings.** Closed at the contract level: a real C
@@ -217,8 +217,7 @@ exposes a borrowed diagnostic; direct `Session::execute` throws — see D9.
   `QF_BV` and `QF_LIA` for their supported sorts. A standalone `datatypes.hpp` now decides
   a ground constructor/tester/selector theory over mutually recursive
   algebraic datatypes (injectivity, disjointness, occurs-check), but it is not
-  reachable from `Session`. Executable non-Boolean sorts and sort declarations
-  under `QF_BV` are not implemented.
+  reachable from `Session`. BV values execute, but fresh uninterpreted sorts under `QF_BV` do not.
 - **D7 — proof availability.** Strict mode precomputes the requested proof
   before reporting `unsat` after an assumption-free check. Failure to produce
   a checked certificate yields `unknown`. Compatibility mode still attempts
@@ -266,6 +265,49 @@ exposes a borrowed diagnostic; direct `Session::execute` throws — see D9.
 
 ## 7. Verification evidence
 
+### Wire recovery, file routing and deep assertions (2024-09-20 profile)
+
+Sections 4.1.2 and 4.1.8: `continued-execution` preserves the state before
+the offending command. The wire driver emits and flushes **one** error at the
+failure, discards the rest of that frame using constant space, and resumes at
+the next lexical boundary. Parentheses in strings, quoted symbols and comments
+are not boundaries. Incomplete input extends to EOF; there is no attempt to
+execute plausible command text inside it. The CLI still stops immediately on
+errors. Neither stream I/O failure nor EOF is a subsequent SMT command.
+
+Section 4.1.7: both required output channels support file creation and append
+in strict CLI, REPL and C++ sessions. The default destinations remain the
+host streams. The opt-out for embedding is `FileOutputPolicy::streams_only`.
+
+The 25-file QF_LIA sample below now completes with **25 `unknown`, zero
+errors**. The previously rejected assertion depths were 963 and 2233 (twice).
+The 4096-level flat reader checks operator ranks, identifier visibility and
+simultaneous binding sorts iteratively. It records an inconclusive assertion
+on the current frame; `pop`, `reset-assertions` and `reset` discard it at the
+usual points. It does not construct a recursive tree, solve the assertion,
+or pretend it was true. The byte/token limits, explicit caller depth limits,
+and the ordinary recursive path's depth cap remain in force.
+
+Validation: full Clang CTest (28/28), `tests/session.cpp` and `tests/protocol.cpp`
+under ASan/UBSan, and `tests/reference_corpus.py` on the QF_LIA sample with a
+512 KiB process stack. Regressions cover a 100,000-level rejected frame,
+embedded fake commands and a 200,000-byte quoted tail, state after rejection,
+2200 nested lets, malformed deep terms, and caller-imposed limits. The Z3
+profile and sort comparisons still match 240 and 207 replies respectively;
+the 300-file BV corpus still returns 151 `unsat` and 149 `unknown`.
+
+**Actual remaining deviations, not solver incompleteness.** Section 4.2.3
+explicitly requires errors for datatype declarations violating its restrictions.
+For example, `(declare-datatypes ((D 0)) (((mkD (next D)))))` has no base
+constructor; strict execution responds `unsupported` before checking
+well-foundedness. Declining a *valid* unsupported datatype is different.
+Also, the [2.6 QF_LIA declaration](https://github.com/SMT-LIB/smt-lib.github.io/blob/bd13865207f2d4c26eef25974f9cba5f0502fcd7/Logics/QF_LIA.smt2)
+restricts coefficient multiplication to a free constant as the other operand.
+The strict profile accepts the larger linear fragment, e.g. `(* 2 (+ x x))`.
+These are concrete input-validation gaps; this audit is not a proof of full
+conformance. Width limits, unavailable optional features and honest `unknown`
+answers are separate capability limits.
+
 ### QF_LIA queries and the solver-specific ALL signature
 
 Section 4.1.6 specifies postorder inline definitions. Section 4.2.6 requires
@@ -296,11 +338,8 @@ refused up front if model or assignment production is enabled. Its rejection
 leaves the previous model available. Section 4.1.2 permits `unsupported` for
 an unimplemented input such as a new non-nullary UF; that response is distinct
 from both an erroneous redeclaration and a well-sorted but inconclusive check.
-Required file output options work in the strict CLI; an embedding that disables
-file routing cannot claim the full required option interface (§4.1.7).
-The continuation driver stops on unframed errors even though it reports
-`continued-execution`; §4.1.8’s recovery guarantee is only implemented for
-fully framed commands there. These are protocol boundaries, not search results.
+The previously reported continuation and strict file-routing gaps are closed
+(see the wire/reader audit above).
 
 **Reproduction.** With the strict CLI, Z3 5.0.0, and the `z3test` revision
 pinned below:
@@ -310,7 +349,7 @@ pinned below:
 | `python3 tests/profile_reference.py CLI z3` | 48 QF_LIA/ALL scripts: 144 checks, 48 mixed value lists and 48 assignment lists matched. |
 | `python3 tests/sort_reference.py CLI z3` | 207/207 check replies matched. |
 | `python3 tests/reference_corpus.py CLI .../regressions/smtlib-qfbv` | 151 `unsat`, 149 `unknown`, no errors (300 files). |
-| Same runner on `.../regressions/smtlib-sample/QF_LIA` | All 25 labeled `unsat`: 22 `unknown`; three valid `nec-smt/large` files exceeded the 512-level reader limit and exited with an error before checking. The runner correctly exits nonzero; these are neither decisions nor `unknown` replies. |
+| Same runner on `.../regressions/smtlib-sample/QF_LIA` | Historical run, all 25 labeled `unsat`: 22 `unknown`; before the flat-reader change, three valid `nec-smt/large` files exceeded the 512-level reader limit and exited with an error before checking. The runner correctly exits nonzero; these are neither decisions nor `unknown` replies. |
 
 ### Strict protocol and script-level wide BV audit
 

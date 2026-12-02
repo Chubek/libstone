@@ -182,12 +182,12 @@ that is independently checked before it is returned, for Boolean and QF_BV
 A standalone `Session` reports `:error-behavior` as
 `continued-execution` (a caller catches the error and may issue another
 command); the wire driver reports `continued-execution` under
-`report_and_continue` and `immediate-exit` otherwise. Framing and resource
-failures before a complete command is framed terminate the stream. The
-channel options use the caller's streams by default. `--strict` in the
-frontends, or `Session::enable_file_output_channels()` in an embedding,
-allows scripts to select append-mode files. A full `reset` restores the
-default channels.
+`report_and_continue` and `immediate-exit` otherwise. Strict sessions allow
+scripts to select append-mode files for both channels. For untrusted scripts
+use `Session(SyntaxMode::smtlib26, FileOutputPolicy::streams_only)`; this
+retains strict parsing and execution but declines file redirection. Compatibility
+sessions use only the host streams unless explicitly enabled. `reset` restores
+the destinations, not the host permission.
 
 Input, nesting and delimited-text encoding limits are set via
 `smtlib2::Limits`. Sessions own their state; mutating operations invalidate
@@ -198,9 +198,18 @@ fails. Quoted and unquoted spellings of the same symbol share an identity.
 from a stream. By default the driver throws on errors. Pass
 `ProtocolErrorPolicy::report_and_stop` or `report_and_continue` after the
 input limits to emit SMT-LIB `(error "...")` responses. Unsupported features
-emit `unsupported` and the stream continues. Error continuation is
-limited to non-resource errors at the end of fully framed commands. No
-external solver is launched.
+emit `unsupported` and the stream continues. Continuation reports a rejected
+command once and consumes its remaining bytes without buffering or executing
+them. Quotes and comments still delimit text while discarding; an unclosed
+frame runs to EOF. Input/output failures are transport exceptions.
+
+Ordinary commands retain the 512-level recursive-tree ceiling. The default
+session limits also admit up to 4096 levels for a flat, sort-checking reader
+for strict QF_LIA assertions (Core/linear terms and an outer chain of
+simultaneous `let`s). This path requires no user definitions or assertion
+listing and does not expand terms. While such an assertion is active, checks
+return `unknown` unless the other assertions and assumptions independently
+prove `unsat`. Explicit lower input limits are honored.
 
 ## Opt-in building blocks
 
@@ -354,8 +363,7 @@ produce a diagnostic and exit 2.
 The REPL keeps one session, accepts multiline commands and multiple commands
 per line, and prompts on stderr (`--no-prompt` disables this). Type `:help`
 or `:quit` between commands; `(exit)` and clean EOF also end the session.
-A fully framed non-resource SMT error permits another REPL command; framing
-and resource errors stop it. The REPL uses ordinary stream input, without
+SMT errors permit another REPL command after the rejected input ends. The REPL uses ordinary stream input, without
 terminal editing or history.
 
 Select exactly one flag in exactly one translation unit for an executable.

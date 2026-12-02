@@ -127,8 +127,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert "unterminated directive quote" in malformed.stdout and malformed.stdout.endswith("sat\n")
     assert run(["./REPL", "--no-prompt"], data="(bogus)(check-sat)").stdout.endswith("sat\n")
     assert run(["./REPL", "--no-prompt"], data="(assert", status=1).stdout.startswith("(error ")
-    assert run(["./REPL", "--no-prompt"], data=")\n(check-sat)\n:help", status=1
-               ).stdout.count("\n") == 1
+    assert run(["./REPL", "--no-prompt"], data=")\n(check-sat)\n:quit"
+               ).stdout == '(error "expected command list")\nsat\n'
     assert run(["./REPL", "--no-prompt"], data=":quit --help\r\n(check-sat):quit\r(check-sat)"
                 ).stdout.endswith("sat\n")
     invalid_directive = run(["./REPL", "--no-prompt"], data=":quit\0\n(check-sat):quit").stdout

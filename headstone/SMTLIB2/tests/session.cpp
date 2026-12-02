@@ -114,6 +114,34 @@ void finite_lia() {
     assert(opposite.execute("(check-sat)").back().text == "unsat");
 }
 
+void deep_lia_assertions() {
+    Session s(SyntaxMode::smtlib26);
+    s.execute("(set-option :produce-models true)(set-logic QF_LIA)(declare-const x Int)(assert (= x 7))(check-sat)");
+    const auto spine = [](std::string leaf, std::size_t n) {
+        std::string text = "(assert ";
+        for (std::size_t i = 0; i < n; ++i) text += "(let ((local x)) ";
+        return text + leaf + std::string(n + 1, ')');
+    };
+    for (const char* invalid : {"(= local true)", "1", "(ite true true missing)", "(= x x) false",
+                                "(let ((s true) (t s)) t)", "(let ((t x) (t x)) true)"}) {
+        assert(rejects(s, spine(invalid, 2200)).category() != ErrorCategory::resource_limit);
+        assert(s.execute("(get-value (x))").back().text == "((x 7))");
+    }
+    auto assertion = spine("(= local x)", 2200);
+    try { s.execute(assertion, Limits{}); assert(false); }
+    catch (const Error& e) { assert(e.category() == ErrorCategory::resource_limit); }
+    assert(s.execute("(push 1)" + assertion + "(check-sat)").back().text == "unknown");
+    assert(s.execute("(get-info :all-statistics)").back().text == "(:assertion-count 2)");
+    assert(s.execute("(assert false)(check-sat)").back().text == "unsat");
+    assert(s.execute("(pop 1)(check-sat)").back().text == "sat");
+    assert(rejects(s, spine("true", 5000)).category() == ErrorCategory::resource_limit);
+    assert(s.execute(assertion + "(reset-assertions)(check-sat)").back().text == "sat");
+    Session restricted(SyntaxMode::smtlib26);
+    restricted.execute("(set-option :produce-assertions true)(set-logic QF_LIA)");
+    assert(rejects(restricted, assertion).category() == ErrorCategory::resource_limit);
+    assert(restricted.execute("(get-assertions)").back().text == "()");
+}
+
 void scalar_query_payloads() {
     Session s(SyntaxMode::smtlib26);
     s.execute("(set-option :produce-models true)(set-option :produce-assignments true)(set-logic ALL)"
@@ -1149,6 +1177,7 @@ int main() {
     bv_definitions_response_and_named_audit();
     finite_lia();
     scalar_query_payloads();
+    deep_lia_assertions();
     recursive_definitions_and_sorts();
     output_channel_options();
     standalone_error_behavior();
