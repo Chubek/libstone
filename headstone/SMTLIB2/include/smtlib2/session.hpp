@@ -370,7 +370,7 @@ private:
     using SortSubstitution = std::map<std::string, ResolvedSort>;
 
     ResolvedSort resolve_sort(const SyntaxArena& arena, SortSyntaxId id,
-                              const SortSubstitution& params = {}, std::size_t depth = 0) const {
+                              const SortSubstitution& params = {}, std::size_t depth = 0, bool executable = true) const {
         const auto& sort = arena[id];
         if (depth >= 128)
             throw Error(sort.span, "sort expansion limit exceeded", ErrorCategory::resource_limit);
@@ -378,12 +378,15 @@ private:
         const auto& indices = sort.identifier.indices;
         if (!indices.empty()) {
             if (!bv_logic_ || name != "BitVec")
-                throw Error(sort.span, "indexed sort unsupported here", ErrorCategory::unsupported);
+                throw Error(sort.span, "undeclared indexed sort: " + name,
+                            syntax_mode_ == SyntaxMode::smtlib26 ? ErrorCategory::semantic : ErrorCategory::unsupported);
             if (!sort.arguments.empty() || indices.size() != 1 || !std::holds_alternative<NumeralSyntax>(indices[0]))
                 throw Error(sort.span, "BitVec requires one numeral index and no sort arguments", ErrorCategory::semantic);
-            const auto width = number(std::get<NumeralSyntax>(indices[0]));
+            const auto& index = std::get<NumeralSyntax>(indices[0]);
+            if (!executable && index.spelling != "0") return {SortKind::bitvector};
+            const auto width = number(index);
             if (!width) throw Error(sort.span, "bit-vector width must be positive", ErrorCategory::semantic);
-            if (width > bv_solver::wide_default_limits.max_width)
+            if (executable && width > bv_solver::wide_default_limits.max_width)
                 throw Error(sort.span, "bit-vector width exceeds Session limit", ErrorCategory::unsupported);
             return {SortKind::bitvector, width};
         }
@@ -406,7 +409,7 @@ private:
         const auto body = found->second.result;
         auto result = body;
         for (std::size_t i = 0; i < sort.arguments.size(); ++i) {
-            const auto arg = resolve_sort(arena, sort.arguments[i], params, depth + 1);
+            const auto arg = resolve_sort(arena, sort.arguments[i], params, depth + 1, executable);
             if (body.kind == SortKind::parameter && body.index == i) result = arg;
         }
         return result;
@@ -1628,13 +1631,192 @@ private:
         }
     }
     bool reserved_sort(std::string_view name) const {
-        return name == "Bool" || (bv_logic_ && name == "BitVec") || (lia_logic_ && name == "Int");
+        return name == "Bool" || (lia_logic_ && name == "Int");
     }
-    void add_sort(const SymbolSyntax& symbol, SortDefinition definition) {
+    void fresh_sort_name(const SymbolSyntax& symbol) const {
         const auto key = symbol.name();
         require_user_name(key, symbol.span);
         if (reserved_sort(key) || sorts_.count(key))
             throw Error(symbol.span, "sort already declared: " + key, ErrorCategory::semantic);
+    }
+    void fresh_function_name(const SymbolSyntax& symbol) const {
+        const auto key = symbol.name();
+        if (lia_logic_) fresh_profile_name(key, symbol.span);
+        else if (bv_logic_) {
+            require_user_name(key, symbol.span);
+            if (bv_solver::builtin(key) || bv_environment_.count(key) || bv_definitions_.count(key))
+                throw Error(symbol.span, "symbol already declared: " + key, ErrorCategory::semantic);
+        } else new_name(symbol);
+    }
+    void validate_recursive_signature(const FunctionSignatureSyntax& sig, const SyntaxArena& arena) const {
+        fresh_function_name(sig.symbol);
+        std::set<std::string> parameters;
+        for (const auto& param : sig.parameters) {
+            const auto name = param.symbol.name();
+            require_user_name(name, param.symbol.span);
+            const bool theory = lia_logic_ ? profile_builtin(name)
+                : bv_logic_ ? bv_solver::builtin(name) : is_bool_builtin(name);
+            if (theory || !parameters.insert(name).second)
+                throw Error(param.symbol.span, "reserved or duplicate parameter", ErrorCategory::semantic);
+            resolve_sort(arena, param.sort, {}, 0, false);
+        }
+        resolve_sort(arena, sig.result, {}, 0, false);
+    }
+    // Validate unsupported recursive definitions using opaque, sorted results
+    // for recursive calls. These placeholders never enter the assertion stack
+    // or survive this command.
+    void validate_recursive_bodies(const SyntaxArena& arena,
+                                   const std::vector<FunctionSignatureSyntax>& signatures,
+                                   const std::vector<SExpr>& bodies) {
+        std::vector<std::string> names;
+        names.reserve(signatures.size());
+        for (const auto& sig : signatures) names.push_back(sig.symbol.name());
+        auto clear = [&] {
+            for (const auto& name : names) {
+                if (lia_logic_) profile_definitions_.erase(name);
+                else if (bv_logic_) bv_definitions_.erase(name);
+                else environment_.erase(name);
+            }
+        };
+        auto zero = [](int width, Span span) {
+            return token(width < 0 ? TokenKind::numeral : width == 0 ? TokenKind::atom : TokenKind::binary,
+                         scalar_text({width, 0}), span);
+        };
+        try {
+            for (std::size_t i = 0; i < signatures.size(); ++i) {
+                const auto& sig = signatures[i];
+                if (lia_logic_) {
+                    ProfileDefinition stub;
+                    stub.body = zero(profile_sort(resolve_sort(arena, sig.result), sig.span), sig.span);
+                    for (const auto& param : sig.parameters)
+                        stub.parameters.emplace_back(param.symbol.name(),
+                            profile_sort(resolve_sort(arena, param.sort), param.span));
+                    profile_definitions_.emplace(names[i], std::move(stub));
+                } else if (bv_logic_) {
+                    BVDefinition stub;
+                    stub.result = bv_sort_width(arena, sig.result);
+                    stub.body = zero(static_cast<int>(stub.result), sig.span);
+                    for (const auto& param : sig.parameters)
+                        stub.parameters.emplace_back(param.symbol.name(), bv_sort_width(arena, param.sort));
+                    bv_definitions_.emplace(names[i], std::move(stub));
+                } else {
+                    require_bool_sort(arena, sig.result);
+                    std::vector<std::string> parameters;
+                    for (const auto& param : sig.parameters) {
+                        require_bool_sort(arena, param.sort);
+                        parameters.push_back(param.symbol.name());
+                    }
+                    environment_.emplace(names[i], BoolDefinition{std::move(parameters), zero(0, sig.span)});
+                }
+            }
+            for (std::size_t i = 0; i < signatures.size(); ++i) {
+                const auto& sig = signatures[i];
+                reject_named_annotations(bodies[i], sig.span);
+                const auto body = strip_all_annotations(bodies[i]);
+                bool sorted = true;
+                if (lia_logic_) {
+                    ProfileLocals locals;
+                    for (const auto& param : profile_definitions_.at(names[i]).parameters) {
+                        auto formal = ProfileTerm{zero(param.second, sig.span), {param.second, 0}};
+                        locals.emplace(param.first, std::make_shared<ProfileTerm>(std::move(formal)));
+                    }
+                    sorted = profile_term(body, {}, locals).scalar.width
+                        == profile_sort(resolve_sort(arena, sig.result), sig.span);
+                } else if (bv_logic_) {
+                    BVLocals locals;
+                    auto typing = bv_environment_;
+                    const auto& stub = bv_definitions_.at(names[i]);
+                    for (std::size_t p = 0; p < stub.parameters.size(); ++p) {
+                        auto renamed = bv_local(0, p);
+                        locals.emplace(stub.parameters[p].first, renamed);
+                        typing.emplace(std::move(renamed), stub.parameters[p].second);
+                    }
+                    sorted = bv_width(inline_bv(body, locals, typing, body.span), typing) == stub.result;
+                } else {
+                    normalize(body, environment_.at(names[i]).parameters);
+                }
+                if (!sorted) throw Error(body.span, "wrong recursive definition result sort", ErrorCategory::semantic);
+            }
+        } catch (...) {
+            clear();
+            throw;
+        }
+        clear();
+    }
+    void validate_datatypes(const CommandSyntax& command) const {
+        std::map<std::string, std::size_t> group;
+        std::vector<const DatatypeSyntax*> types;
+        auto add = [&](const SymbolSyntax& name, const DatatypeSyntax& datatype) {
+            fresh_sort_name(name);
+            if (!group.emplace(name.name(), types.size()).second)
+                throw Error(name.span, "duplicate datatype name", ErrorCategory::semantic);
+            types.push_back(&datatype);
+        };
+        if (const auto* single = std::get_if<DatatypeDeclarationSyntax>(&command.value)) {
+            add(single->symbol, single->datatype);
+        } else {
+            const auto& decl = std::get<DatatypeDeclarationsSyntax>(command.value);
+            for (std::size_t i = 0; i < decl.sorts.size(); ++i) {
+                if (decl.sorts[i].arity.spelling != std::to_string(decl.datatypes[i].parameters.size()))
+                    throw Error(decl.sorts[i].span, "wrong datatype parameter count", ErrorCategory::semantic);
+                add(decl.sorts[i].symbol, decl.datatypes[i]);
+            }
+        }
+        std::set<std::string> functions;
+        auto introduce = [&](const SymbolSyntax& symbol) {
+            fresh_function_name(symbol);
+            if (!functions.insert(symbol.name()).second)
+                throw Error(symbol.span, "duplicate constructor or selector", ErrorCategory::semantic);
+        };
+        // Each productive sort discharges its incoming selector edges once.
+        // A constructor becomes usable when all its fields are inhabited.
+        std::vector<std::vector<std::size_t>> uses(types.size());
+        std::vector<std::size_t> owner, missing, ready;
+        for (std::size_t i = 0; i < types.size(); ++i) {
+            SortSubstitution params;
+            for (const auto& p : types[i]->parameters) {
+                require_user_name(p.name(), p.span);
+                if (!params.emplace(p.name(), ResolvedSort{SortKind::parameter}).second)
+                    throw Error(p.span, "duplicate datatype parameter", ErrorCategory::semantic);
+            }
+            for (const auto& ctor : types[i]->constructors) {
+                introduce(ctor.symbol);
+                const auto c = owner.size();
+                owner.push_back(i);
+                missing.push_back(0);
+                for (const auto& field : ctor.selectors) {
+                    introduce(field.symbol);
+                    const auto& sort = command.arena[field.sort];
+                    const auto key = sort.identifier.symbol.name();
+                    auto ref = group.find(key);
+                    if (ref == group.end() || params.count(key) || !sort.identifier.indices.empty()) {
+                        // A group member below an external head is not in scope here.
+                        resolve_sort(command.arena, field.sort, params, 0, false);
+                    } else {
+                        if (sort.arguments.size() != types[ref->second]->parameters.size())
+                            throw Error(sort.span, "wrong datatype sort arity", ErrorCategory::semantic);
+                        for (auto arg : sort.arguments) resolve_sort(command.arena, arg, params, 0, false);
+                        uses[ref->second].push_back(c);
+                        ++missing[c];
+                    }
+                }
+                if (missing[c] == 0) ready.push_back(i);
+            }
+        }
+        std::vector<bool> inhabited(types.size());
+        while (!ready.empty()) {
+            const auto i = ready.back();
+            ready.pop_back();
+            if (inhabited[i]) continue;
+            inhabited[i] = true;
+            for (auto c : uses[i]) if (--missing[c] == 0) ready.push_back(owner[c]);
+        }
+        for (std::size_t i = 0; i < types.size(); ++i)
+            if (!inhabited[i]) throw Error(types[i]->span, "datatype is not well founded", ErrorCategory::semantic);
+    }
+    void add_sort(const SymbolSyntax& symbol, SortDefinition definition) {
+        fresh_sort_name(symbol);
+        const auto key = symbol.name();
         auto inserted = sorts_.emplace(key, std::move(definition));
         try {
             if (!options_.global_declarations) frames_.back().sort_names.push_back(key);
@@ -2069,6 +2251,12 @@ private:
                             ErrorCategory::semantic);
             }
         }
+        if (syntax_mode_ == SyntaxMode::smtlib26 && lia_logic_ && !bv_logic_) {
+            ints::validate_qf_lia_products(command, [&](const std::string& name) {
+                const auto decl = profile_constants_.find(name);
+                return decl != profile_constants_.end() && decl->second == -1;
+            });
+        }
         for (const auto& term : command.arena.terms) {
             // User declarations introduce simple identifiers only. Distinguish an
             // undeclared indexed symbol from a requested, unsupported command.
@@ -2082,6 +2270,22 @@ private:
                     if (!(bv_logic_ && (bv_literal || bv_solver::detail::lookup_indexed(name)))
                         && !(lia_logic_ && name == "divisible"))
                         throw Error(term.span, "undeclared indexed identifier: " + name, ErrorCategory::semantic);
+                    if (bv_logic_ && bv_literal) {
+                        const auto& indices = id->identifier.indices;
+                        if (indices.size() != 1 || !std::holds_alternative<NumeralSyntax>(indices.front())
+                            || (name.size() > 3 && name[2] == '0'))
+                            throw Error(term.span, "expected a bit-vector numeral and one width", ErrorCategory::semantic);
+                        const auto width = number(std::get<NumeralSyntax>(indices.front()));
+                        if (width <= bv_solver::wide_default_limits.max_width
+                            && (name.size() - 2 > width / 4)) {
+                            Integer value;
+                            for (auto digit = name.begin() + 2; digit != name.end(); ++digit) {
+                                value = value * Integer(10) + Integer(*digit - '0');
+                                if (value.bit_length() > width)
+                                    throw Error(term.span, "bit-vector numeral does not fit its width", ErrorCategory::semantic);
+                            }
+                        }
+                    }
                 }
             }
             if (const auto* constant = std::get_if<ConstantSyntax>(&term.value)) {
@@ -2161,6 +2365,7 @@ private:
             return Response{spelling, ResponseKind::echo, EchoResponse{string_contents(spelling)}};
         }
         case Kind::declare_sort: {
+            if (syntax_mode_ == SyntaxMode::smtlib26) fresh_sort_name(std::get<SortDeclarationSyntax>(value).symbol);
             if ((bv_logic_ || lia_logic_) && logic_->name != "ALL")
                 throw Error(span, "sort declarations unsupported in this logic", ErrorCategory::unsupported);
             const auto& decl = std::get<SortDeclarationSyntax>(value);
@@ -2192,26 +2397,20 @@ private:
         }
         case Kind::declare_datatype:
         case Kind::declare_datatypes:
+            if (syntax_mode_ == SyntaxMode::smtlib26) validate_datatypes(command);
             throw Error(span, "datatype theory is unsupported", ErrorCategory::unsupported);
         case Kind::declare_const:
         case Kind::declare_fun: {
             const auto& decl = std::get<FunctionDeclarationSyntax>(value);
+            fresh_function_name(decl.symbol);
             if (!decl.parameters.empty()) {
-                if (lia_logic_) fresh_profile_name(decl.symbol.name(), decl.symbol.span);
-                else if (bv_logic_) {
-                    const auto name = decl.symbol.name();
-                    require_user_name(name, decl.symbol.span);
-                    if (bv_solver::builtin(name) || bv_environment_.count(name) || bv_definitions_.count(name))
-                        throw Error(decl.symbol.span, "symbol already declared: " + name, ErrorCategory::semantic);
-                } else new_name(decl.symbol);
-                for (auto sort : decl.parameters) resolve_sort(command.arena, sort);
-                resolve_sort(command.arena, decl.result);
+                for (auto sort : decl.parameters) resolve_sort(command.arena, sort, {}, 0, false);
+                resolve_sort(command.arena, decl.result, {}, 0, false);
                 throw Error(children[2].span, "only nullary uninterpreted functions are supported", ErrorCategory::unsupported);
             }
             if (lia_logic_) {
                 const int w = profile_sort(resolve_sort(command.arena, decl.result), span);
                 auto key = decl.symbol.name();
-                fresh_profile_name(key, decl.symbol.span);
                 if (profile_constants_.size() >= max_variables_)
                     throw Error(decl.symbol.span, "declaration limit exceeded", ErrorCategory::resource_limit);
                 try {
@@ -2232,11 +2431,6 @@ private:
             if (bv_logic_) {
                 const auto w = bv_sort_width(command.arena, decl.result);
                 auto key = decl.symbol.name();
-                require_user_name(key, decl.symbol.span);
-                if (bv_solver::builtin(key) || bv_environment_.count(key)
-                    || bv_definitions_.count(key) || environment_.count(key))
-                    throw Error(decl.symbol.span, "symbol already declared: " + key,
-                                ErrorCategory::semantic);
                 auto inserted = bv_environment_.emplace(key, w);
                 try {
                     if (!options_.global_declarations) frames_.back().names.push_back(std::move(key));
@@ -2249,13 +2443,18 @@ private:
                 break;
             }
             require_bool_sort(command.arena, decl.result);
-            declare(new_name(decl.symbol), {});
+            declare(decl.symbol.name(), {});
             break;
         }
         case Kind::define_fun:
         case Kind::define_fun_rec: {
             const auto& definition = std::get<FunctionDefinitionSyntax>(value);
             const bool recursive = command.kind == Kind::define_fun_rec;
+            if (recursive && syntax_mode_ == SyntaxMode::smtlib26) {
+                validate_recursive_signature(definition.signature, command.arena);
+                if (lia_logic_ || bv_logic_)
+                    validate_recursive_bodies(command.arena, {definition.signature}, {children[4]});
+            }
             if ((lia_logic_ && recursive) || (!lia_logic_ && logic_ && !logic_->boolean_definitions && !bv_logic_))
                 throw Error(span, "define-fun unsupported in this logic's executable fragment",
                             ErrorCategory::unsupported);
@@ -2299,6 +2498,19 @@ private:
                 else define(definition, command.arena, boolean_qualifiers(term), recursive);
             });
             break;
+        }
+        case Kind::define_funs_rec: {
+            if (syntax_mode_ == SyntaxMode::smtlib26) {
+                std::set<std::string> names;
+                const auto& signatures = std::get<RecursiveDefinitionsSyntax>(value).signatures;
+                for (const auto& sig : signatures) {
+                    validate_recursive_signature(sig, command.arena);
+                    if (!names.insert(sig.symbol.name()).second)
+                        throw Error(sig.symbol.span, "duplicate recursive function", ErrorCategory::semantic);
+                }
+                validate_recursive_bodies(command.arena, signatures, children[2].children);
+            }
+            throw Error(span, "mutually recursive definitions are unsupported", ErrorCategory::unsupported);
         }
         case Kind::assert_: {
             // Validate the whole assertion before committing any state. The

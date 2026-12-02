@@ -7,7 +7,7 @@ namespace smtlib2::detail {
 // This path accepts only the linear/Core fragment below. Unsupported term forms
 // are refused before the assertion enters the context.
 class DeepLiaReader {
-    enum class Sort { boolean, integer, coefficient, numeral };
+    enum class Sort { boolean, integer, free_constant, coefficient, numeral };
     struct Application {
         std::string op;
         Span span;
@@ -15,7 +15,7 @@ class DeepLiaReader {
     };
     const std::vector<Token>& tokens_;
     std::size_t next_, end_;
-    std::map<std::string, int> symbols_;
+    std::map<std::string, Sort> symbols_;
     const Token& peek() const {
         if (next_ == end_) throw Error(tokens_[end_ - 1].span, "incomplete deep assertion", ErrorCategory::syntax);
         return tokens_[next_];
@@ -51,9 +51,14 @@ class DeepLiaReader {
         if (op == "<" || op == "<=" || op == ">" || op == ">=") { require(a.size() >= 2); return Sort::boolean; }
         if (op == "-" && a.size() == 1) return a.front() == Sort::numeral ? Sort::coefficient : Sort::integer;
         require(a.size() >= 2);
-        if (op == "*") require(a.size() == 2 && (a[0] == Sort::coefficient || a[0] == Sort::numeral ||
-                                                  a[1] == Sort::coefficient || a[1] == Sort::numeral));
-        else require(op == "+" || op == "-");
+        if (op == "*") {
+            auto operand = [](Sort sort) {
+                if (sort == Sort::free_constant) return ints::ProductOperand::free_constant;
+                if (sort == Sort::numeral || sort == Sort::coefficient) return ints::ProductOperand::coefficient;
+                return ints::ProductOperand::other;
+            };
+            require(a.size() == 2 && ints::coefficient_product(operand(a[0]), operand(a[1])));
+        } else require(op == "+" || op == "-");
         return Sort::integer;
     }
     Sort term() {
@@ -63,6 +68,8 @@ class DeepLiaReader {
             if (token.kind == TokenKind::lparen) {
                 ++next_;
                 const auto& head = peek();
+                if (head.kind == TokenKind::reserved && (head.text == "forall" || head.text == "exists"))
+                    throw Error(head.span, "quantifier in QF_LIA", ErrorCategory::semantic);
                 if (head.kind == TokenKind::reserved || head.kind == TokenKind::lparen)
                     throw Error(head.span, "term form outside deep LIA fragment", ErrorCategory::unsupported);
                 auto op = symbol(head);
@@ -86,7 +93,7 @@ class DeepLiaReader {
                 else {
                     auto i = symbols_.find(key);
                     if (i == symbols_.end()) throw Error(token.span, "undeclared constant: " + key, ErrorCategory::semantic);
-                    sort = i->second == 0 ? Sort::boolean : Sort::integer;
+                    sort = i->second;
                 }
             }
             ++next_;
@@ -97,7 +104,10 @@ class DeepLiaReader {
 public:
     DeepLiaReader(const std::vector<Token>& tokens, std::size_t begin, std::size_t end,
                   const std::map<std::string, int>& declarations)
-        : tokens_(tokens), next_(begin), end_(end), symbols_(declarations) {}
+        : tokens_(tokens), next_(begin), end_(end) {
+        for (const auto& entry : declarations)
+            symbols_.emplace(entry.first, entry.second == 0 ? Sort::boolean : Sort::free_constant);
+    }
     void validate() {
         take(TokenKind::lparen);
         if (peek().text != "assert") throw Error(peek().span, "nesting limit exceeded", ErrorCategory::resource_limit);
@@ -106,7 +116,7 @@ public:
         while (peek().kind == TokenKind::lparen && next_ + 1 < end_ && tokens_[next_ + 1].text == "let") {
             next_ += 2;
             take(TokenKind::lparen);
-            std::map<std::string, int> bindings;
+            std::map<std::string, Sort> bindings;
             do {
                 take(TokenKind::lparen);
                 const auto& token = peek();
@@ -116,7 +126,7 @@ public:
                     throw Error(token.span, "reserved let binding", ErrorCategory::semantic);
                 ++next_;
                 const auto rhs = term();
-                if (!bindings.emplace(name, rhs == Sort::boolean ? 0 : -1).second)
+                if (!bindings.emplace(name, rhs == Sort::boolean ? Sort::boolean : Sort::integer).second)
                     throw Error(token.span, "duplicate let binding", ErrorCategory::semantic);
                 take(TokenKind::rparen);
             } while (peek().kind != TokenKind::rparen);

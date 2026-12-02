@@ -38,13 +38,13 @@ rejected with a categorized `unsupported` error.
 | 2 | `check-sat` | S | Returns `sat`, `unsat` or `unknown`; `sat` carries a validated model. |
 | 3 | `check-sat-assuming` | S / D | In compatibility mode only: arbitrary Boolean terms, including compound formulas and `QF_BV` comparisons. This is a deliberate superset of the standard's `⟨prop_literal⟩*` grammar (`symbol` or `(not symbol)`), recorded as deviation D14. |
 | 4 | `declare-const` | S | `Bool`, `(_ BitVec n)` with `1 ≤ n ≤ 4096` under `QF_BV`, `Bool`/`Int` under `QF_LIA`, or all three under `ALL`. |
-| 5 | `declare-datatype` | P | Typed syntax only; datatypes are not executed. |
-| 6 | `declare-datatypes` | P | Typed syntax only. |
+| 5 | `declare-datatype` | U | Strict mode checks constructor and selector signatures and well-foundedness before declining execution. |
+| 6 | `declare-datatypes` | U | Same checks across the whole mutually recursive group, including arities and nested sort references. |
 | 7 | `declare-fun` | S / U | Nullary functions only; non-nullary signatures are rejected. |
 | 8 | `declare-sort` | S / U | Nominal sorts in the Boolean fragment and `ALL`; no solver for terms of the resulting uninterpreted sorts. |
 | 9 | `define-fun` | S / U | Nonrecursive definitions with sort-checked parameters: all-Bool fragment, plus `Bool` and 1–4096-bit `(_ BitVec n)` parameters under `QF_BV`. QF_BV calls expand into simultaneous `let`s. QF_LIA and ALL support sorted nonrecursive definitions; BV recursion and widths above 4096 are unsupported. |
 | 10 | `define-fun-rec` | S / U | One active Boolean definition. If bounded unfolding cannot establish a total interpretation, the check is inconclusive. |
-| 11 | `define-funs-rec` | P | Typed syntax only. |
+| 11 | `define-funs-rec` | U | Strict mode validates signatures and executable scalar body terms before declining execution. |
 | 12 | `define-sort` | S / U | Scoped, parameterized aliases of supported sorts in the Boolean, `QF_BV` and `QF_LIA` fragments. |
 | 13 | `echo` | S | Returns the string literal with doubled quotes. |
 | 14 | `exit` | S | Resets all state and marks the session exited; later commands are errors. |
@@ -129,7 +129,7 @@ unrecognized keyword produces a categorized `unsupported` error.
 | Simultaneous `let` and nonrecursive Bool/BV `define-fun` | S in `QF_BV`; also supported over QF_LIA and ALL scalar sorts. |
 | Result-sort qualifiers `(as identifier sort)` | S in `QF_BV` for supported identifiers (including indexed identifiers), constants and function applications; execution checks the actual result sort. |
 | `match`, `par`, quantifiers, mutually recursive definitions | Parsed into typed syntax; execution is unsupported. |
-| `Bool` and 1–4096-bit `(_ BitVec n)` sorts through `Session`; the extended BV API accepts up to 128 bits | S. Strict single-sort operand typing; `(_ bvN w)` denotes `N mod 2^w`, `#b`/`#x` retain exact digit-count width, and widths above the caps are unsupported rather than silently truncated. |
+| `Bool` and 1–4096-bit `(_ BitVec n)` sorts through `Session` | S. Strict single-sort operand typing; strict decimal literals must fit their width. Compatibility mode retains reduction modulo `2^w`. `#b`/`#x` retain exact digit-count width. |
 | `Int` with `+`, `-`, signed numeral multiplication, `<=`, `<`, `>=`, `>`, `=`, `distinct` and integer literals under `QF_LIA` | S for conjunctions (including after lowering negation) whose finite bounds are derivable from single-variable comparisons. Unbounded dimensions can produce a validated SAT witness but exhaustion of a guessed box is inconclusive unless the inferred bounds contradict each other. |
 | `declare-sort`, `define-sort`, one active `define-fun-rec` with bounded unfolding | S in the Boolean fragment. |
 | Reals, Arrays, FP, Strings, datatype theory, UF with arguments, quantifiers, unbounded `QF_LIA`, logics other than `QF_UF`/`QF_BV`/`QF_LIA`/`ALL` | U. |
@@ -296,17 +296,45 @@ embedded fake commands and a 200,000-byte quoted tail, state after rejection,
 profile and sort comparisons still match 240 and 207 replies respectively;
 the 300-file BV corpus still returns 151 `unsat` and 149 `unknown`.
 
-**Actual remaining deviations, not solver incompleteness.** Section 4.2.3
-explicitly requires errors for datatype declarations violating its restrictions.
-For example, `(declare-datatypes ((D 0)) (((mkD (next D)))))` has no base
-constructor; strict execution responds `unsupported` before checking
-well-foundedness. Declining a *valid* unsupported datatype is different.
-Also, the [2.6 QF_LIA declaration](https://github.com/SMT-LIB/smt-lib.github.io/blob/bd13865207f2d4c26eef25974f9cba5f0502fcd7/Logics/QF_LIA.smt2)
-restricts coefficient multiplication to a free constant as the other operand.
-The strict profile accepts the larger linear fragment, e.g. `(* 2 (+ x x))`.
-These are concrete input-validation gaps; this audit is not a proof of full
-conformance. Width limits, unavailable optional features and honest `unknown`
-answers are separate capability limits.
+### Strict declaration and product validation
+
+- **SMT-LIB 2.6 §4.2.3:** strict datatype validation checks fresh sort and
+  function names, parametric arities, sort parameters, field sorts, the
+  restriction on nested references to group members, and inductive
+  well-foundedness. A cycle without a finite constructor path is an error;
+  a productive group reaches `unsupported` without changing the session.
+- **Pinned [`QF_LIA` catalog](https://github.com/SMT-LIB/smt-lib.github.io/blob/bd13865207f2d4c26eef25974f9cba5f0502fcd7/Logics/QF_LIA.smt2):**
+  strict product validation runs over the typed source AST, with the current
+  signature and lexical scopes, before elaboration. The iterative deep
+  reader uses the same operand rule. Both reject compound operands, bound
+  variables, defined aliases and products of two numerals. Compatibility
+  execution and the solver-specific `ALL` retain affine coefficients over
+  compound expressions.
+- **Pinned `QF_BV` catalog and §3.5:** strict decimal literals reject extra
+  leading zeros and values outside the declared width. The eight 2.7 overflow
+  predicates are absent from the pinned 2.6 signature and their names are
+  available for user declarations. The indexed sort `(_ BitVec n)` does not
+  prevent a declaration of the separate simple sort `BitVec`.
+- **Other declaration errors:** redeclarations, unknown indexed sorts and
+  invalid recursive signatures are checked before the unsupported reply.
+  Recursive bodies in the executable scalar fragments are sort-checked against
+  the entire temporary recursive signature, including call arguments and the
+  result sort. The signature is removed before replying.
+
+Validation covers wire replies and state preservation, typed-AST and text
+product checks, and products under 2,200 nested `let`s. A generated 120-group
+datatype check matched an independent fixed-point oracle (51 productive and
+69 ill-founded groups). The pinned 300-file BV corpus retained 151 `unsat`
+and 149 `unknown`; all 25 pinned QF_LIA scripts still reached `check-sat` and
+returned `unknown` with a 512 KiB process stack. Neither corpus produced errors.
+
+**Remaining validation gap:** body forms outside the scalar validation
+path can still short-circuit the mandatory §4.2.3 checks. For example,
+`(define-fun-rec f () Int (! true :named label))` in strict `ALL` receives
+`unsupported` before the result-sort mismatch is checked.
+The flat QF_LIA reader still covers only its documented grammar subset.
+Width limits, unavailable optional features and inconclusive checks are
+separate capability limits. This audit does not establish full conformance.
 
 ### QF_LIA queries and the solver-specific ALL signature
 

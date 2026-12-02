@@ -114,6 +114,32 @@ void finite_lia() {
     assert(opposite.execute("(check-sat)").back().text == "unsat");
 }
 
+void strict_lia_product_grammar() {
+    Session s(SyntaxMode::smtlib26);
+    s.execute("(set-option :produce-models true)(set-logic QF_LIA)(declare-const x Int)"
+              "(define-fun y () Int x)(assert (= x 7))(check-sat)");
+    for (const char* product : {"(* 2 (+ x x))", "(* 1 2)", "(* x x)", "(* x (- (- 1)))",
+                                "(* 1 x x)", "(* (let ((c 2)) c) x)", "(* 1 y)", "(* 1 (! x :a))",
+                                "(let ((x x)) (* 1 x))", "(let ((c 2)) (* c x))"}) {
+        std::string source = "(get-value (" + std::string(product) + "))";
+        assert(rejects(s, source).category() == ErrorCategory::semantic);
+        const auto ast = parse_script(source, {}, SyntaxMode::smtlib26);
+        try {
+            ints::validate_qf_lia_products(ast.commands.front(), [](const auto& name) { return name == "x"; });
+            assert(false);
+        } catch (const Error& e) { assert(e.category() == ErrorCategory::semantic); }
+    }
+    assert(rejects(s, "(define-fun f ((x Int)) Int (* 1 x))").category() == ErrorCategory::semantic);
+    assert(s.execute("(get-value (((as * Int) (as x Int) (- 2)) (let ((x 0) (v (* |x| 2))) v)))")
+               .back().text == "((((as * Int) (as x Int) (- 2)) (- 14)) ((let ((x 0) (v (* |x| 2))) v) 14))");
+    for (auto mode : {SyntaxMode::compatible, SyntaxMode::smtlib26}) {
+        Session other(mode);
+        other.execute(mode == SyntaxMode::compatible ? "(set-logic QF_LIA)" : "(set-logic ALL)");
+        other.execute("(declare-const x Int)(assert (= x 1))(assert (= (* 2 (+ x x)) 4))");
+        assert(other.execute("(check-sat)").back().text == "sat");
+    }
+}
+
 void deep_lia_assertions() {
     Session s(SyntaxMode::smtlib26);
     s.execute("(set-option :produce-models true)(set-logic QF_LIA)(declare-const x Int)(assert (= x 7))(check-sat)");
@@ -127,7 +153,10 @@ void deep_lia_assertions() {
         assert(rejects(s, spine(invalid, 2200)).category() != ErrorCategory::resource_limit);
         assert(s.execute("(get-value (x))").back().text == "((x 7))");
     }
-    auto assertion = spine("(= local x)", 2200);
+    for (const char* invalid : {"(= (* 1 local) x)", "(= (* 2 (+ x x)) x)", "(= (* 1 2) x)",
+                                "(let ((x x)) (= (* x 1) x))", "(forall ((y Int)) true)"})
+        assert(rejects(s, spine(invalid, 2200)).category() == ErrorCategory::semantic);
+    auto assertion = spine("(= (* x (- 2)) (* 2 x))", 2200);
     try { s.execute(assertion, Limits{}); assert(false); }
     catch (const Error& e) { assert(e.category() == ErrorCategory::resource_limit); }
     assert(s.execute("(push 1)" + assertion + "(check-sat)").back().text == "unknown");
@@ -1178,6 +1207,7 @@ int main() {
     finite_lia();
     scalar_query_payloads();
     deep_lia_assertions();
+    strict_lia_product_grammar();
     recursive_definitions_and_sorts();
     output_channel_options();
     standalone_error_behavior();

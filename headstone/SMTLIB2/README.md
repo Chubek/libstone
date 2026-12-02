@@ -98,13 +98,13 @@ FixedSizeBitVectors operations: `bvnot`, `bvneg`, `bvand`, `bvor`, `bvxor`,
 `bvsdiv`, `bvsrem`, `bvsmod`, `bvcomp`, `concat`, the four unsigned and four
 signed comparisons, and the indexed `extract`, `zero_extend`, `sign_extend`,
 `repeat`, `rotate_left` and `rotate_right`. Constants may be written `#b…`,
-`#x…` or `(_ bvN w)`. `(_ bvN w)` denotes `N mod 2^w`; leading zeros and
-numerals at or above `2^w` are legal. `#b` and `#x` keep their exact
+`#x…` or `(_ bvN w)`. Strict sessions require a numeral `N` without leading
+zeros that fits in `w` bits. Compatibility sessions and the standalone BV API
+accept leading zeros and reduce `N` modulo `2^w`. `#b` and `#x` keep their exact
 digit-count width, and a literal wider than 4096 bits through `Session` is an `unsupported` error rather than a
 truncated value. Each term is given one definite sort: mixed operand sorts are
 rejected, no operand width is coerced, and an extension past 4096 bits is an error
-rather than a truncated value. Decimal-literal wrapping is the definition of
-`(_ bvN w)`, not a width coercion. Division and remainder at a zero divisor follow the
+rather than a truncated value. Division and remainder at a zero divisor follow the
 theory's definitions, and signed comparisons use the two's-complement order.
 Simultaneous `let` binds strictly typed Bool/BV expressions with lexical
 shadowing, and nonrecursive `define-fun` with `Bool` and 1–4096-bit BV parameters
@@ -210,6 +210,17 @@ simultaneous `let`s). This path requires no user definitions or assertion
 listing and does not expand terms. While such an assertion is active, checks
 return `unknown` unless the other assertions and assumptions independently
 prove `unsat`. Explicit lower input limits are honored.
+
+Strict `QF_LIA` allows a product only of a numeral or negated numeral with a
+visible declared `Int` constant, in either order. The check runs on the source
+term, including inside definitions and queries, before any substitution. A `let`
+binding or function parameter is not a free constant. Compatibility mode and
+the solver-specific `ALL` still accept a literal coefficient times a compound
+linear term.
+
+Strict sessions check datatype declarations for signature errors and well-founded
+constructors. A valid declaration receives `unsupported` because datatypes
+cannot be installed in a `Session`.
 
 ## Opt-in building blocks
 
