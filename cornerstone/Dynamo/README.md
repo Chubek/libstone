@@ -10,12 +10,13 @@ Weighstone supply analyses, Novostone and SMTLIB2 supply proofs, and Mahak
 supplies measurements.
 
 > **Status:** the standalone driver supports `init`, `check`, `build`,
-> `facet`, `verify`, and `doc`. `ldynamo` generates a C11 header with operation
+> `facet`, `verify`, `doc`, and opt-in `bench`. `ldynamo` generates a C11 header with operation
 > descriptors and structural operation and program builders for linear CCAMR
-> profiles, and a Markdown reference for linear, graphical, stack-VM and
-> register-VM profiles. `verify` checks typed SSA, compares acyclic SSA rewrite
-> endpoints, or discharges an explicit SMT-LIB2 obligation. C++ hosts can also
-> evaluate the integer SSA subset with a step budget. See
+> profiles, and a Markdown reference for linear, graphical, tree, stack-VM and
+> register-VM profiles. `verify` checks typed SSA and can compare acyclic SSA
+> programs or generate a proved dead-code elimination candidate. It also checks
+> explicit SMT-LIB2 obligations and can execute stack- or register-VM programs
+> under a budget. C++ hosts can also evaluate the integer SSA subset. See
 > [docs/STATUS.md](docs/STATUS.md) for supported scope and limitations.
 
 ## The idea in one paragraph

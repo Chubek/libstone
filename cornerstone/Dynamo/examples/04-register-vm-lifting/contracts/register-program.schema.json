@@ -1,0 +1,32 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "dynamo.register-program.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol", "ir", "instructions"],
+  "properties": {
+    "protocol": {"const": "dynamo.register-program.v1"},
+    "ir": {"$ref": "#/definitions/name"},
+    "instructions": {
+      "type": "array",
+      "maxItems": 4096,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["op"],
+        "properties": {
+          "op": {"$ref": "#/definitions/name"},
+          "dst": {"$ref": "#/definitions/index"},
+          "args": {"$ref": "#/definitions/indices"},
+          "imm": {"type": "integer"},
+          "targets": {"$ref": "#/definitions/indices"}
+        }
+      }
+    }
+  },
+  "definitions": {
+    "name": {"type": "string", "minLength": 1, "pattern": "^[^\\u0000]+$"},
+    "index": {"type": "integer", "minimum": 0},
+    "indices": {"type": "array", "maxItems": 2, "items": {"$ref": "#/definitions/index"}}
+  }
+}

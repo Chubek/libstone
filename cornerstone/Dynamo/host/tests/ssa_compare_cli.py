@@ -40,6 +40,9 @@ def comparison_cli(driver, example, scratch):
     def compare(first, second, **kwargs):
         return run("--program", first, "--against", second, project, **kwargs)
 
+    def rewrite(path, **kwargs):
+        return json.loads(run("--program", path, "--rewrite", "rooted-dce", project, **kwargs))
+
     def diagnostics(entries, invalid_side):
         assert isinstance(entries, list), entries
         assert bool(entries) == invalid_side, entries
@@ -86,6 +89,42 @@ def comparison_cli(driver, example, scratch):
     counterexample = report(compare(source, different, status=1), "disproved")
     assert "arg0" in counterexample["model"], counterexample
 
+    dead_code = contracts / "ssa.dead-code.json"
+    original_dead_code = dead_code.read_bytes()
+    rewritten = rewrite(dead_code)
+    assert rewritten["kind"] == "ssa-rewrite" and rewritten["rule"] == "rooted-dce", rewritten
+    assert rewritten["status"] == "proved" and rewritten["result"]["verdict"] == "proved", rewritten
+    assert rewritten["removed"] == 2 and not rewritten["source_diagnostics"], rewritten
+    assert rewritten["candidate"]["blocks"][0]["instructions"] == [
+        {"op": "ret", "args": ["x"]},
+    ], rewritten
+    assert dead_code.read_bytes() == original_dead_code
+    candidate = contracts / "ssa.optimized.json"
+    candidate.write_text(json.dumps(rewritten["candidate"]), encoding="utf-8")
+    report(compare(dead_code, candidate), "proved")
+    unchanged = rewrite(candidate)
+    assert unchanged["status"] == "unchanged" and unchanged["candidate"] is None, unchanged
+    assert unchanged["result"] is None and unchanged["removed"] == 0, unchanged
+    candidate.unlink()
+
+    # Keep both phi dependencies and the branch condition; remove another
+    # definition across the CFG and retain all block/terminator positions.
+    diamond_dead = contracts / "ssa.diamond-dead.json"
+    expected = json.loads(diamond.read_bytes())
+    with_dead = json.loads(diamond.read_bytes())
+    with_dead["blocks"][1]["instructions"].insert(1, {
+        "op": "copy", "type": "i32", "result": "unused_left", "args": ["left_value"],
+    })
+    diamond_dead.write_text(json.dumps(with_dead), encoding="utf-8")
+    rewritten = rewrite(diamond_dead)
+    assert rewritten["status"] == "proved" and rewritten["removed"] == 1, rewritten
+    assert rewritten["candidate"] == expected, rewritten
+    diamond_dead.unlink()
+
+    invalid_rewrite = rewrite(invalid, status=1)
+    assert invalid_rewrite["status"] == "invalid" and invalid_rewrite["candidate"] is None, invalid_rewrite
+    diagnostics(invalid_rewrite["source_diagnostics"], True)
+
     # Replace the diamond's phi and return with a return on each arm.
     split_returns = contracts / "ssa.split-returns.json"
     data = json.loads(diamond.read_bytes())
@@ -117,6 +156,9 @@ def comparison_cli(driver, example, scratch):
     cycle.write_text(json.dumps(data), encoding="utf-8")
     detail = report(compare(diamond, cycle, status=1), "unknown")
     assert "cycles" in detail["reason"], detail
+    rejected = rewrite(cycle, status=1)
+    assert rejected["status"] == "rejected" and rejected["candidate"] is None, rejected
+    assert rejected["result"]["verdict"] == "unknown" and rejected["removed"] == 0, rejected
     for generated in (split_returns, straight_line, cycle):
         generated.unlink()
 
@@ -132,6 +174,8 @@ def comparison_cli(driver, example, scratch):
         status=2, errors=("--name", "--program"))
     run("--program", source, project, "--against", status=2,
         errors=("--against", "expected one argument"))
+    run("--program", source, "--against", equivalent, "--rewrite", "rooted-dce", project,
+        status=2, errors=("--against", "--rewrite"))
 
     original = equivalent.read_bytes()
     malformed = json.loads(original)

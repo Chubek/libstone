@@ -59,6 +59,5 @@ for this contract it reports `proved` with `ADDI(x, 1)`, expression
 `(bvadd x (_ bv1 64))`. The candidate is reported with its own verification
 verdict; nothing is adopted automatically.
 
-`dynamo-ir.json` uses this project's `Dynamo.toml` and `grammar.json` as
-fixtures when a user asks for measurements, with a `candidates` metric emitted
-by the driver as a `MAHAK-METRIC` record.
+The opt-in Mahak suite uses this project's grammar and checks the `proved`
+verdict when measuring the synthesis command.

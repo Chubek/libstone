@@ -18,6 +18,7 @@ struct IrModel {
     std::string kind;
     std::vector<Operation> operations;
     std::optional<GraphicalProfile> graphical;
+    std::optional<TreeProfile> tree;
     std::optional<StackVmProfile> stack_vm;
     std::optional<RegisterVmProfile> register_vm;
     std::vector<OperandType> operand_types;

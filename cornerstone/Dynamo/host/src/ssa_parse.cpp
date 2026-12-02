@@ -1,8 +1,7 @@
-#include <dynamo/ssa.hpp>
-#include <json/json.h>
+#include "json_integer.hpp"
+#include "ssa_json.hpp"
 
 #include <algorithm>
-#include <charconv>
 #include <initializer_list>
 #include <stdexcept>
 #include <type_traits>
@@ -79,23 +78,10 @@ public:
 private:
     std::int64_t integer(const Json::Value &value, const std::string &path) const
     {
-        // isInt64() alone also accepts integral doubles. JsonCpp additionally
-        // accepts some invalid integer tokens (e.g. 01), so check the spelling.
-        if (value.type() != Json::intValue && value.type() != Json::uintValue)
+        const auto result = detail::json_integer(value, source_);
+        if (!result)
             malformed(path, "expected a signed 64-bit JSON integer");
-        const auto start = static_cast<std::size_t>(value.getOffsetStart());
-        const auto limit = static_cast<std::size_t>(value.getOffsetLimit());
-        const auto token = source_.substr(start, limit - start);
-        auto digits = token;
-        if (digits.starts_with('-'))
-            digits.remove_prefix(1);
-        std::int64_t result{};
-        const auto end = token.data() + token.size();
-        const auto parsed = std::from_chars(token.data(), end, result);
-        if (parsed.ec != std::errc{} || parsed.ptr != end ||
-            (digits.size() > 1 && digits.front() == '0'))
-            malformed(path, "expected a signed 64-bit JSON integer");
-        return result;
+        return *result;
     }
 
     SsaOperand operand(const Json::Value &value, const std::string &path) const
@@ -162,6 +148,44 @@ private:
     std::string_view source_;
 };
 
+Json::Value encode_operand(const SsaOperand &operand) {
+    if (const auto *name = std::get_if<std::string>(&operand.value))
+        return *name;
+    Json::Value output(Json::objectValue);
+    output["imm"] = Json::Int64(std::get<std::int64_t>(operand.value));
+    output["type"] = operand.type;
+    return output;
+}
+
+Json::Value encode_instruction(const SsaInstruction &inst) {
+    Json::Value output(Json::objectValue);
+    output["op"] = inst.op;
+    if (inst.result)
+        output["result"] = *inst.result;
+    if (inst.type)
+        output["type"] = *inst.type;
+    if (!inst.args.empty()) {
+        output["args"] = Json::Value(Json::arrayValue);
+        for (const auto &arg : inst.args)
+            output["args"].append(encode_operand(arg));
+    }
+    if (!inst.targets.empty()) {
+        output["targets"] = Json::Value(Json::arrayValue);
+        for (const auto &target : inst.targets)
+            output["targets"].append(target);
+    }
+    if (!inst.incoming.empty()) {
+        output["incoming"] = Json::Value(Json::arrayValue);
+        for (const auto &input : inst.incoming) {
+            Json::Value incoming(Json::objectValue);
+            incoming["block"] = input.block;
+            incoming["value"] = encode_operand(input.value);
+            output["incoming"].append(std::move(incoming));
+        }
+    }
+    return output;
+}
+
 } // namespace
 
 SsaProgram parse_ssa_program(std::string_view json)
@@ -185,6 +209,30 @@ SsaProgram parse_ssa_program(std::string_view json)
         malformed("$", "invalid JSON: " + std::string(exception.what()));
     }
     return ProgramReader(json).program(root);
+}
+
+Json::Value detail::encode_ssa_program(const SsaProgram &program) {
+    Json::Value output(Json::objectValue);
+    output["protocol"] = "dynamo.ssa-program.v1";
+    output["ir"] = program.ir;
+    output["entry"] = program.entry;
+    output["parameters"] = Json::Value(Json::arrayValue);
+    for (const auto &param : program.parameters) {
+        Json::Value parameter(Json::objectValue);
+        parameter["id"] = param.id;
+        parameter["type"] = param.type;
+        output["parameters"].append(std::move(parameter));
+    }
+    output["blocks"] = Json::Value(Json::arrayValue);
+    for (const auto &block : program.blocks) {
+        Json::Value entry(Json::objectValue);
+        entry["id"] = block.id;
+        entry["instructions"] = Json::Value(Json::arrayValue);
+        for (const auto &inst : block.instructions)
+            entry["instructions"].append(encode_instruction(inst));
+        output["blocks"].append(std::move(entry));
+    }
+    return output;
 }
 
 } // namespace dynamo

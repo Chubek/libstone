@@ -1,8 +1,8 @@
 {
   "schema": 1,
   "id": "dynamo-ir",
-  "version": "1.0.0",
-  "description": "Dynamo IR benchmarking profile (opt-in). Control-plane construction versus analysis, rewrite and proof facet execution over the illustrative IR projects. Requires a Dynamo driver on PATH or a --param dynamo=PATH override.",
+  "version": "2.0.0",
+  "description": "Opt-in measurement of the standalone Dynamo driver's generation, analysis, verification and synthesis workflows.",
   "seed": 20260101,
   "defaults": {
     "warmup": 1,
@@ -12,157 +12,110 @@
   },
   "targets": [
     {
-      "id": "dynamo-control",
-      "kind": "compiler",
-      "description": "Build the IR and check it; no semantic facet is run (cost-of-nothing baseline)",
-      "stages": [
-        {
-          "kind": "compile",
-          "commands": [
-            {
-              "argv": [
-                "{param:dynamo}", "build", "--project", "{fixture:project}",
-                "--ir", "{artifact:ir}"
-              ],
-              "artifacts": ["ir"]
-            }
-          ]
-        }
-      ],
-      "execute": {"argv": ["{param:dynamo}", "check", "--ir", "{artifact:ir}"]},
-      "parameters": [
-        {"name": "dynamo", "values": ["dynamo"]}
-      ]
-    },
-    {
-      "id": "dynamo-analysis",
-      "kind": "compiler",
-      "description": "Build the IR and run the analysis facet over a validated contract",
-      "stages": [
-        {
-          "kind": "compile",
-          "commands": [
-            {
-              "argv": [
-                "{param:dynamo}", "build", "--project", "{fixture:project}",
-                "--ir", "{artifact:ir}"
-              ],
-              "artifacts": ["ir"]
-            }
-          ]
-        }
-      ],
-      "execute": {
-        "argv": [
-          "{param:dynamo}", "facet", "analysis", "--ir", "{artifact:ir}",
-          "--contract", "{fixture:contract}"
-        ]
-      },
-      "parameters": [
-        {"name": "dynamo", "values": ["dynamo"]}
-      ]
-    },
-    {
-      "id": "dynamo-rewrite-proof",
-      "kind": "compiler",
-      "description": "Build the IR, run the rewrite facet and discharge its obligation",
-      "stages": [
-        {
-          "kind": "compile",
-          "commands": [
-            {
-              "argv": [
-                "{param:dynamo}", "build", "--project", "{fixture:project}",
-                "--ir", "{artifact:ir}"
-              ],
-              "artifacts": ["ir"]
-            }
-          ]
-        }
-      ],
-      "execute": {
-        "argv": [
-          "{param:dynamo}", "facet", "rewrite", "--ir", "{artifact:ir}",
-          "--contract", "{fixture:contract}", "--verify"
-        ]
-      },
-      "parameters": [
-        {"name": "dynamo", "values": ["dynamo"]}
-      ]
+      "id": "dynamo",
+      "kind": "executable",
+      "parameters": [{"name": "dynamo", "values": ["dynamo"]}],
+      "execute": {"argv": ["{param:dynamo}", "check", "fixtures/project"]}
     }
   ],
   "benchmarks": [
     {
       "id": "linear-3ac-constprop",
-      "description": "Linear three-address code with constant propagation",
+      "description": "Generate a C11 header and run Wetstone constant propagation",
       "group": "control-plane",
       "tags": ["linear", "analysis", "dynamo"],
       "modes": ["end-to-end"],
       "fixtures": [
-        {"name": "project", "path": "../../../cornerstone/Dynamo/examples/01-linear-3ac/Dynamo.toml"},
-        {"name": "contract", "path": "../../../cornerstone/Dynamo/examples/01-linear-3ac/contracts/constants.json"}
+        {"name": "manifest", "target": "project/Dynamo.toml", "path": "../../../cornerstone/Dynamo/examples/01-linear-3ac/Dynamo.toml"},
+        {"name": "header", "target": "project/threeaddr.h", "path": "../../../cornerstone/Dynamo/examples/01-linear-3ac/threeaddr.h"},
+        {"name": "control", "target": "project/facets/ir.threeaddr.lua", "path": "../../../cornerstone/Dynamo/examples/01-linear-3ac/facets/ir.threeaddr.lua"},
+        {"name": "analysis", "target": "project/facets/analysis.threeaddr.lua", "path": "../../../cornerstone/Dynamo/examples/01-linear-3ac/facets/analysis.threeaddr.lua"},
+        {"name": "rewrite", "target": "project/facets/rewrite.threeaddr.lua", "path": "../../../cornerstone/Dynamo/examples/01-linear-3ac/facets/rewrite.threeaddr.lua"},
+        {"name": "proof", "target": "project/facets/proof.threeaddr.lua", "path": "../../../cornerstone/Dynamo/examples/01-linear-3ac/facets/proof.threeaddr.lua"},
+        {"name": "synthesis", "target": "project/facets/synthesis.threeaddr.lua", "path": "../../../cornerstone/Dynamo/examples/01-linear-3ac/facets/synthesis.threeaddr.lua"},
+        {"name": "constants", "target": "project/contracts/constants.json", "path": "../../../cornerstone/Dynamo/examples/01-linear-3ac/contracts/constants.json"},
+        {"name": "constants-schema", "target": "project/contracts/constants.schema.json", "path": "../../../cornerstone/Dynamo/examples/01-linear-3ac/contracts/constants.schema.json"}
       ],
-      "oracle": {"kind": "exit-code", "expected_exit": 0},
-      "metrics": [
-        {"name": "wall", "unit": "ns", "direction": "lower", "primary": true},
-        {"name": "compile_wall", "unit": "ns", "direction": "lower"},
-        {"name": "ir_nodes", "unit": "nodes", "direction": "neutral"}
+      "stages": [
+        {
+          "kind": "compile",
+          "commands": [
+            {
+              "argv": ["{param:dynamo}", "build", "--output-dir", "generated", "fixtures/project"],
+              "artifacts": ["generated/threeaddr_generated.h"]
+            }
+          ]
+        }
       ],
-      "sampling": {"warmup": 1, "repetitions": 5}
+      "execute": {
+        "argv": ["{param:dynamo}", "facet", "analysis", "--run", "--contract", "{fixture:constants}", "fixtures/project"]
+      },
+      "oracle": {"kind": "json-field", "field": "result.status", "expected": "complete"},
+      "metrics": [{"name": "wall", "unit": "ns", "direction": "lower", "primary": true}]
     },
     {
-      "id": "graphical-ssa-dce",
-      "description": "Graphical SSA with dead-code elimination and a refinement obligation",
-      "group": "rewrite",
-      "tags": ["graphical", "rewrite", "proof", "dynamo"],
+      "id": "graphical-ssa-equivalence",
+      "description": "Check return-value equivalence of two typed SSA programs",
+      "group": "verification",
+      "tags": ["graphical", "proof", "dynamo"],
       "modes": ["end-to-end"],
       "fixtures": [
-        {"name": "project", "path": "../../../cornerstone/Dynamo/examples/02-graphical-ssa/Dynamo.toml"},
-        {"name": "contract", "path": "../../../cornerstone/Dynamo/examples/02-graphical-ssa/contracts/rewrites.json"}
+        {"name": "manifest", "target": "project/Dynamo.toml", "path": "../../../cornerstone/Dynamo/examples/02-graphical-ssa/Dynamo.toml"},
+        {"name": "header", "target": "project/gssa.h", "path": "../../../cornerstone/Dynamo/examples/02-graphical-ssa/gssa.h"},
+        {"name": "control", "target": "project/facets/ir.gssa.lua", "path": "../../../cornerstone/Dynamo/examples/02-graphical-ssa/facets/ir.gssa.lua"},
+        {"name": "rewrite", "target": "project/facets/rewrite.gssa.lua", "path": "../../../cornerstone/Dynamo/examples/02-graphical-ssa/facets/rewrite.gssa.lua"},
+        {"name": "proof", "target": "project/facets/proof.gssa.lua", "path": "../../../cornerstone/Dynamo/examples/02-graphical-ssa/facets/proof.gssa.lua"},
+        {"name": "source", "target": "project/contracts/ssa.compare-source.json", "path": "../../../cornerstone/Dynamo/examples/02-graphical-ssa/contracts/ssa.compare-source.json"},
+        {"name": "candidate", "target": "project/contracts/ssa.compare-equivalent.json", "path": "../../../cornerstone/Dynamo/examples/02-graphical-ssa/contracts/ssa.compare-equivalent.json"},
+        {"name": "ssa-schema", "target": "project/contracts/ssa.schema.json", "path": "../../../cornerstone/Dynamo/examples/02-graphical-ssa/contracts/ssa.schema.json"}
       ],
+      "execute": {
+        "argv": ["{param:dynamo}", "verify", "--program", "{fixture:source}", "--against", "{fixture:candidate}", "fixtures/project"]
+      },
       "oracle": {"kind": "exit-code", "expected_exit": 0},
-      "metrics": [
-        {"name": "wall", "unit": "ns", "direction": "lower", "primary": true},
-        {"name": "compile_wall", "unit": "ns", "direction": "lower"},
-        {"name": "ir_nodes", "unit": "nodes", "direction": "neutral"}
-      ],
-      "sampling": {"warmup": 1, "repetitions": 3}
+      "metrics": [{"name": "wall", "unit": "ns", "direction": "lower", "primary": true}]
     },
     {
-      "id": "stack-vm-facts",
-      "description": "Stack VM with stack-effect analysis and homoiconic contract data",
+      "id": "stack-vm-execution",
+      "description": "Verify and execute a checked integer stack program",
       "group": "virtual-machines",
-      "tags": ["stack-vm", "analysis", "dynamo"],
+      "tags": ["stack-vm", "execution", "dynamo"],
       "modes": ["end-to-end"],
       "fixtures": [
-        {"name": "project", "path": "../../../cornerstone/Dynamo/examples/03-stack-vm/Dynamo.toml"},
-        {"name": "contract", "path": "../../../cornerstone/Dynamo/examples/03-stack-vm/contracts/stack-effects.json"}
+        {"name": "manifest", "target": "project/Dynamo.toml", "path": "../../../cornerstone/Dynamo/examples/03-stack-vm/Dynamo.toml"},
+        {"name": "header", "target": "project/stackvm.h", "path": "../../../cornerstone/Dynamo/examples/03-stack-vm/stackvm.h"},
+        {"name": "control", "target": "project/facets/ir.stackvm.lua", "path": "../../../cornerstone/Dynamo/examples/03-stack-vm/facets/ir.stackvm.lua"},
+        {"name": "analysis", "target": "project/facets/analysis.stackvm.lua", "path": "../../../cornerstone/Dynamo/examples/03-stack-vm/facets/analysis.stackvm.lua"},
+        {"name": "program", "target": "project/contracts/stack-program.json", "path": "../../../cornerstone/Dynamo/examples/03-stack-vm/contracts/stack-program.json"},
+        {"name": "program-schema", "target": "project/contracts/stack-program.schema.json", "path": "../../../cornerstone/Dynamo/examples/03-stack-vm/contracts/stack-program.schema.json"},
+        {"name": "homoiconic", "target": "project/contracts/homoiconic.scm", "path": "../../../cornerstone/Dynamo/examples/03-stack-vm/contracts/homoiconic.scm"}
       ],
-      "oracle": {"kind": "exit-code", "expected_exit": 0},
-      "metrics": [
-        {"name": "wall", "unit": "ns", "direction": "lower", "primary": true},
-        {"name": "compile_wall", "unit": "ns", "direction": "lower"},
-        {"name": "ir_nodes", "unit": "nodes", "direction": "neutral"}
-      ],
-      "sampling": {"warmup": 1, "repetitions": 3}
+      "execute": {
+        "argv": ["{param:dynamo}", "verify", "--stack-program", "{fixture:program}", "--steps", "4", "fixtures/project"]
+      },
+      "oracle": {"kind": "json-field", "field": "value", "expected": "42"},
+      "metrics": [{"name": "wall", "unit": "ns", "direction": "lower", "primary": true}]
     },
     {
       "id": "smt-superopt-candidate",
-      "description": "Bounded synthesis over a small instruction grammar",
+      "description": "Find and verify a bounded synthesis candidate",
       "group": "synthesis",
       "tags": ["synthesis", "smt", "dynamo"],
       "modes": ["end-to-end"],
       "fixtures": [
-        {"name": "project", "path": "../../../cornerstone/Dynamo/examples/06-smt-superopt/Dynamo.toml"},
-        {"name": "contract", "path": "../../../cornerstone/Dynamo/examples/06-smt-superopt/contracts/grammar.json"}
+        {"name": "manifest", "target": "project/Dynamo.toml", "path": "../../../cornerstone/Dynamo/examples/06-smt-superopt/Dynamo.toml"},
+        {"name": "header", "target": "project/superopt.h", "path": "../../../cornerstone/Dynamo/examples/06-smt-superopt/superopt.h"},
+        {"name": "control", "target": "project/facets/ir.superopt.lua", "path": "../../../cornerstone/Dynamo/examples/06-smt-superopt/facets/ir.superopt.lua"},
+        {"name": "proof", "target": "project/facets/proof.superopt.lua", "path": "../../../cornerstone/Dynamo/examples/06-smt-superopt/facets/proof.superopt.lua"},
+        {"name": "synthesis", "target": "project/facets/synthesis.superopt.lua", "path": "../../../cornerstone/Dynamo/examples/06-smt-superopt/facets/synthesis.superopt.lua"},
+        {"name": "grammar", "target": "project/contracts/grammar.json", "path": "../../../cornerstone/Dynamo/examples/06-smt-superopt/contracts/grammar.json"},
+        {"name": "grammar-schema", "target": "project/contracts/grammar.schema.json", "path": "../../../cornerstone/Dynamo/examples/06-smt-superopt/contracts/grammar.schema.json"}
       ],
-      "oracle": {"kind": "exit-code", "expected_exit": 0},
-      "metrics": [
-        {"name": "wall", "unit": "ns", "direction": "lower", "primary": true},
-        {"name": "compile_wall", "unit": "ns", "direction": "lower"},
-        {"name": "candidates", "unit": "count", "direction": "neutral"}
-      ],
-      "sampling": {"warmup": 1, "repetitions": 3}
+      "execute": {
+        "argv": ["{param:dynamo}", "facet", "synthesis", "--run", "--contract", "{fixture:grammar}", "fixtures/project"]
+      },
+      "oracle": {"kind": "json-field", "field": "result.verification", "expected": "proved"},
+      "metrics": [{"name": "wall", "unit": "ns", "direction": "lower", "primary": true}]
     }
   ]
 }

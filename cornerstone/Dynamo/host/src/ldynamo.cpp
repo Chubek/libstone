@@ -15,6 +15,9 @@ std::size_t Model::operation_count() const noexcept { return ir_->operations.siz
 const GraphicalProfile *Model::graphical_profile() const noexcept {
     return ir_->graphical ? &*ir_->graphical : nullptr;
 }
+const TreeProfile *Model::tree_profile() const noexcept {
+    return ir_->tree ? &*ir_->tree : nullptr;
+}
 const StackVmProfile *Model::stack_vm_profile() const noexcept {
     return ir_->stack_vm ? &*ir_->stack_vm : nullptr;
 }

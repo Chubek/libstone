@@ -112,32 +112,22 @@ mahak compare <baseline-session> <candidate-session> \
   --profile dynamo --store /tmp/dynamo-profile
 ```
 
-The suite compares three targets over four illustrative IR projects: a
-control-plane-only build (`dynamo-control`), an analysis facet
-(`dynamo-analysis`), and a rewrite facet with obligation discharge
-(`dynamo-rewrite-proof`). The control target is the cost-of-nothing baseline;
-it is what every facet must beat.
+The suite uses the standalone driver on four executable cases:
 
 | Benchmark | IR project | Purpose |
 | --- | --- | --- |
-| `linear-3ac-constprop` | `cornerstone/Dynamo/examples/01-linear-3ac` | constant propagation over a linear IR |
-| `graphical-ssa-dce` | `cornerstone/Dynamo/examples/02-graphical-ssa` | dead-code elimination with a refinement obligation |
-| `stack-vm-facts` | `cornerstone/Dynamo/examples/03-stack-vm` | stack-effect analysis over a virtual machine |
+| `linear-3ac-constprop` | `cornerstone/Dynamo/examples/01-linear-3ac` | C11 header generation and Wetstone constant propagation |
+| `graphical-ssa-equivalence` | `cornerstone/Dynamo/examples/02-graphical-ssa` | return-value equivalence check for two typed SSA programs |
+| `stack-vm-execution` | `cornerstone/Dynamo/examples/03-stack-vm` | verify and execute a checked integer stack program |
 | `smt-superopt-candidate` | `cornerstone/Dynamo/examples/06-smt-superopt` | bounded synthesis over a small grammar |
 
 Fixture paths point at the example projects themselves, so the measured inputs
 stay the authoritative copies. `dynamo` defaults to the executable on `PATH` and
 is normally overridden with `--param dynamo=...`, as with `compiler` above.
 
-The manifest validates and plans without a Dynamo driver. **Running** it needs
-one: the commands `build`, `check` and `facet` are the planned driver verbs
-described in `cornerstone/Dynamo/docs/03-defining-an-ir.md`. Until that driver
-exists, a `run` records `spawn_failed` as a harness failure rather than a
-result. No numbers for this suite have been collected.
-
-Custom metrics `ir_nodes` and `candidates` are emitted by the driver as
-`MAHAK-METRIC {"name":"ir_nodes","unit":"nodes","value":N}` records; `wall` and
-`compile_wall` come from the harness. An oracle failure invalidates the timing
-samples instead of dropping them. See
+`dynamo bench --plan` lists the cases and `dynamo bench` runs them. Mahak
+records `wall` for each case and `compile_wall` for the C11 header generation
+stage. An oracle failure invalidates the timing samples instead of dropping
+them. See
 [`cornerstone/Dynamo/docs/07-benchmarking.md`](../../../cornerstone/Dynamo/docs/07-benchmarking.md)
 for the profile contract.

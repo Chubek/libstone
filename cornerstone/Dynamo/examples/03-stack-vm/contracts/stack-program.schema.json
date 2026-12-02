@@ -1,0 +1,24 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "dynamo.stack-program.v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol", "ir", "instructions"],
+  "properties": {
+    "protocol": {"const": "dynamo.stack-program.v1"},
+    "ir": {"type": "string", "minLength": 1, "pattern": "^[^\\u0000]+$"},
+    "instructions": {
+      "type": "array",
+      "maxItems": 4096,
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["op"],
+        "properties": {
+          "op": {"type": "string", "minLength": 1, "pattern": "^[^\\u0000]+$"},
+          "imm": {"type": "integer", "minimum": -2147483648, "maximum": 2147483647}
+        }
+      }
+    }
+  }
+}

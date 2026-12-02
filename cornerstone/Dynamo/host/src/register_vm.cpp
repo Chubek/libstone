@@ -4,6 +4,7 @@
 #include "ccamr_ingest.hpp"
 #include "model_fields.hpp"
 
+#include <algorithm>
 #include <utility>
 
 namespace dynamo::model_detail {
@@ -11,7 +12,7 @@ namespace dynamo::model_detail {
 RegisterVmProfile parse_register_vm(const Project &project, const ParsedCcamr &parsed) {
     const Location loc{project.control.path};
     const Record control(loc, parsed.profile, "control profile");
-    control.allow({"name", "kind", "register", "registers", "state", "operations", "lifting"});
+    control.allow({"name", "kind", "register", "registers", "state", "operations", "lifting", "semantics"});
 
     RegisterVmProfile profile;
     profile.register_type = type_name(loc, control.require("register"), "register");
@@ -30,6 +31,14 @@ RegisterVmProfile parse_register_vm(const Project &project, const ParsedCcamr &p
         profile.state.emplace_back(field.name, loc.text(field.value, field.name));
 
     profile.operations = strings(loc, control.require("operations"), "operations");
+    if (const auto *value = control.find("semantics")) {
+        const Record semantics(loc, *value, "semantics");
+        for (const auto &field : semantics.value.fields) {
+            if (std::ranges::find(profile.operations, field.name) == profile.operations.end())
+                loc.error(field.span, "semantics for undeclared operation '" + field.name + "'");
+            profile.semantics.emplace_back(field.name, loc.text(field.value, field.name));
+        }
+    }
 
     const Record lifting(loc, control.require("lifting"), "lifting");
     lifting.allow({"register_state", "memory_state", "normalise", "recover"});

@@ -1,13 +1,19 @@
 #pragma once
 
+#include <dynamo/vm_program.hpp>
+
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <variant>
 #include <vector>
 
 namespace dynamo {
+
+class Model;
 
 struct StackVmInstruction {
     std::string name;
@@ -15,14 +21,35 @@ struct StackVmInstruction {
     std::vector<std::variant<std::uint8_t, std::string>> encoding;
     std::size_t pop = 0;
     std::size_t push = 0;
+    std::optional<std::string> semantics;
 };
 
-// Declaration metadata only: no instruction execution, decoding or stack verification.
 struct StackVmProfile {
     std::string value_type;
     std::string verification;
     std::vector<std::pair<std::string, std::string>> state; // Ordered name/type pairs.
     std::vector<StackVmInstruction> instructions;
 };
+
+struct StackVmOperation {
+    std::string op;
+    std::optional<std::int32_t> immediate;
+};
+
+struct StackVmProgram {
+    std::string ir;
+    std::vector<StackVmOperation> instructions;
+};
+
+using StackVmDiagnostic = VmProgramDiagnostic;
+using StackVmStatus = VmProgramStatus;
+using StackVmResult = VmProgramResult<std::int32_t>;
+
+// Throws std::invalid_argument on malformed dynamo.stack-program.v1 JSON.
+StackVmProgram parse_stack_vm_program(std::string_view json);
+
+// Verify the declared straight-line i32 subset. With a budget, also execute it.
+StackVmResult check_stack_vm_program(const Model &model, const StackVmProgram &program,
+                                    std::optional<std::size_t> step_budget = std::nullopt);
 
 } // namespace dynamo

@@ -1,8 +1,10 @@
 # 03 — Stack VM with homoiconic contracts
 
 **Status:** `dynamo check` validates the JSON contract; `dynamo doc` reads
-and shows the state, instruction encodings and stack effects. The interpreter,
-stack verifier and Scheme callback remain illustrative.
+and shows the state, instruction encodings and stack effects.
+`dynamo verify --stack-program` checks concrete stack programs and can
+execute the supported integer instructions via Firestone. The analysis
+facet callback, declared byte encoding and Scheme callback remain illustrative.
 
 ## What it demonstrates
 
@@ -18,17 +20,18 @@ pointer and a heap — and shows two things at once:
 | --- | --- |
 | `Dynamo.toml` | IR kind `stack_vm`; declares the homoiconic contract. |
 | `stackvm.h` | C11 ABI for VM creation, push/pop and execution. |
-| `facets/ir.stackvm.lua` | State, instructions (`iconst`, `iadd`, `isub`), encodings, verification. |
+| `facets/ir.stackvm.lua` | State, instructions (`iconst`, `iadd`, `isub`, `ireturn`), encodings and Firestone semantics. |
 | `facets/analysis.stackvm.lua` | Stack-effect and operand-type transfer function. |
 | `contracts/stack-effects.schema.json` | Schema for the canonical JSON view. |
 | `contracts/stack-effects.json` | The authored effect table. |
 | `contracts/homoiconic.scm` | The same effects as executable data. |
+| `contracts/stack-program.json`, `contracts/stack-program.schema.json` | A runnable program and its schema. |
 
 ## Pebbles bound
 
 | Facet | Pebble |
 | --- | --- |
-| Control plane | `limestone/vmweave` (checked abstract stack semantics), `firestone/libvm` |
+| Control plane | `firestone/libvm` (verification and execution); `limestone/vmweave` (illustrative abstract semantics binding) |
 | Analysis | `wetstone/abstract-interp`, `limestone/traceml` |
 | Homoiconic data | `third_party/S7`, `third_party/sfsexp` |
 | Encodings | `sandstone/dsymspec`, `cornerstone/Archon` |
@@ -36,18 +39,20 @@ pointer and a heap — and shows two things at once:
 
 ## Why homoiconic data is needed
 
-A contract that is also a program lets a rule declare its own matcher. The
-canonical JSON view is still validated against the schema, so the program is
-never an escape hatch around validation, and it is evaluated in a bounded
-context without unrestricted file, network or process access.
+A contract that is also a program lets a rule declare its own matcher.
+The canonical JSON view is validated against the schema. The Scheme form
+illustrates a future bounded evaluation context.
 
-## Planned workflow
+## Workflow
 
 ```sh
 dynamo check
-dynamo build
-dynamo facet analysis --contract contracts/stack-effects.json
+dynamo doc
+dynamo verify --stack-program contracts/stack-program.json
+dynamo verify --stack-program contracts/stack-program.json --steps 4
 ```
 
-Benchmarking is disabled. `dynamo-ir.json` uses this project's `Dynamo.toml`
-and `stack-effects.json` as fixtures when a user asks for measurements.
+The last command returns `42`. See
+[Stack VM programs](../../docs/09-stack-vm-programs.md) for the execution
+subset and budget semantics. Benchmarking is opt-in; the Mahak suite uses
+the program contract when explicitly requested.

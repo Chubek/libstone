@@ -1,4 +1,4 @@
--- Illustrative stack-VM control plane: no physical register file.
+-- Stack-VM declaration: the i32 operations bind to Firestone.
 -- {!dynamo.ir#stack_vm:(stackvm)}
 -- {!dynamo.binds#limestone:(vmweave)}
 
@@ -19,9 +19,14 @@ local ir = {
     },
     value = Value,
     instructions = {
-        { name = "iconst", encoding = { 0x11, "leb128" }, effect = { pop = 0, push = 1 } },
-        { name = "iadd",   encoding = { 0x10 },          effect = { pop = 2, push = 1 } },
-        { name = "isub",   encoding = { 0x12 },          effect = { pop = 2, push = 1 } },
+        { name = "iconst", encoding = { 0x11, "leb128" }, effect = { pop = 0, push = 1 },
+          semantics = "i32.const" },
+        { name = "iadd",   encoding = { 0x10 },          effect = { pop = 2, push = 1 },
+          semantics = "i32.add.checked" },
+        { name = "isub",   encoding = { 0x12 },          effect = { pop = 2, push = 1 },
+          semantics = "i32.sub.checked" },
+        { name = "ireturn", encoding = { 0x13 },         effect = { pop = 1, push = 0 },
+          semantics = "i32.return" },
     },
     verification = "stack_depth_consistency",
 }

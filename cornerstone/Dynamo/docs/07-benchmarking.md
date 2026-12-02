@@ -8,56 +8,45 @@ sessions, statistics and trend reporting.
 ## 7.1 The profile
 
 `moonstone/mahak/suites/dynamo-ir.json` is a strict Mahak v1 manifest with
-`id: dynamo-ir`. It is used with `--profile dynamo`, which keeps Dynamo
-sessions in their own history store:
+`id: dynamo-ir`. `dynamo bench` runs this suite under the `dynamo` Mahak
+profile. It uses `mahak` from `PATH` unless `--mahak PATH` is supplied and
+passes the invoked Dynamo driver to Mahak. From the repository root:
 
 ```sh
 mahak validate moonstone/mahak/suites/dynamo-ir.json
-mahak plan moonstone/mahak/suites/dynamo-ir.json --format json
-mahak run moonstone/mahak/suites/dynamo-ir.json \
-  --profile dynamo \
-  --store /tmp/dynamo-profile \
-  --param dynamo="$PWD/build/dynamo"
+build/dynamo bench --plan --format json
+build/dynamo bench --benchmark linear-3ac-constprop --store /tmp/dynamo-profile
 mahak history --profile dynamo --store /tmp/dynamo-profile --metric wall
 ```
 
-`dynamo` is a parameter, so the same file measures a baseline build and a
-candidate build without editing the suite. The manifest validates and plans
-without a driver; running it requires one.
+`--plan` expands the suite without executing the cases. Omit `--benchmark`
+to select the entire suite. Mahak owns the history and case directories;
+`--store` and `--work-root` override their locations. Dynamo forwards
+Mahak's output and exit status, including a nonzero status on case failure.
+To compare builds, invoke `bench` through each build's driver.
 
 ## 7.2 What is compared
 
-| Target | Meaning |
+| Case | Workflow |
 | --- | --- |
-| `dynamo-control` | Build the IR and check it, with no facet. This is the cost-of-nothing baseline. |
-| `dynamo-analysis` | Build the IR and run the analysis facet over a validated contract. |
-| `dynamo-rewrite-proof` | Build the IR, run a rewrite and discharge its obligation. |
+| `linear-3ac-constprop` | Generate a C11 header and run Wetstone analysis over the example contract. |
+| `graphical-ssa-equivalence` | Prove two typed SSA program contracts return the same value. |
+| `stack-vm-execution` | Verify and run the checked integer stack program. |
+| `smt-superopt-candidate` | Run bounded synthesis on the example's instruction grammar and check the candidate verdict. |
 
-Four benchmarks cover a linear IR, a graphical SSA IR, a stack VM and a
-bounded synthesis search. Their fixtures are the example projects themselves,
-so the measured inputs remain the authoritative copies rather than duplicated
-benchmark inputs.
+Mahak stages files from the example projects in the case work directory,
+preserving their relative paths. The working commands can be smoke-tested
+there without taking measurements.
 
 ## 7.3 Metrics
 
 | Metric | Source | Meaning |
 | --- | --- | --- |
-| `wall` | Mahak | End-to-end execution of the facet, primary metric. |
-| `compile_wall` | Mahak | Control-plane construction time. |
-| `ir_nodes` | Driver | Number of IR nodes after normalisation. |
-| `candidates` | Driver | Number of synthesis candidates examined. |
+| `wall` | Mahak | Wall time of the CLI command, including project validation and process startup. |
+| `compile_wall` | Mahak | C11 header generation time for the linear case. |
 
-Driver metrics are emitted on stdout or stderr as one-line records:
-
-```text
-MAHAK-METRIC {"name":"ir_nodes","unit":"nodes","value":128}
-MAHAK-METRIC {"name":"candidates","unit":"count","value":37}
-```
-
-Mahak collects these alongside its own `wall`, `cpu_user`, `cpu_system` and
-`max_rss` measurements. `ir_nodes` and `candidates` have `neutral` direction:
-they describe the workload, not an objective. An oracle failure invalidates
-the timing samples for that case instead of dropping them.
+An oracle failure invalidates the timing samples for that case instead of
+dropping them.
 
 ## 7.4 Interpretability rules
 

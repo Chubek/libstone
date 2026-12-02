@@ -1,4 +1,3 @@
-# Illustrative Dynamo project. No driver implements this schema yet.
 schema = "dynamo.ir/v1"
 name = "stackvm"
 version = "0.1.0"

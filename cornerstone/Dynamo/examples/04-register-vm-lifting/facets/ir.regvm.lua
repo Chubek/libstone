@@ -1,4 +1,4 @@
--- Illustrative register-VM control plane produced by lifting.
+-- Register-VM control plane with illustrative lifting metadata.
 -- {!dynamo.ir#register_vm:(regvm)}
 -- {!dynamo.binds#sandstone:(decoder, SymAS)}
 -- {!dynamo.binds#yellowstone:(qbfd)}
@@ -20,7 +20,16 @@ local ir = {
         memory = "MainMemory",
         pc = "addr<64, MainMemory>",
     },
-    operations = { "load", "store", "add", "sub", "branch", "call", "ret" },
+    operations = { "load", "store", "add", "sub", "branch", "call", "ret", "const", "eq", "jump" },
+    semantics = {
+        const = "i64.const",
+        add = "i64.add.checked",
+        sub = "i64.sub.checked",
+        eq = "eq",
+        jump = "jump",
+        branch = "branch",
+        ret = "i64.return",
+    },
     lifting = {
         register_state = "SSA",
         memory_state = "MemorySSA",

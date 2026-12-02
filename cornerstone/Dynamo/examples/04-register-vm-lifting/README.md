@@ -1,8 +1,9 @@
 # 04 — Register-VM lifting and binary analysis
 
-**Status:** `dynamo check` validates the JSON contract; `dynamo doc` reads
-and shows the register state, operations and lifting declarations. The
-lifter, decoder and object reader remain illustrative.
+**Status:** `dynamo check` validates the JSON contracts, and `dynamo doc`
+shows the register state, operations, execution bindings and lifting
+declarations. `dynamo verify --register-program` checks and runs a decoded
+integer program. The lifter, decoder and object reader remain illustrative.
 
 ## What it demonstrates
 
@@ -18,6 +19,7 @@ need. The addresses and symbols are illustrative.
 | `facets/analysis.regvm.lua` | Branch targets, call sites, stack accesses, path constraints and budgets. |
 | `contracts/lifted-facts.schema.json` | Schema for recovered facts, with explicit confidence. |
 | `contracts/lifted-facts.json` | An authored fact table. |
+| `contracts/register-program.json`, `contracts/register-program.schema.json` | Executable register program and its schema. |
 | `contracts/symbols.csv` | A symbol table as a CSV contract. |
 | `contracts/symbols.schema.json` | Schema for the symbol table's canonical JSON view. |
 | `contracts/relocations.yaml` | Relocation expressions as a YAML contract. |
@@ -27,6 +29,7 @@ need. The addresses and symbols are illustrative.
 
 | Concern | Pebble |
 | --- | --- |
+| Verification and execution | `firestone/libvm` |
 | Encoding and decoding | `sandstone/decoder`, `sandstone/dsymspec` |
 | Object inspection | `yellowstone/qbfd`, `yellowstone/qdwarf`, `yellowstone/ld` |
 | Binary translation | `limestone/bin2bin`, `limestone/metacode/machine-ir` |
@@ -42,12 +45,14 @@ not solve those problems. That is why every fact in
 `lifted-facts.json` carries a `confidence` of `certain`, `inferred` or
 `unknown`, and why the facet declares path and budget limits.
 
-## Planned workflow
+## Run the decoded example
 
 ```sh
 dynamo check
-dynamo build --lift contracts/symbols.csv
-dynamo facet analysis --contract contracts/lifted-facts.json
+dynamo doc
+dynamo verify --register-program contracts/register-program.json
+dynamo verify --register-program contracts/register-program.json --steps 6
 ```
 
-Benchmarking is disabled for this project.
+The last command takes the false branch and returns `42`. See
+[Register VM programs](../../docs/10-register-vm-programs.md) for the execution subset.

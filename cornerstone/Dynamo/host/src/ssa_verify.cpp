@@ -1,6 +1,4 @@
-#include <dynamo/ssa.hpp>
-
-#include <libir/SimpleSSAGraph.hpp>
+#include "ssa_graph.hpp"
 
 #include <map>
 #include <set>
@@ -82,7 +80,7 @@ class Verifier {
 public:
     explicit Verifier(const SsaProgram &program) : program_(program) {}
 
-    std::vector<SsaDiagnostic> run(const Model &model) {
+    std::vector<SsaDiagnostic> run(const Model &model, ir::SimpleSSAGraph *output = nullptr) {
         if (check_program(model) && declare_ids() && build_graph()) {
             for (const auto &diagnostic : graph_.verify()) {
                 Location location;
@@ -93,6 +91,8 @@ public:
                 fail(diagnostic.code, diagnostic.message, location);
             }
         }
+        if (output && diagnostics_.empty())
+            *output = std::move(graph_);
         return std::move(diagnostics_);
     }
 
@@ -305,6 +305,11 @@ private:
 
 std::vector<SsaDiagnostic> verify_ssa_program(const Model &model, const SsaProgram &program) {
     return Verifier(program).run(model);
+}
+
+std::vector<SsaDiagnostic> detail::verify_ssa_with_graph(const Model &model, const SsaProgram &program,
+                                                        ir::SimpleSSAGraph &graph) {
+    return Verifier(program).run(model, &graph);
 }
 
 } // namespace dynamo

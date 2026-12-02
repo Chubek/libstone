@@ -4,7 +4,8 @@
 (define stack-effects
   '((iconst (pop . 0) (push . 1) (types . (i32)))
     (iadd   (pop . 2) (push . 1) (types . (i32)))
-    (isub   (pop . 2) (push . 1) (types . (i32)))))
+    (isub   (pop . 2) (push . 1) (types . (i32)))
+    (ireturn (pop . 1) (push . 0) (types . (i32)))))
 
 (define (balanced? effect)
   (and (>= (cdr (assq 'pop effect)) 0)

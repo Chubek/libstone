@@ -58,18 +58,48 @@ void run(const fs::path &example) {
     check(profile->state == std::vector<std::pair<std::string, std::string>>{
           {"operand_stack", "Stack<Value>"}, {"call_stack", "Stack<Frame>"},
           {"ip", "uint<32>"}, {"memory", "Heap"}}, "incorrect state declarations or order");
-    check(profile->instructions.size() == 3, "incorrect instruction count");
+    check(profile->instructions.size() == 4, "incorrect instruction count");
     using Encoding = std::vector<std::variant<std::uint8_t, std::string>>;
     const auto &iconst = profile->instructions[0];
     const auto &iadd = profile->instructions[1];
     const auto &isub = profile->instructions[2];
     check(iconst.name == "iconst" && iconst.encoding == Encoding{std::uint8_t{0x11}, std::string("leb128")} &&
-              iconst.pop == 0 && iconst.push == 1, "incorrect iconst declaration");
+               iconst.pop == 0 && iconst.push == 1 && iconst.semantics == "i32.const",
+           "incorrect iconst declaration");
     check(iadd.name == "iadd" && iadd.encoding == Encoding{std::uint8_t{0x10}} &&
               iadd.pop == 2 && iadd.push == 1, "incorrect iadd declaration");
     check(isub.name == "isub" && isub.encoding == Encoding{std::uint8_t{0x12}} &&
               isub.pop == 2 && isub.push == 1, "incorrect isub declaration");
     check(model.find_facet("analysis", "analysis.stackvm"), "missing analysis facet declaration");
+    check(profile->instructions.back().semantics == "i32.return", "missing return semantics");
+
+    const auto program_text = read(example / "contracts/stack-program.json").text;
+    const auto program = dynamo::parse_stack_vm_program(program_text);
+    const auto literal = program_text.find("45");
+    check(literal != std::string::npos, "expected stack program literal");
+    for (const auto invalid_literal : {"045", "45.0", "2147483648"}) {
+        auto invalid_json = program_text;
+        invalid_json.replace(literal, 2, invalid_literal);
+        try {
+            dynamo::parse_stack_vm_program(invalid_json);
+            throw std::runtime_error("invalid stack literal accepted");
+        } catch (const std::invalid_argument &) {
+        }
+    }
+    auto renamed = dynamo::build(variant(fixture, "name = \"isub\"", "name = 'difference'"));
+    auto alias_program = program;
+    alias_program.instructions[2].op = "difference";
+    using enum dynamo::StackVmStatus;
+    const auto ran = dynamo::check_stack_vm_program(renamed, alias_program, 4);
+    check(ran.status == returned && ran.value == 42, "declared alias did not bind to Firestone sub");
+    const auto legacy = dynamo::build(variant(fixture, ",\n          semantics = \"i32.const\"", ""));
+    const auto unbound = dynamo::check_stack_vm_program(legacy, program);
+    check(unbound.status == invalid && unbound.diagnostics.front().code == "vm.semantics",
+          "a declaration without semantics was executed");
+    const auto mismatch = dynamo::build(variant(fixture, "pop = 0", "pop = 1"));
+    const auto bad_effect = dynamo::check_stack_vm_program(mismatch, program);
+    check(bad_effect.status == invalid && bad_effect.diagnostics.front().code == "vm.stack.effect",
+          "inconsistent stack effect accepted");
 
     const auto boundary = dynamo::build(variant(fixture, "0x11, \"leb128\"", "0, 'marker', 255"));
     const auto *boundary_profile = boundary.stack_vm_profile();

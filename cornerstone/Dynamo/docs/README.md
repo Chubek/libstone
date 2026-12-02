@@ -16,6 +16,8 @@ and what remains planned.
 | 6 | [06-verification.md](06-verification.md) | How do proof and synthesis use SMT-LIB2 and PCC? |
 | 7 | [07-benchmarking.md](07-benchmarking.md) | How is the Mahak profile used, and when? |
 | 8 | [08-ssa-programs.md](08-ssa-programs.md) | How does Dynamo verify a concrete typed SSA program? |
+| 9 | [09-stack-vm-programs.md](09-stack-vm-programs.md) | How does Dynamo verify and execute a stack-VM program? |
+| 10 | [10-register-vm-programs.md](10-register-vm-programs.md) | How does Dynamo verify and execute a register-VM program? |
 | — | [STATUS.md](STATUS.md) | What exists, what is planned, what is open? |
 | — | [GLOSSARY.md](GLOSSARY.md) | What do the shared terms mean? |
 

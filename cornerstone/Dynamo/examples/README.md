@@ -5,7 +5,8 @@ schema-governed contracts and a README that says which Pebbles it binds to.
 
 > **Status:** the standalone driver generates a C11 header and a reference
 > document for `01-linear-3ac`. CTest `dynamo.e2e` exercises the four adapters
-> against that project; its Lua semantic callbacks remain illustrative. Every JSON contract is checked with
+> against that project, and `dynamo.vm-cli` verifies and executes the integer
+> program in `03-stack-vm`. Lua callbacks remain illustrative. Every JSON contract is checked with
 > `dynamo-validate` ([../tools/validator/README.md](../tools/validator/README.md))
 > and every YAML/CSV contract against its schema from its canonical JSON view
 > ([../tools/gates/dynamo-gates.sh](../tools/gates/dynamo-gates.sh)).
@@ -15,9 +16,9 @@ schema-governed contracts and a README that says which Pebbles it binds to.
 | --- | --- | --- | --- | --- |
 | 01 | [01-linear-3ac](01-linear-3ac/README.md) | `linear` | analysis, rewrite, proof, synthesis | The two planes in their smallest form; constant propagation, add-zero rewriting, obligation discharge and bounded synthesis. |
 | 02 | [02-graphical-ssa](02-graphical-ssa/README.md) | `graphical` | rewrite, proof | A rewrite gated by an SMT-LIB2 obligation and a proof-carrying certificate. |
-| 03 | [03-stack-vm](03-stack-vm/README.md) | `stack_vm` | analysis | A non-register architecture and homoiconic contract data. |
-| 04 | [04-register-vm-lifting](04-register-vm-lifting/README.md) | `register_vm` | analysis | Binary lifting with symbol, section and relocation contracts. |
-| 05 | [05-tree-dialect-interop](05-tree-dialect-interop/README.md) | `tree` | analysis, rewrite | Equality saturation, exact integer facts and multi-Pebble interop. |
+| 03 | [03-stack-vm](03-stack-vm/README.md) | `stack_vm` | analysis | Stack-VM declaration, verification and execution; illustrative homoiconic contracts. |
+| 04 | [04-register-vm-lifting](04-register-vm-lifting/README.md) | `register_vm` | analysis | Decoded register-program execution and illustrative lifting contracts. |
+| 05 | [05-tree-dialect-interop](05-tree-dialect-interop/README.md) | `tree` | analysis, rewrite | Tree declaration inspection and illustrative equality-saturation and analysis facets. |
 | 06 | [06-smt-superopt](06-smt-superopt/README.md) | `linear` | proof, synthesis | Bounded CEGIS search with equivalence obligations and a cost objective. |
 
 ## The common skeleton

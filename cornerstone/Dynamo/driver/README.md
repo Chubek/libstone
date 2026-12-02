@@ -28,9 +28,11 @@ runs the Phase 2 regression tests.
 | `dynamo build [--output-dir DIR] [PROJECT_DIR]` | Implemented | Normalizes a linear control plane and emits a C11 header with operation descriptors and structural builders. |
 | `dynamo facet <analysis\|rewrite\|proof\|synthesis> [--name NAME] [PROJECT_DIR]` | Implemented | Lists normalized facet descriptors; `--run --contract PATH` executes a facet. |
 | `dynamo verify --contract PATH [--name NAME] [PROJECT_DIR]` | Implemented | Discharges one schema-validated proof obligation and exits successfully only if it is proved. |
-| `dynamo verify --program PATH [--against CANDIDATE] [PROJECT_DIR]` | Implemented | Checks typed SSA with Firestone. With `--against`, also checks return-value equivalence for supported acyclic CFGs via SMT-LIB2. |
+| `dynamo verify --program PATH [--against CANDIDATE \| --rewrite rooted-dce] [PROJECT_DIR]` | Implemented | Checks typed SSA with Firestone. `--against` checks return-value equivalence; `--rewrite` eliminates dead values and proves the changed candidate for supported acyclic CFGs. |
+| `dynamo verify --stack-program PATH [--steps COUNT] [PROJECT_DIR]` | Implemented | Checks a straight-line stack-VM program. With `--steps`, runs it under an explicit instruction budget. |
+| `dynamo verify --register-program PATH [--steps COUNT] [PROJECT_DIR]` | Implemented | Checks register-VM control flow and definite assignment. With `--steps`, runs the program under an explicit instruction budget. |
 | `dynamo doc [--output-dir DIR] [PROJECT_DIR]` | Implemented | Emits a Markdown reference generated from the normalized IR. |
-| `dynamo bench` | Planned | Reserved by the pinned v1 verb table (docs/03 §3.7). |
+| `dynamo bench [--plan] [--mahak PATH] [--benchmark ID] [--store DIR] [--work-root DIR] [--format FMT]` | Implemented | Plans or explicitly runs the opt-in Mahak suite. |
 
 ## `dynamo init` and the dynamo-init boundary
 
@@ -110,7 +112,8 @@ control-flow checks; the helpers allocate nothing and execute no IR.
 `dynamo doc` follows the same output rules and writes `<name>_generated.md`.
 It describes operations and facets without executing them. For graphical
 profiles it also lists node and edge types, kinds, invariants and effects as
-declared; it does not check whether a graph obeys them. The stack-VM and
+declared; it does not check whether a graph obeys them. Tree references list
+expression and width types, operators, traits and invariants. The stack-VM and
 register-VM references likewise report declarations, not VM execution or
 binary lifting.
 
@@ -118,7 +121,9 @@ binary lifting.
 and source path. `--name` selects a profile by name within the chosen kind;
 when a profile omits a name its script basename without `.lua` is used.
 A missing kind or name is an error. Listing inspects the declarations without
-running CCAMR Lua callbacks or Pebble adapters. For a Blackstone rewrite, run
+running CCAMR Lua callbacks or Pebble adapters. `--run` requires a
+schema-validated JSON document in the project's `contracts/` directory,
+declared by `data_plane.documents`. For a Blackstone rewrite, run
 from the checkout or pass the example's absolute project path. For a relative
 kernel directory, the adapter searches the working directory and its ancestors
 before falling back to the project and its ancestors. The contract path itself
@@ -136,8 +141,20 @@ correctness of the entire IR or the equivalence of arbitrary programs.
 one JSON program and does not select or run a proof facet. It reports `valid`
 and Firestone-backed diagnostics for the supported SSA subset. Add `--against`
 to compare two project SSA contracts; only a `proved` equivalence succeeds.
-The contract and program modes are mutually exclusive. See
+Alternatively, `--rewrite rooted-dce` generates a candidate from one SSA
+program and emits it only if equivalence is proved. The contract and program
+modes are mutually exclusive. See
 [Verifying a typed SSA program](../docs/08-ssa-programs.md).
+
+`dynamo verify --stack-program` uses the same path and validation rules.
+It checks the stack effects and return shape of the program using Firestone.
+Pass `--steps COUNT` to also run it; a trap or an exhausted budget exits
+unsuccessfully. See [Stack VM programs](../docs/09-stack-vm-programs.md).
+
+`dynamo verify --register-program` checks the same contract rules and uses the
+same execution statuses. Branches and jumps use instruction indices; the
+register file starts unassigned. See
+[Register VM programs](../docs/10-register-vm-programs.md).
 
 These commands default to the current project directory. The build directory
 contains the driver entry and its `dynamo-host` companion;
@@ -147,7 +164,7 @@ contains the driver entry and its `dynamo-host` companion;
 
 | File | Purpose |
 | --- | --- |
-| `dynamo` | Driver entry (`init`, `check`, `build`, `facet`, `verify`, `doc`). |
+| `dynamo` | Driver entry (`init`, `check`, `build`, `facet`, `verify`, `doc`, `bench`). |
 | `dynamo-init.c` | C11 wrapper implementing `dynamo init` (POSIX process/pipe interfaces for the IPC boundary). |
 | `build.sh` | Standalone `cc` build of the wrapper; no CMake target (AGENTS.md §8). |
 | `schema/dynamo-ir-v1.schema.json` | The pinned `dynamo.ir/v1` schema. |

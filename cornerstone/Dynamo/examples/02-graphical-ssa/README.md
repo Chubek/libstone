@@ -1,7 +1,8 @@
 # 02 — Graphical SSA with a proof obligation
 
-**Status: structural SSA verification, bounded SSA translation validation,
-and explicit SMT-LIB2 obligation checking are implemented.** The Lua facet
+**Status:** Dynamo implements structural verification, bounded SSA translation
+validation, verified dead-code elimination, and explicit SMT-LIB2 obligation
+checking. The Lua facet
 callbacks, legacy graph endpoints, C11 ABI declaration and proof-carrying
 certificate are illustrative. Verification does not run the Lua callbacks.
 
@@ -75,6 +76,17 @@ must return one value of the same width. A valid but unsupported program pair, o
 verification. This is **translation validation** of two supplied programs,
 not execution or automatic rewriting or adoption of a candidate.
 
+## Generate a dead-code elimination candidate
+
+```sh
+"$build_dir/dynamo" verify --program "$project/contracts/ssa.dead-code.json" \
+  --rewrite rooted-dce "$project"
+```
+
+The pass removes the unused multiply and the constant it depends on, keeps
+`ret x`, and emits the candidate after proving return-value equivalence.
+See [Generating a verified rewrite](../../docs/08-ssa-programs.md#generating-a-verified-rewrite).
+
 ## Contracts and declarations
 
 | File | Role |
@@ -93,13 +105,14 @@ not execution or automatic rewriting or adoption of a candidate.
 | `contracts/program.schema.json` | Legacy schema governing both graph endpoints. |
 | `contracts/ssa.schema.json`, `ssa.diamond.json`, `ssa.invalid-dominance.json` | Structural SSA contract and two inputs for `verify --program`. |
 | `contracts/ssa.compare-source.json`, `ssa.compare-equivalent.json`, `ssa.compare-different.json` | Single-block SSA contracts for `verify --program … --against …`: add zero, copy, and add one. |
+| `contracts/ssa.dead-code.json` | Source input for `verify --program … --rewrite rooted-dce`. |
 
 ## Pebbles bound
 
 | Facet | Pebble |
 | --- | --- |
 | Control plane | `firestone/libir` (`SimpleSSAGraph`, dominance verification) |
-| Rewrite | `novostone/QueryBasedIR`, `blackstone/kernels` |
+| Rewrite | `firestone/libir` (`DataDependenceGraph`); the Lua bindings to `novostone/QueryBasedIR` and `blackstone/kernels` are illustrative |
 | Proof | `headstone/SMTLIB2`, `novostone/PCC`, `wetstone/verification` |
 | Data plane | `third_party/valijson` |
 
@@ -120,5 +133,4 @@ the legacy graph endpoints. The illustrative `certificate.json` stays
 exhausted budget or an unavailable checker must not become `proved`;
 `trusted assumption` is for declared assumptions, not discharged obligations.
 
-Benchmarking is disabled. `dynamo-ir.json` uses this project's `Dynamo.toml`
-and `rewrites.json` as fixtures when a user asks for measurements.
+The opt-in Mahak suite uses the pair of equivalent SSA program contracts.

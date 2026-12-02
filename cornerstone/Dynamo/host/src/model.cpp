@@ -124,6 +124,36 @@ void validate_terms(Location loc, const ParsedCcamr &parsed) {
     }
 }
 
+TreeProfile normalize_tree(const Record &control) {
+    const auto loc = control.loc;
+    control.allow({"name", "kind", "expr", "width", "operators", "invariants"});
+    TreeProfile tree;
+    tree.expr_type = type_name(loc, control.require("expr"), "expr");
+    tree.width_type = type_name(loc, control.require("width"), "width");
+    if (const auto *invariants = control.find("invariants"))
+        tree.invariants = strings(loc, *invariants, "invariants");
+
+    const auto &operators = control.require("operators");
+    std::set<std::string> names;
+    for (const auto &entry : array(loc, operators, "operators")) {
+        const Record fields(loc, entry.value, "operator");
+        fields.allow({"name", "arity", "type", "traits"});
+        const auto &arity = loc.expect(fields.require("arity"), Kind::integer, "arity");
+        if (!std::in_range<std::size_t>(arity.integer))
+            loc.error(arity.span, "'arity' must be a nonnegative integer representable as size_t");
+        TreeOperator op{fields.text("name"), static_cast<std::size_t>(arity.integer),
+                        type_name(loc, fields.require("type"), "type"), {}};
+        if (!names.insert(op.name).second)
+            loc.error(fields.require("name").span, "duplicate operator '" + op.name + "'");
+        if (const auto *traits = fields.find("traits"))
+            op.traits = strings(loc, *traits, "traits");
+        tree.operators.push_back(std::move(op));
+    }
+    if (tree.operators.empty())
+        loc.error(operators.span, "'operators' must declare at least one operator");
+    return tree;
+}
+
 IrModel normalize_control(const Project &project) {
     const Location loc{project.control.path};
     if (!project_identifier(project.name) || !project_identifier(project.kind))
@@ -162,9 +192,11 @@ IrModel normalize_control(const Project &project) {
             graph.invariants = strings(loc, *invariants, "invariants");
         if (const auto *effects = control.find("effects"))
             graph.effects = strings(loc, *effects, "effects");
+    } else if (model.kind == "tree") {
+        model.tree = normalize_tree(control);
     } else {
         loc.error(control.require("kind").span, "unsupported control profile kind '" +
-                  model.kind + "' (expected 'linear', 'graphical', 'stack_vm' or 'register_vm')");
+                  model.kind + "' (expected 'linear', 'graphical', 'tree', 'stack_vm' or 'register_vm')");
     }
 
     model.evaluation = control.optional_text("evaluation");

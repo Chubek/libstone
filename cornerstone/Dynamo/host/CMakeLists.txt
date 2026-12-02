@@ -37,12 +37,15 @@ add_library(ldynamo STATIC
   src/ldynamo.cpp
   src/model.cpp
   src/register_vm.cpp
+  src/register_vm_program.cpp
   src/ssa_bitvectors.cpp
   src/ssa_compare.cpp
   src/ssa_evaluate.cpp
   src/ssa_parse.cpp
+  src/ssa_rewrite.cpp
   src/ssa_verify.cpp
   src/stack_vm.cpp
+  src/stack_vm_program.cpp
   src/adapters/analysis.cpp
   src/adapters/rewrite.cpp
   src/adapters/proof.cpp
@@ -90,6 +93,7 @@ if(BUILD_TESTING)
   set(graphical_example "${CMAKE_CURRENT_SOURCE_DIR}/../examples/02-graphical-ssa")
   set(stack_example "${CMAKE_CURRENT_SOURCE_DIR}/../examples/03-stack-vm")
   set(register_example "${CMAKE_CURRENT_SOURCE_DIR}/../examples/04-register-vm-lifting")
+  set(tree_example "${CMAKE_CURRENT_SOURCE_DIR}/../examples/05-tree-dialect-interop")
   set(dynamo_driver "$<TARGET_FILE_DIR:dynamo-host>/dynamo")
 
   add_executable(dynamo-e2e-test tests/e2e_test.cpp)
@@ -107,7 +111,7 @@ if(BUILD_TESTING)
 
   add_executable(dynamo-model-test tests/model_test.cpp)
   target_link_libraries(dynamo-model-test PRIVATE ldynamo)
-  add_test(NAME dynamo.model COMMAND dynamo-model-test "${linear_example}")
+  add_test(NAME dynamo.model COMMAND dynamo-model-test "${linear_example}" "${tree_example}")
 
   add_executable(dynamo-graph-model-test tests/graph_model_test.cpp)
   target_link_libraries(dynamo-graph-model-test PRIVATE ldynamo)
@@ -166,6 +170,10 @@ if(BUILD_TESTING)
   add_test(NAME dynamo.workflow-cli
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/workflow_cli.py"
             "${dynamo_driver}" "${linear_example}"
+  )
+  add_test(NAME dynamo.bench-cli
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/bench_cli.py"
+            "${dynamo_driver}"
   )
   add_test(NAME dynamo.ssa-cli
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/ssa_cli.py"

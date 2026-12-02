@@ -54,6 +54,30 @@ bindings:
     usage: "Structural verification of a typed SSA program via SimpleSSAGraph: control flow, types, definitions, dominance and phi predecessors. Reports program validity, not SMT proof or semantic equivalence."
     example: examples/02-graphical-ssa
 
+  - pebble: firestone/libir
+    facet: rewrite
+    adapter: host/src/ssa_rewrite.cpp
+    contract: dynamo.ssa-program.v1
+    trust: checked
+    usage: "Find live definitions by slicing a DataDependenceGraph from the terminators. Reverify the resulting SSA and emit it only when SMT-LIB2 proves return-value equivalence."
+    example: examples/02-graphical-ssa
+
+  - pebble: firestone/libvm
+    facet: control_plane
+    adapter: host/src/stack_vm_program.cpp
+    contract: dynamo.stack-program.v1
+    trust: checked
+    usage: "Verify and optionally execute straight-line stack programs using the checked signed i32 operations explicitly bound by the profile; budget exhaustion and traps return no value."
+    example: examples/03-stack-vm
+
+  - pebble: firestone/libvm
+    facet: control_plane
+    adapter: host/src/register_vm_program.cpp
+    contract: dynamo.register-program.v1
+    trust: checked
+    usage: "Verify control flow and definite assignment and optionally execute explicitly bound integer register instructions, including branches and jumps."
+    example: examples/04-register-vm-lifting
+
   - pebble: blackstone
     facet: rewrite
     adapter: host/src/adapters/rewrite.cpp

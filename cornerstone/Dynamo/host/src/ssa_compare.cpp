@@ -13,12 +13,6 @@ ProofResult discharge_obligation(const std::string &contract_json);
 namespace dynamo {
 namespace {
 
-ProofResult unsupported(std::string reason) {
-    Json::Value detail(Json::objectValue);
-    detail["reason"] = reason;
-    return {"unknown", {}, Json::writeString(Json::StreamWriterBuilder{}, detail), {}};
-}
-
 std::string comparison_obligation(const detail::SsaBvFunction &source,
                                   const detail::SsaBvFunction &candidate) {
     // Both sides use the same positional symbols regardless of SSA names.
@@ -46,6 +40,19 @@ std::string comparison_obligation(const detail::SsaBvFunction &source,
 
 } // namespace
 
+ProofResult detail::unsupported_ssa_comparison(std::string reason) {
+    Json::Value detail(Json::objectValue);
+    detail["reason"] = std::move(reason);
+    return {"unknown", {}, Json::writeString(Json::StreamWriterBuilder{}, detail), {}};
+}
+
+ProofResult detail::compare_ssa_bitvectors(const SsaBvFunction &source, const SsaBvFunction &candidate) {
+    if (source.parameter_widths != candidate.parameter_widths || source.result_width != candidate.result_width)
+        return unsupported_ssa_comparison(
+            "incompatible signatures: ordered parameter widths and return width must match");
+    return adapter::detail::discharge_obligation(comparison_obligation(source, candidate));
+}
+
 SsaComparison compare_ssa_programs(const Model &model, const SsaProgram &source,
                                    const SsaProgram &candidate) {
     SsaComparison comparison{verify_ssa_program(model, source),
@@ -60,14 +67,11 @@ SsaComparison compare_ssa_programs(const Model &model, const SsaProgram &source,
         side = "candidate";
         dst = detail::lower_ssa_bitvectors(candidate, true);
     } catch (const std::invalid_argument &error) {
-        comparison.proof = unsupported(std::string(side) + ": " + error.what());
+        comparison.proof = detail::unsupported_ssa_comparison(std::string(side) + ": " + error.what());
         return comparison;
     }
 
-    if (src.parameter_widths != dst.parameter_widths || src.result_width != dst.result_width)
-        comparison.proof = unsupported("incompatible signatures: ordered parameter widths and return width must match");
-    else
-        comparison.proof = adapter::detail::discharge_obligation(comparison_obligation(src, dst));
+    comparison.proof = detail::compare_ssa_bitvectors(src, dst);
     return comparison;
 }
 

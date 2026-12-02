@@ -5,6 +5,7 @@
   "effects": [
     { "instruction": "iconst", "pop": 0, "push": 1, "types": ["i32"] },
     { "instruction": "iadd", "pop": 2, "push": 1, "types": ["i32"] },
-    { "instruction": "isub", "pop": 2, "push": 1, "types": ["i32"] }
+    { "instruction": "isub", "pop": 2, "push": 1, "types": ["i32"] },
+    { "instruction": "ireturn", "pop": 1, "push": 0, "types": ["i32"] }
   ]
 }

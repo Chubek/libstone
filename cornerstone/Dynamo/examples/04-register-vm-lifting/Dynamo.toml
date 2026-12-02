@@ -1,8 +1,7 @@
-# Illustrative Dynamo project. No driver implements this schema yet.
 schema = "dynamo.ir/v1"
 name = "regvm"
 version = "0.1.0"
-description = "Register VM lifted from object code with symbol, section and relocation contracts"
+description = "Executable register VM example with illustrative symbol, section and relocation contracts"
 
 [ir]
 kind = "register_vm"

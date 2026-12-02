@@ -40,7 +40,7 @@ StackVmProfile parse_stack_vm(const Project &project, const ParsedCcamr &parsed)
     std::set<std::string> names;
     for (const auto &entry : array(loc, instructions, "instructions")) {
         const Record fields(loc, entry.value, "instruction");
-        fields.allow({"name", "encoding", "effect"});
+        fields.allow({"name", "encoding", "effect", "semantics"});
         StackVmInstruction instruction;
         instruction.name = fields.text("name");
         if (!names.insert(instruction.name).second)
@@ -64,6 +64,7 @@ StackVmProfile parse_stack_vm(const Project &project, const ParsedCcamr &parsed)
         effect.allow({"pop", "push"});
         instruction.pop = effect_count(effect, "pop");
         instruction.push = effect_count(effect, "push");
+        instruction.semantics = fields.optional_text("semantics");
         profile.instructions.push_back(std::move(instruction));
     }
     if (profile.instructions.empty())

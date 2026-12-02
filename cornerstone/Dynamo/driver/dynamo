@@ -6,6 +6,7 @@ import glob
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -32,8 +33,6 @@ CONTRACT_VALIDATOR_CANDIDATES = (
 
 PROJECT_FILE = "Dynamo.toml"
 
-PLANNED_VERBS = ("bench",)
-
 USAGE = """usage: dynamo <verb> [args]
 
 Verbs:
@@ -47,15 +46,20 @@ Verbs:
       Generate a C11 descriptor and operation-builder header for a linear IR.
   doc [--output-dir DIR] [PROJECT_DIR]
       Generate Markdown reference documentation for the IR.
-  facet <analysis|rewrite|proof|synthesis> [--name NAME] [--run --contract PATH] [PROJECT_DIR]
-      Report facet descriptors or run a facet against a JSON contract.
+   facet <analysis|rewrite|proof|synthesis> [--name NAME] [--run --contract PATH] [PROJECT_DIR]
+       Report facet descriptors or run a facet against a JSON contract.
   verify --contract PATH [--name NAME] [PROJECT_DIR]
       Discharge a schema-validated project proof obligation; succeed only if proved.
-  verify --program PATH [--against CANDIDATE] [PROJECT_DIR]
-      Verify a schema-validated project SSA program; succeed only if valid.
-      With --against, succeed only if the programs are proved equivalent.
-  bench
-      Reserved; not implemented.
+   verify --program PATH [--against CANDIDATE | --rewrite rooted-dce] [PROJECT_DIR]
+       Verify a schema-validated project SSA program; succeed only if valid.
+       With --against, succeed only if the programs are proved equivalent.
+       With --rewrite, emit a changed candidate only if it is proved equivalent.
+   verify --stack-program PATH [--steps COUNT] [PROJECT_DIR]
+       Verify a stack-VM program and optionally execute it with a step budget.
+   verify --register-program PATH [--steps COUNT] [PROJECT_DIR]
+       Verify a register-VM program and optionally execute it with a step budget.
+   bench [--plan] [--mahak PATH] [--benchmark ID] [--store DIR] [--work-root DIR] [--format FMT]
+       Plan or explicitly run the Dynamo suite with Mahak.
 """
 
 # Keys whose values are project-relative paths that must exist.
@@ -365,34 +369,67 @@ def verb_host(verb, args):
                             help="proof obligation (project JSON document, path relative to the working directory)")
         source.add_argument("--program", type=Path, metavar="PATH",
                             help="SSA program (project JSON document, path relative to the working directory)")
-        parser.add_argument("--against", type=Path, metavar="CANDIDATE",
-                            help="compare --program with a candidate SSA program (same path rules)")
+        source.add_argument("--stack-program", type=Path, metavar="PATH",
+                            help="stack-VM program (project JSON document)")
+        source.add_argument("--register-program", type=Path, metavar="PATH",
+                            help="register-VM program (project JSON document)")
+        transformation = parser.add_mutually_exclusive_group()
+        transformation.add_argument("--against", type=Path, metavar="CANDIDATE",
+                                    help="compare --program with a candidate SSA program (same path rules)")
+        transformation.add_argument("--rewrite", choices=("rooted-dce",),
+                                    help="generate and prove a rewrite of --program")
+        parser.add_argument("--steps", type=int, metavar="COUNT",
+                            help="execute a VM program with this instruction budget")
     else:
         parser.add_argument("kind", choices=FACET_KEYS)
         parser.add_argument("--name", metavar="NAME")
         parser.add_argument("--run", action="store_true",
                             help="execute the facet against its bound Pebble adapter")
         parser.add_argument("--contract", type=Path, metavar="PATH",
-                            help="data-plane contract document to feed the facet (JSON)")
+                            help="project JSON document (path relative to the working directory)")
     parser.add_argument("project_dir", nargs="?", type=Path, default=Path("."))
     options = parser.parse_args(args)
     verify_program = verb == "verify" and options.program is not None
+    vm_program = None
+    if verb == "verify":
+        if options.stack_program is not None:
+            vm_program = ("stack-program", options.stack_program)
+        elif options.register_program is not None:
+            vm_program = ("register-program", options.register_program)
     if verb == "verify" and options.against is not None and not verify_program:
-        parser.error("--against requires --program and cannot be used with --contract")
-    if verify_program and options.name is not None:
-        parser.error("--name cannot be used with --program")
+        parser.error("--against requires --program and cannot be used with --contract or a VM program")
+    if verb == "verify" and options.rewrite and not verify_program:
+        parser.error("--rewrite requires --program")
+    if (verify_program or vm_program) and options.name is not None:
+        parser.error("--name cannot be used with --program or a VM program")
+    if verb == "verify" and options.steps is not None:
+        if not vm_program:
+            parser.error("--steps requires --stack-program or --register-program")
+        if options.steps < 0:
+            parser.error("--steps must be nonnegative")
+    run_facet = verb == "facet" and options.run
+    if verb == "facet" and run_facet != (options.contract is not None):
+        parser.error("--run and --contract must be used together")
 
     try:
         project_dir = options.project_dir.resolve()
         snapshots = []
+        inputs = []
         if verb == "verify":
-            inputs = ([("--program", options.program)] if verify_program
-                      else [("--contract", options.contract)])
+            if vm_program:
+                kind, path = vm_program
+                inputs = [("--" + kind, path)]
+            elif verify_program:
+                inputs = [("--program", options.program)]
+            else:
+                inputs = [("--contract", options.contract)]
             if options.against is not None:
                 inputs.append(("--against", options.against))
-            for option, path in inputs:
-                selected = project_json_contract(project_dir, path, option)
-                snapshots.append((path, option, selected, selected.read_bytes()))
+        elif run_facet:
+            inputs = [("--contract", options.contract)]
+        for option, path in inputs:
+            selected = project_json_contract(project_dir, path, option)
+            snapshots.append((path, option, selected, selected.read_bytes()))
         doc, diags = validate_project(project_dir, for_host=True)
         for diagnostic in diags:
             if diagnostic.severity == "error":
@@ -407,14 +444,20 @@ def verb_host(verb, args):
                              "and run its dynamo entry point")
 
         request = host_request(project_dir, doc)
-        if verb == "verify":
+        if snapshots:
             pattern = os.path.join(project_dir, doc["data_plane"]["documents"])
             declared = {Path(os.path.abspath(path)) for path in glob.glob(pattern)}
             documents = [read_validated_snapshot(project_dir, declared, *snapshot,
-                                                 label_errors=options.against is not None)
+                                                 label_errors=len(snapshots) > 1)
                          for snapshot in snapshots]
             text, document = documents[0]
-            if verify_program:
+        if verb == "verify":
+            if vm_program:
+                request["program"] = text
+                command = [binary, "verify-" + vm_program[0]]
+                if options.steps is not None:
+                    command.append(str(options.steps))
+            elif verify_program:
                 require_ssa_program(document, "--program")
                 # Preserve the validated inputs for the host parser, including
                 # JSON number spellings and any duplicate keys it must reject.
@@ -424,6 +467,8 @@ def verb_host(verb, args):
                     require_ssa_program(candidate, "--against")
                     request["candidate"] = candidate_text
                 command = [binary, "verify-program"]
+                if options.rewrite:
+                    command.append(options.rewrite)
             else:
                 if not isinstance(document, dict) or document.get("protocol") != "dynamo.obligation.v1":
                     raise ValueError("--contract must be a dynamo.obligation.v1 proof obligation")
@@ -431,14 +476,11 @@ def verb_host(verb, args):
                 command = [binary, "verify"]
                 if options.name is not None:
                     command.append(options.name)
-        elif verb == "facet" and options.run:
+        elif run_facet:
             command = [binary, "run", options.kind]
             if options.name is not None:
                 command.append(options.name)
-            if options.contract is None:
-                raise ValueError("--run requires --contract PATH (a JSON contract)")
-            with open(options.contract.resolve(), "r", encoding="utf-8") as f:
-                request["contract"] = json.load(f)
+            request["contract"] = document
             if options.kind == "rewrite":
                 # Give the adapter a lookup root without changing source paths
                 # used in descriptors and diagnostics.
@@ -461,6 +503,39 @@ def verb_host(verb, args):
         return 1
 
 
+def verb_bench(args):
+    parser = argparse.ArgumentParser(prog="dynamo bench")
+    parser.add_argument("--mahak", metavar="PATH", help="Mahak executable (default: mahak on PATH)")
+    parser.add_argument("--plan", action="store_true", help="expand cases without running them")
+    parser.add_argument("--benchmark", action="append", default=[], metavar="ID",
+                        help="select a benchmark (repeatable)")
+    parser.add_argument("--store", type=Path, metavar="DIR", help="Mahak history directory")
+    parser.add_argument("--work-root", type=Path, metavar="DIR", help="Mahak case work directory")
+    parser.add_argument("--format", metavar="FMT", help="Mahak output format")
+    options = parser.parse_args(args)
+
+    mahak = shutil.which(options.mahak or "mahak")
+    if mahak is None:
+        print("dynamo bench: error: Mahak executable not found; pass --mahak PATH",
+              file=sys.stderr)
+        return 2
+    suite = Path(DYNAMO_ROOT).parents[1] / "moonstone/mahak/suites/dynamo-ir.json"
+    driver = os.path.abspath(__file__)  # Preserve the build tree's companion lookup.
+    command = [mahak, "plan" if options.plan else "run", str(suite),
+               "--profile", "dynamo", "--param", f"dynamo={driver}"]
+    for benchmark in options.benchmark:
+        command.extend(["--benchmark", benchmark])
+    for flag, value in (("--store", options.store), ("--work-root", options.work_root),
+                        ("--format", options.format)):
+        if value is not None:
+            command.extend([flag, str(value)])
+    try:
+        return subprocess.run(command).returncode
+    except OSError as exc:
+        print(f"dynamo bench: error: {exc}", file=sys.stderr)
+        return 2
+
+
 def main(argv):
     if not argv or argv[0] in ("-h", "--help", "help"):
         print(USAGE)
@@ -472,10 +547,8 @@ def main(argv):
         return verb_check(args)
     if verb in ("build", "doc", "facet", "verify"):
         return verb_host(verb, args)
-    if verb in PLANNED_VERBS:
-        print("dynamo %s: planned but not implemented in this revision "
-              "(docs/03-defining-an-ir.md section 3.7)" % verb, file=sys.stderr)
-        return 2
+    if verb == "bench":
+        return verb_bench(args)
     print("dynamo: unknown verb '%s'" % verb, file=sys.stderr)
     print(USAGE, file=sys.stderr)
     return 2

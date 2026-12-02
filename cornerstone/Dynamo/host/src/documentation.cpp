@@ -136,8 +136,35 @@ std::string emit_markdown(const Model &model) {
                     append_code(out, std::get<std::string>(part));
                 }
             }
+            if (instruction.semantics) {
+                out += "; semantics: ";
+                append_code(out, *instruction.semantics);
+            }
             out += '\n';
         }
+    }
+
+    if (const auto *tree = model.tree_profile()) {
+        out += "\n## Tree profile\n\nExpression type: ";
+        append_code(out, tree->expr_type);
+        out += "\n\nWidth type: ";
+        append_code(out, tree->width_type);
+        out += "\n\n### Operator declarations\n\n";
+        for (const auto &op : tree->operators) {
+            out += "- ";
+            append_code(out, op.name);
+            out += ": arity " + std::to_string(op.arity) + "; type ";
+            append_code(out, op.type);
+            if (!op.traits.empty()) {
+                out += "; traits:";
+                for (const auto &trait : op.traits) {
+                    out += ' ';
+                    append_code(out, trait);
+                }
+            }
+            out += '\n';
+        }
+        append_graph_list(out, "Declared invariants", tree->invariants);
     }
 
     if (const auto *reg = model.register_vm_profile()) {
@@ -146,6 +173,16 @@ std::string emit_markdown(const Model &model) {
         out += "\n\nDeclared register count: " + std::to_string(reg->register_count) + '\n';
         append_vm_state(out, reg->state);
         append_graph_list(out, "Declared operations", reg->operations);
+        if (!reg->semantics.empty()) {
+            out += "\n### Execution bindings\n\n";
+            for (const auto &[name, semantics] : reg->semantics) {
+                out += "- ";
+                append_code(out, name);
+                out += ": ";
+                append_code(out, semantics);
+                out += '\n';
+            }
+        }
         out += "\n### Lifting declarations\n\nRegister state: ";
         append_code(out, reg->register_state);
         out += "\n\nMemory state: ";

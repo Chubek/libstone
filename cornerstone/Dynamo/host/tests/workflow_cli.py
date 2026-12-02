@@ -3,6 +3,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -22,9 +23,9 @@ def workflow(driver, example, scratch):
     contracts = example / "contracts"
     output = scratch / "generated artifacts"
 
-    def run(*args, kernel_dir=None, error=None):
+    def run(*args, project=example, kernel_dir=None, error=None):
         run_env = env if kernel_dir is None else dict(env, **{KERNEL_ENV: str(kernel_dir)})
-        proc = subprocess.run([driver, *args, example], cwd=cwd, env=run_env,
+        proc = subprocess.run([driver, *args, project], cwd=cwd, env=run_env,
                               capture_output=True, text=True, timeout=30)
         if error is not None:
             assert proc.returncode == 1 and not proc.stdout and error in proc.stderr, proc
@@ -74,12 +75,21 @@ def workflow(driver, example, scratch):
     data = json.loads(rewrite_contract.read_text(encoding="utf-8"))
     del data["kernels"]
     alternate.write_text(json.dumps(data), encoding="utf-8")
-    kernel_dir = "blackstone/kernels"
-    assert result(run(*rewrite_args, alternate, kernel_dir=kernel_dir), "rewrite") == rewrite
+    run(*rewrite_args, alternate, error="must select a JSON document")
+    project = scratch / "copied example"
+    shutil.copytree(example, project)
+    alternate = project / "contracts/rewrites.alternate.json"
+    alternate.write_text(json.dumps(data), encoding="utf-8")
+    kernel_dir = example.parents[3] / "blackstone/kernels"
+    assert result(run(*rewrite_args, alternate, project=project, kernel_dir=kernel_dir),
+                  "rewrite") == rewrite
     data["kernels"] = str(missing)
     alternate.write_text(json.dumps(data), encoding="utf-8")
-    run(*rewrite_args, alternate, kernel_dir=kernel_dir,
+    run(*rewrite_args, alternate, project=project, kernel_dir=kernel_dir,
         error=f"blackstone kernels directory '{missing}' does not exist")
+    data["unexpected"] = True
+    alternate.write_text(json.dumps(data), encoding="utf-8")
+    run(*rewrite_args, alternate, project=project, error="contract validator reported")
 
     proof = result(run("verify", "--contract", contracts / "obligation.json"), "proof")
     assert proof["verdict"] == "proved" and proof["engine"] == "headstone/SMTLIB2", proof

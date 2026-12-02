@@ -12,18 +12,20 @@ into an automatic optimization pipeline.
 | IR project specification | Pinned as `dynamo.ir/v1` | [Defining an IR](03-defining-an-ir.md), `driver/schema/dynamo-ir-v1.schema.json` |
 | Driver and contract validation | `init`, `check`; valijson validates project JSON contracts | [Driver](../driver/README.md), `tools/validator/` |
 | `ldynamo` | Normalizes linear operation signatures and graphical node and edge types, kinds, invariant names and effect names. Indexes facet descriptors without running Lua. | `host/src/model.cpp`, `dynamo.model`, `dynamo.graph-model` |
+| Tree control plane | Normalizes expression and width type names, operator names, arities, types, traits and invariant names. | [05-tree-dialect-interop](../examples/05-tree-dialect-interop/README.md), `dynamo.model` |
 | C11 generation | `build` emits operation and fixed-capacity program builders and structural verifiers for linear profiles. They check bounds, opcode, arity and presence of operand handles, not operand types, effects or control flow. | `host/src/emit_c11.cpp`, `dynamo.builder`, `dynamo.program` |
-| VM control planes | `stack_vm` preserves state, instruction encodings and stack effects; `register_vm` preserves register state, operation names and lifting declarations. Neither executes a VM. | `dynamo.stack-vm`, `dynamo.register-vm`, `dynamo.vm-cli` |
-| Markdown generation | `doc` writes a reference for linear, graphical and VM profiles without executing their declarations. | `host/src/documentation.cpp`, `dynamo.documentation`, `dynamo.vm-cli` |
+| VM control planes | `stack_vm` preserves state, instruction encodings and stack effects and runs explicitly bound i32 programs. `register_vm` preserves register state and lifting declarations and runs explicitly bound i64 programs with branches and jumps. Both use Firestone. | [Stack VM programs](09-stack-vm-programs.md), [Register VM programs](10-register-vm-programs.md), `dynamo.vm-cli` |
+| Markdown generation | `doc` writes a reference for linear, graphical, tree and VM profiles without executing their declarations. | `host/src/documentation.cpp`, `dynamo.documentation`, `dynamo.model`, `dynamo.vm-cli` |
 | Analysis facet | Wetstone SCCP | `host/src/adapters/analysis.cpp`, `dynamo.analysis` |
 | Rewrite facet | Blackstone kernels over a single-block SSA lift | `host/src/adapters/rewrite.cpp`, `dynamo.e2e` |
 | Proof facet | `verify --contract` discharges an explicit schema-validated JSON obligation on `headstone/SMTLIB2`. Only `proved` exits successfully. This verdict concerns the supplied obligation, not the whole IR. | `host/src/adapters/proof.cpp`, `dynamo.proof`, `dynamo.verify-cli` |
 | Typed SSA programs | `verify --program` checks concrete integer SSA programs with Firestone: terminators, branch targets, single assignment, dominance, types and phi edges. | [SSA format and verifier](08-ssa-programs.md), `dynamo.ssa`, `dynamo.ssa-cli` |
-| SSA translation validation | `verify --program ... --against ...` checks integer return-value equivalence on bounded acyclic CFGs, including branches and phis. It does not generate or adopt rewrites. | [Checking a rewrite candidate](08-ssa-programs.md#checking-a-rewrite-candidate), `dynamo.ssa-compare`, `dynamo.ssa-compare-cli` |
+| SSA translation validation | `verify --program ... --against ...` checks integer return-value equivalence on bounded acyclic CFGs, including branches and phis. | [Checking a rewrite candidate](08-ssa-programs.md#checking-a-rewrite-candidate), `dynamo.ssa-compare`, `dynamo.ssa-compare-cli` |
+| Verified SSA rewrite | `verify --program ... --rewrite rooted-dce` removes unused pure SSA definitions using Firestone data dependencies. It emits changed candidates only after structural verification and a proved return-value comparison. | [Generating a verified rewrite](08-ssa-programs.md#generating-a-verified-rewrite), `dynamo.ssa-compare-cli` |
 | Concrete SSA evaluation | The C++ API evaluates verified integer SSA at one input. Loops are supported under an explicit step budget. | [Evaluating one input](08-ssa-programs.md#evaluating-one-input), `dynamo.ssa-evaluate` |
 | Synthesis facet | Bounded enumeration and candidate equivalence checking on `headstone/SMTLIB2` | `host/src/adapters/synthesis.cpp`, `dynamo.synthesis` |
 | Worked example | [01-linear-3ac](../examples/01-linear-3ac/README.md) uses all four adapters with separate contracts and generates documentation. The rewrite proof models add-zero; the synthesis request is independent. The CLI workflow is also exercised from outside the checkout. | `dynamo.e2e`, `dynamo.integration`, `dynamo.workflow-cli` |
-| Mahak profile | Defined; measurement is opt-in. The `bench` driver verb is planned. | [Benchmarking](07-benchmarking.md) |
+| Mahak profile | `bench --plan` lists runnable cases; `bench` explicitly opts in to measurement. | [Benchmarking](07-benchmarking.md), `dynamo.bench-cli` |
 
 ## Roadmap
 
@@ -33,7 +35,7 @@ into an automatic optimization pipeline.
 | 2 | Project schema, `init`, `check`, contract validator | All six example projects are covered by the conformance suite. |
 | 3 | CCAMR ingestion, descriptor dispatch, C11 emission | `dynamo.integration` builds a generated header and compiles a C11 consumer. |
 | 4 | Four Pebble adapters | Each facet runs against a real Pebble, covered by `dynamo.e2e`. |
-| 5 | Builders, verifiers, documentation and an executed example | Worked examples exercise structural linear builders, typed SSA verification, acyclic translation validation, bounded concrete SSA evaluation and explicit SMT-LIB2 obligations. VM execution, automatic SSA rewriting and project-defined invariant verification remain open. |
+| 5 | Builders, verifiers, documentation and an executed example | Worked examples exercise structural linear builders, typed SSA verification, acyclic translation validation and rooted dead-code elimination, bounded SSA and VM evaluation, and explicit SMT-LIB2 obligations. Binary lifting, broader VM semantics, general SSA rewrite pipelines and project-defined invariant verification remain open. |
 
 ## Open decisions
 
@@ -47,14 +49,15 @@ into an automatic optimization pipeline.
 4. **Normalised control-plane model.** The linear model preserves operation
    order and uses names as identifiers; it carries ordered operands and optional
    result types. The graphical model supports declaration inspection; richer
-   graph semantics remain open. Stack and register VM declarations are
-   normalised, but tree and custom control-plane models remain open.
+   graph semantics remain open. Stack, register VM and tree declarations are
+   normalised. Executable tree semantics and custom control-plane models remain
+   open.
 5. **Driver CLI.** **Resolved:** the v1 verbs are `init`, `check`, `build`,
-   `facet`, `verify`, `bench`, `doc`. Only `bench` is reserved but unimplemented.
+   `facet`, `verify`, `bench`, `doc`.
 6. **Adapter trust levels.** What evidence upgrades an `external` adapter to
    `checked`, and who records it.
-7. **Measurement integration.** Which driver verbs emit `MAHAK-METRIC` records
-   and how cost contracts are versioned.
+7. **Measurement integration.** Mahak records timings for the runnable cases.
+   Driver-emitted workload metrics and cost-contract versioning remain open.
 
 Resolve decisions here and update the affected examples, bindings and documents
 in the same change.

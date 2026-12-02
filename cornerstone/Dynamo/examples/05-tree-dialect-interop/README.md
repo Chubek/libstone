@@ -1,7 +1,9 @@
 # 05 — Tree dialect and multi-Pebble interop
 
-**Status: illustrative.** No equality-saturation engine or cost extractor has
-run these files. The costs in `cost.csv` are declared inputs, not measurements.
+**Status:** `dynamo check` validates the project; `dynamo doc` reads the
+tree operator, type, trait and invariant declarations. The facet callbacks
+and equality-saturation workflow remain illustrative. The costs in `cost.csv`
+are declared inputs, not measurements.
 
 ## What it demonstrates
 
@@ -40,15 +42,14 @@ operations, traps and compiler-specific undefined behaviour need effect tokens
 or directed refinement rules. The `verification = pure-total-only` line in the
 rewrite facet is the explicit boundary.
 
-## Planned workflow
+## Inspecting the declarations
 
 ```sh
 dynamo check
-dynamo build
-dynamo facet analysis --contract contracts/operators.yaml
-dynamo facet rewrite --cost contracts/cost.csv
+dynamo doc
+dynamo facet analysis
+dynamo facet rewrite
 ```
 
-Benchmarking is disabled. When a user asks for measurements, the Mahak profile
-supplies the cost data with `provenance: "measured"`; this project's `cost.csv`
-remains an authored input.
+This project is outside the opt-in Mahak suite. Its `cost.csv` remains an
+authored input.

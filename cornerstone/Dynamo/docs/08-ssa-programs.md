@@ -116,6 +116,33 @@ fails; otherwise it is the proof report. Only `proved` exits successfully.
 This is translation validation for two supplied endpoints. It does not
 produce a candidate, modify either program, or authorize an automatic rewrite.
 
+## Generating a verified rewrite
+
+Pass `--rewrite rooted-dce` with `--program` to generate a candidate from one
+typed SSA contract. Firestone's data-dependence graph identifies which values
+feed a terminator, directly or through another value (including phi inputs).
+The pass removes unused pure definitions from the supported integer SSA subset.
+It preserves the signature, blocks, and terminators.
+
+```sh
+"$build_dir/dynamo" verify \
+  --program examples/02-graphical-ssa/contracts/ssa.dead-code.json \
+  --rewrite rooted-dce examples/02-graphical-ssa
+```
+
+The `ssa-rewrite` report has `status`, `removed`, `source_diagnostics`,
+`candidate_diagnostics`, `result` (proof), and `candidate`. A changed candidate
+is returned only with status `proved`, after structural verification and
+return-value equivalence checking. It is emitted in the same SSA interchange
+format. `unchanged` also exits successfully and has no candidate or proof.
+`invalid` and `rejected` exit unsuccessfully, with no candidate. Solver bounds
+and restrictions are the same as for `--against`; a proof verdict of
+`unknown` never releases a changed candidate. The command leaves the project
+files untouched.
+
+C++ hosts use `dynamo::rewrite_ssa_rooted_dce` from
+[`<dynamo/ssa_rewrite.hpp>`](../host/include/dynamo/ssa_rewrite.hpp).
+
 ## Evaluating one input
 
 C++ hosts can call `dynamo::evaluate_ssa_program` from

@@ -205,6 +205,8 @@ supported forms of each implemented command.
 | `dynamo build [--output-dir DIR] [PROJECT_DIR]` | Emit C11 operation descriptors, an operation builder and a structural verifier. | Implemented |
 | `dynamo facet <analysis\|rewrite\|proof\|synthesis> [--name NAME] [PROJECT_DIR]` | Report normalised facet descriptors; `--run --contract PATH` invokes the selected backend. | Implemented |
 | `dynamo verify --contract PATH [--name NAME] [PROJECT_DIR]` | Discharge a proof obligation and classify its verdict. | Implemented for explicit project JSON obligations |
-| `dynamo verify --program PATH [--against CANDIDATE] [PROJECT_DIR]` | Verify a typed SSA program; optionally compare its output with a candidate. | Implemented for the [integer SSA subset](08-ssa-programs.md); comparison is limited to acyclic CFGs |
-| `dynamo bench` | Run the Mahak profile, only when explicitly requested. | Planned |
+| `dynamo verify --program PATH [--against CANDIDATE \| --rewrite rooted-dce] [PROJECT_DIR]` | Verify typed SSA; optionally compare a supplied candidate or generate a proved dead-code elimination candidate. | Implemented for the [integer SSA subset](08-ssa-programs.md); comparison and rewriting are limited to bounded acyclic CFGs |
+| `dynamo verify --stack-program PATH [--steps COUNT] [PROJECT_DIR]` | Verify a stack-VM program; optionally execute it within an instruction budget. | Implemented for the [straight-line i32 subset](09-stack-vm-programs.md) |
+| `dynamo verify --register-program PATH [--steps COUNT] [PROJECT_DIR]` | Verify a register-VM program; optionally execute it within an instruction budget. | Implemented for the [checked i64 subset with direct control flow](10-register-vm-programs.md) |
+| `dynamo bench [--plan]` | Plan or run the Mahak profile, only when explicitly requested. | Implemented |
 | `dynamo doc [--output-dir DIR] [PROJECT_DIR]` | Emit Markdown reference documentation for the normalised IR. | Implemented |

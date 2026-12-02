@@ -42,6 +42,22 @@ struct GraphicalProfile {
     std::vector<std::string> kinds, invariants, effects;
 };
 
+struct TreeOperator {
+    std::string name;
+    std::size_t arity = 0;
+    std::string type;
+    std::vector<std::string> traits;
+};
+
+// Operator and type declarations in source order. Traits and invariants are
+// declarations; inspection does not establish that they hold.
+struct TreeProfile {
+    std::string expr_type;
+    std::string width_type;
+    std::vector<TreeOperator> operators;
+    std::vector<std::string> invariants;
+};
+
 struct ProfileField;
 
 struct FunctionDeclaration {
@@ -85,6 +101,7 @@ public:
     std::size_t operation_count() const noexcept;
     // Null for non-graphical models; omitted lists are empty.
     const GraphicalProfile *graphical_profile() const noexcept;
+    const TreeProfile *tree_profile() const noexcept;
     const StackVmProfile *stack_vm_profile() const noexcept;
     const RegisterVmProfile *register_vm_profile() const noexcept;
     const std::string &control_ast() const noexcept;

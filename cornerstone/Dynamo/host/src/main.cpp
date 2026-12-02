@@ -1,10 +1,15 @@
 #include <dynamo/documentation.hpp>
 #include <dynamo/facet.hpp>
 #include <dynamo/ldynamo.hpp>
+#include <dynamo/register_vm.hpp>
 #include <dynamo/ssa.hpp>
 #include <dynamo/ssa_compare.hpp>
-#include <json/json.h>
+#include <dynamo/ssa_rewrite.hpp>
+#include <dynamo/stack_vm.hpp>
 
+#include "ssa_json.hpp"
+
+#include <charconv>
 #include <exception>
 #include <filesystem>
 #include <iostream>
@@ -70,8 +75,8 @@ Request read_request(bool require_program)
         const auto &source = request["program"];
         if (!source.isString())
             throw std::runtime_error(compare
-                ? "invalid driver request: source program must contain the SSA JSON text"
-                : "invalid driver request: program must contain the SSA JSON text");
+                ? "invalid driver request: source program must contain the JSON text"
+                : "invalid driver request: program must contain the JSON text");
         program = source.asString();
         if (compare) {
             const auto &value = request["candidate"];
@@ -264,6 +269,80 @@ Json::Value compare_programs(const dynamo::Model &model, std::string_view source
     return response;
 }
 
+int rewrite_program(const dynamo::Model &model, std::string_view source_json)
+{
+    const auto source = dynamo::parse_ssa_program(source_json);
+    const auto rewrite = dynamo::rewrite_ssa_rooted_dce(model, source);
+    using enum dynamo::SsaRewriteStatus;
+    Json::Value response(Json::objectValue);
+    response["kind"] = "ssa-rewrite";
+    response["name"] = model.name();
+    response["rule"] = "rooted-dce";
+    switch (rewrite.status) {
+    case invalid: response["status"] = "invalid"; break;
+    case unchanged: response["status"] = "unchanged"; break;
+    case rejected: response["status"] = "rejected"; break;
+    case proved: response["status"] = "proved"; break;
+    }
+    response["removed"] = Json::UInt64(rewrite.removed);
+    const auto &comparison = rewrite.comparison;
+    response["source_diagnostics"] = encode_diagnostics(comparison.source_diagnostics);
+    response["candidate_diagnostics"] = encode_diagnostics(comparison.candidate_diagnostics);
+    response["result"] = comparison.proof ? encode_proof(*comparison.proof)
+                                          : Json::Value(Json::nullValue);
+    response["candidate"] = rewrite.candidate ? dynamo::detail::encode_ssa_program(*rewrite.candidate)
+                                              : Json::Value(Json::nullValue);
+    std::cout << response << '\n';
+    return std::cout && (rewrite.status == proved || rewrite.status == unchanged) ? 0 : 1;
+}
+
+std::optional<std::size_t> step_budget(const char *steps)
+{
+    if (!steps)
+        return std::nullopt;
+    const std::string_view text(steps);
+    std::size_t count = 0;
+    const auto end = text.data() + text.size();
+    const auto parsed = std::from_chars(text.data(), end, count);
+    if (parsed.ec != std::errc{} || parsed.ptr != end)
+        throw std::invalid_argument("--steps must be a representable nonnegative integer");
+    return count;
+}
+
+template<class Integer>
+int write_vm_result(const dynamo::Model &model, const char *kind,
+                    const dynamo::VmProgramResult<Integer> &result)
+{
+    using enum dynamo::VmProgramStatus;
+    Json::Value response(Json::objectValue);
+    response["kind"] = kind;
+    response["name"] = model.name();
+    response["valid"] = result.status != invalid;
+    switch (result.status) {
+    case invalid: response["status"] = "invalid"; break;
+    case verified: response["status"] = "verified"; break;
+    case returned: response["status"] = "returned"; break;
+    case budget_exhausted: response["status"] = "budget_exhausted"; break;
+    case trapped: response["status"] = "trapped"; break;
+    }
+    response["engine"] = "firestone/libvm";
+    if (result.value)
+        response["value"] = Json::Int64(*result.value);
+    if (result.steps)
+        response["steps"] = Json::UInt64(*result.steps);
+    response["diagnostics"] = Json::Value(Json::arrayValue);
+    for (const auto &failure : result.diagnostics) {
+        Json::Value diagnostic(Json::objectValue);
+        diagnostic["code"] = failure.code;
+        diagnostic["message"] = failure.message;
+        if (failure.instruction)
+            diagnostic["instruction"] = Json::UInt64(*failure.instruction);
+        response["diagnostics"].append(std::move(diagnostic));
+    }
+    std::cout << response << '\n';
+    return std::cout && (result.status == verified || result.status == returned) ? 0 : 1;
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -272,17 +351,22 @@ int main(int argc, char **argv)
     const bool is_build  = verb == "build"  && argc == 2;
     const bool is_doc    = verb == "doc"    && argc == 2;
     const bool is_verify = verb == "verify" && (argc == 2 || argc == 3);
-    const bool is_verify_program = verb == "verify-program" && argc == 2;
+    const bool is_rewrite = verb == "verify-program" && argc == 3 && std::string_view(argv[2]) == "rooted-dce";
+    const bool is_verify_program = verb == "verify-program" && (argc == 2 || is_rewrite);
+    const bool is_verify_stack = verb == "verify-stack-program" && (argc == 2 || argc == 3);
+    const bool is_verify_register = verb == "verify-register-program" && (argc == 2 || argc == 3);
+    const bool is_verify_vm = is_verify_stack || is_verify_register;
     const bool is_facet  = verb == "facet"  && (argc == 3 || argc == 4);
     const bool is_run    = verb == "run"    && (argc == 3 || argc == 4);
-    if (!is_build && !is_doc && !is_verify && !is_verify_program && !is_facet && !is_run) {
+    if (!is_build && !is_doc && !is_verify && !is_verify_program && !is_verify_vm && !is_facet && !is_run) {
         std::cerr << "dynamo-host: expected build, doc, facet KIND [NAME], run KIND [NAME], "
-                     "verify [NAME], or verify-program\n";
+                     "verify [NAME], verify-program [rooted-dce], verify-stack-program [STEPS], "
+                     "or verify-register-program [STEPS]\n";
         return 2;
     }
 
     try {
-        auto request = read_request(is_verify_program);
+        auto request = read_request(is_verify_program || is_verify_vm);
         auto model = dynamo::build(request.project);
         if (is_build)
             std::cout << dynamo::emit_c11(model);
@@ -294,7 +378,22 @@ int main(int argc, char **argv)
             std::cout << response << '\n';
             if (response["result"]["verdict"] != "proved")
                 return 1;
+        } else if (is_verify_vm) {
+            if (request.candidate_json)
+                throw std::invalid_argument("VM verification does not accept a candidate");
+            const auto budget = step_budget(argc == 3 ? argv[2] : nullptr);
+            if (is_verify_stack) {
+                const auto program = dynamo::parse_stack_vm_program(request.program_json);
+                return write_vm_result(model, "stack-program", dynamo::check_stack_vm_program(model, program, budget));
+            }
+            const auto program = dynamo::parse_register_vm_program(request.program_json);
+            return write_vm_result(model, "register-program", dynamo::check_register_vm_program(model, program, budget));
         } else if (is_verify_program) {
+            if (is_rewrite) {
+                if (request.candidate_json)
+                    throw std::invalid_argument("SSA rewriting does not accept a supplied candidate");
+                return rewrite_program(model, request.program_json);
+            }
             if (request.candidate_json) {
                 const auto response = compare_programs(model, request.program_json,
                                                        *request.candidate_json);
@@ -315,7 +414,7 @@ int main(int argc, char **argv)
                              request) << '\n';
         return std::cout ? 0 : 1;
     } catch (const std::exception &error) {
-        std::cerr << "dynamo " << (is_verify_program ? "verify" : verb)
+        std::cerr << "dynamo " << (is_verify_program || is_verify_vm ? "verify" : verb)
                   << ": " << error.what() << '\n';
         return 1;
     }

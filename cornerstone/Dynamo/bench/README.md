@@ -11,15 +11,12 @@ Run it **only when a user explicitly asks for measurements**:
 
 ```sh
 mahak validate moonstone/mahak/suites/dynamo-ir.json
-mahak run moonstone/mahak/suites/dynamo-ir.json \
-  --profile dynamo \
-  --store /tmp/dynamo-profile \
-  --param dynamo="$PWD/build/dynamo"
+build/dynamo bench --plan
+build/dynamo bench --store /tmp/dynamo-profile
 ```
 
-The suite validates and plans without a Dynamo driver. Running it requires the
-planned `dynamo` executable; until that exists, a run records a harness
-failure rather than a result. No numbers have been collected for this profile.
+Use the driver from a standalone Dynamo build and put `mahak` on `PATH` or
+pass `--mahak PATH`. Planning and the regular test suite take no measurements.
 
 This directory intentionally contains only this README. Keeping fixtures,
 manifests and sessions in one place avoids two copies of the same measurement

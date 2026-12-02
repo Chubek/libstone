@@ -1,3 +1,4 @@
+#include <dynamo/documentation.hpp>
 #include <dynamo/ldynamo.hpp>
 
 #include <filesystem>
@@ -53,6 +54,7 @@ void run(const fs::path &example) {
          )lua"}}}};
     const auto model = dynamo::build(input);
     check(model.name() == "threeaddr" && model.kind() == "linear", "incorrect IR identity");
+    check(!model.tree_profile(), "linear model exposed a tree profile");
     check(model.operation_count() == 4, "incorrect operation count");
     check(model.operations().front().name == "const" &&
               model.operations().front().operands == std::vector<std::string>{"dst", "imm"} &&
@@ -110,12 +112,46 @@ void run(const fs::path &example) {
     reject(invalid, invalid.facets[1].source.path, "duplicate field 'x'");
 }
 
+void run_tree(const fs::path &example) {
+    const auto facets = example / "facets";
+    const dynamo::Project input{
+        "treedialect", "tree", read(facets / "ir.tree.lua"),
+        {{"analysis", read(facets / "analysis.tree.lua")},
+         {"rewrite", read(facets / "rewrite.tree.lua")}}};
+    const auto model = dynamo::build(input);
+    const auto *tree = model.tree_profile();
+    check(tree && tree->expr_type == "Tree.Expr" && tree->width_type == "Tree.Width",
+          "tree types were not preserved");
+    check(tree->operators.size() == 5 && tree->operators.front().name == "const" &&
+              tree->operators.front().arity == 0 && tree->operators.back().name == "and",
+          "incorrect tree operator order or arity");
+    check(tree->operators[1].name == "add" && tree->operators[1].arity == 2 &&
+              tree->operators[1].type == "bits<N>" &&
+              tree->operators[1].traits == std::vector<std::string>{"commutative"},
+          "tree operator type and traits were not preserved");
+    check(tree->invariants == std::vector<std::string>{"acyclic", "type_consistency", "width_consistency"},
+          "tree invariants were not preserved");
+    check(model.find_facet("analysis", "analysis.tree") && model.find_facet("rewrite", "rewrite.tree"),
+          "missing tree facets");
+    const auto doc = dynamo::emit_markdown(model);
+    check(doc.find("`add`: arity 2; type `bits<N>`; traits: `commutative`") != std::string::npos &&
+              doc.find("`width_consistency`") != std::string::npos,
+          "tree reference omitted operator details or invariants");
+
+    auto invalid = input;
+    const auto arity = invalid.control.text.find("arity = 0");
+    check(arity != std::string::npos, "expected literal arity declaration");
+    invalid.control.text.replace(arity, 9, "arity = -1");
+    reject(invalid, input.control.path, "'arity' must be a nonnegative integer");
+}
+
 } // namespace
 
 int main(int argc, char **argv) {
     try {
-        check(argc == 2, "expected path to 01-linear-3ac");
+        check(argc == 3, "expected paths to 01-linear-3ac and 05-tree-dialect-interop");
         run(argv[1]);
+        run_tree(argv[2]);
         return 0;
     } catch (const std::exception &error) {
         std::cerr << error.what() << '\n';
