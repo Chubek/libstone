@@ -14,12 +14,14 @@
 #include <filesystem>
 #include <iostream>
 #include <optional>
+#include <span>
 #include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <vector>
 
 namespace {
 
@@ -269,15 +271,16 @@ Json::Value compare_programs(const dynamo::Model &model, std::string_view source
     return response;
 }
 
-int rewrite_program(const dynamo::Model &model, std::string_view source_json)
+int rewrite_program(const dynamo::Model &model, std::string_view source_json,
+                    std::span<const std::string> passes)
 {
     const auto source = dynamo::parse_ssa_program(source_json);
-    const auto rewrite = dynamo::rewrite_ssa_rooted_dce(model, source);
+    const auto rewrite = dynamo::rewrite_ssa_pipeline(model, source, passes);
     using enum dynamo::SsaRewriteStatus;
     Json::Value response(Json::objectValue);
     response["kind"] = "ssa-rewrite";
     response["name"] = model.name();
-    response["rule"] = "rooted-dce";
+    response["rule"] = rewrite.rule;
     switch (rewrite.status) {
     case invalid: response["status"] = "invalid"; break;
     case unchanged: response["status"] = "unchanged"; break;
@@ -285,6 +288,14 @@ int rewrite_program(const dynamo::Model &model, std::string_view source_json)
     case proved: response["status"] = "proved"; break;
     }
     response["removed"] = Json::UInt64(rewrite.removed);
+    Json::Value steps(Json::arrayValue);
+    for (const auto &step : rewrite.steps) {
+        Json::Value entry(Json::objectValue);
+        entry["pass"] = step.pass;
+        entry["changed"] = Json::UInt64(step.changed);
+        steps.append(std::move(entry));
+    }
+    response["passes"] = std::move(steps);
     const auto &comparison = rewrite.comparison;
     response["source_diagnostics"] = encode_diagnostics(comparison.source_diagnostics);
     response["candidate_diagnostics"] = encode_diagnostics(comparison.candidate_diagnostics);
@@ -351,8 +362,8 @@ int main(int argc, char **argv)
     const bool is_build  = verb == "build"  && argc == 2;
     const bool is_doc    = verb == "doc"    && argc == 2;
     const bool is_verify = verb == "verify" && (argc == 2 || argc == 3);
-    const bool is_rewrite = verb == "verify-program" && argc == 3 && std::string_view(argv[2]) == "rooted-dce";
-    const bool is_verify_program = verb == "verify-program" && (argc == 2 || is_rewrite);
+    const bool is_verify_program = verb == "verify-program" && argc >= 2;
+    const bool is_rewrite = is_verify_program && argc > 2;
     const bool is_verify_stack = verb == "verify-stack-program" && (argc == 2 || argc == 3);
     const bool is_verify_register = verb == "verify-register-program" && (argc == 2 || argc == 3);
     const bool is_verify_vm = is_verify_stack || is_verify_register;
@@ -360,7 +371,7 @@ int main(int argc, char **argv)
     const bool is_run    = verb == "run"    && (argc == 3 || argc == 4);
     if (!is_build && !is_doc && !is_verify && !is_verify_program && !is_verify_vm && !is_facet && !is_run) {
         std::cerr << "dynamo-host: expected build, doc, facet KIND [NAME], run KIND [NAME], "
-                     "verify [NAME], verify-program [rooted-dce], verify-stack-program [STEPS], "
+                     "verify [NAME], verify-program [PASS ...], verify-stack-program [STEPS], "
                      "or verify-register-program [STEPS]\n";
         return 2;
     }
@@ -392,7 +403,8 @@ int main(int argc, char **argv)
             if (is_rewrite) {
                 if (request.candidate_json)
                     throw std::invalid_argument("SSA rewriting does not accept a supplied candidate");
-                return rewrite_program(model, request.program_json);
+                std::vector<std::string> passes(argv + 2, argv + argc);
+                return rewrite_program(model, request.program_json, passes);
             }
             if (request.candidate_json) {
                 const auto response = compare_programs(model, request.program_json,

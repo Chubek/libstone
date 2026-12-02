@@ -50,10 +50,12 @@ Verbs:
        Report facet descriptors or run a facet against a JSON contract.
   verify --contract PATH [--name NAME] [PROJECT_DIR]
       Discharge a schema-validated project proof obligation; succeed only if proved.
-   verify --program PATH [--against CANDIDATE | --rewrite rooted-dce] [PROJECT_DIR]
+   verify --program PATH [--against CANDIDATE | --rewrite PASS[,PASS...]] [PROJECT_DIR]
        Verify a schema-validated project SSA program; succeed only if valid.
        With --against, succeed only if the programs are proved equivalent.
-       With --rewrite, emit a changed candidate only if it is proved equivalent.
+       With --rewrite, apply the named passes in order and emit a changed
+       candidate only if it is proved equivalent. Passes: rooted-dce,
+       const-fold, copy-prop.
    verify --stack-program PATH [--steps COUNT] [PROJECT_DIR]
        Verify a stack-VM program and optionally execute it with a step budget.
    verify --register-program PATH [--steps COUNT] [PROJECT_DIR]
@@ -70,6 +72,23 @@ REQUIRED_PATH_KEYS = (
 )
 
 FACET_KEYS = ("analysis", "rewrite", "proof", "synthesis")
+
+# SSA rewrite passes in the order the host documents them; --rewrite accepts a
+# comma-separated selection and applies it left to right.
+REWRITE_PASSES = ("rooted-dce", "const-fold", "copy-prop")
+
+
+def rewrite_pipeline(text):
+    """Parse a comma-separated rewrite pipeline, rejecting unknown passes."""
+    names = [name.strip() for name in text.split(",")]
+    if any(not name for name in names):
+        raise argparse.ArgumentTypeError(
+            "expected a comma-separated list of passes")
+    for name in names:
+        if name not in REWRITE_PASSES:
+            raise argparse.ArgumentTypeError(
+                "unknown pass %r; choose from %s" % (name, ", ".join(REWRITE_PASSES)))
+    return names
 
 
 class Diagnostic:
@@ -376,8 +395,10 @@ def verb_host(verb, args):
         transformation = parser.add_mutually_exclusive_group()
         transformation.add_argument("--against", type=Path, metavar="CANDIDATE",
                                     help="compare --program with a candidate SSA program (same path rules)")
-        transformation.add_argument("--rewrite", choices=("rooted-dce",),
-                                    help="generate and prove a rewrite of --program")
+        transformation.add_argument("--rewrite", type=rewrite_pipeline,
+                                    metavar="PASS[,PASS...]",
+                                    help="apply the named passes in order and prove the result "
+                                         "(rooted-dce, const-fold, copy-prop)")
         parser.add_argument("--steps", type=int, metavar="COUNT",
                             help="execute a VM program with this instruction budget")
     else:
@@ -468,7 +489,7 @@ def verb_host(verb, args):
                     request["candidate"] = candidate_text
                 command = [binary, "verify-program"]
                 if options.rewrite:
-                    command.append(options.rewrite)
+                    command.extend(options.rewrite)
             else:
                 if not isinstance(document, dict) or document.get("protocol") != "dynamo.obligation.v1":
                     raise ValueError("--contract must be a dynamo.obligation.v1 proof obligation")

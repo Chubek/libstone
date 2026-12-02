@@ -118,11 +118,20 @@ produce a candidate, modify either program, or authorize an automatic rewrite.
 
 ## Generating a verified rewrite
 
-Pass `--rewrite rooted-dce` with `--program` to generate a candidate from one
-typed SSA contract. Firestone's data-dependence graph identifies which values
-feed a terminator, directly or through another value (including phi inputs).
-The pass removes unused pure definitions from the supported integer SSA subset.
-It preserves the signature, blocks, and terminators.
+Pass `--rewrite NAME[,NAME...]` with `--program` to apply one or more rewrite
+passes to a typed SSA contract. Passes run from left to right. Each one is
+bounded to the integer subset and preserves the signature, blocks and
+terminators.
+
+| Pass | Effect |
+| --- | --- |
+| `rooted-dce` | Firestone's data-dependence graph identifies which values feed a terminator, directly or through another value (including phi inputs). Unused pure definitions are removed. |
+| `const-fold` | `add`, `sub`, `mul` and `eq` fold to a `const` when every operand is a literal or a constant defined earlier in the same block. Arithmetic wraps at the declared width and the literal is sign-extended to fit it. |
+| `copy-prop` | Uses of a copy result take the copied operand, and the copy is deleted. The substitution is dominance-preserving because the copied operand dominates the copy. |
+
+The `const-fold` lifetime is deliberately local: a constant from another block
+is not known to dominate the current one, so it is not folded. Both new passes
+only replace or delete instructions; they never add them.
 
 ```sh
 "$build_dir/dynamo" verify \
@@ -130,17 +139,41 @@ It preserves the signature, blocks, and terminators.
   --rewrite rooted-dce examples/02-graphical-ssa
 ```
 
-The `ssa-rewrite` report has `status`, `removed`, `source_diagnostics`,
-`candidate_diagnostics`, `result` (proof), and `candidate`. A changed candidate
-is returned only with status `proved`, after structural verification and
-return-value equivalence checking. It is emitted in the same SSA interchange
-format. `unchanged` also exits successfully and has no candidate or proof.
-`invalid` and `rejected` exit unsuccessfully, with no candidate. Solver bounds
-and restrictions are the same as for `--against`; a proof verdict of
-`unknown` never releases a changed candidate. The command leaves the project
-files untouched.
+The pass removes the unused multiply and the constant it depends on, keeps
+`ret x`, and emits the candidate after proving return-value equivalence.
 
-C++ hosts use `dynamo::rewrite_ssa_rooted_dce` from
+Composing passes is the point of the pipeline. The source below defines 2 and
+3, adds them, adds the result to the parameter, copies the sum and returns the
+copy:
+
+```sh
+"$build_dir/dynamo" verify \
+  --program examples/02-graphical-ssa/contracts/ssa.optimize.json \
+  --rewrite const-fold,copy-prop,rooted-dce examples/02-graphical-ssa
+```
+
+`const-fold` turns the add into `const five = 5`; `copy-prop` rewrites the
+return to `sum` and deletes the copy; `rooted-dce` removes `two` and `three`,
+which now feed nothing. The proof compares the final candidate with the
+original source, not with each intermediate program, and reports
+`"removed": 3`. Repeating a pass is allowed and runs it again.
+
+The `ssa-rewrite` report has `status`, `rule` (the comma-joined pass list),
+`passes` (one `{pass, changed}` entry per named pass), `removed`,
+`source_diagnostics`, `candidate_diagnostics`, `result` (proof), and
+`candidate`. `changed` counts instructions a pass folded, propagated or
+removed; `removed` counts instructions absent from the emitted candidate and is
+zero unless the candidate was proved. A changed candidate is returned only
+with status `proved`, after structural verification and return-value
+equivalence checking. It is emitted in the same SSA interchange format.
+`unchanged` also exits successfully and has no candidate or proof. `invalid`
+and `rejected` exit unsuccessfully, with no candidate. An unknown pass name is
+a usage error. Solver bounds and restrictions are the same as for `--against`;
+a proof verdict of `unknown` never releases a changed candidate. The command
+leaves the project files untouched.
+
+C++ hosts use `dynamo::rewrite_ssa_pipeline` for any pass list and
+`dynamo::rewrite_ssa_rooted_dce` for the single-pass case, from
 [`<dynamo/ssa_rewrite.hpp>`](../host/include/dynamo/ssa_rewrite.hpp).
 
 ## Evaluating one input

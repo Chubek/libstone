@@ -14,7 +14,9 @@ supplies measurements.
 > descriptors and structural operation and program builders for linear CCAMR
 > profiles, and a Markdown reference for linear, graphical, tree, stack-VM and
 > register-VM profiles. `verify` checks typed SSA and can compare acyclic SSA
-> programs or generate a proved dead-code elimination candidate. It also checks
+> programs or run a proved rewrite pipeline (`rooted-dce`, `const-fold`,
+> `copy-prop`) that releases a candidate only after structural verification and
+> a return-value proof. It also checks
 > explicit SMT-LIB2 obligations and can execute stack- or register-VM programs
 > under a budget. C++ hosts can also evaluate the integer SSA subset. See
 > [docs/STATUS.md](docs/STATUS.md) for supported scope and limitations.

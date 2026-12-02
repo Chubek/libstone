@@ -28,7 +28,7 @@ runs the Phase 2 regression tests.
 | `dynamo build [--output-dir DIR] [PROJECT_DIR]` | Implemented | Normalizes a linear control plane and emits a C11 header with operation descriptors and structural builders. |
 | `dynamo facet <analysis\|rewrite\|proof\|synthesis> [--name NAME] [PROJECT_DIR]` | Implemented | Lists normalized facet descriptors; `--run --contract PATH` executes a facet. |
 | `dynamo verify --contract PATH [--name NAME] [PROJECT_DIR]` | Implemented | Discharges one schema-validated proof obligation and exits successfully only if it is proved. |
-| `dynamo verify --program PATH [--against CANDIDATE \| --rewrite rooted-dce] [PROJECT_DIR]` | Implemented | Checks typed SSA with Firestone. `--against` checks return-value equivalence; `--rewrite` eliminates dead values and proves the changed candidate for supported acyclic CFGs. |
+| `dynamo verify --program PATH [--against CANDIDATE \| --rewrite PASS[,PASS...]] [PROJECT_DIR]` | Implemented | Checks typed SSA with Firestone. `--against` checks return-value equivalence; `--rewrite` applies `rooted-dce`, `const-fold` and `copy-prop` in order and proves the changed candidate against the source. |
 | `dynamo verify --stack-program PATH [--steps COUNT] [PROJECT_DIR]` | Implemented | Checks a straight-line stack-VM program. With `--steps`, runs it under an explicit instruction budget. |
 | `dynamo verify --register-program PATH [--steps COUNT] [PROJECT_DIR]` | Implemented | Checks register-VM control flow and definite assignment. With `--steps`, runs the program under an explicit instruction budget. |
 | `dynamo doc [--output-dir DIR] [PROJECT_DIR]` | Implemented | Emits a Markdown reference generated from the normalized IR. |
@@ -141,9 +141,13 @@ correctness of the entire IR or the equivalence of arbitrary programs.
 one JSON program and does not select or run a proof facet. It reports `valid`
 and Firestone-backed diagnostics for the supported SSA subset. Add `--against`
 to compare two project SSA contracts; only a `proved` equivalence succeeds.
-Alternatively, `--rewrite rooted-dce` generates a candidate from one SSA
-program and emits it only if equivalence is proved. The contract and program
-modes are mutually exclusive. See
+Alternatively, `--rewrite PASS[,PASS...]` applies the named passes left to
+right and emits a candidate only if it is proved equivalent to the source.
+The available passes are `rooted-dce` (drop unobserved pure definitions from
+Firestone's data-dependence graph), `const-fold` (fold constant arithmetic in
+one block) and `copy-prop` (substitute and delete copies). The report's `rule`
+is the comma-joined pipeline and `passes` records each pass's change count. The
+contract and program modes are mutually exclusive. See
 [Verifying a typed SSA program](../docs/08-ssa-programs.md).
 
 `dynamo verify --stack-program` uses the same path and validation rules.

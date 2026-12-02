@@ -1,7 +1,8 @@
 # 02 — Graphical SSA with a proof obligation
 
 **Status:** Dynamo implements structural verification, bounded SSA translation
-validation, verified dead-code elimination, and explicit SMT-LIB2 obligation
+validation, a composable verified rewrite pipeline (`rooted-dce`, `const-fold`,
+`copy-prop`), and explicit SMT-LIB2 obligation
 checking. The Lua facet
 callbacks, legacy graph endpoints, C11 ABI declaration and proof-carrying
 certificate are illustrative. Verification does not run the Lua callbacks.
@@ -87,6 +88,21 @@ The pass removes the unused multiply and the constant it depends on, keeps
 `ret x`, and emits the candidate after proving return-value equivalence.
 See [Generating a verified rewrite](../../docs/08-ssa-programs.md#generating-a-verified-rewrite).
 
+## Compose the rewrite passes
+
+```sh
+"$build_dir/dynamo" verify --program "$project/contracts/ssa.optimize.json" \
+  --rewrite const-fold,copy-prop,rooted-dce "$project"
+```
+
+`ssa.optimize.json` adds two constants, adds the result to the parameter,
+copies the sum and returns the copy. `const-fold` replaces the constant add
+with `const five = 5`; `copy-prop` rewrites the return to `sum` and deletes
+the copy; `rooted-dce` removes the two constants that now feed nothing. The
+report has `"rule": "const-fold,copy-prop,rooted-dce"`, `"removed": 3`, and
+one `passes` entry per step. The emitted candidate is proved equivalent to the
+original program, not to an intermediate one.
+
 ## Contracts and declarations
 
 | File | Role |
@@ -106,6 +122,7 @@ See [Generating a verified rewrite](../../docs/08-ssa-programs.md#generating-a-v
 | `contracts/ssa.schema.json`, `ssa.diamond.json`, `ssa.invalid-dominance.json` | Structural SSA contract and two inputs for `verify --program`. |
 | `contracts/ssa.compare-source.json`, `ssa.compare-equivalent.json`, `ssa.compare-different.json` | Single-block SSA contracts for `verify --program … --against …`: add zero, copy, and add one. |
 | `contracts/ssa.dead-code.json` | Source input for `verify --program … --rewrite rooted-dce`. |
+| `contracts/ssa.optimize.json` | Source input for `verify --program … --rewrite const-fold,copy-prop,rooted-dce`. |
 
 ## Pebbles bound
 

@@ -134,6 +134,11 @@ if(BUILD_TESTING)
   add_test(NAME dynamo.ssa-compare COMMAND dynamo-ssa-compare-test)
   set_tests_properties(dynamo.ssa-compare PROPERTIES TIMEOUT 20)
 
+  add_executable(dynamo-ssa-rewrite-test tests/ssa_rewrite_test.cpp)
+  target_link_libraries(dynamo-ssa-rewrite-test PRIVATE ldynamo)
+  add_test(NAME dynamo.ssa-rewrite COMMAND dynamo-ssa-rewrite-test "${graphical_example}")
+  set_tests_properties(dynamo.ssa-rewrite PROPERTIES TIMEOUT 30)
+
   add_executable(dynamo-ssa-evaluate-test tests/ssa_evaluate_test.cpp)
   target_link_libraries(dynamo-ssa-evaluate-test PRIVATE ldynamo)
   add_test(NAME dynamo.ssa-evaluate COMMAND dynamo-ssa-evaluate-test)

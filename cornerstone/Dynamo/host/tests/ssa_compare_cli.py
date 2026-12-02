@@ -40,8 +40,9 @@ def comparison_cli(driver, example, scratch):
     def compare(first, second, **kwargs):
         return run("--program", first, "--against", second, project, **kwargs)
 
-    def rewrite(path, **kwargs):
-        return json.loads(run("--program", path, "--rewrite", "rooted-dce", project, **kwargs))
+    def rewrite(path, *names, **kwargs):
+        pipeline = ",".join(names) if names else "rooted-dce"
+        return json.loads(run("--program", path, "--rewrite", pipeline, project, **kwargs))
 
     def diagnostics(entries, invalid_side):
         assert isinstance(entries, list), entries
@@ -95,6 +96,7 @@ def comparison_cli(driver, example, scratch):
     assert rewritten["kind"] == "ssa-rewrite" and rewritten["rule"] == "rooted-dce", rewritten
     assert rewritten["status"] == "proved" and rewritten["result"]["verdict"] == "proved", rewritten
     assert rewritten["removed"] == 2 and not rewritten["source_diagnostics"], rewritten
+    assert rewritten["passes"] == [{"pass": "rooted-dce", "changed": 2}], rewritten
     assert rewritten["candidate"]["blocks"][0]["instructions"] == [
         {"op": "ret", "args": ["x"]},
     ], rewritten
@@ -106,6 +108,40 @@ def comparison_cli(driver, example, scratch):
     assert unchanged["status"] == "unchanged" and unchanged["candidate"] is None, unchanged
     assert unchanged["result"] is None and unchanged["removed"] == 0, unchanged
     candidate.unlink()
+
+    # Compose the passes: fold constant arithmetic, propagate a copy, then
+    # drop the definitions the first two passes leave unused.
+    optimize = contracts / "ssa.optimize.json"
+    pipelined = rewrite(optimize, "const-fold", "copy-prop", "rooted-dce")
+    assert pipelined["kind"] == "ssa-rewrite", pipelined
+    assert pipelined["rule"] == "const-fold,copy-prop,rooted-dce", pipelined
+    assert pipelined["status"] == "proved" and pipelined["removed"] == 3, pipelined
+    assert pipelined["passes"] == [
+        {"pass": "const-fold", "changed": 1},
+        {"pass": "copy-prop", "changed": 1},
+        {"pass": "rooted-dce", "changed": 2},
+    ], pipelined
+    assert pipelined["candidate"]["blocks"][0]["instructions"] == [
+        {"op": "const", "result": "five", "type": "i8",
+         "args": [{"imm": 5, "type": "i8"}]},
+        {"op": "add", "result": "sum", "type": "i8", "args": ["x", "five"]},
+        {"op": "ret", "args": ["sum"]},
+    ], pipelined
+    optimized = contracts / "ssa.optimized-pipeline.json"
+    optimized.write_text(json.dumps(pipelined["candidate"]), encoding="utf-8")
+    report(compare(optimize, optimized), "proved")
+    optimized.unlink()
+
+    # A single pass reports only its own change and keeps the rest in place.
+    folded = rewrite(optimize, "const-fold")
+    assert folded["status"] == "proved" and folded["removed"] == 0, folded
+    assert folded["passes"] == [{"pass": "const-fold", "changed": 1}], folded
+    assert len(folded["candidate"]["blocks"][0]["instructions"]) == 6, folded
+
+    run("--program", optimize, "--rewrite", "const-fold,no-such-pass", project,
+        status=2, errors=("no-such-pass",))
+    run("--program", optimize, "--rewrite", "", project,
+        status=2, errors=("comma-separated",))
 
     # Keep both phi dependencies and the branch condition; remove another
     # definition across the CFG and retain all block/terminator positions.
