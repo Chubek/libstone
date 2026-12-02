@@ -1,6 +1,7 @@
-# Cephyr benchmark suites for Mahak
+# Benchmark suites for Mahak
 
-Three manifests measure Cephyr as it exists today. They take explicit tool
+Three manifests measure Cephyr as it exists today. A fourth, `dynamo-ir.json`,
+is the opt-in profile for benchmarking Dynamo IRs (see the last section). They take explicit tool
 paths, so the same file measures a baseline build and a candidate build without
 editing the suite:
 
@@ -93,3 +94,50 @@ size a runtime difference is not interpretable. `compile_wall` is the only
 metric with signal in this suite until a long-running, runtime-input kernel with
 a checked checksum is added. Those numbers are a single observation, not a
 conclusion about the pass.
+
+## Dynamo IR profile (opt-in)
+
+`dynamo-ir.json` is the `dynamo` Mahak profile for Dynamo IRs. It is used only
+when a user explicitly asks for IR measurements; no Dynamo example or pipeline
+enables benchmarking by default.
+
+```sh
+mahak validate moonstone/mahak/suites/dynamo-ir.json
+mahak plan moonstone/mahak/suites/dynamo-ir.json --format json
+mahak run moonstone/mahak/suites/dynamo-ir.json \
+  --profile dynamo \
+  --store /tmp/dynamo-profile \
+  --param dynamo="$PWD/build/dynamo"
+mahak compare <baseline-session> <candidate-session> \
+  --profile dynamo --store /tmp/dynamo-profile
+```
+
+The suite compares three targets over four illustrative IR projects: a
+control-plane-only build (`dynamo-control`), an analysis facet
+(`dynamo-analysis`), and a rewrite facet with obligation discharge
+(`dynamo-rewrite-proof`). The control target is the cost-of-nothing baseline;
+it is what every facet must beat.
+
+| Benchmark | IR project | Purpose |
+| --- | --- | --- |
+| `linear-3ac-constprop` | `cornerstone/Dynamo/examples/01-linear-3ac` | constant propagation over a linear IR |
+| `graphical-ssa-dce` | `cornerstone/Dynamo/examples/02-graphical-ssa` | dead-code elimination with a refinement obligation |
+| `stack-vm-facts` | `cornerstone/Dynamo/examples/03-stack-vm` | stack-effect analysis over a virtual machine |
+| `smt-superopt-candidate` | `cornerstone/Dynamo/examples/06-smt-superopt` | bounded synthesis over a small grammar |
+
+Fixture paths point at the example projects themselves, so the measured inputs
+stay the authoritative copies. `dynamo` defaults to the executable on `PATH` and
+is normally overridden with `--param dynamo=...`, as with `compiler` above.
+
+The manifest validates and plans without a Dynamo driver. **Running** it needs
+one: the commands `build`, `check` and `facet` are the planned driver verbs
+described in `cornerstone/Dynamo/docs/03-defining-an-ir.md`. Until that driver
+exists, a `run` records `spawn_failed` as a harness failure rather than a
+result. No numbers for this suite have been collected.
+
+Custom metrics `ir_nodes` and `candidates` are emitted by the driver as
+`MAHAK-METRIC {"name":"ir_nodes","unit":"nodes","value":N}` records; `wall` and
+`compile_wall` come from the harness. An oracle failure invalidates the timing
+samples instead of dropping them. See
+[`cornerstone/Dynamo/docs/07-benchmarking.md`](../../../cornerstone/Dynamo/docs/07-benchmarking.md)
+for the profile contract.

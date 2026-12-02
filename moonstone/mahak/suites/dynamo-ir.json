@@ -1,0 +1,168 @@
+{
+  "schema": 1,
+  "id": "dynamo-ir",
+  "version": "1.0.0",
+  "description": "Dynamo IR benchmarking profile (opt-in). Control-plane construction versus analysis, rewrite and proof facet execution over the illustrative IR projects. Requires a Dynamo driver on PATH or a --param dynamo=PATH override.",
+  "seed": 20260101,
+  "defaults": {
+    "warmup": 1,
+    "repetitions": 5,
+    "timeout_ms": 60000,
+    "measurement": "warm-process"
+  },
+  "targets": [
+    {
+      "id": "dynamo-control",
+      "kind": "compiler",
+      "description": "Build the IR and check it; no semantic facet is run (cost-of-nothing baseline)",
+      "stages": [
+        {
+          "kind": "compile",
+          "commands": [
+            {
+              "argv": [
+                "{param:dynamo}", "build", "--project", "{fixture:project}",
+                "--ir", "{artifact:ir}"
+              ],
+              "artifacts": ["ir"]
+            }
+          ]
+        }
+      ],
+      "execute": {"argv": ["{param:dynamo}", "check", "--ir", "{artifact:ir}"]},
+      "parameters": [
+        {"name": "dynamo", "values": ["dynamo"]}
+      ]
+    },
+    {
+      "id": "dynamo-analysis",
+      "kind": "compiler",
+      "description": "Build the IR and run the analysis facet over a validated contract",
+      "stages": [
+        {
+          "kind": "compile",
+          "commands": [
+            {
+              "argv": [
+                "{param:dynamo}", "build", "--project", "{fixture:project}",
+                "--ir", "{artifact:ir}"
+              ],
+              "artifacts": ["ir"]
+            }
+          ]
+        }
+      ],
+      "execute": {
+        "argv": [
+          "{param:dynamo}", "facet", "analysis", "--ir", "{artifact:ir}",
+          "--contract", "{fixture:contract}"
+        ]
+      },
+      "parameters": [
+        {"name": "dynamo", "values": ["dynamo"]}
+      ]
+    },
+    {
+      "id": "dynamo-rewrite-proof",
+      "kind": "compiler",
+      "description": "Build the IR, run the rewrite facet and discharge its obligation",
+      "stages": [
+        {
+          "kind": "compile",
+          "commands": [
+            {
+              "argv": [
+                "{param:dynamo}", "build", "--project", "{fixture:project}",
+                "--ir", "{artifact:ir}"
+              ],
+              "artifacts": ["ir"]
+            }
+          ]
+        }
+      ],
+      "execute": {
+        "argv": [
+          "{param:dynamo}", "facet", "rewrite", "--ir", "{artifact:ir}",
+          "--contract", "{fixture:contract}", "--verify"
+        ]
+      },
+      "parameters": [
+        {"name": "dynamo", "values": ["dynamo"]}
+      ]
+    }
+  ],
+  "benchmarks": [
+    {
+      "id": "linear-3ac-constprop",
+      "description": "Linear three-address code with constant propagation",
+      "group": "control-plane",
+      "tags": ["linear", "analysis", "dynamo"],
+      "modes": ["end-to-end"],
+      "fixtures": [
+        {"name": "project", "path": "../../../cornerstone/Dynamo/examples/01-linear-3ac/Dynamo.toml"},
+        {"name": "contract", "path": "../../../cornerstone/Dynamo/examples/01-linear-3ac/contracts/constants.json"}
+      ],
+      "oracle": {"kind": "exit-code", "expected_exit": 0},
+      "metrics": [
+        {"name": "wall", "unit": "ns", "direction": "lower", "primary": true},
+        {"name": "compile_wall", "unit": "ns", "direction": "lower"},
+        {"name": "ir_nodes", "unit": "nodes", "direction": "neutral"}
+      ],
+      "sampling": {"warmup": 1, "repetitions": 5}
+    },
+    {
+      "id": "graphical-ssa-dce",
+      "description": "Graphical SSA with dead-code elimination and a refinement obligation",
+      "group": "rewrite",
+      "tags": ["graphical", "rewrite", "proof", "dynamo"],
+      "modes": ["end-to-end"],
+      "fixtures": [
+        {"name": "project", "path": "../../../cornerstone/Dynamo/examples/02-graphical-ssa/Dynamo.toml"},
+        {"name": "contract", "path": "../../../cornerstone/Dynamo/examples/02-graphical-ssa/contracts/rewrites.json"}
+      ],
+      "oracle": {"kind": "exit-code", "expected_exit": 0},
+      "metrics": [
+        {"name": "wall", "unit": "ns", "direction": "lower", "primary": true},
+        {"name": "compile_wall", "unit": "ns", "direction": "lower"},
+        {"name": "ir_nodes", "unit": "nodes", "direction": "neutral"}
+      ],
+      "sampling": {"warmup": 1, "repetitions": 3}
+    },
+    {
+      "id": "stack-vm-facts",
+      "description": "Stack VM with stack-effect analysis and homoiconic contract data",
+      "group": "virtual-machines",
+      "tags": ["stack-vm", "analysis", "dynamo"],
+      "modes": ["end-to-end"],
+      "fixtures": [
+        {"name": "project", "path": "../../../cornerstone/Dynamo/examples/03-stack-vm/Dynamo.toml"},
+        {"name": "contract", "path": "../../../cornerstone/Dynamo/examples/03-stack-vm/contracts/stack-effects.json"}
+      ],
+      "oracle": {"kind": "exit-code", "expected_exit": 0},
+      "metrics": [
+        {"name": "wall", "unit": "ns", "direction": "lower", "primary": true},
+        {"name": "compile_wall", "unit": "ns", "direction": "lower"},
+        {"name": "ir_nodes", "unit": "nodes", "direction": "neutral"}
+      ],
+      "sampling": {"warmup": 1, "repetitions": 3}
+    },
+    {
+      "id": "smt-superopt-candidate",
+      "description": "Bounded synthesis over a small instruction grammar",
+      "group": "synthesis",
+      "tags": ["synthesis", "smt", "dynamo"],
+      "modes": ["end-to-end"],
+      "fixtures": [
+        {"name": "project", "path": "../../../cornerstone/Dynamo/examples/06-smt-superopt/Dynamo.toml"},
+        {"name": "contract", "path": "../../../cornerstone/Dynamo/examples/06-smt-superopt/contracts/grammar.json"}
+      ],
+      "oracle": {"kind": "exit-code", "expected_exit": 0},
+      "metrics": [
+        {"name": "wall", "unit": "ns", "direction": "lower", "primary": true},
+        {"name": "compile_wall", "unit": "ns", "direction": "lower"},
+        {"name": "candidates", "unit": "count", "direction": "neutral"}
+      ],
+      "sampling": {"warmup": 1, "repetitions": 3}
+    }
+  ]
+}
