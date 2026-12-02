@@ -167,6 +167,7 @@ inline constexpr std::string_view kNames[] = {
     "debug.gethook", "debug.getinfo", "debug.sethook", "debug.traceback",
     "debug.getupvalue", "debug.setupvalue", "debug.upvalueid", "debug.upvaluejoin",
     "debug.getlocal", "debug.setlocal",
+    "debug.getuservalue", "debug.setuservalue",
 };
 
 inline bool dispatch(std::string_view name, State& state, std::span<const Value> args,
@@ -175,6 +176,20 @@ inline bool dispatch(std::string_view name, State& state, std::span<const Value>
     else if (name == "debug.getinfo") out = getinfo(state, args, where);
     else if (name == "debug.sethook") out = sethook(state, args, where);
     else if (name == "debug.traceback") out = traceback(state, args, where);
+    else if (name == "debug.getuservalue" || name == "debug.setuservalue") {
+        using namespace stdlib::detail;
+        const bool set = name == "debug.setuservalue";
+        const auto fn = name.substr(6);
+        (void)opt_integer(args, set ? 2 : 1, fn, 1, where);
+        if (set) {
+            const auto* object = detail::arg(args, 0).as_object();
+            if (!object || object->kind() != ObjectKind::userdata)
+                type_error(where, fn, 1, "userdata", arg_type(args, 0));
+            if (args.size() < 2) arg_error(where, fn, 2, "value expected");
+        }
+        // CCAMR's userdata constructor allocates no user-value slots.
+        out = {Value()};
+    }
     else if (name == "debug.getlocal" || name == "debug.setlocal") {
         const auto* seam = state.find_multi_function("__ccamr." + std::string(name));
         if (!seam) throw StateError(ErrorKind::unsupported, where, std::string(name) + ": no attached VM");

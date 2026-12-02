@@ -148,8 +148,11 @@ inline ResultList pairs_fn(State& state, std::span<const Value> args, Span where
                                                                      native_seams::no_vm_iterator);
     const Value object = args[0];
     ValueList meta;
-    if (native_seams::metamethod_pairs(state, object, meta, where)) return meta.to_vector();
-    detail::check_table_arg(state, object, 0, "pairs", where);
+    if (native_seams::metamethod_pairs(state, object, meta, where)) {
+        auto values = meta.to_vector();
+        values.resize(3);
+        return values;
+    }
     return ResultList{native_seams::callable(state, native_seams::kIterNext, where), object,
                       Value()};
 }

@@ -1,7 +1,7 @@
 # CCAMR integration status
 
 The compatibility target is Lua 5.4.9 ([specification](spec/lua54.md)).
-The default differential corpus has **84 passing programs and no skips** when
+The default differential corpus has **85 passing programs and no skips** when
 run against Lua 5.4.9. CTest skips the differential gate if Lua 5.4 is absent.
 Passing that corpus is a differential smoke check, not a Lua 5.4 conformance
 claim, and the runtime is not a sandbox.
@@ -33,7 +33,7 @@ With `CCAMR_STRICT=ON`, GCC 16.2.1, `/usr/bin/lua5.4` (5.4.9), and
 [official 5.4.9 tests](https://www.lua.org/tests/lua-5.4.9-tests.tar.gz),
 `ctest --test-dir build -L conformance -V` passed all three gates:
 
-- Local corpus: 84 passed, 0 skipped, 0 failed.
+- Local corpus: 85 passed, 0 skipped, 0 failed.
 - Upstream manifest: 9 passed, 0 skipped, 0 failed (`bwcoercion`, `closure`,
   `gengc`, `goto`, `pm`, `strings` in portable mode, `tpack`, `utf8`, `vararg`).
 - Imported errors: all eight compiled-chunk comparisons (four programs,
@@ -45,14 +45,12 @@ directory, `lua5.4 -e '_U=true' all.lua` exits 0 (`final OK !!!`). With
 the suite's portability flag and incremental `gc.lua` completes. The harness
 dumps and reloads `db.lua`. Call-site names, line traces (including all 256
 large line-gap cases), active lines, varargs, hook identity, and mutation of
-named caller locals now pass. `db.lua:411` is the first failing assertion,
-both in `all.lua` and when run directly: while evaluating `(a+1) + f()`,
-PUC Lua puts the first intermediate in unnamed slot 3. CCAMR reserves a
-destination there and holds the intermediate in slot 4. A reduced probe with
-`a = b = 0` reports `nil` versus `1` for slot 3; both compute `21` without
-debug mutation. Lua 5.4 §6.10 permits internal variables to be exposed by
-`debug.getlocal`; it does not prescribe a register allocation for expression
-temporaries. This assertion is not a language-level tail-call failure. See
+named caller locals now pass. `db.lua:412` is the first failing assertion,
+both in `all.lua` and when run directly. While evaluating `(a+1) + f()`,
+both engines now expose the left operand in unnamed slot 3, but CCAMR also
+exposes a spare slot at index 4. Lua 5.4 §6.10 permits internal variables
+to be exposed by `debug.getlocal`; it does not prescribe a register allocation
+or count for expression temporaries. See
 [build.md](build.md) for reproduction commands and profile permissions.
 
 The `78-debug-hooks-locals.lua` differential covers shadowed locals, field and
@@ -76,15 +74,20 @@ fresh main chunks; `all.lua` also dumps/reloads some files and shares globals.
 
 | Result | Files |
 | --- | --- |
-| Exited 0 | `gc`, `strings`, `tpack`, `gengc`, `constructs`, `cstack`, `pm`, `utf8`, `vararg`, `closure`, `goto`, `math`, `sort`, `bitwise`, `verybig` |
+| Exited 0 | `gc`, `calls`, `strings`, `tpack`, `gengc`, `constructs`, `cstack`, `nextvar`, `pm`, `utf8`, `events`, `vararg`, `closure`, `coroutine`, `goto`, `math`, `sort`, `bitwise`, `verybig` |
 | Skipped by the upstream portable flags or absence of testC | `main`, `code`, `api` (exit 0); `all.lua` does not invoke `big` in soft mode |
-| Debug or diagnostic differences | `db:411` (temporary ordinal); `locals:493` (close traceback); `events:146` via line 180 (dummy second `__len` operand); `errors:30` via line 148 (arithmetic metamethod diagnostic); `files:22` via line 32 (missing file receiver diagnostic); `attrib:67` (exact require searcher message) |
-| Other gaps | `calls` passes both 30,000-deep recursions, then reaches the dump writer's register limit; `nextvar:488` fails the table-insertion proxy test; `coroutine:352` fails the event count across a native yield; `literals:297` hits the host locale policy |
+| Debug or diagnostic differences | `db:412` (temporary slot count); `errors:399` via line 404 (line attribution for a multiline generic-for initializer); `attrib:67` (exact searcher message includes native module lookup) |
+| Host policy | `files:46` requests a write outside the configured roots; `literals:297` requests a process locale change |
+| Remaining behavior | `locals:969` expects a closer to yield during protected error unwinding. Closers can yield on normal scope exit and return. |
 
-These runs exposed and now cover chained `__call`, host stack exhaustion in
-nested protected calls, `table.remove(t, #t+1)`, search-path miss reporting,
-reentrant and repeated coroutine close, and completion of nested protected
-calls after yield. Portable mode does not imply full Lua conformance.
+`calls.lua` now passes its many-upvalue dump round trip: straight-line
+expression lowering reuses dead temporaries, keeping the Lua register file
+within the chunk format limit. `nextvar.lua` verifies proxy sequence access
+and yielding `__pairs`; `coroutine.lua` verifies native return hooks on resume
+and yields in operator/index metamethods; `events.lua` verifies shared
+metatables for primitive types. `80-proxy-and-yield.lua` adds focused
+differential coverage, including yielding closers with open results and
+message-handler ordering during unwinding.
 
 ## Integration history
 

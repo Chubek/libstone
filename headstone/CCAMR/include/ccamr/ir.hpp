@@ -1342,6 +1342,7 @@ private:
     }
 
     void eval_expr_to(const Expr& expr, std::uint32_t dst) {
+        const auto temporary_base = fs_->temp_next;
         switch (expr.kind()) {
         case ExprKind::nil: emit_op(Op::loadnil, expr.span, static_cast<std::int32_t>(dst), 0, 0, 0); break;
         case ExprKind::boolean: {
@@ -1417,7 +1418,11 @@ private:
                 lower_and_or(bin, expr.span, dst);
                 break;
             }
-            const std::uint32_t lhs = eval_expr(*bin.lhs);
+            // A temporary destination can also hold the left operand. In
+            // particular, a left-associated expression needs no new slot
+            // per operator. Never expose a partial result in a user's local.
+            const auto lhs = dst >= fs_->local_count ? dst : alloc_one();
+            eval_expr_to(*bin.lhs, lhs);
             // Lua discharges a pending indexed left operand when it consumes
             // the operator. Its table access can therefore run on a later
             // source line than the closing bracket.
@@ -1488,6 +1493,7 @@ private:
             break;
         }
         }
+        fs_->temp_next = temporary_base;
     }
 
     Op binary_op(TokenKind kind, Span span) const {
