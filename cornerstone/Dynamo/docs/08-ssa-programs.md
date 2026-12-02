@@ -78,6 +78,16 @@ check arbitrary project invariants, or relate one program's behaviour to
 another's. The older `program.before.json` and `program.after.json` examples
 are a separate, illustrative rewrite contract, not inputs to this verifier.
 
+## Project-defined invariants
+
+Add `--invariants CONTRACT` to evaluate explicit structural predicates after
+SSA verification. The schema, closed catalogue, three result statuses and
+profile name mapping are specified in
+[Project-defined SSA invariants](12-project-invariants.md). The four baseline
+profile names map to the structural checks above; CLI SSA verification rejects
+any additional declared names unless invariant mode supplies matching contract
+labels. `--invariants` is mutually exclusive with `--against` and `--rewrite`.
+
 ## Checking a rewrite candidate
 
 Pass `--against PATH` with `--program` to verify both endpoints and compare

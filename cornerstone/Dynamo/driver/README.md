@@ -29,6 +29,7 @@ runs the Phase 2 regression tests.
 | `dynamo facet <analysis\|rewrite\|proof\|synthesis> [--name NAME] [PROJECT_DIR]` | Implemented | Lists normalized facet descriptors; `--run --contract PATH` executes a facet. |
 | `dynamo verify --contract PATH [--name NAME] [PROJECT_DIR]` | Implemented | Discharges one schema-validated proof obligation and exits successfully only if it is proved. |
 | `dynamo verify --program PATH [--against CANDIDATE \| --rewrite PASS[,PASS...]] [PROJECT_DIR]` | Implemented | Checks typed SSA with Firestone. `--against` checks return-value equivalence; `--rewrite` applies `rooted-dce`, `const-fold` and `copy-prop` in order and proves the changed candidate against the source. |
+| `dynamo verify --program PATH --invariants CONTRACT [PROJECT_DIR]` | Implemented | Checks project-defined structural predicates after SSA verification; all results must be `satisfied`. |
 | `dynamo verify --stack-program PATH [--steps COUNT] [PROJECT_DIR]` | Implemented | Checks a straight-line stack-VM program. With `--steps`, runs it under an explicit instruction budget. |
 | `dynamo verify --register-program PATH [--steps COUNT] [PROJECT_DIR]` | Implemented | Checks register-VM control flow and definite assignment. With `--steps`, runs the program under an explicit instruction budget. |
 | `dynamo doc [--output-dir DIR] [PROJECT_DIR]` | Implemented | Emits a Markdown reference generated from the normalized IR. |
@@ -149,6 +150,19 @@ one block) and `copy-prop` (substitute and delete copies). The report's `rule`
 is the comma-joined pipeline and `passes` records each pass's change count. The
 contract and program modes are mutually exclusive. See
 [Verifying a typed SSA program](../docs/08-ssa-programs.md).
+
+`dynamo verify --program PATH --invariants CONTRACT` accepts a schema-validated
+`dynamo.invariants.v1` document under the same declaration and path rules as
+the program. It returns `kind: "ssa-invariants"`, the project `name`, and an
+`invariants` list of `{name, kind, status, detail}`. Each predicate is
+`satisfied`, `violated` or `unknown`; any violated or unknown entry fails.
+Invalid input and usage errors go to stderr. `--invariants`, `--against` and
+`--rewrite` are mutually exclusive. The profile's `single_assignment`,
+`dominance`, `type_consistency` and `valid_control_flow` names map to
+`verify_ssa_program`; any other declared name requires an exact contract
+label. CLI SSA modes without that contract reject such declarations. See
+[Project-defined SSA invariants](../docs/12-project-invariants.md) for the
+catalogue and explicit truth conditions.
 
 `dynamo verify --stack-program` uses the same path and validation rules.
 It checks the stack effects and return shape of the program using Firestone.

@@ -35,6 +35,7 @@ add_library(ldynamo STATIC
   src/emit_c11.cpp
   src/facet.cpp
   src/ldynamo.cpp
+  src/invariants.cpp
   src/model.cpp
   src/register_vm.cpp
   src/register_vm_program.cpp
@@ -124,6 +125,15 @@ if(BUILD_TESTING)
   add_executable(dynamo-register-vm-test tests/register_vm_test.cpp)
   target_link_libraries(dynamo-register-vm-test PRIVATE ldynamo)
   add_test(NAME dynamo.register-vm COMMAND dynamo-register-vm-test "${register_example}")
+
+  add_executable(dynamo-invariants-test tests/invariants_test.cpp)
+  target_link_libraries(dynamo-invariants-test PRIVATE ldynamo)
+  add_test(NAME dynamo.invariants COMMAND dynamo-invariants-test "${graphical_example}")
+
+  add_test(NAME dynamo.invariants-cli
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/invariants_cli.py"
+            "${dynamo_driver}" "${graphical_example}"
+  )
 
   add_executable(dynamo-ssa-test tests/ssa_test.cpp)
   target_link_libraries(dynamo-ssa-test PRIVATE ldynamo)

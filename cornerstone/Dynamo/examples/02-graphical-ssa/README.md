@@ -3,8 +3,8 @@
 **Status:** Dynamo implements structural verification, bounded SSA translation
 validation, a composable verified rewrite pipeline (`rooted-dce`, `const-fold`,
 `copy-prop`), and explicit SMT-LIB2 obligation
-checking. The Lua facet
-callbacks, legacy graph endpoints, C11 ABI declaration and proof-carrying
+checking. Project-defined structural invariants are checked with `--invariants`.
+The Lua facet callbacks, legacy graph endpoints, C11 ABI declaration and proof-carrying
 certificate are illustrative. Verification does not run the Lua callbacks.
 
 ## Verify an SSA program
@@ -48,6 +48,25 @@ literals are signed),
 It checks control flow, unique definitions, types, dominance and phi inputs
 on predecessor edges. `--program` by itself does not evaluate programs,
 model effects, enforce a return signature, or prove program equivalence.
+
+## Check project-defined invariants
+
+```sh
+"$build_dir/dynamo" verify --program "$project/contracts/ssa.diamond.json" \
+  --invariants "$project/contracts/invariants.diamond.json" "$project"
+```
+
+The fixture checks all eight predicates: block and instruction budgets,
+parameter and pure-value uses, reachability, one return block, uniform return
+width and acyclic control flow. Each result in the `ssa-invariants` report
+has a project `name`, predicate `kind`, `status` and diagnostic `detail`.
+All are `satisfied` on the diamond; `violated` or unsupported (`unknown`)
+results exit nonzero. Both documents follow the declaration and schema rules
+above. The profile's four baseline invariant names map to SSA verification;
+any additional name requires an exact contract label. See
+[Project-defined SSA invariants](../../docs/12-project-invariants.md) for
+truth conditions and the mapping rule. This mode is mutually exclusive with
+`--against` and `--rewrite`.
 
 ## Compare two verified SSA programs
 
@@ -119,6 +138,7 @@ original program, not to an intermediate one.
 | `contracts/certificate.schema.json`, `certificate.json` | Proof-carrying output with `verdict: unknown`. |
 | `contracts/program.before.json`, `program.after.json` | Illustrative graph endpoints, not `--program` inputs. |
 | `contracts/program.schema.json` | Legacy schema governing both graph endpoints. |
+| `contracts/invariants.schema.json`, `invariants.diamond.json` | Closed `dynamo.invariants.v1` contract and executed eight-predicate fixture. |
 | `contracts/ssa.schema.json`, `ssa.diamond.json`, `ssa.invalid-dominance.json` | Structural SSA contract and two inputs for `verify --program`. |
 | `contracts/ssa.compare-source.json`, `ssa.compare-equivalent.json`, `ssa.compare-different.json` | Single-block SSA contracts for `verify --program … --against …`: add zero, copy, and add one. |
 | `contracts/ssa.dead-code.json` | Source input for `verify --program … --rewrite rooted-dce`. |

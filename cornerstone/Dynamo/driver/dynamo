@@ -50,12 +50,13 @@ Verbs:
        Report facet descriptors or run a facet against a JSON contract.
   verify --contract PATH [--name NAME] [PROJECT_DIR]
       Discharge a schema-validated project proof obligation; succeed only if proved.
-   verify --program PATH [--against CANDIDATE | --rewrite PASS[,PASS...]] [PROJECT_DIR]
+   verify --program PATH [--against CANDIDATE | --rewrite PASS[,PASS...] | --invariants CONTRACT] [PROJECT_DIR]
        Verify a schema-validated project SSA program; succeed only if valid.
        With --against, succeed only if the programs are proved equivalent.
        With --rewrite, apply the named passes in order and emit a changed
        candidate only if it is proved equivalent. Passes: rooted-dce,
        const-fold, copy-prop.
+       With --invariants, evaluate project predicates; every result must be satisfied.
    verify --stack-program PATH [--steps COUNT] [PROJECT_DIR]
        Verify a stack-VM program and optionally execute it with a step budget.
    verify --register-program PATH [--steps COUNT] [PROJECT_DIR]
@@ -399,6 +400,8 @@ def verb_host(verb, args):
                                     metavar="PASS[,PASS...]",
                                     help="apply the named passes in order and prove the result "
                                          "(rooted-dce, const-fold, copy-prop)")
+        transformation.add_argument("--invariants", type=Path, metavar="CONTRACT",
+                                    help="evaluate project SSA invariants from a declared JSON contract")
         parser.add_argument("--steps", type=int, metavar="COUNT",
                             help="execute a VM program with this instruction budget")
     else:
@@ -421,6 +424,8 @@ def verb_host(verb, args):
         parser.error("--against requires --program and cannot be used with --contract or a VM program")
     if verb == "verify" and options.rewrite and not verify_program:
         parser.error("--rewrite requires --program")
+    if verb == "verify" and options.invariants is not None and not verify_program:
+        parser.error("--invariants requires --program")
     if (verify_program or vm_program) and options.name is not None:
         parser.error("--name cannot be used with --program or a VM program")
     if verb == "verify" and options.steps is not None:
@@ -446,6 +451,8 @@ def verb_host(verb, args):
                 inputs = [("--contract", options.contract)]
             if options.against is not None:
                 inputs.append(("--against", options.against))
+            if options.invariants is not None:
+                inputs.append(("--invariants", options.invariants))
         elif run_facet:
             inputs = [("--contract", options.contract)]
         for option, path in inputs:
@@ -487,6 +494,11 @@ def verb_host(verb, args):
                     candidate_text, candidate = documents[1]
                     require_ssa_program(candidate, "--against")
                     request["candidate"] = candidate_text
+                if options.invariants is not None:
+                    invariant_text, invariant = documents[1]
+                    if not isinstance(invariant, dict) or invariant.get("protocol") != "dynamo.invariants.v1":
+                        raise ValueError("--invariants must be a dynamo.invariants.v1 contract")
+                    request["invariants"] = invariant_text
                 command = [binary, "verify-program"]
                 if options.rewrite:
                     command.extend(options.rewrite)
