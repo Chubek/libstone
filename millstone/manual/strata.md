@@ -8,7 +8,7 @@ dependent compatibility headers form one group in a shared stratum.
 All dependencies outside a group must be in a lower stratum.
 These are integration layers, not standards-conformance or security ratings.
 
-Inventory: 2283 headers, 2790 direct dependency edges.
+Inventory: 2301 headers, 2805 direct dependency edges.
 
 Headers without a manifest manual entry are shown without links; inclusion here
 does not register a header for release or for foreign-language bindings.
@@ -20,7 +20,7 @@ Compatibility group: `immgtk-drawlist`, `immgtk-drawlist-bridge`.
 
 Compatibility group: `parsec`, `peg`.
 
-## Stratum 0 (613 modules)
+## Stratum 0 (617 modules)
 
 | Module | Direct dependencies |
 | --- | --- |
@@ -116,6 +116,7 @@ Compatibility group: `parsec`, `peg`.
 | [cosine_similarity](mulib-cosine_similarity.md) | none |
 | [countmin](mulib-countmin.md) | none |
 | [cpio](mulib-cpio.md) | none |
+| [crawl-scheduler](scrape-kit-integration.md) | none |
 | [crawlqueue](mulib-crawlqueue.md) | none |
 | [crc](mulib-crc.md) | none |
 | [crc32](mulib-crc32.md) | none |
@@ -447,7 +448,10 @@ Compatibility group: `parsec`, `peg`.
 | [sat](mulib-sat.md) | none |
 | [scanvec](mulib-scanvec.md) | none |
 | [schedutils](mulib-schedutils.md) | none |
+| [scrape-documentir](scrape-kit-integration.md) | none |
+| [scrape-federated](scrape-kit-integration.md) | none |
 | [scrape-metadata](mulib-scrape-metadata.md) | none |
+| [scrape-provenance](scrape-kit-integration.md) | none |
 | [scrape-readable](mulib-scrape-readable.md) | none |
 | [scrape-rule](mulib-scrape-rule.md) | none |
 | [scrape-schema](mulib-scrape-schema.md) | none |
@@ -638,7 +642,7 @@ Compatibility group: `parsec`, `peg`.
 | [zoneindex](mulib-zoneindex.md) | none |
 | [zorder](mulib-zorder.md) | none |
 
-## Stratum 1 (549 modules)
+## Stratum 1 (558 modules)
 
 | Module | Direct dependencies |
 | --- | --- |
@@ -723,6 +727,7 @@ Compatibility group: `parsec`, `peg`.
 | [corporate-actions](mulib-corporate-actions.md) | `money` |
 | [corpus](mulib-corpus.md) | `trie` |
 | [cowb+tree](mulib-cowb+tree.md) | `b+tree` |
+| [crawl-persistence](scrape-kit-integration.md) | `crawl-scheduler`, `scrape-provenance` |
 | [crossref](mulib-crossref.md) | `typecore` |
 | [cryptohash](mulib-cryptohash.md) | `sha` |
 | [csl](mulib-csl.md) | `typecore` |
@@ -1033,6 +1038,14 @@ Compatibility group: `parsec`, `peg`.
 | [rf-smith](mulib-rf-smith.md) | `rf-sparams` |
 | [rtnl](mulib-rtnl.md) | `netlink` |
 | [ruleeval](mulib-ruleeval.md) | `money` |
+| [scrape-article](scrape-kit-integration.md) | `scrape-documentir` |
+| [scrape-fingerprint](scrape-kit-integration.md) | `scrape-documentir` |
+| [scrape-grid](scrape-kit-integration.md) | `scrape-documentir` |
+| [scrape-microdata](scrape-kit-integration.md) | `scrape-documentir` |
+| [scrape-monitor](scrape-kit-integration.md) | `scrape-documentir` |
+| [scrape-pagination](scrape-kit-integration.md) | `scrape-documentir` |
+| [scrape-pipeline](scrape-kit-integration.md) | `scrape-documentir` |
+| [scrape-validate](scrape-kit-integration.md) | `scrape-provenance` |
 | [scrape](mulib-scrape.md) | `scrape-readable` |
 | [seccomp](mulib-seccomp.md) | `sandbox-profile` |
 | [secret-codec](mulib-secret-codec.md) | `secret-core` |
@@ -1192,7 +1205,7 @@ Compatibility group: `parsec`, `peg`.
 | [xlib](mulib-xlib.md) | `dynload` |
 | [xml](mulib-xml.md) | `strbuf`, `utf8` |
 
-## Stratum 2 (414 modules)
+## Stratum 2 (418 modules)
 
 | Module | Direct dependencies |
 | --- | --- |
@@ -1488,6 +1501,10 @@ Compatibility group: `parsec`, `peg`.
 | [rtnl-tc](mulib-rtnl-tc.md) | `rtnl` |
 | [rubybind](mulib-rubybind.md) | `pybind` |
 | [sandbox-process](mulib-sandbox-process.md) | `cgroup2`, `ipc-framed`, `landlock`, `namespace`, `sandbox-profile`, `seccomp` |
+| [scrape-adaptive](scrape-kit-integration.md) | `scrape-fingerprint` |
+| [scrape-engine](scrape-kit-integration.md) | `scrape-pipeline` |
+| [scrape-rdfa](scrape-kit-integration.md) | `scrape-microdata` |
+| [scrape-repeated](scrape-kit-integration.md) | `scrape-fingerprint` |
 | [seat](notebook-desktop.md) | `wm-core` |
 | [secret-audit](mulib-secret-audit.md) | `secret-crypto` |
 | [secret-aws](mulib-secret-aws.md) | `secret-crypto` |
@@ -1611,7 +1628,7 @@ Compatibility group: `parsec`, `peg`.
 | [zip](mulib-zip.md) | `crc32`, `deflate`, `utf8` |
 | [zstd](mulib-zstd.md) | `codec-core`, `container-core` |
 
-## Stratum 3 (276 modules)
+## Stratum 3 (277 modules)
 
 | Module | Direct dependencies |
 | --- | --- |
@@ -1841,6 +1858,7 @@ Compatibility group: `parsec`, `peg`.
 | [rtnl-veth](mulib-rtnl-veth.md) | `rtnl`, `rtnl-link` |
 | [rtnl-vlan](mulib-rtnl-vlan.md) | `rtnl`, `rtnl-link` |
 | [rtnl-vrf](mulib-rtnl-vrf.md) | `rtnl`, `rtnl-link` |
+| [scrape-template](scrape-kit-integration.md) | `scrape-repeated` |
 | [secret-otp-uri](mulib-secret-otp-uri.md) | `secret-codec`, `secret-otp` |
 | [secret-passphrase](mulib-secret-passphrase.md) | `secret-random` |
 | [secret-provider](mulib-secret-provider.md) | `secret-lease`, `secret-policy` |

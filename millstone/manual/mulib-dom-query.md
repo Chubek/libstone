@@ -11,6 +11,10 @@ against a positive max_nodes budget but not matching #document/text nodes.
 Supported selectors are a single type, #id, .class or *. Type and attribute names
 are ASCII-case-insensitive; ID/class values are case-sensitive and class matches
 whole whitespace-separated tokens. No compounds/combinators/pseudo-classes.
+Names use unescaped CSS identifier syntax: ASCII letters, underscores and
+non-ASCII bytes may start a name; a leading hyphen must be followed by one of
+those or another hyphen. Digits and hyphens are also permitted subsequently.
+Class tokens are separated by HTML ASCII whitespace (space, tab, LF, CR, FF).
 `all` returns the total visited matches, stores at most cap borrowed pointers,
 and permits NULL output for counting. Budget exhaustion truncates the search,
 not a distinct error. `first` returns a borrowed node or NULL.

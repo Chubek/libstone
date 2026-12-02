@@ -35,6 +35,7 @@ extern "C"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "detail/mulib-simple-selector.h"
 
 int
 mulib_css_selector_matches (const mulib_html_tree_node_t *n, const char *sel)
@@ -44,17 +45,7 @@ mulib_css_selector_matches (const mulib_html_tree_node_t *n, const char *sel)
 int
 mulib_css_selector_specificity (const char *s)
 {
-  if (!s || !*s)
-    return -1;
-  if (!strcmp (s, "*"))
-    return 0;
-  const char *p = (*s == '#' || *s == '.') ? s + 1 : s;
-  if (!*p)
-    return -1;
-  for (; *p; p++)
-    if (!isalnum ((unsigned char)*p) && *p != '-' && *p != '_' && *p != ':')
-      return -1;
-  return *s == '#' ? 100 : *s == '.' ? 10 : 1;
+  return mulib_simple_selector_specificity_ (s);
 }
 #endif
 #endif

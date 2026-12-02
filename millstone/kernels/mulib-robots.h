@@ -11,11 +11,12 @@
 extern "C"
 {
 #endif
-  /** @brief Literal path-prefix rules with longest match (Allow wins ties).
+  /** @brief Path rules with '*' and terminal '$' (Allow wins longest ties).
    * Exact case-insensitive User-agent groups override wildcard groups;
    * repeated matching groups are combined and consecutive agent lines share
-   * rules. Comments/CRLF supported; no path wildcards, '$', or percent
-   * decoding. 1 allowed, 0 disallowed/invalid. No fetching; not an
+   * rules. Comments/CRLF supported; no percent decoding. Specificity counts
+   * literal rule bytes, excluding wildcards and the terminal anchor.
+   * 1 allowed, 0 disallowed/invalid. No fetching; not an
    * access-control boundary. */
   int mulib_robots_allowed (const char *robots, const char *agent,
                             const char *path);
@@ -54,13 +55,53 @@ extern "C"
       }
     return 1;
   }
+  /* Greedy glob matching with backtracking only to the most recent '*'.
+   * A non-anchored rule matches a prefix rather than the entire path. */
+  static int
+  mulib_robots_match_ (const char *pattern, size_t n, const char *path,
+                       size_t *specificity)
+  {
+    size_t i = 0, j = 0, star = SIZE_MAX, retry = 0, score = 0;
+    int anchored = n && pattern[n - 1] == '$';
+    if (anchored)
+      --n;
+    for (size_t k = 0; k < n; ++k)
+      if (pattern[k] != '*')
+        ++score;
+    for (;;)
+      {
+        if (i == n && (!anchored || path[j] == '\0'))
+          {
+            *specificity = score;
+            return 1;
+          }
+        if (i < n && pattern[i] == '*')
+          {
+            star = i++;
+            retry = j;
+          }
+        else if (i < n && path[j] && pattern[i] == path[j])
+          {
+            ++i;
+            ++j;
+          }
+        else if (star != SIZE_MAX && path[retry])
+          {
+            i = star + 1;
+            j = ++retry;
+          }
+        else
+          return 0;
+      }
+  }
   int
   mulib_robots_allowed (const char *r, const char *agent, const char *path)
   {
     if (!r || !agent || !*agent || !path || *path != '/')
       return 0;
     int exact = 0, wild = 0, rules = 0, have_exact = 0, deny[2] = { 0, 0 };
-    size_t best[2] = { 0, 0 }, plen = strlen (path);
+    int matched[2] = { 0, 0 };
+    size_t best[2] = { 0, 0 };
     while (*r)
       {
         const char *line = strchr (r, '\n');
@@ -98,19 +139,22 @@ extern "C"
               }
             else
               {
-                rules = 1;
                 int allow
                     = mulib_robots_eq_ (a, (size_t)(keyend - a), "Allow");
                 if (allow
                     || mulib_robots_eq_ (a, (size_t)(keyend - a), "Disallow"))
                   {
+                    rules = 1;
                     size_t n = (size_t)(z - v);
-                    if (n && n <= plen && !memcmp (path, v, n))
+                    size_t score;
+                    if (n && mulib_robots_match_ (v, n, path, &score))
                       for (int i = 0; i < 2; ++i)
                         if ((i ? exact : wild)
-                            && (n > best[i] || (n == best[i] && allow)))
+                            && (!matched[i] || score > best[i]
+                                || (score == best[i] && allow)))
                           {
-                            best[i] = n;
+                            matched[i] = 1;
+                            best[i] = score;
                             deny[i] = !allow;
                           }
                   }

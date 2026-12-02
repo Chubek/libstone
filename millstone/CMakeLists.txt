@@ -604,6 +604,20 @@ if(MULIB_BUILD_TESTS)
   check_language(CXX)
   if(CMAKE_CXX_COMPILER)
     enable_language(CXX)
+    add_executable(mulib_test_scrape_kit_cpp tests/test-scrape-kit.cpp)
+    add_executable(mulib_test_scrape_federated_cpp
+      tests/scrape-federated-worker10-abi.c tests/scrape-federated-worker10-abi.cpp)
+    add_executable(mulib_test_crawl_scheduler_cpp
+      tests/crawl-scheduler-worker08-extern.c tests/test-crawl-scheduler-worker08.cpp)
+    add_executable(mulib_test_scrape_provenance_cpp
+      tests/scrape-provenance-worker07-export.c tests/test-scrape-provenance-worker07-cxx.cpp)
+    foreach(target mulib_test_scrape_kit_cpp mulib_test_scrape_federated_cpp
+                   mulib_test_crawl_scheduler_cpp mulib_test_scrape_provenance_cpp)
+      set_target_properties(${target} PROPERTIES
+        CXX_STANDARD 11 CXX_STANDARD_REQUIRED YES CXX_EXTENSIONS NO)
+      mulib_test_executable(${target})
+      mulib_register_test(${target})
+    endforeach()
     if(TARGET mulib_harness_implementation)
       add_executable(mulib_test_harness_cpp tests/harness-kernels/consumer.cpp
         $<TARGET_OBJECTS:mulib_harness_implementation>)

@@ -15,7 +15,7 @@ EXAMPLES += build/kernel-substrates
 .PHONY: all check check-shell check-examples check-compiler demo formats docir-formats clean
 .PHONY: muw3 check-muw3 check-muw3lib check-tls
 .PHONY: check-openai check-markup check-api-kernels check-mcp
-.PHONY: check-web-primitives
+.PHONY: check-web-primitives check-scrape-kit
 .PHONY: check-graphics check-vulkan check-raytracing check-minimpeg-video check-notebook-desktop
 .PHONY: check-notebook-headless check-wl-headless-private check-x11-nested
 .PHONY: check-media
@@ -116,6 +116,8 @@ check-web-primitives: $(addprefix build/test_web_,$(WEB_PRIMITIVES_TESTS))
 	@set -eu; for name in $(WEB_PRIMITIVES_TESTS); do ./build/test_web_$$name; done
 	python3 tests/test_money_reference.py --cc "$(CC)"
 	@echo "All 6 web/pricing primitive suites passed."
+check-scrape-kit:
+	CC="$(CC)" CXX="$(CXX)" sh tests/run-scrape-kit.sh
 check-openai: build/test-openai build/test-openai-alloc build/test-http-stream build/test-sse build/test-multipart
 	./build/test-openai
 	./build/test-openai-alloc

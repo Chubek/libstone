@@ -21,13 +21,13 @@ cc -std=c11 -Wall -Wextra -Ikernels examples/modules/robots.c -o /tmp/example-ro
 ## API
 
 ```c
-/* Literal prefix rules, longest match, Allow wins ties. No path wildcards. */
+/* Prefix rules with '*' and terminal '$'; Allow wins longest ties. */
 int mulib_robots_allowed(const char *robots,const char *agent,const char *path);
 ```
 
 ## Safety and ownership
 
-Returns 1 allowed, 0 disallowed or invalid (NULL/empty agent or path not beginning `/`). Agent/directive names are ASCII case-insensitive; path prefixes are case-sensitive. Consecutive User-agent lines share a group, repeated matching groups combine, and exact agent groups override wildcard groups. Longest literal path prefix wins; Allow wins equal-length ties. Empty Disallow imposes no restriction. Comments, horizontal whitespace and CRLF are accepted. No wildcard patterns, `$`, percent decoding or product-token substring matching is implemented. This local helper is not a complete RFC 9309 implementation or an access-control mechanism.
+Returns 1 allowed, 0 disallowed or invalid (NULL/empty agent or path not beginning `/`). Agent/directive names are ASCII case-insensitive; path patterns are case-sensitive. Consecutive User-agent lines share a group, repeated matching groups combine, and exact agent groups override wildcard groups. `*` matches any sequence and a terminal `$` anchors the end; otherwise rules match prefixes. The most literal rule bytes win (excluding `*` and terminal `$`); Allow wins equal-length ties. Empty rules impose no restriction. Comments, horizontal whitespace and CRLF are accepted. Percent decoding and product-token substring matching are not implemented. This local helper is not a complete RFC 9309 implementation or an access-control mechanism.
 
 ## Limitations
 

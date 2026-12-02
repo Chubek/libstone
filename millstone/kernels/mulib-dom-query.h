@@ -41,20 +41,23 @@ extern "C"
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "detail/mulib-simple-selector.h"
+
+static int
+mulib_dom_query_html_space_ (unsigned char c)
+{
+  return c == ' ' || c == '\t' || c == '\n' || c == '\r' || c == '\f';
+}
 
 int
 mulib_dom_query_matches (const mulib_html_tree_node_t *n, const char *s)
 {
-  if (!n || n->is_text || n->tag[0] == '#' || !s || !*s)
+  if (!n || n->is_text || n->tag[0] == '#'
+      || mulib_simple_selector_specificity_ (s) < 0)
     return 0;
   if (!strcmp (s, "*"))
     return 1;
   const char *word = (*s == '.' || *s == '#') ? s + 1 : s;
-  if (!*word)
-    return 0;
-  for (const char *p = word; *p; p++)
-    if (!isalnum ((unsigned char)*p) && *p != '-' && *p != '_' && *p != ':')
-      return 0;
   if (s[0] != '.' && s[0] != '#')
     return mulib_bounded_text_equal_ci (s, n->tag);
   const char *v;
@@ -66,10 +69,10 @@ mulib_dom_query_matches (const mulib_html_tree_node_t *n, const char *s)
     return len == z && !memcmp (v, word, z);
   for (size_t i = 0; i < len;)
     {
-      while (i < len && isspace ((unsigned char)v[i]))
+      while (i < len && mulib_dom_query_html_space_ ((unsigned char)v[i]))
         i++;
       size_t start = i;
-      while (i < len && !isspace ((unsigned char)v[i]))
+      while (i < len && !mulib_dom_query_html_space_ ((unsigned char)v[i]))
         i++;
       if (i - start == z && !memcmp (v + start, word, z))
         return 1;
