@@ -162,13 +162,13 @@ int main() {
         policy.allow_io = true;
         policy.max_bytes = 16;
         ccamr::stdlib::install_host_policy(state, policy);
-        CHECK(denied([&] { call(state, "io.open", {ccamr::Value((root / "x").string())}); },
-                     "read denied"));
-        CHECK(denied([&] {
-                  call(state, "io.open", {ccamr::Value((root / "x").string()),
-                                          ccamr::Value("w")});
-              },
-              "write denied"));
+        for (const char* mode : {"r", "w"}) {
+            const auto opened = multi(state, "io.open", {ccamr::Value((root / "x").string()),
+                                                         ccamr::Value(mode)});
+            CHECK(opened.size() == 3 && opened[0].is_nil() &&
+                  as_string(opened[1]).find("denied by host policy") != std::string::npos &&
+                  opened[2].as_integer() && *opened[2].as_integer() == EACCES);
+        }
         CHECK(denied([&] { call(state, "os.remove", {ccamr::Value((root / "x").string())}); },
                      "write denied"));
     }
@@ -329,8 +329,9 @@ int main() {
         CHECK(diff != nullptr && *diff == 6.0);
         CHECK(call(state, "os.getenv", {ccamr::Value("CCAMR_HOST_TEST_UNSET")})[0].is_nil());
         CHECK(as_string(call(state, "os.setlocale")[0]) == "C");
-        CHECK(denied([&] { call(state, "os.setlocale", {ccamr::Value("fr_FR")}); },
-                     "changing the process locale"));
+        CHECK(call(state, "os.setlocale", {ccamr::Value("fr_FR")})[0].is_nil());
+        CHECK(denied([&] { call(state, "os.setlocale", {ccamr::Value("C"), ccamr::Value("bad")}); },
+                     "invalid option", ccamr::ErrorKind::runtime));
         const fs::path from = root / "from.txt";
         const fs::path to = root / "to.txt";
         CHECK(write_file(from, "x"));
@@ -509,6 +510,29 @@ int main() {
             "return body";
         const ccamr::Value body = ccamr::run(source, options);
         CHECK(as_string(body) == "hermetic");
+        CHECK(ccamr::run(R"(
+            assert(type(package.searchers) == "table")
+            package.preload.preloaded = function(name, origin)
+                assert(name == "preloaded")
+                return origin
+            end
+            assert(require("preloaded") == ":preload:")
+            package.searchers = {
+                function() return "first search missed" end,
+                function(name)
+                    if name ~= "custom" then return end
+                    return function(mod, data) return mod .. data end, "!"
+                end,
+            }
+            local mod, data = require("custom")
+            assert(mod == "custom!" and data == "!")
+            assert(select("#", require("custom")) == 1)
+            local ok, err = pcall(require, "missing")
+            assert(not ok and err:find("first search missed", 1, true))
+            package.searchers = 0
+            ok, err = pcall(require, "missing")
+            return not ok and err:find("must be a table", 1, true) ~= nil
+        )", options).truthy());
         CHECK(fs::exists(root / "end_to_end.txt"));
         const ccamr::stdlib::HostPolicy projected =
             ccamr::stdlib::HostPolicy::from_capabilities(options.capabilities);

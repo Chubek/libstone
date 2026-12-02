@@ -185,7 +185,7 @@ Value Machine::lua_error_value(const LuaError&);   // applies error's level
   throw `ccamr::LuaError`, which carries that value (`Error::what()` is only a
   textual rendering for host diagnostics).
 * `xpcall(f, handler, ...)` is `pcall` plus a call to `handler(err)` on failure.
-  Every handler result is returned; if the handler itself fails the result is
+  The first handler result is returned; if the handler itself fails the result is
   exactly `false, "error in error handling"` and no recursive handler is
   invoked. A non-function handler is an argument error, not a protected
   failure. Lua 5.4 refuses a yield inside the handler (`error in error
@@ -400,8 +400,10 @@ destroyed.
   `pairs` can also suspend in `__pairs` and resumes with three iterator values.
   Native `coroutine.yield` emits its return hook when resumed, with the
   resume arguments as its returned values.
-* `__close` can suspend on normal scope exit and return. Error unwinding
-  still calls closers synchronously.
+* `__close` can suspend on normal scope exit, return, and protected error
+  unwinding inside a coroutine. The continuation retains the current error
+  and remaining closers until resume. `coroutine.close` and error cleanup
+  by `coroutine.wrap` run closers without yielding.
 * Library callbacks (`string.gsub` replacement, `table.sort` comparator, a
   metamethod invoked from a native seam) run on a C++ stack frame and cannot
   suspend: a `coroutine.yield()` there is refused with the catchable

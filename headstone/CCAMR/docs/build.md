@@ -205,7 +205,7 @@ Configure and run with and without a reference interpreter:
 # with lua5.4 (or set LUA54=/path/to/lua5.4)
 cmake -S . -B build -DCCAMR_STRICT=ON -DCMAKE_BUILD_TYPE=Debug
 cmake --build build -j
-ctest --test-dir build -R conformance --output-on-failure   # runs 85 programs
+ctest --test-dir build -R conformance --output-on-failure   # runs 86 programs
 
 # without lua5.4: same command prints SKIP and CTest reports Skipped, never Passed
 env -u LUA54 PATH=/usr/bin:/bin ctest --test-dir build -R conformance -V
@@ -247,7 +247,7 @@ Corpus size is measured, not implied:
 | wave-1 integration scaffold | 8 | 8 | 0 |
 | wave-2 baseline | 26 | 26 | 0 |
 | conformance task (round 3) | 56 | 49 | 7 |
-| current tree (this snapshot) | 85 | 85 | 0 |
+| current tree (this snapshot) | 86 | 86 | 0 |
 
 The added programs cover metatables/metamethods (`__index`, `__newindex`,
 `__add`, `__eq`, `__lt`, `__le`, `__call`, `__len`, `__concat`, prototype
@@ -289,7 +289,7 @@ implementation gap rather than a documented refusal.
 The default-gate summary is machine-checkable, for example:
 
 ```text
-conformance passed: 85 passed, 0 skipped, 0 failed (85 total) against /usr/bin/lua5.4
+conformance passed: 86 passed, 0 skipped, 0 failed (86 total) against /usr/bin/lua5.4
 ```
 
 A failing run exits 1 and lists every failing program with the differing
