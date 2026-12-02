@@ -57,6 +57,7 @@ Verbs:
        candidate only if it is proved equivalent. Passes: rooted-dce,
        const-fold, copy-prop, const-prop, algebraic, cse.
        With --invariants, evaluate project predicates; every result must be satisfied.
+       --allow-lua-invariants explicitly enables the bounded pure Lua expression subset.
    verify --stack-program PATH [--steps COUNT] [PROJECT_DIR]
        Verify a stack-VM program and optionally execute it with a step budget.
    verify --register-program PATH [--lift] [--steps COUNT] [PROJECT_DIR]
@@ -403,6 +404,8 @@ def verb_host(verb, args):
                                          "(rooted-dce, const-fold, copy-prop, const-prop, algebraic, cse)")
         transformation.add_argument("--invariants", type=Path, metavar="CONTRACT",
                                     help="evaluate project SSA invariants from a declared JSON contract")
+        parser.add_argument("--allow-lua-invariants", action="store_true",
+                            help="opt in to bounded pure Lua predicates (requires --invariants)")
         transformation.add_argument("--lift", action="store_true",
                                     help="lift an acyclic --register-program to verified SSA")
         parser.add_argument("--steps", type=int, metavar="COUNT",
@@ -429,6 +432,8 @@ def verb_host(verb, args):
         parser.error("--rewrite requires --program")
     if verb == "verify" and options.invariants is not None and not verify_program:
         parser.error("--invariants requires --program")
+    if verb == "verify" and options.allow_lua_invariants and options.invariants is None:
+        parser.error("--allow-lua-invariants requires --invariants")
     if verb == "verify" and options.lift and options.register_program is None:
         parser.error("--lift requires --register-program")
     if (verify_program or vm_program) and options.name is not None:
@@ -506,6 +511,8 @@ def verb_host(verb, args):
                     if not isinstance(invariant, dict) or invariant.get("protocol") != "dynamo.invariants.v1":
                         raise ValueError("--invariants must be a dynamo.invariants.v1 contract")
                     request["invariants"] = invariant_text
+                    if options.allow_lua_invariants:
+                        request["allow_lua_invariants"] = True
                 command = [binary, "verify-program"]
                 if options.rewrite:
                     command.extend(options.rewrite)

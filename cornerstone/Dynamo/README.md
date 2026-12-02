@@ -15,7 +15,8 @@ supplies measurements.
 > profiles, and a Markdown reference for linear, graphical, tree, stack-VM and
 > register-VM profiles. `verify` checks typed SSA, compares acyclic SSA
 > programs, evaluates project-defined structural invariants from a validated
-> contract, and runs a proved rewrite pipeline (`rooted-dce`, `const-fold`,
+> contract (including an explicitly enabled bounded pure Lua expression subset),
+> and runs a proved rewrite pipeline (`rooted-dce`, `const-fold`,
 > `copy-prop`, `const-prop`, `algebraic`, `cse`) that releases a candidate only
 > after structural verification and a return-value proof. It also discharges
 > explicit SMT-LIB2 obligations, executes stack- and register-VM programs under
