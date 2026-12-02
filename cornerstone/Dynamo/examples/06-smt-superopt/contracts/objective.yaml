@@ -1,6 +1,7 @@
 # Illustrative multidimensional optimization objective.
 schema: dynamo.contract.objective.v1
 ir: superopt
+provenance: authored
 dimensions:
   - name: instruction_count
     unit: count

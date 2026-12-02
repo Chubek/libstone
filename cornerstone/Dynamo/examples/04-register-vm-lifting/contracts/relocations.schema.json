@@ -1,0 +1,32 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "dynamo.contract.relocations.v1",
+  "title": "Object-level relocations",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ir", "format", "endian", "relocations", "provenance"],
+  "properties": {
+    "ir": { "type": "string" },
+    "format": { "type": "string", "minLength": 1 },
+    "endian": { "type": "string", "enum": ["little", "big"] },
+    "provenance": {
+      "type": "string",
+      "enum": ["authored", "solver", "llm", "measured", "external"]
+    },
+    "relocations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "offset", "symbol", "addend", "expression"],
+        "properties": {
+          "name": { "type": "string", "minLength": 1 },
+          "offset": { "type": "integer", "minimum": 0 },
+          "symbol": { "type": "string", "minLength": 1 },
+          "addend": { "type": "integer" },
+          "expression": { "type": "string", "minLength": 1 }
+        }
+      }
+    }
+  }
+}

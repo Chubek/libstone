@@ -1,0 +1,5 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Broken on purpose for the schema-load-failure test",
+  "type": "object",
+  "properties": {

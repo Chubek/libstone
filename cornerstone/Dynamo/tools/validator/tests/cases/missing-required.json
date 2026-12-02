@@ -1,0 +1,7 @@
+{
+  "ir": "testir",
+  "provenance": "authored",
+  "facts": [
+    { "value": "r0", "kind": "constant", "constant": 2 }
+  ]
+}

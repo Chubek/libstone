@@ -5,9 +5,12 @@ Six illustrative IR projects. Each one is a complete directory with a
 contracts and a README that says which Pebbles it binds to.
 
 > **Status: illustrative.** No `dynamo` driver exists yet. These projects have
-> not been built, validated by a Dynamo tool, executed or measured. Their JSON
-> and YAML files parse, and the Mahak suite that references them validates and
-> plans; that is the extent of the checks run in this revision.
+> not been built, executed or measured. Their contract documents *are*
+> validated in this revision: every JSON contract is checked with
+> `dynamo-validate` ([../tools/validator/README.md](../tools/validator/README.md))
+> and every YAML/CSV contract against its schema from its canonical JSON view
+> ([../tools/gates/dynamo-gates.sh](../tools/gates/dynamo-gates.sh)).
+> Validation is a document check only; it does not execute the examples.
 
 | # | Project | IR kind | Facets | Teaches |
 | --- | --- | --- | --- | --- |

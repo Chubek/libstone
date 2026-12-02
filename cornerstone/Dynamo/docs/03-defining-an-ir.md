@@ -2,8 +2,10 @@
 
 A Dynamo IR project is a directory with four kinds of files. This chapter
 specifies them; the projects under [../examples/](../examples/README.md)
-instantiate them. All file formats and commands here are **planned**; the
-example files are **illustrative** and have not been executed.
+instantiate them. `dynamo init`, `dynamo-init.c` and `dynamo check` are
+**implemented** — see [../driver/](../driver/README.md) — while the remaining
+driver verbs in §3.7 and the `ldynamo` host are **planned**. The example
+files are **illustrative** and have not been executed.
 
 ## 3.1 The minimum required set
 
@@ -18,14 +20,21 @@ To define an IR, provide at least:
 ## 3.2 `Dynamo.toml`
 
 `dynamo init [--scaffold-script]` writes a clean project file. The optional
-scaffold script may be in any language; it is executed through its shebang. The
-planned wrapper `dynamo-init.c` is spoken to through environment variables and
-IPC, so that initialisation remains a separate process with a defined boundary.
+scaffold script may be in any language; it is executed through its shebang.
+The C11 wrapper `dynamo-init.c` implements the verb: it exports the
+initialisation context to the scaffold script as environment variables
+(`DYNAMO_PROJECT_DIR`, `DYNAMO_SCHEMA_VERSION`, `DYNAMO_IR_NAME`,
+`DYNAMO_IR_KIND`, `DYNAMO_IR_VERSION`, `DYNAMO_IR_DESCRIPTION`), spawns the
+script through its shebang, and collects `key = value` lines from the
+script's stdout as the IPC channel; the boundary stays a defined process
+contract rather than embedding host behaviour in the specification. The full
+contract is documented in [../driver/README.md](../driver/README.md).
 
-The planned keys are:
+The keys below are **pinned** as schema version `dynamo.ir/v1` (decision #1
+in [STATUS.md](STATUS.md)) and are validated by
+[../driver/schema/dynamo-ir-v1.schema.json](../driver/schema/dynamo-ir-v1.schema.json).
 
 ```toml
-# Illustrative: the Dynamo.toml schema is not implemented yet.
 schema = "dynamo.ir/v1"
 name = "threeaddr"
 version = "0.1.0"
@@ -46,6 +55,7 @@ serialisation = ["sexp", "json", "yaml"]
 [data_plane]
 schemas = "contracts/*.schema.json"
 documents = "contracts/*"
+homoiconic = "contracts/homoiconic.scm"  # optional; data that is also a program
 
 [facets]
 analysis = ["facets/analysis.threeaddr.lua"]
@@ -64,8 +74,13 @@ how non-traditional machines — stack-based VMs, SSA-based abstract machines,
 SIMT models, tensor accelerators — are described without forcing them into a
 register-machine vocabulary.
 
-TOML reading is the job of `third_party/tomlc99` in the planned driver. Keep
-the key names above stable: examples and the interop registry refer to them.
+TOML reading is the job of `third_party/tomlc99` in the planned C host. The
+delivered Python driver reads TOML with the standard-library `tomllib` and
+validates the resulting document against the pinned JSON Schema — a
+documented bridge limitation recorded in
+[../driver/README.md](../driver/README.md), not a second source of truth.
+Keep the key names above stable: examples and the interop registry refer to
+them.
 
 ## 3.3 C11 ABI header
 
@@ -177,17 +192,19 @@ Homoiconic contracts — data that is also a program — use `third_party/S7`.
       parts, and lists the Pebbles it touches.
 - [ ] `interop/PEBBLE_BINDINGS.yaml` has a row for every Pebble used.
 
-## 3.7 Planned driver verbs
+## 3.7 Driver verbs
 
-Nothing in this table exists yet; it fixes the command vocabulary so examples
-and future agents do not diverge.
+The verb table is pinned for v1 (decision #5 in [STATUS.md](STATUS.md)).
+`init` and `check` are implemented in [../driver/](../driver/README.md); the
+remaining verbs are planned and keep their status lines so examples and
+future agents do not diverge.
 
-| Verb | Purpose |
-| --- | --- |
-| `dynamo init [--scaffold-script]` | Create a clean `Dynamo.toml` project. |
-| `dynamo check` | Parse TOML, facet scripts and contracts; validate schemas. |
-| `dynamo build` | Normalise the control plane and emit the generated IR. |
-| `dynamo facet <analysis|rewrite|proof|synthesis>` | Run one facet profile. |
-| `dynamo verify` | Discharge obligations and classify verdicts. |
-| `dynamo bench` | Run the Mahak profile, only when explicitly requested. |
-| `dynamo doc` | Emit reference documentation for the generated IR. |
+| Verb | Purpose | State |
+| --- | --- | --- |
+| `dynamo init [--scaffold-script]` | Create a clean `Dynamo.toml` project. | Implemented ([../driver/](../driver/README.md)) |
+| `dynamo check` | Parse TOML, facet scripts and contracts; validate schemas. | Implemented ([../driver/](../driver/README.md)) |
+| `dynamo build` | Normalise the control plane and emit the generated IR. | Planned |
+| `dynamo facet <analysis|rewrite|proof|synthesis>` | Run one facet profile. | Planned |
+| `dynamo verify` | Discharge obligations and classify verdicts. | Planned |
+| `dynamo bench` | Run the Mahak profile, only when explicitly requested. | Planned |
+| `dynamo doc` | Emit reference documentation for the generated IR. | Planned |

@@ -1,0 +1,36 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "dynamo.contract.program.v1",
+  "title": "Graph program endpoints (before/after a rewrite)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ir", "nodes", "edges"],
+  "properties": {
+    "ir": { "type": "string" },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id", "kind"],
+        "properties": {
+          "id": { "type": "integer" },
+          "kind": { "type": "string", "minLength": 1 },
+          "value": { "type": "integer" },
+          "uses": { "type": "integer", "minimum": 0 },
+          "inputs": { "type": "array", "items": { "type": "integer" } },
+          "effect": { "type": "string", "enum": ["pure", "reads", "writes"] }
+        }
+      }
+    },
+    "edges": {
+      "type": "array",
+      "items": {
+        "type": "array",
+        "items": { "type": "integer" },
+        "minItems": 2,
+        "maxItems": 2
+      }
+    }
+  }
+}

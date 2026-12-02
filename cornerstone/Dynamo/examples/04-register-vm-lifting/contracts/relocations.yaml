@@ -3,6 +3,7 @@ schema: dynamo.contract.relocations.v1
 ir: regvm
 format: elf64
 endian: little
+provenance: authored
 relocations:
   - name: R_X86_64_PC32
     offset: 0x401014

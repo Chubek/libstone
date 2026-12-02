@@ -1,0 +1,160 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dynamo-ir-v1.schema.json",
+  "title": "Dynamo.toml project file (dynamo.ir/v1)",
+  "description": "Pinned schema for the dynamo.ir/v1 key set of a Dynamo IR project file. The TOML document is converted to JSON and validated with this schema by 'dynamo check'. Key names are a contract with examples and the interop registry; see docs/03-defining-an-ir.md section 3.2.",
+  "type": "object",
+  "required": ["schema", "name", "version", "description", "ir", "abi", "control_plane", "data_plane", "facets", "benchmark"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {
+      "const": "dynamo.ir/v1",
+      "description": "Schema version pin. Only dynamo.ir/v1 is defined."
+    },
+    "name": {
+      "$ref": "#/$defs/identifier",
+      "description": "Short name of the IR, used in facet script names (<facet>.<ir>.lua)."
+    },
+    "version": {
+      "$ref": "#/$defs/semver",
+      "description": "Project version (semantic version string)."
+    },
+    "description": {
+      "type": "string",
+      "minLength": 1
+    },
+    "ir": {
+      "type": "object",
+      "required": ["kind", "profile"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/irKind"
+        },
+        "profile": {
+          "$ref": "#/$defs/path",
+          "description": "Control-plane CCAMR Lua profile for the IR."
+        }
+      }
+    },
+    "abi": {
+      "type": "object",
+      "required": ["header", "binding"],
+      "additionalProperties": false,
+      "properties": {
+        "header": {
+          "$ref": "#/$defs/path",
+          "description": "C11 ABI declaration header, named after the IR by convention; a different name must be recorded here."
+        },
+        "binding": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Pebble binding surface, e.g. tourchstone/xbind."
+        }
+      }
+    },
+    "control_plane": {
+      "type": "object",
+      "required": ["entry", "serialisation"],
+      "additionalProperties": false,
+      "properties": {
+        "entry": {
+          "$ref": "#/$defs/path",
+          "description": "Entry CCAMR Lua script of the control plane."
+        },
+        "serialisation": {
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": {
+            "enum": ["sexp", "json", "yaml", "bson"],
+            "description": "CCAMR AST serialisation targets."
+          }
+        }
+      }
+    },
+    "data_plane": {
+      "type": "object",
+      "required": ["schemas", "documents"],
+      "additionalProperties": false,
+      "properties": {
+        "schemas": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Glob for JSON Schema documents (must end in .schema.json entries and match at least one file)."
+        },
+        "documents": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Glob for data-plane contract documents governed by the schemas."
+        },
+        "homoiconic": {
+          "$ref": "#/$defs/path",
+          "description": "Optional homoiconic contract (data that is also a program), interpreted by third_party/S7."
+        }
+      }
+    },
+    "facets": {
+      "type": "object",
+      "required": ["analysis", "rewrite", "proof", "synthesis"],
+      "additionalProperties": false,
+      "properties": {
+        "analysis": { "$ref": "#/$defs/pathList" },
+        "rewrite": { "$ref": "#/$defs/pathList" },
+        "proof": { "$ref": "#/$defs/pathList" },
+        "synthesis": { "$ref": "#/$defs/pathList" }
+      }
+    },
+    "benchmark": {
+      "type": "object",
+      "required": ["enabled", "profile"],
+      "additionalProperties": false,
+      "properties": {
+        "enabled": {
+          "type": "boolean",
+          "description": "Opt-in only; must stay false unless a user explicitly requested measurement (docs/07-benchmarking.md)."
+        },
+        "profile": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Mahak suite profile name, e.g. dynamo."
+        }
+      }
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_-]*$",
+      "minLength": 1
+    },
+    "semver": {
+      "type": "string",
+      "pattern": "^[0-9]+\\.[0-9]+\\.[0-9]+(?:[-+][0-9A-Za-z.-]+)?$"
+    },
+    "path": {
+      "type": "string",
+      "minLength": 1,
+      "description": "Repository-relative or project-relative file path."
+    },
+    "irKind": {
+      "description": "One of the built-in IR kinds, or a named custom profile defined in CCAMR Lua.",
+      "anyOf": [
+        {
+          "enum": ["linear", "tree", "graphical", "stack_vm", "register_vm"]
+        },
+        {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9_-]*$"
+        }
+      ]
+    },
+    "pathList": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/$defs/path"
+      }
+    }
+  }
+}

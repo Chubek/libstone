@@ -1,12 +1,16 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "dynamo.contract.operators.v1",
   "title": "Tree dialect operators",
   "type": "object",
   "additionalProperties": false,
-  "required": ["ir", "operators"],
+  "required": ["ir", "operators", "provenance"],
   "properties": {
     "ir": { "type": "string" },
+    "provenance": {
+      "type": "string",
+      "enum": ["authored", "solver", "llm", "measured", "external"]
+    },
     "operators": {
       "type": "array",
       "items": {

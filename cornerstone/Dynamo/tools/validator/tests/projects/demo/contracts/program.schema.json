@@ -1,0 +1,22 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "dynamo.test.project.program.v1",
+  "title": "Project-mode fixture: shared program schema",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ir", "nodes"],
+  "properties": {
+    "ir": { "type": "string" },
+    "nodes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["id"],
+        "properties": {
+          "id": { "type": "integer" }
+        }
+      }
+    }
+  }
+}

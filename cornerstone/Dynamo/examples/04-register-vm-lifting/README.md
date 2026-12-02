@@ -18,7 +18,9 @@ Dynamo binds to the binary-tooling Pebbles without reimplementing them.
 | `contracts/lifted-facts.schema.json` | Schema for recovered facts, with explicit confidence. |
 | `contracts/lifted-facts.json` | An authored fact table. |
 | `contracts/symbols.csv` | A symbol table as a CSV contract. |
+| `contracts/symbols.schema.json` | Schema for the symbol table's canonical JSON view. |
 | `contracts/relocations.yaml` | Relocation expressions as a YAML contract. |
+| `contracts/relocations.schema.json` | Schema for the relocation contract. |
 
 ## Pebbles bound
 

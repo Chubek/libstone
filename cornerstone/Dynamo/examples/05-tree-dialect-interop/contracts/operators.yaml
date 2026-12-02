@@ -1,6 +1,7 @@
 # Illustrative operator table, validated against operators.schema.json.
 schema: dynamo.contract.operators.v1
 ir: treedialect
+provenance: authored
 operators:
   - name: const
     arity: 0

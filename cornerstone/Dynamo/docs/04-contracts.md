@@ -1,5 +1,14 @@
 # 4. Contracts and the data plane
 
+> **Status.** The contract model below is the specification. The validator
+> that enforces it is implemented (Phase 2): `dynamo-validate` under
+> [../tools/validator/](../tools/validator/) validates JSON contracts with
+> `third_party/valijson`, and [../tools/gates/dynamo-gates.sh](../tools/gates/dynamo-gates.sh)
+> extends the checks to YAML and CSV contracts and the rest of the §8 gates.
+> S-expression, Scheme and SMT-LIB2 contracts are still governed by the
+> planned canonical-JSON-view step of the facet layer (§4.7); nothing in this
+> revision has executed an example's semantics.
+
 Contracts are the data plane. A contract is a document that binds an IR to its
 end goal: a rewrite pattern, an analysis algorithm, a source of truth, a cost
 table, a proof obligation, or a request to synthesise more data. The control
@@ -9,9 +18,9 @@ plane says what a transformation means; a contract says what to do about it.
 
 | Format | Used for | Reader |
 | --- | --- | --- |
-| JSON | Canonical contract documents, reports, generated facts | `third_party/valijson` for validation |
-| YAML | Human-authored pattern tables and binding registries | YAML reader, validated against a JSON Schema |
-| CSV | Large fact tables, cost matrices, instruction tables | CSV reader, validated row-wise |
+| JSON | Canonical contract documents, reports, generated facts | `dynamo-validate` (valijson) for validation |
+| YAML | Human-authored pattern tables and binding registries | YAML reader, validated against a JSON Schema from the canonical JSON view |
+| CSV | Large fact tables, cost matrices, instruction tables | CSV reader, validated row-wise from the canonical JSON view |
 | S-expression | Rewrite patterns and homoiconic data | `third_party/sfsexp` |
 | SQLite | Persistent fact stores and large analysis results | SQLite C API |
 | TOML | `Dynamo.toml` project declaration | `third_party/tomlc99` |
@@ -19,9 +28,20 @@ plane says what a transformation means; a contract says what to do about it.
 JSON Schema is the normative validation language for the data plane. YAML,
 CSV and JSON documents are checked against the schema for their contract kind;
 an S-expression contract is converted to its canonical JSON view before
-validation. `third_party/valijson` is the validation engine. Schemas reject
-unknown keys, so a typo becomes a diagnostic rather than a silently ignored
-field.
+validation. `third_party/valijson` is the validation engine: the checkout's
+copy implements JSON Schema draft-07, so schemas declare
+`http://json-schema.org/draft-07/schema#`. Schemas reject unknown keys, so a
+typo becomes a diagnostic rather than a silently ignored field. The
+validator's schema-strictness audit refuses a schema whose object levels omit
+`"additionalProperties": false`, so a permissive schema fails loudly instead
+of weakening a contract.
+
+Documents pair with schemas by name: a contract `X.<format>` is governed by
+`X.schema.json`, or by the schema whose stem is a unique dotted prefix of
+`X` (so `program.before.json` and `program.after.json` are both governed by
+`program.schema.json`). A document with no governing schema, or with an
+ambiguous pairing, is an error — see
+[../tools/validator/README.md](../tools/validator/README.md).
 
 ## 4.2 A schema and a contract
 
@@ -29,7 +49,7 @@ An illustrative contract schema for a constant-propagation fact table:
 
 ```json
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "dynamo.contract.facts.v1",
   "title": "Analysis facts",
   "type": "object",
@@ -60,7 +80,11 @@ An illustrative contract schema for a constant-propagation fact table:
 
 The matching contract, in [../examples/01-linear-3ac/contracts/](../examples/01-linear-3ac/contracts/),
 declares the facts that the analysis profile is expected to hold. A contract
-that fails validation never reaches a facet.
+that fails validation never reaches a facet. In this revision every example
+contract document has been validated against its schema with
+`dynamo-validate` (JSON) or the canonical-JSON-view check in
+[../tools/gates/dynamo-gates.sh](../tools/gates/dynamo-gates.sh) (YAML, CSV);
+see §4.7 for what remains planned.
 
 ## 4.3 Where contracts come from
 
@@ -136,3 +160,17 @@ authored / solver / llm / measured
 Derived facts become new contracts with their own provenance, so the next
 project starts from an explicit set of known facts. Nothing in the cycle
 upgrades `unknown` into a fact.
+
+## 4.8 What the validator covers in this revision
+
+| Contract kind | Validation path | State |
+| --- | --- | --- |
+| JSON documents and schemas | `dynamo-validate` (valijson, draft-07, strict-audited schemas) | Implemented; run over every example in Phase 2. |
+| YAML documents | Canonical JSON view (`yaml.safe_load`, `schema` header removed) + `jsonschema` against the same `*.schema.json` | Implemented in `tools/gates/dynamo-gates.sh`. |
+| CSV documents | Canonical JSON view (typed rows) + `jsonschema`, row-wise | Implemented in `tools/gates/dynamo-gates.sh`. |
+| S-expression / Scheme documents | Canonical JSON view produced by the facet layer (`third_party/sfsexp`, `third_party/S7`), then the same JSON Schema path | Planned (Phase 3 facet dispatch); the documents are labelled illustrative. |
+| SMT-LIB2 scripts | Consumed by `headstone/SMTLIB2`; their results enter the data plane only as validated contracts | Planned; the scripts are labelled illustrative and have not been solved. |
+
+The validator validates documents. It does not execute IRs, facet scripts or
+example semantics, and a passing validation never upgrades an illustrative
+example into executed output.

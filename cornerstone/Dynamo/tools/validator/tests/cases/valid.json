@@ -1,0 +1,9 @@
+{
+  "ir": "testir",
+  "facet": "analysis",
+  "provenance": "authored",
+  "facts": [
+    { "value": "r0", "kind": "constant", "constant": 2 },
+    { "value": "r1", "kind": "top" }
+  ]
+}

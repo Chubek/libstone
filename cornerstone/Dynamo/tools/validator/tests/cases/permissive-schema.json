@@ -1,0 +1,13 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "dynamo.test.permissive.v1",
+  "title": "Permissive on purpose: missing additionalProperties:false",
+  "type": "object",
+  "required": ["ir", "facet", "facts", "provenance"],
+  "properties": {
+    "ir": { "type": "string" },
+    "facet": { "type": "string" },
+    "provenance": { "type": "string" },
+    "facts": { "type": "array" }
+  }
+}

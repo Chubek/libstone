@@ -1,0 +1,268 @@
+#!/usr/bin/env python3
+"""dynamo — driver entry for Dynamo (verbs: init, check).
+
+`dynamo init` delegates to the compiled C11 wrapper `dynamo-init` in this
+directory (build it with driver/build.sh). `dynamo check` validates a
+project's Dynamo.toml against the pinned schema driver/schema/
+dynamo-ir-v1.schema.json, checks that referenced control-plane files exist,
+and invokes Worker B's data-plane contract validator when it is present.
+
+Limitation (documented, acceptable for this regiment): the TOML -> JSON
+bridge uses Python's stdlib tomllib and the jsonschema package, not the
+planned third_party/tomlc99 + third_party/valijson stack. The planned
+library pairing remains the Phase 3 target; the schema document itself is
+the pinned contract either way.
+
+The remaining verbs in the v1 table (build, facet, verify, bench, doc) are
+planned and are not implemented here.
+"""
+
+import glob
+import json
+import os
+import subprocess
+import sys
+
+try:
+    import tomllib
+except ModuleNotFoundError:  # pragma: no cover
+    tomllib = None
+
+try:
+    import jsonschema
+except ModuleNotFoundError:  # pragma: no cover
+    jsonschema = None
+
+DRIVER_DIR = os.path.dirname(os.path.abspath(__file__))
+DYNAMO_ROOT = os.path.dirname(DRIVER_DIR)
+SCHEMA_PATH = os.path.join(DRIVER_DIR, "schema", "dynamo-ir-v1.schema.json")
+INIT_BINARY = os.path.join(DRIVER_DIR, "dynamo-init")
+CONTRACT_VALIDATOR_CANDIDATES = (
+    # Interface agreed in the regiment mail; Worker B's implementation chose
+    # the second name and both are accepted (same CLI and exit codes:
+    # `--project <dir>`, 0 = valid, 1 = failures, 2 = environment error).
+    os.path.join(DYNAMO_ROOT, "tools", "contract-validate"),
+    os.path.join(DYNAMO_ROOT, "tools", "validator", "dynamo-validate"),
+)
+
+PROJECT_FILE = "Dynamo.toml"
+
+PLANNED_VERBS = ("build", "facet", "verify", "bench", "doc")
+
+USAGE = """usage: dynamo <verb> [args]
+
+Verbs:
+  init [--scaffold-script SCRIPT] [--name NAME] [--ir-kind KIND]
+       [--version VERSION] [--description DESC] [TARGET_DIR]
+      Write a clean Dynamo.toml. Implemented.
+  check [PROJECT_DIR ...]
+      Validate Dynamo.toml (schema + referenced files) and run the
+      data-plane contract validator when available. Implemented.
+  build | facet | verify | bench | doc
+      Planned; not implemented in this revision (docs/03 section 3.7).
+"""
+
+# Keys whose values are project-relative paths that must exist.
+REQUIRED_PATH_KEYS = (
+    ("ir", "profile"),
+    ("abi", "header"),
+    ("control_plane", "entry"),
+)
+
+FACET_KEYS = ("analysis", "rewrite", "proof", "synthesis")
+
+
+class Diagnostic:
+    def __init__(self, severity, message):
+        self.severity = severity  # "error" | "note"
+        self.message = message
+
+
+def load_project(project_dir):
+    """Parse Dynamo.toml into a dict, or return (None, diagnostics)."""
+    diags = []
+    if tomllib is None:
+        diags.append(Diagnostic("error", "python3 tomllib is unavailable; "
+                                "cannot parse Dynamo.toml"))
+        return None, diags
+    path = os.path.join(project_dir, PROJECT_FILE)
+    if not os.path.isfile(path):
+        diags.append(Diagnostic("error", "%s not found" % PROJECT_FILE))
+        return None, diags
+    try:
+        with open(path, "rb") as f:
+            return tomllib.load(f), diags
+    except tomllib.TOMLDecodeError as exc:
+        diags.append(Diagnostic("error", "TOML parse error: %s" % exc))
+        return None, diags
+
+
+def validate_schema(doc, diags):
+    """Validate the parsed TOML (as JSON) against the pinned schema."""
+    if jsonschema is None:
+        diags.append(Diagnostic("error",
+                    "python3 jsonschema is unavailable; schema validation "
+                    "skipped (documented limitation of the TOML->JSON bridge)"))
+        return False
+    try:
+        with open(SCHEMA_PATH, "r", encoding="utf-8") as f:
+            schema = json.load(f)
+    except (OSError, json.JSONDecodeError) as exc:
+        diags.append(Diagnostic("error", "cannot load pinned schema: %s" % exc))
+        return False
+    validator = jsonschema.Draft202012Validator(schema)
+    failed = False
+    for error in sorted(validator.iter_errors(doc), key=lambda e: list(e.path)):
+        where = "/".join(str(p) for p in error.path) or "<root>"
+        diags.append(Diagnostic("error", "schema: %s: %s" % (where, error.message)))
+        failed = True
+    return not failed
+
+
+def project_path_exists(project_dir, rel):
+    return os.path.isfile(os.path.join(project_dir, rel))
+
+
+def check_references(doc, project_dir, diags):
+    """Every referenced control-plane file must exist; data-plane globs
+    must match at least one file."""
+    ok = True
+    for section, key in REQUIRED_PATH_KEYS:
+        rel = doc.get(section, {}).get(key)
+        if isinstance(rel, str) and not project_path_exists(project_dir, rel):
+            diags.append(Diagnostic("error", "%s.%s: referenced file not "
+                                    "found: %s" % (section, key, rel)))
+            ok = False
+    facets = doc.get("facets", {})
+    for facet in FACET_KEYS:
+        for rel in facets.get(facet) or []:
+            if not project_path_exists(project_dir, rel):
+                diags.append(Diagnostic("error", "facets.%s: referenced "
+                                        "file not found: %s" % (facet, rel)))
+                ok = False
+    data_plane = doc.get("data_plane", {})
+    homo = data_plane.get("homoiconic")
+    if isinstance(homo, str) and not project_path_exists(project_dir, homo):
+        diags.append(Diagnostic("error", "data_plane.homoiconic: referenced "
+                                "file not found: %s" % homo))
+        ok = False
+    for key in ("schemas", "documents"):
+        pattern = data_plane.get(key)
+        if isinstance(pattern, str):
+            matches = [m for m in glob.glob(os.path.join(project_dir, pattern))
+                       if os.path.isfile(m)]
+            if not matches:
+                diags.append(Diagnostic("error", "data_plane.%s: glob %r "
+                                        "matches no files" % (key, pattern)))
+                ok = False
+            elif key == "schemas":
+                bad = [m for m in matches if not m.endswith(".schema.json")]
+                for m in bad:
+                    diags.append(Diagnostic("error", "data_plane.schemas: "
+                                            "matched file lacks the "
+                                            ".schema.json suffix: %s"
+                                            % os.path.relpath(m, project_dir)))
+                    ok = False
+    return ok
+
+
+def find_contract_validator():
+    candidates = []
+    env = os.environ.get("DYNAMO_CONTRACT_VALIDATOR")
+    if env:
+        candidates.append(env)
+    candidates.extend(CONTRACT_VALIDATOR_CANDIDATES)
+    # Worker B's build.sh default output (session scratch dir).
+    candidates.append("/mnt/warble/tempdir/opencode/dynamo-build/dynamo-validate")
+    for candidate in candidates:
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return candidate
+    return None
+
+
+def run_contract_validator(project_dir, diags):
+    """Invoke the data-plane contract validator if present; degrade
+    gracefully if it has not been built yet."""
+    validator = find_contract_validator()
+    if validator is None:
+        diags.append(Diagnostic("note",
+                    "contract validator not found (tried tools/"
+                    "contract-validate and tools/validator/"
+                    "dynamo-validate); data-plane validation skipped"))
+        return True
+    proc = subprocess.run([validator, "--project", project_dir],
+                          capture_output=True, text=True)
+    for line in (proc.stdout or "").splitlines():
+        diags.append(Diagnostic("error" if proc.returncode else "note", line))
+    if proc.returncode == 1:
+        diags.append(Diagnostic("error", "contract validator reported "
+                                "data-plane validation failures"))
+        return False
+    if proc.returncode not in (0, 1):
+        diags.append(Diagnostic("error", "contract validator failed with "
+                                "exit code %d (usage/environment error)"
+                                % proc.returncode))
+        return False
+    return True
+
+
+def check_project(project_dir, out):
+    doc, diags = load_project(project_dir)
+    ok = doc is not None
+    if doc is not None:
+        ok = validate_schema(doc, diags) and ok
+        ok = check_references(doc, project_dir, diags) and ok
+        ok = run_contract_validator(project_dir, diags) and ok
+        bench = doc.get("benchmark", {})
+        if bench.get("enabled"):
+            diags.append(Diagnostic("note",
+                        "benchmark.enabled is true; measurement is opt-in "
+                        "only (docs/07-benchmarking.md)"))
+    status = "PASS" if ok else "FAIL"
+    print("dynamo check: %s: %s" % (status, project_dir))
+    for d in diags:
+        print("  %s: %s" % (d.severity, d.message))
+    return ok
+
+
+def verb_init(args):
+    if not os.path.isfile(INIT_BINARY):
+        print("dynamo init: error: %s not found; build it first with "
+              "driver/build.sh" % INIT_BINARY, file=sys.stderr)
+        return 1
+    cmd = [INIT_BINARY] + args
+    return subprocess.run(cmd).returncode
+
+
+def verb_check(args):
+    dirs = args if args else ["."]
+    ok = True
+    for d in dirs:
+        if not os.path.isdir(d):
+            print("dynamo check: FAIL: %s: not a directory" % d)
+            ok = False
+            continue
+        ok = check_project(d, sys.stdout) and ok
+    return 0 if ok else 1
+
+
+def main(argv):
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(USAGE)
+        return 0
+    verb, args = argv[0], argv[1:]
+    if verb == "init":
+        return verb_init(args)
+    if verb == "check":
+        return verb_check(args)
+    if verb in PLANNED_VERBS:
+        print("dynamo %s: planned but not implemented in this revision "
+              "(docs/03-defining-an-ir.md section 3.7)" % verb, file=sys.stderr)
+        return 2
+    print("dynamo: unknown verb '%s'" % verb, file=sys.stderr)
+    print(USAGE, file=sys.stderr)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

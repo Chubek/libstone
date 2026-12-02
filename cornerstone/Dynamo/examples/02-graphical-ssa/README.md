@@ -22,6 +22,7 @@ the result is a proof-carrying certificate with an explicit verdict.
 | `contracts/refinement.smt2` | The SMT-LIB2 obligation. |
 | `contracts/certificate.schema.json`, `certificate.json` | Proof-carrying output with `verdict: unknown`. |
 | `contracts/program.before.json`, `program.after.json` | The two graph endpoints of the obligation. |
+| `contracts/program.schema.json` | Schema governing both graph endpoints. |
 
 ## Pebbles bound
 

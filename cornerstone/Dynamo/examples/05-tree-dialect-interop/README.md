@@ -16,8 +16,9 @@ adapter translates contracts; it does not reimplement the Pebble's algorithm.
 | `facets/ir.tree.lua` | Operators, widths, traits and structural invariants. |
 | `facets/analysis.tree.lua` | Known-bits, interval and congruence domains. |
 | `facets/rewrite.tree.lua` | Equality-saturation rules, limits and extraction objective. |
-| `contracts/operators.schema.json` | Schema for the operator table. |
+| `contracts/operators.schema.json` | Schema for the operator table (also governs the YAML canonical JSON view). |
 | `contracts/operators.yaml` | The operator table in YAML. |
+| `contracts/cost.schema.json` | Schema for the cost table's canonical JSON view. |
 | `contracts/cost.csv` | Multidimensional cost contract used by extraction. |
 
 ## Pebbles bound

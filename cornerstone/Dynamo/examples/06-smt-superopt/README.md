@@ -20,6 +20,7 @@ solver reasons; Dynamo orchestrates the search.
 | `facets/proof.superopt.lua` | Obligation, verdicts, `accept_only: proved`. |
 | `contracts/grammar.schema.json`, `grammar.json` | The bounded instruction grammar. |
 | `contracts/equivalence.smt2` | The equivalence obligation. |
+| `contracts/objective.schema.json` | Schema for the optimization objective. |
 | `contracts/objective.yaml` | Weighted multidimensional cost objective. |
 
 ## Pebbles bound
