@@ -45,7 +45,7 @@ rejected with a categorized `unsupported` error.
 | 9 | `define-fun` | S / U | Nonrecursive definitions with sort-checked parameters: all-Bool fragment, plus `Bool` and 1–64-bit `(_ BitVec n)` parameters under `QF_BV`. QF_BV calls expand into simultaneous `let`s. QF_LIA definitions, QF_BV recursion and widths above 64 are unsupported. |
 | 10 | `define-fun-rec` | S / U | One active Boolean definition. If bounded unfolding cannot establish a total interpretation, the check is inconclusive. |
 | 11 | `define-funs-rec` | P | Typed syntax only. |
-| 12 | `define-sort` | S / U | Sort aliases under the Boolean fragment only. |
+| 12 | `define-sort` | S / U | Scoped, parameterized aliases of supported sorts in the Boolean, `QF_BV` and `QF_LIA` fragments. |
 | 13 | `echo` | S | Returns the string literal with doubled quotes. |
 | 14 | `exit` | S | Resets all state and marks the session exited; later commands are errors. |
 | 15 | `get-assertions` | S | Requires `:produce-assertions`. |
@@ -127,7 +127,8 @@ unrecognized keyword produces a categorized `unsupported` error.
 | Core Boolean connectives (`not`, `and`, `or`, `xor`, `=>`, `=`, `distinct`, `ite`, `true`, `false`) | S with binary declarations and the standard n>2 associative/chainable/pairwise sugar; `=>` is right-associative. Zero/one-argument `and`/`or`/`xor`/`distinct` are documented identity extensions in the Boolean fragment only — D15. |
 | Simultaneous `let`, lexical shadowing, nonrecursive Boolean `define-fun` | S in the Boolean fragment. An empty binding list is a documented extension there only — D15; the QF_BV tape keeps the standard one-or-more binding grammar. |
 | Simultaneous `let` and nonrecursive Bool/BV `define-fun` | S in `QF_BV`; QF_BV recursion and QF_LIA definitions are unsupported. |
-| Sorted terms, attributes, qualified/indexed identifiers, annotations, `match`, `par`, quantifiers, recursive definitions | Parsed into typed syntax; execution is unsupported. |
+| Result-sort qualifiers `(as identifier sort)` | S in `QF_BV` for supported identifiers (including indexed identifiers), constants and function applications; execution checks the actual result sort. |
+| `match`, `par`, quantifiers, mutually recursive definitions | Parsed into typed syntax; execution is unsupported. |
 | `Bool` and 1–64-bit `(_ BitVec n)` sorts through `Session`; the extended BV API accepts up to 128 bits | S. Strict single-sort operand typing; `(_ bvN w)` denotes `N mod 2^w`, `#b`/`#x` retain exact digit-count width, and widths above the caps are unsupported rather than silently truncated. |
 | `Int` with `+`, `-`, signed numeral multiplication, `<=`, `<`, `>=`, `>`, `=`, `distinct` and integer literals under `QF_LIA` | S for conjunctions (including after lowering negation) whose finite bounds are derivable from single-variable comparisons. Unbounded dimensions can produce a validated SAT witness but exhaustion of a guessed box is inconclusive unless the inferred bounds contradict each other. |
 | `declare-sort`, `define-sort`, one active `define-fun-rec` with bounded unfolding | S in the Boolean fragment. |
@@ -213,7 +214,8 @@ exposes a borrowed diagnostic; direct `Session::execute` throws — see D9.
   silently accepted. `ALL` remains Boolean-only.
 - **D4 — recursive definitions and sorts are partial.** One active
   `define-fun-rec` with bounded unfolding, `declare-sort` and `define-sort` are
-  supported for the Boolean fragment. A standalone `datatypes.hpp` now decides
+  supported for the Boolean fragment. `define-sort` is also executable in
+  `QF_BV` and `QF_LIA` for their supported sorts. A standalone `datatypes.hpp` now decides
   a ground constructor/tester/selector theory over mutually recursive
   algebraic datatypes (injectivity, disjointness, occurs-check), but it is not
   reachable from `Session`. Executable non-Boolean sorts and sort declarations
@@ -268,6 +270,26 @@ exposes a borrowed diagnostic; direct `Session::execute` throws — see D9.
   composition, and script-level reachability of these fragments remain open.
 
 ## 7. Verification evidence
+
+### Sort aliases and qualified identifiers
+
+- Clang 22.1.8: `cmake -S headstone/SMTLIB2 -B build/clang -DCMAKE_CXX_COMPILER=clang++`,
+  build, then `ctest --test-dir build/clang --output-on-failure`: **28/28 passed**.
+  `tests/session.cpp` covers composed parameter projections, unused malformed
+  sort arguments, indexed identifiers, mismatched qualifications, function
+  parameters, named terms and scope rollback. The session test also passed
+  with Clang `-fsanitize=address,undefined -fno-sanitize-recover=all`
+  (`ASAN_OPTIONS=detect_leaks=0`).
+- From `headstone/SMTLIB2`, build the CLI with
+  `clang++ -std=c++17 -Iinclude -DSMTLIB2_CLI -x c++ include/smtlib2/smtlib2.hpp -o CLI`.
+  `python3 tests/sort_reference.py ./CLI z3` compared the strict CLI with
+  Z3 5.0.0: **192/192 check-sat responses matched** across 64 scripts
+  covering widths 1–64. Both solvers also returned `sat` for
+  `third_party/satie/examples/Frontends/sample.smt2` (the repository's ten
+  tracked `.smt2` files have identical contents).
+- These are fragment tests, not an official SMT-COMP benchmark run. The
+  64-bit Session width limit, restricted LIA execution, and unsupported
+  general UF/datatype/quantifier and theory combinations remain.
 
 The strict syntax/protocol and integer arithmetic changes passed all 14 GCC
 Debug CTests, including installed CLI/REPL tests for strict syntax and file

@@ -37,6 +37,10 @@ claim; see `CONFORMANCE.md` for the normative basis and the authoritative
 command, option and deviation matrix and `README.md` for the supported subset.
 The C++17 header-only foundation covers bounded Boolean and `QF_BV` fragments
 and a subset of `QF_LIA` conjunctions.
+`Session` resolves scoped `define-sort` aliases, including parameter projections,
+in signatures across the supported logics. In `QF_BV`, an `(as identifier sort)`
+qualifier checks the actual result sort before execution. An alias cannot
+enable a sort outside the selected fragment.
 
 The lexer validates token categories and carries byte-based spans. Delimited
 text and comments preserve non-ASCII bytes by default; `TextEncoding::utf8`

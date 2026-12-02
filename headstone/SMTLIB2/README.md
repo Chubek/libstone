@@ -59,6 +59,11 @@ A declared logic is validated against the sorts and operators it admits;
 `Session(SyntaxMode::smtlib26)` enables both the strict grammar and explicit
 logic selection.
 `ALL` currently selects only the Boolean fragment.
+`define-sort` aliases can be nested and parameterized. For example, in
+`QF_BV`, `(define-sort Byte () (_ BitVec 8))` makes `Byte` usable in
+declarations, function signatures and result-sort qualifiers such as
+`((as bvadd Byte) x #x01)`. In `QF_LIA`, an alias of `Int` can be used
+where an integer constant is declared.
 The Boolean solver translates `not`, `and`,
 `or`, `xor`, `=>`, `=`, `distinct`, and `ite` to CNF and runs bounded,
 deterministic DPLL. Core operators use the standard binary declarations and
