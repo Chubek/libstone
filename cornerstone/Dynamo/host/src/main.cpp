@@ -40,6 +40,7 @@ struct Request {
     std::string program_json;
     std::optional<std::string> candidate_json;
     std::optional<std::string> invariants_json;
+    bool allow_lua_invariants = false;
 };
 
 Request read_request(bool require_program)
@@ -97,8 +98,14 @@ Request read_request(bool require_program)
             throw std::runtime_error("invalid driver request: invariants must contain the contract JSON text");
         invariants = request["invariants"].asString();
     }
+    bool allow_lua = false;
+    if (request.isMember("allow_lua_invariants")) {
+        if (!invariants || !request["allow_lua_invariants"].isBool())
+            throw std::runtime_error("invalid driver request: allow_lua_invariants requires invariants and a boolean");
+        allow_lua = request["allow_lua_invariants"].asBool();
+    }
     return {std::move(project), std::move(contract), std::move(project_root),
-            std::move(program), std::move(candidate), std::move(invariants)};
+            std::move(program), std::move(candidate), std::move(invariants), allow_lua};
 }
 
 Json::Value describe(const dynamo::FacetDescriptor &facet)
@@ -257,11 +264,11 @@ Json::Value verify_program(const dynamo::Model &model, std::string_view program_
 }
 
 int verify_invariants(const dynamo::Model &model, std::string_view program_json,
-                      std::string_view contract_json)
+                      std::string_view contract_json, bool allow_lua)
 {
     const auto contract = dynamo::parse_invariants_contract(contract_json);
     const auto program = dynamo::parse_ssa_program(program_json);
-    const auto results = dynamo::evaluate_invariants(model, program, contract);
+    const auto results = dynamo::evaluate_invariants(model, program, contract, {allow_lua});
     Json::Value response(Json::objectValue);
     response["kind"] = "ssa-invariants";
     response["name"] = model.name();
@@ -517,7 +524,8 @@ int main(int argc, char **argv)
             if (request.invariants_json) {
                 if (is_rewrite || request.candidate_json)
                     throw std::invalid_argument("--invariants cannot be used with --rewrite or --against");
-                return verify_invariants(model, request.program_json, *request.invariants_json);
+                return verify_invariants(model, request.program_json, *request.invariants_json,
+                                         request.allow_lua_invariants);
             }
             dynamo::validate_invariants_contract(model, {model.name(), {}});
             if (is_rewrite) {

@@ -115,6 +115,49 @@
             "additionalProperties": false,
             "required": [
               "name",
+              "kind",
+              "params"
+            ],
+            "properties": {
+              "name": {
+                "allOf": [
+                  {
+                    "$ref": "#/definitions/name"
+                  },
+                  {
+                    "not": {
+                      "enum": [
+                        "single_assignment",
+                        "dominance",
+                        "type_consistency",
+                        "valid_control_flow"
+                      ]
+                    }
+                  }
+                ]
+              },
+              "kind": {
+                "const": "lua_predicate"
+              },
+              "params": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": [
+                  "source"
+                ],
+                "properties": {
+                  "source": {
+                    "$ref": "#/definitions/name"
+                  }
+                }
+              }
+            }
+          },
+          {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "name",
               "kind"
             ],
             "properties": {
@@ -150,7 +193,8 @@
                         "every_block_reachable",
                         "single_return_block",
                         "uniform_return_width",
-                        "acyclic_control_flow"
+                        "acyclic_control_flow",
+                        "lua_predicate"
                       ]
                     }
                   }
