@@ -86,7 +86,10 @@ At this moment, the crown jewel of libstone is `cornerstone/Cephyr`, a *fully IS
 
 A 'Pebble' in libstone terminology refers to all the directories at the 
 root ending in *stone. Their names are sometimes semantic (for example, `headstone`)
-is dedicated to constructing header-only libraries and languages. 
+is dedicated to constructing header-only libraries and languages. The
+[PEBBLES.yaml](PEBBLES.yaml) manifest inventories every Pebble and notable
+sub-Pebble: what it does, its creed, its state of completion, its features and
+its usages with examples. 
 
 
 ## Building libstone
