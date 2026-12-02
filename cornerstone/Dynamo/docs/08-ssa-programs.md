@@ -141,6 +141,7 @@ terminators.
 | `const-prop` | Replaces ordinary operand references to earlier same-block `const` results with their typed literals, including in `copy`, arithmetic, equality, branch conditions and returns. Definitions remain for a later `rooted-dce`. Phi incoming values and uses in other blocks are left alone. |
 | `algebraic` | Replaces `x + 0`, `x - 0` and `x * 1` with `copy x`, `x * 0` with `const 0`, and `eq(x, x)` with `const 1`. Arithmetic identities require a right-hand literal of the result type; equality requires identical operands of the same type and an `i1` result. |
 | `cse` | Deletes a repeated pure `const`, `copy`, `add`, `sub`, `mul` or `eq` in one block and redirects its uses to the earlier result. Matches require the same operation, result type and ordered operand references or typed immediates. No commutative matching, phi matching, instruction reordering or expression matching across blocks. |
+| `loop-algebraic` | Applies the `algebraic` identities only in reachable cyclic blocks, checked by the separate structural rule below. Runs exclusively, with no SMT comparison. |
 
 The `const-fold` and `const-prop` knowledge is deliberately local: neither uses
 constants from another block, even when they dominate the use. All passes only
@@ -199,7 +200,8 @@ the unused zero and one. The final candidate retains `first = x + 2`,
 `sum = first + first`, and `ret sum`; `removed` is 6. The per-pass `changed`
 counts are 2, 2, 1, 3 and 2, respectively.
 
-The `ssa-rewrite` report has `status`, `rule` (the comma-joined pass list),
+For pipelines of the first six passes, the `ssa-rewrite` report has `status`,
+`rule` (the comma-joined pass list),
 `passes` (one `{pass, changed}` entry per named pass), `removed`,
 `source_diagnostics`, `candidate_diagnostics`, `result` (proof), and
 `candidate`. `changed` counts instructions a pass folded, propagated or
@@ -222,6 +224,47 @@ This is a proof limit, not a counterexample to the rewrite identities.
 C++ hosts use `dynamo::rewrite_ssa_pipeline` for any pass list and
 `dynamo::rewrite_ssa_rooted_dce` for the single-pass case, from
 [`<dynamo/ssa_rewrite.hpp>`](../host/include/dynamo/ssa_rewrite.hpp).
+
+### A checked structural rule for loops
+
+`--rewrite loop-algebraic` applies the five `algebraic` identities above only
+inside cyclic CFG blocks. Firestone's strongly connected components identify
+these blocks, including singleton components with a self-edge. The supported
+CFGs have every block reachable from entry and pass the SSA verifier's bounds
+(256 blocks, 4,096 parameters and instructions combined). Self-loops, nested
+loops, multiple entries to a cyclic region, multiple exits, and nonterminating
+loops are supported. Acyclic blocks are left alone. There is no unrolling,
+trip-count assumption, invariant inference, code motion or concrete execution.
+
+A separate checker verifies both endpoints and compares all records. It permits
+only an in-place replacement of `x + 0`, `x - 0`, or `x * 1` by `copy x`,
+`x * 0` by a typed `const 0`, or `eq(x, x)` by `const 1 : i1`, in a cyclic
+block. Result IDs and types, instruction counts and order, all other operands,
+phi incoming edges, terminators, block order and IDs, entry, IR and positional
+parameters must remain identical. Constants must be typed literals; the
+checker does not infer a constant from an SSA name. Unsupported changes fail
+the check.
+
+The proof condition is local equality of total operations under the fixed
+modular integer semantics. Starting from equal inputs at the same instruction,
+each checked replacement writes the same value to the same result. Unchanged
+phi groups select equal incoming values simultaneously, and unchanged
+terminators take the same edge or return the same value. Induction over
+execution steps therefore preserves the entire value state and control flow
+for any number of iterations, as well as termination or divergence. Instruction
+counts are unchanged, so evaluator step budgets are preserved too. Finite test
+executions are not used as a proof of loop equivalence.
+
+A changed result has `status: "certified"`, `result: null`, `removed: 0`, and
+`certificate: {"rule": "loop-algebraic.v1", "checked": N}`, where N counts
+the replacements independently checked against the original source. This is a
+checked structural rule, distinct from an SMT-LIB2 `proved` verdict. The C++
+`check_ssa_loop_algebraic` API recomputes this evidence from the endpoints;
+certificate metadata alone is not evidence. A failed check releases no
+candidate. A no-op is `unchanged` with no certificate. Repeating
+`loop-algebraic` is allowed; mixing it with other passes is refused with
+`unknown` and no candidate. Existing passes and `--against` retain their
+acyclic SMT bounds and never release a candidate on `unknown`.
 
 ## Evaluating one input
 

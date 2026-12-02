@@ -408,9 +408,9 @@ void test_unchanged_and_unknown(const Model &model) {
 
 void test_pass_catalogue() {
     const auto names = ssa_rewrite_pass_names();
-    check(names.size() == 6 && names[0] == "rooted-dce" && names[1] == "const-fold" &&
+    check(names.size() == 7 && names[0] == "rooted-dce" && names[1] == "const-fold" &&
               names[2] == "copy-prop" && names[3] == "const-prop" &&
-              names[4] == "algebraic" && names[5] == "cse",
+              names[4] == "algebraic" && names[5] == "cse" && names[6] == "loop-algebraic",
           "pass catalogue is stable");
     for (const auto name : names)
         check(is_ssa_rewrite_pass(name), "all catalogued passes are accepted");

@@ -45,6 +45,7 @@ add_library(ldynamo STATIC
   src/ssa_compare.cpp
   src/ssa_evaluate.cpp
   src/ssa_parse.cpp
+  src/ssa_loop_rewrite.cpp
   src/ssa_rewrite.cpp
   src/ssa_verify.cpp
   src/stack_vm.cpp
@@ -172,6 +173,11 @@ if(BUILD_TESTING)
   target_link_libraries(dynamo-ssa-rewrite-test PRIVATE ldynamo)
   add_test(NAME dynamo.ssa-rewrite COMMAND dynamo-ssa-rewrite-test "${graphical_example}")
   set_tests_properties(dynamo.ssa-rewrite PROPERTIES TIMEOUT 30)
+
+  add_executable(dynamo-ssa-loop-rewrite-test tests/ssa_loop_rewrite_test.cpp)
+  target_link_libraries(dynamo-ssa-loop-rewrite-test PRIVATE ldynamo)
+  add_test(NAME dynamo.ssa-loop-rewrite COMMAND dynamo-ssa-loop-rewrite-test "${graphical_example}")
+  set_tests_properties(dynamo.ssa-loop-rewrite PROPERTIES TIMEOUT 30)
 
   add_executable(dynamo-ssa-evaluate-test tests/ssa_evaluate_test.cpp)
   target_link_libraries(dynamo-ssa-evaluate-test PRIVATE ldynamo)

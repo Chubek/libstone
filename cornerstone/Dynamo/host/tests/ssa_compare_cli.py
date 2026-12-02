@@ -215,12 +215,46 @@ def comparison_cli(driver, example, scratch):
     ], exhausted
     proof_budget.unlink()
 
+    # Loop rewriting has a separate checked structural result, never an SMT
+    # proved verdict. The source and emitted candidate both remain contracts.
+    loop = contracts / "ssa.loop-algebraic.json"
+    original_loop = loop.read_bytes()
+    loop_result = rewrite(loop, "loop-algebraic", "loop-algebraic")
+    assert loop_result["status"] == "certified" and loop_result["result"] is None, loop_result
+    assert loop_result["certificate"] == {"rule": "loop-algebraic.v1", "checked": 4}, loop_result
+    assert loop_result["removed"] == 0 and loop_result["passes"] == [
+        {"pass": "loop-algebraic", "changed": 4},
+        {"pass": "loop-algebraic", "changed": 0},
+    ], loop_result
+    assert not loop_result["source_diagnostics"] and not loop_result["candidate_diagnostics"], loop_result
+    loop_candidate = loop_result["candidate"]
+    assert loop_candidate["blocks"][0]["instructions"][0]["op"] == "add", loop_result
+    assert [i["op"] for i in loop_candidate["blocks"][2]["instructions"]] == [
+        "copy", "sub", "copy", "const", "const", "jump"
+    ], loop_result
+    generated_loop = contracts / "ssa.loop-result.json"
+    generated_loop.write_text(json.dumps(loop_candidate), encoding="utf-8")
+    valid_loop = json.loads(run("--program", generated_loop, project))
+    assert valid_loop["valid"], valid_loop
+    report(compare(loop, generated_loop, status=1), "unknown")
+    loop_noop = rewrite(generated_loop, "loop-algebraic")
+    assert loop_noop["status"] == "unchanged" and loop_noop["candidate"] is None, loop_noop
+    assert loop_noop["result"] is None and "certificate" not in loop_noop, loop_noop
+    for pipeline in (("algebraic",), ("loop-algebraic", "copy-prop"),
+                     ("rooted-dce", "loop-algebraic")):
+        refused = rewrite(loop, *pipeline, status=1)
+        assert refused["status"] == "rejected" and refused["result"]["verdict"] == "unknown", refused
+        assert refused["candidate"] is None and refused["removed"] == 0, refused
+        assert "certificate" not in refused, refused
+    assert loop.read_bytes() == original_loop
+    generated_loop.unlink()
+
     # Both the general usage and verify-specific help list every new pass.
     for args in (("--help",), ("verify", "--help")):
         help_result = subprocess.run([driver, *args], cwd=cwd, env=env,
                                      capture_output=True, text=True, timeout=30)
         assert help_result.returncode == 0, help_result
-        for name in ("const-prop", "algebraic", "cse"):
+        for name in ("const-prop", "algebraic", "cse", "loop-algebraic"):
             assert name in help_result.stdout, help_result
 
     run("--program", optimize, "--rewrite", "const-fold,no-such-pass", project,

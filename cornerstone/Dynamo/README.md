@@ -17,7 +17,10 @@ supplies measurements.
 > programs, evaluates project-defined structural invariants from a validated
 > contract, and runs a proved rewrite pipeline (`rooted-dce`, `const-fold`,
 > `copy-prop`, `const-prop`, `algebraic`, `cse`) that releases a candidate only
-> after structural verification and a return-value proof. It also discharges
+> after structural verification and a return-value proof.
+> `loop-algebraic` separately rewrites identities in cyclic blocks using a
+> checked structural certificate (`certified`), without an SMT verdict.
+> The verifier also discharges
 > explicit SMT-LIB2 obligations, executes stack- and register-VM programs under
 > a budget (the stack VM includes bounded control flow), and lifts a decoded
 > acyclic register program to verified SSA. A bounded
