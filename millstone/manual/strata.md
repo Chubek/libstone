@@ -8,7 +8,7 @@ dependent compatibility headers form one group in a shared stratum.
 All dependencies outside a group must be in a lower stratum.
 These are integration layers, not standards-conformance or security ratings.
 
-Inventory: 2301 headers, 2805 direct dependency edges.
+Inventory: 2309 headers, 2818 direct dependency edges.
 
 Headers without a manifest manual entry are shown without links; inclusion here
 does not register a header for release or for foreign-language bindings.
@@ -20,7 +20,7 @@ Compatibility group: `immgtk-drawlist`, `immgtk-drawlist-bridge`.
 
 Compatibility group: `parsec`, `peg`.
 
-## Stratum 0 (617 modules)
+## Stratum 0 (618 modules)
 
 | Module | Direct dependencies |
 | --- | --- |
@@ -515,6 +515,7 @@ Compatibility group: `parsec`, `peg`.
 | [tsl](mulib-tsl.md) | none |
 | [tsv](mulib-tsv.md) | none |
 | [typecore](mulib-typecore.md) | none |
+| [typeinfer-core](mulib-typeinfer-core.md) | none |
 | [typesystem](mulib-typesystem.md) | none |
 | [uefi](mulib-uefi.md) | none |
 | [uip-arp-cache](mulib-uip-arp-cache.md) | none |
@@ -642,7 +643,7 @@ Compatibility group: `parsec`, `peg`.
 | [zoneindex](mulib-zoneindex.md) | none |
 | [zorder](mulib-zorder.md) | none |
 
-## Stratum 1 (558 modules)
+## Stratum 1 (564 modules)
 
 | Module | Direct dependencies |
 | --- | --- |
@@ -1146,6 +1147,12 @@ Compatibility group: `parsec`, `peg`.
 | [typecontext](mulib-typecontext.md) | `typecore` |
 | [typefuzz](mulib-typefuzz.md) | `typecore` |
 | [typeincremental](mulib-typeincremental.md) | `typecore` |
+| [typeinfer-bidirectional](mulib-typeinfer-bidirectional.md) | `typeinfer-core` |
+| [typeinfer-flow](mulib-typeinfer-flow.md) | `typeinfer-core` |
+| [typeinfer-hm](mulib-typeinfer-hm.md) | `typeinfer-core` |
+| [typeinfer-inhabit](mulib-typeinfer-inhabit.md) | `typeinfer-core` |
+| [typeinfer-subtype](mulib-typeinfer-subtype.md) | `typeinfer-core` |
+| [typeinfer-unify](mulib-typeinfer-unify.md) | `typeinfer-core` |
 | [typeinspect](mulib-typeinspect.md) | `typecore` |
 | [typeparallel](mulib-typeparallel.md) | `typecore` |
 | [typeplugin](mulib-typeplugin.md) | `typecore` |
@@ -1205,7 +1212,7 @@ Compatibility group: `parsec`, `peg`.
 | [xlib](mulib-xlib.md) | `dynload` |
 | [xml](mulib-xml.md) | `strbuf`, `utf8` |
 
-## Stratum 2 (418 modules)
+## Stratum 2 (419 modules)
 
 | Module | Direct dependencies |
 | --- | --- |
@@ -1572,6 +1579,7 @@ Compatibility group: `parsec`, `peg`.
 | [timing-spef](engineering-kernels.md) | `graph-core` |
 | [tree_parsing](mulib-tree_parsing.md) | `ast` |
 | [tui](mulib-tui.md) | `terminfo`, `termkey`, `vterm` |
+| [typeinfer](mulib-typeinfer.md) | `typeinfer-bidirectional`, `typeinfer-core`, `typeinfer-flow`, `typeinfer-hm`, `typeinfer-inhabit`, `typeinfer-subtype`, `typeinfer-unify` |
 | [unibreak](mulib-unibreak.md) | `uniproc` |
 | [uniname](mulib-uniname.md) | `uniproc` |
 | [ustack](mulib-ustack.md) | `uip-arp`, `uip-arp-cache`, `uip-ethernet`, `uip-icmp`, `uip-ipv4`, `uip-udp` |

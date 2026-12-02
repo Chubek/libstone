@@ -1,3 +1,11 @@
+#define MULIB_IMPL_TYPEINFER_BIDIRECTIONAL
+#define MULIB_IMPL_TYPEINFER_CORE
+#define MULIB_IMPL_TYPEINFER_FLOW
+#define MULIB_IMPL_TYPEINFER_HM
+#define MULIB_IMPL_TYPEINFER_INHABIT
+#define MULIB_IMPL_TYPEINFER_SUBTYPE
+#define MULIB_IMPL_TYPEINFER_UNIFY
+#define MULIB_IMPL_TYPEINFER
 #define MULIB_IMPL_KRONVM
 #define MULIB_IMPL_EVTSCHED
 #define MULIB_IMPL_PROCESS_STREAM
@@ -2600,3 +2608,11 @@
 #include "mulib-workspace-fs.h"
 #include "mulib-evtsched.h"
 #include "mulib-kronvm.h"
+#include "mulib-typeinfer-bidirectional.h"
+#include "mulib-typeinfer-core.h"
+#include "mulib-typeinfer-flow.h"
+#include "mulib-typeinfer-hm.h"
+#include "mulib-typeinfer-inhabit.h"
+#include "mulib-typeinfer-subtype.h"
+#include "mulib-typeinfer-unify.h"
+#include "mulib-typeinfer.h"

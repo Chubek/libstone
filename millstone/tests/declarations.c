@@ -1296,4 +1296,12 @@
 #include "mulib-workspace-fs.h"
 #include "mulib-evtsched.h"
 #include "mulib-kronvm.h"
+#include "mulib-typeinfer-bidirectional.h"
+#include "mulib-typeinfer-core.h"
+#include "mulib-typeinfer-flow.h"
+#include "mulib-typeinfer-hm.h"
+#include "mulib-typeinfer-inhabit.h"
+#include "mulib-typeinfer-subtype.h"
+#include "mulib-typeinfer-unify.h"
+#include "mulib-typeinfer.h"
 int main(void) { return 0; }
