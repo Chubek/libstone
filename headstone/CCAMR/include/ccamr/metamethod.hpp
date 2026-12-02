@@ -107,6 +107,14 @@ struct MetamethodHost {
 
     /// Invoke `fn` with `args`; used for every metamethod call.
     virtual Value call(const Value& fn, std::span<const Value> args, Span where) = 0;
+    virtual Value invoke(MetaEvent, const Value& fn, std::span<const Value> args, Span where) {
+        return call(fn, args, where);
+    }
+    virtual bool compare(MetaEvent event, const Value& fn, const Value& a, const Value& b, Span where,
+                         bool negate = false) {
+        const std::array<Value, 2> args{{a, b}};
+        return invoke(event, fn, args, where).truthy() != negate;
+    }
 
     /// Embedders may supply their own finalizer error policy.
     virtual void call_finalizer(const Value& fn, const Value& object) {
@@ -183,6 +191,12 @@ inline Value call2(MetamethodHost& host, const Value& fn, const Value& a, const 
     return host.call(fn, std::span<const Value>(args.data(), args.size()), where);
 }
 
+inline Value invoke2(MetamethodHost& host, MetaEvent event, const Value& fn,
+                     const Value& a, const Value& b, Span where) {
+    const std::array<Value, 2> args{{a, b}};
+    return host.invoke(event, fn, args, where);
+}
+
 /// Type name used in error messages; honours a string __name, as Lua does.
 inline std::string type_name(MetamethodHost& host, const Value& value) {
     const Value name = raw_lookup(host, value, MetaEvent::name);
@@ -245,7 +259,7 @@ inline Value metamethod_get(MetamethodHost& host, const Value& object, const Val
         }
         // Only an actual function is called; a table with __call is chained.
         if (host.is_callable(mm))
-            return meta_detail::call2(host, mm, current, key, where);
+            return meta_detail::invoke2(host, MetaEvent::index, mm, current, key, where);
         current = mm;
     }
     throw Error(where, "'__index' chain too long; possible loop");
@@ -275,7 +289,7 @@ inline void metamethod_set(MetamethodHost& host, const Value& object, const Valu
         }
         if (host.is_callable(mm)) {
             const std::array<Value, 3> args{{current, key, value}};
-            (void)host.call(mm, std::span<const Value>(args.data(), args.size()), where);
+            (void)host.invoke(MetaEvent::newindex, mm, args, where);
             return;
         }
         current = mm;
@@ -347,8 +361,7 @@ inline Value metamethod_arith(MetamethodHost& host, ArithOp op, const Value& a,
     Value mm = meta_detail::raw_lookup(host, a, event);
     if (mm.is_nil() && !unary) mm = meta_detail::raw_lookup(host, b, event);
     if (!mm.is_nil())
-        return unary ? meta_detail::call2(host, mm, a, a, where)
-                     : meta_detail::call2(host, mm, a, b, where);
+        return meta_detail::invoke2(host, event, mm, a, unary ? a : b, where);
     const auto& rhs = unary ? names.first : names.second;
     if (bitwise) throw meta_detail::bitwise_error(host, a, unary ? a : b, where, names.first, rhs);
     // Lua's string library handles numeric-string arithmetic in its built-in
@@ -367,7 +380,7 @@ inline Value metamethod_concat(MetamethodHost& host, const Value& a, const Value
     if (raw_ok) return value_concat(a, b, where);
     Value mm = meta_detail::raw_lookup(host, a, MetaEvent::concat);
     if (mm.is_nil()) mm = meta_detail::raw_lookup(host, b, MetaEvent::concat);
-    if (!mm.is_nil()) return meta_detail::call2(host, mm, a, b, where);
+    if (!mm.is_nil()) return meta_detail::invoke2(host, MetaEvent::concat, mm, a, b, where);
     throw meta_detail::concat_error(host, a, b, where, names);
 }
 
@@ -379,11 +392,11 @@ inline Value metamethod_len(MetamethodHost& host, const Value& value, Span where
         return Value(static_cast<std::int64_t>(s->size()));
     if (Table* table = host.as_table(value)) {
         const Value mm = meta_detail::raw_lookup(host, value, MetaEvent::len);
-        if (!mm.is_nil()) return meta_detail::call1(host, mm, value, where);
+        if (!mm.is_nil()) return meta_detail::invoke2(host, MetaEvent::len, mm, value, value, where);
         return Value(static_cast<std::int64_t>(table->raw_len(where)));
     }
     const Value mm = meta_detail::raw_lookup(host, value, MetaEvent::len);
-    if (!mm.is_nil()) return meta_detail::call1(host, mm, value, where);
+    if (!mm.is_nil()) return meta_detail::invoke2(host, MetaEvent::len, mm, value, value, where);
     throw Error(where, "attempt to get length of a " + meta_detail::type_name(host, value) +
                             " value" + diagnostic_detail::variable_suffix(name));
 }
@@ -402,10 +415,12 @@ inline bool metamethod_equal(MetamethodHost& host, const Value& a, const Value& 
     const bool a_table = host.as_table(a) != nullptr;
     const bool b_table = host.as_table(b) != nullptr;
     if (a_table != b_table) return false;
+    if (!a_table && (std::string_view(a.type()) != "userdata" ||
+                     std::string_view(b.type()) != "userdata")) return false;
     Value mm = meta_detail::raw_lookup(host, a, MetaEvent::eq);
     if (mm.is_nil()) mm = meta_detail::raw_lookup(host, b, MetaEvent::eq);
     if (mm.is_nil()) return false;
-    return meta_detail::call2(host, mm, a, b, where).truthy();
+    return host.compare(MetaEvent::eq, mm, a, b, where);
 }
 
 /// `a < b`. Numbers and strings compare raw. Otherwise __lt on a then b is
@@ -417,7 +432,7 @@ inline bool metamethod_less(MetamethodHost& host, const Value& a, const Value& b
         return value_less(a, b, where);
     Value mm = meta_detail::raw_lookup(host, a, MetaEvent::lt);
     if (mm.is_nil()) mm = meta_detail::raw_lookup(host, b, MetaEvent::lt);
-    if (!mm.is_nil()) return meta_detail::call2(host, mm, a, b, where).truthy();
+    if (!mm.is_nil()) return host.compare(MetaEvent::lt, mm, a, b, where);
     throw meta_detail::call_order_error(host, a, b, where);
 }
 
@@ -429,10 +444,10 @@ inline bool metamethod_less_equal(MetamethodHost& host, const Value& a, const Va
         return value_less_equal(a, b, where);
     Value mm = meta_detail::raw_lookup(host, a, MetaEvent::le);
     if (mm.is_nil()) mm = meta_detail::raw_lookup(host, b, MetaEvent::le);
-    if (!mm.is_nil()) return meta_detail::call2(host, mm, a, b, where).truthy();
+    if (!mm.is_nil()) return host.compare(MetaEvent::le, mm, a, b, where);
     mm = meta_detail::raw_lookup(host, b, MetaEvent::lt);
     if (mm.is_nil()) mm = meta_detail::raw_lookup(host, a, MetaEvent::lt);
-    if (!mm.is_nil()) return !meta_detail::call2(host, mm, b, a, where).truthy();
+    if (!mm.is_nil()) return host.compare(MetaEvent::lt, mm, b, a, where, true);
     throw meta_detail::call_order_error(host, a, b, where);
 }
 

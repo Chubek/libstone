@@ -516,7 +516,7 @@ void test_concat_and_len() {
     Object* len_a = host.make_function("lenA", [](const std::vector<Value>&) { return Value(77); });
     set_field(*table_ptr(host, mt_a), "__len", len_a);
     assert(same(metamethod_len(host, table_value(a)), Value(77)));
-    assert(last_log(host) == "lenA(A)");
+    assert(last_log(host) == "lenA(A, A)");
     assert(same(metamethod_len(host, Value("abc")), Value(3)));  // strings bypass __len
     Table plain;
     plain.raw_set_int(1, Value(1));

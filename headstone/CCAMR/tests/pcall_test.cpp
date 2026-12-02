@@ -130,11 +130,11 @@ int main() {
            "local ok, a, b = xpcall(function() return 'x', 'y' end, function() return 'h' end)\n"
            "return tostring(ok) .. '|' .. a .. '|' .. b\n",
            "true|x|y");
-    expect("xpcall handler sees the value and returns several", "pcall.lua",
+    expect("xpcall keeps only the handler's first result", "pcall.lua",
            "local ok, a, b = xpcall(function() error('boom') end,\n"
            "  function(e) return e, 'second' end)\n"
-           "return tostring(ok) .. '|' .. a .. '|' .. b\n",
-           "false|pcall.lua:1: boom|second");
+           "return tostring(ok) .. '|' .. a .. '|' .. tostring(b)\n",
+           "false|pcall.lua:1: boom|nil");
     expect("xpcall handler receives table error value", "pcall.lua",
            "local t = {}\n"
            "local ok, same = xpcall(function() error(t) end, function(e) return e == t end)\n"

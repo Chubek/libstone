@@ -9,15 +9,6 @@
 #include <string>
 #include <vector>
 
-namespace ccamr {
-/// The object model does not exist yet; the test supplies the minimal table
-/// kind the `__ccamr.table.*` seam needs, so table algorithms are exercised
-/// without duplicating production layout in the library.
-struct Object {
-    std::vector<std::pair<Value, Value>> entries;
-};
-}  // namespace ccamr
-
 using namespace ccamr;
 
 static int failures = 0;
@@ -71,64 +62,35 @@ static std::string error_text(F&& f) {
 }
 
 // --- reference table seam --------------------------------------------------
-static std::vector<std::unique_ptr<Object>>& tables() {
-    static std::vector<std::unique_ptr<Object>> pool;
+static std::vector<std::unique_ptr<TableObject>>& tables() {
+    static std::vector<std::unique_ptr<TableObject>> pool;
     return pool;
 }
 static std::string prefix;  // captured print sink output
 
-static Object* table_of(const Value& v) {
-    Object* o = v.as_object();
-    if (o == nullptr) throw Error({}, "seam: not a table");
-    return o;
+static Table& test_table(const Value& v) {
+    Table* table = ccamr::table_of(v);
+    if (!table) throw Error({}, "seam: not a table");
+    return *table;
 }
 static Value tnew(State&, std::span<const Value>, Span) {
-    tables().push_back(std::unique_ptr<Object>(new Object()));
+    tables().push_back(std::make_unique<TableObject>());
     return Value(tables().back().get());
 }
 static Value tget(State&, std::span<const Value> args, Span) {
-    Object* t = table_of(args[0]);
-    for (const auto& e : t->entries)
-        if (raw_equal(e.first, args[1])) return e.second;
-    return Value();
+    return test_table(args[0]).raw_get(args[1]);
 }
 static Value tset(State&, std::span<const Value> args, Span) {
-    Object* t = table_of(args[0]);
-    for (auto& e : t->entries) {
-        if (raw_equal(e.first, args[1])) {
-            if (args[2].is_nil()) {
-                e = t->entries.back();
-                t->entries.pop_back();
-            } else {
-                e.second = args[2];
-            }
-            return args[2];
-        }
-    }
-    if (!args[2].is_nil()) t->entries.emplace_back(args[1], args[2]);
+    test_table(args[0]).raw_set(args[1], args[2], {});
     return args[2];
 }
 static Value tlen(State&, std::span<const Value> args, Span) {
-    Object* t = table_of(args[0]);
-    std::int64_t n = 0;
-    for (;;) {
-        bool found = false;
-        for (const auto& e : t->entries)
-            if (e.first.is_integer() && *e.first.as_integer() == n + 1) found = true;
-        if (!found) break;
-        ++n;
-    }
-    return Value(n);
+    return Value(static_cast<std::int64_t>(test_table(args[0]).raw_len()));
 }
 static Value tnext(State&, std::span<const Value> args, Span) {
-    Object* t = table_of(args[0]);
-    const bool start = args[1].is_nil();
-    bool take_next = start;
-    for (const auto& e : t->entries) {
-        if (take_next) return e.first;
-        if (raw_equal(e.first, args[1])) take_next = true;
-    }
-    return Value();
+    Value key, value;
+    test_table(args[0]).next(args[1], key, value);
+    return key;
 }
 static Value write_sink(State&, std::span<const Value> args, Span) {
     const std::string* s = args[0].as_string();

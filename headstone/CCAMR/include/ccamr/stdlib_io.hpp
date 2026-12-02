@@ -823,6 +823,8 @@ inline ResultList input(State& state, std::span<const Value> args, Span where) {
         detail::set_default(state, kDefaultInput, args[0]);
         return {args[0]};
     }
+    if (!args[0].is_string() && !args[0].is_number())
+        stdlib::detail::type_error(where, "input", 1, "FILE*", args[0].type());
     const std::string path = detail::check_string(args, 0, "input", where);
     detail::check_path_text(where, "io.input", path);
     require_read(state, where, "io.input", path);
@@ -862,6 +864,8 @@ inline ResultList output(State& state, std::span<const Value> args, Span where) 
         detail::set_default(state, kDefaultOutput, args[0]);
         return {args[0]};
     }
+    if (!args[0].is_string() && !args[0].is_number())
+        stdlib::detail::type_error(where, "output", 1, "FILE*", args[0].type());
     const std::string path = detail::check_string(args, 0, "output", where);
     detail::check_path_text(where, "io.output", path);
     require_write(state, where, "io.output", path);
@@ -1186,9 +1190,10 @@ namespace detail {
 /// not raise while unwinding. A second close is a no-op here, unlike an
 /// explicit `f:close()`.
 inline ResultList silent_close(State& state, std::span<const Value> args, Span where) {
-    (void)where;
     methods::FileHandle* file = methods::file_of(arg(args, 0));
-    if (file == nullptr || file->closed || file->fp == nullptr) return {Value(true)};
+    if (file == nullptr)
+        stdlib::detail::type_error(where, "close", 1, "FILE*", stdlib::detail::arg_type(args, 0));
+    if (file->closed || file->fp == nullptr) return {Value(true)};
     if (file->kind != methods::FileKind::regular) return {Value(true)};
     if (file->owned) std::fclose(file->fp);
     methods::mark_closed(file);
@@ -1271,7 +1276,11 @@ inline bool dispatch(std::string_view name, State& state, std::span<const Value>
     else if (name == methods::kRead) out = read(state, args, where);
     else if (name == methods::kWrite) out = write(state, args, where);
     else if (name == methods::kSeek) out = seek(state, args, where);
-    else if (name == methods::kClose) out = close(state, args, where);
+    else if (name == methods::kClose) {
+        if (args.empty() || !methods::file_of(args[0]))
+            stdlib::detail::type_error(where, "close", 1, "FILE*", stdlib::detail::arg_type(args, 0));
+        out = close(state, args, where);
+    }
     else if (name == methods::kFlush) out = flush(state, args, where);
     else if (name == methods::kLines) out = detail::lines_impl(state, args, where, true);
     else if (name == methods::kSetvbuf) out = setvbuf(state, args, where);

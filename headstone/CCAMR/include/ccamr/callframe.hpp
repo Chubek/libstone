@@ -45,11 +45,14 @@ struct FunctionPrototype {
 /// results must be kept in the caller's open list" (a tail of multi-results).
 struct CallFrame;  // defined below
 struct ResultSink {
+    enum class Adjustment { none, truth, negated_truth };
     CallFrame* frame = nullptr;         ///< null for the chunk entry frame
     std::vector<Value>* collect = nullptr;  ///< non-null for a nested call
     std::uint32_t base = 0;
     std::uint32_t count = 0;  ///< kOpen for an open result list
     bool discard = false;
+    Adjustment adjustment = Adjustment::none;
+    bool iterator_triple = false;
 };
 
 /// One interpreter activation record.
@@ -84,6 +87,7 @@ struct CallFrame {
     /// the replacing frame, which `debug.getinfo` reports as `istailcall`.
     bool tail_call = false;
     bool returning_from_native_tail = false;
+    bool closing_instruction = false;  ///< revisit an instruction after its closer returns
     /// Name the native call used to reach this frame when it was entered from a
     /// native (C) boundary. That boundary is one level of Lua's stack, and Lua
     /// takes its `name`/`namewhat` from the calling instruction, which is the
@@ -110,7 +114,7 @@ struct CallFrame {
         return cell;
     }
     /// Close open upvalues at or above `first`; cells survive with their value.
-    void close_from(std::uint32_t first, bool discard_slots = false) {
+    void close_upvalues(std::uint32_t first, bool discard_slots = false) {
         for (auto it = open.begin(); it != open.end();) {
             if (it->first >= first) {
                 it->second->close(discard_slots);
@@ -119,6 +123,9 @@ struct CallFrame {
                 ++it;
             }
         }
+    }
+    void close_from(std::uint32_t first, bool discard_slots = false) {
+        close_upvalues(first, discard_slots);
         to_be_closed.erase(
             std::remove_if(to_be_closed.begin(), to_be_closed.end(),
                            [&](std::uint32_t slot) { return slot >= first; }),

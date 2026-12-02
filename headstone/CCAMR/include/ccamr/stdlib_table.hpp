@@ -8,6 +8,9 @@
 /// instead of pretending. No table layout, hash or GC policy lives here.
 #include "stdlib.hpp"
 #include "metamethod.hpp"
+#include "gc.hpp"
+
+#include <optional>
 
 namespace ccamr::stdlib {
 namespace detail {
@@ -58,26 +61,47 @@ inline Value table_next(State& state, const Value& table, const Value& key, Span
 }
 
 inline Value table_get_int(State& state, const Value& table, std::int64_t index, Span where) {
+    if (auto* heap = state.gc_heap(); heap && heap->metamethod_host())
+        return metamethod_get(*heap->metamethod_host(), table, Value(index), where);
     return table_get(state, table, Value(index), where);
 }
 
 inline void table_set_int(State& state, const Value& table, std::int64_t index,
                           const Value& value, Span where) {
+    if (auto* heap = state.gc_heap(); heap && heap->metamethod_host()) {
+        GcRoot root(*heap, value);
+        metamethod_set(*heap->metamethod_host(), table, Value(index), value, where);
+        return;
+    }
     table_set(state, table, Value(index), value, where);
 }
 
+/// Sequence operations other than unpack require a table or all the
+/// corresponding metafields before reading the length.
+inline void check_sequence(State& state, const Value& table, std::string_view fname,
+                           Span where, bool write = false) {
+    auto* heap = state.gc_heap();
+    auto* host = heap ? heap->metamethod_host() : nullptr;
+    if (!host || metamethod_raw(*host, table, MetaEvent::index).is_nil() ||
+        metamethod_raw(*host, table, MetaEvent::len).is_nil() ||
+        (write && metamethod_raw(*host, table, MetaEvent::newindex).is_nil()))
+        check_table_arg(state, table, 0, fname, where);
+}
+
 /// `luaL_len`: integer length, honouring `__len`, raising on a non-integer result.
-inline std::int64_t table_sequence_length(State& state, const Value& table, std::string_view fname,
-                                          Span where) {
-    check_table_arg(state, table, 0, fname, where);
+inline std::int64_t table_sequence_length(State& state, const Value& table, Span where) {
+    std::int64_t out = 0;
+    if (auto* heap = state.gc_heap(); heap && heap->metamethod_host()) {
+        if (tointeger(metamethod_len(*heap->metamethod_host(), table, where), out)) return out;
+        runtime_error(where, "object length is not an integer");
+    }
     const Value mm = native_seams::metamethod_field(state, table, "__len", where);
     if (!mm.is_nil()) {
-        const std::array<Value, 1> self{{table}};
+        const std::array<Value, 2> self{{table, table}};
         const ValueList produced = native_seams::call_value(
             state, mm, std::span<const Value>(self.data(), self.size()), where);
         const Value length = produced.empty() ? Value() : produced[0];
         if (const std::int64_t* i = length.as_integer()) return *i;
-        std::int64_t out = 0;
         if (tointeger(length, out)) return out;
         runtime_error(where, "object length is not an integer");
     }
@@ -93,13 +117,13 @@ using detail::one;
 inline ResultList concat_fn(State& state, std::span<const Value> args, Span where) {
     const std::string_view f = "table.concat";
     const Value& t = detail::arg(args, 0);
-    detail::check_table_arg(state, t, 0, f, where);
+    detail::check_sequence(state, t, f, where);
+    const auto length = detail::table_sequence_length(state, t, where);
     const std::string sep = detail::arg(args, 1).is_nil()
                                 ? std::string()
                                 : detail::check_string(args, 1, f, where);
     const std::int64_t i = detail::opt_integer(args, 2, f, 1, where);
-    const std::int64_t j =
-        detail::opt_integer(args, 3, f, detail::table_sequence_length(state, t, f, where), where);
+    const std::int64_t j = detail::opt_integer(args, 3, f, length, where);
     std::string out;
     for (std::int64_t k = i; k <= j;) {
         const Value v = detail::table_get_int(state, t, k, where);
@@ -120,21 +144,21 @@ inline ResultList concat_fn(State& state, std::span<const Value> args, Span wher
 inline ResultList insert_fn(State& state, std::span<const Value> args, Span where) {
     const std::string_view f = "insert";
     const Value& t = detail::arg(args, 0);
-    detail::check_table_arg(state, t, 0, f, where);
-    const std::int64_t n = detail::table_sequence_length(state, t, f, where);
-    std::int64_t pos = n + 1;
+    detail::check_sequence(state, t, f, where, true);
+    const auto end = wrap_add(detail::table_sequence_length(state, t, where), 1);
+    std::int64_t pos = end;
     const Value* value = nullptr;
     if (args.size() == 2) {
         value = &args[1];
     } else if (args.size() == 3) {
         pos = detail::check_integer(args, 1, f, where);
-        if (pos < 1 || pos > n + 1) detail::arg_error(where, f, 2, "position out of bounds");
+        if (unsigned_bits(pos) - 1 >= unsigned_bits(end)) detail::arg_error(where, f, 2, "position out of bounds");
         value = &args[2];
     } else {
         detail::arg_error(where, f, 1, "wrong number of arguments to 'insert'");
     }
-    for (std::int64_t k = n; k >= pos; --k)
-        detail::table_set_int(state, t, k + 1, detail::table_get_int(state, t, k, where), where);
+    for (std::int64_t k = end; k > pos; --k)
+        detail::table_set_int(state, t, k, detail::table_get_int(state, t, k - 1, where), where);
     detail::table_set_int(state, t, pos, *value, where);
     return ResultList{};
 }
@@ -142,12 +166,14 @@ inline ResultList insert_fn(State& state, std::span<const Value> args, Span wher
 inline ResultList remove_fn(State& state, std::span<const Value> args, Span where) {
     const std::string_view f = "remove";
     const Value& t = detail::arg(args, 0);
-    detail::check_table_arg(state, t, 0, f, where);
-    const std::int64_t size = detail::table_sequence_length(state, t, f, where);
+    detail::check_sequence(state, t, f, where, true);
+    const std::int64_t size = detail::table_sequence_length(state, t, where);
     const std::int64_t pos = detail::opt_integer(args, 1, f, size, where);
-    if (pos != size && (pos < 1 || pos - 1 > size))
+    if (pos != size && unsigned_bits(pos) - 1 > unsigned_bits(size))
         detail::arg_error(where, f, 2, "position out of bounds");
     Value removed = detail::table_get_int(state, t, pos, where);
+    std::optional<GcRoot> root;
+    if (auto* heap = state.gc_heap()) root.emplace(*heap, removed);
     for (std::int64_t k = pos; k < size; ++k)
         detail::table_set_int(state, t, k, detail::table_get_int(state, t, k + 1, where), where);
     detail::table_set_int(state, t, std::max(pos, size), Value(), where);
@@ -184,6 +210,8 @@ inline Value move_sequence(State& state, std::span<const Value> args, Span where
             const auto offset = static_cast<std::int64_t>(reverse ? count - step : step);
             if (host) {
                 const Value item = metamethod_get(*host, a1, Value(from + offset), where);
+                std::optional<GcRoot> root;
+                if (auto* heap = state.gc_heap()) root.emplace(*heap, item);
                 metamethod_set(*host, a2, Value(target + offset), item, where);
             } else {
                 detail::table_set_int(state, a2, target + offset,
@@ -212,20 +240,21 @@ inline ResultList pack_fn(State& state, std::span<const Value> args, Span where)
 inline ResultList unpack_fn(State& state, std::span<const Value> args, Span where) {
     const std::string_view f = "unpack";
     const Value& t = detail::arg(args, 0);
-    detail::check_table_arg(state, t, 0, f, where);
     const std::int64_t i = detail::opt_integer(args, 1, f, 1, where);
-    const std::int64_t j =
-        detail::opt_integer(args, 2, f, detail::table_sequence_length(state, t, f, where), where);
+    const std::int64_t j = detail::arg(args, 2).is_nil()
+        ? detail::table_sequence_length(state, t, where)
+        : detail::check_integer(args, 2, f, where);
     if (i > j) return ResultList{};
     constexpr std::uint64_t max_results = 1000000;
     const std::uint64_t distance = unsigned_bits(j) - unsigned_bits(i);
     if (distance >= max_results)
         detail::runtime_error(where, "too many results to unpack");
     const std::int64_t count = static_cast<std::int64_t>(distance + 1);
-    ResultList out;
-    out.reserve(static_cast<std::size_t>(count));
+    ResultList out(static_cast<std::size_t>(count));
+    std::optional<GcRootScope> roots;
+    if (auto* heap = state.gc_heap()) roots.emplace(*heap, out);
     for (std::int64_t offset = 0; offset < count; ++offset)
-        out.push_back(detail::table_get_int(state, t, i + offset, where));
+        out[offset] = detail::table_get_int(state, t, i + offset, where);
     return out;
 }
 
@@ -237,8 +266,8 @@ inline void sort_sequence(State& state, std::span<const Value> args, Span where,
                           MetamethodHost* host, RootValues root_values) {
     const std::string_view f = "table.sort";
     const Value& t = detail::arg(args, 0);
-    detail::check_table_arg(state, t, 0, f, where);
-    const std::int64_t n = detail::table_sequence_length(state, t, f, where);
+    detail::check_sequence(state, t, f, where, true);
+    const std::int64_t n = detail::table_sequence_length(state, t, where);
     if (n <= 1) return;
     if (n >= std::numeric_limits<int>::max())
         detail::arg_error(where, f, 1, "array too big");

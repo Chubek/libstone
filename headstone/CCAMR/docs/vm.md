@@ -395,6 +395,13 @@ destroyed.
   unwinding, `break`/`goto` leaving an inner block and coroutine close, but the
   test has no `break`/`goto` case yet, so that variation has no committed
   regression test.
+* Operator and index metamethods use a Lua frame and a result sink, so they
+  can yield without repeating the operation or losing truth-value adjustment.
+  `pairs` can also suspend in `__pairs` and resumes with three iterator values.
+  Native `coroutine.yield` emits its return hook when resumed, with the
+  resume arguments as its returned values.
+* `__close` can suspend on normal scope exit and return. Error unwinding
+  still calls closers synchronously.
 * Library callbacks (`string.gsub` replacement, `table.sort` comparator, a
   metamethod invoked from a native seam) run on a C++ stack frame and cannot
   suspend: a `coroutine.yield()` there is refused with the catchable

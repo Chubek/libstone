@@ -283,8 +283,10 @@ seams, not guessed at.
   registry's weak-key thread table; callbacks suppress recursive delivery on
   their thread and run within the instruction budget. Count intervals measure
   CCAMR instructions; their timing need not match PUC opcodes. Lua `TAILCALL`
-  instructions entering a Lua function produce tail-call events. Special VM paths such as resumable protected
-  calls do not yet model every C call frame. `debug.debug` is not provided.
+  instructions entering a Lua function produce tail-call events. A yielding
+  `coroutine.yield` call reports its return event when the coroutine resumes.
+  Other paths such as resumable protected calls do not yet model every C
+  call frame. `debug.debug` is not provided.
 - `debug.getlocal` and `setlocal` inspect named frame slots and varargs;
   the function form of `getlocal` returns parameter names. Temporary slots
   use CCAMR's register layout. Call/return hooks expose transferred values
@@ -292,6 +294,9 @@ seams, not guessed at.
 - `debug.getregistry()` returns a per-VM Lua table containing the main thread,
   globals, loaded/preloaded modules, and hook table. Embedder capability
   settings remain in the separate host `State`.
+- `debug.getmetatable` and `debug.setmetatable` access the actual metatable,
+  even when `__metatable` protects it from the base library. Userdata created
+  by CCAMR have no user-value slots; the debug accessors report absent slots.
 
 ## Limits and determinism
 

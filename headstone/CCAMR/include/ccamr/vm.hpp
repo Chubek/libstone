@@ -121,8 +121,6 @@ struct ProtectedFrame {
     ResultSink outer_sink{};     ///< where `{ok, ...}` / `{false, err}` must go
     Value handler{};             ///< xpcall message handler (nil for pcall)
     Span where{};                ///< call-site span for the handler call
-    bool is_xpcall = false;
-    bool handler_phase = false;  ///< the body failed and the handler is running
     bool calling = false;       ///< push_call has not returned from this native yet
     /// Body/handler results. A std::deque-owned record gives this vector a
     /// stable address, which is what `ResultSink::collect` points at.
@@ -161,6 +159,9 @@ struct CoroutineState {
     std::size_t instructions = 0;   ///< per-coroutine instruction budget usage
     std::size_t native_callbacks = 0; ///< synchronous callbacks cannot suspend this coroutine
     ResultSink pending_sink{};
+    Value yielding_native{};
+    diagnostic_detail::Name yielding_name{};
+    Span yield_span{};
     std::vector<std::unique_ptr<CallFrame>> suspended{};
     /// Live protected-call continuations (innermost last). Stable element
     /// addresses matter: a record's `collected` vector is a result sink.
@@ -235,12 +236,13 @@ public:
     /// a thrown host value, a budget violation or a yield attempt, restores the
     /// frame stack and its GC roots, and returns either the full result list or
     /// the Lua error value. Never throws for a failure of the protected call.
-    ProtectedCallOutcome protected_call(const Value& fn, std::vector<Value> args, Span where);
+    ProtectedCallOutcome protected_call(const Value& fn, std::vector<Value> args, Span where,
+                                        const Value& handler = {});
     /// Starts a resumable protected call inside the active coroutine: pushes a
     /// `ProtectedFrame` and the body frame, then completes it immediately if the
     /// body was a native. A yield propagates out with the record intact.
     void start_protected_call(const Value& fn, std::vector<Value> args,
-                              const ResultSink& outer, Span where, bool is_xpcall,
+                              const ResultSink& outer, Span where,
                               const Value& handler);
     /// Completes every record whose body has returned, innermost first.
     void complete_protections();
@@ -367,14 +369,18 @@ private:
     void write_sink(const ResultSink& sink, const std::vector<Value>& results);
     void reset_open(CallFrame& frame);
     void set_open(CallFrame& frame, std::vector<Value> values, std::uint32_t base);
-    void close_frame(CallFrame& frame, std::uint32_t first, const Value& error, bool run_close);
+    bool close_frame(CallFrame& frame, std::uint32_t first, Span where);
+    void invoke_closer(CallFrame& frame, std::uint32_t slot, const Value& error);
     /// Runs the frame's `__close` handlers in reverse declaration order,
     /// continuing after a handler failure and replacing `error` with the newest
     /// failure (`failed` records that a replacement happened).
-    void run_frame_closers(CallFrame& frame, Value& error, bool& failed);
+    void run_frame_closers(CallFrame& frame, Value& error, bool& failed,
+                           const Value& handler = {}, Span where = {});
     /// Unwinds every frame above `base`, running `__close` top frame first and
     /// replacing `error` when a handler raises. Always releases the frames.
-    void unwind_to(std::size_t base, Value& error, bool* replaced = nullptr);
+    void unwind_to(std::size_t base, Value& error, bool* replaced = nullptr,
+                   const Value& handler = {}, Span where = {});
+    Value handle_error(const Value& handler, Value error, Span where);
     void register_frame_roots(CallFrame& frame);
     void unregister_frame_roots(CallFrame& frame);
 
@@ -425,7 +431,8 @@ private:
     void execute_instruction(const Instruction& in, CallFrame& frame, Span where);
     const diagnostic_detail::OperandNames& operand_names(const CallFrame& frame) const;
     void resolve_lua_callee(Value& callee, std::vector<Value>& args,
-                            const diagnostic_detail::Name& name, Span where);
+                            const diagnostic_detail::Name& name, Span where,
+                            bool protected_boundary = false);
     void step_call(const Instruction& in, CallFrame& frame, Span where);
     void step_return(const Instruction& in, CallFrame& frame, Span where);
     void step_metamethod(const Instruction& in, CallFrame& frame, Span where);
@@ -525,8 +532,11 @@ private:
     /// Hidden iterator entry points published for `pairs`/`ipairs`/`gmatch`/
     /// `utf8.codes` through the `__ccamr.native.value` seam.
     std::map<std::string, Value> hidden_natives_{};
-    /// Shared metatable of every string value: `{ __index = string }`.
-    Value string_metatable_{};
+    /// Lua values other than tables and full userdata share per-type metatables.
+    enum SharedType { nil_type, bool_type, number_type, string_type, light_type,
+                      function_type, thread_type, shared_type_count };
+    std::array<Value, shared_type_count> type_metatables_{};
+    Value* shared_metatable(const Value& value);
 
     Value globals_{};
     Value lua_registry_{};
@@ -551,6 +561,8 @@ private:
 
     std::size_t nested_depth_ = 0;
     std::size_t dispatcher_depth_ = 0; // synchronous native-to-Lua re-entry across all threads
+    static constexpr std::size_t handler_frames = 16;
+    std::size_t error_frame_limit_ = 0;
     std::size_t base_frame_count_ = 0;
 
 };
@@ -921,6 +933,9 @@ constexpr std::array<NativeMultiFn, sizeof...(Index)> make_multi_natives(
 inline ValueList iter_next_native(State& s, std::span<const Value> a, Span w) {
     return ValueList(stdlib::base::next_fn(s, a, w));
 }
+inline ValueList pairs_native(State& s, std::span<const Value> a, Span w) {
+    return ValueList(stdlib::base::pairs_fn(s, a, w));
+}
 inline ValueList iter_ipairs_native(State& s, std::span<const Value> a, Span w) {
     return ValueList(stdlib::base::ipairs_iter_fn(s, a, w));
 }
@@ -961,7 +976,7 @@ inline ValueList pcall_native(State& state, std::span<const Value> args, Span wh
 }
 
 /// `xpcall(f, handler, ...)`: like `pcall`, but the error value is passed to
-/// `handler`. Every handler result is returned; if the handler itself fails the
+/// `handler`. Only its first result is returned; if the handler itself fails the
 /// result is exactly `false, "error in error handling"` (never recursion).
 inline ValueList xpcall_native(State& state, std::span<const Value> args, Span where) {
     Machine* machine = vm_current_machine(state);
@@ -975,21 +990,14 @@ inline ValueList xpcall_native(State& state, std::span<const Value> args, Span w
               std::string("bad argument #2 to 'xpcall' (function expected, got ") +
                   (args.size() > 1 ? handler.type() : "no value") + ")");
     std::vector<Value> rest(args.begin() + 2, args.end());
-    ProtectedCallOutcome outcome = machine->protected_call(args[0], std::move(rest), where);
+    ProtectedCallOutcome outcome = machine->protected_call(args[0], std::move(rest), where, handler);
     ValueList out;
     out.push_back(Value(outcome.ok));
     if (outcome.ok) {
         for (const Value& value : outcome.results) out.push_back(value);
         return out;
     }
-    std::vector<Value> handler_args{outcome.error};
-    ProtectedCallOutcome handled = machine->protected_call(handler, std::move(handler_args), where);
-    if (!handled.ok) {
-        out.push_back(Value(std::string("error in error handling")));
-        return out;
-    }
-    if (handled.results.empty()) handled.results.push_back(Value());
-    for (const Value& value : handled.results) out.push_back(value);
+    out.push_back(outcome.error);
     return out;
 }
 
@@ -1008,6 +1016,7 @@ inline void Machine::register_multi_natives() {
     constexpr std::size_t count = sizeof(stdlib::kNames) / sizeof(stdlib::kNames[0]);
     static constexpr auto table = make_multi_natives(std::make_index_sequence<count>{});
     state_->register_multi_function("dofile", &Machine::dofile_native);
+    state_->register_multi_function("pairs", &pairs_native);
     for (std::size_t i = 0; i < count; ++i)
         state_->register_multi_function(stdlib::kNames[i], table[i]);
     state_->register_multi_function(native_seams::kIterNext, &iter_next_native);
@@ -1308,12 +1317,12 @@ inline void Machine::install_globals() {
 }
 
 inline void Machine::install_string_metatable() {
+    for (auto& mt : type_metatables_) heap_.register_root(&mt);
     Table* globals = table_of(globals_);
     const Value string_table = globals == nullptr ? Value() : globals->raw_get(Value("string"));
     if (!is_table(string_table)) return;
-    string_metatable_ = heap_.make_table();
-    heap_.register_root(&string_metatable_);
-    if (Table* metatable = table_of(string_metatable_))
+    type_metatables_[string_type] = heap_.make_table();
+    if (Table* metatable = table_of(type_metatables_[string_type]))
         metatable->raw_set(Value("__index"), string_table, Span{});
 }
 
@@ -1951,6 +1960,19 @@ inline void Machine::install_library_seams() {
         if (auto* machine = vm_current_machine(state)) return machine->lua_registry_;
         raise(ErrorKind::unsupported, where, "debug.getregistry: no attached VM");
     });
+    state_->register_function("debug.getmetatable", [](State& st, std::span<const Value> a, Span where) {
+        if (a.empty()) stdlib::detail::arg_error(where, "getmetatable", 1, "value expected");
+        if (auto* machine = vm_current_machine(st)) return machine->raw_metatable(a[0]);
+        raise(ErrorKind::unsupported, where, "debug.getmetatable: no attached VM");
+    });
+    state_->register_function("debug.setmetatable", [](State& st, std::span<const Value> a, Span where) {
+        if (a.empty()) stdlib::detail::arg_error(where, "setmetatable", 1, "value expected");
+        auto* machine = vm_current_machine(st);
+        if (!machine) raise(ErrorKind::unsupported, where, "debug.setmetatable: no attached VM");
+        if (a.size() < 2 || !machine->raw_set_metatable(a[0], a[1]))
+            stdlib::detail::arg_error(where, "setmetatable", 2, "nil or table expected");
+        return a[0];
+    });
     state_->register_multi_function("__ccamr.debug.getlocal",
         [](State& state, std::span<const Value> args, Span where) -> ValueList {
             if (auto* machine = vm_current_machine(state)) return machine->debug_local(false, args, where);
@@ -2080,11 +2102,12 @@ inline void Machine::install_library_seams() {
                               [](State& st, std::span<const Value> a, Span where) -> Value {
         Machine* machine = vm_current_machine(st);
         if (machine == nullptr) raise(ErrorKind::runtime, where, "setmetatable: no VM");
-        if (a.size() < 2)
-            raise(ErrorKind::invalid_argument, where, "setmetatable: metatable expected");
-        if (!machine->raw_set_metatable(a[0], a[1]))
-            raise(ErrorKind::invalid_argument, where,
-                  "setmetatable: cannot set this metatable");
+        if (a.empty() || !is_table(a[0]))
+            stdlib::detail::type_error(where, "setmetatable", 1, "table", stdlib::detail::arg_type(a, 0));
+        if (a.size() < 2 || (!a[1].is_nil() && !is_table(a[1])))
+            stdlib::detail::type_error(where, "setmetatable", 2, "nil or table", stdlib::detail::arg_type(a, 1));
+        if (!metamethod_set_metatable(*machine, a[0], a[1]))
+            throw Error(where, "cannot change a protected metatable");
         return a[0];
     });
     state_->register_multi_function(
@@ -2278,6 +2301,12 @@ inline void Machine::write_sink(const ResultSink& sink, const std::vector<Value>
 }
 
 inline void Machine::deliver(const ResultSink& sink, std::vector<Value> results) {
+    using Adjust = ResultSink::Adjustment;
+    if (sink.iterator_triple) results.resize(3);
+    if (sink.adjustment == Adjust::truth || sink.adjustment == Adjust::negated_truth) {
+        const bool truth = !results.empty() && results.front().truthy();
+        results.assign(1, Value(truth != (sink.adjustment == Adjust::negated_truth)));
+    }
     if (sink.collect != nullptr) {
         *sink.collect = std::move(results);
         return;
@@ -2319,7 +2348,8 @@ inline void Machine::native_argument_error(const stdlib::detail::ArgumentError& 
     const std::string_view name = named ? call_name->text.c_str() : fn.registered_name.c_str();
     const auto index = error.index();
     const auto actual = error.is_type_error() && index != 0 && index <= args.size()
-                            ? meta_detail::type_name(*this, args[index - 1])
+                            ? (args[index - 1].as_light_userdata() ? "light userdata"
+                               : meta_detail::type_name(*this, args[index - 1]))
                             : std::string();
     auto message = error.at_call(name.empty() ? std::string_view("?") : name,
                                  named && call_name->kind == Kind::method, actual);
@@ -2350,6 +2380,24 @@ inline void Machine::push_call(const Value& fn, std::vector<Value> args, ResultS
         }
         auto multi = multi_natives_.find(descriptor);
         if (multi != multi_natives_.end()) {
+            if (multi->second == &vm_detail::pairs_native && !args.empty()) {
+                Value method = metamethod_pairs(*this, args.front());
+                if (!method.is_nil()) {
+                    if (dispatcher_depth_ >= 64) fail_limit(where, "C stack overflow");
+                    struct Exit {
+                        std::size_t& depth;
+                        ~Exit() { --depth; }
+                    } exit{dispatcher_depth_};
+                    ++dispatcher_depth_;
+                    args.resize(1);
+                    resolve_lua_callee(method, args, {}, where);
+                    sink.iterator_triple = true;
+                    NativeScope scope(*this, *descriptor, call_name, fn);
+                    push_from_native_ = true;
+                    push_call(method, std::move(args), sink, where);
+                    return;
+                }
+            }
             // A Lua dofile call can schedule the compiled Lua frame directly:
             // its results go to the original sink and it can yield normally.
             if (multi->second == &Machine::dofile_native) {
@@ -2368,7 +2416,7 @@ inline void Machine::push_call(const Value& fn, std::vector<Value> args, ResultS
                 const Value body_fn = args[0];
                 const Value handler = want_xpcall ? args[1] : Value();
                 std::vector<Value> body(args.begin() + (want_xpcall ? 2 : 1), args.end());
-                start_protected_call(body_fn, std::move(body), sink, where, want_xpcall,
+                start_protected_call(body_fn, std::move(body), sink, where,
                                      handler);
                 return;
             }
@@ -2393,6 +2441,18 @@ inline void Machine::push_call(const Value& fn, std::vector<Value> args, ResultS
                     GcRootScope result_roots(heap_, results.data(), results.size());
                     hook_event('r', "return", where, {}, true, {results.data(), args.size() + 1, results.size()});
                 }
+            } catch (const YieldSignal&) {
+                state_->leave_call();
+                // The native activation ends only on resume. Retain its
+                // identity and result sink even if hooks are installed later.
+                if (active_coroutine_ && !pending_delivery_) {
+                    active_coroutine_->yielding_native = fn;
+                    active_coroutine_->yielding_name = active_native_.name;
+                    active_coroutine_->yield_span = where;
+                    pending_sink_ = sink;
+                    pending_delivery_ = true;
+                }
+                throw;
             } catch (const stdlib::detail::ArgumentError& error) {
                 state_->leave_call();
                 native_argument_error(error, *descriptor, call_name, args);
@@ -2450,7 +2510,16 @@ inline void Machine::push_call(const Value& fn, std::vector<Value> args, ResultS
     const std::size_t frame_base = active_coroutine_ != nullptr ? active_coroutine_->frame_base : 0;
     const std::size_t depth_used = frames_.size() >= frame_base ? frames_.size() - frame_base
                                                                  : frames_.size();
-    if (depth_used >= limits_.stack) fail_limit(where, "call depth limit exceeded");
+    // Keep a small, bounded reserve for a message handler and its closers
+    // when the Lua frame stack is already full.
+    constexpr std::size_t ranges_per_frame = 5;
+    const auto root_capacity = heap_.limits().max_root_ranges;
+    const auto root_reserve = (handler_frames + 1) * ranges_per_frame;
+    if (error_frame_limit_ ? frames_.size() >= error_frame_limit_
+                          : (depth_used >= limits_.stack ||
+                             (root_capacity > root_reserve &&
+                              heap_.root_range_count() >= root_capacity - root_reserve)))
+        fail_limit(where, "stack overflow");
     auto frame = std::make_unique<CallFrame>();
     frame->proto = &proto;
     frame->program = &program;
@@ -2484,40 +2553,47 @@ inline void Machine::push_call(const Value& fn, std::vector<Value> args, ResultS
                {frames_.back()->slots.data(), 1, params});
 }
 
-inline void Machine::close_frame(CallFrame& frame, std::uint32_t first, const Value& error,
-                                 bool run_close) {
-    if (run_close) {
-        for (;;) {
-            const auto next = std::find_if(
-                frame.to_be_closed.rbegin(), frame.to_be_closed.rend(),
-                [first](std::uint32_t slot) { return slot >= first; });
-            if (next == frame.to_be_closed.rend()) break;
-            const std::uint32_t slot = *next;
-            // A handler is never retried. Keep the others pending so error
-            // unwinding can still call them with the replacement error.
-            frame.to_be_closed.erase(next.base() - 1);
-            const Value value = frame.read_slot(slot);
-            (void)metamethod_close(*this, value, error,
-                                   frame.proto != nullptr && !frame.proto->spans.empty()
-                                       ? frame.proto->spans.front()
-                                       : Span{});
-        }
-    }
-    frame.close_from(first);
+inline void Machine::invoke_closer(CallFrame& frame, std::uint32_t slot, const Value& error) {
+    const Value value = frame.read_slot(slot);
+    Value handler = metamethod_raw(*this, value, MetaEvent::close);
+    static const diagnostic_detail::Name name{diagnostic_detail::NameKind::metamethod, "close"};
+    const Span where = frame.proto && frame.pc < frame.proto->spans.size()
+        ? frame.proto->spans[frame.pc] : Span{};
+    std::vector<Value> args{value, error};
+    resolve_lua_callee(handler, args, name, where);
+    const bool native_boundary = active_native_.prototype != nullptr && nested_depth_ == 0;
+    (void)call_captured(handler, std::move(args), where, false, native_boundary);
 }
 
-inline void Machine::run_frame_closers(CallFrame& frame, Value& error, bool& failed) {
+inline bool Machine::close_frame(CallFrame& frame, std::uint32_t first, Span where) {
+    frame.close_upvalues(first);
+    const auto next = std::find_if(
+        frame.to_be_closed.rbegin(), frame.to_be_closed.rend(),
+        [first](std::uint32_t slot) { return slot >= first; });
+    frame.closing_instruction = next != frame.to_be_closed.rend();
+    if (!frame.closing_instruction) return true;
+    const Value value = frame.read_slot(*next);
+    frame.to_be_closed.erase(next.base() - 1);
+    Value handler = metamethod_raw(*this, value, MetaEvent::close);
+    static const diagnostic_detail::Name name{diagnostic_detail::NameKind::metamethod, "close"};
+    std::vector<Value> args{value, Value()};
+    resolve_lua_callee(handler, args, name, where);
+    frame.tracing_instruction = true;
+    push_call(handler, std::move(args), ResultSink{&frame, nullptr, 0, 0, true}, where, &name);
+    return false;
+}
+
+inline void Machine::run_frame_closers(CallFrame& frame, Value& error, bool& failed,
+                                          const Value& handler, Span where) {
     std::vector<std::uint32_t> slots;
     for (auto it = frame.to_be_closed.rbegin(); it != frame.to_be_closed.rend(); ++it)
         slots.push_back(*it);
     frame.to_be_closed.clear();
     for (const std::uint32_t slot : slots) {
-        const Value value = frame.read_slot(slot);
+        const auto base = frames_.size();
         try {
-            (void)metamethod_close(*this, value, error,
-                                   frame.proto != nullptr && !frame.proto->spans.empty()
-                                       ? frame.proto->spans.front()
-                                       : Span{});
+            invoke_closer(frame, slot, error);
+            continue;
         } catch (const YieldSignal&) {
             throw;
         } catch (const LuaError& raised) {
@@ -2536,14 +2612,18 @@ inline void Machine::run_frame_closers(CallFrame& frame, Value& error, bool& fai
             error = Value(std::string("unknown error"));
             failed = true;
         }
+        error = handle_error(handler, std::move(error), where);
+        unwind_to(base, error, nullptr, handler, where);
     }
 }
 
-inline void Machine::unwind_to(std::size_t base, Value& error, bool* replaced) {
+inline void Machine::unwind_to(std::size_t base, Value& error, bool* replaced,
+                                const Value& handler, Span where) {
     bool failed = false;
+    GcRootScope error_root(heap_, &error, 1);
     while (frames_.size() > base) {
         CallFrame& frame = *frames_.back();
-        run_frame_closers(frame, error, failed);
+        run_frame_closers(frame, error, failed, handler, where);
         if (frames_.back().get() != &frame) continue;  // failed handler left child frames
         unregister_frame_roots(frame);
         frames_.pop_back();
@@ -2683,8 +2763,23 @@ inline Value Machine::lua_error_value(const LuaError& error) const {
     return Value(lua_error_message(error));
 }
 
+inline Value Machine::handle_error(const Value& handler, Value error, Span where) {
+    if (handler.is_nil()) return error;
+    struct Restore {
+        std::size_t& limit;
+        std::size_t previous;
+        ~Restore() { limit = previous; }
+    } restore{error_frame_limit_, error_frame_limit_};
+    const auto reserve_limit = frames_.size() + handler_frames;
+    error_frame_limit_ = error_frame_limit_ ? std::min(error_frame_limit_, reserve_limit)
+                                            : reserve_limit;
+    const auto handled = protected_call(handler, {std::move(error)}, where);
+    if (!handled.ok) return Value("error in error handling");
+    return handled.results.empty() ? Value() : handled.results.front();
+}
+
 inline ProtectedCallOutcome Machine::protected_call(const Value& fn, std::vector<Value> args,
-                                                    Span where) {
+                                                    Span where, const Value& handler) {
     ProtectedCallOutcome outcome;
     const std::size_t base = frames_.size();
     const std::size_t saved_nested = nested_depth_;
@@ -2693,17 +2788,8 @@ inline ProtectedCallOutcome Machine::protected_call(const Value& fn, std::vector
     CoroutineState* saved_active = active_coroutine_;
     Value callee = fn;
     std::vector<Value> call_args = std::move(args);
-    if (!is_callable(callee)) {
-        const Value handler = metamethod_raw(*this, callee, MetaEvent::call);
-        if (handler.is_nil()) {
-            outcome.ok = false;
-            outcome.error = Value("attempt to call a " + meta_detail::type_name(*this, callee) + " value");
-            return outcome;
-        }
-        call_args.insert(call_args.begin(), callee);
-        callee = handler;
-    }
     try {
+        resolve_lua_callee(callee, call_args, {}, where, true);
         outcome.results = call_captured(callee, std::move(call_args), where, true);
         return outcome;
     } catch (const YieldSignal&) {
@@ -2727,7 +2813,8 @@ inline ProtectedCallOutcome Machine::protected_call(const Value& fn, std::vector
     outcome.ok = false;
     // A failing protected body unwinds through the seam and runs its `__close`
     // handlers; a failing handler replaces the error value.
-    unwind_to(base, outcome.error);
+    outcome.error = handle_error(handler, std::move(outcome.error), where);
+    unwind_to(base, outcome.error, nullptr, handler, where);
     nested_depth_ = saved_nested;
     pending_delivery_ = saved_pending;
     pending_sink_ = saved_sink;
@@ -2736,7 +2823,7 @@ inline ProtectedCallOutcome Machine::protected_call(const Value& fn, std::vector
 }
 
 inline void Machine::start_protected_call(const Value& fn, std::vector<Value> args,
-                                           const ResultSink& outer, Span where, bool is_xpcall,
+                                           const ResultSink& outer, Span where,
                                            const Value& handler) {
     CoroutineState& co = *active_coroutine_;
     co.protections.push_back(ProtectedFrame{});
@@ -2744,28 +2831,15 @@ inline void Machine::start_protected_call(const Value& fn, std::vector<Value> ar
     rec.base = frames_.size();
     rec.outer_sink = outer;
     rec.where = where;
-    rec.is_xpcall = is_xpcall;
     rec.handler = handler;
     Value callee = fn;
     std::vector<Value> call_args = std::move(args);
-    if (!is_callable(callee)) {
-        const Value call_handler = metamethod_raw(*this, callee, MetaEvent::call);
-        if (call_handler.is_nil()) {
-            std::vector<Value> out;
-            out.push_back(Value(false));
-            out.push_back(Value("attempt to call a " + meta_detail::type_name(*this, callee) + " value"));
-            co.protections.pop_back();
-            deliver(outer, std::move(out));
-            return;
-        }
-        call_args.insert(call_args.begin(), callee);
-        callee = call_handler;
-    }
     ResultSink sink;
     sink.collect = &rec.collected;
     push_from_native_ = true;
     rec.calling = true;
     try {
+        resolve_lua_callee(callee, call_args, {}, where, true);
         push_call(callee, std::move(call_args), sink, where, nullptr, true);
     } catch (const YieldSignal&) {
         rec.calling = false;
@@ -2909,39 +2983,9 @@ inline bool Machine::handle_protected_failure(std::size_t floor) {
 }
 
 inline void Machine::protected_failure(ProtectedFrame& rec, Value error) {
-    unwind_to(rec.base, error);
-    if (rec.is_xpcall && !rec.handler_phase) {
-        rec.handler_phase = true;
-        rec.collected.clear();
-        ResultSink sink;
-        sink.collect = &rec.collected;
-        std::vector<Value> handler_args;
-        handler_args.push_back(std::move(error));
-        push_from_native_ = true;
-        rec.calling = true;
-        try {
-            push_call(rec.handler, std::move(handler_args), sink, rec.where);
-        } catch (const YieldSignal&) {
-            rec.calling = false;
-            push_from_native_ = false;
-            throw;
-        } catch (...) {
-            push_from_native_ = false;
-            // A failing message handler must not recurse: Lua's bounded
-            // replacement is the string `error in error handling`.
-            rec.collected.clear();
-            std::vector<Value> out;
-            out.push_back(Value(false));
-            out.push_back(Value(std::string("error in error handling")));
-            const ResultSink outer = rec.outer_sink;
-            active_coroutine_->protections.pop_back();
-            deliver(outer, std::move(out));
-            return;
-        }
-        rec.calling = false;
-        complete_protections();
-        return;
-    }
+    rec.calling = true;
+    error = handle_error(rec.handler, std::move(error), rec.where);
+    unwind_to(rec.base, error, nullptr, rec.handler, rec.where);
     std::vector<Value> out;
     out.push_back(Value(false));
     out.push_back(std::move(error));
@@ -2956,8 +3000,7 @@ inline void Machine::complete_protections() {
     while (!records.empty() && !records.back().calling && frames_.size() == records.back().base) {
         ProtectedFrame& rec = records.back();
         std::vector<Value> out;
-        out.push_back(Value(!rec.handler_phase));
-        if (rec.handler_phase && rec.collected.empty()) out.push_back(Value());
+        out.push_back(Value(true));
         for (Value& value : rec.collected) out.push_back(std::move(value));
         const ResultSink outer = rec.outer_sink;
         records.pop_back();
@@ -3126,7 +3169,7 @@ inline void Machine::hook_event(char mask, const char* event, Span where, Value 
 inline void Machine::step() {
     CallFrame& frame = *frames_.back();
     if (frame.returning_from_native_tail) {
-        const auto call_pc = frame.pc - 1;
+        const auto call_pc = frame.closing_instruction ? frame.pc : frame.pc - 1;
         const Span where = call_pc < frame.proto->spans.size() ? frame.proto->spans[call_pc] : Span{};
         frame.pc = call_pc;
         Instruction ret{};
@@ -3135,10 +3178,15 @@ inline void Machine::step() {
         return;
     }
     auto& hook = current_hook();
-    if (!hook.enabled && tape_step_ && tape_step_(tape_context_, *this, frame)) return;
+    if (!frame.closing_instruction && !hook.enabled && tape_step_ &&
+        tape_step_(tape_context_, *this, frame)) return;
     if (!frame.valid_pc()) fail(frame.call_span, "instruction pointer out of range");
     const Instruction in = frame.proto->code[frame.pc];
     const Span where = frame.pc < frame.proto->spans.size() ? frame.proto->spans[frame.pc] : Span{};
+    if (frame.closing_instruction) {
+        execute_instruction(in, frame, where);
+        return;
+    }
     tick(where);
     const auto previous = frame.previous_hook_pc;
     frame.previous_hook_pc = frame.pc;
@@ -3168,17 +3216,49 @@ inline const diagnostic_detail::OperandNames& Machine::operand_names(const CallF
     return found != entries.end() && found->pc == frame.pc ? found->names : empty;
 }
 
+// Lua opcodes schedule metamethod frames on the same VM stack as CALL.
+// Library callbacks still use Machine::call, with their real C boundary.
+class OpcodeMetamethods final : public MetamethodHost {
+public:
+    explicit OpcodeMetamethods(Machine& machine) : machine_(machine) {}
+    Table* as_table(const Value& v) override { return machine_.as_table(v); }
+    Value raw_metatable(const Value& v) override { return machine_.raw_metatable(v); }
+    bool is_callable(const Value& v) const override { return machine_.is_callable(v); }
+    Value call(const Value& fn, std::span<const Value> values, Span) override {
+        callee = fn;
+        arguments.assign(values.begin(), values.end());
+        return {};  // the actual result is delivered through the instruction's sink
+    }
+    Value invoke(MetaEvent event, const Value& fn, std::span<const Value> values, Span where) override {
+        name = {diagnostic_detail::NameKind::metamethod, metamethod_name(event) + 2};
+        return call(fn, values, where);
+    }
+    bool compare(MetaEvent event, const Value& fn, const Value& a, const Value& b, Span where,
+                 bool negate) override {
+        adjustment = negate ? ResultSink::Adjustment::negated_truth : ResultSink::Adjustment::truth;
+        return MetamethodHost::compare(event, fn, a, b, where, negate);
+    }
+    Value callee;
+    std::vector<Value> arguments;
+    diagnostic_detail::Name name;
+    ResultSink::Adjustment adjustment = ResultSink::Adjustment::none;
+private:
+    Machine& machine_;
+};
+
 template<ccamr_opcode Op>
 inline void Machine::execute_instruction(const Instruction& in, CallFrame& frame, Span where) {
     // In a generated handler Op is a compile-time constant. Only the
     // reference path (the default instantiation) reads an opcode at runtime.
     const ccamr_opcode opcode = Op == CCAMR_OP_COUNT ? in.op : Op;
     const std::uint32_t next = frame.pc + 1;
+    OpcodeMetamethods meta(*this);
     auto slot_read = [&](std::uint32_t index) -> Value {
         if (index >= frame.slots.size()) fail(where, "slot index out of range");
         return frame.read_slot(index);
     };
     auto slot_write = [&](std::uint32_t index, Value value) {
+        if (!meta.callee.is_nil()) return;
         if (index >= frame.slots.size()) fail(where, "slot index out of range");
         frame.write_slot(index, std::move(value));
     };
@@ -3221,20 +3301,20 @@ inline void Machine::execute_instruction(const Instruction& in, CallFrame& frame
         case CCAMR_OP_SHL: op = ArithOp::shl; break;
         default: op = ArithOp::shr; break;
         }
-        slot_write(in.a, metamethod_arith(*this, op, slot_read(in.b), slot_read(in.c),
+        slot_write(in.a, metamethod_arith(meta, op, slot_read(in.b), slot_read(in.c),
                                        where, operand_names(frame)));
         break;
     }
     case CCAMR_OP_UNM:
-        slot_write(in.a, metamethod_arith(*this, ArithOp::unm, slot_read(in.b), Value(),
+        slot_write(in.a, metamethod_arith(meta, ArithOp::unm, slot_read(in.b), Value(),
                                        where, operand_names(frame)));
         break;
     case CCAMR_OP_BNOT:
-        slot_write(in.a, metamethod_arith(*this, ArithOp::bnot, slot_read(in.b), Value(),
+        slot_write(in.a, metamethod_arith(meta, ArithOp::bnot, slot_read(in.b), Value(),
                                        where, operand_names(frame)));
         break;
     case CCAMR_OP_CONCAT: {
-        Value result = metamethod_concat(*this, slot_read(in.b), slot_read(in.c),
+        Value result = metamethod_concat(meta, slot_read(in.b), slot_read(in.c),
                                         where, operand_names(frame));
         if (const std::string* text = result.as_string())
             heap_.account_allocation(sizeof(std::string) + text->size());
@@ -3242,35 +3322,36 @@ inline void Machine::execute_instruction(const Instruction& in, CallFrame& frame
         break;
     }
     case CCAMR_OP_LEN:
-        slot_write(in.a, metamethod_len(*this, slot_read(in.b), where, operand_names(frame).first));
+        slot_write(in.a, metamethod_len(meta, slot_read(in.b), where, operand_names(frame).first));
         break;
     case CCAMR_OP_NOT: slot_write(in.a, Value(!slot_read(in.b).truthy())); break;
     case CCAMR_OP_EQ:
-        slot_write(in.a, Value(metamethod_equal(*this, slot_read(in.b), slot_read(in.c), where)));
+        slot_write(in.a, Value(metamethod_equal(meta, slot_read(in.b), slot_read(in.c), where)));
         break;
     case CCAMR_OP_NE:
-        slot_write(in.a, Value(!metamethod_equal(*this, slot_read(in.b), slot_read(in.c), where)));
+        slot_write(in.a, Value(!metamethod_equal(meta, slot_read(in.b), slot_read(in.c), where)));
+        meta.adjustment = ResultSink::Adjustment::negated_truth;
         break;
     case CCAMR_OP_LT:
-        slot_write(in.a, Value(metamethod_less(*this, slot_read(in.b), slot_read(in.c), where)));
+        slot_write(in.a, Value(metamethod_less(meta, slot_read(in.b), slot_read(in.c), where)));
         break;
     case CCAMR_OP_LE:
-        slot_write(in.a, Value(metamethod_less_equal(*this, slot_read(in.b), slot_read(in.c), where)));
+        slot_write(in.a, Value(metamethod_less_equal(meta, slot_read(in.b), slot_read(in.c), where)));
         break;
     case CCAMR_OP_GT:
-        slot_write(in.a, Value(metamethod_less(*this, slot_read(in.c), slot_read(in.b), where)));
+        slot_write(in.a, Value(metamethod_less(meta, slot_read(in.c), slot_read(in.b), where)));
         break;
     case CCAMR_OP_GE:
-        slot_write(in.a, Value(metamethod_less_equal(*this, slot_read(in.c), slot_read(in.b), where)));
+        slot_write(in.a, Value(metamethod_less_equal(meta, slot_read(in.c), slot_read(in.b), where)));
         break;
     case CCAMR_OP_NEWTABLE: slot_write(in.a, heap_.make_table()); break;
     case CCAMR_OP_GETTABLE:
-        slot_write(in.a, table_get(slot_read(in.b), slot_read(in.c), where, false,
+        slot_write(in.a, metamethod_get(meta, slot_read(in.b), slot_read(in.c), where, metamethod_chain_limit,
                                   operand_names(frame).first));
         break;
     case CCAMR_OP_GETFIELD:
     case CCAMR_OP_GETINDEX:
-        slot_write(in.a, get_field(slot_read(in.b), constant(in.c), where, false,
+        slot_write(in.a, metamethod_get(meta, slot_read(in.b), constant(in.c), where, metamethod_chain_limit,
                                   operand_names(frame).first));
         break;
     case CCAMR_OP_GETTABLERAW:
@@ -3283,12 +3364,12 @@ inline void Machine::execute_instruction(const Instruction& in, CallFrame& frame
         slot_write(in.a, get_field(slot_read(in.b), constant(in.c), where, true));
         break;
     case CCAMR_OP_SETTABLE:
-        table_set(slot_read(in.a), slot_read(in.b), slot_read(in.c), where, false,
+        metamethod_set(meta, slot_read(in.a), slot_read(in.b), slot_read(in.c), where, metamethod_chain_limit,
                   operand_names(frame).first);
         break;
     case CCAMR_OP_SETFIELD:
     case CCAMR_OP_SETINDEX:
-        table_set(slot_read(in.a), constant(in.b), slot_read(in.c), where, false,
+        metamethod_set(meta, slot_read(in.a), constant(in.b), slot_read(in.c), where, metamethod_chain_limit,
                   operand_names(frame).first);
         break;
     case CCAMR_OP_SETTABLERAW:
@@ -3303,6 +3384,8 @@ inline void Machine::execute_instruction(const Instruction& in, CallFrame& frame
     case CCAMR_OP_SETLIST: set_list(in, frame, where); break;
     case CCAMR_OP_CALL: step_call(in, frame, where); break;
     case CCAMR_OP_TAILCALL: {
+        if (!frame.to_be_closed.empty() && !close_frame(frame, 0, where)) return;
+        frame.closing_instruction = false;
         Value callee = slot_read(in.b);
         std::vector<Value> args = call_arguments(frame, in.b + 1, in.aux, where);
         const auto name = operand_names(frame).first;
@@ -3327,7 +3410,7 @@ inline void Machine::execute_instruction(const Instruction& in, CallFrame& frame
             return;
         }
         const ResultSink sink = frame.sink;
-        close_frame(frame, 0, Value(), true);
+        frame.close_upvalues(0);
         unregister_frame_roots(frame);
         auto replaced = std::move(frames_.back());
         frames_.pop_back();
@@ -3370,14 +3453,17 @@ inline void Machine::execute_instruction(const Instruction& in, CallFrame& frame
         upvalues[in.a]->set(std::move(value));
         break;
     }
-    case CCAMR_OP_CLOSE: close_frame(frame, in.a, Value(), true); break;
+    case CCAMR_OP_CLOSE:
+        if (!close_frame(frame, in.a, where)) return;
+        frame.tracing_instruction = false;
+        break;
     case CCAMR_OP_TBC: {
         if (in.a >= frame.slots.size()) fail(where, "slot index out of range");
         // Lua 5.4: a to-be-closed variable must hold a value with a `__close`
         // metamethod; false and nil are the no-op exceptions.
         const Value closable = frame.read_slot(in.a);
-        if (!closable.is_nil() && !(closable.is_boolean() && !closable.truthy()) &&
-            metamethod_raw(*this, closable, MetaEvent::close).is_nil()) {
+        if (!closable.truthy()) break;
+        if (metamethod_raw(*this, closable, MetaEvent::close).is_nil()) {
             const auto& name = operand_names(frame).first;
             fail(where, "variable '" + (name.text.empty() ? std::string("?") : name.text) +
                         "' got a non-closable value");
@@ -3565,17 +3651,28 @@ inline void Machine::execute_instruction(const Instruction& in, CallFrame& frame
     default: fail(where, "invalid opcode");
     }
     frame.pc = next;
+    if (!meta.callee.is_nil()) {
+        const bool discard = opcode == CCAMR_OP_SETTABLE || opcode == CCAMR_OP_SETFIELD ||
+                             opcode == CCAMR_OP_SETINDEX;
+        ResultSink sink{&frame, nullptr, in.a, 1, discard, meta.adjustment};
+        resolve_lua_callee(meta.callee, meta.arguments, meta.name, where);
+        push_call(meta.callee, std::move(meta.arguments), sink, where, &meta.name);
+    }
 }
 
 inline void Machine::resolve_lua_callee(Value& callee, std::vector<Value>& args,
-                                        const diagnostic_detail::Name& name, Span where) {
+                                        const diagnostic_detail::Name& name, Span where,
+                                        bool protected_boundary) {
     if (is_callable(callee)) return;
     std::vector<Value> receivers;
     while (!is_callable(callee)) {
         const Value handler = metamethod_raw(*this, callee, MetaEvent::call);
-        if (handler.is_nil())
-            fail(where, "attempt to call a " + meta_detail::type_name(*this, callee) + " value" +
-                        diagnostic_detail::variable_suffix(name));
+        if (handler.is_nil()) {
+            std::string message = "attempt to call a " + meta_detail::type_name(*this, callee) +
+                                  " value" + diagnostic_detail::variable_suffix(name);
+            if (protected_boundary) throw LuaError(where, Value(std::move(message)), 0);
+            fail(where, std::move(message));
+        }
         if (receivers.size() >= metamethod_chain_limit)
             fail_limit(where, "'__call' chain too long; possible loop");
         receivers.push_back(callee);
@@ -3606,6 +3703,7 @@ inline void Machine::step_call(const Instruction& in, CallFrame& frame, Span whe
 }
 
 inline void Machine::step_return(const Instruction& in, CallFrame& frame, Span where) {
+    if (!close_frame(frame, 0, where)) return;
     std::vector<Value> results;
     if (is_open_count(in.b)) {
         results = call_arguments(frame, in.a, in.b, where);
@@ -3617,7 +3715,6 @@ inline void Machine::step_return(const Instruction& in, CallFrame& frame, Span w
     const ResultSink sink = frame.sink;
     {
         GcRootScope result_roots(heap_, results);
-        close_frame(frame, 0, Value(), true);
         frame.tracing_instruction = true;
         hook_event('r', "return", where, {}, false, {results.data(), in.a + 1u, results.size()});
     }
@@ -3716,16 +3813,32 @@ inline void Machine::call_finalizer(const Value& fn, const Value& object) {
 
 inline Table* Machine::as_table(const Value& value) { return table_of(value); }
 
+inline Value* Machine::shared_metatable(const Value& value) {
+    if (value.is_nil()) return &type_metatables_[nil_type];
+    if (value.is_boolean()) return &type_metatables_[bool_type];
+    if (value.is_number()) return &type_metatables_[number_type];
+    if (value.is_string()) return &type_metatables_[string_type];
+    if (value.as_light_userdata()) return &type_metatables_[light_type];
+    if (is_function(value)) return &type_metatables_[function_type];
+    if (is_thread(value)) return &type_metatables_[thread_type];
+    return nullptr;
+}
+
 inline Value Machine::raw_metatable(const Value& value) {
-    if (value.is_string()) return string_metatable_;
+    if (const auto* shared = shared_metatable(value)) return *shared;
     const Object* object = value.as_object();
     return object == nullptr ? Value() : object->metatable();
 }
 
 inline bool Machine::raw_set_metatable(const Value& value, const Value& metatable) {
+    if (!metatable.is_nil() && !is_table(metatable)) return false;
+    if (auto* shared = shared_metatable(value)) {
+        *shared = metatable;
+        heap_.upvalue_write_barrier(metatable);
+        return true;
+    }
     Object* object = value.as_object();
     if (object == nullptr) return false;
-    if (!metatable.is_nil() && !is_table(metatable)) return false;
     object->set_metatable(metatable);
     return true;
 }
@@ -3745,6 +3858,7 @@ inline Value Machine::create_coroutine(const Value& function, Span where) {
     thread->trace = [](const CoroutineState& state, GcHeap& heap, ThreadObject::VisitValue visit) {
         visit(heap, state.function);
         visit(heap, state.last_error);
+        visit(heap, state.yielding_native);
         for (const auto& frame : state.suspended) {
             visit(heap, frame->closure);
             visit(heap, frame->native_caller_function);
@@ -3826,6 +3940,13 @@ inline std::vector<Value> Machine::resume_coroutine_inner(CoroutineState& co,
             co.pending_delivery = false;
             pending_delivery_ = true;
             pending_sink_ = co.pending_sink;
+            if (!co.yielding_native.is_nil()) {
+                GcRootScope result_roots(heap_, args);
+                GcRoot callee_root(heap_, co.yielding_native);
+                Value fn = std::exchange(co.yielding_native, Value());
+                NativeScope scope(*this, *as_function_object(fn)->prototype, &co.yielding_name, fn);
+                hook_event('r', "return", co.yield_span, {}, true, {args.data(), 1, args.size()});
+            }
             deliver(pending_sink_, std::move(args));
             pending_delivery_ = false;
         }
@@ -3947,6 +4068,7 @@ inline ValueList Machine::resume_coroutine_results(const Value& thread, const Va
     std::vector<Value> list;
     list.reserve(n);
     for (std::size_t i = 0; i < n; ++i) list.push_back(args[i]);
+    if (co->dead) return {Value(false), Value("cannot resume dead coroutine")};
     try {
         const std::vector<Value> results = resume_coroutine_inner(*co, std::move(list), where);
         out.push_back(Value(true));
@@ -4050,6 +4172,7 @@ inline ValueList Machine::coroutine_close_results(const Value& thread, Span wher
     co->dead = true;
     co->started = true;
     co->pending_delivery = false;
+    co->yielding_native = Value();
     co->normal = false;
     co->function = Value();
     if (object != nullptr) object->dead = true;
