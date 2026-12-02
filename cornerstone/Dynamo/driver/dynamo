@@ -54,8 +54,9 @@ Verbs:
        Verify a schema-validated project SSA program; succeed only if valid.
        With --against, succeed only if the programs are proved equivalent.
        With --rewrite, apply the named passes in order and emit a changed
-       candidate only if it is proved equivalent. Passes: rooted-dce,
-       const-fold, copy-prop, const-prop, algebraic, cse.
+       candidate only after an equivalence check. Passes: rooted-dce,
+       const-fold, copy-prop, const-prop, algebraic, cse, loop-algebraic.
+       loop-algebraic uses a structural certificate and runs on its own.
        With --invariants, evaluate project predicates; every result must be satisfied.
    verify --stack-program PATH [--steps COUNT] [PROJECT_DIR]
        Verify a stack-VM program and optionally execute it with a step budget.
@@ -77,7 +78,8 @@ FACET_KEYS = ("analysis", "rewrite", "proof", "synthesis")
 
 # SSA rewrite passes in the order the host documents them; --rewrite accepts a
 # comma-separated selection and applies it left to right.
-REWRITE_PASSES = ("rooted-dce", "const-fold", "copy-prop", "const-prop", "algebraic", "cse")
+REWRITE_PASSES = ("rooted-dce", "const-fold", "copy-prop", "const-prop", "algebraic", "cse",
+                  "loop-algebraic")
 
 
 def rewrite_pipeline(text):
@@ -399,8 +401,9 @@ def verb_host(verb, args):
                                     help="compare --program with a candidate SSA program (same path rules)")
         transformation.add_argument("--rewrite", type=rewrite_pipeline,
                                     metavar="PASS[,PASS...]",
-                                    help="apply the named passes in order and prove the result "
-                                         "(rooted-dce, const-fold, copy-prop, const-prop, algebraic, cse)")
+                                    help="apply the named passes and check equivalence "
+                                         "(rooted-dce, const-fold, copy-prop, const-prop, algebraic, cse; "
+                                         "loop-algebraic runs alone with a structural certificate)")
         transformation.add_argument("--invariants", type=Path, metavar="CONTRACT",
                                     help="evaluate project SSA invariants from a declared JSON contract")
         transformation.add_argument("--lift", action="store_true",

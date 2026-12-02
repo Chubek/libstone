@@ -2,6 +2,7 @@
 
 #include "ssa_bitvectors.hpp"
 #include "ssa_graph.hpp"
+#include "ssa_loop_rewrite.hpp"
 
 #include <libir/DataDependenceGraph.hpp>
 
@@ -144,9 +145,12 @@ bool identical(const SsaOperand &lhs, const SsaOperand &rhs) {
 
 // The input is already type-checked. Modular arithmetic has these identities
 // at every supported width, and these pure, total operations cannot trap.
-PassResult simplify_algebra(const SsaProgram &program) {
+PassResult simplify_algebra(const SsaProgram &program,
+                            const std::set<std::string_view> *selected_blocks = nullptr) {
     PassResult out{program, 0, 0, {}};
     for (auto &block : out.program.blocks) {
+        if (selected_blocks && !selected_blocks->contains(block.id))
+            continue;
         for (auto &inst : block.instructions) {
             if (!inst.result || !inst.type || inst.args.size() != 2)
                 continue;
@@ -319,7 +323,8 @@ std::string join(const std::span<const std::string> passes) {
 
 std::span<const std::string_view> ssa_rewrite_pass_names() {
     static constexpr std::string_view names[] = {
-        "rooted-dce", "const-fold", "copy-prop", "const-prop", "algebraic", "cse"};
+        "rooted-dce", "const-fold", "copy-prop", "const-prop", "algebraic", "cse",
+        "loop-algebraic"};
     return names;
 }
 
@@ -343,6 +348,48 @@ SsaRewriteResult rewrite_ssa_pipeline(const Model &model, const SsaProgram &sour
     out.comparison.source_diagnostics = detail::verify_ssa_with_graph(model, source, source_graph);
     if (!out.comparison.source_diagnostics.empty())
         return out;
+
+    if (std::ranges::find(passes, "loop-algebraic") != passes.end()) {
+        // Only this closed rule has a loop certificate. Never fall back to it
+        // after another pipeline's SMT comparison reports unknown.
+        out.status = rejected;
+        if (std::ranges::any_of(passes, [](const auto &pass) { return pass != "loop-algebraic"; })) {
+            out.comparison.proof = detail::unsupported_ssa_comparison(
+                "loop-algebraic cannot be combined with SMT-validated passes");
+            return out;
+        }
+        if (!source_graph.cfg().unreachable_blocks().empty()) {
+            out.comparison.proof = detail::unsupported_ssa_comparison(
+                "loop-algebraic requires all blocks to be reachable from entry");
+            return out;
+        }
+        const auto cyclic = detail::ssa_cyclic_blocks(source_graph);
+        SsaProgram current = source;
+        std::size_t changed = 0;
+        for (const auto &pass : passes) {
+            auto step = simplify_algebra(current, &cyclic);
+            out.steps.push_back({pass, step.changed});
+            changed += step.changed;
+            current = std::move(step.program);
+        }
+        if (changed == 0) {
+            out.status = unchanged;
+            return out;
+        }
+        out.comparison.candidate_diagnostics = verify_ssa_program(model, current);
+        if (!out.comparison.candidate_diagnostics.empty())
+            return out;
+        auto certificate = check_ssa_loop_algebraic(model, source, current);
+        if (!certificate || certificate->checked != changed) {
+            out.comparison.proof = detail::unsupported_ssa_comparison(
+                "loop-algebraic structural certificate check failed");
+            return out;
+        }
+        out.status = certified;
+        out.certificate = std::move(certificate);
+        out.candidate = std::move(current);
+        return out;
+    }
 
     // Check proof bounds before constructing any candidate.
     detail::SsaBvFunction before;

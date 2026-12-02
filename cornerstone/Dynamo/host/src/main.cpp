@@ -324,6 +324,7 @@ int rewrite_program(const dynamo::Model &model, std::string_view source_json,
     case unchanged: response["status"] = "unchanged"; break;
     case rejected: response["status"] = "rejected"; break;
     case proved: response["status"] = "proved"; break;
+    case certified: response["status"] = "certified"; break;
     }
     response["removed"] = Json::UInt64(rewrite.removed);
     Json::Value steps(Json::arrayValue);
@@ -341,8 +342,13 @@ int rewrite_program(const dynamo::Model &model, std::string_view source_json,
                                           : Json::Value(Json::nullValue);
     response["candidate"] = rewrite.candidate ? dynamo::detail::encode_ssa_program(*rewrite.candidate)
                                               : Json::Value(Json::nullValue);
+    if (rewrite.certificate) {
+        response["certificate"]["rule"] = rewrite.certificate->rule;
+        response["certificate"]["checked"] = Json::UInt64(rewrite.certificate->checked);
+    }
     std::cout << response << '\n';
-    return std::cout && (rewrite.status == proved || rewrite.status == unchanged) ? 0 : 1;
+    return std::cout && (rewrite.status == proved || rewrite.status == certified ||
+                         rewrite.status == unchanged) ? 0 : 1;
 }
 
 std::optional<std::size_t> step_budget(const char *steps)

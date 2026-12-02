@@ -4,7 +4,9 @@
 validation, a composable verified rewrite pipeline (`rooted-dce`, `const-fold`,
 `copy-prop`, `const-prop`, `algebraic`, `cse`), project-defined structural
 invariants checked with `--invariants`, and explicit SMT-LIB2 obligation
-checking. The Lua facet callbacks, legacy graph endpoints, C11 ABI declaration
+checking. The exclusive `loop-algebraic` pass also supports a checked
+structural rule for loops, reported as `certified` without an SMT verdict.
+The Lua facet callbacks, legacy graph endpoints, C11 ABI declaration
 and proof-carrying certificate are illustrative. Verification does not run the
 Lua callbacks.
 
@@ -147,6 +149,25 @@ definedness. See the [pass table](../../docs/08-ssa-programs.md#generating-a-ver
 for the exact rules. A final solver `unknown` withholds the candidate even
 when all passes and structural checks succeed.
 
+## Check a loop rewrite
+
+For a loop example, run:
+
+```sh
+"$build_dir/dynamo" verify --program "$project/contracts/ssa.loop-algebraic.json" \
+  --rewrite loop-algebraic "$project"
+```
+
+The source counts down through a backedge phi. Four identities in its latch
+become two copies and two constants; the entry's add-zero and all phis and
+terminators stay identical. The report has `status: "certified"`,
+`result: null`, `removed: 0` and a `loop-algebraic.v1` certificate checking
+four replacements. This rule supports arbitrary iteration counts and
+nontermination under the fixed total integer semantics. It uses no unrolling
+or finite execution proof. Mixed pipelines are refused; `--against` still
+returns `unknown` for loops. See the
+[supported CFGs and proof conditions](../../docs/08-ssa-programs.md#a-checked-structural-rule-for-loops).
+
 ## Contracts and declarations
 
 | File | Role |
@@ -169,6 +190,7 @@ when all passes and structural checks succeed.
 | `contracts/ssa.dead-code.json` | Source input for `verify --program … --rewrite rooted-dce`. |
 | `contracts/ssa.optimize.json` | Source input for `verify --program … --rewrite const-fold,copy-prop,rooted-dce`. |
 | `contracts/ssa.catalogue.json` | Combined local constant propagation, algebraic simplification and CSE fixture, followed by copy propagation and DCE. |
+| `contracts/ssa.loop-algebraic.json` | Backedge-phi loop with four identities for the exclusive structurally checked `loop-algebraic` pass. |
 
 ## Pebbles bound
 

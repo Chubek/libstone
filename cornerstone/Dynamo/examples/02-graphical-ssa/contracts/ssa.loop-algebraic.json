@@ -1,0 +1,29 @@
+{
+  "protocol": "dynamo.ssa-program.v1",
+  "ir": "gssa",
+  "entry": "entry",
+  "parameters": [{"id": "x", "type": "i8"}],
+  "blocks": [
+    {"id": "entry", "instructions": [
+      {"op": "add", "result": "outside", "type": "i8", "args": ["x", {"imm": 0, "type": "i8"}]},
+      {"op": "jump", "targets": ["header"]}
+    ]},
+    {"id": "header", "instructions": [
+      {"op": "phi", "result": "count", "type": "i8", "incoming": [
+        {"block": "entry", "value": "outside"},
+        {"block": "latch", "value": "next"}
+      ]},
+      {"op": "eq", "result": "done", "type": "i1", "args": ["count", {"imm": 0, "type": "i8"}]},
+      {"op": "branch", "args": ["done"], "targets": ["exit", "latch"]}
+    ]},
+    {"id": "latch", "instructions": [
+      {"op": "add", "result": "identity", "type": "i8", "args": ["count", {"imm": 0, "type": "i8"}]},
+      {"op": "sub", "result": "next", "type": "i8", "args": ["identity", {"imm": 1, "type": "i8"}]},
+      {"op": "mul", "result": "kept", "type": "i8", "args": ["next", {"imm": 1, "type": "i8"}]},
+      {"op": "mul", "result": "zero", "type": "i8", "args": ["kept", {"imm": 0, "type": "i8"}]},
+      {"op": "eq", "result": "same", "type": "i1", "args": ["kept", "kept"]},
+      {"op": "jump", "targets": ["header"]}
+    ]},
+    {"id": "exit", "instructions": [{"op": "ret", "args": ["count"]}]}
+  ]
+}

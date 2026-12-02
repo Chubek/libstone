@@ -28,7 +28,7 @@ runs the Phase 2 regression tests.
 | `dynamo build [--output-dir DIR] [PROJECT_DIR]` | Implemented | Normalizes a linear control plane and emits a C11 header with operation descriptors and structural builders. |
 | `dynamo facet <analysis\|rewrite\|proof\|synthesis> [--name NAME] [PROJECT_DIR]` | Implemented | Lists normalized facet descriptors; `--run --contract PATH` executes a facet. |
 | `dynamo verify --contract PATH [--name NAME] [PROJECT_DIR]` | Implemented | Discharges one schema-validated proof obligation and exits successfully only if it is proved. |
-| `dynamo verify --program PATH [--against CANDIDATE \| --rewrite PASS[,PASS...]] [PROJECT_DIR]` | Implemented | Checks typed SSA with Firestone. `--against` checks return-value equivalence; `--rewrite` applies selected passes (`rooted-dce`, `const-fold`, `copy-prop`, `const-prop`, `algebraic`, `cse`) in order and proves the changed candidate against the source. |
+| `dynamo verify --program PATH [--against CANDIDATE \| --rewrite PASS[,PASS...]] [PROJECT_DIR]` | Implemented | Checks typed SSA with Firestone. `--against` checks return-value equivalence; `--rewrite` applies selected passes (`rooted-dce`, `const-fold`, `copy-prop`, `const-prop`, `algebraic`, `cse`) in order and proves the changed candidate against the source. Exclusive `loop-algebraic` uses a checked structural certificate for cyclic blocks. |
 | `dynamo verify --program PATH --invariants CONTRACT [PROJECT_DIR]` | Implemented | Checks project-defined structural predicates after SSA verification; all results must be `satisfied`. |
 | `dynamo verify --stack-program PATH [--steps COUNT] [PROJECT_DIR]` | Implemented | Checks a straight-line stack-VM program. With `--steps`, runs it under an explicit instruction budget. |
 | `dynamo verify --register-program PATH [--steps COUNT] [PROJECT_DIR]` | Implemented | Checks register-VM control flow and definite assignment. With `--steps`, runs the program under an explicit instruction budget. |
@@ -144,8 +144,8 @@ one JSON program and does not select or run a proof facet. It reports `valid`
 and Firestone-backed diagnostics for the supported SSA subset. Add `--against`
 to compare two project SSA contracts; only a `proved` equivalence succeeds.
 Alternatively, `--rewrite PASS[,PASS...]` applies the named passes left to
-right and emits a candidate only if it is proved equivalent to the source.
-The available passes are `rooted-dce` (drop unobserved pure definitions from
+right and emits a candidate only after an equivalence check.
+The SMT-validated passes are `rooted-dce` (drop unobserved pure definitions from
 Firestone's data-dependence graph), `const-fold` (fold constant arithmetic in
 one block), `copy-prop` (substitute and delete copies), `const-prop` (substitute
 typed literals from earlier same-block constants), `algebraic` (the specified
@@ -164,6 +164,18 @@ comparison. `algebraic` implements `x + 0`, `x - 0`, `x * 1`, `x * 0` and
 for operand and result restrictions. The host verifies the final candidate
 before comparing it against the original source. A final `unknown` never
 emits a candidate and reports zero removals.
+
+`--rewrite loop-algebraic` applies those identities only in reachable cyclic
+blocks. Firestone SCCs identify loop blocks, including self-loops and
+irreducible regions. An independent checker requires identical signature,
+CFG, phis and instruction positions, permitting only the specified total
+integer identities. A changed result reports `status: "certified"`,
+`result: null` and `certificate: {"rule": "loop-algebraic.v1", "checked": N}`.
+This structural rule preserves every execution step for any iteration count;
+it is separate from the SMT verdicts and uses no finite execution as proof.
+Repeating the pass is allowed; mixing it with other passes or using disconnected
+CFGs is refused with `unknown` and no candidate. See the
+[loop proof conditions](../docs/08-ssa-programs.md#a-checked-structural-rule-for-loops).
 
 `dynamo verify --program PATH --invariants CONTRACT` accepts a schema-validated
 `dynamo.invariants.v1` document under the same declaration and path rules as
