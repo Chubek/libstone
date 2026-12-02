@@ -4,16 +4,9 @@
 /// interface. Every operation re-checks the state's `HostCapabilities` record
 /// (the single authority `HostPolicy` projects onto); denial raises
 /// `StateError(unsupported)` and oversized transfers raise
-/// `StateError(limit)`. Handles are opaque per-state registry records, not
-/// `Object` userdata, because this wave has no object model or GC seam: a
-/// handle is `"file:<id>"`, its state lives in the state's registry, and
-/// `close` removes that record and leaves a tombstone so `io.type` reports
-/// `"closed file"`. File content is read/written with `std::ifstream` /
-/// `std::fstream` on each call (no long-lived OS descriptor), so an abnormal
-/// state teardown cannot leak descriptors; an explicit `close` is still the
-/// only way to make a handle unusable. No silent fallbacks: unsupported
-/// iterator forms (`io.lines`) raise, and a failed `open` returns nil + the
-/// OS-independent message, as Lua does.
+/// `StateError(limit)`. A running VM publishes file userdata with a shared
+/// metatable, rooted default streams, and borrowed standard streams. A
+/// registry-only State retains the `"file:<id>"` compatibility handles.
 #include "diagnostic.hpp"
 #include "gc.hpp"
 #include "host_policy.hpp"
@@ -43,6 +36,7 @@ inline constexpr const char* kClosedPrefix = "__ccamr.io.closed.";
 inline constexpr const char* kNextId = "__ccamr.io.next_id";
 inline constexpr const char* kDefaultInput = "__ccamr.io.default_input";
 inline constexpr const char* kDefaultOutput = "__ccamr.io.default_output";
+
 inline constexpr char kSep = '\x1f';
 
 namespace detail {
@@ -513,6 +507,12 @@ inline bool std_path(std::string_view path) {
     return path == "<stdout>" || path == "<stderr>" || path == "<stdin>";
 }
 
+inline std::FILE* stream_for(State& state, methods::FileHandle* file, Span where) {
+    if (file->kind != methods::FileKind::stdin_stream) return file->fp;
+    if (auto* input = state.capabilities().chunk_stdin) return input;
+    throw StateError(ErrorKind::unsupported, where, "io.stdin: no host stdin supplied");
+}
+
 /// Resolved handle for one operation. Exactly one representation is active:
 /// `file != nullptr` means real userdata (one persistent C stream), otherwise
 /// `id` names the compatibility registry record used by a bare `State` that
@@ -524,6 +524,22 @@ struct HandleRef {
 
     bool userdata() const noexcept { return file != nullptr; }
 };
+
+inline Value* vm_default(State& state, std::string_view name) {
+    auto* files = methods::active_files(state);
+    if (!files) return nullptr;
+    return name == kDefaultInput ? &files->input_file : &files->output_file;
+}
+
+inline const Value* get_default(State& state, const char* name) {
+    if (Value* file = vm_default(state, name)) return file;
+    return state.find_value(name);
+}
+
+inline void set_default(State& state, const char* name, const Value& value) {
+    if (Value* file = vm_default(state, name)) *file = value;
+    else state.register_value(name, value);
+}
 
 inline bool is_any_handle(const Value& value) {
     if (methods::file_of(value) != nullptr) return true;
@@ -576,7 +592,7 @@ inline void resolve_ref(State& state, std::span<const Value> args, std::size_t i
                                    candidate.type() + ")");
         return;
     }
-    const Value* value = state.find_value(default_name);
+    const Value* value = get_default(state, default_name);
     if (value == nullptr || !fill_ref(state, *value, ref, where, op))
         throw Error(where, std::string(op) + ": no default file");
 }
@@ -597,7 +613,7 @@ inline std::FILE* open_record_stream(const FileRecord& rec) {
 /// stream is positioned at the record's saved offset; failure is explicit.
 inline Value promote_default(State& state, const char* default_name, Span where,
                              std::string_view op) {
-    const Value* current = state.find_value(default_name);
+    const Value* current = get_default(state, default_name);
     if (current == nullptr) return Value();
     if (methods::file_of(*current) != nullptr) return *current;
     std::string id;
@@ -625,7 +641,7 @@ inline Value promote_default(State& state, const char* default_name, Span where,
         throw StateError(ErrorKind::unsupported, where,
                          std::string(op) + ": file userdata requires a running VM");
     }
-    state.register_value(default_name, handle);
+    set_default(state, default_name, handle);
     return handle;
 }
 
@@ -666,7 +682,7 @@ inline ResultList write(State& state, std::span<const Value> args, Span where) {
         self = args[0];
     } else {
         detail::resolve_ref(state, args, args.size(), kDefaultOutput, ref, where, "io.write");
-        const Value* current = state.find_value(kDefaultOutput);
+        const Value* current = detail::get_default(state, kDefaultOutput);
         if (current != nullptr) self = *current;
     }
     std::string payload;
@@ -678,10 +694,6 @@ inline ResultList write(State& state, std::span<const Value> args, Span where) {
             throw Error(where, "io.write: file is not writable");
         if (!detail::std_path(ref.rec.path))
             require_write(state, where, "io.write", ref.rec.path);
-        if (first == 0) {
-            const Value* current = state.find_value(kDefaultOutput);
-            self = current == nullptr ? Value() : *current;
-        }
         return detail::write_stream(state, ref.file->fp, ref.rec, payload, self, where,
                                     "io.write");
     }
@@ -789,7 +801,7 @@ inline ResultList flush(State& state, std::span<const Value> args, Span where) {
     detail::HandleRef ref;
     detail::resolve_ref(state, args, 0, kDefaultOutput, ref, where, "io.flush");
     if (ref.userdata()) {
-        if (std::fflush(ref.file->fp) != 0) {
+        if (std::fflush(detail::stream_for(state, ref.file, where)) != 0) {
             const int saved = errno;
             return {Value(), Value("io.flush: cannot flush file '" + ref.rec.path + "'"),
                     Value(static_cast<std::int64_t>(saved == 0 ? EIO : saved))};
@@ -802,13 +814,13 @@ inline ResultList flush(State& state, std::span<const Value> args, Span where) {
 inline ResultList input(State& state, std::span<const Value> args, Span where) {
     require_io(state, where, "io.input");
     if (args.empty() || args[0].is_nil()) {
-        const Value* current = state.find_value(kDefaultInput);
+        const Value* current = detail::get_default(state, kDefaultInput);
         if (current == nullptr) return {Value()};
         if (methods::available(state)) return {detail::promote_default(state, kDefaultInput, where, "io.input")};
         return {*current};
     }
     if (detail::is_any_handle(args[0])) {
-        state.register_value(kDefaultInput, args[0]);
+        detail::set_default(state, kDefaultInput, args[0]);
         return {args[0]};
     }
     const std::string path = detail::check_string(args, 0, "input", where);
@@ -822,7 +834,7 @@ inline ResultList input(State& state, std::span<const Value> args, Span where) {
             throw Error(where, detail::os_message(path.c_str(), "open"));
         }
         Value handle = detail::make_userdata_handle(state, stream, path, "r", where, "io.input");
-        state.register_value(kDefaultInput, handle);
+        detail::set_default(state, kDefaultInput, handle);
         return {handle};
     }
     std::ifstream probe(path, std::ios::binary);
@@ -841,13 +853,13 @@ inline ResultList input(State& state, std::span<const Value> args, Span where) {
 inline ResultList output(State& state, std::span<const Value> args, Span where) {
     require_io(state, where, "io.output");
     if (args.empty() || args[0].is_nil()) {
-        const Value* current = state.find_value(kDefaultOutput);
+        const Value* current = detail::get_default(state, kDefaultOutput);
         if (current == nullptr) return {Value()};
         if (methods::available(state)) return {detail::promote_default(state, kDefaultOutput, where, "io.output")};
         return {*current};
     }
     if (detail::is_any_handle(args[0])) {
-        state.register_value(kDefaultOutput, args[0]);
+        detail::set_default(state, kDefaultOutput, args[0]);
         return {args[0]};
     }
     const std::string path = detail::check_string(args, 0, "output", where);
@@ -861,7 +873,7 @@ inline ResultList output(State& state, std::span<const Value> args, Span where) 
             throw Error(where, detail::os_message(path.c_str(), "open"));
         }
         Value handle = detail::make_userdata_handle(state, stream, path, "w", where, "io.output");
-        state.register_value(kDefaultOutput, handle);
+        detail::set_default(state, kDefaultOutput, handle);
         return {handle};
     }
     account_open_file(state, where, "io.output");
@@ -898,7 +910,7 @@ inline ResultList decode_and_read(State& state, methods::FileHandle* file, const
         formats.emplace_back(encoded.substr(start, end - start));
         start = end + 1;
     }
-    return read_formats_stream(state, file->fp, std::span<const Value>(formats.data(),
+    return read_formats_stream(state, stream_for(state, file, where), std::span<const Value>(formats.data(),
                                                                      formats.size()),
                                0, where, rec);
 }
@@ -907,6 +919,7 @@ inline ResultList decode_and_read(State& state, methods::FileHandle* file, const
 /// the file userdata, so no closure object is needed and the VM's own root set
 /// keeps the handle alive.
 inline ResultList lines_iter(State& state, std::span<const Value> args, Span where) {
+    require_io(state, where, "io.lines");
     methods::FileHandle* file = methods::file_of(arg(args, 0));
     if (file == nullptr) throw Error(where, "io.lines: invalid file handle");
     if (file->closed || file->fp == nullptr)
@@ -994,7 +1007,8 @@ inline ResultList setvbuf(State& state, std::span<const Value> args, Span where)
     else throw Error(where, "io.setvbuf: invalid option '" + mode + "'");
     const std::int64_t size = detail::opt_integer(args, 2, "setvbuf", BUFSIZ, where);
     if (size < 0) throw Error(where, "io.setvbuf: invalid buffer size");
-    if (ref.userdata()) std::setvbuf(ref.file->fp, nullptr, c_mode, static_cast<std::size_t>(size));
+    if (ref.userdata()) std::setvbuf(detail::stream_for(state, ref.file, where), nullptr,
+                                     c_mode, static_cast<std::size_t>(size));
     // Registry-string handles reopen per call and therefore have no persistent
     // stdio buffer; accepting is not a claim that buffering is implemented.
     return {Value(true)};
@@ -1085,6 +1099,8 @@ inline ResultList close(State& state, std::span<const Value> args, Span where) {
     detail::resolve_ref(state, args, 0, kDefaultOutput, ref, where, "io.close");
     if (ref.userdata()) {
         methods::FileHandle* file = ref.file;
+        if (file->kind != methods::FileKind::regular)
+            return {Value(), Value("cannot close standard file")};
         int outcome = 0;
         if (file->owned && file->fp != nullptr) outcome = std::fclose(file->fp);
         file->fp = nullptr;
@@ -1131,13 +1147,11 @@ inline ResultList read(State& state, std::span<const Value> args, Span where) {
         detail::resolve_ref(state, args, args.size(), kDefaultInput, ref, where, "io.read");
     }
     if (ref.userdata()) {
-        if (ref.file->kind == methods::FileKind::stdin_stream)
-            throw StateError(ErrorKind::unsupported, where,
-                             "io.read: stdin is not available; set io.input(filename) first");
         if (!detail::mode_reads(ref.rec.mode))
             throw Error(where, "io.read: file is not readable");
         if (!detail::std_path(ref.rec.path)) require_read(state, where, "io.read", ref.rec.path);
-        return detail::read_formats_stream(state, ref.file->fp, args, first, where, ref.rec);
+        return detail::read_formats_stream(state, detail::stream_for(state, ref.file, where),
+                                           args, first, where, ref.rec);
     }
     detail::FileRecord& rec = ref.rec;
     const std::string& id = ref.id;
@@ -1175,6 +1189,7 @@ inline ResultList silent_close(State& state, std::span<const Value> args, Span w
     (void)where;
     methods::FileHandle* file = methods::file_of(arg(args, 0));
     if (file == nullptr || file->closed || file->fp == nullptr) return {Value(true)};
+    if (file->kind != methods::FileKind::regular) return {Value(true)};
     if (file->owned) std::fclose(file->fp);
     methods::mark_closed(file);
     state.unregister_value(file_key(std::to_string(file->id)));

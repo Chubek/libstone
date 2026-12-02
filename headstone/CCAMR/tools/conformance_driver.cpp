@@ -118,12 +118,13 @@ int run_chunk(ccamr::State& state, const std::string& source, const std::string&
 
 int main(int argc, char** argv) {
     const bool allow_modules = argc > 1 && std::string_view(argv[1]) == "--allow-modules";
-    if (allow_modules) {
+    const bool suite = argc > 1 && std::string_view(argv[1]) == "--suite-profile";
+    if (allow_modules || suite) {
         --argc;
         ++argv;
     }
     if (argc != 2 && !(argc == 3 && std::string_view(argv[1]) == "-e")) {
-        std::cerr << "usage: ccamr_conformance_driver [--allow-modules] (-e EXPR | FILE)\n";
+        std::cerr << "usage: ccamr_conformance_driver [--allow-modules|--suite-profile] (-e EXPR | FILE)\n";
         return kExitUsage;
     }
 
@@ -131,7 +132,7 @@ int main(int argc, char** argv) {
     limits.source_bytes = 1u << 20u;
     limits.tokens = 1u << 20u;
     limits.nesting = 256;
-    limits.instructions = 1u << 20u;
+    limits.instructions = suite ? 1u << 27u : 1u << 20u;
     limits.stack = 1u << 16u;
     limits.locals = 1u << 16u;
 
@@ -157,7 +158,14 @@ int main(int argc, char** argv) {
 
     ccamr::State state;
     state.set_limits(limits);
-    if (allow_modules) {
+    if (suite) {
+        auto policy = ccamr::stdlib::HostPolicy::development();
+        policy.chunk_stdin = stdin;
+        ccamr::stdlib::install_host_policy(state, policy);
+        state.set_global("_U", ccamr::Value(true));  // official suite's portable user tests
+        state.set_global("_port", ccamr::Value(true));
+        state.set_global("_soft", ccamr::Value(true));
+    } else if (allow_modules) {
         ccamr::HostCapabilities capabilities;
         capabilities.modules = true;  // In-memory modules only: no read roots or native loader.
         state.set_capabilities(std::move(capabilities));

@@ -24,8 +24,8 @@
 /// invokes on the caller's behalf (Lua runs that in the caller's frame), and
 /// nothing below the active coroutine's base frame -- the numbering `error`'s
 /// level argument uses. Without the seam, `getinfo` is an explicit unsupported
-/// error. `sethook`/`gethook` (and the debugger entry point `debug.debug`) are
-/// always refused. Upvalue operations use the attached VM seam; locals and the
+/// error. `gethook` reports no hook; `sethook` and the debugger entry point
+/// `debug.debug` are refused. Upvalue operations use the attached VM seam; locals and the
 /// registry are not exposed by this library subset.
 #include "diagnostic.hpp"
 #include "object.hpp"
@@ -158,9 +158,8 @@ inline ResultList sethook(State&, std::span<const Value>, Span where) {
                      "the reference interpreter");
 }
 
-inline ResultList gethook(State&, std::span<const Value>, Span where) {
-    throw StateError(ErrorKind::unsupported, where,
-                     "debug.gethook: hooks are not implemented by this runtime");
+inline ResultList gethook(State&, std::span<const Value>, Span) {
+    return {Value()};  // No thread can have an installed hook.
 }
 
 inline constexpr std::string_view kNames[] = {

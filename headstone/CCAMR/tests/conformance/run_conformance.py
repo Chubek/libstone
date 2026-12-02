@@ -180,15 +180,19 @@ def compare(name, reference, candidate, expected_stderr, sort_lines=False):
     return True, ""
 
 
-def execute_pair(lua, ccamr, path, expression, timeout, allow_modules=False):
+def execute_pair(lua, ccamr, path, expression, timeout, profile=None):
     command = [ccamr]
-    if allow_modules:
+    oracle = [lua]
+    if profile == "modules":
         command.append("--allow-modules")
+    elif profile == "portable":
+        command.append("--suite-profile")
+        oracle.extend(["-e", "_U=true; _port=true; _soft=true"])
     if expression:
-        reference = run([lua, "-e", "print(" + expression + ")"], timeout)
+        reference = run(oracle + ["-e", "print(" + expression + ")"], timeout)
         candidate = run(command + ["-e", expression], timeout)
     else:
-        reference = run([lua, path], timeout)
+        reference = run(oracle + [path], timeout)
         candidate = run(command + [path], timeout)
     return reference, candidate
 
@@ -266,9 +270,9 @@ def read_manifest(path):
             line = line.strip()
             if line and not line.startswith("#"):
                 parts = line.split()
-                if len(parts) != 1 and parts[1:] != ["modules"]:
-                    raise ValueError("{}:{}: expected NAME.lua [modules]".format(path, number))
-                entries.append((parts[0], len(parts) == 2))
+                if parts[1:] not in ([], ["modules"], ["portable"]):
+                    raise ValueError("{}:{}: expected NAME.lua [modules|portable]".format(path, number))
+                entries.append((parts[0], parts[1] if len(parts) == 2 else None))
     return entries
 
 
@@ -290,14 +294,14 @@ def run_upstream(args, lua):
     passed = 0
     skipped = 0
     failures = []
-    for entry, allow_modules in entries:
+    for entry, profile in entries:
         path = os.path.join(directory, entry)
         if not os.path.isfile(path):
             print("{}: SKIP (not present in this suite copy)".format(entry))
             skipped += 1
             continue
         present += 1
-        reference, candidate = execute_pair(lua, args.ccamr, path, "", args.timeout, allow_modules)
+        reference, candidate = execute_pair(lua, args.ccamr, path, "", args.timeout, profile)
         if reference is None or candidate is None:
             failures.append((entry, "timeout or spawn failure"))
             print("{}: FAIL".format(entry))
@@ -310,6 +314,9 @@ def run_upstream(args, lua):
             skipped += 1
             continue
         ok, detail = compare(entry, reference, candidate, None)
+        if reference.returncode or candidate.returncode:
+            ok = False
+            detail = detail or "upstream script did not complete successfully"
         print("{}: {}".format(entry, "PASS" if ok else "FAIL"))
         if ok:
             passed += 1

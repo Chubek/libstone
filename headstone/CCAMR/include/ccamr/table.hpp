@@ -493,7 +493,7 @@ inline void merge_sort_values(std::vector<Value>& v, TableLessFn less, void* use
                 const bool ab = less(v[a], v[b], user);
                 const bool ba = less(v[b], v[a], user);
                 if (ab && ba) throw bad_order();
-                if (ab) buffer[out++] = std::move(v[a++]);
+                if (!ba) buffer[out++] = std::move(v[a++]);  // keep left first on ties
                 else buffer[out++] = std::move(v[b++]);
             }
             while (a < mid) buffer[out++] = std::move(v[a++]);

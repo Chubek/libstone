@@ -96,7 +96,7 @@ struct HostCapabilities {
     std::vector<std::string> read_roots{};
     std::vector<std::string> write_roots{};
 
-    /// Borrowed chunk input for loadfile/dofile; requires io. Never closed by CCAMR.
+    /// Borrowed stdin for VM file reads and loadfile/dofile; requires io. Never closed by CCAMR.
     std::FILE* chunk_stdin = nullptr;
 
     bool any() const noexcept {

@@ -14,11 +14,14 @@
 #
 # An optional `modules` marker opts just that script into builtin/preloaded
 # modules. The conformance driver grants no file roots, I/O or native loading.
+# `portable` uses the official portable/soft user flags in both interpreters
+# and the driver's development host profile (see docs/build.md).
 bwcoercion.lua
 closure.lua modules
 gengc.lua modules
 goto.lua modules
 pm.lua
+strings.lua portable
 tpack.lua
 utf8.lua modules
 vararg.lua

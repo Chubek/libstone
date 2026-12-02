@@ -1,7 +1,7 @@
 # CCAMR integration status
 
 The compatibility target is Lua 5.4.9 ([specification](spec/lua54.md)).
-The default differential corpus has **80 passing programs and no skips** when
+The default differential corpus has **82 passing programs and no skips** when
 run against Lua 5.4.9. CTest skips the differential gate if Lua 5.4 is absent.
 Passing that corpus is a differential smoke check, not a Lua 5.4 conformance
 claim, and the runtime is not a sandbox.
@@ -12,12 +12,12 @@ claim, and the runtime is not a sandbox.
 | --- | --- |
 | Frontend and reference VM | The verified pipeline supports closures, varargs, multi-result calls, metatables, protected calls and coroutines. For-loop variables and block locals get fresh captures on each iteration. Scope exits via `break` and `goto` close abandoned locals. Globals use the lexically visible `_ENV`, and open returns keep their fixed prefix. Numeric `for` handles Lua coercion, integer boundaries and float steps; some error diagnostics still diverge. |
 | Gradual typing | Optional annotations survive AST serialization and PPX/meta round trips. Source checking is opt-in for the CLI and C++ states, including dynamically loaded text. See [Gradual typing](typing.md). |
-| Libraries | `load` accepts verified text from strings or readers, and Lua 5.4 binary chunks written by `string.dump` once the chunk reader has checked byte order, instruction width and number format. `loadfile`, `dofile`, and source `require` honor host policy; stdin chunk loading needs a host-supplied stream. Custom package searchers and parts of `debug` (`sethook`, `gethook`, `debug.debug`, locals, registry) remain unavailable. `debug.getinfo` implements Lua 5.4's level and function forms, the `what` letter set with Lua's default, `source`/`short_src`/`linedefined`/`lastlinedefined`/`currentline`/`name`/`namewhat`/`nparams`/`isvararg`/`nups`/`func`/`istailcall`/`activelines` and `ftransfer`/`ntransfer`, with Lua's argument errors; it describes a non-running coroutine only when the subject is a function, and `istailcall` is always false because the source lowerer emits no tail calls (see `docs/vm.md`). `tostring`, `print`, and `%s` honor `__tostring`; the clock capability enables calendar tables. |
+| Libraries | `load` accepts verified text from strings or readers, and Lua 5.4 binary chunks written by `string.dump` once the chunk reader has checked byte order, instruction width and number format. `loadfile`, `dofile`, and source `require` honor host policy; stdin chunk loading needs a host-supplied stream. Custom package searchers and parts of `debug` (`sethook`, `debug.debug`, locals, registry) remain unavailable. `debug.gethook()` reports nil. `debug.getinfo` implements Lua 5.4's level and function forms, the `what` letter set with Lua's default, `source`/`short_src`/`linedefined`/`lastlinedefined`/`currentline`/`name`/`namewhat`/`nparams`/`isvararg`/`nups`/`func`/`istailcall`/`activelines` and `ftransfer`/`ntransfer`, with Lua's argument errors; it describes a non-running coroutine only when the subject is a function, and `istailcall` is always false because the source lowerer emits no tail calls (see `docs/vm.md`). `tostring`, `print`, and `%s` honor `__tostring`; the clock capability enables calendar tables. |
 | Extension libraries | `functools` (map/apply/folds/filter/zip/compose/partial/curry and parallel `pmap`), `csp` (Hoare CSP over cooperative fibers: channels, `poll`/select, `spawn`/`join`), `meta` (frontend, S-expression/JSON/YAML/BSON AST serialization, symbol tables, `{!...}` directives, in-place rewriting and procedural macros) and `ppx` (out-of-process preprocessor plus node helpers). `ast_sexpr.hpp` writes through string, file and memory-mapped sinks. Process spawning and `dlopen` live only in the development `tools/` adapters behind capabilities and seams. See `docs/meta.md` and `docs/stdlib.md`. |
 | GC and embedding | Incremental and generational modes, weak tables and finalizers. Scheduling heuristics and byte accounting still differ from upstream. Retained C++ results keep their heap alive; non-retained calls return scalars. The single-threaded C ABI 1.0 includes value lists and raw table accessors. |
 | VMWeave | Generated C++17 dispatch directly over verified tape ABI 4 cells for scalar and managed frames; the opcode semantics, frames and GC are shared with the reference VM. Dynamically loaded bytecode is reported as mixed execution. |
 | Native | Scalar machine-code emitters and relocatable ELF64 object writers for Linux x86-64, AArch64 (AAPCS64) and RV64 (LP64D). `backend_status` reports amd64 available only for an explicit `x86_64-*-linux-gnu` target on an x86-64 host; the Arm and RISC-V JITs need a matching host and are unavailable on this x86-64 machine, which can still cross-emit their objects. The AArch64/RV64 JIT and linked-object runs under QEMU user emulation were recorded at an earlier milestone and were not repeated here. Managed Lua values and full native Lua execution remain unsupported. |
-| Test coverage | The previous full GCC strict run passed 42 registered CTests. For the latest Lua 5.4.9 differential results and repro command, see below. |
+| Test coverage | GCC 16.2.1 strict build: all 45 registered CTests passed, including the install consumer, C embedding, and all three conformance gates. See below for the upstream suite results. |
 
 The official-suite runner explicitly enables builtin module access for files
 that require `debug`, without granting filesystem or native-module access.
@@ -33,20 +33,31 @@ With `CCAMR_STRICT=ON`, GCC 16.2.1, `/usr/bin/lua5.4` (5.4.9), and
 [official 5.4.9 tests](https://www.lua.org/tests/lua-5.4.9-tests.tar.gz),
 `ctest --test-dir build -L conformance -V` passed all three gates:
 
-- Local corpus: 80 passed, 0 skipped, 0 failed.
-- Upstream manifest: 8 passed, 0 skipped, 0 failed (`bwcoercion`, `closure`,
-  `gengc`, `goto`, `pm`, `tpack`, `utf8`, `vararg`).
+- Local corpus: 82 passed, 0 skipped, 0 failed.
+- Upstream manifest: 9 passed, 0 skipped, 0 failed (`bwcoercion`, `closure`,
+  `gengc`, `goto`, `pm`, `strings` in portable mode, `tpack`, `utf8`, `vararg`).
 - Imported errors: all eight compiled-chunk comparisons (four programs,
   with and without debug information) matched stdout, stderr and exit status.
 
-The manifest is a subset of the upstream suite. Outside it, `literals.lua`
-now passes the cross-prototype long-literal identity check but stops at
-line 297 on the host policy's `os.setlocale` refusal. Other probes found
-`sort.lua:150` fails on `table.move` with `__index`, `strings.lua:171` on
-`io.stdin`, and `locals.lua:8` needs a filesystem module. `constructs.lua`
-and `math.lua` exceeded the driver's instruction budget; `nextvar.lua` did
-not finish within a 12-second probe. The upstream `all.lua` harness stopped
-at line 65: the conformance driver's host policy denies `os.clock`.
+**Full upstream harness, portable user mode.** From the extracted suite
+directory, `lua5.4 -e '_U=true' all.lua` exits 0 (`final OK !!!`). With
+`ccamr_conformance_driver --suite-profile all.lua`, `main.lua` returns under
+the suite's portability flag, incremental `gc.lua` completes, then `db.lua:91`
+fails the `debug.getinfo(2)` assertion about its caller's local function name.
+This harness dumps and reloads `db.lua` before calling it: source-compiled
+prototypes lack the local-variable ranges the chunk reader uses to recover
+call-site names. Running `db.lua` directly from source passes that assertion
+and stops at line 27 when it requests a line hook via `debug.sethook`. Neither
+failure is a clock or filesystem policy refusal. See [build.md](build.md) for
+the exact commands and permissions.
+
+Single-file portable runs of `sort.lua`, `strings.lua`, `constructs.lua`,
+`math.lua`, and `gc.lua` reached `OK` (exit 0). These are separate runs, not
+five additional passes inside `all.lua`. `locals.lua:493` fails because a
+traceback lacks `in metamethod 'close'`; `nextvar.lua` timed out after 25s.
+`literals.lua:297` encounters the deliberate refusal to change the process
+locale. Portable mode skips nonportable and C-internal tests upstream; it
+does not imply full Lua conformance.
 
 ## Integration history
 

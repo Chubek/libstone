@@ -76,7 +76,7 @@ struct HostPolicy {
     /// Per single read/write/module-source operation. Also caps `io.read("*a")`.
     std::size_t max_bytes = 1024 * 1024;
 
-    /// Optional borrowed stream for filename-less loadfile/dofile.
+    /// Optional borrowed stream for io.stdin and filename-less loadfile/dofile.
     std::FILE* chunk_stdin = nullptr;
 
     /// Nothing: no io, roots, process, environment, clock or module search.
