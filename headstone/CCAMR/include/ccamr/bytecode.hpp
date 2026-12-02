@@ -351,6 +351,11 @@ inline Program compile_module(const ir::Module& module, Limits limits) {
             return local;
         };
 
+        // Blocks are laid out in a different order than they were lowered.
+        // Close/reopen just the suffix of locals that changes at each PC.
+        std::uint32_t scope = 0;
+        std::vector<std::size_t> open_ranges;
+        std::vector<std::uint32_t> entering;
         for (const ir::Block& block : proto.blocks) {
             for (const ir::Instr& in : block.instructions) {
                 Instruction out;
@@ -360,6 +365,32 @@ inline Program compile_module(const ir::Module& module, Limits limits) {
                 out.c = static_cast<std::uint32_t>(in.c);
                 out.aux = static_cast<std::uint32_t>(in.aux);
                 const std::uint32_t here = static_cast<std::uint32_t>(fn.code.size());
+                auto next = in.local_scope;
+                while (next != scope) {
+                    if (next > proto.debug_locals.size())
+                        throw Error(in.span, "invalid IR local scope", ErrorCategory::internal);
+                    if (scope > next) {
+                        fn.local_ranges[open_ranges.back()].end = here;
+                        open_ranges.pop_back();
+                        scope = proto.debug_locals[scope - 1].parent;
+                    } else {
+                        entering.push_back(next);
+                        const auto parent = proto.debug_locals[next - 1].parent;
+                        if (parent >= next)
+                            throw Error(in.span, "invalid IR local parent", ErrorCategory::internal);
+                        next = parent;
+                    }
+                }
+                while (!entering.empty()) {
+                    scope = entering.back();
+                    entering.pop_back();
+                    const auto& name = proto.debug_locals[scope - 1].name;
+                    if (name.size() > diagnostic_bytes_left || fn.local_ranges.size() >= limits.tokens)
+                        throw Error(in.span, "local diagnostic limit exceeded", ErrorCategory::limit);
+                    diagnostic_bytes_left -= name.size();
+                    open_ranges.push_back(fn.local_ranges.size());
+                    fn.local_ranges.push_back({name, here, pc});
+                }
                 switch (in.op) {
                 case ir::Op::loadk: out.b = local_constant(out.b, in.span); break;
                 case ir::Op::getfield:

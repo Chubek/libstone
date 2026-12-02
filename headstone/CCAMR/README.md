@@ -119,7 +119,7 @@ uses reference dispatch and is reported as mixed execution.
 These are explicit, not silent: unsupported operations raise
 `ErrorKind::unsupported` or `ccamr::Error` with a diagnostic.
 
-All 82 programs in the differential corpus pass against Lua 5.4.9. The
+All 83 programs in the differential corpus pass against Lua 5.4.9. The
 default CTest gate reports `Skipped` if no reference `lua5.4` is available.
 
 - `pcall`, `xpcall` and `error(value, level)` are implemented with arbitrary

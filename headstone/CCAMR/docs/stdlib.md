@@ -399,8 +399,9 @@ native functions normally have no captures; `string.gmatch` is an exception.
 `string.dump(f [, strip])` writes native-endian PUC Lua 5.4 chunks (4-byte
 instructions, 8-byte integers and doubles) for supported Lua closures. It
 serializes nested prototypes and capture descriptors, never captured values.
-A truthy `strip` omits source, line tables and upvalue names. Unstripped dumps
-use CCAMR instruction spans; the compiler does not retain Lua local-name ranges.
+A truthy `strip` omits source, line tables, local ranges and upvalue names.
+Unstripped dumps map lexical local ranges and instruction spans into Lua PCs,
+including expansions that require several Lua instructions.
 The writer handles numeric and generic loops, fixed method calls, open argument
 and result lists, and raw stores to provably fresh constructor tables. It
 rejects raw access outside that subset, open method calls, open-list prefixes

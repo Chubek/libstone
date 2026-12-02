@@ -583,7 +583,7 @@ private:
             enter(peek());
             IfClause clause;
             clause.cond = expression();
-            expect(TokenKind::kw_then);
+            clause.then_span = expect(TokenKind::kw_then).span;
             clause.body = block();
             leave();
             clause.span = span_from(clause_begin);

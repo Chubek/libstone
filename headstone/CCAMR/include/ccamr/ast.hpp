@@ -247,6 +247,7 @@ struct IfClause {
     Span span;
     ExprPtr cond;
     Block body;
+    Span then_span;
 };
 /// `if ... then ... {elseif} [else] end`
 struct IfStmt {

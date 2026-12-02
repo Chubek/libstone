@@ -133,6 +133,19 @@ struct ProtectedFrame {
 /// the machine recorded in `owner`; a thread Value alone is not enough to run
 /// code (the closure and its shared upvalues live in the owning machine).
 struct CoroutineState {
+    struct Transfer {
+        Value* values;
+        std::size_t first, count;
+    };
+    struct Hook {
+        bool enabled = false;
+        std::string mask;
+        int count = 0;
+        int remaining = 0;
+        bool running = false;
+        Transfer* transfer = nullptr;
+        CallFrame* subject = nullptr;  // nullptr for a C frame
+    } hook;
     void* owner = nullptr;  ///< `vm_detail::Machine*`
     Value function{};
     Value thread_value{};
@@ -313,7 +326,7 @@ private:
     /// first, with one level consumed at every native (C) call boundary.
     struct DebugLevel {
         enum class Kind { none, native, lua } kind = Kind::none;
-        const CallFrame* frame = nullptr;
+        CallFrame* frame = nullptr;
         bool running_native = false;
     };
     DebugLevel debug_level(std::int64_t level) const;
@@ -372,7 +385,7 @@ private:
     /// from the caller's own frame.
     std::vector<Value> call_captured(const Value& fn, std::vector<Value> args, Span where,
                                      bool protected_boundary = false,
-                                     bool native_boundary = true);
+                                     bool native_boundary = true, const diagnostic_detail::Name* name = nullptr);
     /// Builds the argument vector for one CALL/METHOD/TAILCALL: the fixed range
     /// `[first, open_base)` followed by the caller's open result list, exactly
     /// as Lua adjusts an expression list whose last field is a call or vararg.
@@ -390,6 +403,20 @@ private:
     void run_until(std::size_t base);
 
     void step();
+    CoroutineState::Hook& current_hook() {
+        return (active_coroutine_ ? *active_coroutine_ : main_coroutine_).hook;
+    }
+    ValueList configure_hook(bool set, std::span<const Value> args, Span where);
+    ValueList debug_local(bool set, std::span<const Value> args, Span where);
+    void hook_event(char mask, const char* event, Span where, Value line = {}, bool native = false,
+                    CoroutineState::Transfer transfer = {});
+    CoroutineState::Transfer* hook_transfer(const DebugLevel& level) {
+        auto& hook = current_hook();
+        if (level.kind == DebugLevel::Kind::lua && level.frame == hook.subject) return hook.transfer;
+        if (level.kind == DebugLevel::Kind::native && !hook.subject && level.frame &&
+            level.frame->call_name.kind == diagnostic_detail::NameKind::hook) return hook.transfer;
+        return nullptr;
+    }
     // Tape-owned frames use a generated dispatcher. Other frames continue
     // through the reference dispatcher below.
     bool (*tape_step_)(void*, Machine&, CallFrame&) = nullptr;
@@ -452,6 +479,7 @@ private:
         GcHeap::RootRangeId slots = static_cast<GcHeap::RootRangeId>(-1);
         GcHeap::RootRangeId varargs = static_cast<GcHeap::RootRangeId>(-1);
         GcHeap::RootRangeId closure = static_cast<GcHeap::RootRangeId>(-1);
+        GcHeap::RootRangeId native_caller = static_cast<GcHeap::RootRangeId>(-1);
         GcHeap::RootRangeId open = static_cast<GcHeap::RootRangeId>(-1);
     };
     std::unordered_map<const CallFrame*, FrameRootIds> frame_root_ids_{};
@@ -501,6 +529,7 @@ private:
     Value string_metatable_{};
 
     Value globals_{};
+    Value lua_registry_{};
     Value typing_registry_{};
     Value shutdown_error_{};
     Value package_{};
@@ -1244,6 +1273,13 @@ inline void Machine::install_globals() {
     heap_.register_root(&package_preload_);
     put("package.loaded", package_loaded_);
     put("package.preload", package_preload_);
+    lua_registry_ = heap_.make_table();
+    heap_.register_root(&lua_registry_);
+    auto* registry = table_of(lua_registry_);
+    registry->raw_set(Value(1), main_coroutine_.thread_value, {});
+    registry->raw_set(Value(2), globals_, {});
+    registry->raw_set(Value("_LOADED"), package_loaded_, {});
+    registry->raw_set(Value("_PRELOAD"), package_preload_, {});
     table->raw_set(Value("_G"), globals_, Span{});
     for (const char* name : {"_G", "coroutine", "debug", "io", "math", "os",
                              "package", "string", "table", "utf8"}) {
@@ -1299,7 +1335,9 @@ struct LoadedProgram {
                       proto.upvalues.capacity() * sizeof(UpvalueDesc) +
                       proto.safepoints.capacity() * sizeof(Safepoint) +
                       proto.regions.capacity() * sizeof(Region) +
+                      proto.local_ranges.capacity() * sizeof(LocalDebugRange) +
                       proto.operand_diagnostics.capacity() * sizeof(OperandDiagnostic);
+            for (const auto& range : proto.local_ranges) charge += range.name.capacity();
             for (const OperandDiagnostic& entry : proto.operand_diagnostics)
                 charge += entry.names.first.text.capacity() + entry.names.second.text.capacity();
             for (const UpvalueDesc& upvalue : proto.upvalues) charge += upvalue.name.capacity();
@@ -1644,7 +1682,7 @@ inline Machine::DebugLevel Machine::debug_level(std::int64_t level) const {
     std::int64_t remaining = level;
     for (std::size_t index = frames_.size(); index > floor;) {
         --index;
-        const CallFrame& frame = *frames_[index];
+        CallFrame& frame = *frames_[index];
         if (--remaining == 0) {
             out.kind = DebugLevel::Kind::lua;
             out.frame = &frame;
@@ -1751,6 +1789,8 @@ inline ValueList Machine::debug_getinfo(const Value& thread, const Value& subjec
             frame.pc <= frame.proto->spans.size())
             info.currentline =
                 static_cast<std::int64_t>(frame.proto->spans[frame.pc - 1].begin.line);
+        if (frame.tracing_instruction && frame.pc < frame.proto->spans.size())
+            info.currentline = static_cast<std::int64_t>(frame.proto->spans[frame.pc].begin.line);
     } else {
         // A C level. Level 0 is the native function that is running; any other
         // one is the native call that entered the frame below it, whose name is
@@ -1764,6 +1804,8 @@ inline ValueList Machine::debug_getinfo(const Value& thread, const Value& subjec
             }
         } else if (level.frame != nullptr) {
             info.name = level.frame->native_caller_name;
+            info.function = level.frame->native_caller_function;
+            info.has_function = !info.function.is_nil();
             info.has_name = info.name.kind != diagnostic_detail::NameKind::none;
         }
     }
@@ -1859,10 +1901,9 @@ inline ValueList Machine::debug_getinfo(const Value& thread, const Value& subjec
         field("activelines", lines);
     }
     if (option('r')) {
-        // Set only while a hook runs; hooks are not implemented, so the
-        // truthful value outside one is the initial zero, as in Lua.
-        field("ftransfer", Value(std::int64_t{0}));
-        field("ntransfer", Value(std::int64_t{0}));
+        const auto* transfer = hook_transfer(level);
+        field("ftransfer", Value(static_cast<std::int64_t>(transfer ? transfer->first : 0)));
+        field("ntransfer", Value(static_cast<std::int64_t>(transfer ? transfer->count : 0)));
     }
     return out;
 }
@@ -1912,6 +1953,55 @@ inline void Machine::install_library_seams() {
             const auto& program = descriptor.owned_program ? *descriptor.owned_program : machine->program();
             lua_dump_detail::Writer writer(program, stdlib::detail::arg(args, 1).truthy());
             return {Value(writer.dump(descriptor.bytecode))};
+        });
+    state_->register_function("debug.getregistry", [](State& state, std::span<const Value>, Span where) {
+        if (auto* machine = vm_current_machine(state)) return machine->lua_registry_;
+        raise(ErrorKind::unsupported, where, "debug.getregistry: no attached VM");
+    });
+    state_->register_multi_function("__ccamr.debug.getlocal",
+        [](State& state, std::span<const Value> args, Span where) -> ValueList {
+            if (auto* machine = vm_current_machine(state)) return machine->debug_local(false, args, where);
+            raise(ErrorKind::unsupported, where, "debug.getlocal: no attached VM");
+        });
+    state_->register_multi_function("__ccamr.debug.setlocal",
+        [](State& state, std::span<const Value> args, Span where) -> ValueList {
+            if (auto* machine = vm_current_machine(state)) return machine->debug_local(true, args, where);
+            raise(ErrorKind::unsupported, where, "debug.setlocal: no attached VM");
+        });
+    state_->register_function(stdlib::debug::kFramesSeam,
+        [](State& state, std::span<const Value>, Span) {
+            auto* machine = vm_current_machine(state);
+            std::string text;
+            if (machine) for (std::int64_t n = 1;; ++n) {
+                const auto level = machine->debug_level(n);
+                if (level.kind == DebugLevel::Kind::none) break;
+                if (!text.empty()) text += '\n';
+                if (level.kind == DebugLevel::Kind::native) {
+                    text += "\t[C]: in ?";
+                    continue;
+                }
+                const auto& frame = *level.frame;
+                const auto pc = frame.pc && !frame.tracing_instruction ? frame.pc - 1 : frame.pc;
+                const auto source = chunk_id(frame.program->source_name);
+                text += "\t" + source + ":";
+                if (pc < frame.proto->spans.size()) text += std::to_string(frame.proto->spans[pc].begin.line) + ":";
+                if (frame.call_name.kind != diagnostic_detail::NameKind::none)
+                    text += " in " + std::string(diagnostic_detail::kind_label(frame.call_name.kind))
+                          + " '" + frame.call_name.text + "'";
+                else if (frame.proto_index == frame.program->main) text += " in main chunk";
+                else text += " in function <" + source + ":" + std::to_string(frame.proto->definition_span.begin.line) + ">";
+            }
+            return Value(std::move(text));
+        });
+    state_->register_multi_function("__ccamr.debug.sethook",
+        [](State& state, std::span<const Value> args, Span where) -> ValueList {
+            if (auto* machine = vm_current_machine(state)) return machine->configure_hook(true, args, where);
+            raise(ErrorKind::unsupported, where, "debug.sethook: hooks require an attached VM");
+        });
+    state_->register_multi_function("__ccamr.debug.gethook",
+        [](State& state, std::span<const Value> args, Span where) -> ValueList {
+            if (auto* machine = vm_current_machine(state)) return machine->configure_hook(false, args, where);
+            return {Value()};
         });
     state_->register_multi_function(
         stdlib::debug::kGetInfoSeam,
@@ -2138,6 +2228,8 @@ inline void Machine::register_frame_roots(CallFrame& frame) {
         ids.slots = frame_root_scope_.push(frame.slots.data(), frame.slots.size());
         ids.varargs = frame_root_scope_.push(frame.varargs.data(), frame.varargs.size());
         ids.closure = frame_root_scope_.push(&frame.closure, 1);
+        if (!frame.native_caller_function.is_nil())
+            ids.native_caller = frame_root_scope_.push(&frame.native_caller_function, 1);
         if (frame.has_open)
             ids.open = frame_root_scope_.push(frame.open_values.data(), frame.open_values.size());
     } catch (...) {
@@ -2153,6 +2245,7 @@ inline void Machine::unregister_frame_roots(CallFrame& frame) {
     frame_root_ids_.erase(it);
     if (ids.open != kNoRootRange) frame_root_scope_.pop(ids.open);
     if (ids.closure != kNoRootRange) frame_root_scope_.pop(ids.closure);
+    if (ids.native_caller != kNoRootRange) frame_root_scope_.pop(ids.native_caller);
     if (ids.varargs != kNoRootRange) frame_root_scope_.pop(ids.varargs);
     if (ids.slots != kNoRootRange) frame_root_scope_.pop(ids.slots);
 }
@@ -2292,16 +2385,23 @@ inline void Machine::push_call(const Value& fn, std::vector<Value> args, ResultS
             // detached open arguments from its frame (e.g. print(t, f())).
             if (multi->second == &vm_detail::iter_gmatch_native && !object->shared_upvalues.empty())
                 args.assign(1, object->shared_upvalues.front()->get());
+            const auto native_function = multi->second;
             GcRootScope argument_roots(heap_, args);
+            argument_roots.push(&fn, 1);
             if (!state_->enter_call()) fail_limit(where, "call nesting limit exceeded");
             // Level 0 of `debug.getinfo` is this running C function.
             NativeScope native_scope(*this, *descriptor, call_name, fn);
             ValueList results;
             try {
-                results = multi->second(*state_,
+                hook_event('c', "call", where, {}, true, {args.data(), 1, args.size()});
+                results = native_function(*state_,
                                         std::span<const Value>(args.data(), args.size()), where);
                 if (results.size() > ValueList::max_results)
                     fail_limit(where, "too many results from a native function");
+                if (current_hook().enabled) {
+                    GcRootScope result_roots(heap_, results.data(), results.size());
+                    hook_event('r', "return", where, {}, true, {results.data(), args.size() + 1, results.size()});
+                }
             } catch (const stdlib::detail::ArgumentError& error) {
                 state_->leave_call();
                 native_argument_error(error, *descriptor, call_name, args, tail_source);
@@ -2321,14 +2421,20 @@ inline void Machine::push_call(const Value& fn, std::vector<Value> args, ResultS
     }
     if (descriptor != nullptr && descriptor->is_native()) {
         GcRootScope argument_roots(heap_, args);
+        argument_roots.push(&fn, 1);
         if (!state_->enter_call()) fail_limit(where, "call nesting limit exceeded");
         // Level 0 of `debug.getinfo` is this running C function.
         NativeScope native_scope(*this, *descriptor, call_name, fn);
         std::vector<Value> results;
         try {
+            hook_event('c', "call", where, {}, true, {args.data(), 1, args.size()});
             results.push_back(descriptor->native(*state_,
                                                  std::span<const Value>(args.data(), args.size()),
                                                  where));
+            if (current_hook().enabled) {
+                GcRootScope result_roots(heap_, results);
+                hook_event('r', "return", where, {}, true, {results.data(), args.size() + 1, results.size()});
+            }
         } catch (const stdlib::detail::ArgumentError& error) {
             state_->leave_call();
             native_argument_error(error, *descriptor, call_name, args, tail_source);
@@ -2367,7 +2473,10 @@ inline void Machine::push_call(const Value& fn, std::vector<Value> args, ResultS
     if (call_name && !tail_source) frame->call_name = *call_name;
     frame->native_caller = native_caller;
     frame->tail_call = tail_source != nullptr;
-    if (native_caller) frame->native_caller_name = active_native_.name;
+    if (native_caller) {
+        frame->native_caller_name = active_native_.name;
+        frame->native_caller_function = active_native_.value;
+    }
     const std::uint32_t params = std::min(proto.num_params, proto.num_slots);
     for (std::uint32_t i = 0; i < params; ++i)
         frame->slots[i] = i < args.size() ? args[i] : Value();
@@ -2377,6 +2486,8 @@ inline void Machine::push_call(const Value& fn, std::vector<Value> args, ResultS
     register_frame_roots(*frame);
     frames_.push_back(std::move(frame));
     max_frames_ = std::max(max_frames_, frames_.size());
+    hook_event('c', tail_source ? "tail call" : "call", where, {}, false,
+               {frames_.back()->slots.data(), 1, params});
 }
 
 inline void Machine::close_frame(CallFrame& frame, std::uint32_t first, const Value& error,
@@ -2448,7 +2559,7 @@ inline void Machine::unwind_to(std::size_t base, Value& error, bool* replaced) {
 
 inline std::vector<Value> Machine::call_captured(const Value& fn, std::vector<Value> args,
                                                   Span where, bool protected_boundary,
-                                                  bool native_boundary) {
+                                                  bool native_boundary, const diagnostic_detail::Name* name) {
     if (nested_depth_ >= limits_.stack) fail_limit(where, "call depth limit exceeded");
     struct CallbackScope {
         CoroutineState* coroutine;
@@ -2466,7 +2577,7 @@ inline std::vector<Value> Machine::call_captured(const Value& fn, std::vector<Va
     const std::size_t base = frames_.size();
     push_from_native_ = native_boundary;
     try {
-        push_call(fn, std::move(args), sink, where, nullptr, protected_boundary);
+        push_call(fn, std::move(args), sink, where, name, protected_boundary);
         run_until(base);
     } catch (const YieldSignal&) {
         // This seam is a C++ native callback (`string.gsub` replacement,
@@ -2848,13 +2959,187 @@ inline void Machine::complete_protections() {
     }
 }
 
+inline ValueList Machine::configure_hook(bool set, std::span<const Value> args, Span where) {
+    using namespace stdlib::detail;
+    const bool explicit_thread = !args.empty() && is_thread(args[0]);
+    CoroutineState* co = active_coroutine_ ? active_coroutine_ : &main_coroutine_;
+    if (explicit_thread) {
+        co = as_thread_object(args[0])->coroutine;
+        if (!co || co->owner != this) fail(where, "thread belongs to another VM");
+    }
+    auto& hook = co->hook;
+    auto* registry = table_of(lua_registry_);
+    const Value key("_HOOKKEY");
+    auto* hooks = table_of(registry->raw_get(key));
+    if (!set) {
+        if (!hook.enabled) return {Value()};
+        if (!hooks) fail(where, "invalid hook registry table");
+        return {hooks->raw_get(co->thread_value), Value(hook.mask), Value(hook.count)};
+    }
+    const std::size_t base = explicit_thread ? 1 : 0;
+    const Value function = arg(args, base);
+    std::string mask;
+    int count = 0;
+    if (!function.is_nil()) {
+        const auto requested = check_string(args, base + 1, "sethook", where);
+        if (!is_function(function)) arg_error(where, "sethook", base + 1,
+                                              "function expected, got " + std::string(function.type()));
+        for (char c : std::string_view("crl"))
+            if (requested.find(c) != std::string::npos) mask.push_back(c);
+        if (!arg(args, base + 2).is_nil())
+            count = static_cast<int>(check_integer(args, base + 2, "sethook", where));
+    }
+    if (!hooks) {
+        const Value table = heap_.make_table();
+        hooks = table_of(table);
+        registry->raw_set(key, table, where);
+        hooks->raw_set(Value("__mode"), Value("k"), where);
+        raw_set_metatable(table, table);
+    }
+    hooks->raw_set(co->thread_value, function, where);
+    hook.enabled = !mask.empty() || count > 0;
+    hook.mask = std::move(mask);
+    hook.remaining = hook.count = count;
+    return {};
+}
+
+inline ValueList Machine::debug_local(bool set, std::span<const Value> args, Span where) {
+    using namespace stdlib::detail;
+    const auto api = set ? "setlocal" : "getlocal";
+    const std::size_t base = !args.empty() && is_thread(args[0]) ? 1 : 0;
+    const auto index = static_cast<int>(check_integer(args, base + 1, api, where));
+    const auto& subject = arg(args, base);
+    CallFrame* frame = nullptr;
+    const Prototype* proto = nullptr;
+    Value* transferred = nullptr;
+    unsigned pc = 0;
+    if (!set && is_function(subject)) {
+        const auto* descriptor = as_function_object(subject)->prototype;
+        if (!descriptor || descriptor->bytecode == kNoParent) return {Value()};
+        const auto& owner = descriptor->owned_program ? *descriptor->owned_program : *program_;
+        proto = &owner.functions.at(descriptor->bytecode);
+    } else {
+        const auto n = check_integer(args, base, api, where);
+        const auto* running = active_coroutine_ ? active_coroutine_ : &main_coroutine_;
+        const auto* target = base ? as_thread_object(args[0])->coroutine : running;
+        if (target == running) {
+            const auto level = debug_level(n);
+            if (const auto* transfer = hook_transfer(level); transfer && index > 0) {
+                const auto i = static_cast<std::size_t>(index);
+                if (i >= transfer->first && i - transfer->first < transfer->count)
+                    transferred = transfer->values + (i - transfer->first);
+            }
+            if (set && args.size() <= base + 2) arg_error(where, api, base + 3, "value expected");
+            if (level.kind == DebugLevel::Kind::native) {
+                if (transferred) {
+                    if (!set) return {Value("(C temporary)"), *transferred};
+                    *transferred = args[base + 2];
+                    heap_.upvalue_write_barrier(*transferred);
+                    return {Value("(C temporary)")};
+                }
+                if (level.running_native && index > 0 && static_cast<std::size_t>(index) <= args.size())
+                    return set ? ValueList{Value("(C temporary)")}
+                               : ValueList{Value("(C temporary)"), args[index - 1]};
+                return {Value()};
+            }
+            frame = level.frame;
+        } else if (target && target->owner == this && n > 0 &&
+                   static_cast<std::uint64_t>(n) <= target->suspended.size()) {
+            frame = target->suspended[target->suspended.size() - static_cast<std::size_t>(n)].get();
+        }
+        if (!frame) arg_error(where, api, base + 1, "level out of range");
+        if (set && args.size() <= base + 2) arg_error(where, api, base + 3, "value expected");
+        proto = frame->proto;
+        pc = frame->pc && !frame->tracing_instruction ? frame->pc - 1 : frame->pc;
+    }
+    if (index < 0 && frame) {
+        const auto slot = static_cast<unsigned>(-(index + 1));
+        if (slot < frame->varargs.size()) {
+            if (!set) return {Value("(vararg)"), frame->varargs[slot]};
+            frame->varargs[slot] = args[base + 2];
+            heap_.upvalue_write_barrier(args[base + 2]);
+            return {Value("(vararg)")};
+        }
+    }
+    int number = 0;
+    for (const auto& range : proto->local_ranges) {
+        if (range.start > pc) break;
+        if (pc >= range.end || ++number != index) continue;
+        if (!frame) return {Value(range.name)};
+        if (!set) return {Value(range.name), transferred ? *transferred : frame->read_slot(index - 1)};
+        if (transferred) *transferred = args[base + 2];
+        frame->write_slot(index - 1, args[base + 2]);
+        heap_.upvalue_write_barrier(args[base + 2]);
+        return {Value(range.name)};
+    }
+    // At a suspended CALL, the callee and its arguments delimit the
+    // caller's stack. Slots below it can be inspected even without a name.
+    if (transferred) {
+        if (!set) return {Value("(temporary)"), *transferred};
+        *transferred = args[base + 2];
+        heap_.upvalue_write_barrier(*transferred);
+        return {Value("(temporary)")};
+    }
+    if (frame && index > number && pc < proto->code.size()) {
+        const auto& in = proto->code[pc];
+        const auto slot = static_cast<unsigned>(index - 1);
+        if (in.op == CCAMR_OP_CALL && slot < in.b && slot < frame->slots.size()) {
+            if (!set) return {Value("(temporary)"), frame->read_slot(slot)};
+            frame->write_slot(slot, args[base + 2]);
+            heap_.upvalue_write_barrier(args[base + 2]);
+            return {Value("(temporary)")};
+        }
+    }
+    return {Value()};
+}
+
+inline void Machine::hook_event(char mask, const char* event, Span where, Value line, bool native,
+                                CoroutineState::Transfer transfer) {
+    auto& hook = current_hook();
+    if (hook.running || !hook.enabled ||
+        (mask && hook.mask.find(mask) == std::string::npos)) return;
+    struct Suppress {
+        CoroutineState::Hook& hook;
+        ~Suppress() {
+            hook.running = false;
+            hook.transfer = nullptr;
+            hook.subject = nullptr;
+        }
+    } suppress{hook};
+    hook.running = true;
+    hook.transfer = transfer.count ? &transfer : nullptr;
+    hook.subject = native || frames_.empty() ? nullptr : frames_.back().get();
+    const auto* hooks = table_of(table_of(lua_registry_)->raw_get(Value("_HOOKKEY")));
+    if (!hooks) fail(where, "invalid hook registry table");
+    const Value function = hooks->raw_get((active_coroutine_ ? *active_coroutine_ : main_coroutine_).thread_value);
+    if (!is_function(function)) return;
+    static const diagnostic_detail::Name name{diagnostic_detail::NameKind::hook, "?"};
+    (void)call_captured(function, {Value(event), line}, where, false, native, &name);
+}
+
 inline void Machine::step() {
     CallFrame& frame = *frames_.back();
-    if (tape_step_ && tape_step_(tape_context_, *this, frame)) return;
+    auto& hook = current_hook();
+    if (!hook.enabled && tape_step_ && tape_step_(tape_context_, *this, frame)) return;
     if (!frame.valid_pc()) fail(frame.call_span, "instruction pointer out of range");
     const Instruction in = frame.proto->code[frame.pc];
     const Span where = frame.pc < frame.proto->spans.size() ? frame.proto->spans[frame.pc] : Span{};
     tick(where);
+    const auto previous = frame.previous_hook_pc;
+    frame.previous_hook_pc = frame.pc;
+    if (hook.enabled && !hook.running && in.op != CCAMR_OP_SAFEPOINT) {
+        frame.tracing_instruction = true;
+        if (hook.count > 0 && --hook.remaining == 0) {
+            hook.remaining = hook.count;
+            hook_event(0, "count", where);
+        }
+        if (frame.pc <= previous || previous >= frame.proto->spans.size() ||
+            where.begin.line != frame.proto->spans[previous].begin.line)
+            hook_event('l', "line", where, where.begin.line
+                ? Value(static_cast<std::int64_t>(where.begin.line)) : Value());
+        frame.tracing_instruction = false;
+    }
+    if (in.op == CCAMR_OP_SAFEPOINT) frame.previous_hook_pc = previous;
     execute_instruction(in, frame, where);
 }
 
@@ -3294,6 +3579,8 @@ inline void Machine::step_return(const Instruction& in, CallFrame& frame, Span w
     {
         GcRootScope result_roots(heap_, results);
         close_frame(frame, 0, Value(), true);
+        frame.tracing_instruction = true;
+        hook_event('r', "return", where, {}, false, {results.data(), in.a + 1u, results.size()});
     }
     unregister_frame_roots(frame);
     frames_.pop_back();
@@ -3410,6 +3697,9 @@ inline Value Machine::create_coroutine(const Value& function, Span where) {
     if (!is_callable(function)) fail(where, "coroutine.create: function expected");
     auto co = std::make_unique<CoroutineState>();
     co->owner = this;
+    co->hook.mask = current_hook().mask;
+    co->hook.enabled = current_hook().enabled;
+    co->hook.remaining = co->hook.count = current_hook().count;
     co->function = function;
     co->thread_value = heap_.make_thread(co.get());
     ThreadObject* thread = as_thread_object(co->thread_value);
@@ -3418,6 +3708,7 @@ inline Value Machine::create_coroutine(const Value& function, Span where) {
         visit(heap, state.last_error);
         for (const auto& frame : state.suspended) {
             visit(heap, frame->closure);
+            visit(heap, frame->native_caller_function);
             for (const Value& v : frame->slots) visit(heap, v);
             for (const Value& v : frame->varargs) visit(heap, v);
             for (const Value& v : frame->open_values) visit(heap, v);
