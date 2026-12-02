@@ -38,7 +38,9 @@ command, option and deviation matrix and `README.md` for the supported subset.
 The C++17 header-only foundation covers bounded Boolean and `QF_BV` fragments
 and a subset of `QF_LIA` conjunctions.
 `Session` resolves scoped `define-sort` aliases, including parameter projections,
-in signatures across the supported logics. In `QF_BV`, an `(as identifier sort)`
+in signatures across the supported logics. Strict function-body validation uses
+constructor applications and exact BV widths independent of solver execution.
+In `QF_BV`, an `(as identifier sort)`
 qualifier checks the actual result sort before execution. An alias cannot
 enable a sort outside the selected fragment.
 
