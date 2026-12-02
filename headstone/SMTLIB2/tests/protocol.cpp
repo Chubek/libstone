@@ -575,9 +575,47 @@ void strict_protocol_modes() {
     expect("(declare-fun new (Int) Bool)", "unsupported\n");
     expect("(get-value (x))", "((x 5))\n");
     expect("(push 1)(assert (distinct b #x0f))(check-sat)(pop 1)(check-sat)", "unsat\nsat\n");
+    expect("(declare-const x (_ BitVec 4097))", "error");
+    expect("(declare-sort Int 0)", "error");
+    expect("(declare-datatypes ((A 0) (B 0)) (((a (ab B))) ((mkB (ba A)))))", "error");
+    expect("(declare-datatypes ((A 0) (B 0)) (((a (ab B))) ((mkB (ba A)) (base))))", "unsupported\n");
+    expect("(declare-datatype A ((a (wide (_ BitVec 4097)) (tail A))))", "error");
+    expect("(declare-datatype A ((a (bad (_ missing 1)))))", "error");
+    expect("(declare-datatype A ((a (f B))))", "error");
+    expect("(declare-datatype A ((a (f Int) (f Bool))))", "error");
+    expect("(declare-datatype A ((a) (a)))", "error");
+    expect("(declare-datatype A ((x)))", "error");
+    expect("(declare-datatype Bool ((a)))", "error");
+    expect("(declare-datatypes ((A 0) (|A| 0)) (((a)) ((b))))", "error");
+    expect("(declare-datatypes ((D 1)) (((d))))", "error");
+    expect("(declare-datatype D (par (X X) ((d))))", "error");
+    expect("(declare-datatype D (par (X) ((nil) (c (head X) (tail (D D))))))", "error");
+    expect("(declare-datatype D (par (X) ((nil) (c (head X) (tail (D X))))))", "unsupported\n");
+    expect("(declare-datatypes ((A 1) (B 1)) ((par (X) ((a (ab (B X)))))"
+           "(par (Y) ((mkB (ba (A Y))) (base)))))", "unsupported\n");
+    expect("(declare-datatype A ((a (wide (_ BitVec 4097)))))", "unsupported\n");
+    expect("(declare-datatype A (par (A) ((a (parameter A)))))", "unsupported\n");
+    expect("(define-fun-rec x () Int 0)", "error");
+    expect("(define-fun-rec new ((arg Missing)) Int 0)", "error");
+    expect("(define-fun-rec f () Int true)", "error");
+    expect("(define-funs-rec ((f () Bool) (|f| () Bool)) (true true))", "error");
+    expect("(define-funs-rec ((f ((a Int)) Bool) (g () Int)) ((f g) (f g)))", "error");
+    expect("(define-funs-rec ((f ((a Int)) Bool) (g () Int)) ((f g) 0))", "unsupported\n");
+    expect("(get-value (x))", "((x 5))\n");
+    expect("(get-value (f))", "error");
+    expect("(declare-sort Box 1)(declare-datatype A ((a (bad (Box A))) (base)))", "error");
+    expect("(reset)(set-logic QF_BV)(define-sort BitVec () Bool)(declare-const bvnego BitVec)"
+           "(declare-const bvuaddo (_ BitVec 1))(assert bvnego)(assert (= bvuaddo #b1))(check-sat)", "sat\n");
+    expect("(assert (= (_ bv16 4) #x0))", "error");
+    expect("(assert (= (_ bv00 4) #x0))", "error");
+    expect("(assert (= (_ bv15 4) #xf))(check-sat)", "sat\n");
+    expect("(define-fun-rec f ((y (_ BitVec 2))) Bool (f #b0))", "error");
+    expect("(define-fun-rec f ((y (_ BitVec 2))) Bool (f y))", "unsupported\n");
     expect("(reset)(set-logic QF_UF)(define-sort Id (Bool) Bool)(define-sort BitVec () Bool)"
            "(declare-const p (Id BitVec))(assert ((as not Bool) (as p BitVec)))(check-sat)", "sat\n");
     expect("(reset)(set-option :produce-models true)(set-logic QF_UF)(check-sat)", "sat\n");
+    expect("(define-funs-rec ((f () Bool) (g ((y Bool)) Bool)) ((g true) (f y)))", "error");
+    expect("(define-funs-rec ((f () Bool) (g ((y Bool)) Bool)) ((g true) f))", "unsupported\n");
     expect("(define-fun-rec impossible ((p Bool)) Bool (not (impossible p)))", "unsupported\n");
     expect("(get-value (true))", "((true true))\n");
     expect("(reset)(set-option :produce-models true)(set-option :produce-assignments true)"

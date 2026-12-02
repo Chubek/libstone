@@ -1,4 +1,5 @@
 #pragma once
+#include "ast.hpp"
 #include "elaboration.hpp"
 #include "lia_solver.hpp"
 #include "logic.hpp"
@@ -30,6 +31,75 @@ inline bool builtin(std::string_view name) {
     for (auto op : {"+", "-", "*", "div", "mod", "abs", "<", ">", "<=", ">="})
         if (name == op) return true;
     return false;
+}
+// QF_LIA's concrete-coefficient exception is a source grammar rule, not
+// closure under affine simplification, substitution or constant folding.
+enum class ProductOperand { other, coefficient, free_constant };
+inline bool coefficient_product(ProductOperand a, ProductOperand b) {
+    return (a == ProductOperand::coefficient && b == ProductOperand::free_constant)
+        || (b == ProductOperand::coefficient && a == ProductOperand::free_constant);
+}
+// Validate the multiplication restriction on a parsed command before any
+// macro expansion. The caller supplies its visible declared Int constants;
+// syntax parsing itself deliberately does not resolve a logic or names.
+template<class IsFreeInt>
+inline void validate_qf_lia_products(const CommandSyntax& command, IsFreeInt is_free_int) {
+    const auto& arena = command.arena;
+    std::map<std::string, unsigned> bound;
+    auto operand = [&](TermSyntaxId id) {
+        const auto& node = arena[id].value;
+        auto numeral = [](const TermNodeSyntax::Value& v) {
+            const auto* literal = std::get_if<ConstantSyntax>(&v);
+            return literal && literal->kind == TokenKind::numeral;
+        };
+        if (numeral(node)) return ProductOperand::coefficient;
+        if (const auto* app = std::get_if<ApplicationSyntax>(&node)) {
+            if (app->function.identifier.indices.empty() && app->function.identifier.symbol.name() == "-"
+                && app->arguments.size() == 1 && numeral(arena[app->arguments.front()].value))
+                return ProductOperand::coefficient;
+        } else if (const auto* ref = std::get_if<QualifiedIdentifierSyntax>(&node)) {
+            const auto name = ref->identifier.symbol.name();
+            if (ref->identifier.indices.empty() && !bound.count(name) && is_free_int(name)) return ProductOperand::free_constant;
+        }
+        return ProductOperand::other;
+    };
+    auto remaining = arena.terms.size();
+    auto visit = [&](auto&& self, TermSyntaxId id, std::size_t depth = 0) -> void {
+        const auto& node = arena[id];
+        if (!remaining || depth >= Limits{}.max_depth)
+            throw Error(node.span, "product validation limit exceeded", ErrorCategory::resource_limit);
+        --remaining;
+        if (const auto* app = std::get_if<ApplicationSyntax>(&node.value)) {
+            if (app->function.identifier.symbol.name() == "*" && app->function.identifier.indices.empty()
+                && !(app->arguments.size() == 2 && coefficient_product(
+                    operand(app->arguments[0]), operand(app->arguments[1]))))
+                throw Error(node.span, "QF_LIA multiplication requires a concrete coefficient and a free Int constant",
+                            ErrorCategory::semantic);
+            for (auto arg : app->arguments) self(self, arg, depth + 1);
+        } else if (const auto* let = std::get_if<LetSyntax>(&node.value)) {
+            for (const auto& binding : let->bindings) self(self, binding.value, depth + 1);
+            for (const auto& binding : let->bindings) ++bound[binding.symbol.name()];
+            self(self, let->body, depth + 1);
+            for (const auto& binding : let->bindings) {
+                auto i = bound.find(binding.symbol.name());
+                if (--i->second == 0) bound.erase(i);
+            }
+        } else if (const auto* annotated = std::get_if<AnnotationSyntax>(&node.value)) self(self, annotated->term, depth + 1);
+    };
+    auto definition = [&](const FunctionSignatureSyntax& sig, TermSyntaxId body) {
+        bound.clear();
+        for (const auto& param : sig.parameters) ++bound[param.symbol.name()];
+        visit(visit, body);
+    };
+    if (const auto* term = std::get_if<TermSyntaxId>(&command.value)) visit(visit, *term);
+    else if (const auto* terms = std::get_if<std::vector<TermSyntaxId>>(&command.value)) {
+        for (auto id : *terms) visit(visit, id);
+    } else if (const auto* def = std::get_if<FunctionDefinitionSyntax>(&command.value)) {
+        definition(def->signature, def->body);
+    } else if (const auto* defs = std::get_if<RecursiveDefinitionsSyntax>(&command.value)) {
+        for (std::size_t i = 0; i < defs->bodies.size() && i < defs->signatures.size(); ++i)
+            definition(defs->signatures[i], defs->bodies[i]);
+    }
 }
 struct Affine { std::vector<Integer> coefficients; Integer constant = 0; };
 struct Problem {

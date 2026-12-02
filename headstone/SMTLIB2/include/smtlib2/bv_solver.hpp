@@ -869,8 +869,7 @@ inline bool builtin(std::string_view name) {
     if (is_bool_builtin(name) || detail::lookup(name)) return true;
     // These QF_BV symbols also belong to the initial signature. Some are
     // expanded by Session and others have no executable implementation.
-    for (auto op : {"bvnand", "bvnor", "bvxnor", "bvnego", "bvuaddo", "bvsaddo",
-                    "bvumulo", "bvsmulo", "bvusubo", "bvssubo", "bvsdivo"})
+    for (auto op : {"bvnand", "bvnor", "bvxnor"})
         if (name == op) return true;
     return false;
 }

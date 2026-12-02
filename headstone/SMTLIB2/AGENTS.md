@@ -117,7 +117,8 @@ width-1 BV result), `concat`, the
 eight comparisons and the `extract`/`sign_extend`/`zero_extend`/`repeat`/
 `rotate_*` indexed operators, with strict single-sort typing, simultaneous
 `let`, nonrecursive Bool/BV `define-fun` and theory-defined division by zero.
-`(_ bvN w)` denotes `N mod 2^w`; `#b` and `#x` keep their exact digit-count
+Strict `(_ bvN w)` requires a numeral that fits in `w` bits; compatibility
+and standalone BV APIs use `N mod 2^w`. `#b` and `#x` keep their exact digit-count
 width. `bv2nat` and `(_ int2bv w)` stay unsupported because they return or
 take `Int`, while this QF_BV tape admits only `Bool` and `BitVec`; the separate
 bounded QF_LIA fragment is not composed with QF_BV. For up to 16 referenced bits it
