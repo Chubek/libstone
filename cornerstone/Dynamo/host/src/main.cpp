@@ -3,6 +3,7 @@
 #include <dynamo/ldynamo.hpp>
 #include <dynamo/invariants.hpp>
 #include <dynamo/register_vm.hpp>
+#include <dynamo/register_vm_bytecode.hpp>
 #include <dynamo/register_vm_lift.hpp>
 #include <dynamo/ssa.hpp>
 #include <dynamo/ssa_compare.hpp>
@@ -434,6 +435,22 @@ int lift_register_program(const dynamo::Model &model, const dynamo::RegisterVmPr
     return std::cout ? 0 : 1;
 }
 
+std::vector<std::uint8_t> bytecode_snapshot(std::string_view hex)
+{
+    if (hex.size() > 2 * dynamo::max_register_vm_bytecode_bytes || hex.size() % 2 != 0)
+        throw std::invalid_argument("register bytecode snapshot must be at most 98320 bytes of hex");
+    const auto nibble = [](char c) -> unsigned {
+        if (c >= '0' && c <= '9') return c - '0';
+        if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+        throw std::invalid_argument("register bytecode snapshot must contain lowercase hex");
+    };
+    std::vector<std::uint8_t> bytes;
+    bytes.reserve(hex.size() / 2);
+    for (std::size_t i = 0; i < hex.size(); i += 2)
+        bytes.push_back(static_cast<std::uint8_t>((nibble(hex[i]) << 4) | nibble(hex[i + 1])));
+    return bytes;
+}
+
 } // namespace
 
 int main(int argc, char **argv)
@@ -445,15 +462,19 @@ int main(int argc, char **argv)
     const bool is_verify_program = verb == "verify-program" && argc >= 2;
     const bool is_rewrite = is_verify_program && argc > 2;
     const bool is_verify_stack = verb == "verify-stack-program" && (argc == 2 || argc == 3);
-    const bool is_verify_register = verb == "verify-register-program" && (argc == 2 || argc == 3);
-    const bool is_lift_register = verb == "lift-register-program" && (argc == 2 || argc == 3);
+    const bool is_bytecode = verb == "verify-register-bytecode" || verb == "lift-register-bytecode";
+    const bool is_verify_register = (verb == "verify-register-program" || verb == "verify-register-bytecode") &&
+                                    (argc == 2 || argc == 3);
+    const bool is_lift_register = (verb == "lift-register-program" || verb == "lift-register-bytecode") &&
+                                  (argc == 2 || argc == 3);
     const bool is_verify_vm = is_verify_stack || is_verify_register || is_lift_register;
     const bool is_facet  = verb == "facet"  && (argc == 3 || argc == 4);
     const bool is_run    = verb == "run"    && (argc == 3 || argc == 4);
     if (!is_build && !is_doc && !is_verify && !is_verify_program && !is_verify_vm && !is_facet && !is_run) {
         std::cerr << "dynamo-host: expected build, doc, facet KIND [NAME], run KIND [NAME], "
                      "verify [NAME], verify-program [PASS ...], verify-stack-program [STEPS], "
-                     "verify-register-program [STEPS], or lift-register-program [STEPS]\n";
+                     "verify-register-program [STEPS], lift-register-program [STEPS], "
+                     "verify-register-bytecode [STEPS], or lift-register-bytecode [STEPS]\n";
         return 2;
     }
 
@@ -480,7 +501,9 @@ int main(int argc, char **argv)
                 const auto program = dynamo::parse_stack_vm_program(request.program_json);
                 return write_vm_result(model, "stack-program", dynamo::check_stack_vm_program(model, program, budget));
             }
-            const auto program = dynamo::parse_register_vm_program(request.program_json);
+            const auto program = is_bytecode
+                ? dynamo::decode_register_vm_bytecode(model, bytecode_snapshot(request.program_json))
+                : dynamo::parse_register_vm_program(request.program_json);
             if (is_lift_register)
                 return lift_register_program(model, program, budget);
             return write_vm_result(model, "register-program", dynamo::check_register_vm_program(model, program, budget));

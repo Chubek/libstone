@@ -33,6 +33,7 @@ runs the Phase 2 regression tests.
 | `dynamo verify --stack-program PATH [--steps COUNT] [PROJECT_DIR]` | Implemented | Checks a straight-line stack-VM program. With `--steps`, runs it under an explicit instruction budget. |
 | `dynamo verify --register-program PATH [--steps COUNT] [PROJECT_DIR]` | Implemented | Checks register-VM control flow and definite assignment. With `--steps`, runs the program under an explicit instruction budget. |
 | `dynamo verify --register-program PATH --lift [--steps COUNT] [PROJECT_DIR]` | Implemented | Emits verified SSA for bounded acyclic decoded register programs after a concrete VM/SSA return check. Optional execution reports go to stderr. |
+| `dynamo verify --register-bytecode PATH [--lift] [--steps COUNT] [PROJECT_DIR]` | Implemented | Decodes bounded DRVM v1 toy bytes, then uses the existing register checker, execution and optional SSA lift. |
 | `dynamo doc [--output-dir DIR] [PROJECT_DIR]` | Implemented | Emits a Markdown reference generated from the normalized IR. |
 | `dynamo bench [--plan] [--mahak PATH] [--benchmark ID] [--store DIR] [--work-root DIR] [--format FMT]` | Implemented | Plans or explicitly runs the opt-in Mahak suite. |
 
@@ -197,11 +198,18 @@ Add `--lift` to emit a `dynamo.ssa-program.v1` document directly on stdout.
 The input is checked first; reachable loops, incompatible live register kinds,
 SSA resource limits and trapping VM executions are refused. Every output
 passes SSA verification and a concrete empty-input return comparison, without
-an SMT proof. `--lift` requires `--register-program` and is mutually exclusive
+an SMT proof. `--lift` requires `--register-program` or `--register-bytecode` and is mutually exclusive
 with `--against` and `--rewrite`. With `--steps`, the input VM runs after
 lifting and its existing execution report goes to stderr; a trap or exhausted
 budget exits nonzero. See [Binary lifting](../docs/11-binary-lifting.md) for
 the C++ API, output rules and limits.
+
+`--register-bytecode PATH` accepts the explicit binary path relative to the
+working directory, including outside `contracts/`. It snapshots at most
+98,320 bytes and decodes the versioned [DRVM v1 toy wire format](../docs/13-register-bytecode.md).
+It uses the same statuses, execution budgets and lift checks as the decoded
+JSON path; project and JSON contract validation still apply. Object files and
+native instructions remain unsupported.
 
 These commands default to the current project directory. The build directory
 contains the driver entry and its `dynamo-host` companion;
