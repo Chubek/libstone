@@ -28,7 +28,7 @@ runs the Phase 2 regression tests.
 | `dynamo build [--output-dir DIR] [PROJECT_DIR]` | Implemented | Normalizes a linear control plane and emits a C11 header with operation descriptors and structural builders. |
 | `dynamo facet <analysis\|rewrite\|proof\|synthesis> [--name NAME] [PROJECT_DIR]` | Implemented | Lists normalized facet descriptors; `--run --contract PATH` executes a facet. |
 | `dynamo verify --contract PATH [--name NAME] [PROJECT_DIR]` | Implemented | Discharges one schema-validated proof obligation and exits successfully only if it is proved. |
-| `dynamo verify --program PATH [--against CANDIDATE \| --rewrite PASS[,PASS...]] [PROJECT_DIR]` | Implemented | Checks typed SSA with Firestone. `--against` checks return-value equivalence; `--rewrite` applies `rooted-dce`, `const-fold` and `copy-prop` in order and proves the changed candidate against the source. |
+| `dynamo verify --program PATH [--against CANDIDATE \| --rewrite PASS[,PASS...]] [PROJECT_DIR]` | Implemented | Checks typed SSA with Firestone. `--against` checks return-value equivalence; `--rewrite` applies selected passes (`rooted-dce`, `const-fold`, `copy-prop`, `const-prop`, `algebraic`, `cse`) in order and proves the changed candidate against the source. |
 | `dynamo verify --stack-program PATH [--steps COUNT] [PROJECT_DIR]` | Implemented | Checks a straight-line stack-VM program. With `--steps`, runs it under an explicit instruction budget. |
 | `dynamo verify --register-program PATH [--steps COUNT] [PROJECT_DIR]` | Implemented | Checks register-VM control flow and definite assignment. With `--steps`, runs the program under an explicit instruction budget. |
 | `dynamo doc [--output-dir DIR] [PROJECT_DIR]` | Implemented | Emits a Markdown reference generated from the normalized IR. |
@@ -145,10 +145,23 @@ Alternatively, `--rewrite PASS[,PASS...]` applies the named passes left to
 right and emits a candidate only if it is proved equivalent to the source.
 The available passes are `rooted-dce` (drop unobserved pure definitions from
 Firestone's data-dependence graph), `const-fold` (fold constant arithmetic in
-one block) and `copy-prop` (substitute and delete copies). The report's `rule`
+one block), `copy-prop` (substitute and delete copies), `const-prop` (substitute
+typed literals from earlier same-block constants), `algebraic` (the specified
+typed integer identities), and `cse` (reuse exact pure expressions within one
+block). Constant propagation leaves phi inputs and other-block uses alone;
+CSE does not reorder instructions or match across terminators. The report's `rule`
 is the comma-joined pipeline and `passes` records each pass's change count. The
 contract and program modes are mutually exclusive. See
 [Verifying a typed SSA program](../docs/08-ssa-programs.md).
+
+For example, `ssa.catalogue.json` in the graphical SSA project accepts
+`--rewrite const-prop,algebraic,cse,copy-prop,rooted-dce`. It reports change
+counts of 2, 2, 1, 3 and 2 and removes six definitions after a final `proved`
+comparison. `algebraic` implements `x + 0`, `x - 0`, `x * 1`, `x * 0` and
+`eq(x, x)` under the fixed modular integer semantics; see the linked pass table
+for operand and result restrictions. The host verifies the final candidate
+before comparing it against the original source. A final `unknown` never
+emits a candidate and reports zero removals.
 
 `dynamo verify --stack-program` uses the same path and validation rules.
 It checks the stack effects and return shape of the program using Firestone.
