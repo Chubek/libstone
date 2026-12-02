@@ -386,6 +386,8 @@ int write_vm_result(const dynamo::Model &model, const char *kind,
         diagnostic["message"] = failure.message;
         if (failure.instruction)
             diagnostic["instruction"] = Json::UInt64(*failure.instruction);
+        if (failure.function)
+            diagnostic["function"] = *failure.function;
         response["diagnostics"].append(std::move(diagnostic));
     }
     out << response << '\n';
@@ -419,6 +421,7 @@ int lift_register_program(const dynamo::Model &model, const dynamo::RegisterVmPr
             diagnostic["code"] = failure.code;
             diagnostic["message"] = failure.message;
             if (failure.instruction) diagnostic["instruction"] = Json::UInt64(*failure.instruction);
+            if (failure.function) diagnostic["function"] = *failure.function;
             response["diagnostics"].append(std::move(diagnostic));
         }
         response["ssa_diagnostics"] = encode_diagnostics(lifted.ssa_diagnostics);

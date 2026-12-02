@@ -30,11 +30,21 @@ struct RegisterVmOperation {
     std::vector<std::size_t> arguments;
     std::optional<std::int64_t> immediate;
     std::vector<std::size_t> targets;
+    std::optional<std::size_t> cell; // Fixed VM-owned i64 cell, never a host address.
+    std::optional<std::string> callee; // Entry IR name or a declared function name.
+};
+
+struct RegisterVmFunction {
+    std::string name;
+    std::vector<RegisterVmOperation> instructions;
 };
 
 struct RegisterVmProgram {
     std::string ir;
     std::vector<RegisterVmOperation> instructions;
+    std::vector<std::int64_t> memory; // Explicit initial value for every cell.
+    std::vector<RegisterVmFunction> functions; // Zero-argument, i64-result functions.
+    std::size_t call_depth = 64; // Includes the entry activation; supported range 1..64.
 };
 
 using RegisterVmResult = VmProgramResult<std::int64_t>;
@@ -43,7 +53,9 @@ using RegisterVmResult = VmProgramResult<std::int64_t>;
 RegisterVmProgram parse_register_vm_program(std::string_view json);
 
 // Verify instruction shape, control flow and definite assignment. With an
-// instruction budget, execute from instruction 0 with all registers unassigned.
+// source-instruction budget, execute from instruction 0 with all registers
+// unassigned, fresh initialized memory and bounded internal calls. See
+// docs/10-register-vm-programs.md for fixed memory/function/resource limits.
 RegisterVmResult check_register_vm_program(const Model &model, const RegisterVmProgram &program,
                                           std::optional<std::size_t> step_budget = std::nullopt);
 

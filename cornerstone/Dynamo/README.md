@@ -19,7 +19,7 @@ supplies measurements.
 > `copy-prop`, `const-prop`, `algebraic`, `cse`) that releases a candidate only
 > after structural verification and a return-value proof. It also discharges
 > explicit SMT-LIB2 obligations, executes stack- and register-VM programs under
-> a budget (the stack VM includes bounded control flow), and lifts a decoded
+> a budget (including fixed register-VM cells and internal calls), and lifts a decoded
 > acyclic register program to verified SSA. C++ hosts can also evaluate the
 > integer SSA subset. See
 > [docs/STATUS.md](docs/STATUS.md) for supported scope and limitations.

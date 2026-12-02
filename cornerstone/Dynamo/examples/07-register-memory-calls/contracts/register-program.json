@@ -1,0 +1,33 @@
+{
+  "protocol": "dynamo.register-program.v1",
+  "ir": "cellvm",
+  "memory": [40],
+  "call_depth": 3,
+  "instructions": [
+    {"op": "const", "dst": 0, "imm": 99},
+    {"op": "call", "dst": 1, "callee": "increment"},
+    {"op": "load", "dst": 2, "cell": 0},
+    {"op": "add", "dst": 3, "args": [1, 2]},
+    {"op": "ret", "args": [3]}
+  ],
+  "functions": [
+    {
+      "name": "increment",
+      "instructions": [
+        {"op": "load", "dst": 0, "cell": 0},
+        {"op": "const", "dst": 1, "imm": 1},
+        {"op": "add", "dst": 0, "args": [0, 1]},
+        {"op": "store", "cell": 0, "args": [0]},
+        {"op": "call", "dst": 2, "callee": "read"},
+        {"op": "ret", "args": [2]}
+      ]
+    },
+    {
+      "name": "read",
+      "instructions": [
+        {"op": "load", "dst": 0, "cell": 0},
+        {"op": "ret", "args": [0]}
+      ]
+    }
+  ]
+}

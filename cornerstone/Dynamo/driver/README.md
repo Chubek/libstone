@@ -191,7 +191,9 @@ termination or absence of overflow. See [Stack VM programs](../docs/09-stack-vm-
 `dynamo verify --register-program` checks the same contract rules and uses the
 same execution statuses. Branches and jumps use instruction indices; the
 register file starts unassigned. See
-[Register VM programs](../docs/10-register-vm-programs.md).
+[Register VM programs](../docs/10-register-vm-programs.md) for fixed initialized
+i64 cells, zero-argument internal calls, depth limits and the shared source
+instruction budget. These extensions are refused by `--lift`.
 
 Add `--lift` to emit a `dynamo.ssa-program.v1` document directly on stdout.
 The input is checked first; reachable loops, incompatible live register kinds,

@@ -20,6 +20,7 @@ schema-governed contracts and a README that says which Pebbles it binds to.
 | 04 | [04-register-vm-lifting](04-register-vm-lifting/README.md) | `register_vm` | analysis | Decoded register-program execution, bounded acyclic SSA lifting and illustrative object contracts. |
 | 05 | [05-tree-dialect-interop](05-tree-dialect-interop/README.md) | `tree` | analysis, rewrite | Tree declaration inspection and illustrative equality-saturation and analysis facets. |
 | 06 | [06-smt-superopt](06-smt-superopt/README.md) | `linear` | proof, synthesis | Bounded CEGIS search with equivalence obligations and a cost objective. |
+| 07 | [07-register-memory-calls](07-register-memory-calls/README.md) | `register_vm` | — | Fixed initialized i64 cells, internal calls and recursion with bounded execution. |
 
 ## The common skeleton
 

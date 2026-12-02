@@ -11,6 +11,9 @@ semantics in [Register VM programs](10-register-vm-programs.md), not a decoder
 or object reader. There is no memory, call, byte, symbol, relocation or
 indirect-control-flow ingestion, nor recovery of source structure or types.
 `contracts/lifted-facts.json` remains an illustrative, authored fact table.
+The register execution extension for fixed cells and internal calls is explicitly
+refused with `lift.unsupported`, including nonempty memory or function declarations
+that are unused. No memory or interprocedural SSA semantics are inferred.
 
 ## Transformation contract
 
