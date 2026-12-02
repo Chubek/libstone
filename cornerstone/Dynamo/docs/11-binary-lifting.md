@@ -7,9 +7,11 @@ in `contracts/`, declared by `data_plane.documents` and validated against its
 JSON Schema. The register-VM checker runs before lifting.
 
 This is a bounded transformation of the seven explicitly bound register-VM
-semantics in [Register VM programs](10-register-vm-programs.md), not a decoder
-or object reader. There is no memory, call, byte, symbol, relocation or
-indirect-control-flow ingestion, nor recovery of source structure or types.
+semantics in [Register VM programs](10-register-vm-programs.md).
+Alternatively, `--register-bytecode PATH` decodes the bounded
+[DRVM v1 toy format](13-register-bytecode.md) into the same instructions before
+checking and lifting. There is no memory, call, native instruction, object,
+symbol, relocation or indirect-control-flow ingestion, nor recovery of source structure or types.
 `contracts/lifted-facts.json` remains an illustrative, authored fact table.
 
 ## Transformation contract
@@ -69,7 +71,7 @@ no wrapper or extra fields. The host checks it using a graphical view of that
 name; it does not change the project's register-VM declarations. A graphical
 project/model with that name can consume the result using the existing SSA
 schema and verifier. `--lift` is mutually exclusive with `--against` and
-`--rewrite`, and requires `--register-program`.
+`--rewrite`, and requires `--register-program` or `--register-bytecode`.
 
 With `--steps COUNT`, stdout still contains the SSA document. After lifting,
 the input VM program is executed with that explicit budget. Its existing

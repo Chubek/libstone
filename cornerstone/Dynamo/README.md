@@ -20,7 +20,9 @@ supplies measurements.
 > after structural verification and a return-value proof. It also discharges
 > explicit SMT-LIB2 obligations, executes stack- and register-VM programs under
 > a budget (the stack VM includes bounded control flow), and lifts a decoded
-> acyclic register program to verified SSA. C++ hosts can also evaluate the
+> acyclic register program to verified SSA. A bounded
+> [DRVM v1 toy bytecode reader](docs/13-register-bytecode.md) feeds that same
+> register checker and lifter. C++ hosts can also evaluate the
 > integer SSA subset. See
 > [docs/STATUS.md](docs/STATUS.md) for supported scope and limitations.
 
