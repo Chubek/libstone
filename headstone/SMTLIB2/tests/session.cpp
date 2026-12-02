@@ -208,7 +208,9 @@ void recursive_definitions_and_sorts() {
     bv.execute("(assert (! (= (as x Word) x) :named Word))(assert Word)");
     // Even an unused actual parameter must be a well-formed sort.
     assert(rejects(bv, "(define-sort Bad () (Second Missing Word))").category() == ErrorCategory::semantic);
-    assert(rejects(bv, "(define-sort Bad () (_ BitVec 4097))").category() == ErrorCategory::unsupported);
+    bv.execute("(define-sort Wide () (_ BitVec 4097))");
+    assert(rejects(bv, "(declare-const tooWide Wide)").category() == ErrorCategory::unsupported);
+    bv.execute("(declare-const fits (Second Wide Bool))");
     bv.execute("(push 1)(define-sort Bad () Bool)(declare-const flag Bad)(assert flag)(pop 1)");
     assert(rejects(bv, "(declare-const flag Bad)").category() == ErrorCategory::semantic);
     assert(bv.execute("(check-sat)").back().text == "sat");
@@ -234,6 +236,13 @@ void recursive_definitions_and_sorts() {
     s.execute("(push 1)(define-sort Temp () Bool)(declare-const q Temp)(pop 1)");
     assert(rejects(s, "(declare-const q Temp)").category() == ErrorCategory::semantic);
     assert(rejects(s, "(declare-datatype D ((d)))").category() == ErrorCategory::unsupported);
+    s.execute("(declare-sort Pair 2)(define-sort Dup0 (T) (Pair T T))");
+    for (unsigned i = 1; i <= 3; ++i) {
+        const auto previous = "Dup" + std::to_string(i - 1);
+        s.execute("(define-sort Dup" + std::to_string(i) + " (T) (" + previous + " (" + previous + " T)))");
+    }
+    assert(rejects(s, "(define-sort Dup4 (T) (Dup3 (Dup3 T)))").category() == ErrorCategory::resource_limit);
+    s.execute("(define-sort Dup4 () Bool)");
     assert(rejects(s, "(define-fun-rec bad ((x Bool)) Bool (ite x true missing))").category()
            == ErrorCategory::semantic);
     assert(rejects(s, "(define-fun-rec bad ((x Bool)) Bool (bad true false))").category()

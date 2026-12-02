@@ -707,10 +707,73 @@ void strict_recursive_inline_validation() {
             "validation unfolded or replaced a previous recursive definition");
 }
 
+void strict_definition_sort_ranks() {
+    Session session(SyntaxMode::smtlib26);
+    auto expect = [&](const char* command, std::string_view expected) {
+        std::istringstream input(command);
+        std::ostringstream output;
+        run_protocol(session, input, output, {}, ProtocolErrorPolicy::report_and_continue);
+        const auto replies = parse(output.str());
+        require(expected == "error" ? replies.size() == 1 && is_wire_error(replies.front())
+                                    : output.str() == expected,
+                (std::string(command) + " -> " + output.str()).c_str());
+    };
+    for (const char* logic : {"ALL", "QF_UF"}) {
+        const std::string setup = std::string("(reset)(set-option :produce-models true)(set-logic ") + logic
+            + ")(declare-sort U 0)(declare-sort V 0)(declare-sort Box 1)(declare-sort Pair 2)"
+              "(define-sort Alias (T) (Pair (Box T) U))"
+              "(define-sort Swap (X Y) (Pair Y X))(define-sort AU () (Alias U))"
+              "(declare-const p Bool)(assert p)(check-sat)";
+        expect(setup.c_str(), "sat\n");
+        expect("(define-fun-rec f () U true)", "error");
+        expect("(define-fun-rec f ((x U)) V x)", "error");
+        expect("(define-fun-rec f ((x AU)) (Alias V) x)", "error");
+        expect("(define-fun-rec f ((x AU)) (Alias U) (as x (Swap U (Box U))))", "unsupported\n");
+        expect("(define-fun-rec f ((x AU)) AU (as x (Swap U (Box V))))", "error");
+        expect("(define-fun-rec f ((x U)) Bool (= x (f x)))", "error");
+        expect("(define-fun-rec f ((x U) (y V)) U (f y x))", "error");
+        expect("(define-funs-rec ((f ((x U)) V) (g ((y V)) U)) ((f (g (f x))) (g (f (g y)))))", "unsupported\n");
+        expect("(define-funs-rec ((f ((x U)) V) (g ((y V)) U)) ((f (g (f x))) (f (g y))))", "error");
+        expect("(define-fun-rec f ((x U)) U (let ((y x)) (ite (! p :named label) y (f x))))", "unsupported\n");
+        expect("(define-fun-rec f ((x U)) U (let ((x true) (saved x)) (ite x saved (f saved))))", "unsupported\n");
+        expect("(define-fun-rec f ((x U)) U (let ((y x)) (! y :named label)))", "error");
+        expect("(define-fun-rec f ((x U)) U (f (! (f x) :named label)))", "error");
+        expect("(define-fun f ((x U)) V x)", "error");
+        expect("(define-fun f ((x U)) U x)", "unsupported\n");
+        expect("(define-fun f ((x U)) U (f x))", "error");
+        expect("(define-sort U () Missing)", "error");
+        expect("(get-value (p))", "((p true))\n");
+        expect("(get-value (label))", "error");
+        expect("(declare-const f Bool)(push 1)(declare-sort Local 0)"
+               "(define-sort L () (Box Local))(pop 1)", "");
+        expect("(define-fun-rec g ((x L)) Bool true)", "error");
+    }
+
+    expect("(reset)(set-logic ALL)(declare-sort U 0)(declare-sort Box 1)", "");
+    expect("(define-fun-rec f () Bool (forall ((x (Box U))) (= x x)))", "unsupported\n");
+    expect("(define-fun-rec f () Bool (forall ((x (Box U))) x))", "error");
+    expect("(define-funs-rec ((f () U) (g () U)) ((! true :named label) (ite label f g)))", "error");
+
+    expect("(reset)(set-logic QF_BV)(define-sort Wide () (_ BitVec 18446744073709551616))"
+           "(define-sort Wider () (_ BitVec 18446744073709551617))", "");
+    expect("(define-fun-rec f ((x Wide)) Wider ((_ zero_extend 1) x))", "unsupported\n");
+    expect("(define-fun-rec f ((x Wide)) Wide ((_ zero_extend 1) x))", "error");
+    expect("(define-fun-rec f ((x Wide)) (_ BitVec 1) ((_ extract 18446744073709551615 18446744073709551615) x))",
+           "unsupported\n");
+    expect("(define-fun-rec f ((x Wide)) (_ BitVec 1) ((_ extract 18446744073709551616 0) x))", "error");
+    expect("(define-fun-rec f () Wide (! (_ bv0 18446744073709551616) :named label))", "unsupported\n");
+    expect("(define-fun-rec f () (_ BitVec 1) (! (_ bv0 18446744073709551616) :named label))", "error");
+    expect("(define-fun-rec f ((x Wide)) Bool (not (= (bvxor x x x) (concat x #b0))))", "error");
+    expect("(define-fun-rec f ((x Wide)) Wide (bvxor x x x))", "unsupported\n");
+    expect("(define-fun-rec f ((x Wide)) Wide ((_ repeat 0) x))", "error");
+    expect("(declare-const label Bool)(assert label)(check-sat)", "sat\n");
+}
+
 int main() {
     try {
         strict_protocol_modes();
         strict_recursive_inline_validation();
+        strict_definition_sort_ranks();
         standard_stream_dispatch();
         info_levels_and_print_success_use_one_wire_boundary();
         output_channels_use_only_the_supplied_wire_stream();

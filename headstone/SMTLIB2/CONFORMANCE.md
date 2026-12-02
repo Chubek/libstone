@@ -44,7 +44,7 @@ rejected with a categorized `unsupported` error.
 | 8 | `declare-sort` | S / U | Nominal sorts in the Boolean fragment and `ALL`; no solver for terms of the resulting uninterpreted sorts. |
 | 9 | `define-fun` | S / U | Nonrecursive definitions with sort-checked parameters: all-Bool fragment, plus `Bool` and 1–4096-bit `(_ BitVec n)` parameters under `QF_BV`. QF_BV calls expand into simultaneous `let`s. QF_LIA and ALL support sorted nonrecursive definitions; BV recursion and widths above 4096 are unsupported. |
 | 10 | `define-fun-rec` | S / U | One active Boolean definition. If bounded unfolding cannot establish a total interpretation, the check is inconclusive. |
-| 11 | `define-funs-rec` | U | Strict mode validates signatures, scalar bodies and inline labels before declining execution. |
+| 11 | `define-funs-rec` | U | Strict mode validates signatures, bodies and inline labels over the selected signature before declining execution. |
 | 12 | `define-sort` | S / U | Scoped, parameterized aliases of supported sorts in the Boolean, `QF_BV` and `QF_LIA` fragments. |
 | 13 | `echo` | S | Returns the string literal with doubled quotes. |
 | 14 | `exit` | S | Resets all state and marks the session exited; later commands are errors. |
@@ -318,9 +318,8 @@ the 300-file BV corpus still returns 151 `unsat` and 149 `unknown`.
   prevent a declaration of the separate simple sort `BitVec`.
 - **Other declaration errors:** redeclarations, unknown indexed sorts and
   invalid recursive signatures are checked before the unsupported reply.
-  Recursive bodies in the executable scalar fragments are sort-checked against
-  the entire temporary recursive signature, including call arguments and the
-  result sort. The signature is removed before replying.
+  Recursive bodies are sort-checked against the entire command-local recursive
+  signature, including call arguments and result sorts.
 
 Validation covers wire replies and state preservation, typed-AST and text
 product checks, and products under 2,200 nested `let`s. A generated 120-group
@@ -345,10 +344,26 @@ in unsupported `ALL` recursive commands, rejects `match` in strict sessions
 whose signature has no datatypes, and validates calls to an existing Boolean
 recursive function by rank without unfolding it.
 
-**Remaining validation limit:** non-scalar ranks still bypass body checking.
-For example, after `(declare-sort U 0)` in strict `ALL`, the ill-sorted
-`(define-fun-rec f () U true)` receives `unsupported` before the result-sort
-mismatch is checked.
+The same typed-AST validator now handles nominal sorts and applications of
+declared sort constructors. Sort equality uses normalized constructor
+applications after alias substitution, so `(Box U)` and `(Box V)` differ
+even when both are non-executable. In strict `ALL`, after `(declare-sort U 0)`,
+`(define-fun-rec f () U true)` now reports a result-sort error. A well-sorted
+definition using `U` still receives `unsupported` without installing a name.
+`define-fun` uses the same validation before trying to execute its body.
+
+Bit-vector ranks use exact natural-number widths and indices. A strict sort
+alias can denote a legal width larger than the solver's execution limit, and
+unused alias arguments do not impose that limit on the resulting sort. The
+4096-bit execution cap remains. Sort expansion is independently bounded at
+128 levels and 4096 nodes. Strict wire regressions cover distinct and nested
+nominal applications, equivalent aliases, scope removal, mutual calls,
+qualifiers, quantification over nominal sorts in `ALL`, and BV widths and
+indices beyond 64 bits. These checks cover known sorts in the active signature;
+the Session does not install datatype declarations or expose an Array theory.
+An independent 80-case comparison against Z3 5.0.0 matched its sort
+acceptance on 49 well-sorted and 31 ill-sorted nominal recursive definitions.
+Well-sorted cases received `unsupported` here because execution is unavailable.
 The flat QF_LIA reader still covers only its documented grammar subset.
 Width limits, unavailable optional features and inconclusive checks are
 separate capability limits. This audit does not establish full conformance.

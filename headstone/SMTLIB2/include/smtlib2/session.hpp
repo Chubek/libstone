@@ -360,17 +360,64 @@ private:
     enum class SortKind { nominal, boolean, integer, bitvector, parameter };
     struct ResolvedSort {
         SortKind kind = SortKind::nominal;
-        std::size_t index = 0; // bit width or formal parameter position
+        std::size_t index = 0; // formal parameter position
+        Integer width{};
+        std::string constructor{};
+        std::vector<ResolvedSort> arguments{};
+        std::size_t nodes = 1;
+        std::size_t depth = 1;
+        friend bool operator==(const ResolvedSort& a, const ResolvedSort& b) {
+            return a.kind == b.kind && a.index == b.index && a.width == b.width
+                && a.constructor == b.constructor && a.arguments == b.arguments;
+        }
+        friend bool operator!=(const ResolvedSort& a, const ResolvedSort& b) { return !(a == b); }
     };
     struct SortDefinition {
-        ResolvedSort result;
+        std::optional<ResolvedSort> alias;
         std::size_t arity = 0;
     };
     static constexpr std::size_t max_sort_parameters = 128;
     using SortSubstitution = std::map<std::string, ResolvedSort>;
 
+    static ResolvedSort bitvector_sort(Integer width) {
+        return {SortKind::bitvector, 0, std::move(width)};
+    }
+    static unsigned executable_bv_width(const ResolvedSort& sort, Span span) {
+        if (sort.width > bv_solver::wide_default_limits.max_width)
+            throw Error(span, "bit-vector width exceeds Session limit", ErrorCategory::unsupported);
+        return static_cast<unsigned>(std::stoul(sort.width.to_string()));
+    }
+    static ResolvedSort nominal_sort(const std::string& name, std::vector<ResolvedSort> args, Span span) {
+        ResolvedSort result{SortKind::nominal, 0, {}, name, std::move(args)};
+        for (const auto& arg : result.arguments) {
+            if (arg.nodes > 4096 - result.nodes || arg.depth >= 128)
+                throw Error(span, "sort expansion limit exceeded", ErrorCategory::resource_limit);
+            result.nodes += arg.nodes;
+            result.depth = std::max(result.depth, arg.depth + 1);
+        }
+        return result;
+    }
+    static ResolvedSort instantiate_sort(const ResolvedSort& body, const std::vector<ResolvedSort>& args,
+                                         Span span, std::size_t& budget, std::size_t depth) {
+        if (!budget || depth >= 128)
+            throw Error(span, "sort expansion limit exceeded", ErrorCategory::resource_limit);
+        if (body.kind == SortKind::parameter) {
+            const auto& arg = args[body.index];
+            if (arg.nodes > budget)
+                throw Error(span, "sort expansion limit exceeded", ErrorCategory::resource_limit);
+            budget -= arg.nodes;
+            return arg;
+        }
+        --budget;
+        if (body.arguments.empty()) return body;
+        std::vector<ResolvedSort> replaced;
+        for (const auto& arg : body.arguments)
+            replaced.push_back(instantiate_sort(arg, args, span, budget, depth + 1));
+        return nominal_sort(body.constructor, std::move(replaced), span);
+    }
     ResolvedSort resolve_sort(const SyntaxArena& arena, SortSyntaxId id,
-                              const SortSubstitution& params = {}, std::size_t depth = 0, bool executable = true) const {
+                              const SortSubstitution& params = {}, std::size_t depth = 0,
+                              bool legacy_width_limit = true) const {
         const auto& sort = arena[id];
         if (depth >= 128)
             throw Error(sort.span, "sort expansion limit exceeded", ErrorCategory::resource_limit);
@@ -383,12 +430,11 @@ private:
             if (!sort.arguments.empty() || indices.size() != 1 || !std::holds_alternative<NumeralSyntax>(indices[0]))
                 throw Error(sort.span, "BitVec requires one numeral index and no sort arguments", ErrorCategory::semantic);
             const auto& index = std::get<NumeralSyntax>(indices[0]);
-            if (!executable && index.spelling != "0") return {SortKind::bitvector};
-            const auto width = number(index);
-            if (!width) throw Error(sort.span, "bit-vector width must be positive", ErrorCategory::semantic);
-            if (executable && width > bv_solver::wide_default_limits.max_width)
-                throw Error(sort.span, "bit-vector width exceeds Session limit", ErrorCategory::unsupported);
-            return {SortKind::bitvector, width};
+            if (index.spelling == "0")
+                throw Error(sort.span, "bit-vector width must be positive", ErrorCategory::semantic);
+            auto result = bitvector_sort(parse_numeral(index.spelling));
+            if (legacy_width_limit && syntax_mode_ != SyntaxMode::smtlib26) executable_bv_width(result, sort.span);
+            return result;
         }
         const auto parameter = params.find(name);
         if (parameter != params.end()) {
@@ -406,13 +452,12 @@ private:
             throw Error(sort.span, "unknown sort: " + name, ErrorCategory::semantic);
         if (sort.arguments.size() != found->second.arity)
             throw Error(sort.span, "wrong sort arity: " + name, ErrorCategory::semantic);
-        const auto body = found->second.result;
-        auto result = body;
-        for (std::size_t i = 0; i < sort.arguments.size(); ++i) {
-            const auto arg = resolve_sort(arena, sort.arguments[i], params, depth + 1, executable);
-            if (body.kind == SortKind::parameter && body.index == i) result = arg;
-        }
-        return result;
+        std::vector<ResolvedSort> args;
+        for (auto arg : sort.arguments)
+            args.push_back(resolve_sort(arena, arg, params, depth + 1, legacy_width_limit));
+        if (!found->second.alias) return nominal_sort(name, std::move(args), sort.span);
+        std::size_t budget = 4096;
+        return instantiate_sort(*found->second.alias, args, sort.span, budget, depth);
     }
     void require_bool_sort(const SyntaxArena& arena, SortSyntaxId id) const {
         if (resolve_sort(arena, id).kind != SortKind::boolean)
@@ -550,7 +595,7 @@ private:
     unsigned bv_sort_width(const SyntaxArena& arena, SortSyntaxId id) const {
         const auto sort = resolve_sort(arena, id);
         if (sort.kind == SortKind::boolean) return 0;
-        if (sort.kind == SortKind::bitvector) return static_cast<unsigned>(sort.index);
+        if (sort.kind == SortKind::bitvector) return executable_bv_width(sort, arena[id].span);
         throw Error(arena[id].span, "expected Bool or bit-vector sort", ErrorCategory::unsupported);
     }
     static unsigned bv_width(const SExpr& term, const bv_solver::Environment& env) {
@@ -879,10 +924,10 @@ private:
     // A null local marks an enclosing binder forbidden in a closed :named term.
     using ProfileLocals = std::map<std::string, std::shared_ptr<const ProfileTerm>>;
     using ProfileModel = std::map<std::string, Integer>;
-    enum class ProfileUse { evaluate, validate };
     struct ProfileDefinition {
         std::vector<std::pair<std::string, int>> parameters;
         SExpr body;
+        int result = 0;
     };
     bool profile_builtin(const std::string& name) const {
         return ints::builtin(name) || (bv_logic_ && bv_solver::builtin(name));
@@ -895,7 +940,7 @@ private:
     int profile_sort(const ResolvedSort& sort, Span span) const {
         if (sort.kind == SortKind::integer) return -1;
         if (sort.kind == SortKind::boolean) return 0;
-        if (sort.kind == SortKind::bitvector) return static_cast<int>(sort.index);
+        if (sort.kind == SortKind::bitvector) return static_cast<int>(executable_bv_width(sort, span));
         throw Error(span, "uninterpreted sort values are unsupported", ErrorCategory::unsupported);
     }
     static std::string scalar_sort(int width) {
@@ -905,22 +950,18 @@ private:
     static std::string scalar_text(const ScalarValue& v) {
         return v.width < 0 ? int_literal(v.value) : bv_solver::literal_arbitrary(v.width, v.value);
     }
-    static SExpr scalar_zero(int width, Span span) {
-        return token(width < 0 ? TokenKind::numeral : width == 0 ? TokenKind::atom : TokenKind::binary,
-                     scalar_text({width, 0}), span);
-    }
     ProfileTerm profile_term(const SExpr& source, const ProfileModel& model = {},
-                             const ProfileLocals& locals = {}, ProfileUse use = ProfileUse::evaluate) const {
+                             const ProfileLocals& locals = {}) const {
         std::size_t budget = 100000;
-        return elaborate_profile(source, model, locals, budget, 0, use);
+        return elaborate_profile(source, model, locals, budget, 0);
     }
     ProfileTerm elaborate_profile(const SExpr& e, const ProfileModel& model, const ProfileLocals& locals,
-                                  std::size_t& budget, unsigned depth, ProfileUse use) const {
+                                  std::size_t& budget, unsigned depth) const {
         if (!budget || depth > 256)
             throw Error(e.span, "term expansion limit exceeded", ErrorCategory::resource_limit);
         --budget;
         auto visit = [&](const SExpr& child, const ProfileLocals& scope) {
-            return elaborate_profile(child, model, scope, budget, depth + 1, use);
+            return elaborate_profile(child, model, scope, budget, depth + 1);
         };
         if (annotation(e)) return visit(e.children[1], locals);
         if (form(e, "let")) {
@@ -945,22 +986,7 @@ private:
                 throw Error(q.span, "qualified identifier has the wrong result sort", ErrorCategory::semantic);
             return result;
         }
-        const bool quantifier = form(e, "forall") || form(e, "exists");
-        if (quantifier && use == ProfileUse::validate && bv_logic_) {
-            auto nested = locals;
-            for (const auto& binder : e.children[1].children) {
-                const auto name = bool_symbol(binder.children[0]);
-                if (profile_builtin(name))
-                    throw Error(binder.span, "reserved quantified variable", ErrorCategory::semantic);
-                const auto sort = make_sort(binder.children[1]);
-                const auto w = profile_sort(resolve_sort(sort.arena, sort.root), binder.span);
-                nested[name] = std::make_shared<ProfileTerm>(ProfileTerm{scalar_zero(w, binder.span), {w, 0}});
-            }
-            if (visit(e.children[2], nested).scalar.width != 0)
-                throw Error(e.span, "quantifier body must have sort Bool", ErrorCategory::semantic);
-            return {scalar_zero(0, e.span), {0, 0}};
-        }
-        if (quantifier || form(e, "match"))
+        if (form(e, "forall") || form(e, "exists") || form(e, "match"))
             throw Error(e.span, "unsupported term form", ErrorCategory::unsupported);
         if (!e.is_list && e.kind == TokenKind::numeral)
             return {e, {-1, parse_numeral(e.atom)}, true};
@@ -1018,10 +1044,10 @@ private:
             args.push_back(std::move(arg.scalar));
             out.term.children.push_back(std::move(arg.term));
         }
-        out.scalar = evaluate_scalar(out.term, args, use);
+        out.scalar = evaluate_scalar(out.term, args);
         return out;
     }
-    ScalarValue evaluate_scalar(const SExpr& e, const std::vector<ScalarValue>& args, ProfileUse use) const {
+    ScalarValue evaluate_scalar(const SExpr& e, const std::vector<ScalarValue>& args) const {
         const auto& head = e.children.front();
         const auto name = ints::op(head);
         auto require = [&](bool ok) {
@@ -1064,7 +1090,6 @@ private:
             return {0, b};
         } else if (name == "+" || name == "-" || name == "*") {
             require(all(-1) && (name == "-" || n >= 2));
-            if (use == ProfileUse::validate) return {-1, 0};
             if (name == "*" && !(n == 2 && (ints::integer_literal(e.children[1]) || ints::integer_literal(e.children[2]))))
                 throw Error(e.span, "only multiplication by an integer coefficient is supported", syntax_mode_ == SyntaxMode::smtlib26 && !bv_logic_ ? ErrorCategory::semantic : ErrorCategory::unsupported);
             Integer v = args.front().value;
@@ -1084,9 +1109,6 @@ private:
                 b &= name == "<" ? a < c : name == "<=" ? a <= c : name == ">" ? a > c : a >= c;
             }
             return {0, b};
-        } else if (use == ProfileUse::validate && bv_logic_ && (name == "div" || name == "mod" || name == "abs")) {
-            require(all(-1) && (name == "div" ? n >= 2 : n == (name == "mod" ? 2 : 1)));
-            return {-1, 0};
         } else if (bv_logic_ && !ints::builtin(name)) {
             SExpr concrete = e;
             for (std::size_t i = 0; i < n; ++i) {
@@ -1596,7 +1618,7 @@ private:
         options_.*member = enabled;
         return reply;
     }
-    void define(const FunctionDefinitionSyntax& definition, const SyntaxArena& arena, const SExpr& source,
+    void define(const FunctionDefinitionSyntax& definition, const SyntaxArena& arena, SExpr source,
                 bool recursive = false) {
         const auto& signature = definition.signature;
         auto name = new_name(signature.symbol);
@@ -1613,6 +1635,7 @@ private:
                             ErrorCategory::semantic);
             params.push_back(std::move(key));
         }
+        source = boolean_qualifiers(std::move(source));
         if (recursive) {
             // Validate every branch against a temporary self signature. The
             // self application is a placeholder only during validation.
@@ -1672,132 +1695,267 @@ private:
                 throw Error(symbol.span, "symbol already declared: " + key, ErrorCategory::semantic);
         } else new_name(symbol);
     }
-    void validate_recursive_signature(const FunctionSignatureSyntax& sig, const SyntaxArena& arena) const {
+    struct FunctionRank {
+        std::vector<ResolvedSort> arguments;
+        ResolvedSort result;
+    };
+    bool theory_function(const std::string& name) const {
+        return is_bool_builtin(name) || (lia_logic_ && ints::builtin(name))
+            || (bv_logic_ && bv_solver::builtin(name));
+    }
+    FunctionRank validate_definition_signature(const FunctionSignatureSyntax& sig, const SyntaxArena& arena) const {
         fresh_function_name(sig.symbol);
+        FunctionRank rank;
         std::set<std::string> parameters;
         for (const auto& param : sig.parameters) {
             const auto name = param.symbol.name();
             require_user_name(name, param.symbol.span);
-            const bool theory = lia_logic_ ? profile_builtin(name)
-                : bv_logic_ ? bv_solver::builtin(name) : is_bool_builtin(name);
-            if (theory || !parameters.insert(name).second)
+            if (theory_function(name) || !parameters.insert(name).second)
                 throw Error(param.symbol.span, "reserved or duplicate parameter", ErrorCategory::semantic);
-            resolve_sort(arena, param.sort, {}, 0, false);
+            rank.arguments.push_back(resolve_sort(arena, param.sort, {}, 0, false));
         }
-        resolve_sort(arena, sig.result, {}, 0, false);
+        rank.result = resolve_sort(arena, sig.result, {}, 0, false);
+        return rank;
     }
-    // Validate unsupported recursive definitions using opaque, sorted results
-    // for recursive calls. These placeholders never enter the assertion stack
-    // or survive this command.
-    bool validate_recursive_bodies(const SyntaxArena& arena,
-                                   const std::vector<FunctionSignatureSyntax>& signatures,
-                                   const std::vector<SExpr>& bodies) {
-        std::vector<std::string> names;
-        names.reserve(signatures.size());
-        for (const auto& sig : signatures) names.push_back(sig.symbol.name());
-        std::vector<NamedTerm> entries;
-        for (const auto& body : bodies) collect_named(body, entries);
-        const auto pending = inline_definition_names(entries);
-        for (const auto& sig : signatures)
-            if (pending.count(sig.symbol.name()))
-                throw Error(sig.symbol.span, "recursive function conflicts with :named label", ErrorCategory::semantic);
-        std::set<std::string> staged;
-        const auto prior_names = frames_.back().names.size();
-        // An existing Boolean recursive function has a known rank even when
-        // unfolding its body is inconclusive. Use that rank during validation.
-        BoolDefinition* existing = nullptr;
-        std::optional<SExpr> existing_body;
-        for (auto& entry : environment_) {
-            if (!entry.second.recursive) continue;
-            existing_body = scalar_zero(0, signatures.front().span);
-            existing = &entry.second;
-            existing->body.swap(existing_body);
-            existing->recursive = false;
-            break;
-        }
-        auto clear = [&] {
-            discard_inline_definitions(staged, prior_names);
-            for (const auto& name : names) {
-                if (lia_logic_) profile_definitions_.erase(name);
-                else if (bv_logic_) bv_definitions_.erase(name);
-                else environment_.erase(name);
-            }
-            if (existing) {
-                existing->body.swap(existing_body);
-                existing->recursive = true;
-            }
-        };
-        try {
-            // Section 4.1.6 declares inline names before the containing
-            // command. Only the bodies, not the label definitions, see the
-            // new recursive signature.
-            if (!pending.empty()) {
-                for (std::size_t i = 0; i < signatures.size(); ++i) {
-                    std::set<std::string> bound;
-                    for (const auto& param : signatures[i].parameters) bound.insert(param.symbol.name());
-                    add_inline_definitions(bodies[i], bound, pending, staged, ProfileUse::validate);
-                }
-            }
-            for (std::size_t i = 0; i < signatures.size(); ++i) {
-                const auto& sig = signatures[i];
-                if (lia_logic_) {
-                    ProfileDefinition stub;
-                    stub.body = scalar_zero(profile_sort(resolve_sort(arena, sig.result), sig.span), sig.span);
-                    for (const auto& param : sig.parameters)
-                        stub.parameters.emplace_back(param.symbol.name(),
-                            profile_sort(resolve_sort(arena, param.sort), param.span));
-                    profile_definitions_.emplace(names[i], std::move(stub));
-                } else if (bv_logic_) {
-                    BVDefinition stub;
-                    stub.result = bv_sort_width(arena, sig.result);
-                    stub.body = scalar_zero(static_cast<int>(stub.result), sig.span);
-                    for (const auto& param : sig.parameters)
-                        stub.parameters.emplace_back(param.symbol.name(), bv_sort_width(arena, param.sort));
-                    bv_definitions_.emplace(names[i], std::move(stub));
-                } else {
-                    require_bool_sort(arena, sig.result);
-                    std::vector<std::string> parameters;
-                    for (const auto& param : sig.parameters) {
-                        require_bool_sort(arena, param.sort);
-                        parameters.push_back(param.symbol.name());
-                    }
-                    environment_.emplace(names[i], BoolDefinition{std::move(parameters), scalar_zero(0, sig.span)});
-                }
-            }
-            for (std::size_t i = 0; i < signatures.size(); ++i) {
-                const auto& sig = signatures[i];
-                const auto body = strip_all_annotations(bodies[i]);
-                bool sorted = true;
-                if (lia_logic_) {
-                    ProfileLocals locals;
-                    for (const auto& param : profile_definitions_.at(names[i]).parameters) {
-                        auto formal = ProfileTerm{scalar_zero(param.second, sig.span), {param.second, 0}};
-                        locals.emplace(param.first, std::make_shared<ProfileTerm>(std::move(formal)));
-                    }
-                    sorted = profile_term(body, {}, locals, ProfileUse::validate).scalar.width
-                        == profile_sort(resolve_sort(arena, sig.result), sig.span);
-                } else if (bv_logic_) {
-                    BVLocals locals;
-                    auto typing = bv_environment_;
-                    const auto& stub = bv_definitions_.at(names[i]);
-                    for (std::size_t p = 0; p < stub.parameters.size(); ++p) {
-                        auto renamed = bv_local(0, p);
-                        locals.emplace(stub.parameters[p].first, renamed);
-                        typing.emplace(std::move(renamed), stub.parameters[p].second);
-                    }
-                    sorted = bv_width(inline_bv(body, locals, typing, body.span), typing) == stub.result;
-                } else {
-                    normalize(body, environment_.at(names[i]).parameters);
-                }
-                if (!sorted) throw Error(body.span, "wrong recursive definition result sort", ErrorCategory::semantic);
-            }
-        } catch (...) {
-            clear();
-            throw;
-        }
-        clear();
-        return !pending.empty();
+    static ResolvedSort stored_scalar_sort(int width) {
+        if (width > 0) return bitvector_sort(width);
+        return {width < 0 ? SortKind::integer : SortKind::boolean};
     }
+    std::optional<FunctionRank> existing_rank(const std::string& name) const {
+        if (lia_logic_) {
+            if (auto c = profile_constants_.find(name); c != profile_constants_.end())
+                return FunctionRank{{}, stored_scalar_sort(c->second)};
+            if (auto f = profile_definitions_.find(name); f != profile_definitions_.end()) {
+                FunctionRank rank{{}, stored_scalar_sort(f->second.result)};
+                for (const auto& p : f->second.parameters) rank.arguments.push_back(stored_scalar_sort(p.second));
+                return rank;
+            }
+        } else if (bv_logic_) {
+            if (auto c = bv_environment_.find(name); c != bv_environment_.end())
+                return FunctionRank{{}, stored_scalar_sort(static_cast<int>(c->second))};
+            if (auto f = bv_definitions_.find(name); f != bv_definitions_.end()) {
+                FunctionRank rank{{}, stored_scalar_sort(static_cast<int>(f->second.result))};
+                for (const auto& p : f->second.parameters)
+                    rank.arguments.push_back(stored_scalar_sort(static_cast<int>(p.second)));
+                return rank;
+            }
+        } else if (auto f = environment_.find(name); f != environment_.end()) {
+            const ResolvedSort boolean{SortKind::boolean};
+            return FunctionRank{std::vector<ResolvedSort>(f->second.parameters.size(), boolean), boolean};
+        }
+        return {};
+    }
+    // Checks ranks only. No evaluation, unfolding, placeholder declarations,
+    // or backend width limits are needed to determine a term's sort.
+    class DefinitionValidator {
+        using Locals = std::map<std::string, std::optional<ResolvedSort>>;
+        const Session& session_;
+        const SyntaxArena& arena_;
+        std::map<std::string, FunctionRank> recursive_;
+        std::map<std::string, ResolvedSort> labels_;
+        std::size_t budget_ = 100000;
+        const ResolvedSort boolean_{SortKind::boolean};
+        const ResolvedSort integer_{SortKind::integer};
+
+        static void require(bool valid, Span span, const char* message) {
+            if (!valid) throw Error(span, message, ErrorCategory::semantic);
+        }
+        static Integer numeral_index(const IndexSyntax& index, Span span) {
+            const auto* numeral = std::get_if<NumeralSyntax>(&index);
+            require(numeral != nullptr, span, "expected numeral index");
+            return parse_numeral(numeral->spelling);
+        }
+        ResolvedSort indexed(const IdentifierSyntax& id, const std::vector<ResolvedSort>& a) const {
+            const auto name = id.symbol.name();
+            const auto& indices = id.indices;
+            if (session_.lia_logic_ && name == "divisible") {
+                require(indices.size() == 1 && a.size() == 1 && a[0] == integer_,
+                        id.span, "wrong rank for divisible");
+                require(numeral_index(indices[0], id.span) > 0, id.span, "divisor index must be positive");
+                return boolean_;
+            }
+            if (session_.bv_logic_) {
+                if (const auto* op = bv_solver::detail::lookup_indexed(name)) {
+                    require(indices.size() == op->indices && a.size() == 1 && a[0].kind == SortKind::bitvector,
+                            id.span, "wrong rank for indexed bit-vector operator");
+                    const auto i = numeral_index(indices[0], id.span);
+                    const auto& width = a[0].width;
+                    using Op = bv_solver::detail::Op;
+                    switch (op->op) {
+                    case Op::extract: {
+                        const auto j = numeral_index(indices[1], id.span);
+                        require(j <= i && i < width, id.span, "extract indices are out of range");
+                        return bitvector_sort(i - j + 1);
+                    }
+                    case Op::zext: case Op::sext: return bitvector_sort(width + i);
+                    case Op::repeat:
+                        require(i > 0, id.span, "repeat count must be positive");
+                        return bitvector_sort(width * i);
+                    default: return a[0]; // rotate preserves width
+                    }
+                }
+                if (name.size() > 2 && name.compare(0, 2, "bv") == 0
+                    && name.find_first_not_of("0123456789", 2) == std::string::npos) {
+                    require(indices.size() == 1 && a.empty() && (name.size() == 3 || name[2] != '0'),
+                            id.span, "wrong rank for bit-vector numeral");
+                    auto width = numeral_index(indices[0], id.span);
+                    require(width > 0, id.span, "bit-vector width must be positive");
+                    // A decimal digit accounts for fewer than four bits.
+                    if (Integer(name.size() - 2) * 4 > width) {
+                        Integer value;
+                        for (auto digit = name.begin() + 2; digit != name.end(); ++digit) {
+                            value = value * 10 + (*digit - '0');
+                            require(Integer(value.bit_length()) <= width, id.span, "bit-vector numeral does not fit its width");
+                        }
+                    }
+                    return bitvector_sort(std::move(width));
+                }
+            }
+            throw Error(id.span, "undeclared indexed identifier: " + name, ErrorCategory::semantic);
+        }
+        ResolvedSort builtin(const std::string& name, const std::vector<ResolvedSort>& a, Span span) const {
+            const auto n = a.size();
+            auto check = [&](bool ok) {
+                if (!ok) throw Error(span, "wrong sort or arity for " + name, ErrorCategory::semantic);
+            };
+            auto all = [&](const ResolvedSort& sort) {
+                return std::all_of(a.begin(), a.end(), [&](const auto& x) { return x == sort; });
+            };
+            if (name == "true" || name == "false") { check(n == 0); return boolean_; }
+            if (name == "=" || name == "distinct") { check(n >= 2 && all(a.front())); return boolean_; }
+            if (name == "ite") { check(n == 3 && a[0] == boolean_ && a[1] == a[2]); return a[1]; }
+            if (is_bool_builtin(name)) {
+                check((name == "not" ? n == 1 : n >= 2) && all(boolean_));
+                return boolean_;
+            }
+            if (session_.lia_logic_ && ints::builtin(name)) {
+                const bool comparison = name == "<" || name == "<=" || name == ">" || name == ">=";
+                check(all(integer_) && (name == "-" ? n >= 1 : name == "abs" ? n == 1 : name == "mod" ? n == 2 : n >= 2));
+                if (!session_.bv_logic_)
+                    check(name != "div" && name != "mod" && name != "abs");
+                return comparison ? boolean_ : integer_;
+            }
+            const auto* bv = bv_solver::detail::lookup(name);
+            const bool associative = name == "bvand" || name == "bvor" || name == "bvxor"
+                || name == "bvadd" || name == "bvmul";
+            check(bv ? n >= bv->min_args && (associative || n <= bv->max_args) : n == 2);
+            for (const auto& arg : a) check(arg.kind == SortKind::bitvector);
+            if (name == "concat") return bitvector_sort(a[0].width + a[1].width);
+            check(all(a.front()));
+            if (bv && bv->rule == bv_solver::detail::Rule::bv_compare) return boolean_;
+            if (name == "bvcomp") return bitvector_sort(1);
+            return a.front();
+        }
+        ResolvedSort reference(const QualifiedIdentifierSyntax& id, const std::vector<ResolvedSort>& args,
+                               const Locals& locals, bool recursive_visible) const {
+            ResolvedSort result;
+            const auto name = id.identifier.symbol.name();
+            if (!id.identifier.indices.empty()) result = indexed(id.identifier, args);
+            else if (auto local = locals.find(name); local != locals.end()) {
+                require(local->second.has_value(), id.span, ":named term must be closed");
+                require(args.empty(), id.span, "bound variable is not a function");
+                result = *local->second;
+            } else if (session_.theory_function(name)) result = builtin(name, args, id.span);
+            else if (auto label = labels_.find(name); label != labels_.end()) {
+                require(args.empty(), id.span, ":named label is not a function");
+                result = label->second;
+            } else {
+                const auto recursive = recursive_.find(name);
+                auto existing = session_.existing_rank(name);
+                const auto* rank = recursive_visible && recursive != recursive_.end()
+                    ? &recursive->second : existing ? &*existing : nullptr;
+                if (!rank) throw Error(id.span, "undeclared function: " + name, ErrorCategory::semantic);
+                require(rank->arguments == args, id.span, "wrong function argument sorts or arity");
+                result = rank->result;
+            }
+            if (id.sort)
+                require(session_.resolve_sort(arena_, *id.sort, {}, 0, false) == result,
+                        id.span, "qualified identifier has the wrong result sort");
+            return result;
+        }
+        ResolvedSort term(TermSyntaxId id, const Locals& locals, bool recursive_visible, unsigned depth) {
+            const auto& node = arena_[id];
+            if (!budget_ || depth >= Limits{}.max_depth)
+                throw Error(node.span, "definition validation limit exceeded", ErrorCategory::resource_limit);
+            --budget_;
+            auto visit = [&](TermSyntaxId child) { return term(child, locals, recursive_visible, depth + 1); };
+            if (const auto* value = std::get_if<ConstantSyntax>(&node.value)) {
+                if (session_.lia_logic_ && value->kind == TokenKind::numeral) return integer_;
+                if (session_.bv_logic_ && (value->kind == TokenKind::binary || value->kind == TokenKind::hexadecimal))
+                    return bitvector_sort(Integer(value->spelling.size() - 2)
+                                          * (value->kind == TokenKind::binary ? 1 : 4));
+                throw Error(node.span, "literal is not in the selected logic", ErrorCategory::semantic);
+            }
+            if (const auto* ref = std::get_if<QualifiedIdentifierSyntax>(&node.value))
+                return reference(*ref, {}, locals, recursive_visible);
+            if (const auto* app = std::get_if<ApplicationSyntax>(&node.value)) {
+                std::vector<ResolvedSort> args;
+                for (auto arg : app->arguments) args.push_back(visit(arg));
+                return reference(app->function, args, locals, recursive_visible);
+            }
+            if (const auto* let = std::get_if<LetSyntax>(&node.value)) {
+                Locals nested = locals;
+                std::set<std::string> seen;
+                for (const auto& binding : let->bindings) {
+                    const auto name = binding.symbol.name();
+                    require(!session_.theory_function(name) && seen.insert(name).second,
+                            binding.span, "reserved or duplicate let binding");
+                    nested.insert_or_assign(name, visit(binding.value));
+                }
+                return term(let->body, nested, recursive_visible, depth + 1);
+            }
+            if (const auto* q = std::get_if<QuantifierSyntax>(&node.value)) {
+                Locals nested = locals;
+                for (const auto& binder : q->variables) {
+                    const auto name = binder.symbol.name();
+                    require(!session_.theory_function(name), binder.span, "reserved quantified variable");
+                    nested.insert_or_assign(name, session_.resolve_sort(arena_, binder.sort, {}, 0, false));
+                }
+                require(term(q->body, nested, recursive_visible, depth + 1) == boolean_,
+                        node.span, "quantifier body must have sort Bool");
+                return boolean_;
+            }
+            if (const auto* annotation = std::get_if<AnnotationSyntax>(&node.value)) {
+                if (std::none_of(annotation->attributes.begin(), annotation->attributes.end(),
+                                 [](const auto& attr) { return attr.keyword == ":named"; }))
+                    return visit(annotation->term);
+                Locals forbidden;
+                for (const auto& local : locals) forbidden.emplace(local.first, std::nullopt);
+                auto sort = term(annotation->term, forbidden, false, depth + 1);
+                for (const auto& attr : annotation->attributes) {
+                    if (attr.keyword != ":named") continue;
+                    if (!attr.value || attr.value->is_list ||
+                        (attr.value->kind != TokenKind::atom && attr.value->kind != TokenKind::quoted_symbol))
+                        throw Error(attr.span, ":named requires a symbol", ErrorCategory::syntax);
+                    const auto name = bool_symbol(*attr.value);
+                    Session::require_user_name(name, attr.span);
+                    require(!session_.theory_function(name) && !session_.existing_rank(name)
+                            && !recursive_.count(name) && labels_.emplace(name, sort).second,
+                            attr.span, ":named label is not fresh");
+                }
+                return sort;
+            }
+            throw Error(node.span, "match requires a datatype sort in the current signature", ErrorCategory::semantic);
+        }
+    public:
+        DefinitionValidator(const Session& session, const SyntaxArena& arena) : session_(session), arena_(arena) {}
+        void add_recursive(const FunctionSignatureSyntax& sig) {
+            auto rank = session_.validate_definition_signature(sig, arena_);
+            require(recursive_.emplace(sig.symbol.name(), std::move(rank)).second,
+                    sig.span, "duplicate recursive function");
+        }
+        void body(const FunctionSignatureSyntax& sig, TermSyntaxId root, bool recursive) {
+            const auto rank = recursive ? recursive_.at(sig.symbol.name())
+                : session_.validate_definition_signature(sig, arena_);
+            Locals locals;
+            for (std::size_t i = 0; i < sig.parameters.size(); ++i)
+                locals.emplace(sig.parameters[i].symbol.name(), rank.arguments[i]);
+            require(term(root, locals, recursive, 0) == rank.result, arena_[root].span,
+                    "wrong definition result sort");
+            if (!recursive) require(!labels_.count(sig.symbol.name()), sig.span, "function conflicts with :named label");
+        }
+        bool has_labels() const noexcept { return !labels_.empty(); }
+    };
     void validate_datatypes(const CommandSyntax& command) const {
         std::map<std::string, std::size_t> group;
         std::vector<const DatatypeSyntax*> types;
@@ -1997,7 +2155,7 @@ private:
                         ErrorCategory::unsupported);
     }
     void add_inline_definition(const NamedTerm& entry, const std::set<std::string>& bound,
-                               std::set<std::string>& staged, ProfileUse use_mode) {
+                               std::set<std::string>& staged) {
         const auto& plain = entry.term;
         const auto use = plain.span;
         require_user_name(entry.name, use);
@@ -2011,9 +2169,8 @@ private:
         if (lia_logic_) {
             ProfileLocals forbidden;
             for (const auto& name : bound) forbidden.emplace(name, nullptr);
-            auto typed = profile_term(plain, {}, forbidden, use_mode);
-            auto body = use_mode == ProfileUse::validate ? scalar_zero(typed.scalar.width, use) : std::move(typed.term);
-            profile_definitions_.emplace(entry.name, ProfileDefinition{{}, std::move(body)});
+            auto typed = profile_term(plain, {}, forbidden);
+            profile_definitions_.emplace(entry.name, ProfileDefinition{{}, std::move(typed.term), typed.scalar.width});
         } else if (bv_logic_) {
             auto env = bv_environment_;
             for (const auto& name : bound) env.erase(name);
@@ -2047,8 +2204,7 @@ private:
         if (!options_.global_declarations) frames_.back().names.push_back(entry.name);
     }
     void add_inline_definitions(const SExpr& e, const std::set<std::string>& bound,
-                                const std::set<std::string>& pending, std::set<std::string>& staged,
-                                ProfileUse use = ProfileUse::evaluate) {
+                                const std::set<std::string>& pending, std::set<std::string>& staged) {
         if (!e.is_list) {
             if (e.kind == TokenKind::atom || e.kind == TokenKind::quoted_symbol) {
                 const auto name = bool_symbol(e);
@@ -2059,12 +2215,12 @@ private:
             return;
         }
         if (annotation(e)) {
-            add_inline_definitions(e.children[1], bound, pending, staged, use);
+            add_inline_definitions(e.children[1], bound, pending, staged);
             for (std::size_t i = 2; i < e.children.size(); ++i) {
                 const auto& key = e.children[i];
                 if (!key.is_list && key.kind == TokenKind::keyword && key.atom == ":named")
                     add_inline_definition({named_value(e.children, i), strip_all_annotations(e.children[1])},
-                                          bound, staged, use);
+                                          bound, staged);
             }
             return;
         }
@@ -2073,7 +2229,7 @@ private:
         if (form(e, "_")) return;
         if (form(e, "as") && e.children.size() == 3) {
             // Only the identifier can reference an inline term definition.
-            add_inline_definitions(e.children[1], bound, pending, staged, use);
+            add_inline_definitions(e.children[1], bound, pending, staged);
             return;
         }
         if (form(e, "let") && e.children.size() == 3 && e.children[1].is_list) {
@@ -2084,8 +2240,8 @@ private:
                         binding.children[0], binding.children[0].span)));
             for (const auto& binding : e.children[1].children)
                 if (binding.is_list && binding.children.size() == 2)
-                    add_inline_definitions(binding.children[1], bound, pending, staged, use);
-            add_inline_definitions(e.children[2], nested, pending, staged, use);
+                    add_inline_definitions(binding.children[1], bound, pending, staged);
+            add_inline_definitions(e.children[2], nested, pending, staged);
             return;
         }
         if ((form(e, "forall") || form(e, "exists")) && e.children.size() == 3
@@ -2095,11 +2251,11 @@ private:
                 if (variable.is_list && !variable.children.empty())
                     nested.insert(std::string(bool_elaboration::symbol_view(
                         variable.children[0], variable.children[0].span)));
-            add_inline_definitions(e.children[2], nested, pending, staged, use);
+            add_inline_definitions(e.children[2], nested, pending, staged);
             return;
         }
         for (const auto& child : e.children)
-            add_inline_definitions(child, bound, pending, staged, use);
+            add_inline_definitions(child, bound, pending, staged);
     }
     static std::set<std::string> inline_definition_names(const std::vector<NamedTerm>& entries) {
         std::set<std::string> pending;
@@ -2321,10 +2477,12 @@ private:
                 return decl != profile_constants_.end() && decl->second == -1;
             });
         }
+        const bool definition_command = command.kind == Kind::define_fun || command.kind == Kind::define_fun_rec
+            || command.kind == Kind::define_funs_rec;
         for (const auto& term : command.arena.terms) {
             // User declarations introduce simple identifiers only. Distinguish an
             // undeclared indexed symbol from a requested, unsupported command.
-            if (syntax_mode_ == SyntaxMode::smtlib26) {
+            if (syntax_mode_ == SyntaxMode::smtlib26 && !definition_command) {
                 const auto* id = std::get_if<QualifiedIdentifierSyntax>(&term.value);
                 if (const auto* app = std::get_if<ApplicationSyntax>(&term.value)) id = &app->function;
                 if (id && !id->identifier.indices.empty()) {
@@ -2458,7 +2616,7 @@ private:
                                 ErrorCategory::semantic);
             }
             stored.arity = params.size();
-            stored.result = resolve_sort(command.arena, def.sort, params);
+            stored.alias = resolve_sort(command.arena, def.sort, params);
             add_sort(def.symbol, std::move(stored));
             break;
         }
@@ -2517,9 +2675,11 @@ private:
         case Kind::define_fun_rec: {
             const auto& definition = std::get<FunctionDefinitionSyntax>(value);
             const bool recursive = command.kind == Kind::define_fun_rec;
-            if (recursive && syntax_mode_ == SyntaxMode::smtlib26) {
-                validate_recursive_signature(definition.signature, command.arena);
-                if (validate_recursive_bodies(command.arena, {definition.signature}, {children[4]}))
+            if (syntax_mode_ == SyntaxMode::smtlib26) {
+                DefinitionValidator validator(*this, command.arena);
+                if (recursive) validator.add_recursive(definition.signature);
+                validator.body(definition.signature, definition.body, recursive);
+                if (recursive && validator.has_labels())
                     throw Error(span, ":named annotations in recursive definitions are not executable",
                                 ErrorCategory::unsupported);
             }
@@ -2538,7 +2698,7 @@ private:
             for (const auto& parameter : definition.signature.parameters)
                 bound.insert(parameter.symbol.name());
             with_inline_definitions(children[4], entries, bound, [&] {
-                const auto term = strip_all_annotations(children[4]);
+                auto term = strip_all_annotations(children[4]);
                 if (lia_logic_) {
                     const auto& sig = definition.signature;
                     auto name = sig.symbol.name();
@@ -2554,7 +2714,8 @@ private:
                             throw Error(param.symbol.span, "reserved or duplicate parameter", ErrorCategory::semantic);
                         stored.parameters.emplace_back(key, w);
                     }
-                    if (profile_term(term, {}, locals).scalar.width != profile_sort(resolve_sort(command.arena, sig.result), span))
+                    stored.result = profile_sort(resolve_sort(command.arena, sig.result), span);
+                    if (profile_term(term, {}, locals).scalar.width != stored.result)
                         throw Error(span, "wrong definition result sort", ErrorCategory::semantic);
                     stored.body = term;
                     profile_definitions_.emplace(name, std::move(stored));
@@ -2563,20 +2724,17 @@ private:
                     declarations_made_ = true;
                     changed_context();
                 } else if (bv_logic_) define_bv(definition, command.arena, term);
-                else define(definition, command.arena, boolean_qualifiers(term), recursive);
+                else define(definition, command.arena, std::move(term), recursive);
             });
             break;
         }
         case Kind::define_funs_rec: {
             if (syntax_mode_ == SyntaxMode::smtlib26) {
-                std::set<std::string> names;
-                const auto& signatures = std::get<RecursiveDefinitionsSyntax>(value).signatures;
-                for (const auto& sig : signatures) {
-                    validate_recursive_signature(sig, command.arena);
-                    if (!names.insert(sig.symbol.name()).second)
-                        throw Error(sig.symbol.span, "duplicate recursive function", ErrorCategory::semantic);
-                }
-                validate_recursive_bodies(command.arena, signatures, children[2].children);
+                DefinitionValidator validator(*this, command.arena);
+                const auto& group = std::get<RecursiveDefinitionsSyntax>(value);
+                for (const auto& sig : group.signatures) validator.add_recursive(sig);
+                for (std::size_t i = 0; i < group.signatures.size(); ++i)
+                    validator.body(group.signatures[i], group.bodies[i], true);
             }
             throw Error(span, "mutually recursive definitions are unsupported", ErrorCategory::unsupported);
         }

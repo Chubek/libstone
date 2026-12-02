@@ -222,11 +222,12 @@ Strict sessions check datatype declarations for signature errors and well-founde
 constructors. A valid declaration receives `unsupported` because datatypes
 cannot be installed in a `Session`.
 
-Strict sessions also check recursive bodies over scalar sorts, including
-`:named` labels, before declining unsupported recursive definitions. Labels
-must be closed and fresh; they cannot refer to functions introduced by the
-enclosing recursive command. A declined command leaves the previous result,
-assertions and visible names intact.
+Strict sessions check function definitions by sort before deciding whether
+they can execute. This includes recursive calls, `:named` labels, declared
+sort constructors and their aliases, and bit-vector widths beyond the solver's
+execution limit. Inline labels must be closed and fresh; they cannot refer to
+functions introduced by the enclosing recursive command. A declined command
+leaves the previous result, assertions and visible names intact.
 
 ## Opt-in building blocks
 
