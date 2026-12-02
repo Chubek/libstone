@@ -1,0 +1,19 @@
+# Illustrative operator table, validated against operators.schema.json.
+schema: dynamo.contract.operators.v1
+ir: treedialect
+operators:
+  - name: const
+    arity: 0
+    traits: [pure]
+  - name: add
+    arity: 2
+    traits: [pure, commutative]
+  - name: mul
+    arity: 2
+    traits: [pure, commutative]
+  - name: shl
+    arity: 2
+    traits: [pure]
+  - name: and
+    arity: 2
+    traits: [pure]

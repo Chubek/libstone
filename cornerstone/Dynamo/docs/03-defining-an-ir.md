@@ -1,0 +1,193 @@
+# 3. Defining an IR
+
+A Dynamo IR project is a directory with four kinds of files. This chapter
+specifies them; the projects under [../examples/](../examples/README.md)
+instantiate them. All file formats and commands here are **planned**; the
+example files are **illustrative** and have not been executed.
+
+## 3.1 The minimum required set
+
+To define an IR, provide at least:
+
+1. a clean `Dynamo.toml`;
+2. a C11 ABI declaration header;
+3. the IR kind in TOML;
+4. the semantic facet profiles in CCAMR Lua;
+5. the data-plane contracts with JSON Schemas.
+
+## 3.2 `Dynamo.toml`
+
+`dynamo init [--scaffold-script]` writes a clean project file. The optional
+scaffold script may be in any language; it is executed through its shebang. The
+planned wrapper `dynamo-init.c` is spoken to through environment variables and
+IPC, so that initialisation remains a separate process with a defined boundary.
+
+The planned keys are:
+
+```toml
+# Illustrative: the Dynamo.toml schema is not implemented yet.
+schema = "dynamo.ir/v1"
+name = "threeaddr"
+version = "0.1.0"
+description = "A linear three-address code with constant propagation"
+
+[ir]
+kind = "linear"            # linear | tree | graphical | stack_vm | register_vm | <custom>
+profile = "facets/ir.threeaddr.lua"
+
+[abi]
+header = "threeaddr.h"
+binding = "tourchstone/xbind"
+
+[control_plane]
+entry = "facets/ir.threeaddr.lua"
+serialisation = ["sexp", "json", "yaml"]
+
+[data_plane]
+schemas = "contracts/*.schema.json"
+documents = "contracts/*"
+
+[facets]
+analysis = ["facets/analysis.threeaddr.lua"]
+rewrite = ["facets/rewrite.threeaddr.lua"]
+proof = []
+synthesis = []
+
+[benchmark]
+enabled = false           # opt-in only; see 07-benchmarking.md
+profile = "dynamo"
+```
+
+`ir.kind` may be `linear`, `tree`, `graphical`, `stack_vm`, `register_vm`, or a
+new profile defined in CCAMR Lua and referenced by name. A custom profile is
+how non-traditional machines — stack-based VMs, SSA-based abstract machines,
+SIMT models, tensor accelerators — are described without forcing them into a
+register-machine vocabulary.
+
+TOML reading is the job of `third_party/tomlc99` in the planned driver. Keep
+the key names above stable: examples and the interop registry refer to them.
+
+## 3.3 C11 ABI header
+
+The header declares the principal functions of the IR. It does not need an
+implementation: Dynamo generates or binds the implementation later. By
+convention the file is named after the IR; a different name must be recorded
+under `[abi]`.
+
+```c
+/* Illustrative C11 ABI declaration; no implementation is required. */
+#ifndef DYNAMO_THREEADDR_H
+#define DYNAMO_THREEADDR_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+typedef struct dynamo_ir      dynamo_ir;
+typedef struct dynamo_facet   dynamo_facet;
+
+dynamo_ir    *dynamo_ir_create(const char *name, const char *kind);
+void          dynamo_ir_destroy(dynamo_ir *);
+int           dynamo_ir_load_contract(dynamo_ir *, const char *path);
+int           dynamo_ir_run_facet(dynamo_ir *, const dynamo_facet *, void *result);
+
+#endif /* DYNAMO_THREEADDR_H */
+```
+
+`tourchstone/xbind` is the intended surface for generating bindings from such
+a header; `cornerstone/Amalgam8` is the precedent for emitting header-only C11
+APIs from a specification.
+
+## 3.4 Control-plane facet scripts
+
+The semantic facets are implemented in interconnected CCAMR Lua scripts. The
+Lua source is ground zero: CCAMR serialises its AST into S-expressions, JSON,
+YAML or BSON — to a file, a memory-mapped file or a memory buffer — and Dynamo
+recovers the semantics from that stream.
+
+Three CCAMR facilities are used deliberately:
+
+- **Directives.** `{!Name#target:(params)}` annotations and global directives
+  are non-executable records that survive serialisation. They mark the facet,
+  the IR kind, preconditions and trust levels.
+- **Metaprogramming.** The `meta` and `ppx` libraries allow directives to be
+  expanded into macros and AST nodes to be authored and rewritten. Generation
+  stays in the specification layer; it does not become arbitrary host behaviour
+  in the architectural semantics.
+- **Gradual typing.** `typing.NewTerm(name, callback)` registers a new type
+  term in the typing environment. CCAMR does not judge these types unless
+  invoked; they are semantic hints, and they are serialised with the AST.
+
+An illustrative facet script:
+
+```lua
+-- Illustrative: a facet profile for the planned ldynamo host.
+-- {!dynamo.facet#analysis:(ir, contracts)}
+-- {!dynamo.requires#wetstone:(dataflow-analysis)}
+
+local typing = require("typing")
+
+local Value = typing.NewTerm("ThreeAddr.Value", function(v)
+    return type(v) == "table" and v.kind ~= nil
+end)
+
+local profile = {
+    facet = "analysis",
+    ir = "threeaddr",
+    form = "linear",
+    domain = "constant",
+    transfer = function(op, env)
+        if op.name == "const" then
+            return { kind = "constant", value = op.value }
+        end
+        if op.name == "add" then
+            local a, b = env[op.a], env[op.b]
+            if a.kind == "constant" and b.kind == "constant" then
+                return { kind = "constant", value = a.value + b.value }
+            end
+        end
+        return { kind = "top" }
+    end,
+}
+
+return profile
+```
+
+`ldynamo` is loaded by default in the planned host, so a facet script does not
+`require` it. Its facilities are drawn from the libstone Pebbles listed in
+[../interop/PEBBLE_BINDINGS.yaml](../interop/PEBBLE_BINDINGS.yaml).
+
+## 3.5 Contracts
+
+The data plane is described in [04-contracts.md](04-contracts.md). In brief:
+every contract has a JSON Schema; YAML, CSV, JSON and S-expression documents are
+validated through those schemas using `third_party/valijson`; SQLite is a
+data sink for large fact tables. Contracts may be written by hand, synthesised
+through `headstone/SMTLIB2`, or proposed through `third_party/openaipp`.
+Homoiconic contracts — data that is also a program — use `third_party/S7`.
+
+## 3.6 Project checklist for agents
+
+- [ ] `Dynamo.toml` declares the IR kind, ABI header and facets.
+- [ ] The ABI header is valid C11 and declares only the principal functions.
+- [ ] Each facet script carries a `{!dynamo.facet#…}` directive and names the
+      Pebbles it binds to.
+- [ ] Each contract has a schema; schemas reject unknown keys.
+- [ ] `[benchmark] enabled` is `false` unless a user requested measurement.
+- [ ] `README.md` says what the project demonstrates, labels illustrative
+      parts, and lists the Pebbles it touches.
+- [ ] `interop/PEBBLE_BINDINGS.yaml` has a row for every Pebble used.
+
+## 3.7 Planned driver verbs
+
+Nothing in this table exists yet; it fixes the command vocabulary so examples
+and future agents do not diverge.
+
+| Verb | Purpose |
+| --- | --- |
+| `dynamo init [--scaffold-script]` | Create a clean `Dynamo.toml` project. |
+| `dynamo check` | Parse TOML, facet scripts and contracts; validate schemas. |
+| `dynamo build` | Normalise the control plane and emit the generated IR. |
+| `dynamo facet <analysis|rewrite|proof|synthesis>` | Run one facet profile. |
+| `dynamo verify` | Discharge obligations and classify verdicts. |
+| `dynamo bench` | Run the Mahak profile, only when explicitly requested. |
+| `dynamo doc` | Emit reference documentation for the generated IR. |

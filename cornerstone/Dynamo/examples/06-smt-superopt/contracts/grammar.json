@@ -1,0 +1,10 @@
+{
+  "ir": "superopt",
+  "provenance": "authored",
+  "instructions": ["ADD", "SUB", "ADDI", "AND", "OR", "XOR", "SLLI", "SRLI"],
+  "bounds": {
+    "max_instructions": 4,
+    "max_virtual_registers": 5,
+    "max_expression_depth": 3
+  }
+}

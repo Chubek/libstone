@@ -1,0 +1,103 @@
+# 5. Interoperability with the other Pebbles
+
+Dynamo is a composition layer. It binds to existing libstone Pebbles through
+adapters and never duplicates their algorithms. The machine-readable registry
+is [../interop/PEBBLE_BINDINGS.yaml](../interop/PEBBLE_BINDINGS.yaml); this
+chapter explains the shape of a binding and the reasoning behind it.
+
+The repository-wide manifest [PEBBLES.yaml](../../../PEBBLES.yaml) records every
+Pebble's features, usages, examples, completion state and **creed**. Dynamo's
+own creed is *specification-first*: describe once, generate many. Bindings are
+how that description reaches the rest of libstone.
+
+## 5.1 What a binding is
+
+A binding has five fields:
+
+| Field | Meaning |
+| --- | --- |
+| `pebble` | Root-relative path of the Pebble or sub-Pebble. |
+| `facet` | Which semantic facet consumes it (`analysis`, `rewrite`, `proof`, `synthesis`, or `control_plane`). |
+| `adapter` | The thin translation layer between Dynamo contracts and the Pebble's API. |
+| `contract` | The schema that governs the exchanged data. |
+| `trust` | `verified`, `checked`, or `external`. An `external` adapter cannot make an affected proof report `proved`. |
+
+An adapter translates data. It does not implement an analysis, a solver, a
+scheduler or a register allocator that already exists in the Pebble.
+
+## 5.2 The binding map
+
+| Pebble | Facet | What Dynamo takes from it | Adapter / contract |
+| --- | --- | --- | --- |
+| `headstone/CCAMR` | `control_plane` | Lua profiles, `{!…}` directives, `typing.NewTerm`, multi-format AST serialisation, `meta`/`ppx` | `interop/adapters/ccamr-ast.lua` · `dynamo.ast.v1` |
+| `headstone/SMTLIB2` | `proof`, `synthesis` | SMT-LIB2 scripts, bounded solving, proof obligations | `interop/adapters/smtlib2-proof.lua` · `dynamo.obligation.v1` |
+| `firestone` | `control_plane`, `rewrite`, `analysis` | IR graphs (SSA, CFG, CPS, ANF, RVSDG), term rewriting, e-graphs, selection, scheduling, regalloc, VMs | `interop/adapters/firestone-ir.lua` · `dynamo.ir.v1` |
+| `blackstone` | `rewrite` | 191 Lua optimisation kernels with declared `requires`/`preserves` contracts | `interop/adapters/blackstone-rewrite.lua` · `dynamo.kernel.v1` |
+| `flintstone` | `control_plane`, `rewrite` | Parametric dialects, verified lowering, C ABI, SDK | `interop/adapters/flintstone-dialect.lua` · `dynamo.dialect.v1` |
+| `limestone` | `analysis`, `rewrite`, `control_plane` | Machine IR, metatracing, binary translation, equality saturation, scheduling | `interop/adapters/limestone-mir.lua` · `dynamo.mir.v1` |
+| `wetstone` | `analysis`, `proof` | Abstract interpretation, dataflow, alias/pointer, symbolic execution, verification, repair | `interop/adapters/wetstone-analysis.lua` · `dynamo.facts.v1` |
+| `weighstone` | `analysis` | Exact integer, interval, congruence, polyhedral and dependence reasoning | `interop/adapters/weighstone-facts.lua` · `dynamo.facts.v1` |
+| `novostone` | `analysis`, `rewrite`, `proof` | Datalog/CCDB relational analysis, query-based rewrites, speculative IR, cost models, PCC, ActionSemantics | `interop/adapters/novostone-pcc.lua` · `dynamo.certificate.v1` |
+| `moonstone` | `control_plane`, `synthesis`, measurement | ExoML contract extraction, Supersonic synthesis, Prolific profiling, Mahak benchmarking | `interop/adapters/mahak-cost.lua` · `dynamo.cost.v1` |
+| `sandstone` | `analysis`, `synthesis` | SymAS/DSymspec/ArchML encodings, assembler, decoder, instruction-selection data | `interop/adapters/sandstone-encoding.lua` · `dynamo.encoding.v1` |
+| `yellowstone` | `analysis` | qBFD object inspection, linker, DWARF, WASM tooling for binary lifting | `interop/adapters/yellowstone-object.lua` · `dynamo.object.v1` |
+| `tourchstone` | `control_plane` | XBind generated bindings for the C11 ABI header, dynamic loading, foreign calls | `interop/adapters/xbind-abi.lua` · `dynamo.abi.v1` |
+| `cornerstone/Archon` | `control_plane`, `proof` | Architecture descriptions, ASIR, capability matrices, equivalence and conformance properties | `interop/adapters/archon-asir.lua` · `dynamo.isa.v1` |
+| `cornerstone/ASDL` | `control_plane` | Generated C11 ASTs, visitors and runtimes for tree-shaped IRs | `interop/adapters/asdl-ast.lua` · `dynamo.ast.v1` |
+| `cornerstone/LLSynth` | `synthesis` | Language-tool and interpreter synthesis | `interop/adapters/llsynth-tool.lua` · `dynamo.tool.v1` |
+| `cornerstone/Aurocks` | `control_plane` | Scannerless parsers and grammar frontends for facet DSLs | `interop/adapters/aurocks-parser.lua` · `dynamo.grammar.v1` |
+| `cornerstone/Cephyr` | `control_plane`, measurement | A C11 compiler built on Archon MIR; a worked consumer of generated IR | `interop/adapters/cephyr-mir.lua` · `dynamo.mir.v1` |
+| `cornerstone/Amalgam8` | `control_plane` | Staged DSL emission of header-only C11 APIs | `interop/adapters/amalgam8-emit.lua` · `dynamo.abi.v1` |
+| `cornerstone/MetaVect` | `control_plane` | A verified intermediate representation with two backends | `interop/adapters/metavect-ir.lua` · `dynamo.ir.v1` |
+| `cornerstone/ArchVirt` | `analysis` | Machine profiles and virtual hardware for binary and ISA-level analysis | `interop/adapters/archvirt-machine.lua` · `dynamo.isa.v1` |
+| `third_party/valijson` | `control_plane` | JSON Schema validation of all contracts | `interop/adapters/valijson-schema.lua` · `dynamo.schema.v1` |
+| `third_party/openaipp` | `synthesis` | LLM-proposed contracts, always validated before adoption | `interop/adapters/openaipp-contract.lua` · `dynamo.contract.v1` |
+| `third_party/S7`, `sfsexp` | `control_plane` | Homoiconic contract data and S-expression reading | `interop/adapters/s7-homoiconic.lua` · `dynamo.sexp.v1` |
+| `third_party/tomlc99` | `control_plane` | `Dynamo.toml` parsing | `interop/adapters/toml-init.lua` · `dynamo.project.v1` |
+
+## 5.3 Examples of composed workflows
+
+**Analysis over a linear IR.** A `linear` control plane is normalised into a
+Firestone `ControlFlowGraph`; a Wetstone worklist solver produces facts; the
+facts are written as a `dynamo.facts.v1` contract. The facet script never
+reimplements liveness. See
+[../examples/01-linear-3ac/](../examples/01-linear-3ac/).
+
+**Rewrite with a proof.** A Blackstone kernel proposes a rewrite with its
+`requires`/`preserves` contract; SMTLIB2 discharges the equivalence obligation;
+`novostone/PCC` packages the artifact as proof-carrying output. See
+[../examples/02-graphical-ssa/](../examples/02-graphical-ssa/).
+
+**Binary lifting.** A decoder from `sandstone` and object inspection from
+`yellowstone` produce a register-transfer control plane; Wetstone symbolic
+execution and Limestone `bin2bin` supply facts and translations. See
+[../examples/04-register-vm-lifting/](../examples/04-register-vm-lifting/).
+
+**Synthesis with a cost profile.** SMTLIB2 bounds the search; `weighstone`
+checks arithmetic side conditions; a Mahak measurement session supplies the
+cost data used by the extraction objective — only when the user asked for
+measurement. See [../examples/06-smt-superopt/](../examples/06-smt-superopt/).
+
+## 5.4 Adding a binding
+
+1. Confirm the capability exists in the Pebble; read its README and any
+   `STATUS.md` before referencing it.
+2. Choose the facet and the contract schema. Reuse an existing schema when the
+   data has the same shape.
+3. Add one row to `interop/PEBBLE_BINDINGS.yaml` with all five fields.
+4. Add a thin adapter sketch under `interop/adapters/` if no adapter covers the
+   Pebble's API shape.
+5. Reference the binding from the example that uses it, and from the
+   Pebble-by-Pebble table above.
+6. Keep the `trust` field honest: an opaque external hook is `external`.
+
+## 5.5 Boundaries
+
+- Dynamo does not modify a Pebble's public API. If a Pebble lacks a needed
+  surface, the gap is recorded in [STATUS.md](STATUS.md), not patched around
+  with a private fork.
+- Dynamo does not add a new top-level Pebble.
+- Bindings name paths that exist in this checkout; broken paths are a
+  validation failure (see [../AGENTS.md](../AGENTS.md), §8).
+- Measurement remains opt-in; `moonstone/mahak` is reached only through
+  [07-benchmarking.md](07-benchmarking.md).

@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dynamo.contract.grammar.v1",
+  "title": "Synthesis grammar",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ir", "instructions", "bounds", "provenance"],
+  "properties": {
+    "ir": { "type": "string" },
+    "provenance": {
+      "type": "string",
+      "enum": ["authored", "solver", "llm", "measured", "external"]
+    },
+    "instructions": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "bounds": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_instructions", "max_virtual_registers"],
+      "properties": {
+        "max_instructions": { "type": "integer", "minimum": 1 },
+        "max_virtual_registers": { "type": "integer", "minimum": 1 },
+        "max_expression_depth": { "type": "integer", "minimum": 1 }
+      }
+    }
+  }
+}

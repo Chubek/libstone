@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dynamo.contract.facts.v1",
+  "title": "Analysis facts",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ir", "facet", "facts", "provenance"],
+  "properties": {
+    "ir": { "type": "string" },
+    "facet": { "type": "string", "enum": ["analysis", "rewrite", "proof", "synthesis"] },
+    "facts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["value", "kind"],
+        "properties": {
+          "value": { "type": "string" },
+          "kind": { "type": "string", "enum": ["constant", "top", "bottom"] },
+          "constant": { "type": "integer" }
+        }
+      }
+    },
+    "provenance": {
+      "type": "string",
+      "enum": ["authored", "solver", "llm", "measured", "external"]
+    }
+  }
+}

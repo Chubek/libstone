@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dynamo.contract.stack-effects.v1",
+  "title": "Stack effects",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ir", "facet", "effects", "provenance"],
+  "properties": {
+    "ir": { "type": "string" },
+    "facet": { "type": "string", "enum": ["analysis", "rewrite", "proof", "synthesis"] },
+    "provenance": {
+      "type": "string",
+      "enum": ["authored", "solver", "llm", "measured", "external"]
+    },
+    "effects": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["instruction", "pop", "push", "types"],
+        "properties": {
+          "instruction": { "type": "string" },
+          "pop": { "type": "integer", "minimum": 0 },
+          "push": { "type": "integer", "minimum": 0 },
+          "types": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  }
+}

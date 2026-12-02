@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dynamo.contract.certificate.v1",
+  "title": "Rewrite certificate",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ir", "rewrite", "verdict", "checker", "obligation"],
+  "properties": {
+    "ir": { "type": "string" },
+    "rewrite": { "type": "string" },
+    "verdict": {
+      "type": "string",
+      "enum": ["proved", "disproved", "unknown", "trusted assumption"]
+    },
+    "checker": { "type": "string" },
+    "obligation": { "type": "string" },
+    "provenance": {
+      "type": "string",
+      "enum": ["authored", "solver", "llm", "measured", "external"]
+    }
+  }
+}

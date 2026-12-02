@@ -1,0 +1,29 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dynamo.contract.lifted-facts.v1",
+  "title": "Lifted binary facts",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ir", "facet", "facts", "provenance"],
+  "properties": {
+    "ir": { "type": "string" },
+    "facet": { "type": "string", "enum": ["analysis", "rewrite", "proof", "synthesis"] },
+    "provenance": {
+      "type": "string",
+      "enum": ["authored", "solver", "llm", "measured", "external"]
+    },
+    "facts": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["kind", "value"],
+        "properties": {
+          "kind": { "type": "string", "enum": ["branch_target", "call_site", "stack_slot", "symbol", "relocation"] },
+          "value": { "type": "string" },
+          "confidence": { "type": "string", "enum": ["certain", "inferred", "unknown"] }
+        }
+      }
+    }
+  }
+}

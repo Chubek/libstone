@@ -1,0 +1,21 @@
+-- Illustrative Dynamo adapter: cornerstone/Aurocks -> control_plane.
+-- Status: sketch. It translates contracts; it does not reimplement the Pebble.
+-- {!dynamo.adapter#control_plane:(cornerstone/Aurocks)}
+-- {!dynamo.trust#checked:()}
+-- Purpose: generate a scannerless parser for a facet DSL.
+
+local adapter = {
+    pebble   = "cornerstone/Aurocks",
+    facet    = "control_plane",
+    contract = "dynamo.grammar.v1",
+    trust    = "checked",
+
+    -- Planned entry points; a driver supplies the real implementations.
+    ingest   = function(contract) return contract end,
+    dispatch = function(ir, contract)
+        return { status = "planned", pebble = adapter.pebble, facet = adapter.facet }
+    end,
+    emit     = function(result) return result end,
+}
+
+return adapter

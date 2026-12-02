@@ -1,0 +1,31 @@
+# Illustrative Dynamo project. No driver implements this schema yet.
+schema = "dynamo.ir/v1"
+name = "gssa"
+version = "0.1.0"
+description = "Graphical SSA with dead-code elimination and a refinement obligation"
+
+[ir]
+kind = "graphical"
+profile = "facets/ir.gssa.lua"
+
+[abi]
+header = "gssa.h"
+binding = "tourchstone/xbind"
+
+[control_plane]
+entry = "facets/ir.gssa.lua"
+serialisation = ["sexp", "json"]
+
+[data_plane]
+schemas = "contracts/*.schema.json"
+documents = "contracts/*"
+
+[facets]
+analysis = []
+rewrite = ["facets/rewrite.gssa.lua"]
+proof = ["facets/proof.gssa.lua"]
+synthesis = []
+
+[benchmark]
+enabled = false
+profile = "dynamo"

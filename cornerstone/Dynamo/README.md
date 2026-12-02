@@ -1,0 +1,100 @@
+# Dynamo — a multi-level, dynamic IR toolkit
+
+Dynamo is a Cornerstone generator for synthesising and generating intermediate
+languages and intermediate representations. It takes a specification written in
+CCAMR Lua and a set of data contracts, and it produces an IR together with the
+analyses, rewrites, proof obligations and synthesis searches that follow from
+that specification. It is designed to consume the rest of libstone rather than
+to reimplement it: Firestone supplies IRs and rewriting engines, Wetstone and
+Weighstone supply analyses, Novostone and SMTLIB2 supply proofs, and Mahak
+supplies measurements.
+
+> **Status:** specification and illustrative example corpus. No `dynamo`
+> executable, `ldynamo` library or CMake target exists yet. Commands in these
+> documents describe the planned interface. See [docs/STATUS.md](docs/STATUS.md).
+
+## The idea in one paragraph
+
+Dynamo separates the **control plane** from the **data plane**. The control
+plane is the IR: a linear three-address code, a tree dialect, a graphical SSA,
+a stack VM, a register VM, or a custom profile defined in CCAMR Lua. The data
+plane is a set of contracts — JSON, YAML, CSV, S-expression or SQLite documents
+— that carry patterns, algorithms, sources of truth and synthesis requests.
+Four **semantic facets** are profiled over every IR: **analysis**, **rewrite**,
+**proof** and **synthesis**. A control plane without facets is a syntax; a
+contract without a schema is a guess; Dynamo insists on both halves.
+
+CCAMR is used because its AST can be serialised to S-expressions, JSON, YAML or
+BSON, because `{!Name#target:(params)}` directives and global directives
+survive that serialisation, and because `typing.NewTerm` carries semantic type
+hints that are recorded without being judged. The serialised AST is the ground
+zero from which Dynamo recovers the semantics of a facet.
+
+## What is in this directory
+
+| Path | Contents |
+| --- | --- |
+| [AGENTS.md](AGENTS.md) | Working contract, vocabulary, layout and validation gates for future agents. |
+| [docs/](docs/README.md) | Preliminary design documents: architecture, facets, IR anatomy, contracts, interop, verification, benchmarking, status, glossary. |
+| [examples/](examples/README.md) | Worked IR projects, each with a `Dynamo.toml`, a C11 ABI header, CCAMR facet scripts, contracts and schemas. |
+| [interop/](interop/README.md) | The Pebble binding registry and thin adapter sketches. |
+| [bench/](bench/README.md) | How to reach the `dynamo` Mahak profile; benchmarking is opt-in. |
+| `../../PEBBLES.yaml` | Repository-wide manifest of all Pebbles, grouped by creed. |
+
+## A first look
+
+The smallest example is [examples/01-linear-3ac/](examples/01-linear-3ac/): a
+linear three-address IR with a constant-propagation analysis, a dead-code
+rewrite, a schema-validated contract set and a C11 ABI declaration. Its
+`README.md` says which parts are illustrative and which Pebbles it binds to.
+
+```
+examples/01-linear-3ac/
+├── Dynamo.toml
+├── threeaddr.h
+├── facets/
+│   ├── analysis.threeaddr.lua
+│   └── rewrite.threeaddr.lua
+└── contracts/
+    ├── constants.schema.json
+    ├── constants.json
+    └── rewrites.sexp
+```
+
+The planned workflow, described in [docs/03-defining-an-ir.md](docs/03-defining-an-ir.md),
+is: initialise `Dynamo.toml`, declare the C11 ABI, choose the IR kind, write the
+facet profiles, write and validate the contracts, bind the Pebbles, document the
+example.
+
+## Relations to other Pebbles
+
+[interop/PEBBLE_BINDINGS.yaml](interop/PEBBLE_BINDINGS.yaml) is the
+machine-readable registry. In prose:
+
+- **Control plane**: `headstone/CCAMR`, `firestone`, `flintstone`,
+  `cornerstone/Archon`.
+- **Analysis facet**: `wetstone`, `weighstone`, `novostone/Datalog` + `CCDB`,
+  `limestone/tunah`.
+- **Rewrite facet**: `blackstone`, `firestone/librewrite` + `libeqsat`,
+  `novostone/QueryBasedIR`, `limestone/metacode`.
+- **Proof facet**: `headstone/SMTLIB2`, `novostone/PCC`,
+  `wetstone/verification`, `third_party/satie`.
+- **Synthesis facet**: `headstone/SMTLIB2`, `moonstone/supersonic`,
+  `novostone/ActionSemantics`, `third_party/openaipp`.
+- **Binary and object tooling**: `sandstone`, `yellowstone`, `limestone/bin2bin`.
+- **Binding and validation**: `tourchstone/xbind`, `third_party/valijson`,
+  `third_party/S7`, `third_party/sfsexp`, `third_party/tomlc99`.
+- **Measurement** (opt-in): `moonstone/mahak`, `moonstone/prolific`.
+
+## Benchmarking
+
+`moonstone/mahak/suites/dynamo-ir.json` is a Mahak suite profile for measuring
+IR construction and facet execution. It is used **only when a user asks for
+measurements**; nothing in Dynamo enables it by default. See
+[docs/07-benchmarking.md](docs/07-benchmarking.md).
+
+## Building
+
+There is nothing to build. Once the driver exists this section will carry the
+CMake target and the `dynamo init` invocation; until then, treat every command
+in the docs and examples as illustrative.

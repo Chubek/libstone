@@ -1,0 +1,31 @@
+# Illustrative Dynamo project. No driver implements this schema yet.
+schema = "dynamo.ir/v1"
+name = "treedialect"
+version = "0.1.0"
+description = "Tree-shaped expression dialect with equality saturation and exact integer reasoning"
+
+[ir]
+kind = "tree"
+profile = "facets/ir.tree.lua"
+
+[abi]
+header = "treedialect.h"
+binding = "tourchstone/xbind"
+
+[control_plane]
+entry = "facets/ir.tree.lua"
+serialisation = ["sexp", "json", "yaml"]
+
+[data_plane]
+schemas = "contracts/*.schema.json"
+documents = "contracts/*"
+
+[facets]
+analysis = ["facets/analysis.tree.lua"]
+rewrite = ["facets/rewrite.tree.lua"]
+proof = []
+synthesis = []
+
+[benchmark]
+enabled = false
+profile = "dynamo"

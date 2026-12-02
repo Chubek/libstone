@@ -1,0 +1,11 @@
+{
+  "ir": "threeaddr",
+  "facet": "analysis",
+  "provenance": "authored",
+  "facts": [
+    { "value": "r0", "kind": "constant", "constant": 2 },
+    { "value": "r1", "kind": "constant", "constant": 40 },
+    { "value": "r2", "kind": "top" },
+    { "value": "r3", "kind": "bottom" }
+  ]
+}

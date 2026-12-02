@@ -1,0 +1,16 @@
+# Illustrative object-level contract for a lifted region.
+schema: dynamo.contract.relocations.v1
+ir: regvm
+format: elf64
+endian: little
+relocations:
+  - name: R_X86_64_PC32
+    offset: 0x401014
+    symbol: helper
+    addend: -4
+    expression: S + A - P
+  - name: R_X86_64_64
+    offset: 0x404008
+    symbol: counter
+    addend: 0
+    expression: S + A

@@ -1,0 +1,12 @@
+{
+  "ir": "regvm",
+  "facet": "analysis",
+  "provenance": "authored",
+  "facts": [
+    { "kind": "branch_target", "value": "0x401020", "confidence": "certain" },
+    { "kind": "call_site", "value": "0x401088", "confidence": "certain" },
+    { "kind": "stack_slot", "value": "sp+16", "confidence": "inferred" },
+    { "kind": "symbol", "value": "main", "confidence": "certain" },
+    { "kind": "relocation", "value": "R_X86_64_PC32", "confidence": "certain" }
+  ]
+}

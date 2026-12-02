@@ -1,0 +1,16 @@
+# Illustrative multidimensional optimization objective.
+schema: dynamo.contract.objective.v1
+ir: superopt
+dimensions:
+  - name: instruction_count
+    unit: count
+    direction: lower
+    weight: 0.6
+  - name: estimated_latency
+    unit: cycles
+    direction: lower
+    weight: 0.4
+unknown_cost: explicitly_unknown
+profiles:
+  Oz: [code_size, latency]
+  O3: [latency, throughput, register_pressure, code_size]

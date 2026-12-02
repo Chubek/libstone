@@ -1,0 +1,56 @@
+# Dynamo examples
+
+Six illustrative IR projects. Each one is a complete directory with a
+`Dynamo.toml`, a C11 ABI header, CCAMR Lua facet scripts, schema-governed
+contracts and a README that says which Pebbles it binds to.
+
+> **Status: illustrative.** No `dynamo` driver exists yet. These projects have
+> not been built, validated by a Dynamo tool, executed or measured. Their JSON
+> and YAML files parse, and the Mahak suite that references them validates and
+> plans; that is the extent of the checks run in this revision.
+
+| # | Project | IR kind | Facets | Teaches |
+| --- | --- | --- | --- | --- |
+| 01 | [01-linear-3ac](01-linear-3ac/README.md) | `linear` | analysis, rewrite | The two planes in their smallest form; constant propagation and dead-code elimination. |
+| 02 | [02-graphical-ssa](02-graphical-ssa/README.md) | `graphical` | rewrite, proof | A rewrite gated by an SMT-LIB2 obligation and a proof-carrying certificate. |
+| 03 | [03-stack-vm](03-stack-vm/README.md) | `stack_vm` | analysis | A non-register architecture and homoiconic contract data. |
+| 04 | [04-register-vm-lifting](04-register-vm-lifting/README.md) | `register_vm` | analysis | Binary lifting with symbol, section and relocation contracts. |
+| 05 | [05-tree-dialect-interop](05-tree-dialect-interop/README.md) | `tree` | analysis, rewrite | Equality saturation, exact integer facts and multi-Pebble interop. |
+| 06 | [06-smt-superopt](06-smt-superopt/README.md) | `graphical` | proof, synthesis | Bounded CEGIS search with equivalence obligations and a cost objective. |
+
+## The common skeleton
+
+```
+<NN>-<name>/
+├── Dynamo.toml                 project declaration (planned schema)
+├── <name>.h                    C11 ABI declaration, no implementation
+├── facets/
+│   ├── ir.<name>.lua           control plane
+│   └── <facet>.<name>.lua      one file per enabled facet
+├── contracts/
+│   ├── *.schema.json           JSON Schemas
+│   └── *                       JSON / YAML / CSV / S-expression / Scheme data
+└── README.md                   purpose, Pebbles, limits, planned workflow
+```
+
+`[benchmark] enabled` is `false` in every project. Benchmarking is opt-in and
+is described in [../docs/07-benchmarking.md](../docs/07-benchmarking.md).
+
+## Reading order
+
+Start with 01, then 02 for the proof gate, 03 for non-register machines, 04 for
+binary tooling, 05 for interop, and 06 for synthesis. Each README lists the
+Pebbles it binds to; the authoritative registry is
+[../interop/PEBBLE_BINDINGS.yaml](../interop/PEBBLE_BINDINGS.yaml).
+
+## Adding an example
+
+1. Copy the skeleton and keep the naming rules in
+   [../AGENTS.md](../AGENTS.md), §2.
+2. Choose an IR kind not already covered, or a facet composition not already
+   shown. An example that repeats an earlier one should say what it adds.
+3. Give every contract a schema, and label every file **illustrative**.
+4. Add a row to the table above and to
+   [../docs/05-interoperability.md](../docs/05-interoperability.md) for any new
+   binding.
+5. Do not enable benchmarking by default.

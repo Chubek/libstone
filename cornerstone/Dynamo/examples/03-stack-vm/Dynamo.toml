@@ -1,0 +1,32 @@
+# Illustrative Dynamo project. No driver implements this schema yet.
+schema = "dynamo.ir/v1"
+name = "stackvm"
+version = "0.1.0"
+description = "Stack-based virtual machine with stack-effect analysis and homoiconic contracts"
+
+[ir]
+kind = "stack_vm"
+profile = "facets/ir.stackvm.lua"
+
+[abi]
+header = "stackvm.h"
+binding = "tourchstone/xbind"
+
+[control_plane]
+entry = "facets/ir.stackvm.lua"
+serialisation = ["sexp", "json", "yaml"]
+
+[data_plane]
+schemas = "contracts/*.schema.json"
+documents = "contracts/*"
+homoiconic = "contracts/homoiconic.scm"
+
+[facets]
+analysis = ["facets/analysis.stackvm.lua"]
+rewrite = []
+proof = []
+synthesis = []
+
+[benchmark]
+enabled = false
+profile = "dynamo"

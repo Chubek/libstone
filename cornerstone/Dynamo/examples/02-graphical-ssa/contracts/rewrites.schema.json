@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dynamo.contract.rewrites.v1",
+  "title": "Rewrite rules",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ir", "facet", "rules", "provenance"],
+  "properties": {
+    "ir": { "type": "string" },
+    "facet": { "type": "string", "enum": ["analysis", "rewrite", "proof", "synthesis"] },
+    "provenance": {
+      "type": "string",
+      "enum": ["authored", "solver", "llm", "measured", "external"]
+    },
+    "rules": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "precondition", "verify"],
+        "properties": {
+          "name": { "type": "string" },
+          "precondition": { "type": "string" },
+          "verify": { "type": "string", "enum": ["equivalence", "refinement"] },
+          "preserves": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  }
+}

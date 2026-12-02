@@ -9,6 +9,7 @@ Cornerstone contains standalone language and toolchain generators.
 | [LLSynth](LLSynth/) | [`LLSynth/scripts/llsynth.pl`](LLSynth/scripts/llsynth.pl) | Generate language tools in Python, C or C++ from LLSynth specifications. |
 | [Archon](Archon/) | `cd cornerstone/Archon && python3 -m archon --help` | Compile architecture descriptions for assembly, disassembly, interpretation, and standalone C99 emulation. |
 | [Cephyr](Cephyr/) | `cmake -S cornerstone/Cephyr -B build-cephyr` | Unix-style C compiler using Archon IRGen and a bundled RV64IM Linux C runtime. |
+| [Dynamo](Dynamo/) | [`Dynamo/README.md`](Dynamo/README.md) | Specification and example corpus for synthesising multi-level IRs, with semantic-facet profiles, contracts and Pebble bindings. A scaffold: no driver is built yet. |
 
 The older Aurocks Perl implementation can still be found at
 [`yellowstone/scripts/aurocks.pl`](../yellowstone/scripts/aurocks.pl).

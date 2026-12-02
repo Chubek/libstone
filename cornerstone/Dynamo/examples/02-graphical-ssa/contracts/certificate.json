@@ -1,0 +1,8 @@
+{
+  "ir": "gssa",
+  "rewrite": "rooted-dce",
+  "verdict": "unknown",
+  "checker": "headstone/SMTLIB2",
+  "obligation": "contracts/refinement.smt2",
+  "provenance": "authored"
+}

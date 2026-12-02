@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "dynamo.contract.operators.v1",
+  "title": "Tree dialect operators",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["ir", "operators"],
+  "properties": {
+    "ir": { "type": "string" },
+    "operators": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "arity"],
+        "properties": {
+          "name": { "type": "string" },
+          "arity": { "type": "integer", "minimum": 0 },
+          "traits": { "type": "array", "items": { "type": "string" } }
+        }
+      }
+    }
+  }
+}

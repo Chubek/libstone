@@ -1,0 +1,31 @@
+# Illustrative Dynamo project. No driver implements this schema yet.
+schema = "dynamo.ir/v1"
+name = "superopt"
+version = "0.1.0"
+description = "Bounded SMT-based superoptimization over a small instruction grammar"
+
+[ir]
+kind = "graphical"
+profile = "facets/ir.superopt.lua"
+
+[abi]
+header = "superopt.h"
+binding = "tourchstone/xbind"
+
+[control_plane]
+entry = "facets/ir.superopt.lua"
+serialisation = ["sexp", "json"]
+
+[data_plane]
+schemas = "contracts/*.schema.json"
+documents = "contracts/*"
+
+[facets]
+analysis = []
+rewrite = []
+proof = ["facets/proof.superopt.lua"]
+synthesis = ["facets/synthesis.superopt.lua"]
+
+[benchmark]
+enabled = false
+profile = "dynamo"

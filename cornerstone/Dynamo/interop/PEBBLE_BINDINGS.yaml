@@ -1,0 +1,229 @@
+# Dynamo Pebble binding registry
+# One row per Pebble or sub-Pebble that Dynamo composes with.
+# See interop/README.md for the field contract and the rules for adding a row.
+schema: dynamo.pebble-bindings/v1
+status: illustrative
+default_trust: checked
+
+bindings:
+  - pebble: headstone/CCAMR
+    facet: control_plane
+    adapter: interop/adapters/ccamr-ast.lua
+    contract: dynamo.ast.v1
+    trust: checked
+    usage: "Lua facet profiles, directives, gradual typing and multi-format AST serialisation"
+    example: examples/01-linear-3ac
+
+  - pebble: headstone/SMTLIB2
+    facet: proof
+    adapter: interop/adapters/smtlib2-proof.lua
+    contract: dynamo.obligation.v1
+    trust: checked
+    usage: "SMT-LIB2 obligations and bounded solving for proof and synthesis facets"
+    example: examples/02-graphical-ssa
+
+  - pebble: firestone
+    facet: control_plane
+    adapter: interop/adapters/firestone-ir.lua
+    contract: dynamo.ir.v1
+    trust: verified
+    usage: "SSA/CFG/CPS/ANF graph representations, rewriting, e-graphs and selection plans"
+    example: examples/02-graphical-ssa
+
+  - pebble: blackstone
+    facet: rewrite
+    adapter: interop/adapters/blackstone-rewrite.lua
+    contract: dynamo.kernel.v1
+    trust: checked
+    usage: "Lua optimisation kernels with declared requirements and preservation contracts"
+    example: examples/01-linear-3ac
+
+  - pebble: flintstone
+    facet: control_plane
+    adapter: interop/adapters/flintstone-dialect.lua
+    contract: dynamo.dialect.v1
+    trust: verified
+    usage: "Parametric dialects, verified lowering, C ABI and the component SDK"
+    example: examples/05-tree-dialect-interop
+
+  - pebble: limestone
+    facet: rewrite
+    adapter: interop/adapters/limestone-mir.lua
+    contract: dynamo.mir.v1
+    trust: checked
+    usage: "Machine IR, metatracing, binary translation, equality saturation and scheduling"
+    example: examples/03-stack-vm
+
+  - pebble: wetstone
+    facet: analysis
+    adapter: interop/adapters/wetstone-analysis.lua
+    contract: dynamo.facts.v1
+    trust: checked
+    usage: "Abstract interpretation, dataflow, alias/pointer and symbolic analyses"
+    example: examples/01-linear-3ac
+
+  - pebble: weighstone
+    facet: analysis
+    adapter: interop/adapters/weighstone-facts.lua
+    contract: dynamo.facts.v1
+    trust: verified
+    usage: "Exact integer, interval, congruence, polyhedral and dependence facts"
+    example: examples/05-tree-dialect-interop
+
+  - pebble: novostone
+    facet: proof
+    adapter: interop/adapters/novostone-pcc.lua
+    contract: dynamo.certificate.v1
+    trust: verified
+    usage: "Datalog/CCDB relational analysis, query-based rewrites, PCC certificates and cost ranking"
+    example: examples/02-graphical-ssa
+
+  - pebble: moonstone/mahak
+    facet: control_plane
+    adapter: interop/adapters/mahak-cost.lua
+    contract: dynamo.cost.v1
+    trust: checked
+    usage: "Opt-in benchmarking sessions, statistics, comparisons and measured cost contracts"
+    example: examples/06-smt-superopt
+
+  - pebble: moonstone/prolific
+    facet: analysis
+    adapter: interop/adapters/mahak-cost.lua
+    contract: dynamo.cost.v1
+    trust: external
+    usage: "Compiler and VM event profiles and Lua advice, imported as measured data"
+    example: examples/05-tree-dialect-interop
+
+  - pebble: sandstone
+    facet: analysis
+    adapter: interop/adapters/sandstone-encoding.lua
+    contract: dynamo.encoding.v1
+    trust: checked
+    usage: "SymAS/DSymspec/ArchML encodings, assemblers and decoders for instruction semantics"
+    example: examples/04-register-vm-lifting
+
+  - pebble: yellowstone
+    facet: analysis
+    adapter: interop/adapters/yellowstone-object.lua
+    contract: dynamo.object.v1
+    trust: checked
+    usage: "qBFD object inspection, linker, DWARF and WASM tooling for binary lifting"
+    example: examples/04-register-vm-lifting
+
+  - pebble: tourchstone/xbind
+    facet: control_plane
+    adapter: interop/adapters/xbind-abi.lua
+    contract: dynamo.abi.v1
+    trust: checked
+    usage: "Generated bindings and foreign-call surfaces for the C11 ABI header"
+    example: examples/01-linear-3ac
+
+  - pebble: cornerstone/Archon
+    facet: control_plane
+    adapter: interop/adapters/archon-asir.lua
+    contract: dynamo.isa.v1
+    trust: checked
+    usage: "Architecture descriptions, ASIR and capability matrices for ISA-level control planes"
+    example: examples/06-smt-superopt
+
+  - pebble: cornerstone/ASDL
+    facet: control_plane
+    adapter: interop/adapters/asdl-ast.lua
+    contract: dynamo.ast.v1
+    trust: checked
+    usage: "Generated C11 ASTs, visitors and runtimes for tree-shaped IRs"
+    example: examples/05-tree-dialect-interop
+
+  - pebble: cornerstone/LLSynth
+    facet: synthesis
+    adapter: interop/adapters/llsynth-tool.lua
+    contract: dynamo.tool.v1
+    trust: checked
+    usage: "Language-tool and interpreter synthesis from specifications"
+    example: examples/03-stack-vm
+
+  - pebble: cornerstone/Aurocks
+    facet: control_plane
+    adapter: interop/adapters/aurocks-parser.lua
+    contract: dynamo.grammar.v1
+    trust: checked
+    usage: "Scannerless parsers and grammar frontends for facet DSLs"
+    example: examples/05-tree-dialect-interop
+
+  - pebble: cornerstone/Cephyr
+    facet: control_plane
+    adapter: interop/adapters/cephyr-mir.lua
+    contract: dynamo.mir.v1
+    trust: checked
+    usage: "A C11 compiler driver built on Archon MIR; a worked consumer of generated IR"
+    example: examples/04-register-vm-lifting
+
+  - pebble: cornerstone/Amalgam8
+    facet: control_plane
+    adapter: interop/adapters/amalgam8-emit.lua
+    contract: dynamo.abi.v1
+    trust: checked
+    usage: "Staged DSL emission of header-only C11 APIs"
+    example: examples/01-linear-3ac
+
+  - pebble: cornerstone/MetaVect
+    facet: control_plane
+    adapter: interop/adapters/metavect-ir.lua
+    contract: dynamo.ir.v1
+    trust: checked
+    usage: "A verified intermediate representation with SVG and EPS backends"
+    example: examples/02-graphical-ssa
+
+  - pebble: cornerstone/ArchVirt
+    facet: analysis
+    adapter: interop/adapters/archvirt-machine.lua
+    contract: dynamo.isa.v1
+    trust: external
+    usage: "Machine profiles and virtual hardware for ISA-level and binary analysis"
+    example: examples/04-register-vm-lifting
+
+  - pebble: third_party/valijson
+    facet: control_plane
+    adapter: interop/adapters/valijson-schema.lua
+    contract: dynamo.schema.v1
+    trust: verified
+    usage: "JSON Schema validation for every data-plane document"
+    example: examples/01-linear-3ac
+
+  - pebble: third_party/openaipp
+    facet: synthesis
+    adapter: interop/adapters/openaipp-contract.lua
+    contract: dynamo.contract.v1
+    trust: external
+    usage: "LLM-proposed contracts, validated before adoption and recorded with llm provenance"
+    example: examples/06-smt-superopt
+
+  - pebble: third_party/S7
+    facet: control_plane
+    adapter: interop/adapters/s7-homoiconic.lua
+    contract: dynamo.sexp.v1
+    trust: external
+    usage: "Homoiconic contract data that is also a program, evaluated in a bounded context"
+    example: examples/03-stack-vm
+
+  - pebble: third_party/sfsexp
+    facet: control_plane
+    adapter: interop/adapters/s7-homoiconic.lua
+    contract: dynamo.sexp.v1
+    trust: checked
+    usage: "S-expression reading for rewrite patterns and homoiconic contracts"
+    example: examples/01-linear-3ac
+
+  - pebble: third_party/tomlc99
+    facet: control_plane
+    adapter: interop/adapters/toml-init.lua
+    contract: dynamo.project.v1
+    trust: checked
+    usage: "Parsing Dynamo.toml during project initialisation and checks"
+    example: examples/01-linear-3ac
+
+# Opt-in only. No example or pipeline enables measurement by default.
+benchmark:
+  profile: dynamo
+  suite: ../../../moonstone/mahak/suites/dynamo-ir.json
+  enabled_by_default: false

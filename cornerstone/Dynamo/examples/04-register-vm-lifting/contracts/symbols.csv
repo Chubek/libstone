@@ -1,0 +1,4 @@
+name,address,section,binding,size
+main,0x401000,.text,global,128
+helper,0x401080,.text,local,32
+counter,0x404000,.data,global,8

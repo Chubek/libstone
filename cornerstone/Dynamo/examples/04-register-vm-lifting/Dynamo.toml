@@ -1,0 +1,31 @@
+# Illustrative Dynamo project. No driver implements this schema yet.
+schema = "dynamo.ir/v1"
+name = "regvm"
+version = "0.1.0"
+description = "Register VM lifted from object code with symbol, section and relocation contracts"
+
+[ir]
+kind = "register_vm"
+profile = "facets/ir.regvm.lua"
+
+[abi]
+header = "regvm.h"
+binding = "tourchstone/xbind"
+
+[control_plane]
+entry = "facets/ir.regvm.lua"
+serialisation = ["sexp", "json"]
+
+[data_plane]
+schemas = "contracts/*.schema.json"
+documents = "contracts/*"
+
+[facets]
+analysis = ["facets/analysis.regvm.lua"]
+rewrite = []
+proof = []
+synthesis = []
+
+[benchmark]
+enabled = false
+profile = "dynamo"

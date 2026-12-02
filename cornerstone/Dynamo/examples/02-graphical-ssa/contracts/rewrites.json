@@ -1,0 +1,19 @@
+{
+  "ir": "gssa",
+  "facet": "rewrite",
+  "provenance": "authored",
+  "rules": [
+    {
+      "name": "rooted-dce",
+      "precondition": "use_count(node) == 0 and effect(node) == pure",
+      "verify": "refinement",
+      "preserves": ["dominance", "ssa", "type_consistency"]
+    },
+    {
+      "name": "phi-forward",
+      "precondition": "all incoming values are the same SSA value",
+      "verify": "equivalence",
+      "preserves": ["dominance", "ssa"]
+    }
+  ]
+}
