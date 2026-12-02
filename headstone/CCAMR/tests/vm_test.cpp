@@ -183,6 +183,14 @@ static void test_tailcall_depth() {
     limits.stack = 16;
     VM vm(limits);
     check(as_int(vm.execute(program)) == 0, "100000 tail calls do not grow the frame stack");
+    const auto source = compile(R"(
+local function loop(n, acc)
+    if n == 0 then return acc end
+    return loop(n - 1, acc + 1)
+end
+return loop(30000, 0)
+)", "=source-tail");
+    check(as_int(vm.execute(source)) == 30000, "source recursion fits a 16-frame budget");
 }
 
 static void test_errors_and_budgets() {

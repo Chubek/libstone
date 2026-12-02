@@ -225,7 +225,7 @@ assert(bok == false and type(berr) == 'string' and berr:find('close-me', 1, true
 local cok, cerr = coroutine.close(bad)
 assert(cok == false and cerr == berr)
 local cok2, cerr2 = coroutine.close(bad)
-assert(cok2 == false and cerr2 == berr)
+assert(cok2 == true and cerr2 == nil)
 local handler_fails = coroutine.create(function()
   local x <close> = setmetatable({}, {__close = function() error('close-boom') end})
   coroutine.yield()

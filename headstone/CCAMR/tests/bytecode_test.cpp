@@ -132,7 +132,7 @@ static void test_corpus_lowers_and_verifies() {
 }
 
 static void test_call_vararg_multiret() {
-    const Program open = compile("local f = function() return 1, 2 end return f()", Limits{});
+    const Program open = compile("local f = function() return 1, 2 end return 0, f()", Limits{});
     const Prototype& main = open.functions[open.main];
     const Instruction* call = find_op(main, CCAMR_OP_CALL);
     const Instruction* ret = find_op(main, CCAMR_OP_RETURN);

@@ -113,13 +113,7 @@ static void test_lowering_shape() {
     }
     {
         const Module module = compile_ok("local f = function() return 1, 2 end return f()");
-        const Instr* call = find_op(module, Op::call);
-        check(call != nullptr && call->c == kMulti, "tail call keeps all results");
-        const Instr* ret = nullptr;
-        for (const Block& block : module.protos[0].blocks)
-            for (const Instr& instr : block.instructions)
-                if (instr.op == Op::return_) ret = &instr;
-        check(ret != nullptr && ret->b == kMulti, "return passes an open result list");
+        check(find_op(module, Op::tailcall) != nullptr, "single returned call replaces the frame");
         check(find_op(module, Op::closure) != nullptr, "function expression lowers to closure");
         check(find_op(module, Op::safepoint) != nullptr, "call site carries a safepoint");
     }
@@ -281,7 +275,7 @@ static void test_verifier_rejections() {
         expect_rule(module, VerifyRule::goto_scope, "goto into a local scope");
     }
     {
-        Module module = compile_ok("return f()");
+        Module module = compile_ok("return 0, f()");
         for (Block& block : module.protos[0].blocks)
             for (std::size_t i = 0; i < block.instructions.size(); ++i)
                 if (block.instructions[i].op == Op::call) {
@@ -557,11 +551,11 @@ static void test_method_lowering() {
 static void test_open_result_lists() {
     // A valid open list is a same-block, adjacent producer/consumer pair.
     const Module ok_module = compile_ok(
-        "local function f() return 1, 2 end return f()");
+        "local function f() return 1, 2 end return 0, f()");
     check(verify(ok_module).ok(), "adjacent open producer/consumer verify");
 
     // Producer followed by a branch target (control flow) must be rejected.
-    Module crossing = compile_ok("local function f() return 1 end return f()");
+    Module crossing = compile_ok("local function f() return 1 end return 0, f()");
     for (Proto& proto : crossing.protos)
         for (Block& block : proto.blocks)
             for (std::size_t i = 0; i < block.instructions.size(); ++i)
@@ -576,7 +570,7 @@ static void test_open_result_lists() {
                 "open result list may not cross a block boundary");
 
     // An open consumer without a producer in its own block is rejected too.
-    Module orphan = compile_ok("local function f() return 1 end return f()");
+    Module orphan = compile_ok("local function f() return 1 end return 0, f()");
     for (Proto& proto : orphan.protos)
         for (Block& block : proto.blocks)
             for (std::size_t i = 0; i < block.instructions.size(); ++i)

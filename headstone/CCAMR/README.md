@@ -119,17 +119,16 @@ uses reference dispatch and is reported as mixed execution.
 These are explicit, not silent: unsupported operations raise
 `ErrorKind::unsupported` or `ccamr::Error` with a diagnostic.
 
-All 83 programs in the differential corpus pass against Lua 5.4.9. The
+All 84 programs in the differential corpus pass against Lua 5.4.9. The
 default CTest gate reports `Skipped` if no reference `lua5.4` is available.
 
 - `pcall`, `xpcall` and `error(value, level)` are implemented with arbitrary
   error values and handler failures, and a yield inside a protected call works:
   protected frames are resumable. `<close>` handlers run on error in reverse
   order.
-- Source-level tail calls are **not** implemented: the interpreter executes
-  `TAILCALL`, but the lowerer never emits it, so `return f(x)` still consumes a
-  frame (deep tail recursion can hit the stack limit) and `debug.getinfo`'s
-  `istailcall` is always false. `debug.getinfo` otherwise answers Lua 5.4's
+- `return f(x)` can replace the caller's Lua frame and forward every result.
+  Parenthesized calls and returns in the scope of a to-be-closed variable
+  retain the caller. `debug.getinfo` reports tail entry and answers Lua 5.4's
   level and function forms, but refuses the level form for a coroutine that is
   not running rather than renumbering its stack.
 - `coroutine.resume`/`yield` carry all values in both directions, return values

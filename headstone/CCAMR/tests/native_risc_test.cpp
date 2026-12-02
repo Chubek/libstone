@@ -38,6 +38,7 @@ constexpr const char* scalar_sources[] = {
      "return p==21 and q==13 and r==nil"),
     "local function f() return 1,2,3 end local p=9 f() local q=f() return p*10+q",
     "local function f() end local a=f() return a==nil",
+    "local function f(self,n) if n==0 then return n end return self(self,n-1) end return f(f,2000)",
 };
 
 bool has_word(const std::vector<std::uint8_t>& bytes, std::uint32_t expected) {

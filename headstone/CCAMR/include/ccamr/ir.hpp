@@ -2123,6 +2123,22 @@ private:
         const std::uint32_t base = count == 0 ? 0 : alloc(count);
         int produced = static_cast<int>(count);
         eval_list_to(stmt.values, base, static_cast<int>(count), produced, true);
+        if (count == 1 && (stmt.values[0]->kind() == ExprKind::call ||
+                           stmt.values[0]->kind() == ExprKind::method_call)) {
+            // A pending __close must see the callee return (or fail) before
+            // leaving this scope. Ordinary captured locals do not inhibit
+            // the tail call: the VM detaches their cells at frame replacement.
+            bool pending_close = false;
+            for (const auto& scope : fs_->scopes)
+                for (const auto& local : scope) pending_close |= local.close;
+            if (!pending_close) {
+                auto& call = fs_->proto.blocks[fs_->current].instructions.back();
+                call.op = Op::tailcall;
+                call.a = call.c = 0;
+                fs_->terminated = true;
+                return;
+            }
+        }
         terminate(Op::return_, span, static_cast<std::int32_t>(base), produced, 0, 0);
     }
 

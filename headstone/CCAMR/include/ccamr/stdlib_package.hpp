@@ -129,11 +129,11 @@ inline bool searchpath(const State& state, std::string_view name, std::string_vi
         message = "expanded search path exceeds byte limit";
         return false;
     }
-    bool within_roots = false;
+    std::string misses;
     std::size_t remaining = max_path;
     // Split the templates before substitution: a ';' in a module name is
     // part of a candidate filename, not a way to introduce another template.
-    while (!path.empty()) {
+    for (;;) {
         const auto semi = path.find(';');
         const auto pattern = path.substr(0, semi);
         std::string candidate;
@@ -142,28 +142,27 @@ inline bool searchpath(const State& state, std::string_view name, std::string_vi
             return false;
         }
         remaining -= candidate.size();
-        if (detail::allowed_read(state, candidate)) {
-            within_roots = true;
-            if (detail::regular_file(candidate) && std::ifstream(candidate, std::ios::binary)) {
-                found = std::move(candidate);
-                return true;
-            }
+        const bool allowed = detail::allowed_read(state, candidate);
+        if (allowed && detail::regular_file(candidate) && std::ifstream(candidate, std::ios::binary)) {
+            found = std::move(candidate);
+            return true;
+        }
+        if (allowed || candidate.empty()) {
+            if (!misses.empty()) misses += "\n\t";
+            misses += "no file '" + candidate + "'";
         }
         if (semi == std::string_view::npos) break;
         path.remove_prefix(semi + 1);
     }
-    message = within_roots ? "module '" + std::string(name) + "' not found"
-                           : "no candidate under a host-policy read root";
+    message = misses.empty() || state.capabilities().read_roots.empty()
+                  ? "no candidate under a host-policy read root" : std::move(misses);
     return false;
 }
 
 inline ResultList searchpath_fn(State& state, std::span<const Value> args, Span where) {
     require_modules(state, where, "package.searchpath");
     const std::string name = detail::check_string(args, 0, "searchpath", where);
-    const std::string path =
-        args.size() > 1 && !args[1].is_nil()
-            ? detail::check_string(args, 1, "searchpath", where)
-            : detail::registry_string(state, kPathKey, kDefaultPath);
+    const std::string path = detail::check_string(args, 1, "searchpath", where);
     const std::string sep = args.size() > 2 && !args[2].is_nil()
                                 ? detail::check_string(args, 2, "searchpath", where)
                                 : ".";
@@ -175,7 +174,7 @@ inline ResultList searchpath_fn(State& state, std::span<const Value> args, Span 
     std::string found;
     std::string message;
     if (!searchpath(state, name, path, sep, rep, found, message))
-        return {Value(), Value("package.searchpath: " + message)};
+        return {Value(), Value(std::move(message))};
     return {Value(found)};
 }
 
@@ -206,7 +205,7 @@ inline ResultList require(State& state, std::span<const Value> args, Span where)
                                  "require: native C modules are not supported by this "
                                  "header-only runtime");
         }
-        throw Error(where, "require: " + message);
+        throw Error(where, "module '" + name + "' not found:\n\t" + message);
     }
     auto file = detail::read_source_file(found, host_max_bytes(state));
     if (file.too_large)

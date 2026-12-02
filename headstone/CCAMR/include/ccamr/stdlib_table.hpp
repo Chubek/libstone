@@ -145,12 +145,12 @@ inline ResultList remove_fn(State& state, std::span<const Value> args, Span wher
     detail::check_table_arg(state, t, 0, f, where);
     const std::int64_t size = detail::table_sequence_length(state, t, f, where);
     const std::int64_t pos = detail::opt_integer(args, 1, f, size, where);
-    if (pos != size && (pos < 1 || pos > size + 1))
+    if (pos != size && (pos < 1 || pos - 1 > size))
         detail::arg_error(where, f, 2, "position out of bounds");
     Value removed = detail::table_get_int(state, t, pos, where);
     for (std::int64_t k = pos; k < size; ++k)
         detail::table_set_int(state, t, k, detail::table_get_int(state, t, k + 1, where), where);
-    detail::table_set_int(state, t, size, Value(), where);
+    detail::table_set_int(state, t, std::max(pos, size), Value(), where);
     return one(std::move(removed));
 }
 
