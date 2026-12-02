@@ -150,23 +150,9 @@ inline bool valid_mode(std::string_view mode) {
     if (mode.empty()) return false;
     const char first = mode[0];
     if (first != 'r' && first != 'w' && first != 'a') return false;
-    bool plus = false;
-    std::size_t seen = 0;
-    for (std::size_t i = 1; i < mode.size(); ++i) {
-        // Lua accepts `b` and at most one `+` after the initial letter, in
-        // either order (`r+`, `rb`, `r+b`, `rb+`).
-        if (mode[i] == 'b') {
-            ++seen;
-            continue;
-        }
-        if (mode[i] == '+' && !plus) {
-            plus = true;
-            ++seen;
-            continue;
-        }
-        return false;
-    }
-    return seen == mode.size() - 1;
+    mode.remove_prefix(1);
+    if (!mode.empty() && mode.front() == '+') mode.remove_prefix(1);
+    return mode.find_first_not_of('b') == std::string_view::npos;
 }
 
 inline const Value& arg(std::span<const Value> args, std::size_t i) noexcept {
@@ -691,7 +677,7 @@ inline ResultList write(State& state, std::span<const Value> args, Span where) {
     require_bytes(state, where, "io.write", payload.size());
     if (ref.userdata()) {
         if (!detail::mode_writes(ref.rec.mode))
-            throw Error(where, "io.write: file is not writable");
+            return {Value(), Value("io.write: file is not writable"), Value(EBADF)};
         if (!detail::std_path(ref.rec.path))
             require_write(state, where, "io.write", ref.rec.path);
         return detail::write_stream(state, ref.file->fp, ref.rec, payload, self, where,
@@ -699,7 +685,8 @@ inline ResultList write(State& state, std::span<const Value> args, Span where) {
     }
     detail::FileRecord& rec = ref.rec;
     const std::string& id = ref.id;
-    if (!detail::mode_writes(rec.mode)) throw Error(where, "io.write: file is not writable");
+    if (!detail::mode_writes(rec.mode))
+        return {Value(), Value("io.write: file is not writable"), Value(EBADF)};
     if (rec.path == "<stdout>" || rec.path == "<stderr>") {
         if (rec.path == "<stdout>") std::cout.write(payload.data(), static_cast<std::streamsize>(payload.size()));
         else std::cerr.write(payload.data(), static_cast<std::streamsize>(payload.size()));
@@ -894,58 +881,29 @@ inline ResultList output(State& state, std::span<const Value> args, Span where) 
 
 namespace detail {
 
-inline std::string encode_formats(std::span<const Value> args, std::size_t first, Span where) {
-    std::string out;
-    for (std::size_t i = first; i < args.size(); ++i) {
-        const std::string format = check_string(args, i, "lines", where);
-        if (!out.empty()) out.push_back(kSep);
-        out += format;
-    }
-    return out;
-}
+inline ResultList silent_close(State& state, std::span<const Value> args, Span where);
+inline constexpr const char* kLinesClosure = "__ccamr.io.lines_closure";
 
-inline ResultList decode_and_read(State& state, methods::FileHandle* file, const FileRecord& rec,
-                                  const std::string& encoded, Span where) {
-    std::vector<Value> formats;
-    std::size_t start = 0;
-    while (start < encoded.size()) {
-        const std::size_t sep = encoded.find(kSep, start);
-        const std::size_t end = sep == std::string::npos ? encoded.size() : sep;
-        formats.emplace_back(encoded.substr(start, end - start));
-        start = end + 1;
-    }
-    return read_formats_stream(state, stream_for(state, file, where), std::span<const Value>(formats.data(),
-                                                                     formats.size()),
-                               0, where, rec);
-}
-
-/// Shared iterator body for `io.lines` and `f:lines`. The generic-for state is
-/// the file userdata, so no closure object is needed and the VM's own root set
-/// keeps the handle alive.
+/// The iterator receives its captured file, ownership flag and read formats.
 inline ResultList lines_iter(State& state, std::span<const Value> args, Span where) {
     require_io(state, where, "io.lines");
     methods::FileHandle* file = methods::file_of(arg(args, 0));
     if (file == nullptr) throw Error(where, "io.lines: invalid file handle");
     if (file->closed || file->fp == nullptr)
-        throw Error(where, "io.lines: attempt to use a closed file");
+        throw Error(where, "file is already closed");
     FileRecord rec;
     if (!load_userdata_record(state, file, rec))
         throw Error(where, "io.lines: invalid file handle");
     if (!std_path(rec.path)) require_read(state, where, "io.lines", rec.path);
-    const std::string key = "__ccamr.io.lines." + std::to_string(file->id);
-    const Value* encoded = state.find_value(key);
-    const std::string formats =
-        encoded != nullptr && std::get_if<std::string>(&encoded->storage()) != nullptr
-            ? *std::get_if<std::string>(&encoded->storage())
-            : std::string();
-    ResultList out = decode_and_read(state, file, rec, formats, where);
-    if (out.empty() || out[0].is_nil()) return {};
-    return out;
+    ResultList out = read_formats_stream(state, stream_for(state, file, where), args, 2, where, rec);
+    if (!out.empty() && !out[0].is_nil()) return out;
+    if (out.size() > 1 && out[1].as_string()) throw Error(where, *out[1].as_string());
+    if (arg(args, 1).truthy()) (void)silent_close(state, args, where);
+    return {};
 }
 
 /// `io.lines`/`f:lines`: returns the real iterator function value, the file
-/// handle as the generic-for state, and (for `io.lines(filename)`) the handle
-/// again as the 4th closing value so `break` closes the file.
+/// handle as the fourth closing value when it opened the file.
 inline ResultList lines_impl(State& state, std::span<const Value> args, Span where,
                              bool method_form) {
     require_io(state, where, "io.lines");
@@ -953,14 +911,12 @@ inline ResultList lines_impl(State& state, std::span<const Value> args, Span whe
         throw StateError(ErrorKind::unsupported, where,
                          "io.lines: iterator values require a running VM");
     HandleRef ref;
-    std::size_t first = 0;
     bool owns_handle = false;
     Value self;
     if (method_form) {
         fill_ref(state, arg(args, 0), ref, where, "io.lines");
         if (!ref.userdata()) throw Error(where, "io.lines: file userdata expected");
         self = arg(args, 0);
-        first = 1;
     } else if (!args.empty() && !args[0].is_nil()) {
         const std::string path = check_string(args, 0, "lines", where);
         check_path_text(where, "io.lines", path);
@@ -973,7 +929,6 @@ inline ResultList lines_impl(State& state, std::span<const Value> args, Span whe
         }
         self = make_userdata_handle(state, stream, path, "r", where, "io.lines");
         fill_ref(state, self, ref, where, "io.lines");
-        first = 1;
         owns_handle = true;
     } else {
         self = promote_default(state, kDefaultInput, where, "io.lines");
@@ -982,15 +937,15 @@ inline ResultList lines_impl(State& state, std::span<const Value> args, Span whe
         if (!ref.userdata())
             throw StateError(ErrorKind::unsupported, where,
                              "io.lines: file userdata requires a running VM");
-        first = 0;
     }
-    const std::string formats = encode_formats(args, first, where);
-    state.register_value("__ccamr.io.lines." + ref.id, Value(formats));
-    const Value iterator = methods::method_value(state, methods::kLinesIter);
-    if (!is_function(iterator))
+    const auto* make_iterator = state.find_multi_function(kLinesClosure);
+    if (!make_iterator)
         throw StateError(ErrorKind::unsupported, where, "io.lines: iterator seam missing");
-    if (owns_handle) return {iterator, self, Value(), self};
-    return {iterator, self, Value()};
+    std::vector<Value> captures{self, Value(owns_handle)};
+    if (args.size() > 1) captures.insert(captures.end(), args.begin() + 1, args.end());
+    const auto iterator = (*make_iterator)(state, captures, where)[0];
+    if (owns_handle) return {iterator, Value(), Value(), self};
+    return {iterator};
 }
 
 }  // namespace detail
@@ -1061,8 +1016,12 @@ inline ResultList open(State& state, std::span<const Value> args, Span where) {
     if (args.size() > 1 && !args[1].is_nil()) mode = detail::check_string(args, 1, "open", where);
     if (!detail::valid_mode(mode))
         throw Error(where, "io.open: invalid mode '" + mode + "'");
-    if (detail::mode_reads(mode)) require_read(state, where, "io.open", path);
-    if (detail::mode_writes(mode)) require_write(state, where, "io.open", path);
+    require_io(state, where, "io.open");
+    const auto& policy = state.capabilities();
+    if (detail::mode_reads(mode) && !stdlib::detail::under_any(policy.read_roots, path))
+        return {Value(), Value("io.open: read denied by host policy: '" + path + "'"), Value(EACCES)};
+    if (detail::mode_writes(mode) && !stdlib::detail::under_any(policy.write_roots, path))
+        return {Value(), Value("io.open: write denied by host policy: '" + path + "'"), Value(EACCES)};
     if (methods::available(state)) {
         // A real handle: one persistent C stream for the handle's lifetime.
         // `fopen` gives Lua's exact truncate/create/append behaviour. Count the
@@ -1110,7 +1069,6 @@ inline ResultList close(State& state, std::span<const Value> args, Span where) {
         file->fp = nullptr;
         file->closed = true;
         state.unregister_value(detail::file_key(ref.id));
-        state.unregister_value(std::string("__ccamr.io.lines.") + ref.id);
         if (file->accounted) {
             file->accounted = false;
             account_close_file(state);
@@ -1152,7 +1110,7 @@ inline ResultList read(State& state, std::span<const Value> args, Span where) {
     }
     if (ref.userdata()) {
         if (!detail::mode_reads(ref.rec.mode))
-            throw Error(where, "io.read: file is not readable");
+            return {Value(), Value("io.read: file is not readable"), Value(EBADF)};
         if (!detail::std_path(ref.rec.path)) require_read(state, where, "io.read", ref.rec.path);
         return detail::read_formats_stream(state, detail::stream_for(state, ref.file, where),
                                            args, first, where, ref.rec);
@@ -1162,7 +1120,8 @@ inline ResultList read(State& state, std::span<const Value> args, Span where) {
     if (rec.path == "<stdin>")
         throw StateError(ErrorKind::unsupported, where,
                          "io.read: stdin is not available; set io.input(filename) first");
-    if (!detail::mode_reads(rec.mode)) throw Error(where, "io.read: file is not readable");
+    if (!detail::mode_reads(rec.mode))
+        return {Value(), Value("io.read: file is not readable"), Value(EBADF)};
     require_read(state, where, "io.read", rec.path);
     ResultList out;
     if (first >= args.size()) {
@@ -1198,7 +1157,6 @@ inline ResultList silent_close(State& state, std::span<const Value> args, Span w
     if (file->owned) std::fclose(file->fp);
     methods::mark_closed(file);
     state.unregister_value(file_key(std::to_string(file->id)));
-    state.unregister_value("__ccamr.io.lines." + std::to_string(file->id));
     if (file->accounted) {
         file->accounted = false;
         account_close_file(state);

@@ -253,10 +253,10 @@ int main() {
             sandbox);
         check(got == "false|true", "pcall catches a denied capability");
     }
-    expect("pcall catches the unsupported locale", "pcall.lua",
+    expect("unavailable locale returns nil without raising", "pcall.lua",
            "local ok, e = pcall(os.setlocale, 'en_US.UTF-8')\n"
-           "return tostring(ok) .. '|' .. tostring(e:find('locale') ~= nil)\n",
-           "false|true");
+           "return tostring(ok) .. '|' .. tostring(e)\n",
+           "true|nil");
     {
         StateOptions options;
         options.capabilities.clock = true;  // reaches os.date's limit checks

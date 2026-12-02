@@ -1,7 +1,7 @@
 # CCAMR integration status
 
 The compatibility target is Lua 5.4.9 ([specification](spec/lua54.md)).
-The default differential corpus has **85 passing programs and no skips** when
+The default differential corpus has **86 passing programs and no skips** when
 run against Lua 5.4.9. CTest skips the differential gate if Lua 5.4 is absent.
 Passing that corpus is a differential smoke check, not a Lua 5.4 conformance
 claim, and the runtime is not a sandbox.
@@ -12,7 +12,7 @@ claim, and the runtime is not a sandbox.
 | --- | --- |
 | Frontend and reference VM | The verified pipeline supports closures, varargs, multi-result calls, metatables, protected calls and coroutines. For-loop variables and block locals get fresh captures on each iteration. Scope exits via `break` and `goto` close abandoned locals. Globals use the lexically visible `_ENV`, and open returns keep their fixed prefix. Numeric `for` handles Lua coercion, integer boundaries and float steps; some error diagnostics still diverge. |
 | Gradual typing | Optional annotations survive AST serialization and PPX/meta round trips. Source checking is opt-in for the CLI and C++ states, including dynamically loaded text. See [Gradual typing](typing.md). |
-| Libraries | `load` accepts verified text and supported Lua 5.4 binary chunks. `loadfile`, `dofile`, and source `require` honor host policy; stdin chunk loading needs a host-supplied stream. The VM supports per-thread debug hooks, hook transfer values, parameter and local inspection, and a Lua-visible registry. Non-running stack inspection and temporary register layout still differ from PUC Lua. See [capabilities.md](capabilities.md). Custom package searchers and `debug.debug` remain unavailable. |
+| Libraries | `load`, `loadfile`, and `dofile` accept verified chunks. `require` supports custom package searchers; source loading honors host policy. The VM supports per-thread debug hooks, transfer values, local inspection, and a Lua-visible registry. Non-running stack inspection and temporary register layout differ from PUC Lua. See [capabilities.md](capabilities.md). `debug.debug` remains unavailable. |
 | Extension libraries | `functools` (map/apply/folds/filter/zip/compose/partial/curry and parallel `pmap`), `csp` (Hoare CSP over cooperative fibers: channels, `poll`/select, `spawn`/`join`), `meta` (frontend, S-expression/JSON/YAML/BSON AST serialization, symbol tables, `{!...}` directives, in-place rewriting and procedural macros) and `ppx` (out-of-process preprocessor plus node helpers). `ast_sexpr.hpp` writes through string, file and memory-mapped sinks. Process spawning and `dlopen` live only in the development `tools/` adapters behind capabilities and seams. See `docs/meta.md` and `docs/stdlib.md`. |
 | GC and embedding | Incremental and generational modes, weak tables and finalizers. Scheduling heuristics and byte accounting still differ from upstream. Retained C++ results keep their heap alive; non-retained calls return scalars. The single-threaded C ABI 1.0 includes value lists and raw table accessors. |
 | VMWeave | Generated C++17 dispatch directly over verified tape ABI 4 cells for scalar and managed frames; the opcode semantics, frames and GC are shared with the reference VM. Dynamically loaded bytecode is reported as mixed execution. |
@@ -33,7 +33,7 @@ With `CCAMR_STRICT=ON`, GCC 16.2.1, `/usr/bin/lua5.4` (5.4.9), and
 [official 5.4.9 tests](https://www.lua.org/tests/lua-5.4.9-tests.tar.gz),
 `ctest --test-dir build -L conformance -V` passed all three gates:
 
-- Local corpus: 85 passed, 0 skipped, 0 failed.
+- Local corpus: 86 passed, 0 skipped, 0 failed.
 - Upstream manifest: 9 passed, 0 skipped, 0 failed (`bwcoercion`, `closure`,
   `gengc`, `goto`, `pm`, `strings` in portable mode, `tpack`, `utf8`, `vararg`).
 - Imported errors: all eight compiled-chunk comparisons (four programs,
@@ -74,11 +74,9 @@ fresh main chunks; `all.lua` also dumps/reloads some files and shares globals.
 
 | Result | Files |
 | --- | --- |
-| Exited 0 | `gc`, `calls`, `strings`, `tpack`, `gengc`, `constructs`, `cstack`, `nextvar`, `pm`, `utf8`, `events`, `vararg`, `closure`, `coroutine`, `goto`, `math`, `sort`, `bitwise`, `verybig` |
+| Exited 0 | `gc`, `calls`, `strings`, `literals`, `tpack`, `gengc`, `locals`, `constructs`, `cstack`, `nextvar`, `pm`, `utf8`, `events`, `vararg`, `closure`, `coroutine`, `goto`, `math`, `sort`, `bitwise`, `verybig` |
 | Skipped by the upstream portable flags or absence of testC | `main`, `code`, `api` (exit 0); `all.lua` does not invoke `big` in soft mode |
-| Debug or diagnostic differences | `db:412` (temporary slot count); `errors:399` via line 404 (line attribution for a multiline generic-for initializer); `attrib:67` (exact searcher message includes native module lookup) |
-| Host policy | `files:46` requests a write outside the configured roots; `literals:297` requests a process locale change |
-| Remaining behavior | `locals:969` expects a closer to yield during protected error unwinding. Closers can yield on normal scope exit and return. |
+| Implementation-specific assertions | `db:412` (temporary slot count); `errors:646`, called from line 650 (PUC Lua's syntax/register limit); `files:22`, called from line 291 (PUC Lua's 250-format limit for `io.lines`); `attrib:67` (exact error includes C module searchers absent in the portable profile) |
 
 `calls.lua` now passes its many-upvalue dump round trip: straight-line
 expression lowering reuses dead temporaries, keeping the Lua register file
@@ -88,6 +86,15 @@ and yields in operator/index metamethods; `events.lua` verifies shared
 metatables for primitive types. `80-proxy-and-yield.lua` adds focused
 differential coverage, including yielding closers with open results and
 message-handler ordering during unwinding.
+
+The original `locals.lua:969` case and the rest of unmodified `locals.lua`
+pass independently in portable mode on both runtimes. `81-unwinding-closers.lua`
+compares multiple yielding closers, the order in which they see replacement
+errors, `pcall` and `xpcall` result arity, resumption from different stack
+depths, and coroutine cleanup on `close` and `wrap`. For `literals.lua`,
+returning `nil` for unavailable locales lets its normal portability check
+skip locale-specific assertions. `files.lua` now gets past the permission
+failure, invalid mode checks, and direct `io.lines` iteration.
 
 ## Integration history
 

@@ -2072,8 +2072,9 @@ private:
         const std::uint32_t exit = new_block("");
         jump_to(loop, span);
         start_block(loop);
-        emit_safepoint(span);
-        emit_op(Op::call, span, static_cast<std::int32_t>(first_var),
+        const Span iterator_site{stmt.values.back()->span.end, stmt.values.back()->span.end};
+        emit_safepoint(iterator_site);
+        emit_op(Op::call, iterator_site, static_cast<std::int32_t>(first_var),
                 static_cast<std::int32_t>(r_f), static_cast<std::int32_t>(count), 2);
         const std::uint32_t exhausted = alloc_one();
         emit_op(Op::loadnil, span, static_cast<std::int32_t>(exhausted), 0, 0, 0);
@@ -2197,7 +2198,8 @@ private:
         emit_op(Op::closure, span, static_cast<std::int32_t>(value),
                 static_cast<std::int32_t>(proto), 0, 0);
         const std::string& field = stmt.has_method ? stmt.method : stmt.path.back();
-        emit_op(Op::setfield, Span{span.end, span.end}, static_cast<std::int32_t>(object),
+        const auto store_site = stmt.has_method ? span.begin : stmt.path_spans.back().begin;
+        emit_op(Op::setfield, Span{store_site, store_site}, static_cast<std::int32_t>(object),
                 static_cast<std::int32_t>(string_constant(field)),
                 static_cast<std::int32_t>(value), 0, std::move(object_name));
     }

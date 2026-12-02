@@ -164,8 +164,13 @@ int main() {
             "local f = assert(io.open(" + quote(path) + ", 'r'))\n"
             "local it, st = f:lines('*l')\n"
             "assert(type(it) == 'function')\n"
-            "assert(it(st, nil) == '1 2')\n"
+            "local number = f:lines('*n')\n"
+            "assert(st == nil and it() == '1 2' and number() == 3)\n"
             "f:close()\n"
+            "local read, state, control, handle = io.lines(" + quote(path) + ")\n"
+            "assert(state == nil and control == nil and io.type(handle) == 'file')\n"
+            "assert(read() == '1 2' and read() == '3 4' and read() == nil)\n"
+            "assert(io.type(handle) == 'closed file' and not pcall(read))\n"
             "return 1";
         CHECK(as_integer(execute(state, script)) == 1);
         // The `break` closing value is honoured: no handle remains open.

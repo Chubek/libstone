@@ -59,7 +59,8 @@ inline ResultList tonumber_fn(State&, std::span<const Value> args, Span where) {
 /// raises the message value itself (Lua's `assert` forwards to `error` with
 /// level 1, so a string gets a `source:line: ` prefix at the VM boundary).
 inline ResultList assert_fn(State&, std::span<const Value> args, Span where) {
-    if (args.empty() || !args[0].truthy()) {
+    if (args.empty()) detail::arg_error(where, "assert", 1, "value expected");
+    if (!args[0].truthy()) {
         if (args.size() > 1) throw LuaError(where, args[1], 1);
         throw LuaError(where, Value(std::string("assertion failed!")), 1);
     }

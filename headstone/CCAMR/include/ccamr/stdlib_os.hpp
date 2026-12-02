@@ -6,8 +6,7 @@
 /// `execute` needs the process capability but is then still refused because
 /// the hermetic consumer contract forbids subprocesses; `exit` is refused for
 /// the same reason and never terminates the host. `setlocale` reports the
-/// portable "C" locale and refuses changes. Every refusal is an explicit
-/// `StateError` with a stable message; nothing falls back silently.
+/// portable "C" locale and returns nil for unavailable locales.
 /// `date("*t")` and `time(table)` use the host calendar and runtime table
 /// storage, with `time(table)` writing back normalized fields.
 #include "diagnostic.hpp"
@@ -228,12 +227,15 @@ inline ResultList rename(State& state, std::span<const Value> args, Span where) 
 
 inline ResultList setlocale(State& state, std::span<const Value> args, Span where) {
     require_host_policy(state, where, "os.setlocale");
+    const auto category = detail::arg(args, 1).is_nil()
+        ? std::string("all") : detail::check_string(args, 1, "setlocale", where);
+    if (category != "all" && category != "collate" && category != "ctype" &&
+        category != "monetary" && category != "numeric" && category != "time")
+        detail::arg_error(where, "setlocale", 2, "invalid option '" + category + "'");
     if (args.empty() || args[0].is_nil()) return {Value("C")};
     const std::string locale = detail::check_string(args, 0, "setlocale", where);
     if (locale == "C" || locale == "POSIX" || locale.empty()) return {Value("C")};
-    throw StateError(ErrorKind::unsupported, where,
-                     "os.setlocale: changing the process locale is not supported (only the "
-                     "portable 'C' locale is reported)");
+    return {Value()};
 }
 
 inline ResultList tmpname(State& state, std::span<const Value>, Span where) {

@@ -322,7 +322,7 @@ seam, the frame/root restoration and the exact error-value semantics. Summary:
 
 - `pcall(f, ...)` -> `true, f(...)` or `false, err`, where `err` is the exact
   raised Lua value (string, table, nil, number, ...).
-- `xpcall(f, handler, ...)` calls `handler(err)` and returns every handler
+- `xpcall(f, handler, ...)` calls `handler(err)` and returns the first handler
   result; a failing handler yields exactly `false, "error in error handling"`.
 - `error(value, level)` and `assert(cond, value)` raise `ccamr::LuaError`, so
   non-string error values survive to a protected-call point unchanged.
@@ -333,8 +333,8 @@ seam, the frame/root restoration and the exact error-value semantics. Summary:
   runtime errors are all converted to catchable Lua strings at the boundary.
 - A Lua body inside `pcall`/`xpcall` is resumable and may yield any number of
   times; the protected record is restored across each suspension. An
-  `xpcall` handler may also yield here, whereas Lua 5.4 reports
-  `error in error handling` (documented divergence).
+  `xpcall` message handler cannot yield; a yield attempt is an error in
+  error handling.
 - `error(value, level)` levels 0/1/2/... are applied against the live frame
   chain, matching Lua: only string values get a `source:line: ` prefix, a
   native boundary consumes a level without source, a level past the outermost
@@ -343,8 +343,9 @@ seam, the frame/root restoration and the exact error-value semantics. Summary:
 - `__close` handlers are unwound before pcall returns `false, err`; a failing
   handler replaces the error. Nested order and error replacement are covered
   by `tests/close_unwind_test.cpp`.
-- The remaining `xpcall` divergence is that every handler result is returned
-  (Lua keeps the first; a handler returning nothing produces one `nil`).
+- Closers may yield during protected unwinding inside a coroutine. An
+  unprotected error from `coroutine.resume` leaves its closers pending until
+  `coroutine.close`; `coroutine.wrap` closes before propagating the error.
 
 ## Coroutines (`coroutine`)
 

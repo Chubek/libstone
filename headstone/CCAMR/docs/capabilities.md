@@ -107,6 +107,8 @@ package.loadlib: native module capability denied by host policy
 `max_bytes`/`max_open_files` use `ErrorKind::limit` (the capability exists, the
 request is too big). Open/seek/format misuse raises a plain `Error` (runtime),
 matching Lua's `luaL_error` shape. Nothing is silently downgraded.
+With I/O enabled, an `io.open` path outside the allowed roots returns
+`nil, message, EACCES` without opening the path.
 
 ### The sandbox rule
 
@@ -220,16 +222,17 @@ Honest limits:
 | `os.getenv` | env | `nil` when unset; names with `=` rejected |
 | `os.remove`, `os.tmpname` | io + write root | `true` / `nil, message`; deterministic free name |
 | `os.rename` | write roots for both paths | `true` / `nil, message` |
-| `os.setlocale` | — | reports `"C"`; locale changes refused |
+| `os.setlocale` | — | reports `"C"`; unavailable locales return `nil`, with no process locale change |
 | `os.execute`, `os.exit` | process | capability gate, then **always refused**: hermetic |
 
 ## `package` and `require`
 
 - `package.searchpath(name, path, sep, rep)` filters templates by the read
   roots **before** any existence probe; missing entries return `nil, message`.
-- `require(name)` consults its cache, then the preload registry, then
-  `package.path`. The VM compiles and executes verified Lua source modules
-  under the module capability, read roots, and configured size limits.
+- `require(name)` consults its cache, then calls `package.searchers` in order.
+  Custom searchers can supply a loader and its loader data or report a miss.
+  The default preload and source searchers consult the preload registry
+  and `package.path`; source modules honor capabilities and limits.
 - `load` takes a text string or reader. `loadfile` and `dofile` read regular
   files under the I/O capability and read roots. An omitted or nil filename
   reads `HostPolicy::chunk_stdin` (also available on `HostCapabilities`) with
@@ -237,8 +240,7 @@ Honest limits:
   No process stdin is implicitly available; `io.input` does not redirect chunk loading.
 - `package.loadlib(libname, funcname)` exists only to deny: capability first,
   then "no dynamic loader". Native C modules are never loaded.
-- The VM publishes `package.loaded` and `package.preload` as rooted Lua
-  tables. Custom `package.searchers` are unsupported.
+- The VM publishes `package.loaded` and `package.preload` as rooted Lua tables.
 
 ## `coroutine`
 
@@ -353,8 +355,6 @@ g++ -std=c++17 -Iinclude -Wall -Wextra -Wpedantic -Werror \
 ## Not done (explicit, never silent)
 
 - `io.popen`, subprocess execution, process exit (refused, never emulated).
-- Lua-closure-based `io.lines` captures.
-- Custom `package.searchers`.
 - Native C module loading, subprocess execution, process exit.
 - Generational/incremental GC tuning that matches Lua's schedule, and
   concurrent GC: both modes exist, but ages, work units and adaptive fallback

@@ -120,6 +120,10 @@ struct ProtectedFrame {
     std::size_t base = 0;        ///< frame count where the protected body starts
     ResultSink outer_sink{};     ///< where `{ok, ...}` / `{false, err}` must go
     Value handler{};             ///< xpcall message handler (nil for pcall)
+    Value function{};
+    diagnostic_detail::Name name{};
+    Value error{};
+    bool unwinding = false;
     Span where{};                ///< call-site span for the handler call
     bool calling = false;       ///< push_call has not returned from this native yet
     /// Body/handler results. A std::deque-owned record gives this vector a
@@ -243,7 +247,8 @@ public:
     /// body was a native. A yield propagates out with the record intact.
     void start_protected_call(const Value& fn, std::vector<Value> args,
                               const ResultSink& outer, Span where,
-                              const Value& handler);
+                              const Value& handler, const Value& function,
+                              const diagnostic_detail::Name* name);
     /// Completes every record whose body has returned, innermost first.
     void complete_protections();
     /// Turns the in-flight exception into a Lua error value and routes it to
@@ -252,6 +257,7 @@ public:
     /// Applies an error value to `rec`: runs the xpcall handler or delivers
     /// `false, err` to the enclosing sink.
     void protected_failure(ProtectedFrame& rec, Value error);
+    void step_unwind(ProtectedFrame& rec);
     /// Converts a `LuaError` to the Lua error value a protected call returns,
     /// applying `error`'s level by walking the *live* frame chain (call this
     /// before any frames are dropped).
@@ -340,6 +346,7 @@ private:
     void register_multi_natives();
     Value make_native(NativeFn fn, std::string_view name);
     Value make_multi_native(NativeMultiFn fn, std::string_view name);
+    Value capture_native(const Value& function, std::span<const Value> captures);
     Value make_closure(std::uint32_t proto_index, std::vector<std::shared_ptr<UpvalueCell>> cells,
                        std::shared_ptr<const Program> owned = {});
     ValueList load_chunk(std::span<const Value> args, Span where);
@@ -353,6 +360,7 @@ private:
     static ValueList dofile_native(State&, std::span<const Value>, Span);
     Value dofile_chunk(std::span<const Value> args, Span where);
     ValueList require_chunk(std::span<const Value> args, Span where);
+    ValueList search_module_path(std::span<const Value> args, Span where, bool native);
 
     std::shared_ptr<UpvalueCell> new_cell(Value value);
 
@@ -1261,7 +1269,7 @@ inline void Machine::install_globals() {
     }
     static constexpr const char* kRegistryValues[] = {
         "_VERSION",     "math.huge",    "math.pi",         "math.maxinteger",
-        "math.mininteger", "utf8.charpattern", "package.config", "package.searchers"};
+        "math.mininteger", "utf8.charpattern", "package.config"};
     for (const char* name : kRegistryValues) {
         const Value* value = state_->find_value(name);
         if (value != nullptr) put(name, *value);
@@ -1283,6 +1291,28 @@ inline void Machine::install_globals() {
     heap_.register_root(&package_preload_);
     put("package.loaded", package_loaded_);
     put("package.preload", package_preload_);
+    {
+        GcRoot searchers(heap_, heap_.make_table());
+        auto& list = table_for(searchers.value(), {});
+        list.raw_set_int(1, make_multi_native(
+            [](State& state, std::span<const Value> args, Span where) -> ValueList {
+                auto& machine = *vm_current_machine(state);
+                const auto name = stdlib::detail::check_string(args, 0, "searcher", where);
+                const auto loader = machine.table_for(machine.package_preload_, where).raw_get(Value(name));
+                if (!loader.is_nil()) return {loader, Value(":preload:")};
+                return {Value("no field package.preload['" + name + "']")};
+            }, "package.preload searcher"));
+        list.raw_set_int(2, make_multi_native(
+            [](State& state, std::span<const Value> args, Span where) {
+                return vm_current_machine(state)->search_module_path(args, where, false);
+            }, "package.path searcher"));
+        if (state_->capabilities().native_modules)
+            list.raw_set_int(3, make_multi_native(
+                [](State& state, std::span<const Value> args, Span where) {
+                    return vm_current_machine(state)->search_module_path(args, where, true);
+                }, "package.cpath searcher"));
+        put("package.searchers", searchers.value());
+    }
     lua_registry_ = heap_.make_table();
     heap_.register_root(&lua_registry_);
     auto* registry = table_of(lua_registry_);
@@ -1544,39 +1574,57 @@ inline ValueList Machine::require_chunk(std::span<const Value> args, Span where)
                                                               host->truthy())
             return {*host};
     }
-    Value loader = table_for(package_preload_, where).raw_get(key);
-    Value loader_data(":preload:");
-    if (!is_function(loader)) {
-        const Value path_value = table_for(package_, where).raw_get(Value("path"));
-        const auto* path = path_value.as_string();
-        if (path == nullptr) fail(where, "'package.path' must be a string");
-        if (path->size() > 65536) fail_limit(where, "package.path exceeds byte limit");
-        std::string found;
-        std::string message;
-        if (!searchpath(*state_, name, *path, ".", "/", found, message)) {
-            if (state_->capabilities().native_modules) {
-                const Value cpath = table_for(package_, where).raw_get(Value("cpath"));
-                const auto* templates = cpath.as_string();
-                if (templates != nullptr && templates->size() <= 65536 &&
-                    searchpath(*state_, name, *templates, ".", "/", found, message))
-                    raise(ErrorKind::unsupported, where, "require: native C modules are unsupported");
+    GcRoot searchers(heap_, table_for(package_, where).raw_get(Value("searchers")));
+    auto* list = table_of(searchers.value());
+    if (!list) fail(where, "'package.searchers' must be a table");
+    std::string misses = "module '" + name + "' not found:";
+    for (std::int64_t index = 1;; ++index) {
+        Value searcher = list->raw_get(Value(index));
+        if (searcher.is_nil()) fail(where, std::move(misses));
+        tick(where);
+        std::vector<Value> search_args{key};
+        resolve_lua_callee(searcher, search_args, {}, where);
+        auto found = call_captured(searcher, std::move(search_args), where);
+        if (found.empty()) continue;
+        if (is_function(found.front())) {
+            found.resize(2);
+            GcRootScope loader_roots(heap_, found);
+            const auto results = call_captured(found[0], {key, found[1]}, where);
+            Value module = results.empty() ? Value() : results.front();
+            if (module.is_nil()) {
+                module = loaded.raw_get(key);
+                if (module.is_nil()) module = Value(true);
             }
-            fail(where, "module '" + name + "' not found:\n\t" + message);
+            loaded.raw_set(key, module, where);
+            return {module, found[1]};
         }
-        const ValueList compiled = compile_file(found, "t", globals_, where);
-        if (compiled[0].is_nil()) throw LuaError(where, compiled[1], 0);
-        loader = compiled[0];
-        loader_data = Value(found);
+        if (const auto* miss = found.front().as_string()) {
+            constexpr std::size_t max_diagnostic = 1u << 20;
+            if (misses.size() > max_diagnostic - 2 ||
+                miss->size() > max_diagnostic - misses.size() - 2)
+                fail_limit(where, "module search diagnostics exceed byte limit");
+            misses += "\n\t" + *miss;
+        }
     }
-    GcRoot loader_root(heap_, loader);
-    const auto results = call_captured(loader, {key, loader_data}, where);
-    Value module = results.empty() ? Value() : results.front();
-    if (module.is_nil()) {
-        module = loaded.raw_get(key);
-        if (module.is_nil()) module = Value(true);
-    }
-    loaded.raw_set(key, module, where);
-    return {module, loader_data};
+}
+
+inline ValueList Machine::search_module_path(std::span<const Value> args, Span where, bool native) {
+    stdlib::require_modules(*state_, where, "require");
+    if (native && !state_->capabilities().native_modules)
+        raise(ErrorKind::unsupported, where, "require: native module capability denied by host policy");
+    const auto name = stdlib::detail::check_string(args, 0, "searcher", where);
+    const char* field = native ? "cpath" : "path";
+    const Value path_value = table_for(package_, where).raw_get(Value(field));
+    const auto* path = path_value.as_string();
+    if (!path) fail(where, "'package." + std::string(field) + "' must be a string");
+    if (path->size() > 65536) fail_limit(where, "package search path exceeds byte limit");
+    std::string found, message;
+    if (!stdlib::package::searchpath(*state_, name, *path, ".", "/", found, message))
+        return {Value(std::move(message))};
+    if (native) raise(ErrorKind::unsupported, where, "require: native C modules are unsupported");
+    const ValueList compiled = compile_file(found, "t", globals_, where);
+    if (compiled[0].is_nil()) throw LuaError(where, compiled[1], 0);
+    return {compiled[0], Value(std::move(found))};
 }
 
 inline void Machine::install_loading_seams() {
@@ -1685,6 +1733,7 @@ inline Machine::DebugLevel Machine::debug_level(std::int64_t level) const {
     for (std::size_t index = frames_.size(); index > floor;) {
         --index;
         CallFrame& frame = *frames_[index];
+        if (frame.unwinding) continue;
         if (--remaining == 0) {
             out.kind = DebugLevel::Kind::lua;
             out.frame = &frame;
@@ -1910,6 +1959,16 @@ inline ValueList Machine::debug_getinfo(const Value& thread, const Value& subjec
     return out;
 }
 
+inline Value Machine::capture_native(const Value& function, std::span<const Value> captures) {
+    GcRootScope roots(heap_, captures.data(), captures.size());
+    GcRoot value(heap_, heap_.make_function());
+    auto* closure = as_function_object(value.value());
+    closure->prototype = as_function_object(function)->prototype;
+    for (const auto& capture : captures) closure->shared_upvalues.push_back(new_cell(capture));
+    heap_.account_allocation(closure->memory_bytes() - closure->accounted_bytes());
+    return value.value();
+}
+
 inline void Machine::install_library_seams() {
     // A multi-only seam is internal to the library registry and not published
     // as a Lua global. Terms and callbacks are rooted by this VM alone.
@@ -2048,13 +2107,16 @@ inline void Machine::install_library_seams() {
             auto* machine = vm_current_machine(state);
             if (machine == nullptr || args.size() != 1)
                 raise(ErrorKind::unsupported, where, "gmatch: no attached VM iterator state");
-            Value value = machine->heap_.make_function();
-            auto* closure = as_function_object(value);
             const Value& iterator = machine->hidden_natives_.at(native_seams::kIterGmatch);
-            closure->prototype = as_function_object(iterator)->prototype;
-            closure->shared_upvalues.push_back(machine->new_cell(args[0]));
-            machine->heap_.account_allocation(closure->memory_bytes() - closure->accounted_bytes());
-            return {value};
+            return {machine->capture_native(iterator, args)};
+        });
+    state_->register_multi_function(stdlib::io::detail::kLinesClosure,
+        [](State& state, std::span<const Value> args, Span where) -> ValueList {
+            auto* machine = vm_current_machine(state);
+            const auto iterator = stdlib::io::methods::method_value(state, stdlib::io::methods::kLinesIter);
+            if (!machine || !is_function(iterator))
+                raise(ErrorKind::unsupported, where, "io.lines: iterator seam missing");
+            return {machine->capture_native(iterator, args)};
         });
     // Protected calls are a VM seam, not a pure-library function: catching an
     // error needs the live frame chain to apply `error`'s level and to restore
@@ -2417,13 +2479,15 @@ inline void Machine::push_call(const Value& fn, std::vector<Value> args, ResultS
                 const Value handler = want_xpcall ? args[1] : Value();
                 std::vector<Value> body(args.begin() + (want_xpcall ? 2 : 1), args.end());
                 start_protected_call(body_fn, std::move(body), sink, where,
-                                     handler);
+                                     handler, fn, call_name);
                 return;
             }
             // A native can call back into Lua and run GC after the caller has
             // detached open arguments from its frame (e.g. print(t, f())).
-            if (multi->second == &vm_detail::iter_gmatch_native && !object->shared_upvalues.empty())
-                args.assign(1, object->shared_upvalues.front()->get());
+            if (!object->shared_upvalues.empty()) {
+                args.clear();
+                for (const auto& capture : object->shared_upvalues) args.push_back(capture->get());
+            }
             const auto native_function = multi->second;
             GcRootScope argument_roots(heap_, args);
             argument_roots.push(&fn, 1);
@@ -2824,7 +2888,8 @@ inline ProtectedCallOutcome Machine::protected_call(const Value& fn, std::vector
 
 inline void Machine::start_protected_call(const Value& fn, std::vector<Value> args,
                                            const ResultSink& outer, Span where,
-                                           const Value& handler) {
+                                           const Value& handler, const Value& function,
+                                           const diagnostic_detail::Name* name) {
     CoroutineState& co = *active_coroutine_;
     co.protections.push_back(ProtectedFrame{});
     ProtectedFrame& rec = co.protections.back();
@@ -2832,6 +2897,10 @@ inline void Machine::start_protected_call(const Value& fn, std::vector<Value> ar
     rec.outer_sink = outer;
     rec.where = where;
     rec.handler = handler;
+    rec.function = function;
+    if (name) rec.name = *name;
+    heap_.upvalue_write_barrier(handler);
+    heap_.upvalue_write_barrier(function);
     Value callee = fn;
     std::vector<Value> call_args = std::move(args);
     ResultSink sink;
@@ -2855,6 +2924,7 @@ inline void Machine::start_protected_call(const Value& fn, std::vector<Value> ar
         rec.calling = false;
         push_from_native_ = false;
         if (!handle_protected_failure(rec.base)) throw;
+        complete_protections();
         return;
     }
     rec.calling = false;
@@ -2941,7 +3011,10 @@ inline void Machine::run_until(std::size_t base) {
     } exit{dispatcher_depth_};
     while (frames_.size() > base) {
         try {
-            step();
+            if (frames_.back()->unwinding)
+                step_unwind(active_coroutine_->protections.back());
+            else
+                step();
         } catch (const YieldSignal&) {
             // Suspension keeps the frame vector and the protected records; the
             // coroutine boundary parks both.
@@ -2984,14 +3057,35 @@ inline bool Machine::handle_protected_failure(std::size_t floor) {
 
 inline void Machine::protected_failure(ProtectedFrame& rec, Value error) {
     rec.calling = true;
-    error = handle_error(rec.handler, std::move(error), rec.where);
-    unwind_to(rec.base, error, nullptr, rec.handler, rec.where);
-    std::vector<Value> out;
-    out.push_back(Value(false));
-    out.push_back(std::move(error));
-    const ResultSink outer = rec.outer_sink;
-    active_coroutine_->protections.pop_back();
-    deliver(outer, std::move(out));
+    rec.error = handle_error(rec.handler, std::move(error), rec.where);
+    heap_.upvalue_write_barrier(rec.error);
+    rec.calling = false;
+    rec.unwinding = true;
+    for (auto index = frames_.size(); index > rec.base;) {
+        auto& frame = *frames_[--index];
+        if (frame.unwinding) break;
+        frame.unwinding = true;
+    }
+}
+
+inline void Machine::step_unwind(ProtectedFrame& rec) {
+    auto& frame = *frames_.back();
+    frame.close_upvalues(0);
+    if (frame.to_be_closed.empty()) {
+        unregister_frame_roots(frame);
+        frames_.pop_back();
+        return;
+    }
+    // Remove the slot before calling it: a yield or error must not retry it.
+    const Value value = frame.read_slot(frame.to_be_closed.back());
+    frame.to_be_closed.pop_back();
+    Value callee = metamethod_raw(*this, value, MetaEvent::close);
+    std::vector<Value> args{value, rec.error};
+    static const diagnostic_detail::Name close_name{diagnostic_detail::NameKind::metamethod, "close"};
+    resolve_lua_callee(callee, args, close_name, rec.where);
+    NativeScope scope(*this, *as_function_object(rec.function)->prototype, &rec.name, rec.function);
+    push_from_native_ = true;
+    push_call(callee, std::move(args), ResultSink{&frame, nullptr, 0, 0, true}, rec.where);
 }
 
 inline void Machine::complete_protections() {
@@ -3000,8 +3094,9 @@ inline void Machine::complete_protections() {
     while (!records.empty() && !records.back().calling && frames_.size() == records.back().base) {
         ProtectedFrame& rec = records.back();
         std::vector<Value> out;
-        out.push_back(Value(true));
-        for (Value& value : rec.collected) out.push_back(std::move(value));
+        out.push_back(Value(!rec.unwinding));
+        if (rec.unwinding) out.push_back(std::move(rec.error));
+        else for (Value& value : rec.collected) out.push_back(std::move(value));
         const ResultSink outer = rec.outer_sink;
         records.pop_back();
         deliver(outer, std::move(out));
@@ -3868,6 +3963,8 @@ inline Value Machine::create_coroutine(const Value& function, Span where) {
         }
         for (const auto& protection : state.protections) {
             visit(heap, protection.handler);
+            visit(heap, protection.function);
+            visit(heap, protection.error);
             for (const Value& v : protection.collected) visit(heap, v);
         }
     };
@@ -3880,6 +3977,7 @@ inline bool Machine::close_suspended(CoroutineState& co, const Value& handler_er
                                     Value& error_out) {
     bool ok = true;
     Value current = handler_error;
+    GcRootScope error_root(heap_, &current, 1);
     for (auto it = co.suspended.rbegin(); it != co.suspended.rend(); ++it) {
         CallFrame& frame = **it;
         const std::size_t base = frames_.size();
@@ -3925,6 +4023,7 @@ inline std::vector<Value> Machine::resume_coroutine_inner(CoroutineState& co,
     }
     for (auto& frame : co.suspended) frames_.push_back(std::move(frame));
     co.suspended.clear();
+    for (auto& protection : co.protections) protection.base += base;
     co.frame_base = base;
     active_coroutine_ = &co;
     co.running = true;
@@ -3958,6 +4057,7 @@ inline std::vector<Value> Machine::resume_coroutine_inner(CoroutineState& co,
         run_until(base);
         complete_protections();
     } catch (const YieldSignal& signal) {
+        for (auto& protection : co.protections) protection.base -= base;
         co.pending_delivery = pending_delivery_;
         co.pending_sink = pending_sink_;
         // `suspended` is bottom-to-top so that resuming restores the ordinary
@@ -4000,14 +4100,13 @@ inline std::vector<Value> Machine::resume_coroutine_inner(CoroutineState& co,
         // call order; a yield inside a callee must not promote it above its
         // caller.
         while (frames_.size() > base) {
+            unregister_frame_roots(*frames_.back());
             co.suspended.insert(co.suspended.begin(), std::move(frames_.back()));
             frames_.pop_back();
         }
-        co.protections.clear();
-        Value close_error;
-        const bool closed = close_suspended(co, error_value, close_error);
         co.failed = true;
-        co.last_error = closed ? error_value : close_error;
+        co.last_error = std::move(error_value);
+        heap_.upvalue_write_barrier(co.last_error);
         co.running = false;
         co.dead = true;
         co.function = Value();
@@ -4046,7 +4145,13 @@ inline std::vector<Value> Machine::resume_coroutine_inner(CoroutineState& co,
 
 inline std::vector<Value> Machine::wrapper_call(CoroutineState& co, std::vector<Value> args,
                                                Span where) {
-    return resume_coroutine_inner(co, std::move(args), where);
+    try {
+        return resume_coroutine_inner(co, std::move(args), where);
+    } catch (...) {
+        if (!co.failed) throw;
+        const auto closed = coroutine_close_results(co.thread_value, where);
+        throw LuaError(where, closed[1], 1);
+    }
 }
 
 inline ValueList Machine::resume_coroutine_results(const Value& thread, const Value* args,
@@ -4149,26 +4254,38 @@ inline ValueList Machine::coroutine_close_results(const Value& thread, Span wher
     }
     if (co->running) throw Error(where, "cannot close a running coroutine");
     if (co->normal) throw Error(where, "cannot close a normal coroutine");
-    if (co->dead) {
-        out.push_back(Value(!co->failed));
-        if (co->failed) {
-            out.push_back(co->last_error);
-            co->failed = false;
-            co->last_error = Value();
-        }
-        return out;
-    }
+    if (co->dead && !co->failed) return {Value(true)};
     GcRoot closing_thread(heap_, thread);
-    Value error;
+    Value error = co->last_error;
     // A handler may call resume or close on this thread. It must not be
     // allowed to move or clear the suspended frames being unwound.
     co->running = true;
     struct FinishClose {
         CoroutineState& thread;
-        ~FinishClose() { thread.running = false; }
-    } finish_close{*co};
-    const bool closed = close_suspended(*co, Value(), error);
+        CoroutineState*& active;
+        CoroutineState* previous;
+        ~FinishClose() {
+            --thread.native_callbacks;
+            thread.running = false;
+            active = previous;
+            if (previous) {
+                previous->running = true;
+                previous->normal = false;
+            }
+        }
+    } finish_close{*co, active_coroutine_, active_coroutine_};
+    if (active_coroutine_) {
+        active_coroutine_->running = false;
+        active_coroutine_->normal = true;
+    }
+    active_coroutine_ = co;
+    co->frame_base = frames_.size();
+    ++co->native_callbacks;
     co->protections.clear();
+    const bool closed = close_suspended(*co, error, error);
+    const bool failed = co->failed || !closed;
+    co->failed = false;
+    co->last_error = Value();
     co->dead = true;
     co->started = true;
     co->pending_delivery = false;
@@ -4176,7 +4293,7 @@ inline ValueList Machine::coroutine_close_results(const Value& thread, Span wher
     co->normal = false;
     co->function = Value();
     if (object != nullptr) object->dead = true;
-    if (!closed) {
+    if (failed) {
         out.push_back(Value(false));
         out.push_back(error);
         return out;

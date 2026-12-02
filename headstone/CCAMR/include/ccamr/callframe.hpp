@@ -88,6 +88,7 @@ struct CallFrame {
     bool tail_call = false;
     bool returning_from_native_tail = false;
     bool closing_instruction = false;  ///< revisit an instruction after its closer returns
+    bool unwinding = false;  ///< run remaining closers instead of executing bytecode
     /// Name the native call used to reach this frame when it was entered from a
     /// native (C) boundary. That boundary is one level of Lua's stack, and Lua
     /// takes its `name`/`namewhat` from the calling instruction, which is the
