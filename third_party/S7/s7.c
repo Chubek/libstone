@@ -73643,7 +73643,7 @@ s7_scheme *s7_init(void)
   s7_pointer sym;
   static bool already_inited = false;
 
-#ifndef _MSC_VER
+#if !defined(_MSC_VER) && !defined(S7_KEEP_HOST_LOCALE)
   setlocale(LC_NUMERIC, "C"); /* use decimal point in floats */
 #endif
 
