@@ -138,6 +138,91 @@ def comparison_cli(driver, example, scratch):
     assert folded["passes"] == [{"pass": "const-fold", "changed": 1}], folded
     assert len(folded["candidate"]["blocks"][0]["instructions"]) == 6, folded
 
+    catalogue = contracts / "ssa.catalogue.json"
+    original_catalogue = catalogue.read_bytes()
+    combined = rewrite(catalogue, "const-prop", "algebraic", "cse", "copy-prop", "rooted-dce")
+    assert set(combined) == {"kind", "name", "rule", "status", "removed", "passes",
+                             "source_diagnostics", "candidate_diagnostics", "result", "candidate"}, combined
+    assert combined["rule"] == "const-prop,algebraic,cse,copy-prop,rooted-dce", combined
+    assert combined["status"] == "proved" and combined["result"]["verdict"] == "proved", combined
+    assert not combined["source_diagnostics"] and not combined["candidate_diagnostics"], combined
+    assert combined["removed"] == 6 and combined["passes"] == [
+        {"pass": "const-prop", "changed": 2},
+        {"pass": "algebraic", "changed": 2},
+        {"pass": "cse", "changed": 1},
+        {"pass": "copy-prop", "changed": 3},
+        {"pass": "rooted-dce", "changed": 2},
+    ], combined
+    assert combined["candidate"]["blocks"][0]["instructions"] == [
+        {"op": "add", "result": "first", "type": "i8", "args": ["x", {"imm": 2, "type": "i8"}]},
+        {"op": "add", "result": "sum", "type": "i8", "args": ["first", "first"]},
+        {"op": "ret", "args": ["sum"]},
+    ], combined
+    assert catalogue.read_bytes() == original_catalogue
+    combined_path = contracts / "ssa.catalogue-optimized.json"
+    combined_path.write_text(json.dumps(combined["candidate"]), encoding="utf-8")
+    report(compare(catalogue, combined_path), "proved")
+    noop = rewrite(combined_path, "const-prop", "algebraic", "cse")
+    assert noop["status"] == "unchanged" and noop["candidate"] is None, noop
+    assert noop["result"] is None and noop["removed"] == 0 and noop["passes"] == [
+        {"pass": "const-prop", "changed": 0},
+        {"pass": "algebraic", "changed": 0},
+        {"pass": "cse", "changed": 0},
+    ], noop
+    combined_path.unlink()
+
+    # Applicable and inapplicable passes retain their requested positions.
+    partial = rewrite(source, "const-prop", "algebraic", "cse", "const-fold")
+    assert partial["status"] == "proved" and partial["result"]["verdict"] == "proved", partial
+    assert partial["removed"] == 0 and partial["passes"] == [
+        {"pass": "const-prop", "changed": 0},
+        {"pass": "algebraic", "changed": 1},
+        {"pass": "cse", "changed": 0},
+        {"pass": "const-fold", "changed": 0},
+    ], partial
+    assert partial["candidate"]["blocks"][0]["instructions"][0]["op"] == "copy", partial
+
+    # A supported program can exhaust the final proof's fixed work budget.
+    # No proof settings or guards are changed to obtain this unknown verdict.
+    proof_budget = contracts / "ssa.proof-budget.json"
+    instructions = [
+        {"op": "const", "result": "dead", "type": "i8", "args": [{"imm": 9, "type": "i8"}]},
+        {"op": "add", "result": "v0", "type": "i8", "args": ["x", "y"]},
+    ]
+    for i in range(1, 51):
+        instructions.append({"op": "add", "result": f"v{i}", "type": "i8",
+                             "args": [f"v{i-1}", {"imm": 1, "type": "i8"}]})
+    instructions.extend([
+        {"op": "add", "result": "result", "type": "i8", "args": ["v50", {"imm": 0, "type": "i8"}]},
+        {"op": "ret", "args": ["result"]},
+    ])
+    proof_budget.write_text(json.dumps({
+        "protocol": "dynamo.ssa-program.v1", "ir": "gssa", "entry": "entry",
+        "parameters": [{"id": "x", "type": "i8"}, {"id": "y", "type": "i8"}],
+        "blocks": [{"id": "entry", "instructions": instructions}],
+    }), encoding="utf-8")
+    exhausted = rewrite(proof_budget, "const-prop", "algebraic", "cse", "copy-prop", "rooted-dce", status=1)
+    assert exhausted["status"] == "rejected" and exhausted["candidate"] is None, exhausted
+    assert exhausted["result"]["verdict"] == "unknown" and exhausted["removed"] == 0, exhausted
+    assert exhausted["result"]["engine"] == "headstone/SMTLIB2", exhausted
+    assert not exhausted["source_diagnostics"] and not exhausted["candidate_diagnostics"], exhausted
+    assert exhausted["passes"] == [
+        {"pass": "const-prop", "changed": 0},
+        {"pass": "algebraic", "changed": 1},
+        {"pass": "cse", "changed": 0},
+        {"pass": "copy-prop", "changed": 1},
+        {"pass": "rooted-dce", "changed": 1},
+    ], exhausted
+    proof_budget.unlink()
+
+    # Both the general usage and verify-specific help list every new pass.
+    for args in (("--help",), ("verify", "--help")):
+        help_result = subprocess.run([driver, *args], cwd=cwd, env=env,
+                                     capture_output=True, text=True, timeout=30)
+        assert help_result.returncode == 0, help_result
+        for name in ("const-prop", "algebraic", "cse"):
+            assert name in help_result.stdout, help_result
+
     run("--program", optimize, "--rewrite", "const-fold,no-such-pass", project,
         status=2, errors=("no-such-pass",))
     run("--program", optimize, "--rewrite", "", project,

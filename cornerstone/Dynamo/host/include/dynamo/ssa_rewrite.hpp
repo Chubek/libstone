@@ -34,7 +34,7 @@ struct SsaRewriteResult {
 };
 
 // The pass names `rewrite_ssa_pipeline` accepts, in a stable order:
-// rooted-dce, const-fold, copy-prop.
+// rooted-dce, const-fold, copy-prop, const-prop, algebraic, cse.
 std::span<const std::string_view> ssa_rewrite_pass_names();
 
 bool is_ssa_rewrite_pass(std::string_view name);

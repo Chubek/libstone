@@ -12,6 +12,7 @@
 #include <optional>
 #include <set>
 #include <stdexcept>
+#include <tuple>
 #include <utility>
 
 namespace dynamo {
@@ -112,13 +113,129 @@ PassResult fold_constants(const SsaProgram &program) {
     return out;
 }
 
+// Every ordinary argument position in the verified subset accepts a typed
+// immediate. Phi inputs are edge uses, so they are deliberately left alone.
+PassResult propagate_constants(const SsaProgram &program) {
+    PassResult out{program, 0, 0, {}};
+    for (auto &block : out.program.blocks) {
+        std::map<std::string, SsaOperand> known;
+        for (auto &inst : block.instructions) {
+            bool changed = false;
+            for (auto &arg : inst.args) {
+                if (const auto *name = std::get_if<std::string>(&arg.value)) {
+                    if (const auto found = known.find(*name); found != known.end()) {
+                        arg = found->second;
+                        changed = true;
+                    }
+                }
+            }
+            if (changed)
+                ++out.changed;
+            if (inst.op == "const" && inst.result && inst.args.size() == 1)
+                known.emplace(*inst.result, inst.args.front());
+        }
+    }
+    return out;
+}
+
+bool identical(const SsaOperand &lhs, const SsaOperand &rhs) {
+    return lhs.value == rhs.value && lhs.type == rhs.type;
+}
+
+// The input is already type-checked. Modular arithmetic has these identities
+// at every supported width, and these pure, total operations cannot trap.
+PassResult simplify_algebra(const SsaProgram &program) {
+    PassResult out{program, 0, 0, {}};
+    for (auto &block : out.program.blocks) {
+        for (auto &inst : block.instructions) {
+            if (!inst.result || !inst.type || inst.args.size() != 2)
+                continue;
+            if (inst.op == "eq" && *inst.type == "i1" &&
+                identical(inst.args[0], inst.args[1])) {
+                inst.op = "const";
+                inst.args.assign(1, SsaOperand{std::int64_t{1}, "i1"});
+            } else {
+                const auto rhs = literal(inst.args[1]);
+                if (!bit_width(*inst.type) || !rhs || inst.args[1].type != *inst.type)
+                    continue;
+                if (((inst.op == "add" || inst.op == "sub") && *rhs == 0) ||
+                    (inst.op == "mul" && *rhs == 1)) {
+                    inst.op = "copy";
+                    inst.args.resize(1);
+                } else if (inst.op == "mul" && *rhs == 0) {
+                    inst.op = "const";
+                    inst.args.assign(1, SsaOperand{std::int64_t{0}, *inst.type});
+                } else {
+                    continue;
+                }
+            }
+            ++out.changed;
+        }
+    }
+    return out;
+}
+
+using Substitutions = std::map<std::string, SsaOperand>;
+
+SsaOperand substitute(SsaOperand operand, const Substitutions &substitutions) {
+    std::set<std::string> seen;
+    while (const auto *name = std::get_if<std::string>(&operand.value)) {
+        const auto found = substitutions.find(*name);
+        if (found == substitutions.end() || !seen.insert(*name).second)
+            break;
+        operand = found->second;
+    }
+    return operand;
+}
+
+// Match only pure ordinary expressions with identical ordered operands. The
+// earlier result dominates the duplicate and therefore all of its uses, even
+// uses in other blocks or on phi edges. Only matching is block-local.
+PassResult eliminate_common_expressions(const SsaProgram &program) {
+    PassResult out{program, 0, 0, {}};
+    using OperandKey = std::pair<decltype(SsaOperand::value), std::string>;
+    using Expression = std::tuple<std::string, std::string, std::vector<OperandKey>>;
+    Substitutions duplicates;
+    for (auto &block : out.program.blocks) {
+        std::map<Expression, std::string> expressions;
+        for (const auto &inst : block.instructions) {
+            if (!inst.result || !inst.type ||
+                (inst.op != "const" && inst.op != "copy" && inst.op != "add" &&
+                 inst.op != "sub" && inst.op != "mul" && inst.op != "eq"))
+                continue;
+            std::vector<OperandKey> operands;
+            for (const auto &arg : inst.args)
+                operands.emplace_back(arg.value, arg.type);
+            const auto [earlier, inserted] = expressions.emplace(
+                Expression{inst.op, *inst.type, std::move(operands)}, *inst.result);
+            if (!inserted)
+                duplicates.emplace(*inst.result, SsaOperand{earlier->second, {}});
+        }
+        const auto before = block.instructions.size();
+        std::erase_if(block.instructions, [&duplicates](const SsaInstruction &inst) {
+            return inst.result && duplicates.contains(*inst.result);
+        });
+        out.removed += before - block.instructions.size();
+    }
+    out.changed = out.removed;
+    for (auto &block : out.program.blocks) {
+        for (auto &inst : block.instructions) {
+            for (auto &arg : inst.args)
+                arg = substitute(std::move(arg), duplicates);
+            for (auto &incoming : inst.incoming)
+                incoming.value = substitute(std::move(incoming.value), duplicates);
+        }
+    }
+    return out;
+}
+
 // Replace every use of a copy result with the copied operand and delete the
 // copy. A copy's operand dominates the copy, which dominates every use, so the
 // substitution preserves dominance; a cycle guard keeps a malformed copy chain
 // from looping.
 PassResult propagate_copies(const SsaProgram &program) {
     PassResult out{program, 0, 0, {}};
-    std::map<std::string, SsaOperand> copies;
+    Substitutions copies;
     for (const auto &block : out.program.blocks)
         for (const auto &inst : block.instructions)
             if (inst.op == "copy" && inst.result && inst.args.size() == 1)
@@ -126,25 +243,14 @@ PassResult propagate_copies(const SsaProgram &program) {
     if (copies.empty())
         return out;
 
-    auto substitute = [&copies](SsaOperand operand) {
-        std::set<std::string> seen;
-        while (const auto *name = std::get_if<std::string>(&operand.value)) {
-            const auto found = copies.find(*name);
-            if (found == copies.end() || !seen.insert(*name).second)
-                break;
-            operand = found->second;
-        }
-        return operand;
-    };
-
     for (auto &block : out.program.blocks) {
         for (auto &inst : block.instructions) {
             if (inst.op == "copy")
                 continue; // Removed below; substituting into it would be wasted work.
             for (auto &arg : inst.args)
-                arg = substitute(std::move(arg));
+                arg = substitute(std::move(arg), copies);
             for (auto &incoming : inst.incoming)
-                incoming.value = substitute(std::move(incoming.value));
+                incoming.value = substitute(std::move(incoming.value), copies);
         }
         const auto before = block.instructions.size();
         std::erase_if(block.instructions,
@@ -212,7 +318,8 @@ std::string join(const std::span<const std::string> passes) {
 } // namespace
 
 std::span<const std::string_view> ssa_rewrite_pass_names() {
-    static constexpr std::string_view names[] = {"rooted-dce", "const-fold", "copy-prop"};
+    static constexpr std::string_view names[] = {
+        "rooted-dce", "const-fold", "copy-prop", "const-prop", "algebraic", "cse"};
     return names;
 }
 
@@ -253,7 +360,10 @@ SsaRewriteResult rewrite_ssa_pipeline(const Model &model, const SsaProgram &sour
     for (const auto &pass : passes) {
         PassResult step = pass == "rooted-dce" ? eliminate_dead_values(model, current)
                         : pass == "const-fold"  ? fold_constants(current)
-                                                : propagate_copies(current);
+                        : pass == "copy-prop"   ? propagate_copies(current)
+                        : pass == "const-prop"  ? propagate_constants(current)
+                        : pass == "algebraic"   ? simplify_algebra(current)
+                                               : eliminate_common_expressions(current);
         if (!step.diagnostics.empty()) {
             out.status = rejected;
             out.comparison.candidate_diagnostics = std::move(step.diagnostics);

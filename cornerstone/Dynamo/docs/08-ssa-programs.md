@@ -128,10 +128,26 @@ terminators.
 | `rooted-dce` | Firestone's data-dependence graph identifies which values feed a terminator, directly or through another value (including phi inputs). Unused pure definitions are removed. |
 | `const-fold` | `add`, `sub`, `mul` and `eq` fold to a `const` when every operand is a literal or a constant defined earlier in the same block. Arithmetic wraps at the declared width and the literal is sign-extended to fit it. |
 | `copy-prop` | Uses of a copy result take the copied operand, and the copy is deleted. The substitution is dominance-preserving because the copied operand dominates the copy. |
+| `const-prop` | Replaces ordinary operand references to earlier same-block `const` results with their typed literals, including in `copy`, arithmetic, equality, branch conditions and returns. Definitions remain for a later `rooted-dce`. Phi incoming values and uses in other blocks are left alone. |
+| `algebraic` | Replaces `x + 0`, `x - 0` and `x * 1` with `copy x`, `x * 0` with `const 0`, and `eq(x, x)` with `const 1`. Arithmetic identities require a right-hand literal of the result type; equality requires identical operands of the same type and an `i1` result. |
+| `cse` | Deletes a repeated pure `const`, `copy`, `add`, `sub`, `mul` or `eq` in one block and redirects its uses to the earlier result. Matches require the same operation, result type and ordered operand references or typed immediates. No commutative matching, phi matching, instruction reordering or expression matching across blocks. |
 
-The `const-fold` lifetime is deliberately local: a constant from another block
-is not known to dominate the current one, so it is not folded. Both new passes
-only replace or delete instructions; they never add them.
+The `const-fold` and `const-prop` knowledge is deliberately local: neither uses
+constants from another block, even when they dominate the use. All passes only
+replace or delete instructions; they never add them. For `const-prop`, an
+instruction with several replaced operands counts once in `changed`.
+
+The algebraic identities hold at every supported integer width: adding or
+subtracting zero and multiplying by one preserve the bit pattern modulo the
+width; multiplying by zero produces zero. Equality of an operand with itself
+always produces `i1` one. These operations are pure and total in the fixed
+subset, so discarding an arithmetic dependency cannot hide a trap or alter
+definedness. Result and operand types are checked before any pass runs. The
+algebraic pass keeps result IDs and types; a later `copy-prop` can delete its
+copies. For CSE, the earlier same-block result dominates the duplicate, which
+dominates its uses; redirecting those uses (including phi edges and uses in
+other blocks) therefore preserves dominance. The expression table resets at
+each block and never crosses a terminator.
 
 ```sh
 "$build_dir/dynamo" verify \
@@ -158,6 +174,21 @@ which now feed nothing. The proof compares the final candidate with the
 original source, not with each intermediate program, and reports
 `"removed": 3`. Repeating a pass is allowed and runs it again.
 
+The wider catalogue has a combined fixture:
+
+```sh
+"$build_dir/dynamo" verify \
+  --program examples/02-graphical-ssa/contracts/ssa.catalogue.json \
+  --rewrite const-prop,algebraic,cse,copy-prop,rooted-dce examples/02-graphical-ssa
+```
+
+`const-prop` substitutes the local zero and one into two operand uses;
+`algebraic` turns the add-zero and multiply-one into copies. `cse` merges the
+two identical adds, `copy-prop` deletes three copies, and `rooted-dce` drops
+the unused zero and one. The final candidate retains `first = x + 2`,
+`sum = first + first`, and `ret sum`; `removed` is 6. The per-pass `changed`
+counts are 2, 2, 1, 3 and 2, respectively.
+
 The `ssa-rewrite` report has `status`, `rule` (the comma-joined pass list),
 `passes` (one `{pass, changed}` entry per named pass), `removed`,
 `source_diagnostics`, `candidate_diagnostics`, `result` (proof), and
@@ -171,6 +202,12 @@ and `rejected` exit unsuccessfully, with no candidate. An unknown pass name is
 a usage error. Solver bounds and restrictions are the same as for `--against`;
 a proof verdict of `unknown` never releases a changed candidate. The command
 leaves the project files untouched.
+
+The rewrite tests also exercise a supported 54-instruction program with two
+`i8` inputs whose final comparison exhausts the fixed solver work budget.
+Its source and candidate pass structural verification and all requested passes
+run, but the final `unknown` yields `rejected`, no candidate and `removed: 0`.
+This is a proof limit, not a counterexample to the rewrite identities.
 
 C++ hosts use `dynamo::rewrite_ssa_pipeline` for any pass list and
 `dynamo::rewrite_ssa_rooted_dce` for the single-pass case, from

@@ -2,7 +2,7 @@
 
 **Status:** Dynamo implements structural verification, bounded SSA translation
 validation, a composable verified rewrite pipeline (`rooted-dce`, `const-fold`,
-`copy-prop`), and explicit SMT-LIB2 obligation
+`copy-prop`, `const-prop`, `algebraic`, `cse`), and explicit SMT-LIB2 obligation
 checking. The Lua facet
 callbacks, legacy graph endpoints, C11 ABI declaration and proof-carrying
 certificate are illustrative. Verification does not run the Lua callbacks.
@@ -103,6 +103,30 @@ report has `"rule": "const-fold,copy-prop,rooted-dce"`, `"removed": 3`, and
 one `passes` entry per step. The emitted candidate is proved equivalent to the
 original program, not to an intermediate one.
 
+The additional passes work together in a second fixture:
+
+```sh
+"$build_dir/dynamo" verify --program "$project/contracts/ssa.catalogue.json" \
+  --rewrite const-prop,algebraic,cse,copy-prop,rooted-dce "$project"
+```
+
+`const-prop` replaces two uses of same-block constants with typed literals;
+`algebraic` replaces add-zero and multiply-one with copies. `cse` redirects
+the second identical add to the first, `copy-prop` deletes three copies, and
+`rooted-dce` drops the unused constants. The final three instructions compute
+`first = x + 2`, `sum = first + first`, and return `sum`. The report records
+per-pass change counts of 2, 2, 1, 3 and 2 and `"removed": 6`, with a `proved`
+return-value comparison against the original source.
+
+Constant knowledge and expression matching stay within each block; phi edge
+constants are not propagated. CSE requires identical ordered operands and
+result types. Algebraic identities apply to matching integer types under
+modular arithmetic; equality of identical operands gives `i1` one. These
+operations are pure and total, so the identities do not hide traps or change
+definedness. See the [pass table](../../docs/08-ssa-programs.md#generating-a-verified-rewrite)
+for the exact rules. A final solver `unknown` withholds the candidate even
+when all passes and structural checks succeed.
+
 ## Contracts and declarations
 
 | File | Role |
@@ -123,6 +147,7 @@ original program, not to an intermediate one.
 | `contracts/ssa.compare-source.json`, `ssa.compare-equivalent.json`, `ssa.compare-different.json` | Single-block SSA contracts for `verify --program … --against …`: add zero, copy, and add one. |
 | `contracts/ssa.dead-code.json` | Source input for `verify --program … --rewrite rooted-dce`. |
 | `contracts/ssa.optimize.json` | Source input for `verify --program … --rewrite const-fold,copy-prop,rooted-dce`. |
+| `contracts/ssa.catalogue.json` | Combined local constant propagation, algebraic simplification and CSE fixture, followed by copy propagation and DCE. |
 
 ## Pebbles bound
 

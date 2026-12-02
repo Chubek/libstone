@@ -1,0 +1,22 @@
+{
+  "protocol": "dynamo.ssa-program.v1",
+  "ir": "gssa",
+  "entry": "entry",
+  "parameters": [{"id": "x", "type": "i8"}],
+  "blocks": [
+    {
+      "id": "entry",
+      "instructions": [
+        {"op": "const", "result": "zero", "type": "i8", "args": [{"imm": 0, "type": "i8"}]},
+        {"op": "const", "result": "one", "type": "i8", "args": [{"imm": 1, "type": "i8"}]},
+        {"op": "add", "result": "neutral", "type": "i8", "args": ["x", "zero"]},
+        {"op": "mul", "result": "scaled", "type": "i8", "args": ["neutral", "one"]},
+        {"op": "add", "result": "first", "type": "i8", "args": ["scaled", {"imm": 2, "type": "i8"}]},
+        {"op": "add", "result": "second", "type": "i8", "args": ["scaled", {"imm": 2, "type": "i8"}]},
+        {"op": "add", "result": "sum", "type": "i8", "args": ["first", "second"]},
+        {"op": "copy", "result": "alias", "type": "i8", "args": ["sum"]},
+        {"op": "ret", "args": ["alias"]}
+      ]
+    }
+  ]
+}
