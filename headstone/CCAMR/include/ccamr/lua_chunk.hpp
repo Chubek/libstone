@@ -556,12 +556,16 @@ class Reader {
                 annotate(operand(b));
             if (op == SETTABLE || op == SETI || op == SETFIELD) annotate(operand(a));
             if (op == MOVE) origins[a] = operand(b);
+            else if (op == GETTABLE && operand(c).kind == Kind::constant)
+                origins[a] = {operand(b).text == "_ENV" ? Kind::global : Kind::field, operand(c).text};
             else if (op == GETFIELD || op == GETTABUP)
                 origins[a] = {op == GETTABUP && p.upvalues[b].name == "_ENV" ? Kind::global : Kind::field, keys[c]};
             else if (op == GETUPVAL && !p.upvalues[b].name.empty()) origins[a] = {Kind::upvalue, p.upvalues[b].name};
             else if (op == SELF) {
+                const auto method = k ? Origin{Kind::method, keys[c]}
+                    : operand(c).kind == Kind::constant ? Origin{Kind::method, operand(c).text} : Origin{};
                 origins[a + 1] = operand(b);
-                origins[a] = k ? Origin{Kind::method, keys[c]} : Origin{};
+                origins[a] = method;
             } else if (op == LOADNIL) std::fill_n(origins.begin() + a, b + 1, Origin{});
             else if ((op >= LOADI && op <= GETFIELD && op != SETUPVAL) || op == NEWTABLE ||
                      (op >= UNM && op <= CONCAT) || op == CLOSURE) origins[a] = {};

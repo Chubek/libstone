@@ -401,7 +401,8 @@ destroyed.
   suspend: a `coroutine.yield()` there is refused with the catchable
   `attempt to yield across a C-call boundary (library callback)` and the
   callback's frames are dropped before the error is raised.
-* No stack traces in `tostring`, no debug hooks.
+* No stack traces in `tostring`. For per-thread hook delivery, count intervals
+  and transfer inspection see [capabilities.md](capabilities.md#debug).
 * Strings and numbers are not GC objects (see `docs/gc.md`); finalizers run only
   when a safepoint starts a collection and a metamethod host is attached.
 * Coroutine suspension depth is bounded by `Limits::stack` per coroutine; a

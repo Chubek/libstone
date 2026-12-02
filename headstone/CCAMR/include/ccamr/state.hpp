@@ -244,6 +244,7 @@ public:
         return spilled() ? spill_[index] : inline_[index];
     }
     const Value* data() const noexcept { return spilled() ? spill_.data() : inline_.data(); }
+    Value* data() noexcept { return spilled() ? spill_.data() : inline_.data(); }
     const Value* begin() const noexcept { return data(); }
     const Value* end() const noexcept { return data() + size_; }
     const Value& front() const noexcept { return (*this)[0]; }

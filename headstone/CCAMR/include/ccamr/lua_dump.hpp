@@ -199,6 +199,13 @@ class Writer {
             stack = std::max(stack, p.num_slots + size);
             return p.num_slots;
         };
+        auto method_lookup = [&](unsigned dest, unsigned object, unsigned key) {
+            if (key < 256) abc(20, dest, object, key, 1);  // SELF, constant key
+            else {
+                abx(3, dest, key);
+                abc(20, dest, object, dest);
+            }
+        };
         auto jump = [&](unsigned target) {
             jumps.emplace_back(words.size(), target);
             word(56);
@@ -306,9 +313,7 @@ class Writer {
                 if (is_open_count(c) || is_open_count(in.aux))
                     reject("open method call");
                 unsigned base = scratch(std::max(c, in.aux + 2));
-                abc(0, base + 1, b);
-                abx(3, base, in.d);
-                abc(12, base, base + 1, base);
+                method_lookup(base, b, in.d);
                 for (unsigned i = 0; i < in.aux; ++i)
                     abc(0, base + 2 + i, b + 1 + i);
                 abc(68, base, in.aux + 2, c + 1);
@@ -419,6 +424,15 @@ class Writer {
                 break;
             case CCAMR_OP_GETFIELD:
             case CCAMR_OP_GETINDEX: {
+                if (in.op == CCAMR_OP_GETFIELD && b == a + 1 && p.constants[c].is_string()) {
+                    const auto diag = std::lower_bound(p.operand_diagnostics.begin(), p.operand_diagnostics.end(), pc,
+                        [](const OperandDiagnostic& d, std::size_t position) { return d.pc < position; });
+                    if (diag != p.operand_diagnostics.end() && diag->pc == pc &&
+                        diag->names.second.kind == diagnostic_detail::NameKind::method) {
+                        method_lookup(a, b, c);
+                        break;
+                    }
+                }
                 unsigned t = scratch(1);
                 abx(3, t, c);
                 abc(12, a, b, t);

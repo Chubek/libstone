@@ -277,8 +277,22 @@ seams, not guessed at.
 - `debug.getupvalue`, `setupvalue`, `upvalueid` and `upvaluejoin` are forwarded
   to the attached VM through the `__ccamr.debug.upvalues` seam; without a VM
   they raise `unsupported`.
-- `debug.gethook()` returns one nil (no hook). Installing a hook,
-  `debug.debug`, local-variable inspection and registry access are not provided.
+- `debug.sethook([thread,] fn, mask [, count])` installs call, return, line
+  and/or count hooks. `debug.gethook` reports the function, canonical `crl`
+  mask and count, or one nil when disabled. Hook functions live in the Lua
+  registry's weak-key thread table; callbacks suppress recursive delivery on
+  their thread and run within the instruction budget. Count intervals measure
+  CCAMR instructions; their timing need not match PUC opcodes. Lua `TAILCALL`
+  instructions produce tail-call events, but the source lowerer does not
+  perform tail-call optimization. Special VM paths such as resumable protected
+  calls do not yet model every C call frame. `debug.debug` is not provided.
+- `debug.getlocal` and `setlocal` inspect named frame slots and varargs;
+  the function form of `getlocal` returns parameter names. Temporary slots
+  use CCAMR's register layout. Call/return hooks expose transferred values
+  via `debug.getinfo(2, "r")` and the corresponding local indices.
+- `debug.getregistry()` returns a per-VM Lua table containing the main thread,
+  globals, loaded/preloaded modules, and hook table. Embedder capability
+  settings remain in the separate host `State`.
 
 ## Limits and determinism
 
@@ -341,6 +355,5 @@ g++ -std=c++17 -Iinclude -Wall -Wextra -Wpedantic -Werror \
 - Generational/incremental GC tuning that matches Lua's schedule, and
   concurrent GC: both modes exist, but ages, work units and adaptive fallback
   are CCAMR's.
-- Debug hooks and full frame/local-variable inspection (upvalue operations do
-  work through the VM seam).
+- Full non-running stack inspection and PUC-compatible temporary register layout.
 - Coroutine coercion of arbitrary values.

@@ -58,6 +58,8 @@ struct CallFrame {
     const Program* program = nullptr;
     std::uint32_t proto_index = kNoParent;
     std::uint32_t pc = 0;
+    std::uint32_t previous_hook_pc = kNoParent;
+    bool tracing_instruction = false;
     std::vector<Value> slots{};
     std::vector<Value> varargs{};
     /// Slots captured by at least one closure and still open.
@@ -86,6 +88,7 @@ struct CallFrame {
     /// takes its `name`/`namewhat` from the calling instruction, which is the
     /// same name this native call carried.
     diagnostic_detail::Name native_caller_name{};
+    Value native_caller_function{};
 
     ~CallFrame() { close_from(0, true); }
 

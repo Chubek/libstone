@@ -12,7 +12,7 @@ struct Span { Position begin, end; };
 
 namespace diagnostic_detail {
 
-enum class NameKind : unsigned char { none, local, upvalue, global, field, method, constant };
+enum class NameKind : unsigned char { none, local, upvalue, global, field, method, constant, hook };
 
 struct Name {
     NameKind kind = NameKind::none;
@@ -20,7 +20,7 @@ struct Name {
 };
 
 inline const char* kind_label(NameKind name_kind) {
-    constexpr const char* kinds[] = {"", "local", "upvalue", "global", "field", "method", "constant"};
+    constexpr const char* kinds[] = {"", "local", "upvalue", "global", "field", "method", "constant", "hook"};
     const auto kind = static_cast<unsigned>(name_kind);
     return kind < sizeof(kinds) / sizeof(*kinds) ? kinds[kind] : "";
 }

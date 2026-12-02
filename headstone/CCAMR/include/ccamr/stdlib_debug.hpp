@@ -12,21 +12,18 @@
 /// expected, got ...", "invalid option" at the shifted index) -- and takes every
 /// field from the VM seam `__ccamr.debug.getinfo`, which returns field/value
 /// pairs. Field availability is the reference set: an unknown name has no `name`
-/// member, `activelines` exists only for Lua closures, and `func` is absent at a
-/// native call boundary, which retains the C function's call-site name but not
-/// its value. `activelines` is derived from the retained per-instruction source
+/// member and `activelines` exists only for Lua closures. Native call boundaries
+/// retain the caller's function when known. `activelines` uses per-instruction source
 /// spans, so a multi-line construct is attributed to one line, plus the
 /// function's closing `end` line, where the reference's always-emitted final
-/// `RETURN` sits. `ftransfer`/`ntransfer` are always 0 because Lua only sets
-/// them while a hook runs and hooks are unsupported. Stack levels count the
+/// `RETURN` sits. `ftransfer`/`ntransfer` describe values during call and
+/// return hooks. Stack levels count the
 /// running C function, then the retained Lua frames innermost first, with one
 /// level for each real C function call and none for a metamethod the interpreter
 /// invokes on the caller's behalf (Lua runs that in the caller's frame), and
 /// nothing below the active coroutine's base frame -- the numbering `error`'s
 /// level argument uses. Without the seam, `getinfo` is an explicit unsupported
-/// error. `gethook` reports no hook; `sethook` and the debugger entry point
-/// `debug.debug` are refused. Upvalue operations use the attached VM seam; locals and the
-/// registry are not exposed by this library subset.
+/// error. Hooks, locals and upvalues are served by the attached VM.
 #include "diagnostic.hpp"
 #include "object.hpp"
 #include "state.hpp"
@@ -81,7 +78,8 @@ inline std::string message_of(std::span<const Value> args, Span where) {
 
 inline ResultList traceback(State& state, std::span<const Value> args, Span where) {
     std::string message = detail::message_of(args, where);
-    message += "\nstack traceback:";
+    if (!args.empty() && !args[0].is_nil()) message += "\n";
+    message += "stack traceback:";
     if (const NativeFn* frames = state.find_function(kFramesSeam)) {
         const Value block = (*frames)(state, std::span<const Value>(), where);
         if (const auto* text = std::get_if<std::string>(&block.storage())) {
@@ -152,19 +150,23 @@ inline ResultList getinfo(State& state, std::span<const Value> args, Span where)
     return {table};
 }
 
-inline ResultList sethook(State&, std::span<const Value>, Span where) {
+inline ResultList sethook(State& state, std::span<const Value> args, Span where) {
+    if (const auto* seam = state.find_multi_function("__ccamr.debug.sethook"))
+        return (*seam)(state, args, where).to_vector();
     throw StateError(ErrorKind::unsupported, where,
-                     "debug.sethook: hooks are not implemented and would not be honoured by "
-                     "the reference interpreter");
+                     "debug.sethook: hooks require an attached VM");
 }
 
-inline ResultList gethook(State&, std::span<const Value>, Span) {
-    return {Value()};  // No thread can have an installed hook.
+inline ResultList gethook(State& state, std::span<const Value> args, Span where) {
+    if (const auto* seam = state.find_multi_function("__ccamr.debug.gethook"))
+        return (*seam)(state, args, where).to_vector();
+    return {Value()};
 }
 
 inline constexpr std::string_view kNames[] = {
     "debug.gethook", "debug.getinfo", "debug.sethook", "debug.traceback",
     "debug.getupvalue", "debug.setupvalue", "debug.upvalueid", "debug.upvaluejoin",
+    "debug.getlocal", "debug.setlocal",
 };
 
 inline bool dispatch(std::string_view name, State& state, std::span<const Value> args,
@@ -173,6 +175,11 @@ inline bool dispatch(std::string_view name, State& state, std::span<const Value>
     else if (name == "debug.getinfo") out = getinfo(state, args, where);
     else if (name == "debug.sethook") out = sethook(state, args, where);
     else if (name == "debug.traceback") out = traceback(state, args, where);
+    else if (name == "debug.getlocal" || name == "debug.setlocal") {
+        const auto* seam = state.find_multi_function("__ccamr." + std::string(name));
+        if (!seam) throw StateError(ErrorKind::unsupported, where, std::string(name) + ": no attached VM");
+        out = (*seam)(state, args, where).to_vector();
+    }
     else if (name == "debug.getupvalue" || name == "debug.setupvalue" ||
              name == "debug.upvalueid" || name == "debug.upvaluejoin") {
         const auto* seam = state.find_multi_function(kUpvaluesSeam);
