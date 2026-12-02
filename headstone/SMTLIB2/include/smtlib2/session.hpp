@@ -116,8 +116,9 @@ struct Response {
 /// One Boolean recursive definition is supported. If bounded unfolding cannot
 /// establish a total interpretation, checks return unknown and no model is
 /// reported. Exhausted unfolding in a term raises resource_limit.
-/// Sort declarations are nominal and capped at arity 128; aliases can resolve
-/// to Bool, but no non-Boolean theory is enabled. QF_BV sort declarations and
+/// Sort declarations are nominal and capped at arity 128. Sort aliases may
+/// project a parameter or name a sort of the selected fragment. QF_BV
+/// identifiers may be qualified by their result sort. QF_BV sort declarations and
 /// datatypes are unsupported. By default channel options accept only `"stdout"`
 /// and `"stderr"` respectively. `enable_file_output_channels` allows scripts to
 /// select files opened in append mode; drivers use the supplied fallback
@@ -311,50 +312,60 @@ private:
     static std::string int_literal(const Integer& value) {
         return value < 0 ? "(- " + (-value).to_string() + ")" : value.to_string();
     }
+    enum class SortKind { nominal, boolean, integer, bitvector, parameter };
+    struct ResolvedSort {
+        SortKind kind = SortKind::nominal;
+        std::size_t index = 0; // bit width or formal parameter position
+    };
     struct SortDefinition {
-        std::vector<std::string> parameters;
-        std::optional<std::size_t> projection;
-        bool concrete_bool = false;
+        ResolvedSort result;
         std::size_t arity = 0;
     };
     static constexpr std::size_t max_sort_parameters = 128;
-    using SortSubstitution = std::map<std::string, bool>;
+    using SortSubstitution = std::map<std::string, ResolvedSort>;
 
-    bool bool_sort(const SyntaxArena& arena, SortSyntaxId id,
-                   const SortSubstitution& params = {}, std::size_t depth = 0) const {
+    ResolvedSort resolve_sort(const SyntaxArena& arena, SortSyntaxId id,
+                              const SortSubstitution& params = {}, std::size_t depth = 0) const {
         const auto& sort = arena[id];
         if (depth >= 128)
             throw Error(sort.span, "sort expansion limit exceeded", ErrorCategory::resource_limit);
-        if (!sort.identifier.indices.empty())
-            throw Error(sort.span, "indexed sort unsupported here", ErrorCategory::unsupported);
         const auto name = sort.identifier.symbol.name();
+        const auto& indices = sort.identifier.indices;
+        if (!indices.empty()) {
+            if (!bv_logic_ || name != "BitVec" || !sort.arguments.empty() || indices.size() != 1
+                || !std::holds_alternative<NumeralSyntax>(indices[0]))
+                throw Error(sort.span, "indexed sort unsupported here", ErrorCategory::unsupported);
+            const auto width = number(std::get<NumeralSyntax>(indices[0]));
+            if (!width) throw Error(sort.span, "bit-vector width must be positive", ErrorCategory::semantic);
+            if (width > 64) throw Error(sort.span, "supported bit-vector widths are 1..64", ErrorCategory::unsupported);
+            return {SortKind::bitvector, width};
+        }
         const auto parameter = params.find(name);
         if (parameter != params.end()) {
             if (!sort.arguments.empty())
                 throw Error(sort.span, "sort parameter takes no arguments", ErrorCategory::semantic);
             return parameter->second;
         }
-        if (name == "Bool") {
+        if (name == "Bool" || (lia_logic_ && name == "Int")) {
             if (!sort.arguments.empty())
-                throw Error(sort.span, "Bool takes no sort arguments", ErrorCategory::semantic);
-            return true;
+                throw Error(sort.span, name + " takes no sort arguments", ErrorCategory::semantic);
+            return {name == "Bool" ? SortKind::boolean : SortKind::integer};
         }
         const auto found = sorts_.find(name);
         if (found == sorts_.end())
             throw Error(sort.span, "unknown sort: " + name, ErrorCategory::semantic);
         if (sort.arguments.size() != found->second.arity)
             throw Error(sort.span, "wrong sort arity: " + name, ErrorCategory::semantic);
-        SortSubstitution arguments;
+        const auto body = found->second.result;
+        auto result = body;
         for (std::size_t i = 0; i < sort.arguments.size(); ++i) {
-            const bool arg = bool_sort(arena, sort.arguments[i], params, depth + 1);
-            if (found->second.projection) arguments.emplace(found->second.parameters[i], arg);
+            const auto arg = resolve_sort(arena, sort.arguments[i], params, depth + 1);
+            if (body.kind == SortKind::parameter && body.index == i) result = arg;
         }
-        if (found->second.projection)
-            return arguments.at(found->second.parameters[*found->second.projection]);
-        return found->second.concrete_bool;
+        return result;
     }
     void require_bool_sort(const SyntaxArena& arena, SortSyntaxId id) const {
-        if (!bool_sort(arena, id))
+        if (resolve_sort(arena, id).kind != SortKind::boolean)
             throw Error(arena[id].span, "only Bool sorts are executable in this fragment",
                         ErrorCategory::unsupported);
     }
@@ -479,24 +490,10 @@ private:
         return out;
     }
     unsigned bv_sort_width(const SyntaxArena& arena, SortSyntaxId id) const {
-        const auto& sort = arena[id];
-        const auto name = sort.identifier.symbol.name();
-        if (!sort.arguments.empty())
-            throw Error(sort.span, "define-fun supports only Bool and bit-vector sorts",
-                        ErrorCategory::unsupported);
-        if (name == "Bool" && sort.identifier.indices.empty()) return 0;
-        if (name == "BitVec" && sort.identifier.indices.size() == 1
-            && std::holds_alternative<NumeralSyntax>(sort.identifier.indices[0])) {
-            const auto n = number(std::get<NumeralSyntax>(sort.identifier.indices[0]));
-            if (!n)
-                throw Error(sort.span, "bit-vector width must be positive", ErrorCategory::semantic);
-            if (n > 64)
-                throw Error(sort.span, "supported bit-vector widths are 1..64",
-                            ErrorCategory::unsupported);
-            return static_cast<unsigned>(n);
-        }
-        throw Error(sort.span, "define-fun supports Bool and (_ BitVec n), 1 <= n <= 64, only",
-                    ErrorCategory::unsupported);
+        const auto sort = resolve_sort(arena, id);
+        if (sort.kind == SortKind::boolean) return 0;
+        if (sort.kind == SortKind::bitvector) return static_cast<unsigned>(sort.index);
+        throw Error(arena[id].span, "expected Bool or bit-vector sort", ErrorCategory::unsupported);
     }
     static unsigned bv_width(const SExpr& term, const bv_solver::Environment& env) {
         try { return bv_solver::width(term, env); }
@@ -564,8 +561,22 @@ private:
         }
         if (e.children.empty()) return e;
         if (annotation(e)) return inline_bv(e.children[1], locals, typing, use, depth + 1);
+        const bool qualified_constant = form(e, "as");
+        if (qualified_constant || form(e.children.front(), "as")) {
+            const auto& qualifier = qualified_constant ? e : e.children.front();
+            const auto& parts = ast_detail::tuple(qualifier, 3);
+            const auto sort = make_sort(parts[2]);
+            const auto expected = bv_sort_width(sort.arena, sort.root);
+            SExpr term = qualified_constant ? parts[1] : e;
+            if (!qualified_constant) term.children.front() = parts[1];
+            auto expanded = inline_bv(term, locals, typing, use, depth + 1);
+            if (bv_width(expanded, typing) != expected)
+                throw Error(qualifier.span, "qualified identifier has the wrong result sort",
+                            ErrorCategory::semantic);
+            return expanded;
+        }
         if (form(e, "forall") || form(e, "exists") || form(e, "match")
-            || form(e, "par") || form(e, "as"))
+            || form(e, "par"))
             throw Error(e.span, "unsupported QF_BV term form in a definition",
                         ErrorCategory::unsupported);
         if (form(e, "let")) {
@@ -1126,10 +1137,13 @@ private:
             declare(std::move(name), BoolDefinition{std::move(params), std::move(body)});
         }
     }
+    bool reserved_sort(std::string_view name) const {
+        return name == "Bool" || name == "BitVec" || (lia_logic_ && name == "Int");
+    }
     void add_sort(const SymbolSyntax& symbol, SortDefinition definition) {
         const auto key = symbol.name();
         require_user_name(key, symbol.span);
-        if (key == "Bool" || key == "BitVec" || sorts_.count(key))
+        if (reserved_sort(key) || sorts_.count(key))
             throw Error(symbol.span, "sort already declared: " + key, ErrorCategory::semantic);
         auto inserted = sorts_.emplace(key, std::move(definition));
         try {
@@ -1322,6 +1336,11 @@ private:
                     add_inline_definition({named_value(e.children, i), strip_all_annotations(e.children[1])},
                                           bound, staged);
             }
+            return;
+        }
+        if (form(e, "as") && e.children.size() == 3) {
+            // Only the identifier can reference an inline term definition.
+            add_inline_definitions(e.children[1], bound, pending, staged);
             return;
         }
         if (form(e, "let") && e.children.size() == 3 && e.children[1].is_list) {
@@ -1627,8 +1646,6 @@ private:
             break;
         }
         case Kind::define_sort: {
-            if (bv_logic_ || lia_logic_)
-                throw Error(span, "sort definitions unsupported in this logic", ErrorCategory::unsupported);
             const auto& def = std::get<SortDefinitionSyntax>(value);
             SortDefinition stored;
             if (def.parameters.size() > max_sort_parameters)
@@ -1637,32 +1654,13 @@ private:
             for (const auto& parameter : def.parameters) {
                 auto name = parameter.name();
                 require_user_name(name, parameter.span);
-                if (name == "Bool" || name == "BitVec" || !params.emplace(name, false).second)
+                const ResolvedSort formal{SortKind::parameter, params.size()};
+                if (reserved_sort(name) || !params.emplace(name, formal).second)
                     throw Error(parameter.span, "invalid or duplicate sort parameter: " + name,
                                 ErrorCategory::semantic);
-                stored.parameters.push_back(std::move(name));
             }
-            stored.arity = stored.parameters.size();
-            // Validate the entire alias before publishing it. Parameter values
-            // stand for abstract, non-Bool sorts during this check.
-            const bool baseline = bool_sort(command.arena, def.sort, params);
-            // In the supported sort language an alias is either one of its
-            // parameters, Bool, or an uninterpreted sort application. Capture
-            // that projection now, so later pop/redeclaration cannot change it.
-            std::optional<std::size_t> projection;
-            if (!baseline) {
-                for (std::size_t i = 0; i < stored.parameters.size(); ++i) {
-                    auto trial = params;
-                    trial[stored.parameters[i]] = true;
-                    if (bool_sort(command.arena, def.sort, trial)) {
-                        if (projection)
-                            throw Error(span, "unsupported sort alias dependency", ErrorCategory::unsupported);
-                        projection = i;
-                    }
-                }
-            }
-            stored.projection = projection;
-            stored.concrete_bool = baseline;
+            stored.arity = params.size();
+            stored.result = resolve_sort(command.arena, def.sort, params);
             add_sort(def.symbol, std::move(stored));
             break;
         }
@@ -1677,7 +1675,7 @@ private:
                             ErrorCategory::unsupported);
             if (lia_logic_) {
                 const auto& sort = command.arena[decl.result];
-                if (sort.identifier.symbol.name() != "Int" || !sort.identifier.indices.empty() || !sort.arguments.empty())
+                if (resolve_sort(command.arena, decl.result).kind != SortKind::integer)
                     throw Error(sort.span, "QF_LIA supports Int declarations only", ErrorCategory::unsupported);
                 auto key = decl.symbol.name();
                 require_user_name(key, decl.symbol.span);
@@ -1695,17 +1693,7 @@ private:
                 break;
             }
             if (bv_logic_) {
-                const auto& sort = command.arena[decl.result];
-                unsigned w = 0;
-                const auto& indices = sort.identifier.indices;
-                if (sort.identifier.symbol.name() == "BitVec" && sort.arguments.empty()
-                    && indices.size() == 1 && std::holds_alternative<NumeralSyntax>(indices[0])) {
-                    const auto n = number(std::get<NumeralSyntax>(indices[0]));
-                    if (!n) throw Error(sort.span, "bit-vector width must be positive", ErrorCategory::semantic);
-                    if (n > 64) throw Error(sort.span, "supported bit-vector widths are 1..64",
-                                            ErrorCategory::unsupported);
-                    w = static_cast<unsigned>(n);
-                } else require_bool_sort(command.arena, decl.result);
+                const auto w = bv_sort_width(command.arena, decl.result);
                 auto key = decl.symbol.name();
                 require_user_name(key, decl.symbol.span);
                 if (bv_solver::builtin(key) || bv_environment_.count(key)

@@ -115,6 +115,31 @@ void finite_lia() {
 }
 
 void recursive_definitions_and_sorts() {
+    Session bv(SyntaxMode::smtlib26);
+    bv.execute("(set-option :produce-models true)(set-logic QF_BV)"
+               "(define-sort Second (A B) B)(define-sort Word () (_ BitVec 8))"
+               "(define-sort First (X Y) (Second Y X))"
+               "(declare-fun x () (First Word Bool))"
+               "(define-fun inc ((v (Second Bool Word))) Word ((as bvadd Word) (as v Word) #x01))"
+               "(assert (= ((as inc Word) x) (as (_ bv0 8) Word)))(check-sat)");
+    assert(bv.execute("(get-value (x))").back().text == "((x #b11111111))");
+    assert(rejects(bv, "(assert ((as = Word) x x))").category() == ErrorCategory::semantic);
+    assert(rejects(bv, "(assert (as x Bool))").category() == ErrorCategory::semantic);
+    assert(bv.execute("(get-value (((as (_ extract 0 0) (_ BitVec 1)) x)))").back().text
+           == "((((as (_ extract 0 0) (_ BitVec 1)) x) #b1))");
+    bv.execute("(assert (! (= (as x Word) x) :named Word))(assert Word)");
+    // Even an unused actual parameter must be a well-formed sort.
+    assert(rejects(bv, "(define-sort Bad () (Second Missing Word))").category() == ErrorCategory::semantic);
+    assert(rejects(bv, "(define-sort Bad () (_ BitVec 65))").category() == ErrorCategory::unsupported);
+    bv.execute("(push 1)(define-sort Bad () Bool)(declare-const flag Bad)(assert flag)(pop 1)");
+    assert(rejects(bv, "(declare-const flag Bad)").category() == ErrorCategory::semantic);
+    assert(bv.execute("(check-sat)").back().text == "sat");
+    Session lia(SyntaxMode::smtlib26);
+    lia.execute("(set-logic QF_LIA)(define-sort I () Int)(define-sort Id (T) T)"
+                "(declare-const x (Id I))(assert (< x 3))(assert (> x 2))");
+    assert(lia.execute("(check-sat)").back().text == "unsat");
+    assert(rejects(lia, "(define-sort Int () Bool)").category() == ErrorCategory::semantic);
+
     Session s;
     s.execute("(set-option :produce-models true)"
               "(declare-sort U 0)(declare-sort Box 1)"
