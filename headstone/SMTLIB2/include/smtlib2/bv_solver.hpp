@@ -49,8 +49,8 @@ namespace smtlib2::bv_solver {
 /// gives the DPLL half the remaining budget), hence the generous default. SAT
 /// models are always validated against the source. wide_max_width (128) and
 /// wide_hard_max_width are the legacy cap and the internal unsigned-cast
-/// ceiling respectively. The legacy uint64_t API and Session remain limited to
-/// widths 1..64.
+/// ceiling respectively. The legacy uint64_t API remains limited to widths 1..64.
+/// Session uses the arbitrary-width backend when required.
 /// check_certified bit-blasts even small inputs and returns an optional CNF
 /// refutation; the independent checker certifies CNF only, not its translation.
 using Environment = std::map<std::string, unsigned>;
@@ -516,12 +516,14 @@ using LocalPrograms = std::map<std::string, LocalProgram>;
 
 inline unsigned compile(const SExpr& e, const Environment& env, Program& p,
                         unsigned depth = 0, sat_detail::WorkBudget* work = nullptr,
-                        const LocalPrograms* locals = nullptr, unsigned cap = 64) {
+                        const LocalPrograms* locals = nullptr, unsigned cap = 64,
+                        bool emit_code = true) {
     if (depth > 256)
         throw Error(e.span, "BV expression limit exceeded", ErrorCategory::resource_limit);
     if (work && !work->spend())
         throw Error(e.span, "BV work limit", ErrorCategory::resource_limit);
     auto emit = [&](Instruction instruction) {
+        if (!emit_code) return;
         // Check at emission: a child may have filled the program while its
         // parent's instruction was still pending.
         if (p.size() >= 65536)
@@ -562,19 +564,19 @@ inline unsigned compile(const SExpr& e, const Environment& env, Program& p,
                 throw fragment_error(binding.span, "cannot bind theory symbol: " + name);
             if (additions.count(name)) throw fragment_error(binding.span, "duplicate let binding: " + name);
             LocalProgram local;
-            local.width = compile(binding.children[1], env, local.program, depth + 1, work, locals, cap);
+            local.width = compile(binding.children[1], env, local.program, depth + 1, work, locals, cap, emit_code);
             if (work && !work->spend(local.program.size()))
                 throw Error(binding.span, "BV work limit", ErrorCategory::resource_limit);
             additions.emplace(std::move(name), std::move(local));
         }
         for (auto& entry : additions) nested.insert_or_assign(entry.first, std::move(entry.second));
-        return compile(e.children[2], env, p, depth + 1, work, &nested, cap);
+        return compile(e.children[2], env, p, depth + 1, work, &nested, cap, emit_code);
     }
     auto resolved = resolve(e, cap);
     std::vector<unsigned> widths;
     widths.reserve(resolved.arity);
     for (unsigned i = 1; i <= resolved.arity; ++i)
-        widths.push_back(compile(e.children[i], env, p, depth + 1, work, locals, cap));
+        widths.push_back(compile(e.children[i], env, p, depth + 1, work, locals, cap, emit_code));
     const auto out = checked_width(resolved, widths, e, cap);
     if (resolved.op == Op::constant) emit({Op::constant, 0, out, resolved.value, {}, resolved.wide_value});
     else emit({resolved.op, resolved.arity, out, resolved.param, {}});
@@ -863,7 +865,15 @@ inline bool blast(const Program& p, BitBlast& b) {
 }
 } // namespace detail
 
-inline bool builtin(std::string_view name) { return is_bool_builtin(name) || detail::lookup(name); }
+inline bool builtin(std::string_view name) {
+    if (is_bool_builtin(name) || detail::lookup(name)) return true;
+    // These QF_BV symbols also belong to the initial signature. Some are
+    // expanded by Session and others have no executable implementation.
+    for (auto op : {"bvnand", "bvnor", "bvxnor", "bvnego", "bvuaddo", "bvsaddo",
+                    "bvumulo", "bvsmulo", "bvusubo", "bvssubo", "bvsdivo"})
+        if (name == op) return true;
+    return false;
+}
 
 struct WideResult { CheckResult status; WideModel model; std::string reason; };
 inline unsigned width_wide(const SExpr& term, const Environment& env) {
@@ -955,13 +965,15 @@ inline unsigned width_arbitrary(const SExpr& term, const Environment& env,
                                 const WideLimits& limits = wide_default_limits) {
     const unsigned cap = detail::wide_cap(limits.max_width);
     detail::Program p;
-    return detail::compile(term, env, p, 0, nullptr, nullptr, cap);
+    // Let-bound references need only the binding's sort here. Expanding a
+    // shared term to a full tape is solver work and may exceed the tape limit.
+    sat_detail::WorkBudget work{limits.max_work};
+    return detail::compile(term, env, p, 0, &work, nullptr, cap, false);
 }
 inline Integer value_arbitrary(const SExpr& term, const Environment& env, const WideModel& model,
                                const WideLimits& limits = wide_default_limits) {
     const unsigned cap = detail::wide_cap(limits.max_width);
-    detail::Program p;
-    detail::compile(term, env, p, 0, nullptr, nullptr, cap);
+    width_arbitrary(term, env, limits);
     sat_detail::WorkBudget work{static_cast<std::size_t>(-1)};
     detail::WideValue value;
     if (!detail::evaluate_wide(term, env, model, value, work, nullptr, cap))
@@ -1057,11 +1069,13 @@ inline CertifiedBoolResult check_certified(const Environment& env,
                                             const std::vector<SExpr>& assertions,
                                             std::size_t max_bits = 16,
                                             std::size_t max_work = 10000000,
-                                            std::size_t proof_work = 10000000) {
+                                            std::size_t proof_work = 10000000,
+                                            unsigned width_cap = 64) {
+    width_cap = detail::wide_cap(width_cap);
     sat_detail::WorkBudget work{max_work};
     for (const auto& entry : env) {
         if (!work.spend()) return {};
-        if (entry.second > 64 || builtin(entry.first))
+        if (entry.second > width_cap || builtin(entry.first))
             throw Error({}, "invalid BV declaration", ErrorCategory::semantic);
     }
     std::vector<detail::Program> programs;
@@ -1069,7 +1083,7 @@ inline CertifiedBoolResult check_certified(const Environment& env,
     for (const auto& term : assertions) {
         auto& program = programs.emplace_back();
         unsigned root;
-        try { root = detail::compile(term, env, program, 0, &work); }
+        try { root = detail::compile(term, env, program, 0, &work, nullptr, width_cap); }
         catch (const Error& e) {
             if (e.category() != ErrorCategory::resource_limit) throw;
             return {};

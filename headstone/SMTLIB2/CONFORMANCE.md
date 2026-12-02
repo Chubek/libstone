@@ -37,12 +37,12 @@ rejected with a categorized `unsupported` error.
 | 1 | `assert` | S | Boolean or `QF_BV` term. `:named` annotations are peeled for execution, retained by `get-assertions`, and drive `get-assignment`/`get-unsat-core`. |
 | 2 | `check-sat` | S | Returns `sat`, `unsat` or `unknown`; `sat` carries a validated model. |
 | 3 | `check-sat-assuming` | S / D | Arbitrary Boolean terms, including compound formulas and `QF_BV` comparisons. This is a deliberate superset of the standard's `⟨prop_literal⟩*` grammar (`symbol` or `(not symbol)`), recorded as deviation D14. |
-| 4 | `declare-const` | S | `Bool`, `(_ BitVec n)` with `1 ≤ n ≤ 64` under `QF_BV`, or `Int` under `QF_LIA`. |
+| 4 | `declare-const` | S | `Bool`, `(_ BitVec n)` with `1 ≤ n ≤ 4096` under `QF_BV`, or `Int` under `QF_LIA`. |
 | 5 | `declare-datatype` | P | Typed syntax only; datatypes are not executed. |
 | 6 | `declare-datatypes` | P | Typed syntax only. |
 | 7 | `declare-fun` | S / U | Nullary functions only; non-nullary signatures are rejected. |
 | 8 | `declare-sort` | S / U | Nominal sorts under the Boolean fragment only; no solver for terms of the resulting uninterpreted sorts. |
-| 9 | `define-fun` | S / U | Nonrecursive definitions with sort-checked parameters: all-Bool fragment, plus `Bool` and 1–64-bit `(_ BitVec n)` parameters under `QF_BV`. QF_BV calls expand into simultaneous `let`s. QF_LIA definitions, QF_BV recursion and widths above 64 are unsupported. |
+| 9 | `define-fun` | S / U | Nonrecursive definitions with sort-checked parameters: all-Bool fragment, plus `Bool` and 1–4096-bit `(_ BitVec n)` parameters under `QF_BV`. QF_BV calls expand into simultaneous `let`s. QF_LIA definitions, QF_BV recursion and widths above 4096 are unsupported. |
 | 10 | `define-fun-rec` | S / U | One active Boolean definition. If bounded unfolding cannot establish a total interpretation, the check is inconclusive. |
 | 11 | `define-funs-rec` | P | Typed syntax only. |
 | 12 | `define-sort` | S / U | Scoped, parameterized aliases of supported sorts in the Boolean, `QF_BV` and `QF_LIA` fragments. |
@@ -60,7 +60,7 @@ rejected with a categorized `unsupported` error.
 | 24 | `pop` | S | Bounded to 1025 scopes; excess is a resource-limit error. The standard grammar requires a numeral; bare `(pop)` is a documented extension defaulting to 1. |
 | 25 | `push` | S | Bounded to 1025 scopes. Bare `(push)` is the same extension. |
 | 26 | `reset` | S | Clears options, declarations, assertions, assumptions, results and the declared logic. |
-| 27 | `reset-assertions` | S | Keeps options and first-level declarations; removes assertions, all assertion-stack levels beyond the first, and declarations from popped levels (unless `:global-declarations` is true). |
+| 27 | `reset-assertions` | S | Strict mode keeps options and global declarations and clears the entire local context. Compatibility mode also retains first-level declarations. |
 | 28 | `set-info` | S | Checks values for `:smt-lib-version` and `:status`; other metadata attributes may be valueless and do not affect inference. |
 | 29 | `set-logic` | S / U | Accepts `QF_UF`, `QF_BV`, `QF_LIA` and Boolean-only `ALL`; other logics give an `unsupported` error. A second `set-logic` before a full `reset` is a semantic error. Strict frontends require logic selection before context commands — see D2. |
 | 30 | `set-option` | S / U | Thirteen recognized predefined options; `:reproducible-resource-limit` and other options give an `unsupported` error. Mode:start options are restricted as described in §2. |
@@ -129,11 +129,11 @@ unrecognized keyword produces a categorized `unsupported` error.
 | Simultaneous `let` and nonrecursive Bool/BV `define-fun` | S in `QF_BV`; QF_BV recursion and QF_LIA definitions are unsupported. |
 | Result-sort qualifiers `(as identifier sort)` | S in `QF_BV` for supported identifiers (including indexed identifiers), constants and function applications; execution checks the actual result sort. |
 | `match`, `par`, quantifiers, mutually recursive definitions | Parsed into typed syntax; execution is unsupported. |
-| `Bool` and 1–64-bit `(_ BitVec n)` sorts through `Session`; the extended BV API accepts up to 128 bits | S. Strict single-sort operand typing; `(_ bvN w)` denotes `N mod 2^w`, `#b`/`#x` retain exact digit-count width, and widths above the caps are unsupported rather than silently truncated. |
+| `Bool` and 1–4096-bit `(_ BitVec n)` sorts through `Session`; the extended BV API accepts up to 128 bits | S. Strict single-sort operand typing; `(_ bvN w)` denotes `N mod 2^w`, `#b`/`#x` retain exact digit-count width, and widths above the caps are unsupported rather than silently truncated. |
 | `Int` with `+`, `-`, signed numeral multiplication, `<=`, `<`, `>=`, `>`, `=`, `distinct` and integer literals under `QF_LIA` | S for conjunctions (including after lowering negation) whose finite bounds are derivable from single-variable comparisons. Unbounded dimensions can produce a validated SAT witness but exhaustion of a guessed box is inconclusive unless the inferred bounds contradict each other. |
 | `declare-sort`, `define-sort`, one active `define-fun-rec` with bounded unfolding | S in the Boolean fragment. |
 | Reals, Arrays, FP, Strings, datatype theory, UF with arguments, quantifiers, unbounded `QF_LIA`, logics other than `QF_UF`/`QF_BV`/`QF_LIA`/`ALL` | U. |
-| `QF_BV` operations | See `README.md`. `bvcomp` is supported with equal-width BV operands and a width-1 BV result; `bv2nat` and `(_ int2bv w)` remain unsupported because they cross into `Int`. Bit-blasting above 16 referenced bits is reachable from `Session` up to 64 referenced bits. |
+| `QF_BV` operations | See `README.md`. `bvcomp` is supported with equal-width BV operands and a width-1 BV result; `bv2nat` and `(_ int2bv w)` remain unsupported because they cross into `Int`. Bit-blasting above 16 referenced bits is reachable from `Session` up to the referenced-bit and work budgets. |
 
 ## 5. Responses
 
@@ -165,8 +165,7 @@ exposes a borrowed diagnostic; direct `Session::execute` throws — see D9.
 - **D5/D6 — non-minimal unsat assumptions/cores.** Minimality is optional.
   Bounded deletion rechecks return a sufficient subset; `check-sat` now
   also permits an empty assumption response.
-- **D10 — `Session` QF_BV 16-bit cap.** Closed: `Session` now passes up to 64
-  referenced bits, so script-level checks reach the bit-blasted backend. The
+- **D10 — `Session` QF_BV 16-bit cap.** Closed: `max_variables` bounds referenced bits, so script-level checks reach the bit-blasted backend. The
   C++ `bv_solver::check` cap remains caller-controlled.
 - **D11 — `:produce-models` default.** Closed: it defaults to the standard
   `false`.
@@ -186,7 +185,7 @@ exposes a borrowed diagnostic; direct `Session::execute` throws — see D9.
 - **Four-worker pass — command/option/BV defects.** `:assertion-stack-levels`
   is implemented; a second `set-logic` has an accurate semantic diagnostic;
   `get-assignment` no longer requires `:produce-models`; mode:start options are
-  gated by start mode; `reset-assertions` retains first-level declarations;
+  gated by start mode; `reset-assertions` retains first-level declarations in compatibility mode;
   `define-fun` works under `QF_BV`; `bvcomp` and decimal-literal modulo
   semantics are implemented; BV fragment errors are categorized; and
   `:reproducible-resource-limit` reports its default without pretending to
@@ -220,13 +219,10 @@ exposes a borrowed diagnostic; direct `Session::execute` throws — see D9.
   algebraic datatypes (injectivity, disjointness, occurs-check), but it is not
   reachable from `Session`. Executable non-Boolean sorts and sort declarations
   under `QF_BV` are not implemented.
-- **D7 — proof availability.** Boolean and QF_BV refutations are emitted and
-  independently re-checkable; certificate generation has its own budget and
-  can be unavailable, and the result is then a categorized `unsupported` error.
-  An additive, more efficient refutation generator
-  (`BoolSolver::check_certified_ex`, `CDCLBoolSolver::check_certified`) now
-  improves availability, but `Session` still uses the original
-  `check_certified` path, so the practical `get-proof` budget is unchanged.
+- **D7 — proof availability.** Strict mode precomputes the requested proof
+  before reporting `unsat` after an assumption-free check. Failure to produce
+  a checked certificate yields `unknown`. Compatibility mode still attempts
+  proof generation on demand and can report `unsupported`.
 - **D8 — `unknown`** is distinct from errors. Exhausted budgets, unsupported
   combinations and incomplete proof searches never become `unsat`. This is a
   guarantee, not an open gap.
@@ -259,10 +255,9 @@ exposes a borrowed diagnostic; direct `Session::execute` throws — see D9.
   them in assertions, nonrecursive definitions and compatible query arguments
   with scope and freshness checks; `QF_LIA` still tracks assertion labels only.
   Recursive definition bodies are unsupported.
-- **D19 — width caps, composition and bindings.** `Session` still caps
-  bit-vectors at 64 bits; the additive `bv_solver` arbitrary-width API
-  (`check_arbitrary` et al.) lifts the *extended API* cap to a configurable
-  default of 4096 bits but is opt-in and not used by `Session`. Standalone
+- **D19 — width caps, composition and bindings.** `Session` supports widths
+  1–4096 including intermediate results and exact model queries. The direct
+  `check_arbitrary` API exposes configurable width and work limits. Standalone
   procedures for Reals/arrays/datatypes/FP/strings/quantifiers now exist but
   are not composed into `check-sat`. XBind still has no emitter for targets
   other than Lua; a hand-written (not generated) Python `ctypes` binding is
@@ -270,6 +265,55 @@ exposes a borrowed diagnostic; direct `Session::execute` throws — see D9.
   composition, and script-level reachability of these fragments remain open.
 
 ## 7. Verification evidence
+
+### Strict protocol and script-level wide BV audit
+
+The reference was the [2024-09-20 SMT-LIB 2.6 release](https://smt-lib.org/papers/smt-lib-reference-v2.6-r2024-09-20.pdf)
+(PDF SHA-256 `d26111c0e49f0c655952d78d15ffab3d80c6160963da7411472ab884c5b5675b`).
+Figure 4.1 allows `reset-assertions` in start mode. Sections 4.1.4 and 4.2.2
+define assertions to include declarations and definitions: strict reset of
+the assertion stack removes **local declarations even at its first level**.
+Global declarations survive. Strict `push`/`pop` return from query mode to
+assert mode even for a count of zero. Compatibility mode preserves its old
+first-level and zero-count behavior.
+
+`tests/protocol.cpp::strict_protocol_modes` exercises these rules over the wire,
+including invalid commands between successful queries, optional `unsupported`
+responses (§4.1.2), start-only options, and the attribute types from §4.2.9.
+Checks returning `unknown` enter sat mode (§4.2.5); model responses in that
+mode need not satisfy the assertions. An assumption-free strict check with
+`:produce-proofs true` reports `unsat` only if a checked proof is available.
+`tests/session_bitvector.cpp::wide_session_queries` checks model bits above 64,
+mixed-width value replies, named assignments, assumption/core rechecks, and
+independently reparses and verifies a proof involving a wide intermediate.
+
+Results with Clang 22.1.8 on Linux:
+
+| Run | Result |
+|---|---|
+| Standalone CTest | 28/28 passed, including installed CLI/REPL and C/Python consumers. |
+| `tests/sort_reference.py` vs Z3 5.0.0 | 207/207 check results matched over 69 scripts, including symbolic widths 65, 127, 128, 129 and 257. |
+| Entire `regressions/smtlib-qfbv` directory from [Z3Prover/z3test at `8c1f792`](https://github.com/Z3Prover/z3test/tree/8c1f792bf1e692360c51c1109bf182e2da8ada6d/regressions/smtlib-qfbv) | All 300 inputs expect `unsat`. Strict CLI: **151 `unsat`, 149 `unknown`, 0 wrong answers, 0 errors, 0 timeouts**. Z3 separately returned `unsat` on 299, with one 10-second timeout. |
+| All 11 unmodified [SMT-LIB website examples](https://smt-lib.org/examples.shtml) in source order (page SHA-256 `74a39c23d8272da05139938656e2f109b3fdd2d0f895002655bc351f8733822e`) | Examples 1, 2, 8, 9, 10, 11 returned the expected result or valid query response. Example 3 returned `unknown`; 6 returned `unknown` twice. Example 4 requested unsupported `QF_UFLIA` and later issued a context command without a logic. Example 5 set `:produce-models` after `set-logic` (mode error). Example 7 used unsupported uninterpreted-sort constants and then referred to rejected declarations. |
+
+To reproduce the corpus run, compile the CLI as in the next subsection with
+`-O2`, check out the pinned `z3test` revision, and run
+`python3 tests/reference_corpus.py ./CLI /path/to/z3test/regressions/smtlib-qfbv`.
+The runner compares each reply with the benchmark's `:status`, reports
+`unknown` and timeouts separately, and uses four workers with a 10-second
+timeout per input. This corpus has **no satisfiable cases**; the separate Z3
+differential exercises both sat and unsat outcomes. On the first corpus run
+five valid scripts exhausted the expanded BV tape while checking the sort of
+a `let`. Sort checking now follows binding sorts without building that tape;
+exhaustion during a check returns `unknown`.
+
+**Remaining boundaries.** The 4096-bit width limit, bounded search, and
+unsupported logics are capability limits; an inconclusive search is permitted
+to report `unknown`. They are distinct from protocol gaps. In particular,
+`ALL` selects the Boolean fragment rather than admitting every theory the
+library can handle individually (§4.2.1). `QF_LIA` does not provide general
+Boolean model-value/assignment queries or reusable `:named` definitions.
+This audit does not establish full protocol or logic conformance.
 
 ### Sort aliases and qualified identifiers
 
@@ -288,7 +332,7 @@ exposes a borrowed diagnostic; direct `Session::execute` throws — see D9.
   `third_party/satie/examples/Frontends/sample.smt2` (the repository's ten
   tracked `.smt2` files have identical contents).
 - These are fragment tests, not an official SMT-COMP benchmark run. The
-  64-bit Session width limit, restricted LIA execution, and unsupported
+  4096-bit Session width limit, restricted LIA execution, and unsupported
   general UF/datatype/quantifier and theory combinations remain.
 
 The strict syntax/protocol and integer arithmetic changes passed all 14 GCC

@@ -52,13 +52,16 @@ struct ProofResponse { std::string proof; bool independently_checked = false; };
 struct BVBinding { unsigned width; std::uint64_t value; }; // width 0 denotes Bool
 struct BVModelResponse { std::map<std::string, BVBinding> bindings; };
 struct BVValuesResponse { std::vector<std::pair<SExpr, BVBinding>> bindings; };
+struct WideBVBinding { unsigned width; Integer value; };
+struct WideBVModelResponse { std::map<std::string, WideBVBinding> bindings; };
+struct WideBVValuesResponse { std::vector<std::pair<SExpr, WideBVBinding>> bindings; };
 struct IntModelResponse { std::map<std::string, Integer> bindings; };
 struct IntValuesResponse { std::vector<std::pair<SExpr, Integer>> bindings; };
 using ResponsePayload = std::variant<std::monostate, CheckResult, ModelResponse, ValuesResponse,
                                      AssertionsResponse, UnsatAssumptionsResponse, OptionResponse,
                                      InfoResponse, EchoResponse, BVModelResponse, BVValuesResponse,
                                      AssignmentResponse, UnsatCoreResponse, ProofResponse,
-                                     IntModelResponse, IntValuesResponse>;
+                                     IntModelResponse, IntValuesResponse, WideBVModelResponse, WideBVValuesResponse>;
 struct Response {
     std::string text;
     ResponseKind kind = ResponseKind::success;
@@ -89,15 +92,15 @@ struct Response {
 /// first check command); `:global-declarations` must also precede declarations;
 /// `:verbosity`, channels and `:print-success` can be set later. `reset`
 /// restores defaults, clears declarations, logic, names and the stack;
-/// `reset-assertions` keeps options and first-level declarations, but removes
-/// declarations from popped levels unless `:global-declarations` is true.
+/// `reset-assertions` keeps options and global declarations. In strict mode
+/// it clears all local declarations; compatibility mode retains the first level.
 /// `:interactive-mode` is an alias for `:produce-assertions`, while
 /// `:verbosity` and `:random-seed` accept numerals. The
 /// constructor's `max_variables` bounds Boolean declarations and, for QF_BV,
-/// the number of referenced bits (also capped at 64). Boolean model responses
+/// the number of referenced bits. Boolean model responses
 /// print user-declared constants; the typed payload also exposes normalized
 /// nonrecursive definitions with free constants replaced by their values.
-/// Nonrecursive QF_BV definitions with Bool and 1..64-bit
+/// Nonrecursive QF_BV definitions with Bool and 1..4096-bit
 /// parameters are expanded into simultaneous lets in the BV tape model; QF_LIA
 /// definitions and QF_BV recursion remain unsupported. `:named` annotations are
 /// expanded as scoped nullary definitions in Boolean and QF_BV assertions,
@@ -108,7 +111,7 @@ struct Response {
 /// `get-unsat-core`. `get-proof` emits a solver-specific CNF refutation only
 /// when an independently checked certificate exists, including for QF_BV.
 /// The checker verifies the emitted CNF, not its translation from source terms;
-/// exhausted certificate generation or checking makes get-proof unsupported.
+/// strict proof-producing checks cache a checked proof or report unknown.
 /// `logic_registry` describes
 /// the accepted executable fragments; their type checkers reject all other
 /// sorts and terms. Omitted logic uses the legacy unchecked Boolean default;
@@ -194,6 +197,7 @@ public:
     // Boolean solver result; QF_BV has a separate, non-projecting model API.
     const SolveResult& last_result() const noexcept { return last_.result; }
     const std::optional<bv_solver::Result>& last_bv_result() const noexcept { return last_.bv; }
+    const std::optional<bv_solver::WideResult>& last_wide_bv_result() const noexcept { return last_.wide_bv; }
     bool exited() const noexcept { return phase_ == Phase::exited; }
     std::size_t encoded_assertion_count() const noexcept {
         return solver_ ? solver_->encoded_assertion_count() : 0;
@@ -231,13 +235,15 @@ private:
     struct LastCheck {
         SolveResult result;
         BoolModel assignment_model;                 // kept even when :produce-models is false
-        bv_solver::Model bv_assignment_model;
+        bv_solver::WideModel bv_assignment_model;
         std::vector<SExpr> assumptions;
         std::vector<SExpr> proof_assumptions; // normalized assumptions of the last Boolean check
         bool current = false;
         std::optional<bv_solver::Result> bv;
+        std::optional<bv_solver::WideResult> wide_bv;
+        std::optional<Response> proof;
         std::map<std::string, Integer> integers;
-        CheckResult status() const noexcept { return bv ? bv->status : result.status; }
+        CheckResult status() const noexcept { return wide_bv ? wide_bv->status : bv ? bv->status : result.status; }
     };
     using Reply = std::optional<Response>;
 
@@ -337,7 +343,8 @@ private:
                 throw Error(sort.span, "indexed sort unsupported here", ErrorCategory::unsupported);
             const auto width = number(std::get<NumeralSyntax>(indices[0]));
             if (!width) throw Error(sort.span, "bit-vector width must be positive", ErrorCategory::semantic);
-            if (width > 64) throw Error(sort.span, "supported bit-vector widths are 1..64", ErrorCategory::unsupported);
+            if (width > bv_solver::wide_default_limits.max_width)
+                throw Error(sort.span, "bit-vector width exceeds Session limit", ErrorCategory::unsupported);
             return {SortKind::bitvector, width};
         }
         const auto parameter = params.find(name);
@@ -424,6 +431,8 @@ private:
         last_.proof_assumptions.clear();
         last_.current = false;
         last_.bv.reset();
+        last_.wide_bv.reset();
+        last_.proof.reset();
         last_.assignment_model.clear();
         last_.bv_assignment_model.clear();
         last_.integers.clear();
@@ -496,16 +505,16 @@ private:
         throw Error(arena[id].span, "expected Bool or bit-vector sort", ErrorCategory::unsupported);
     }
     static unsigned bv_width(const SExpr& term, const bv_solver::Environment& env) {
-        try { return bv_solver::width(term, env); }
+        try { return bv_solver::width_arbitrary(term, env); }
         catch (const Error& e) {
             if (e.category() == ErrorCategory::unspecified)
                 throw Error(e.span(), e.what(), ErrorCategory::semantic);
             throw;
         }
     }
-    static std::uint64_t bv_value(const SExpr& term, const bv_solver::Environment& env,
-                                  const bv_solver::Model& model) {
-        try { return bv_solver::value(term, env, model); }
+    static Integer bv_value(const SExpr& term, const bv_solver::Environment& env,
+                                  const bv_solver::WideModel& model) {
+        try { return bv_solver::value_arbitrary(term, env, model); }
         catch (const Error& e) {
             if (e.category() == ErrorCategory::unspecified)
                 throw Error(e.span(), e.what(), ErrorCategory::semantic);
@@ -560,6 +569,7 @@ private:
             return e;
         }
         if (e.children.empty()) return e;
+        if (form(e, "_")) return e; // indices belong to the identifier, not the term-variable scope
         if (annotation(e)) return inline_bv(e.children[1], locals, typing, use, depth + 1);
         const bool qualified_constant = form(e, "as");
         if (qualified_constant || form(e.children.front(), "as")) {
@@ -624,11 +634,51 @@ private:
                 }
                 return bv_application(found->second, arguments, use);
             }
+            if (syntax_mode_ == SyntaxMode::smtlib26 && !bv_solver::builtin(key))
+                throw Error(head.span, typing.count(key) ? "constant used as a function: " + key
+                                                         : "undeclared QF_BV function: " + key,
+                            ErrorCategory::semantic);
         }
         SExpr out = e;
         for (std::size_t i = 0; i < e.children.size(); ++i) {
             if (i == 0 && head.is_list) { out.children[i] = head; continue; }
             out.children[i] = inline_bv(e.children[i], locals, typing, use, depth + 1);
+        }
+        if (!head.is_list && (head.kind == TokenKind::atom || head.kind == TokenKind::quoted_symbol)) {
+            const auto key = bool_symbol(head);
+            if (key == "bvnand" || key == "bvnor" || key == "bvxnor") {
+                if (out.children.size() != 3)
+                    throw Error(e.span, key + " requires two operands", ErrorCategory::semantic);
+                out.children[0] = token(TokenKind::atom, key == "bvnand" ? "bvand" :
+                                        key == "bvnor" ? "bvor" : "bvxor", head.span);
+                SExpr negated;
+                negated.is_list = true;
+                negated.span = e.span;
+                negated.children.push_back(token(TokenKind::atom, "bvnot", head.span));
+                negated.children.push_back(std::move(out));
+                return negated;
+            }
+            if (out.children.size() > 3 && (key == "bvand" || key == "bvor" || key == "bvxor"
+                                             || key == "bvadd" || key == "bvmul")) {
+                // These five operations are associative at a fixed width. Balance
+                // their binary expansion to keep flat input within the tape depth limit.
+                while (out.children.size() > 3) {
+                    std::vector<SExpr> next{head};
+                    for (std::size_t i = 1; i < out.children.size(); i += 2) {
+                        if (i + 1 == out.children.size()) next.push_back(std::move(out.children[i]));
+                        else {
+                            SExpr pair;
+                            pair.is_list = true;
+                            pair.span = e.span;
+                            pair.children.push_back(head);
+                            pair.children.push_back(std::move(out.children[i]));
+                            pair.children.push_back(std::move(out.children[i + 1]));
+                            next.push_back(std::move(pair));
+                        }
+                    }
+                    out.children = std::move(next);
+                }
+            }
         }
         return out;
     }
@@ -742,12 +792,39 @@ private:
         if (uncertified_recursive_)
             throw Error(span, "no model is available for this recursive definition", ErrorCategory::unsupported);
     }
+    using BVCheck = std::variant<bv_solver::Result, bv_solver::WideResult>;
+    BVCheck solve_bv(const std::vector<SExpr>& terms) const {
+        const bool wide_declaration = std::any_of(bv_environment_.begin(), bv_environment_.end(),
+            [](const auto& entry) { return entry.second > 64; });
+        if (!wide_declaration) {
+            try { return bv_solver::check(bv_environment_, terms, max_variables_, limits_.max_work); }
+            catch (const Error& e) {
+                // A ground literal or intermediate result can require the wide tape
+                // even when every declared input fits in a machine word.
+                if (e.category() != ErrorCategory::unsupported) throw;
+            }
+        }
+        return bv_solver::check_arbitrary(bv_environment_, terms,
+            {bv_solver::wide_default_limits.max_width, max_variables_, limits_.max_work});
+    }
     Reply check(std::vector<SExpr> literals = {}) {
+        Reply checked_proof;
+        const auto with_required_proof = [&](CheckResult result) {
+            if (syntax_mode_ != SyntaxMode::smtlib26 || !options_.produce_proofs
+                || !literals.empty() || result != CheckResult::unsat) return result;
+            try { checked_proof = build_proof({}); }
+            catch (const Error& e) {
+                if (e.category() != ErrorCategory::unsupported && e.category() != ErrorCategory::resource_limit) throw;
+                return CheckResult::unknown;
+            }
+            return result;
+        };
         const auto record_check = [&](CheckResult status, std::vector<SExpr> proof_terms) noexcept {
             if (!options_.produce_unsat_assumptions || status != CheckResult::unsat) literals.clear();
             last_.assumptions = std::move(literals);
             last_.proof_assumptions = std::move(proof_terms);
             last_.current = true;
+            last_.proof = std::move(checked_proof);
             phase_ = Phase::active;
             start_mode_ = false;
         };
@@ -766,6 +843,7 @@ private:
             auto status = CheckResult::unknown;
             if (checked == TheoryCheck::consistent && plugin.construct_model()) status = CheckResult::sat;
             else if (checked == TheoryCheck::conflict && explanation == std::vector<int>{-1}) status = CheckResult::unsat;
+            status = with_required_proof(status);
             auto response = check_reply(status);
             std::map<std::string, Integer> model;
             if (options_.produce_models && status != CheckResult::unsat)
@@ -792,17 +870,28 @@ private:
             auto terms = executable;
             for (const auto& f : frames_)
                 for (const auto& a : f.assertions) terms.push_back(a.term);
-            auto solved = bv_solver::check(bv_environment_, terms,
-                                           std::min<std::size_t>(64, max_variables_), limits_.max_work);
-            const auto status = solved.status;
-            bv_solver::Model query_model;
-            if (status == CheckResult::sat && (options_.produce_assignments || options_.produce_models))
-                query_model = solved.model;
-            else if (status == CheckResult::unknown && (options_.produce_assignments || options_.produce_models))
-                for (const auto& entry : bv_environment_) query_model.emplace(entry.first, 0);
-            if (!options_.produce_models) solved.model.clear();
+            auto solved = solve_bv(terms);
+            const auto status = std::visit([&](auto& r) {
+                const auto outcome = with_required_proof(r.status);
+                if (outcome != r.status) r.reason = "proof limit";
+                r.status = outcome;
+                return outcome;
+            }, solved);
+            bv_solver::WideModel query_model;
+            if (options_.produce_assignments || options_.produce_models) {
+                if (const auto* narrow = std::get_if<bv_solver::Result>(&solved)) {
+                    for (const auto& entry : narrow->model)
+                        query_model.emplace(entry.first, Integer(std::to_string(entry.second)));
+                } else query_model = std::get<bv_solver::WideResult>(solved).model;
+                if (status == CheckResult::unknown)
+                    for (const auto& entry : bv_environment_) query_model.emplace(entry.first, 0);
+            }
+            if (!options_.produce_models) std::visit([](auto& r) { r.model.clear(); }, solved);
             auto response = check_reply(status);
-            last_.bv = std::move(solved);
+            last_.bv.reset();
+            last_.wide_bv.reset();
+            if (auto* narrow = std::get_if<bv_solver::Result>(&solved)) last_.bv = std::move(*narrow);
+            else last_.wide_bv = std::move(std::get<bv_solver::WideResult>(solved));
             last_.bv_assignment_model = std::move(query_model);
             record_check(status, std::move(executable));
             return response;
@@ -835,7 +924,7 @@ private:
         std::array<Reply, 3> replies{check_reply(CheckResult::sat), check_reply(CheckResult::unsat),
                                      check_reply(CheckResult::unknown)};
         auto solved = (fresh ? *fresh : *solver_).check(terms);
-        const auto status = solved.status;
+        const auto status = solved.status = with_required_proof(solved.status);
         BoolModel query_model;
         if (status == CheckResult::sat && (options_.produce_assignments || options_.produce_models))
             query_model = solved.model;
@@ -870,9 +959,7 @@ private:
             return plugin.check(explanation) == TheoryCheck::conflict && explanation == std::vector<int>{-1};
         }
         if (bv_logic_)
-            return bv_solver::check(bv_environment_, terms,
-                                    std::min<std::size_t>(64, max_variables_), limits_.max_work).status
-                   == CheckResult::unsat;
+            return std::visit([](const auto& r) { return r.status == CheckResult::unsat; }, solve_bv(terms));
         std::vector<std::string> variables;
         for (const auto& entry : environment_)
             if (!entry.second.body && entry.second.parameters.empty()) variables.push_back(entry.first);
@@ -906,14 +993,21 @@ private:
             return Response{text + "\n)", ResponseKind::model, std::move(payload)};
         }
         std::string text = "(";
-        if (last_.bv) {
-            BVModelResponse payload;
+        if (bv_logic_) {
+            WideBVModelResponse payload;
             for (const auto& entry : last_.bv_assignment_model) {
                 const auto w = bv_environment_.at(entry.first);
-                payload.bindings.emplace(entry.first, BVBinding{w, entry.second});
+                payload.bindings.emplace(entry.first, WideBVBinding{w, entry.second});
                 text += "\n  (define-fun " + symbol_spelling(entry.first) + " () "
                      + (w ? "(_ BitVec " + std::to_string(w) + ")" : "Bool") + " "
-                     + bv_solver::literal(w, entry.second) + ")";
+                     + bv_solver::literal_arbitrary(w, entry.second) + ")";
+            }
+            if (std::none_of(payload.bindings.begin(), payload.bindings.end(),
+                             [](const auto& p) { return p.second.width > 64; })) {
+                BVModelResponse narrow;
+                for (const auto& p : payload.bindings)
+                    narrow.bindings.emplace(p.first, BVBinding{p.second.width, std::stoull(p.second.value.to_string())});
+                return Response{text + "\n)", ResponseKind::model, std::move(narrow)};
             }
             return Response{text + "\n)", ResponseKind::model, std::move(payload)};
         }
@@ -930,7 +1024,6 @@ private:
         return Response{std::move(text), ResponseKind::model, std::move(payload)};
     }
     Reply values(const SExpr& terms) const {
-        require_model(terms.span, "get-value", options_.produce_models);
         if (lia_logic_) {
             IntValuesResponse payload;
             std::string text = "(";
@@ -946,16 +1039,23 @@ private:
             }
             return Response{text + ')', ResponseKind::values, std::move(payload)};
         }
-        if (last_.bv) {
-            BVValuesResponse payload;
+        if (bv_logic_) {
+            WideBVValuesResponse payload;
             std::string text = "(";
             for (const auto& term : terms.children) {
                 const auto expanded = inline_bv(strip_all_annotations(term));
                 const auto w = bv_width(expanded, bv_environment_);
                 const auto v = bv_value(expanded, bv_environment_, last_.bv_assignment_model);
                 if (!payload.bindings.empty()) text += ' ';
-                text += "(" + print(term) + " " + bv_solver::literal(w, v) + ")";
-                payload.bindings.emplace_back(term, BVBinding{w, v});
+                text += "(" + print(term) + " " + bv_solver::literal_arbitrary(w, v) + ")";
+                payload.bindings.emplace_back(term, WideBVBinding{w, v});
+            }
+            if (std::none_of(payload.bindings.begin(), payload.bindings.end(),
+                             [](const auto& p) { return p.second.width > 64; })) {
+                BVValuesResponse narrow;
+                for (auto& p : payload.bindings)
+                    narrow.bindings.emplace_back(std::move(p.first), BVBinding{p.second.width, std::stoull(p.second.value.to_string())});
+                return Response{text + ')', ResponseKind::values, std::move(narrow)};
             }
             return Response{text + ')', ResponseKind::values, std::move(payload)};
         }
@@ -999,7 +1099,8 @@ private:
             if (!last_.current || last_.status() != CheckResult::unknown)
                 throw Error(key.span, "reason-unknown requires a current unknown result",
                             ErrorCategory::semantic);
-            value = last_.bv ? "\"" + last_.bv->reason + "\"" : "incomplete";
+            if (last_.wide_bv) value = "\"" + last_.wide_bv->reason + "\"";
+            else value = last_.bv ? "\"" + last_.bv->reason + "\"" : "incomplete";
         } else throw Error(key.span, "unsupported info keyword: " + key.spelling,
                            ErrorCategory::unsupported);
         return Response{"(" + key.spelling + " " + value + ")", ResponseKind::info,
@@ -1009,10 +1110,22 @@ private:
         const auto& value = info.value;
         const auto span = value ? value->span : info.span;
         if (info.keyword == ":smt-lib-version") {
-            if (!value || value->is_list || value->kind != TokenKind::decimal
-                || value->atom.compare(0, 3, "2.6") != 0
-                || value->atom.find_first_not_of('0', 3) != std::string::npos)
+            if (!value || !ast_detail::token(*value, TokenKind::decimal))
+                throw Error(span, "expected decimal for :smt-lib-version", ErrorCategory::semantic);
+            if (syntax_mode_ != SyntaxMode::smtlib26 && (value->atom.compare(0, 3, "2.6") != 0
+                || value->atom.find_first_not_of('0', 3) != std::string::npos))
                 throw Error(span, "only SMT-LIB 2.6 is supported", ErrorCategory::semantic);
+        } else if (syntax_mode_ == SyntaxMode::smtlib26 && info.keyword == ":source") {
+            if (!value || (!ast_detail::token(*value, TokenKind::string_literal)
+                           && !ast_detail::token(*value, TokenKind::quoted_symbol)))
+                throw Error(span, "expected string or quoted symbol for :source", ErrorCategory::semantic);
+        } else if (syntax_mode_ == SyntaxMode::smtlib26 && info.keyword == ":license") {
+            if (!value || !ast_detail::token(*value, TokenKind::string_literal))
+                throw Error(span, "expected string for :license", ErrorCategory::semantic);
+        } else if (syntax_mode_ == SyntaxMode::smtlib26 && info.keyword == ":category") {
+            if (!value || !ast_detail::token(*value, TokenKind::string_literal)
+                || (value->atom != "\"crafted\"" && value->atom != "\"random\"" && value->atom != "\"industrial\""))
+                throw Error(span, "unknown benchmark category", ErrorCategory::semantic);
         } else if (info.keyword == ":status") {
             if (!value || (!named(*value, "sat") && !named(*value, "unsat") && !named(*value, "unknown")))
                 throw Error(span, "expected status sat, unsat, or unknown", ErrorCategory::syntax);
@@ -1157,7 +1270,10 @@ private:
     }
     void scopes(const NumeralSyntax& count, bool push) {
         const auto n = number(count);
-        if (n == 0) return;
+        if (n == 0) {
+            if (syntax_mode_ == SyntaxMode::smtlib26) changed_context();
+            return;
+        }
         if (push) {
             constexpr std::size_t max_frames = 1025; // includes the base frame
             if (n > max_frames - frames_.size())
@@ -1204,6 +1320,13 @@ private:
             phase_ = Phase::configuring;
             start_mode_ = true;
         } else {
+            if (syntax_mode_ == SyntaxMode::smtlib26 && !options_.global_declarations) {
+                for (const auto& frame : frames_) drop_names(frame);
+                frames_.resize(1);
+                frames_.front() = {};
+                invalidate();
+                return;
+            }
             // Popped levels lose their declarations; the first level cannot be
             // popped, so its declarations survive reset-assertions. Only its
             // assertions are removed.
@@ -1264,7 +1387,7 @@ private:
         const auto& plain = entry.term;
         const auto use = plain.span;
         require_user_name(entry.name, use);
-        if (lia_logic_ ? (is_bool_builtin(entry.name) || named_names_.count(entry.name)
+        if (lia_logic_ ? (ints::builtin(entry.name) || named_names_.count(entry.name)
                           || int_environment_.count(entry.name))
                        : bv_logic_ ? (bv_solver::builtin(entry.name) || bv_definitions_.count(entry.name)
                                       || bv_environment_.count(entry.name))
@@ -1410,7 +1533,7 @@ private:
         std::string text = "(";
         const auto record = [&](const std::string& name) {
             bool value = false;
-            if (last_.bv) {
+            if (bv_logic_) {
                 const auto& definition = bv_definitions_.at(name);
                 if (definition.result != 0) return;
                 value = bv_value(definition.body, bv_environment_, last_.bv_assignment_model) != 0;
@@ -1474,6 +1597,10 @@ private:
                         ErrorCategory::semantic);
         if (!last_.proof_assumptions.empty())
             throw Error(span, "get-proof requires a check with no assumptions", ErrorCategory::semantic);
+        if (last_.proof) return last_.proof;
+        return build_proof(span);
+    }
+    Reply build_proof(Span span) const {
         if (lia_logic_) {
             auto terms = assertion_terms();
             ints::Plugin plugin(ints::translate(int_environment_, terms, limits_.max_work), limits_.max_work);
@@ -1514,12 +1641,12 @@ private:
         std::vector<SExpr> assertions;
         for (const auto& frame : frames_)
             for (const auto& assertion : frame.assertions) assertions.push_back(assertion.term);
-        const auto certified = last_.bv
+        const auto certified = bv_logic_
             ? bv_solver::check_certified(bv_environment_, assertions,
-                                         std::min<std::size_t>(64, max_variables_),
-                                         limits_.max_work, limits_.max_work)
+                                         max_variables_, limits_.max_work, limits_.max_work,
+                                         bv_solver::wide_default_limits.max_width)
             : BoolSolver(max_variables_, limits_)
-                  .check_certified(variables, assertions, limits_.max_work);
+                  .check_certified_ex(variables, assertions, limits_.max_work);
         if (certified.result.status != CheckResult::unsat || !certified.certificate
             || !check_unsat_certificate(certified.variables, certified.clauses,
                                         *certified.certificate, limits_.max_work))
@@ -1561,7 +1688,7 @@ private:
             switch (command.kind) {
             case Kind::set_logic: case Kind::set_option: case Kind::get_option:
             case Kind::set_info: case Kind::get_info: case Kind::echo:
-            case Kind::reset: case Kind::exit:
+            case Kind::reset: case Kind::reset_assertions: case Kind::exit:
                 break;
             default:
                 throw Error(span, "set-logic is required before context commands",
@@ -1569,16 +1696,27 @@ private:
             }
         }
         for (const auto& term : command.arena.terms) {
-            if (const auto* application = std::get_if<ApplicationSyntax>(&term.value)) {
+            if (const auto* constant = std::get_if<ConstantSyntax>(&term.value)) {
+                if (syntax_mode_ == SyntaxMode::smtlib26 && logic_ && logic_->name != "ALL"
+                    && !(lia_logic_ && constant->kind == TokenKind::numeral)
+                    && !(bv_logic_ && (constant->kind == TokenKind::binary || constant->kind == TokenKind::hexadecimal)))
+                    throw Error(term.span, "literal is not in the selected logic", ErrorCategory::semantic);
+            } else if (const auto* application = std::get_if<ApplicationSyntax>(&term.value)) {
                 if (syntax_mode_ == SyntaxMode::smtlib26 && application->arguments.size() < 2
                     && application->function.identifier.indices.empty()
                     && bool_elaboration::nullary_identity(application->function.identifier.symbol.name()))
                     throw Error(term.span, "Core connective requires at least two arguments",
                                 ErrorCategory::semantic);
+            } else if (const auto* id = std::get_if<QualifiedIdentifierSyntax>(&term.value)) {
+                if (syntax_mode_ == SyntaxMode::smtlib26 && id->identifier.indices.empty()
+                    && bool_elaboration::nullary_identity(id->identifier.symbol.name()))
+                    throw Error(term.span, "Core connective requires operands", ErrorCategory::semantic);
             } else if (const auto* let = std::get_if<LetSyntax>(&term.value)) {
                 for (const auto& binding : let->bindings)
                     require_user_name(binding.symbol.name(), binding.symbol.span);
             } else if (const auto* quantifier = std::get_if<QuantifierSyntax>(&term.value)) {
+                if (syntax_mode_ == SyntaxMode::smtlib26 && logic_ && logic_->name != "ALL")
+                    throw Error(term.span, "quantifier in a quantifier-free logic", ErrorCategory::semantic);
                 for (const auto& binder : quantifier->variables)
                     require_user_name(binder.symbol.name(), binder.symbol.span);
             } else if (const auto* match = std::get_if<MatchSyntax>(&term.value)) {
@@ -1681,8 +1819,7 @@ private:
                 require_user_name(key, decl.symbol.span);
                 if (int_environment_.size() >= max_variables_)
                     throw Error(decl.symbol.span, "integer declaration limit exceeded", ErrorCategory::resource_limit);
-                if (is_bool_builtin(key) || key == "+" || key == "-" || key == "<" || key == ">" ||
-                    key == "<=" || key == ">=" || int_environment_.count(key))
+                if (ints::builtin(key) || named_names_.count(key) || int_environment_.count(key))
                     throw Error(decl.symbol.span, "symbol already declared or reserved: " + key, ErrorCategory::semantic);
                 auto inserted = int_environment_.insert(key);
                 try {
@@ -1818,6 +1955,7 @@ private:
         }
         case Kind::get_model: return model(span);
         case Kind::get_value: {
+            require_model(span, "get-value", options_.produce_models);
             const auto& terms = children[1];
             std::vector<NamedTerm> entries;
             collect_named(terms, entries);

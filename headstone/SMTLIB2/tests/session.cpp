@@ -130,7 +130,7 @@ void recursive_definitions_and_sorts() {
     bv.execute("(assert (! (= (as x Word) x) :named Word))(assert Word)");
     // Even an unused actual parameter must be a well-formed sort.
     assert(rejects(bv, "(define-sort Bad () (Second Missing Word))").category() == ErrorCategory::semantic);
-    assert(rejects(bv, "(define-sort Bad () (_ BitVec 65))").category() == ErrorCategory::unsupported);
+    assert(rejects(bv, "(define-sort Bad () (_ BitVec 4097))").category() == ErrorCategory::unsupported);
     bv.execute("(push 1)(define-sort Bad () Bool)(declare-const flag Bad)(assert flag)(pop 1)");
     assert(rejects(bv, "(declare-const flag Bad)").category() == ErrorCategory::semantic);
     assert(bv.execute("(check-sat)").back().text == "sat");
@@ -814,7 +814,7 @@ void logic_selection_and_restrictions() {
                    "(assert (= (bvnot x) #b1))(check-sat)");
     assert(strict.execute("(get-value (x))").back().text == "((x #b0))");
     assert(rejects(strict, "(declare-const y (_ BitVec 0))").category() == ErrorCategory::semantic);
-    assert(rejects(strict, "(declare-const y (_ BitVec 65))").category() == ErrorCategory::unsupported);
+    assert(rejects(strict, "(declare-const y (_ BitVec 4097))").category() == ErrorCategory::unsupported);
     strict.execute("(define-fun f () Bool true)(check-sat)");
     assert(strict.execute("(get-value (f))").back().text == "((f true))");
     assert(rejects(strict, "(assert (= x #b00))").category() != ErrorCategory::syntax);

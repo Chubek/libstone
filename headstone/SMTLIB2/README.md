@@ -86,41 +86,40 @@ unimplemented.
 
 Use `(set-logic QF_BV)` to select the bounded bit-vector backend. For example,
 `(declare-const x (_ BitVec 4)) (assert (= (bvadd x #b0001) #b0000))`
-forces `x` to `#b1111`. The fragment covers `Bool` and 1–64-bit sorts, the Core
+forces `x` to `#b1111`. The fragment covers `Bool` and 1–4096-bit sorts, the Core
 connectives with their SMT-LIB arities and associativity, `ite`, and these
 FixedSizeBitVectors operations: `bvnot`, `bvneg`, `bvand`, `bvor`, `bvxor`,
-`bvadd`, `bvsub`, `bvmul`, `bvshl`, `bvlshr`, `bvashr`, `bvudiv`, `bvurem`,
+`bvnand`, `bvnor`, `bvxnor`, `bvadd`, `bvsub`, `bvmul`, `bvshl`, `bvlshr`, `bvashr`, `bvudiv`, `bvurem`,
 `bvsdiv`, `bvsrem`, `bvsmod`, `bvcomp`, `concat`, the four unsigned and four
 signed comparisons, and the indexed `extract`, `zero_extend`, `sign_extend`,
 `repeat`, `rotate_left` and `rotate_right`. Constants may be written `#b…`,
 `#x…` or `(_ bvN w)`. `(_ bvN w)` denotes `N mod 2^w`; leading zeros and
 numerals at or above `2^w` are legal. `#b` and `#x` keep their exact
-digit-count width, and a literal wider than 64 bits through `Session` (or 128
-bits through the extended C++ API) is an `unsupported` error rather than a
+digit-count width, and a literal wider than 4096 bits through `Session` is an `unsupported` error rather than a
 truncated value. Each term is given one definite sort: mixed operand sorts are
-rejected, no operand width is coerced, and an extension past 64 bits is an error
+rejected, no operand width is coerced, and an extension past 4096 bits is an error
 rather than a truncated value. Decimal-literal wrapping is the definition of
 `(_ bvN w)`, not a width coercion. Division and remainder at a zero divisor follow the
 theory's definitions, and signed comparisons use the two's-complement order.
 Simultaneous `let` binds strictly typed Bool/BV expressions with lexical
-shadowing, and nonrecursive `define-fun` with `Bool` and 1–64-bit BV parameters
+shadowing, and nonrecursive `define-fun` with `Bool` and 1–4096-bit BV parameters
 is expanded into simultaneous lets. `bvcomp` requires equal-width BV operands
 and returns a width-1 BV, not `Bool`. `bv2nat` and `(_ int2bv w)` remain
 `unsupported`: they return or take `Int`, and the QF_BV tape admits only `Bool`
 and `BitVec`. Quantifiers, recursion, the remaining indexed operators and every
 other theory are unsupported. Use `get-model`, `get-value`, or the C++
-`last_bv_result()` accessor; `last_result()` is Boolean-only.
+`last_bv_result()` (machine-word backend) or `last_wide_bv_result()` (wide backend).
 
 For at most 16 referenced bits, `bv_solver::check` uses exhaustive
 enumeration; above that it bit-blasts the type-checked tape into Boolean
 gates and calls the bounded DPLL backend, validating every SAT witness
 against the original terms. The C++ API accepts an explicit `max_bits` cap;
 bit-blasting is bounded by the shared structural work budget and a 65 535-gate
-limit, and the regression suite exercises up to 64 referenced bits.
-`Session` passes `min(64, max_variables)` for script execution, so scripts
-also reach the bit-blasted backend above 16 referenced bits. The extended
-`bv_solver` API accepts widths up to 128 bits with `Integer` concrete values
-and multi-word bit-blasting; `Session` still declares 1–64-bit bit-vectors. Any exhausted construction or
+limit. `Session` bounds referenced bits by `max_variables` and switches to the
+arbitrary-width backend for wide declarations or wide intermediate results.
+Value/model replies with any width above 64 carry `WideBVValuesResponse` or
+`WideBVModelResponse` with exact `Integer` values. Narrow replies retain the
+original payload types. Any exhausted construction or
 search budget gives `unknown`, never `unsat`.
 
 The session supports Boolean declarations and nonrecursive definitions,
@@ -143,8 +142,9 @@ the first check command in compatibility mode; `:verbosity`, the channel
 options and `:print-success` can be set later. `:reproducible-resource-limit`
 is unsupported: `get-option` reports the default `0` and `set-option` raises a
 categorized error. `:global-declarations` keeps declarations across `pop` and
-`reset-assertions`; without it, first-level declarations still survive
-`reset-assertions` while declarations in popped levels do not.
+`reset-assertions`; without it, strict `reset-assertions` removes all local
+declarations, including those at the first level. Compatibility mode retains
+first-level declarations.
 
 All seven standard info flags are answered. `:assertion-stack-levels` reports
 the current push/pop depth; `:all-statistics` reports the number of assertions
@@ -244,13 +244,14 @@ command or integrates a new theory into `Session`.
   `TheoryPluginRegistry` + DPLL(T) driver that can consult multiple
   `BooleanTheoryPlugin`s, and `BoolSolver::check_certified_ex` /
   `CDCLBoolSolver::check_certified` which improve refutation availability.
-  The existing `BoolSolver`/`check_certified` path is unchanged; `Session`
-  still uses the original bounded backend.
+  Strict `Session` checks with proof production enabled keep a checked
+  certificate before reporting `unsat` without assumptions; an exhausted
+  proof search yields `unknown`.
 - `<smtlib2/bv_solver.hpp>` / `<smtlib2/bv_bitblast.hpp>` now expose an
   additive arbitrary-width extended API (`check_arbitrary`, `width_arbitrary`,
   `value_arbitrary`, `literal_arbitrary`, `WideLimits`, default max width
-  4096 bits) with width-generic multi-word bit-blasting. The legacy ≤64-bit
-  `Session` path and the ≤128-bit wide API are unchanged; above the configured
+  4096 bits) with width-generic multi-word bit-blasting. `Session` uses this path for wide terms. The
+  legacy machine-word API and the ≤128-bit wide API are unchanged; above the configured
   limit is `unsupported`, budget exhaustion is `unknown`.
 
 ### The Firestone LibDSL-based DSL toolkit

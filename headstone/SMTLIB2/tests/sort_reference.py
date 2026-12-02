@@ -30,3 +30,25 @@ for width in range(1, 65):
     if ours != reference or ours != ["sat", "unsat", "sat"]:
         sys.exit(f"width {width}: CLI {ours}, Z3 {reference}")
 print("64 scripts, 192 check-sat replies matched")
+
+for width in (65, 127, 128, 129, 257):
+    high = f"(_ bv{1 << (width - 1)} {width})"
+    zero = f"(_ bv0 {width})"
+    script = f"""
+(set-logic QF_BV)
+(define-sort Word () (_ BitVec {width}))
+(declare-const x Word)
+(assert (= x {high}))
+(check-sat)
+(push 1)
+(assert (distinct ((as bvxor Word) x x x) {high}))
+(check-sat)
+(pop 1)
+(assert (= (bvnor {zero} x) (bvnot x)))
+(check-sat)
+"""
+    ours = replies([cli, "--strict"], script)
+    reference = replies([z3, "-in", "-smt2"], script)
+    if ours != reference or ours != ["sat", "unsat", "sat"]:
+        sys.exit(f"wide width {width}: CLI {ours}, Z3 {reference}")
+print("5 wide scripts, 15 check-sat replies matched")
