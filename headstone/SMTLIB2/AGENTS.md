@@ -85,8 +85,12 @@ to `false` in the 2024-09-20 release (the 2021-05-12 release used `true`).
 `:error-behavior` reports `continued-execution` for a standalone `Session`
 and for the wire driver's continuation policy; other policies report
 `immediate-exit`. The two output-channel options allow append-mode paths in
-the strict frontends or when `Session::enable_file_output_channels()` is
-selected by an embedding. Otherwise both channels use their defaults.
+strict sessions. Use `FileOutputPolicy::streams_only` for strict syntax without
+filesystem access. Compatibility sessions remain streams-only unless enabled.
+Continuation drops a rejected frame using the same lexical states as the live
+reader; it never dispatches commands inside a rejected frame. Deep QF_LIA
+assertions in the flat reader are sort-checked, scoped and counted but not
+solved; they cannot contribute evidence for either `sat` or `unsat`.
 Boolean `get-model` renders user-declared constants; its payload also exposes
 normalized nonrecursive definitions. Model queries after `unknown` can
 return an interpretation that need not satisfy the assertions.

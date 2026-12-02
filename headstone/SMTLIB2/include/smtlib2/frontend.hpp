@@ -100,7 +100,7 @@ inline int frontend_interact(Session& session, std::istream& in, bool prompts) {
             } else break;
         }
         if (c != ':') {
-            if (!drive_protocol(session, in, std::cout, {},
+            if (!drive_protocol(session, in, std::cout, session_reader_limits(),
                                 ProtocolErrorPolicy::report_and_continue, true)) return 1;
             continue;
         }
@@ -163,7 +163,6 @@ inline int frontend_main(int argc, char** argv, bool repl) {
         const bool strict_mode = args.has("strict");
         auto& session = strict_mode ? active_session.emplace(SyntaxMode::smtlib26)
                                     : active_session.emplace();
-        if (strict_mode) session.enable_file_output_channels();
         if (repl || args.positionals.empty() || args.positionals.front() == "-") {
             FrontendStdinBuffer buffer;
             std::istream input(&buffer);

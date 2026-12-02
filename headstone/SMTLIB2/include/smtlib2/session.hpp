@@ -3,7 +3,7 @@
 #include "bv_solver.hpp"
 #include "elaboration.hpp"
 #include "incremental_sat.hpp"
-#include "ints.hpp"
+#include "deep_lia.hpp"
 #include "logic.hpp"
 #include <algorithm>
 #include <array>
@@ -21,13 +21,15 @@
 #include <vector>
 
 namespace smtlib2 {
-namespace detail {
-inline Limits session_input_limits(Limits limits) noexcept {
-    // Concrete parsing is iterative, but typed syntax and elaboration recurse.
-    limits.max_depth = std::min(limits.max_depth, Limits{}.max_depth);
+// The extended bound is for the iterative LIA reader only. An explicit Limits
+// argument still sets an upper bound, including when it is below 512.
+inline Limits session_reader_limits() noexcept {
+    Limits limits;
+    limits.max_depth = 4096;
     return limits;
 }
-}
+
+enum class FileOutputPolicy { profile_default, streams_only, allow_files };
 
 enum class ResponseKind {
     success, check_result, model, values, assertions, unsat_assumptions, option, info, echo,
@@ -127,9 +129,9 @@ struct Response {
 /// Sort declarations are nominal and capped at arity 128. Sort aliases may
 /// project a parameter or name a sort of the selected fragment. QF_BV
 /// identifiers may be qualified by their result sort. QF_BV sort declarations and
-/// datatypes are unsupported. By default channel options accept only `"stdout"`
-/// and `"stderr"` respectively. `enable_file_output_channels` allows scripts to
-/// select files opened in append mode; drivers use the supplied fallback
+/// datatypes are unsupported. Strict sessions allow both append-mode file
+/// channels. FileOutputPolicy::streams_only disables file creation even with
+/// strict syntax. Compatibility sessions default to streams only; drivers use the supplied fallback
 /// streams when no file is selected. Reset restores the default channels.
 /// Direct execution returns responses and throws errors. General theories and full logic coverage are
 /// unsupported. QF_LIA accepts conjunctions of affine comparisons over Int
@@ -159,15 +161,17 @@ class Session {
 public:
     explicit Session(std::size_t max_variables = BoolSolver::default_max_variables,
                      SatLimits limits = {}, LogicMode logic_mode = LogicMode::compatibility,
-                     SyntaxMode syntax_mode = SyntaxMode::compatible)
+                     SyntaxMode syntax_mode = SyntaxMode::compatible,
+                     FileOutputPolicy files = FileOutputPolicy::profile_default)
         : max_variables_(max_variables), limits_(limits), logic_mode_(logic_mode),
-          syntax_mode_(syntax_mode) {}
+          syntax_mode_(syntax_mode), file_output_channels_(files == FileOutputPolicy::allow_files ||
+              (files == FileOutputPolicy::profile_default && syntax_mode == SyntaxMode::smtlib26)) {}
     explicit Session(LogicMode logic_mode)
         : Session(BoolSolver::default_max_variables, {}, logic_mode) {}
-    explicit Session(SyntaxMode syntax_mode)
+    explicit Session(SyntaxMode syntax_mode, FileOutputPolicy files = FileOutputPolicy::profile_default)
         : Session(BoolSolver::default_max_variables, {},
                   syntax_mode == SyntaxMode::smtlib26 ? LogicMode::require_explicit : LogicMode::compatibility,
-                  syntax_mode) {}
+                  syntax_mode, files) {}
 
     // A null pointer means compatibility execution without an explicit logic.
     const LogicCapabilities* selected_logic() const noexcept { return logic_; }
@@ -182,20 +186,48 @@ public:
         return diagnostic_channel_.file ? *diagnostic_channel_.file : fallback;
     }
 
-    std::vector<Response> execute(std::string_view source, Limits limits = {}) {
-        auto commands = parse(source, detail::session_input_limits(limits));
+    std::size_t reader_depth(Limits limits) const noexcept {
+        return std::min(limits.max_depth, deep_lia_enabled() ? session_reader_limits().max_depth : Limits{}.max_depth);
+    }
+    std::vector<Response> execute(std::string_view source, Limits limits = session_reader_limits()) {
+        // Check concrete structure before dispatch, as parse() does. Keep large
+        // trees flat: only shallow commands ever acquire recursive ownership.
+        auto tokens = lex(source, limits);
+        struct Range { std::size_t begin, end, depth; };
+        std::vector<Range> commands;
+        std::size_t begin = 0, depth = 0, peak = 0;
+        for (std::size_t i = 0; i < tokens.size(); ++i) {
+            if (tokens[i].kind == TokenKind::lparen) {
+                if (++depth > std::min(limits.max_depth, session_reader_limits().max_depth))
+                    throw Error(tokens[i].span, "nesting limit exceeded", ErrorCategory::resource_limit);
+                peak = std::max(peak, depth);
+            } else if (tokens[i].kind == TokenKind::rparen) {
+                if (!depth) throw Error(tokens[i].span, "unexpected ')'", ErrorCategory::syntax);
+                --depth;
+            }
+            if (!depth) { commands.push_back({begin, i + 1, peak}); begin = i + 1; peak = 0; }
+        }
+        if (depth) throw Error(tokens[begin].span, "unclosed '('", ErrorCategory::syntax);
         std::vector<Response> responses;
-        for (auto& command : commands) {
-            if (exited()) throw Error(command.span, "command after exit", ErrorCategory::semantic);
-            // Allocate before dispatch so recording a reply cannot fail after
-            // a command commits. Grow only when previously emitted replies fill
-            // the buffer, not in proportion to the number of commands parsed.
+        for (const auto& range : commands) {
+            const auto span = tokens[range.begin].span;
+            if (exited()) throw Error(span, "command after exit", ErrorCategory::semantic);
             if (responses.size() == responses.capacity()) {
                 const auto room = responses.max_size() - responses.size();
                 if (!room) throw std::length_error("too many SMT-LIB responses");
                 responses.reserve(responses.size() + std::min(room, std::max(responses.size(), std::size_t{1})));
             }
-            auto response = run(make_command(std::move(command), syntax_mode_));
+            Reply response;
+            if (range.depth > Limits{}.max_depth) {
+                if (!deep_lia_enabled()) throw Error(span, "nesting limit exceeded", ErrorCategory::resource_limit);
+                detail::DeepLiaReader(tokens, range.begin, range.end, profile_constants_).validate();
+                response = success(options_.print_success);
+                ++frames_.back().deep_assertions;
+                changed_context();
+            } else {
+                auto roots = detail::parse_tokens(tokens.begin() + range.begin, tokens.begin() + range.end, limits);
+                response = run(make_command(std::move(roots.front()), syntax_mode_));
+            }
             if (response) responses.push_back(std::move(*response));
         }
         return responses;
@@ -222,6 +254,7 @@ private:
         std::vector<std::string> sort_names;
         std::vector<std::string> named_definitions;
         std::vector<Assertion> assertions;
+        std::size_t deep_assertions = 0;
     };
     struct Options {
         bool print_success = false;
@@ -443,6 +476,12 @@ private:
         last_.assignment_model.clear();
         last_.bv_assignment_model.clear();
         last_.integers.clear();
+    }
+    bool deep_lia_enabled() const noexcept {
+        // This bounded reader cannot retain a recursive AssertionsResponse or
+        // expand definitions/labels. Decline those profiles before any mutation.
+        return syntax_mode_ == SyntaxMode::smtlib26 && lia_logic_ && !bv_logic_
+            && !options_.produce_assertions && profile_definitions_.empty();
     }
     void changed_context() noexcept {
         phase_ = Phase::active;
@@ -1171,7 +1210,12 @@ private:
             }
             terms.insert(terms.end(), executable.begin(), executable.end());
             ProfileModel model;
-            auto status = with_required_proof(solve_profile(terms, model));
+            auto status = solve_profile(terms, model);
+            // Checked deep assertions were not lowered. An independent conflict
+            // suffices, but a model of only the remaining assertions does not.
+            if (status == CheckResult::sat && std::any_of(frames_.begin(), frames_.end(),
+                    [](const Frame& f) { return f.deep_assertions != 0; })) status = CheckResult::unknown;
+            status = with_required_proof(status);
             if (!options_.produce_models && !options_.produce_assignments) model.clear();
             auto response = check_reply(status);
             last_.result = {status, {}};
@@ -1415,7 +1459,7 @@ private:
                 throw Error(key.span, "all-statistics requires a current check result",
                             ErrorCategory::semantic);
             std::size_t assertions = 0;
-            for (const auto& frame : frames_) assertions += frame.assertions.size();
+            for (const auto& frame : frames_) assertions += frame.assertions.size() + frame.deep_assertions;
             value = std::to_string(assertions);
             return Response{"(:assertion-count " + value + ")", ResponseKind::info,
                             InfoResponse{":assertion-count", value}};
@@ -1667,6 +1711,7 @@ private:
             for (std::size_t i = 1; i < frames_.size(); ++i) drop_names(frames_[i]);
             Frame first = std::move(frames_.front());
             first.assertions.clear();
+            first.deep_assertions = 0;
             frames_.resize(1);
             frames_.front() = std::move(first);
         }

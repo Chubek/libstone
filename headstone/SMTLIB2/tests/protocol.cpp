@@ -167,17 +167,17 @@ void terminal_wire_errors() {
         const char* diagnostic;
         int next;
     };
-    constexpr auto recover = ProtocolErrorPolicy::report_and_continue;
+    constexpr auto stop = ProtocolErrorPolicy::report_and_stop;
     const Test tests[] = {
         {"(assert false extra)(exit)", {}, ProtocolErrorPolicy::report_and_stop, "", '('},
-        {"!(exit)", {}, recover, "expected command list", '('},
-        {"(assert |bad\\name|)(exit)", {}, recover, "backslash in quoted symbol", 'n'},
-        {"(echo \"unterminated (exit)", {}, recover, "unterminated string", std::char_traits<char>::eof()},
-        {"(check-sat   )(exit)", Limits{11, 20, 4}, recover, "input size limit", ' '},
-        {"(assert (not true))(exit)", Limits{32, 20, 1}, recover, "nesting limit", 'n'},
-        {"(assert true)(exit)", Limits{32, 3, 4}, recover, "token limit", '('},
-        {"(echo \"do not read me\")(exit)", Limits{64, 2, 4}, recover, "token limit", 'd'},
-        {"(check-sat)(exit)", Limits{64, 0, 4}, recover, "token limit", 'c'},
+        {"!(exit)", {}, stop, "expected command list", '('},
+        {"(assert |bad\\name|)(exit)", {}, stop, "backslash in quoted symbol", 'n'},
+        {"(echo \"unterminated (exit)", {}, stop, "unterminated string", std::char_traits<char>::eof()},
+        {"(check-sat   )(exit)", Limits{11, 20, 4}, stop, "input size limit", ' '},
+        {"(assert (not true))(exit)", Limits{32, 20, 1}, stop, "nesting limit", 'n'},
+        {"(assert true)(exit)", Limits{32, 3, 4}, stop, "token limit", '('},
+        {"(echo \"do not read me\")(exit)", Limits{64, 2, 4}, stop, "token limit", 'd'},
+        {"(check-sat)(exit)", Limits{64, 0, 4}, stop, "token limit", 'c'},
         {"(push 1025)(exit)", {}, ProtocolErrorPolicy::report_and_stop, "scope limit", '('},
     };
     for (const auto& test : tests) {
@@ -192,6 +192,49 @@ void terminal_wire_errors() {
                 "terminal error did not emit and flush exactly one wire error");
         require(replies[0].children[1].atom.find(test.diagnostic) != std::string::npos,
                 "unexpected terminal diagnostic");
+    }
+}
+
+void strict_output_profiles() {
+    // No files are created: an impossible path distinguishes an attempted
+    // open (SMT error) from a disabled routing capability (unsupported).
+    for (const auto files : {FileOutputPolicy::profile_default, FileOutputPolicy::streams_only}) {
+        Session session(SyntaxMode::smtlib26, files);
+        std::istringstream input("(set-option :diagnostic-output-channel \"/dev/null/impossible\")"
+                                 "(reset)(set-option :regular-output-channel \"/dev/null/impossible\")"
+                                 "(get-option :regular-output-channel)");
+        std::ostringstream output;
+        run_protocol(session, input, output, {}, ProtocolErrorPolicy::report_and_continue);
+        const auto replies = parse(output.str());
+        require(replies.size() == 3 && replies[2].atom == "\"stdout\"", "failed routing changed channel");
+        for (unsigned i = 0; i < 2; ++i)
+            require(files == FileOutputPolicy::streams_only ? replies[i].atom == "unsupported" : is_wire_error(replies[i]),
+                    "routing permission did not survive reset");
+    }
+}
+
+void recover_rejected_frames() {
+    const std::string nested(100000, '('), closing(100000, ')');
+    const std::pair<std::string, Limits> cases[] = {
+        {"unexpected_token", {}}, {")", {}}, {"|)(exit)|", {}}, {"\"a\"\")(exit)\"", {}},
+        {"(assert |bad\\name)(exit)|)", {}},
+        {std::string("(echo \"bad") + '\0' + "\"\")(exit)\")", {}},
+        {"(assert (and true ; ) (exit)\r\n false))", {64, 5, 4}},
+        {"(echo \"" + std::string(200000, ')') + "(exit)\")", {32, 20, 4}},
+        {nested + "(exit)" + closing, {}},
+    };
+    for (const auto& test : cases) {
+        Session session(SyntaxMode::smtlib26);
+        session.execute("(set-option :produce-models true)(set-logic QF_UF)(declare-const p Bool)(assert p)(check-sat)");
+        std::istringstream input(test.first + "(get-value (p))(exit)unread");
+        std::ostringstream output;
+        constexpr auto recover = ProtocolErrorPolicy::report_and_continue;
+        require(detail::drive_protocol(session, input, output, test.second, recover, true), "recovery lost boundary");
+        require(input.peek() == '(' && !session.exited(), "discard dispatched or consumed next command");
+        run_protocol(session, input, output, {}, recover);
+        const auto replies = parse(output.str());
+        require(replies.size() == 2 && is_wire_error(replies[0]) && print(replies[1]) == "((p true))"
+                && session.exited() && input.peek() == 'u', "framing error changed model or response count");
     }
 }
 
@@ -555,6 +598,8 @@ int main() {
         behavior_after_failures_and_driver_reuse();
         continuation_preserves_last_result();
         terminal_wire_errors();
+        recover_rejected_frames();
+        strict_output_profiles();
         effective_depth_stops_unfinished_frame();
         token_boundaries_and_exception_masked_eof();
         per_command_limits_and_solver_unknown();

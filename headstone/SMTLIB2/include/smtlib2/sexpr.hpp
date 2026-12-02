@@ -13,21 +13,12 @@ struct SExpr {
     Span span;
     bool failed = false;
 };
-/// @implstring Keep the concrete tree lossless with respect to token spelling,
-/// while normalizing whitespace and dropping comments. Parsing enforces byte,
-/// token, and list-depth limits. This API is fail-fast: lexing completes before
-/// parsing, the first detected error throws, and no partial tree is returned.
-/// parse_recover is a separate opt-in concrete reader: failed nodes mark
-/// discarded lexical units, unexpected closing parentheses, and incomplete
-/// lists. Diagnostics have byte spans and are sorted by position. Recovery
-/// resumes at lexical-unit boundaries, so malformed delimited text consumes
-/// through its closing delimiter or EOF. Resource errors terminate recovery.
-/// A failed node is not valid syntax; print() rejects a tree containing one.
-/// Recovery does not validate typed command grammar or execute any commands.
-inline std::vector<SExpr> parse(std::string_view input, Limits limits = {}) {
-    auto tokens = lex(input, limits); std::vector<SExpr> roots;
+namespace detail {
+inline std::vector<SExpr> parse_tokens(std::vector<Token>::iterator first, std::vector<Token>::iterator last, Limits limits) {
+    std::vector<SExpr> roots;
     std::vector<SExpr> stack;
-    for (auto& t : tokens) {
+    for (; first != last; ++first) {
+        auto& t = *first;
         if (t.kind == TokenKind::lparen) {
             if (stack.size() >= limits.max_depth)
                 throw Error(t.span, "nesting limit exceeded", ErrorCategory::resource_limit);
@@ -43,6 +34,22 @@ inline std::vector<SExpr> parse(std::string_view input, Limits limits = {}) {
     }
     if (!stack.empty()) throw Error(stack.back().span, "unclosed '('", ErrorCategory::syntax);
     return roots;
+}
+}
+/// @implstring Keep the concrete tree lossless with respect to token spelling,
+/// while normalizing whitespace and dropping comments. Parsing enforces byte,
+/// token, and list-depth limits. This API is fail-fast: lexing completes before
+/// parsing, the first detected error throws, and no partial tree is returned.
+/// parse_recover is a separate opt-in concrete reader: failed nodes mark
+/// discarded lexical units, unexpected closing parentheses, and incomplete
+/// lists. Diagnostics have byte spans and are sorted by position. Recovery
+/// resumes at lexical-unit boundaries, so malformed delimited text consumes
+/// through its closing delimiter or EOF. Resource errors terminate recovery.
+/// A failed node is not valid syntax; print() rejects a tree containing one.
+/// Recovery does not validate typed command grammar or execute any commands.
+inline std::vector<SExpr> parse(std::string_view input, Limits limits = {}) {
+    auto tokens = lex(input, limits);
+    return detail::parse_tokens(tokens.begin(), tokens.end(), limits);
 }
 struct RecoveryResult {
     std::vector<SExpr> roots;

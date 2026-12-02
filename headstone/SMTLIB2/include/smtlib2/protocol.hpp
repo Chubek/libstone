@@ -35,7 +35,7 @@ inline bool drive_protocol(Session& session, std::istream& input, std::ostream& 
                            Limits limits, ProtocolErrorPolicy policy, bool one_command) {
     if (session.exited()) return false;
     if (!session.regular_output(fallback)) throw std::ios_base::failure("SMT-LIB protocol output failed");
-    limits = session_input_limits(limits);
+    std::size_t frame_depth_limit = 0;
     enum class Mode { normal, atom, comment, quoted, string, after_quote };
     Mode mode = Mode::normal;
     Position position, start;
@@ -43,6 +43,7 @@ inline bool drive_protocol(Session& session, std::istream& input, std::ostream& 
     std::size_t depth = 0;
     std::size_t tokens = 0;
     std::string command;
+    bool discarding = false;
     auto absolute = [&](Position p) {
         p.offset += start.offset;
         if (p.line == 1) p.column += start.column - 1;
@@ -53,7 +54,7 @@ inline bool drive_protocol(Session& session, std::istream& input, std::ostream& 
         output.flush();
         if (!output) throw std::ios_base::failure("SMT-LIB protocol output failed");
     };
-    auto handle_error = [&](const Error& error, bool framed = false) {
+    auto handle_error = [&](const Error& error, bool framed = true) {
         auto& output = session.regular_output(fallback);
         if (error.category() == ErrorCategory::unsupported) {
             output << "unsupported\n";
@@ -88,32 +89,58 @@ inline bool drive_protocol(Session& session, std::istream& input, std::ostream& 
         command.clear();
         return true;
     };
-    while (!session.exited()) {
+    auto read = [&](bool peek) {
         auto next = std::char_traits<char>::eof();
         try {
-            next = input.get();
+            next = peek ? input.peek() : input.get();
         } catch (const std::ios_base::failure&) {
-            // get() can throw on ordinary EOF when eofbit/failbit are masked.
-            // An underlying stream failure is not clean EOF.
             if (input.bad() || !input.eof()) throw;
         }
-        // The input sentry can flush the protocol's output if tied to it.
         if (!session.regular_output(fallback)) throw std::ios_base::failure("SMT-LIB protocol output failed");
-        if (next == std::char_traits<char>::eof()) {
-            if (input.bad() || !input.eof())
-                throw std::ios_base::failure("SMT-LIB protocol input failed");
-            if (!command.empty()) execute(false); // Parse the incomplete command for its diagnostic.
-            return false;
-        }
-        const char c = std::char_traits<char>::to_char_type(next);
-        const Position begin = position;
+        if (next == std::char_traits<char>::eof() && (input.bad() || !input.eof()))
+            throw std::ios_base::failure("SMT-LIB protocol input failed");
+        return next;
+    };
+    auto advance = [&](char c) {
         ++position.offset;
         if (c == '\r' || c == '\n') {
             if (c != '\n' || !previous_cr) ++position.line;
             position.column = 1;
         } else ++position.column;
         previous_cr = c == '\r';
-        if (command.empty()) {
+    };
+    // Outside a list, a malformed top-level token is its own recovery unit.
+    // Never consume the delimiter which begins the next command/directive.
+    auto discard_token = [&](char first) {
+        if (first == ')') return;
+        if (first != '"' && first != '|') {
+            for (auto c = read(true); c != std::char_traits<char>::eof() && !lex_bare_delimiter(static_cast<char>(c)); c = read(true))
+                advance(static_cast<char>(read(false)));
+            return;
+        }
+        for (auto c = read(false); c != std::char_traits<char>::eof(); c = read(false)) {
+            advance(static_cast<char>(c));
+            if (c != first) continue;
+            if (first == '|' || read(true) != '"') return;
+            advance(static_cast<char>(read(false))); // doubled string quote
+        }
+    };
+    auto reject_frame = [&](const Error& error) {
+        if (!handle_error(error)) return false;
+        discarding = true;
+        command.clear();
+        return true;
+    };
+    while (!session.exited()) {
+        const auto next = read(false);
+        if (next == std::char_traits<char>::eof()) {
+            if (!command.empty()) execute(false); // Parse the incomplete command for its diagnostic.
+            return false;
+        }
+        const char c = std::char_traits<char>::to_char_type(next);
+        const Position begin = position;
+        advance(c);
+        if (depth == 0) {
             if (mode == Mode::comment) {
                 if (c == '\r' || c == '\n') mode = Mode::normal;
                 continue;
@@ -121,28 +148,28 @@ inline bool drive_protocol(Session& session, std::istream& input, std::ostream& 
             if (detail::lex_space(c)) continue;
             if (c == ';') { mode = Mode::comment; continue; }
             if (c != '(') {
-                handle_error(Error({begin, position}, "expected command list", ErrorCategory::syntax));
-                return false;
+                if (!handle_error(Error({begin, position}, "expected command list", ErrorCategory::syntax))) return false;
+                discard_token(c);
+                if (one_command) return true;
+                continue;
             }
+            frame_depth_limit = session.reader_depth(limits);
             start = begin;
             tokens = 0;
         }
-        if (command.size() >= limits.max_input_bytes) {
-            handle_error(Error({start, position}, "input size limit exceeded", ErrorCategory::resource_limit));
-            return false;
-        }
-        command += c;
+        if (!discarding && command.size() >= limits.max_input_bytes &&
+            !reject_frame(Error({start, position}, "input size limit exceeded", ErrorCategory::resource_limit))) return false;
+        if (!discarding) command += c;
         if (mode == Mode::comment) {
             if (c == '\r' || c == '\n') mode = Mode::normal;
             continue;
         }
         if (mode == Mode::quoted) {
             if (c == '|') mode = Mode::normal;
-            else if (c == '\\' || !detail::lex_text_char(c)) {
-                handle_error(Error({begin, position}, c == '\\' ? "backslash in quoted symbol"
+            else if (!discarding && (c == '\\' || !detail::lex_text_char(c))) {
+                if (!reject_frame(Error({begin, position}, c == '\\' ? "backslash in quoted symbol"
                                                                  : "invalid character in quoted symbol",
-                                   ErrorCategory::lexical));
-                return false;
+                                   ErrorCategory::lexical))) return false;
             }
             continue;
         }
@@ -152,37 +179,33 @@ inline bool drive_protocol(Session& session, std::istream& input, std::ostream& 
         }
         if (mode == Mode::string) {
             if (c == '"') mode = Mode::after_quote;
-            else if (!detail::lex_text_char(c)) {
-                handle_error(Error({begin, position}, "invalid character in string literal", ErrorCategory::lexical));
-                return false;
+            else if (!discarding && !detail::lex_text_char(c)) {
+                if (!reject_frame(Error({begin, position}, "invalid character in string literal", ErrorCategory::lexical))) return false;
             }
             continue;
         }
         // Match the lexer's token boundaries without buffering the rest of a
         // frame once the token cap has been reached. Delimited text is counted
         // at its opening character; doubled quotes never start another token.
-        if (!detail::lex_space(c) && c != ';'
+        if (!discarding && !detail::lex_space(c) && c != ';'
             && (mode != Mode::atom || detail::lex_bare_delimiter(c))) {
             if (tokens >= limits.max_tokens) {
-                handle_error(Error({begin, begin}, "token limit exceeded", ErrorCategory::resource_limit));
-                return false;
-            }
-            ++tokens;
+                if (!reject_frame(Error({begin, begin}, "token limit exceeded", ErrorCategory::resource_limit))) return false;
+            } else ++tokens;
         }
         if (c == ';') mode = Mode::comment;
         else if (c == '|') mode = Mode::quoted;
         else if (c == '"') mode = Mode::string;
         else if (c == '(') {
             mode = Mode::normal;
-            if (depth >= limits.max_depth) {
-                handle_error(Error({begin, position}, "nesting limit exceeded", ErrorCategory::resource_limit));
-                return false;
-            }
+            if (!discarding && depth >= frame_depth_limit &&
+                !reject_frame(Error({begin, position}, "nesting limit exceeded", ErrorCategory::resource_limit))) return false;
             ++depth;
         } else if (c == ')') {
             mode = Mode::normal;
             if (--depth == 0) {
-                if (!execute(true)) return false;
+                if (!discarding && !execute(true)) return false;
+                discarding = false;
                 if (one_command) return true;
             }
         } else if (detail::lex_space(c)) mode = Mode::normal;
@@ -202,13 +225,11 @@ inline bool drive_protocol(Session& session, std::istream& input, std::ostream& 
 /// and flush `unsupported` and leave the stream active under all policies.
 /// By default other Errors propagate with stream-wide spans. Wire policies
 /// instead emit and flush an SMT-LIB error.
-/// report_and_stop returns on any wire error; report_and_continue resumes after
-/// a fully framed command fails. Framing errors, incomplete EOF, and framing
-/// limits always stop; no resynchronization scan
-/// is attempted, and a wire-mode stop does not mark the Session exited.
-/// :error-behavior reports continued-execution for report_and_continue and
-/// immediate-exit for the other policies. Failures before framing completes
-/// are terminal transport failures for all policies. This describes this driver
+/// report_and_stop returns on an error. report_and_continue emits one error
+/// and scans to the rejected command's boundary without dispatching its tail.
+/// The discard scan uses constant storage and honors comments, quoted symbols
+/// and doubled string quotes. An unterminated frame extends to EOF. Transport
+/// failures still propagate. :error-behavior describes this driver
 /// invocation, not the Session's lifetime; the caller can reuse a non-exited
 /// Session after a stop or exception. A fresh driver invocation reports its own
 /// policy independently of earlier failures. Only `:error-behavior` is
@@ -225,7 +246,7 @@ inline void run_protocol(Session& session, std::istream& input, std::ostream& ou
 }
 
 inline void run_protocol(Session& session, std::istream& input, std::ostream& output,
-                         Limits limits = {}) {
+                         Limits limits = session_reader_limits()) {
     run_protocol(session, input, output, limits, ProtocolErrorPolicy::throw_error);
 }
 }
