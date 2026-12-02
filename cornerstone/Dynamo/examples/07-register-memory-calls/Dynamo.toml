@@ -1,0 +1,30 @@
+schema = "dynamo.ir/v1"
+name = "cellvm"
+version = "0.1.0"
+description = "Bounded VM-owned i64 cells and internal zero-argument register calls"
+
+[ir]
+kind = "register_vm"
+profile = "facets/ir.cellvm.lua"
+
+[abi]
+header = "cellvm.h"
+binding = "tourchstone/xbind"
+
+[control_plane]
+entry = "facets/ir.cellvm.lua"
+serialisation = ["sexp", "json"]
+
+[data_plane]
+schemas = "contracts/*.schema.json"
+documents = "contracts/*"
+
+[facets]
+analysis = []
+rewrite = []
+proof = []
+synthesis = []
+
+[benchmark]
+enabled = false
+profile = "dynamo"

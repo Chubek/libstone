@@ -87,6 +87,13 @@ checks arithmetic side conditions; a Mahak measurement session supplies the
 cost data used by the extraction objective — only when the user asked for
 measurement. See [../examples/06-smt-superopt/](../examples/06-smt-superopt/).
 
+**Bounded register memory and calls.** Fixed cells lower to integer fields of
+a typed Firestone `Environment` object. Internal `Call`/`Return` instructions
+use Firestone activations and runtime limits, while the adapter counts source
+instructions across all frames. See
+[example 07](../examples/07-register-memory-calls/README.md) and the
+[execution contract](10-register-vm-programs.md#fixed-cells-and-internal-calls).
+
 ## 5.4 Adding a binding
 
 1. Confirm the capability exists in the Pebble; read its README and any

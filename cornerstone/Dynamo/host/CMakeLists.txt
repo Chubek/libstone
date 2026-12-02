@@ -128,6 +128,15 @@ if(BUILD_TESTING)
   target_link_libraries(dynamo-register-vm-test PRIVATE ldynamo)
   add_test(NAME dynamo.register-vm COMMAND dynamo-register-vm-test "${register_example}")
 
+  set(memory_call_example "${CMAKE_CURRENT_SOURCE_DIR}/../examples/07-register-memory-calls")
+  add_executable(dynamo-register-memory-calls-test tests/register_vm_memory_calls_test.cpp)
+  target_link_libraries(dynamo-register-memory-calls-test PRIVATE ldynamo)
+  add_test(NAME dynamo.register-memory-calls COMMAND dynamo-register-memory-calls-test "${memory_call_example}")
+  add_test(NAME dynamo.register-memory-calls-cli
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/register_vm_memory_calls_cli.py"
+            "${dynamo_driver}" "${memory_call_example}"
+  )
+
   add_executable(dynamo-invariants-test tests/invariants_test.cpp)
   target_link_libraries(dynamo-invariants-test PRIVATE ldynamo)
   add_test(NAME dynamo.invariants COMMAND dynamo-invariants-test "${graphical_example}")

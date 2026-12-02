@@ -250,6 +250,16 @@ RegisterVmLiftResult lift_register_vm_program(const Model &register_model, const
         result.diagnostics = checked.diagnostics;
         return result;
     }
+    // The existing scalar lift has no memory or interprocedural model. Refuse
+    // these extensions before constructing its CFG, even if they are unused.
+    if (!program.memory.empty() || !program.functions.empty())
+        return refuse("lift.unsupported", "VM memory and functions are outside bounded scalar lifting");
+    for (const auto &inst : program.instructions) {
+        for (const auto &[name, semantics] : register_model.register_vm_profile()->semantics)
+            if (name == inst.op && (semantics == "i64.cell.load" || semantics == "i64.cell.store" ||
+                                    semantics == "i64.call"))
+                return refuse("lift.unsupported", "VM memory and calls are outside bounded scalar lifting");
+    }
     return Lifter(program, *register_model.register_vm_profile()).run(register_model, ssa_model);
 }
 

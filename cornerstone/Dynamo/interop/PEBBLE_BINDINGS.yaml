@@ -75,7 +75,7 @@ bindings:
     adapter: host/src/register_vm_program.cpp
     contract: dynamo.register-program.v1
     trust: checked
-    usage: "Verify control flow and definite assignment and optionally execute explicitly bound integer register instructions, including branches and jumps."
+    usage: "Verify control flow and definite assignment and optionally execute explicitly bound integer register instructions, including branches, jumps, fixed initialized i64 cells and zero-argument internal calls under source instruction and activation-depth limits. Cells use typed Environment objects; no host pointers or native bindings are exposed."
     example: examples/04-register-vm-lifting
 
   - pebble: blackstone
