@@ -101,11 +101,11 @@ labels drive `get-assignment` and `get-unsat-core`. QF_LIA still has
 assertion labels only. Both unsat sets are reduced by bounded deletion
 rechecks, with no minimality guarantee on exhaustion. `get-proof` emits a solver-specific CNF refutation for Boolean and QF_BV
 UNSAT and only after an independent certificate check; a separately budgeted
-exhaustion raises a categorized unsupported error. Unknown options, info
+exhaustion in strict mode yields `unknown` before entering unsat mode. Unknown options, info
 keywords and unimplemented inline-definition contexts raise categorized
 unsupported errors in `Session` and produce `unsupported` on the wire.
 
-The QF_BV backend covers a checked subset of `Bool` and 1–64-bit terms: Core
+The QF_BV backend covers a checked subset of `Bool` and 1–4096-bit terms: Core
 connectives, `ite`, width-preserving fixed-size operations, `bvcomp` (a
 width-1 BV result), `concat`, the
 eight comparisons and the `extract`/`sign_extend`/`zero_extend`/`repeat`/
@@ -117,10 +117,8 @@ take `Int`, while this QF_BV tape admits only `Bool` and `BitVec`; the separate
 bounded QF_LIA fragment is not composed with QF_BV. For up to 16 referenced bits it
 enumerates; above that, `bv_solver::check` bit-blasts into Boolean gates and
 uses the bounded DPLL backend, validating witnesses against the source. The
-extended `bv_solver` API accepts widths up to 128 bits with `Integer`
-concrete values and multi-word bit-blasting; `Session` still declares 1–64-bit
-bit-vectors and passes `min(64, max_variables)`, so script-level checks reach
-bit-blasting too.
+legacy extended API accepts widths up to 128; `Session` uses the arbitrary-width
+API up to 4096 bits and caps referenced input bits by `max_variables`.
 QF_BV recursion, quantifiers, the remaining indexed operators and other
 theories are unsupported.
 
@@ -153,11 +151,9 @@ clauses), a generic `TheoryPluginRegistry`/DPLL(T) driver and
 `check_certified_ex`; `logic.hpp` adds a 53-entry metadata catalog and honest
 `validate_logic` (never reports a fully decided logic); `types.hpp` adds Core
 overload/indexed resolution, hash-consing and binder scopes; `bv_solver.hpp`/
-`bv_bitblast.hpp` add an arbitrary-width API (default 4096-bit cap). These
-additive APIs are NOT invoked by `Session`, which still caps QF_BV at 64 bits
-and uses the original bounded Boolean/LIA backend. They do not change the
-`check-sat` execution path, so `TheoryCapabilities` does not claim them and
-full conformance is still not claimed. `Integer`, `Rational` and
+`bv_bitblast.hpp` add an arbitrary-width API (default 4096-bit cap). `Session`
+uses this width-generic BV backend and the improved Boolean proof generator;
+there is no general theory combination. Full conformance is not claimed. `Integer`, `Rational` and
 `BitVector` remain concrete value layers. `SMTLIB2.xbind` describes the
 optional C ABI in `smtlib2_c.h`, implemented by the single translation unit
 `smtlib2_c.cpp`, and validates against the repository's `lxbind` schema.
@@ -177,8 +173,7 @@ standalone, independently-checked additive building block (see above), but
 none of them is composed into `Session`'s DPLL(T) execution path. What remains
 open is precisely that composition and the resulting end-to-end coverage:
 multi-theory combination inside `check-sat`, a complete decision procedure for
-every standard logic, arbitrary-width bit-vectors reachable from scripts
-(the extended API is opt-in, `Session` still caps at 64 bits), `:named` inline
+every standard logic, script-level widths above 4096, `:named` inline
 definitions in `QF_LIA`/recursive bodies, and generated bindings from XBind
 for targets other than Lua. Full SMT-LIB 2.6 conformance is not claimed. Each
 deviation is stated precisely in `CONFORMANCE.md` and `README.md`.

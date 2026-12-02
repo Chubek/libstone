@@ -311,8 +311,8 @@ inline constexpr std::array<ExecutableFragment, 4> executable_fragments{{
      logic_feature::sort_bool | logic_feature::sort_bitvec | logic_feature::theory_core |
      logic_feature::fn_core | logic_feature::theory_bv | logic_feature::fn_bv |
      logic_feature::fn_indexed | logic_feature::fn_nullary,
-     "checked subset of Bool and 1-64 (extended 128) bit fixed-width operators",
-     {"arbitrary-width bit vectors above 64/128 bits",
+     "checked subset of Bool and 1-4096 bit fixed-width operators",
+     {"script-level bit vectors above 4096 bits",
       "bv2nat and (_ int2bv w) (Int-crossing)",
       "indexed operators outside the checked subset",
       "QF_BV recursion", "the full FixedSizeBitVectors theory", "", "", ""}, 5},

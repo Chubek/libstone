@@ -208,7 +208,7 @@ void test_partial_fragments() {
         assert(has(v.implemented, "BitVec sort"));
         assert(has(v.implemented, "fixed-size bit-vector theory"));
         assert(!v.unsupported.empty() && "QF_BV must report its known gaps");
-        assert(has(v.unsupported, "arbitrary-width"));
+        assert(has(v.unsupported, "above 4096 bits"));
         assert(has(v.unsupported, "bv2nat"));
         assert(v.unknown.empty());
     }

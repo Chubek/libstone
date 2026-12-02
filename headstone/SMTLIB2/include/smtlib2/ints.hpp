@@ -25,6 +25,12 @@ inline constexpr LogicCapabilities lia_logic_capabilities{
 
 namespace ints {
 using Environment = std::set<std::string>;
+inline bool builtin(std::string_view name) {
+    if (is_bool_builtin(name)) return true;
+    for (auto op : {"+", "-", "*", "div", "mod", "abs", "<", ">", "<=", ">="})
+        if (name == op) return true;
+    return false;
+}
 struct Affine { std::vector<Integer> coefficients; Integer constant = 0; };
 struct Problem {
     LiaProblem box;

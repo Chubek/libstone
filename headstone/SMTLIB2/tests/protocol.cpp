@@ -446,8 +446,60 @@ void standard_stream_dispatch() {
             "wire did not use Session syntax mode, adjacent delimiters or unsupported responses");
 }
 
+void strict_protocol_modes() {
+    Session session(SyntaxMode::smtlib26);
+    auto expect = [&](const char* command, const char* response) {
+        std::istringstream input(command);
+        std::ostringstream output;
+        run_protocol(session, input, output, {}, ProtocolErrorPolicy::report_and_continue);
+        if (std::string_view(response) == "error") {
+            const auto replies = parse(output.str());
+            require(replies.size() == 1 && is_wire_error(replies[0]), command);
+        } else require(output.str() == response, command);
+    };
+    expect("(reset-assertions)", "");
+    expect("(check-sat)", "error");
+    expect("(get-option :unrecognized)", "unsupported\n");
+    expect("(set-info :smt-lib-version 2.5)", "");
+    expect("(set-info :license |not a string|)", "error");
+    expect("(set-info :category crafted)", "error");
+    expect("(set-info :source)", "error");
+    expect("(set-info :source |quoted|)(set-info :category \"crafted\")", "");
+    expect("(set-option :produce-models true)(set-logic QF_BV)", "");
+    expect("(set-option :produce-models false)", "error");
+    expect("(declare-const p Bool)(assert p)(check-sat)", "sat\n");
+    expect("(assert (missing true))", "error");
+    expect("(assert and)", "error");
+    expect("(assert (= (let ((bv0 #b1)) (_ bv0 1)) #b0))", "");
+    expect("(check-sat)", "sat\n");
+    expect("(assert (= 1 1))", "error");
+    expect("(assert (forall ((x Bool)) x))", "error");
+    expect("(get-value (p))", "((p true))\n");
+    expect("(check-sat-assuming ((not p)))", "unsat\n");
+    expect("(get-value (p))", "error");
+    expect("(check-sat)", "sat\n");
+    expect("(push 0)(get-model)", "error");
+    expect("(push 1)(define-sort B () Bool)(reset-assertions)(get-info :assertion-stack-levels)",
+           "(:assertion-stack-levels 0)\n");
+    expect("(assert p)", "error");
+    expect("(declare-const q B)", "error");
+    expect("(declare-const p Bool)(check-sat)", "sat\n");
+    expect("(reset)(set-option :global-declarations true)(set-logic QF_UF)"
+           "(declare-const p Bool)(push 1)(define-fun f () Bool p)(assert false)"
+           "(reset-assertions)(assert f)(check-sat)", "sat\n");
+    expect("(get-model)", "error"); // reset restored the option's default
+    // This fragment can establish contradictory integer bounds but cannot
+    // export their derivation. A strict proof-producing check is inconclusive.
+    expect("(reset)(set-option :produce-proofs true)(set-logic QF_LIA)"
+           "(declare-const x Int)(assert (> x 0))(assert (< x 0))(check-sat)", "unknown\n");
+    expect("(get-proof)", "error");
+    expect("(declare-const * Int)", "error");
+    expect("(assert (! true :named label))(declare-const label Int)", "error");
+}
+
 int main() {
     try {
+        strict_protocol_modes();
         standard_stream_dispatch();
         info_levels_and_print_success_use_one_wire_boundary();
         output_channels_use_only_the_supplied_wire_stream();

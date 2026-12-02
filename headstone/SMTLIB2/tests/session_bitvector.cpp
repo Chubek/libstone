@@ -732,7 +732,7 @@ void session_commands() {
     for (const auto* bad : {"(assert #b0)", "(assert (= b #b1))",
                             "(assert (= (bvadd |x y| #b11) #b000))",
                             "(assert (bvule |x y| true))",
-                            "(declare-const z (_ BitVec 65))"}) {
+                            "(declare-const z (_ BitVec 4097))"}) {
         bool rejected = false;
         try { s.execute(bad); } catch (const Error&) { rejected = true; }
         assert(rejected);
@@ -846,8 +846,8 @@ void session_exhaustion_and_literal_boundaries() {
     assert(bindings[0].second.value == 15 && bindings[1].second.value == 5);
     assert(bindings[2].second.width == 4 && bindings[3].second.width == 8);
 
-    for (const std::string text : {std::string("#b") + std::string(65, '1'),
-                                   std::string("#x") + std::string(17, '0')}) {
+    for (const std::string text : {std::string("#b") + std::string(4097, '1'),
+                                   std::string("#x") + std::string(1025, '0')}) {
         Session rejected;
         bool seen = false;
         try { rejected.execute("(set-option :produce-models true)(set-logic QF_BV)"
@@ -877,7 +877,53 @@ void session_exhaustion_and_literal_boundaries() {
 }
 }
 
+void wide_session_queries() {
+    Session session(SyntaxMode::smtlib26);
+    const auto high = Integer(1) << 128;
+    const std::string literal = bv_solver::literal_arbitrary(129, high);
+    session.execute("(set-option :produce-models true)(set-option :produce-assignments true)"
+                    "(set-option :produce-unsat-cores true)(set-option :produce-unsat-assumptions true)"
+                    "(set-logic QF_BV)(define-sort Word () (_ BitVec 129))(declare-const x Word)"
+                    "(assert (! (= x " + literal + ") :named high))");
+    assert(session.execute("(check-sat)").back().text == "sat");
+    assert(!session.last_bv_result() && session.last_wide_bv_result()->model.at("x") == high);
+    const auto model = session.execute("(get-model)").back();
+    assert(std::get<WideBVModelResponse>(model.payload).bindings.at("x").value == high);
+    const auto values = session.execute("(get-value (x ((_ extract 128 128) x)))").back();
+    const auto& pairs = std::get<WideBVValuesResponse>(values.payload).bindings;
+    assert(pairs[0].second.value == high && pairs[1].second.value == 1);
+    assert(session.execute("(get-assignment)").back().text == "((high true))");
+    assert(session.execute("(check-sat-assuming ((not high)))(get-unsat-assumptions)").back().text
+           == "((not high))");
+    session.execute("(push 1)(assert (! (distinct x " + literal + ") :named low))");
+    assert(session.execute("(check-sat)(get-unsat-core)").back().text == "(high low)");
+    assert(session.execute("(pop 1)(check-sat)").back().text == "sat");
+
+    Session ground(SyntaxMode::smtlib26);
+    ground.execute("(set-option :produce-proofs true)(set-logic QF_BV)"
+                   "(assert (distinct (concat #xffffffffffffffff #b1) (_ bv36893488147419103231 65)))");
+    const auto proof = ground.execute("(check-sat)(get-proof)");
+    assert(proof[0].text == "unsat");
+    const auto parsed = parse_bv_proof(proof[1].text);
+    assert(check_unsat_certificate(parsed.variables, parsed.clauses, parsed.certificate));
+
+    // The source is small but a tape that duplicates each let RHS is huge.
+    Session shared(SyntaxMode::smtlib26);
+    shared.execute("(set-option :produce-models true)(set-logic QF_BV)");
+    std::string prefix = "(let ((v0 #b1)) ";
+    for (int i = 1; i < 18; ++i) {
+        const auto v = "v" + std::to_string(i - 1);
+        prefix += "(let ((v" + std::to_string(i) + " (bvand " + v + " " + v + "))) ";
+    }
+    const auto term = prefix + "v17" + std::string(18, ')');
+    shared.execute("(assert (= " + term + " #b1))");
+    assert(shared.execute("(check-sat)").back().text == "unknown");
+    const auto val = shared.execute("(get-value (" + term + "))").back();
+    assert(std::get<BVValuesResponse>(val.payload).bindings[0].second.value == 1);
+}
+
 int main() {
+    wide_session_queries();
     exhaustive_small_values();
     search_and_budget();
     width_and_input_limits();
