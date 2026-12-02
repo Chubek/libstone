@@ -470,6 +470,8 @@ void strict_protocol_modes() {
     expect("(declare-const p Bool)(assert p)(check-sat)", "sat\n");
     expect("(assert (missing true))", "error");
     expect("(assert and)", "error");
+    expect("(assert ((_ missing 1) #b0))", "error");
+    expect("(declare-const bad (_ BitVec nope))", "error");
     expect("(assert (= (let ((bv0 #b1)) (_ bv0 1)) #b0))", "");
     expect("(check-sat)", "sat\n");
     expect("(assert (= 1 1))", "error");
@@ -495,6 +497,50 @@ void strict_protocol_modes() {
     expect("(get-proof)", "error");
     expect("(declare-const * Int)", "error");
     expect("(assert (! true :named label))(declare-const label Int)", "error");
+    expect("(reset)(set-option :produce-assignments true)(set-logic QF_LIA)"
+           "(declare-const x Int)(assert (= x 5))(assert (! (< x 8) :named small))"
+           "(check-sat)(get-assignment)", "sat\n((small true))\n");
+    expect("(get-value (x))", "error");
+    expect("(reset)(set-option :produce-models true)(set-option :produce-assignments true)"
+           "(set-option :produce-unsat-assumptions true)(set-logic QF_LIA)"
+           "(declare-const x Int)(declare-const p Bool)(push 1)"
+           "(define-sort Project (Int) Int)(define-fun inc ((x Int)) Int (+ x 1))"
+           "(assert (and p (= (! (inc x) :named next) 6) (! (< x next) :named below)))"
+           "(check-sat)", "sat\n");
+    expect("(get-model)", "(\n  (define-fun p () Bool true)\n  (define-fun x () Int 5)\n)\n");
+    expect("(get-value ((as next Int) (ite below 1 0) (= p below) ((_ divisible 5) x)))",
+           "(((as next Int) 6) ((ite below 1 0) 1) ((= p below) true) (((_ divisible 5) x) true))\n");
+    expect("(get-value ((! (not below) :named no) no))", "(((! (not below) :named no) false) (no false))\n");
+    expect("(get-value ((! x :named tentative) (and x p)))", "error");
+    expect("(get-value (tentative))", "error");
+    expect("(assert (let ((x 9)) (! (= x 9) :named open)))", "error");
+    expect("(define-fun bad ((true Int)) Int true)", "error");
+    expect("(assert (let ((+ 5)) (= + 5)))", "error");
+    expect("(get-assignment)", "((below true) (no false))\n");
+    expect("(check-sat-assuming ((not below)))(get-unsat-assumptions)", "unsat\n((not below))\n");
+    expect("(pop 1)(check-sat)(get-assignment)", "sat\n()\n");
+    expect("(get-value (next))", "error");
+    expect("(reset)(set-option :global-declarations true)(set-option :produce-assignments true)"
+           "(set-logic QF_LIA)(push 1)(assert (! (= 1 1) :named permanent))"
+           "(reset-assertions)(assert permanent)(check-sat)(get-assignment)", "sat\n((permanent true))\n");
+    expect("(reset)(set-option :produce-models true)(set-logic ALL)"
+           "(declare-const x Int)(declare-const b (_ BitVec 8))(assert (= x 5))(assert (= b #x0f))"
+           "(assert (= (ite (< x 8) b #x00) #x0f))(check-sat)", "sat\n");
+    expect("(get-value (x b (= (bvnot b) #xf0)))", "((x 5) (b #b00001111) ((= (bvnot b) #xf0) true))\n");
+    expect("(assert (= x b))", "error");
+    expect("(declare-fun x (Int) Bool)", "error");
+    expect("(declare-fun new (Int) Bool)", "unsupported\n");
+    expect("(get-value (x))", "((x 5))\n");
+    expect("(push 1)(assert (distinct b #x0f))(check-sat)(pop 1)(check-sat)", "unsat\nsat\n");
+    expect("(reset)(set-logic QF_UF)(define-sort Id (Bool) Bool)(define-sort BitVec () Bool)"
+           "(declare-const p (Id BitVec))(assert ((as not Bool) (as p BitVec)))(check-sat)", "sat\n");
+    expect("(reset)(set-option :produce-models true)(set-logic QF_UF)(check-sat)", "sat\n");
+    expect("(define-fun-rec impossible ((p Bool)) Bool (not (impossible p)))", "unsupported\n");
+    expect("(get-value (true))", "((true true))\n");
+    expect("(reset)(set-option :produce-models true)(set-option :produce-assignments true)"
+           "(set-logic QF_LIA)(declare-const x Int)(assert (! (> x 0) :named positive))"
+           "(assert (or (= x 3) (= x 4)))(check-sat)", "unknown\n");
+    expect("(get-value (x positive))(get-assignment)", "((x 0) (positive false))\n((positive false))\n");
 }
 
 int main() {

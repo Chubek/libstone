@@ -53,12 +53,17 @@ SMT-LIB 2.6 does not. In the Boolean fragment only, zero-argument
 grammar. The typed/command layer also accepts `(! term)` with no attributes and
 bare `(push)`/`(pop)` defaulting to 1. They are recorded in `CONFORMANCE.md`
 and covered by regression tests; they are not claims of standard conformance.
-By default, and under `QF_UF` or `ALL`, execution is limited to Boolean terms.
+By default, and under `QF_UF`, execution is limited to Boolean terms.
 A declared logic is validated against the sorts and operators it admits;
 `LogicMode::require_explicit` makes `set-logic` mandatory instead of optional.
 `Session(SyntaxMode::smtlib26)` enables both the strict grammar and explicit
 logic selection.
-`ALL` currently selects only the Boolean fragment.
+`ALL` selects this solver’s combined Bool, linear Int and bounded bit-vector
+signature (SMT-LIB 2.6 §4.2.1). A script can declare all three sorts, use
+nonrecursive definitions, and query them in one model. Independent conjuncts
+can use the integer and BV solvers; incompatible candidate interpretations or
+unresolved mixed constraints yield `unknown`. A `sat` answer requires checking
+every assertion and assumption against the same interpretation.
 `define-sort` aliases can be nested and parameterized. For example, in
 `QF_BV`, `(define-sort Byte () (_ BitVec 8))` makes `Byte` usable in
 declarations, function signatures and result-sort qualifiers such as
@@ -159,12 +164,16 @@ deletion rechecks; the result is sufficient and can be nonminimal.
 `get-unsat-core` and `get-proof` require an empty assumption list.
 `get-assignment`, `get-unsat-core` and `get-proof` are
 supported under `:produce-assignments`, `:produce-unsat-cores` and
-`:produce-proofs`. `:named` annotations in Boolean/BV assertions,
+`:produce-proofs`. `:named` annotations in assertions,
 nonrecursive definitions and compatible query arguments introduce scoped
 nullary definitions. They require
 closed, well-sorted terms and fresh names. A name from a popped local scope
-may be reused. Non-Bool named terms are skipped by `get-assignment`, and
-`QF_LIA` assertion labels do not yet introduce reusable definitions.
+may be reused. `get-assignment` reports only Bool labels; it works independently of
+`:produce-models`, including after `unknown`. In `QF_LIA` and `ALL`, mixed
+`get-value` / `get-model` replies use `ScalarValuesResponse` /
+`ScalarModelResponse`: width -1 means Int, 0 means Bool, and positive widths
+are bit-vectors. All-Int replies retain their original payload types.
+`get-model` prints declared constants, excluding labels and `define-fun` names.
 `get-proof` emits a solver-specific CNF refutation
 that is independently checked before it is returned, for Boolean and QF_BV
 `unsat`; `QF_LIA` has a separately checked finite-box enumeration certificate.
@@ -395,7 +404,7 @@ input must produce identical responses.
 include numeral and decimal parsing, Euclidean division, and rational
 arithmetic. `lia_solver.hpp` builds a standalone, explicitly bounded LIA
 decision procedure on these values. `Session` reaches it through `ints.hpp`
-for the bounded `QF_LIA` conjunction fragment only; the generic
+for integer conjunctions in `QF_LIA` and `ALL`; the generic
 `TheoryCapabilities` flags remain false.
 `smtlib2::BitVector` provides exact fixed-width value operations for arbitrary
 widths, including SMT-LIB signed and unsigned division and remainder. It is a

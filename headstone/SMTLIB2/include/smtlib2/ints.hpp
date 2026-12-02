@@ -21,7 +21,7 @@ namespace smtlib2 {
 /// The plugin accepts positive conjunction literals only; negative assignments
 /// are incomplete. Its conflict clause negates the complete assigned trail.
 inline constexpr LogicCapabilities lia_logic_capabilities{
-    "QF_LIA", true, false, true, false, true, false, false, false};
+    "QF_LIA", true, false, true, false, true, false, true, false};
 
 namespace ints {
 using Environment = std::set<std::string>;

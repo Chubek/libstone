@@ -114,6 +114,27 @@ void finite_lia() {
     assert(opposite.execute("(check-sat)").back().text == "unsat");
 }
 
+void scalar_query_payloads() {
+    Session s(SyntaxMode::smtlib26);
+    s.execute("(set-option :produce-models true)(set-option :produce-assignments true)(set-logic ALL)"
+              "(declare-const x Int)(assert (= x (- 18446744073709551616)))"
+              "(declare-const p Bool)(assert p)"
+              "(define-fun ordinary () Bool (! (< x 0) :named negative))"
+              "(assert (= (_ bv0 1) (! #b0 :named bv0)))");
+    assert(s.execute("(check-sat)").back().text == "sat");
+    const auto model = s.execute("(get-model)").back();
+    const auto& bindings = std::get<ScalarModelResponse>(model.payload).bindings;
+    assert(bindings.size() == 2 && bindings.at("p").width == 0 && bindings.at("p").value == 1);
+    assert(bindings.at("x").width == -1 && bindings.at("x").value == Integer("-18446744073709551616"));
+    const auto mixed = s.execute("(get-value (((_ zero_extend 128) bv0) negative x))").back();
+    const auto& values = std::get<ScalarValuesResponse>(mixed.payload).bindings;
+    assert(values[0].second.width == 129 && values[0].second.value == 0);
+    assert(values[1].second.width == 0 && values[1].second.value == 1);
+    assert(values[2].second.value == bindings.at("x").value);
+    // Ordinary definitions and non-Boolean labels are not assignment entries.
+    assert(s.execute("(get-assignment)").back().text == "((negative true))");
+}
+
 void recursive_definitions_and_sorts() {
     Session bv(SyntaxMode::smtlib26);
     bv.execute("(set-option :produce-models true)(set-logic QF_BV)"
@@ -821,7 +842,8 @@ void logic_selection_and_restrictions() {
     assert(strict.execute("(get-value (x))").back().text == "((x #b0))");
     strict.execute("(reset)(set-logic ALL)");
     assert(strict.selected_logic() == find_logic("ALL"));
-    assert(rejects(strict, "(declare-const x (_ BitVec 1))").category() == ErrorCategory::unsupported);
+    strict.execute("(declare-const x (_ BitVec 1))(assert (= x #b1))");
+    assert(strict.execute("(check-sat)").back().text == "sat");
 }
 } // namespace
 
@@ -1126,6 +1148,7 @@ int main() {
     protocol_phase_and_response_audit();
     bv_definitions_response_and_named_audit();
     finite_lia();
+    scalar_query_payloads();
     recursive_definitions_and_sorts();
     output_channel_options();
     standalone_error_behavior();

@@ -94,11 +94,13 @@ return an interpretation that need not satisfy the assertions.
 `get-proof` and `get-unsat-core` require a check with no assumptions.
 In compatibility mode `check-sat-assuming` accepts arbitrary Boolean terms;
 strict sessions require `symbol`/`(not symbol)` propositional literals.
-`:named` annotations in Boolean/BV assertions, nonrecursive definitions and
+`:named` annotations in assertions, nonrecursive definitions and
 compatible query arguments introduce scoped nullary definitions. They require closed well-sorted terms
 and fresh names. Assertion spellings are kept by `get-assertions`; their
-labels drive `get-assignment` and `get-unsat-core`. QF_LIA still has
-assertion labels only. Both unsat sets are reduced by bounded deletion
+labels drive `get-assignment` and `get-unsat-core`. `QF_LIA` and `ALL` share
+sorted scalar terms for assertions, definitions and queries. `ALL` selects
+the combined Bool/Int/BV signature. A mixed SAT witness must pass evaluation
+of all source constraints under one assignment. Both unsat sets are reduced by bounded deletion
 rechecks, with no minimality guarantee on exhaustion. `get-proof` emits a solver-specific CNF refutation for Boolean and QF_BV
 UNSAT and only after an independent certificate check; a separately budgeted
 exhaustion in strict mode yields `unknown` before entering unsat mode. Unknown options, info

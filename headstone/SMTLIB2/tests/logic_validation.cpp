@@ -32,8 +32,8 @@ static_assert((admitted_sorts(find_catalog_logic("QF_LRA")->features) & logic_fe
               "QF_LRA admits the Real sort");
 static_assert((admitted_theories(find_catalog_logic("QF_BV")->features) & logic_feature::theory_bv) != 0,
               "QF_BV admits the bit-vector theory");
-static_assert(admits_quantifiers(find_catalog_logic("ALL")->features) != 0,
-              "ALL admits quantifiers");
+static_assert(!admits_quantifiers(find_catalog_logic("ALL")->features),
+              "ALL uses the supported solver-specific signature");
 static_assert(admits_quantifiers(find_catalog_logic("QF_UF")->features) == 0,
               "QF_UF is quantifier-free");
 static_assert(executable_fragments.size() == 4, "exactly four bounded executable fragments");
@@ -109,8 +109,8 @@ void test_catalog_coverage() {
     assert((admitted_sorts(fp->features) & logic_feature::sort_fp) != 0);
     const auto* s = find_catalog_logic("QF_S");
     assert((admitted_sorts(s->features) & logic_feature::sort_string) != 0);
-    // ALL admits every feature tag.
-    assert(find_catalog_logic("ALL")->features == logic_feature::all);
+    // ALL describes this solver’s signature.
+    assert(find_catalog_logic("ALL")->features & logic_feature::sort_int);
 }
 
 void test_find_logic_regression() {
@@ -225,7 +225,7 @@ void test_partial_fragments() {
         assert(has(v.unsupported, "unbounded"));
         assert(v.unknown.empty());
     }
-    // ALL: Boolean-only; the rest of the main logic is honestly unsupported.
+    // ALL: the executable signature is solver-specific (§4.2.1).
     {
         const LogicValidation v = validate_logic("ALL");
         assert(v.status == LogicStatus::partial_fragment);
@@ -234,9 +234,9 @@ void test_partial_fragments() {
         assert(!v.implemented.empty());
         assert(has(v.implemented, "Bool sort"));
         assert(!has(v.implemented, "quantifiers"));
-        assert(has(v.unsupported, "quantifiers") && "ALL admits but does not implement quantifiers");
+        assert(has(v.unsupported, "quantifiers") && "quantifiers are outside the executable signature");
         assert(has(v.unsupported, "arrays"));
-        assert(v.unsupported.size() > 10 && "ALL must report it decides only a fragment");
+        assert(has(v.unsupported, "mixed-theory"));
         assert(v.unknown.empty());
         const std::string text = describe_logic("ALL");
         assert(text.find("full logic decided: no") != std::string::npos);
