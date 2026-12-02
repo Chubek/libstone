@@ -58,7 +58,7 @@ def check_vm_program(driver, example, scratch, kind):
 
 
 def check_stack_program(driver, example, scratch):
-    run, _, check_ir = check_vm_program(driver, example, scratch, "stack")
+    run, write, check_ir = check_vm_program(driver, example, scratch, "stack")
     verified = run()
     assert verified["status"] == "verified" and verified["valid"] and "value" not in verified, verified
     result = run("--steps", "4")
@@ -72,13 +72,91 @@ def check_stack_program(driver, example, scratch):
     ret = {"op": "ireturn"}
     check_ir([const, {"op": "iadd"}, ret], "invalid", "vm.stack.underflow", 1)
     check_ir([const, const, ret], "invalid", "vm.stack.return", 2)
-    check_ir([const, ret, const], "invalid", "vm.return", 1)
+    # Early returns are legal; retain rejection of this program's falling-off tail.
+    check_ir([const, ret, const], "invalid", "vm.target", 2)
     check_ir([const], "invalid", "vm.target", 0)
     check_ir([{"op": "iconst"}, ret], "invalid", "vm.immediate", 0)
     check_ir([{"op": "missing"}, ret], "invalid", "vm.opcode", 0)
     check_ir([{"op": "iconst", "imm": 2147483647}, const, {"op": "iadd"}, ret],
              "trapped", "vm.overflow", 2, "--steps", "4")
     assert run()["status"] == "verified"  # Structural verification does not execute.
+    for name, value, steps in (("branch", 42, 10), ("loop", 0, 19)):
+        fixture = json.loads((example / "contracts" / ("stack-program." + name + ".json")).read_text())
+        write(fixture["instructions"])
+        assert run()["status"] == "verified"
+        result = run("--steps", str(steps))
+        assert result["status"] == "returned" and result["value"] == value and result["steps"] == steps, result
+        limited = run("--steps", str(steps - 1), exit_code=1)
+        assert limited["status"] == "budget_exhausted" and limited["steps"] == steps - 1, limited
+        assert limited["valid"] and "value" not in limited, limited
+        if name == "loop":
+            fixture["instructions"][2] = {"op": "ibranchnz", "targets": [3, 6]}
+            write(fixture["instructions"])
+            result = run("--steps", "19")
+            assert result["status"] == "returned" and result["value"] == 0 and result["steps"] == 19, result
+
+    for op in ("ibranchz", "ibranchnz"):
+        for condition in (0, 1, -1, -2147483648):
+            write([{"op": "iconst", "imm": condition}, {"op": op, "targets": [2, 4]},
+                   {"op": "iconst", "imm": 11}, ret, {"op": "iconst", "imm": 22}, ret])
+            first = condition == 0 if op == "ibranchz" else condition != 0
+            result = run("--steps", "4")
+            assert result["status"] == "returned" and result["value"] == (11 if first else 22), result
+            assert result["steps"] == 4, result
+            limited = run("--steps", "2", exit_code=1)
+            assert limited["status"] == "budget_exhausted" and limited["steps"] == 2, limited
+            assert "value" not in limited, limited
+
+    check_ir([const, {"op": "ibranchz", "targets": [2, 4]}, const,
+              {"op": "ijump", "targets": [5]}, {"op": "ijump", "targets": [5]}, const, ret],
+             "invalid", "vm.stack.join", 5)
+    check_ir([const, {"op": "idup"}, {"op": "ijump", "targets": [1]}],
+             "invalid", "vm.stack.join", 1)
+    check_ir([{"op": "ijump", "targets": [1]}], "invalid", "vm.target", 0)
+    check_ir([const, {"op": "ibranchz", "targets": [0, 3]}, ret], "invalid", "vm.target", 1)
+    check_ir([{"op": "ijump"}], "invalid", "vm.target", 0)
+    check_ir([const, {"op": "ibranchnz", "targets": [0]}], "invalid", "vm.target", 1)
+    check_ir([dict(const, targets=[0]), ret], "invalid", "vm.target", 0)
+    for op in ("idup", "iswap", "ipop"):
+        check_ir([{"op": op}, ret], "invalid", "vm.stack.underflow", 0)
+    check_ir([{"op": "ibranchz", "targets": [1, 1]}, const, ret],
+             "invalid", "vm.stack.underflow", 0)
+    write([const, ret, {"op": "ipop"}, {"op": "ijump", "targets": [2]}])
+    result = run("--steps", "2")
+    assert result["status"] == "returned" and result["value"] == 1 and result["steps"] == 2, result
+    check_ir([const, ret, {"op": "ijump", "targets": [3]}], "invalid", "vm.target", 2)
+    check_ir([const, {"op": "ibranchz", "targets": [2, 2]},
+              {"op": "iconst", "imm": 2147483647}, const, {"op": "iadd"}, ret],
+             "trapped", "vm.overflow", 4, "--steps", "6")
+    trap = run("--steps", "6", exit_code=1)
+    assert trap["valid"] and "value" not in trap and "steps" not in trap, trap
+    limited = run("--steps", "4", exit_code=1)
+    assert limited["status"] == "budget_exhausted" and limited["steps"] == 4, limited
+    assert "value" not in limited, limited
+
+    write([{"op": "ijump", "targets": [0]}])
+    assert run()["status"] == "verified"
+    for budget in (0, 1, 12):
+        loop = run("--steps", str(budget), exit_code=1)
+        assert loop["status"] == "budget_exhausted" and loop["steps"] == budget and loop["valid"], loop
+        assert "value" not in loop, loop
+
+    write([dict(const, imm=-1), {"op": "idup"},
+           {"op": "ibranchnz", "targets": [1, 3]}, ret])
+    for budget in (2, 3, 12, 13):
+        loop = run("--steps", str(budget), exit_code=1)
+        assert loop["status"] == "budget_exhausted" and loop["steps"] == budget and loop["valid"], loop
+        assert "value" not in loop, loop
+
+    # These malformed target contracts must fail data-plane validation before execution.
+    project = scratch / "stack project"
+    selected = project / "contracts/stack-program.json"
+    for targets in ([], [-1], [4096], [0, 0, 0], "0", ["0"], [False], None):
+        write([{"op": "ijump", "targets": targets}])
+        proc = subprocess.run([driver, "verify", "--stack-program", selected, project],
+                              cwd=scratch, capture_output=True, text=True, timeout=15)
+        assert proc.returncode != 0 and "data-plane validation failures" in proc.stderr, proc
+
     contract = example / "contracts/stack-program.json"
     proc = subprocess.run([driver, "verify", "--stack-program", contract, "--steps", "-1", example],
                           cwd=scratch, capture_output=True, text=True, timeout=15)

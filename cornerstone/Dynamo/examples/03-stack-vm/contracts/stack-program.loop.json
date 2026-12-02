@@ -1,0 +1,36 @@
+{
+  "protocol": "dynamo.stack-program.v1",
+  "ir": "stackvm",
+  "instructions": [
+    {
+      "op": "iconst",
+      "imm": 3
+    },
+    {
+      "op": "idup"
+    },
+    {
+      "op": "ibranchz",
+      "targets": [
+        6,
+        3
+      ]
+    },
+    {
+      "op": "iconst",
+      "imm": 1
+    },
+    {
+      "op": "isub"
+    },
+    {
+      "op": "ijump",
+      "targets": [
+        1
+      ]
+    },
+    {
+      "op": "ireturn"
+    }
+  ]
+}

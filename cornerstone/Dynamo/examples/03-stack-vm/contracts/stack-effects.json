@@ -6,6 +6,12 @@
     { "instruction": "iconst", "pop": 0, "push": 1, "types": ["i32"] },
     { "instruction": "iadd", "pop": 2, "push": 1, "types": ["i32"] },
     { "instruction": "isub", "pop": 2, "push": 1, "types": ["i32"] },
+    { "instruction": "idup", "pop": 1, "push": 2, "types": ["i32"] },
+    { "instruction": "iswap", "pop": 2, "push": 2, "types": ["i32"] },
+    { "instruction": "ipop", "pop": 1, "push": 0, "types": ["i32"] },
+    { "instruction": "ijump", "pop": 0, "push": 0, "types": ["i32"] },
+    { "instruction": "ibranchz", "pop": 1, "push": 0, "types": ["i32"] },
+    { "instruction": "ibranchnz", "pop": 1, "push": 0, "types": ["i32"] },
     { "instruction": "ireturn", "pop": 1, "push": 0, "types": ["i32"] }
   ]
 }
