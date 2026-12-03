@@ -20,6 +20,10 @@
 #include <smtlib2/smtlib2.hpp>
 #include <json/json.h>
 
+// A06 corrected verdict truth table (instruction 73). Header-only, depends
+// only on the frozen <dynamo/semantic.hpp>; introduces no new link dependency.
+#include <dynamo/proof_engine.hpp>
+
 #include <cctype>
 #include <cstddef>
 #include <optional>
@@ -216,17 +220,42 @@ ProofResult discharge_obligation(const std::string &contract_json)
     if (*check == smtlib2::CheckResult::unknown)
         return unknown_result("solver returned unknown", std::string{}, discharge);
 
-    const bool goal_holds = (*check == smtlib2::CheckResult::unsat)
-                                ? (expect == "unsat")
-                                : (expect == "sat");
+    // Route verdict classification through the SINGLE corrected truth table
+    // (dynamo::sem::a06::classify_check). CRITICAL FIX (instruction 73): a
+    // `sat` result under an `expect:sat` obligation is only a satisfiability
+    // witness and must NEVER be reported as `proved`. A solver unknown/timeout
+    // is handled above and stays `unknown`. The adapter keeps the four Archon
+    // verdict strings of the existing JSON output contract.
+    const std::string solver_result =
+        (*check == smtlib2::CheckResult::unsat) ? "unsat" : "sat";
+    const dynamo::sem::Verdict verdict = dynamo::sem::a06::classify_check(
+        solver_result, expect, !assumptions.empty(), /*cert_status=*/"none");
 
-    if (!goal_holds) {
-        // A concrete counterexample (sat under expect:unsat) or the absence of
-        // any witness (unsat under expect:sat).
-        Json::Value detail(Json::objectValue);
+    Json::Value detail(Json::objectValue);
+    switch (verdict) {
+    case dynamo::sem::Verdict::Proved:
+        detail["reason"] = "negated goal unsatisfiable";
+        return ProofResult{"proved", discharge, json(detail),
+                           std::string(kEngine)};
+
+    case dynamo::sem::Verdict::TrustedAssumption:
+        detail["reason"] = "goal discharged under declared assumptions";
+        {
+            Json::Value list(Json::arrayValue);
+            for (const auto &assumption : assumptions)
+                list.append(assumption);
+            detail["assumptions"] = std::move(list);
+        }
+        return ProofResult{"trusted assumption", discharge, json(detail),
+                           std::string(kEngine)};
+
+    case dynamo::sem::Verdict::Disproved:
         if (*check == smtlib2::CheckResult::sat) {
             const std::string model = capture_model(session);
-            detail["reason"] = "counterexample found";
+            // Under expect:sat a `sat` is a witness, NOT a validity proof.
+            detail["reason"] = (expect == "sat")
+                                   ? "satisfiability witness (not a validity proof)"
+                                   : "counterexample found";
             if (!model.empty())
                 detail["model"] = model;
         } else {
@@ -234,22 +263,14 @@ ProofResult discharge_obligation(const std::string &contract_json)
         }
         return ProofResult{"disproved", discharge, json(detail),
                            std::string(kEngine)};
-    }
 
-    if (!assumptions.empty()) {
-        Json::Value detail(Json::objectValue);
-        detail["reason"] = "goal discharged under declared assumptions";
-        Json::Value list(Json::arrayValue);
-        for (const auto &assumption : assumptions)
-            list.append(assumption);
-        detail["assumptions"] = std::move(list);
-        return ProofResult{"trusted assumption", discharge, json(detail),
+    default:
+        // Unknown / Error / Conditional / Certified (the latter not reachable
+        // here with cert_status="none") must NEVER be promoted to `proved`.
+        detail["reason"] = "not discharged under corrected truth table";
+        return ProofResult{"unknown", discharge, json(detail),
                            std::string(kEngine)};
     }
-
-    Json::Value detail(Json::objectValue);
-    detail["reason"] = "negated goal unsatisfiable";
-    return ProofResult{"proved", discharge, json(detail), std::string(kEngine)};
 }
 
 } // namespace detail
