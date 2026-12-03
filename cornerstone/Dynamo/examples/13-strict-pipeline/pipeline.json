@@ -1,0 +1,43 @@
+{
+  "protocol": "dynamo.pipeline-strict/v1",
+  "version": "1.0.0",
+  "name": "commute-add",
+  "stages": [
+    {
+      "id": "ingest",
+      "facet": "ingest",
+      "needs": [],
+      "produces": ["source"],
+      "input_types": {},
+      "output_types": {"source": "program"}
+    },
+    {
+      "id": "certify",
+      "facet": "proof",
+      "needs": ["source"],
+      "produces": ["certificate"],
+      "input_types": {"source": "program"},
+      "output_types": {"certificate": "certificate"}
+    },
+    {
+      "id": "rewrite",
+      "facet": "rewrite",
+      "needs": ["source", "certificate"],
+      "produces": ["target"],
+      "input_types": {"source": "program", "certificate": "certificate"},
+      "output_types": {"target": "program"},
+      "certificate": "certificate",
+      "obligation": "commute"
+    }
+  ],
+  "obligations": [
+    {
+      "id": "commute",
+      "kind": "equivalence",
+      "source": "source",
+      "target": "target",
+      "width": 8,
+      "variables": ["x"]
+    }
+  ]
+}
