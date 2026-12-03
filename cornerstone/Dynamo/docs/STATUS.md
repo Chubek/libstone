@@ -5,19 +5,92 @@ progressive: it can inspect declarations and execute individual Pebble adapters,
 but it does not yet execute an IR's CCAMR Lua callbacks or compose the adapters
 into an automatic optimization pipeline.
 
+## Corrective round (current): demonstrated, documented, open
+
+A corrective round hardened the canonical semantics and the verification gates
+instead of adding features. It is additive except where an unsafe path now
+fails closed. The normative semantics are
+[17-bitvector-semantics.md](17-bitvector-semantics.md); the execution
+obligations are [18-execution-contract.md](18-execution-contract.md). Full
+evidence is in [FINAL_REPORT.md](FINAL_REPORT.md) §10 and per-facet status in
+[IMPLEMENTATION_MATRIX.md](IMPLEMENTATION_MATRIX.md).
+
+**Measured in this tree** (fresh `cmake` configure + build, then `ctest`):
+**67 CTest targets, 66 pass, 1 environment-blocked**. The single failure,
+`dynamo.bench-cli`, reads `moonstone/mahak/suites/dynamo-ir.json`, which is
+absent from a sparse checkout; it is not a code regression. The eight
+corrective-round tests below are also clean under `-fsanitize=address,undefined`.
+
+**DEMONSTRATED** (compiled test in this tree; counts recorded):
+
+| Capability | Evidence (CTest target) |
+| --- | --- |
+| Parallel write capture (D-1): explicit `write_log`, conflict traps, pre-state preserved, nothing logged | `dynamo.agent.exec_contract_test` — `PASS=136`, 59 obligations (54 normative + 5 interpretation), `conform=59 known_defect=0`, 3 former waivers asserted conforming, 3 mutant evaluators rejected |
+| `Freeze` cannot launder a trap or budget exhaustion | obligations `freeze.does-not-launder-trap`, `freeze.does-not-launder-div0`, `freeze.does-not-launder-budget`, `freeze.in-child-no-launder`; oracle probes `W03-D3a/D3b` now agree |
+| `max_call_depth` bounds recursion, not AST depth | obligations `call.deep-nesting-not-recursion`, `call.recursion-bounded`, `call.recursion-within-depth`; oracle probes `W03-D1a/D2a` now agree |
+| Legacy pipeline authorization fails closed (defect F-1) | `dynamo.agent.pipeline_authorization_test` — `PASS=67`; forged, self-hashed, unrelated and under-domained certificates refused; `integration_demo` asserts the refusal |
+| SMT encoder matches docs/17 (comparison width, `sext`, saturating shifts, non-zero `Select`, division definedness) | `dynamo.agent.proof_backend_test` — `141/141` checks, 17 real z3 runs (16 `unsat`: 12 proved-validity + 4 conditional; 1 `sat` refutation control) |
+| Certificates must replay; self-hash is metadata | `dynamo.agent.certificate_replay_test` — `54/54`; forged verdict, recomputed-hash forgery, wrong obligation, tampered rule, 64-bit `domain_too_large` and the v1 self-hash document refused; 128 rule/width points re-derived |
+| Strict, replay-bound pipeline authorization | `dynamo.pipeline-strict/v1` path in the same 67 checks (untyped dependency, type disagreement, multi-producer, stale provenance, out-of-bound domain refused) |
+| Independent normative oracle (does not call `sem::eval`) | `dynamo.agent.oracle_crosscheck_test` — 35 254 cases, 0 mismatches, 7/9 probes agree, 10 z3 discharges + 1 sat control |
+| Normative tables + independent reference | docs/17 §11–§14 + Appendix A; `dynamo.agent.semantic_vectors_test` — `PASS=99`, ~2.29 M `eval`-vs-`bitvec_ref` cross-checks |
+| Canonical consolidation bridge (declarations, CCAMR projection, SSA, register/stack VM) | `dynamo.agent.bridge_test` — 119 checks; unbound/renamed/mistyped declarations rejected explicitly |
+| Whole-program lowering Forge→Mirth→StackVM with executable evidence | `dynamo.agent.program_lowering_test` — 75 checks; 8/8 sampled inputs per hop; a corrupted `add→sub` is refuted by the sampler |
+
+**DOCUMENTED only** (no executable evidence in this tree): native/machine-code
+and object decoding (see [16-binary-lifting-and-lowering-scope.md](16-binary-lifting-and-lowering-scope.md));
+facet Lua files and data-plane contracts as declarative companions; Pebble trust
+levels in [../interop/PEBBLE_BINDINGS.yaml](../interop/PEBBLE_BINDINGS.yaml);
+the verified lowering's compositional/local (not whole-program SMT) proof
+principle.
+
+**OPEN** (known, not fixed here — not claimed as done):
+
+1. **Mixed-width narrowing yields a false `certified`.** a05
+   (`rewrite_engine.hpp`) and a06 (`proof_engine.hpp`) still canonicalize
+   `Add_32(x_8,0_32)` to `x_8`, so `slt(add32(x_8,0),y)` and `slt(x,y)` certify
+   as equal although evaluation gives `0` vs `1` at `x = 0x80`. W07's
+   `normalize.hpp` restores an explicit `Zext` but is **not merged**. The
+   shipped `wave -> threeaddr` certificates are width-preserving and unaffected;
+   the rule set is not width-sound in general.
+2. **`a07::semantic_hash` sorts commutative operands without an effect gate**, so
+   `Add(Store(8,5), SDiv(1,0))` and its swap hash equally although one commits
+   the store and the other traps first.
+3. **Replay is bounded.** Metavariable product ≤ 2^16; strict pipelines cap at
+   `kMaxDomainBits = 20`/`kMaxDomainVars = 4`; 64-bit rule soundness is
+   `machine_checked == false` or refused.
+4. **Strict pipeline format only.** Both example pipelines use the legacy
+   `dynamo.pipeline/v1` and declare `requires`, so the legacy executor refuses
+   them by design; no example ships a strict document yet.
+5. **Widths 9–63 are boundary-tested, not exhaustive**; widths 1–8 are
+   exhaustive, 8/16/32/64 add fixed-seed sweeps.
+6. **Two oracle divergences** remain on hand-built *ill-formed* nodes whose node
+   width is narrower than an operand width (`Shl`/`AShr`); `e_bin` never builds
+   them.
+7. **W09 (`facet_executor.hpp`, `orchestration_test`) and W11
+   (`adversarial_test.cpp`) are not merged.** Their targets are already in the
+   `host/cmake/dynamo_agents.cmake` allowlist and register automatically.
+8. **Bounded evidence is never a proof.** Sampled execution, the oracle corpus,
+   the reference cross-checks and the z3 identities are evidence (or
+   finite-identity proofs), not universal equivalence.
+
 ## Canonical semantic model and facets (current integration revision)
 
 This revision adds a **second, additive path** on top of the driver described
 above. It is exposed through the header-only C++ library, a standalone CTest
 suite, and one NEW additive driver verb `dynamo semantic <FILE.sem.json>` (W1);
 the legacy driver verbs are unchanged. The new engines **are compiled and
-executed in this checkout**: a fresh post-merge build passes 59/59 CTest targets
-(38 pre-existing + 19 new standalone + 2 CLI), all new tests are ASan/UBSan-clean,
-and the cross-engine `integration_demo` passes 39/39 checks. A second fix round
+executed in this checkout**: the corrective-round tree has 67 CTest targets, 66
+of which pass here (the one failure is the environment-blocked `dynamo.bench-cli`
+described above), all corrective-round tests are ASan/UBSan-clean, and the
+cross-engine `integration_demo` passes 40/40 checks. A second fix round
 (W1–W3) closed the previously-open
 driver-reachability, proof-solver, synthesis-verifier, bidirectional-lifting and
-canonical-ingest gaps. See [IMPLEMENTATION_MATRIX.md](IMPLEMENTATION_MATRIX.md)
-and [FINAL_REPORT.md](FINAL_REPORT.md) §8.
+canonical-ingest gaps. The 59/59 and 39/39 counts quoted in earlier revisions of
+this section were historically correct for those rounds and are superseded by
+the corrective-round numbers above. See
+[IMPLEMENTATION_MATRIX.md](IMPLEMENTATION_MATRIX.md) and
+[FINAL_REPORT.md](FINAL_REPORT.md) §8 and §10.
 
 - **Frozen canonical model.** `host/include/dynamo/semantic.hpp` is the single
   authoritative, representation-independent `dynamo::sem::SemanticModel`
@@ -45,11 +118,16 @@ and [FINAL_REPORT.md](FINAL_REPORT.md) §8.
   proof-grade via sound canonicalization + reflexivity with independently
   checkable, versioned certificates; bounded/differential execution is evidence,
   never a universal proof (ADR-003, ADR-004). All verdicts are strongly typed.
+  This holds for the shipped width-preserving rules and same-width fixtures; it
+  is **not** a general claim about the a05/a06 rule set (see OPEN item 1).
 - **Integration is complete and verified (post-merge, by A00).** The cross-engine
   `integration_demo.cpp` drives every facet over the `wave` dialect and proves
-  the `wave -> threeaddr` lowering; the full `ctest` (59/59 after the W1–W3 fix
-  round and the sizable Forge examples) and a sanitizer pass over all new tests
-  have been run on the merged tree. Evidence in [FINAL_REPORT.md](FINAL_REPORT.md).
+  the `wave -> threeaddr` lowering; the full `ctest` (66 of 67 targets pass here;
+  `dynamo.bench-cli` is environment-blocked) and a sanitizer pass over the
+  corrective-round tests have been run on the merged tree. Evidence in
+  [FINAL_REPORT.md](FINAL_REPORT.md) §10. The verified-lowering claim is limited
+  to width-preserving rules and the shipped same-width fixtures: the a05/a06
+  canonicalizers are not width-sound for mixed-width nodes (OPEN, above).
 
 The pre-existing driver verbs (`init/check/build/facet/verify/doc/bench`) are
 unchanged and an additive `semantic` verb was added (W1); the completion table

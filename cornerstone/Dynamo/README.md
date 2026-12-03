@@ -55,9 +55,12 @@ model** layer. The two layers are additive and the existing verbs are unchanged
 ([docs/STATUS.md](docs/STATUS.md)). The new facet engines are exposed through the
 header-only C++ library, a standalone CTest suite, the `wave` example, and an
 additive `dynamo semantic <FILE.sem.json>` driver verb that reaches the canonical
-model (W1). They are **compiled and executed** in this checkout (**57/57** CTest
-targets pass on a fresh build). See [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md)
-for the full evidence-backed release report.
+model (W1). They are **compiled and executed** in this checkout: the
+corrective-round tree has **67** CTest targets, of which **66 pass** here (the
+remaining one, `dynamo.bench-cli`, is environment-blocked by a sparse checkout —
+see [Corrective round](#corrective-round-demonstrated-documented-open)). See
+[docs/FINAL_REPORT.md](docs/FINAL_REPORT.md) for the full evidence-backed
+release report and §10 for the corrective round.
 
 - `host/include/dynamo/semantic.hpp` is the frozen, authoritative,
   representation-independent `dynamo::sem::SemanticModel`
@@ -82,12 +85,10 @@ for the full evidence-backed release report.
 
 The full cross-engine `integration_demo.cpp` drives every facet over the `wave`
 dialect and demonstrates the verified `wave -> threeaddr` lowering; it passes
-39/39 checks. A second fix round (W1–W3) added the `dynamo semantic` verb, an
+40/40 checks. A second fix round (W1–W3) added the `dynamo semantic` verb, an
 interchangeable proof solver hook with sound non-reflexive discharge,
 verifier-gated synthesis, bidirectional lifting, canonical declaration ingest,
-and a precise native-decoding scope doc. Post-merge verification: fresh CMake
-build OK, **57/57 CTest targets pass** (51 + 5 new standalone + 1 CLI), all new
-tests clean under ASan/UBSan, `dynamo check examples/09-wave-dialect` passes.
+and a precise native-decoding scope doc; that round's tree passed 57/57.
 A sizable multi-part worked project lives in
 [examples/10-forge-ir](examples/10-forge-ir/README.md),
 [11-forge-facets](examples/11-forge-facets/README.md) and
@@ -98,11 +99,153 @@ driven by public declarations — see [examples/README.md](examples/README.md)).
 existing public header signatures and every driver verb are preserved (ADR-005).
 Benchmarking remains opt-in ([Benchmarking](#benchmarking)).
 
+## Corrective round: demonstrated, documented, open
+
+A corrective round (workers W01–W12; W07, W09 and W11 are **not merged** — see
+OPEN below) hardened the canonical semantics and the
+verification gates instead of expanding the feature catalogue. It is additive
+**except** where an unsafe path had to fail closed (defect F-1, below). Full
+evidence in [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md) §10; per-facet status
+in [docs/IMPLEMENTATION_MATRIX.md](docs/IMPLEMENTATION_MATRIX.md); the normative
+semantics are [docs/17-bitvector-semantics.md](docs/17-bitvector-semantics.md)
+and the execution obligations are
+[docs/18-execution-contract.md](docs/18-execution-contract.md).
+
+The three labels below are used strictly throughout the release documents. A
+compiled interface, a documented binding, a mock and bounded differential
+execution are **not** proofs, and are never reported as one.
+
+**DEMONSTRATED** — reproduced by a compiled test in this tree; command and
+counts recorded.
+
+- **Parallel write capture (defect D-1).** `Parallel` used to infer a child's
+  writes from a state diff, so a child writing the value already held produced
+  no diff and a conflicting sibling was mis-merged. `MachineState.write_log`
+  now records every committed write; a conflict traps, preserves the pre-state
+  and logs nothing. Evidence: `host/tests/exec_contract_test.cpp` —
+  `PASS=136 FAIL=0`, **59 obligations** (54 normative, 5 interpretation)
+  `conform=59 known_defect=0`, empty pinned-defect registry, the three former
+  waivers asserted *conforming*, three mutant evaluators rejected.
+- **`Freeze` no longer launders failure.** `Freeze` returned a defined `0`
+  after a trap or budget exhaustion; docs/17 §7 says it converts *undefined*
+  only. Evidence: obligations `freeze.does-not-launder-trap|div0|budget` and
+  `freeze.in-child-no-launder`; the independent-oracle probes `W03-D3a/D3b` now
+  **agree** with the canonical engine (they diverged before the fix).
+- **Call recursion depth.** `max_call_depth` was compared against AST depth, so
+  a deeply nested but non-recursive call became `undefined` and recursion was
+  cut off roughly ten times too early. It is now checked against
+  `MachineState.call_depth`. Evidence: `call.deep-nesting-not-recursion`,
+  `call.recursion-bounded`, `call.recursion-within-depth`; oracle probes
+  `W03-D1a/D2a` now agree; `countdown(100)` is still bounded in both engines.
+- **Legacy pipeline authorization (defect F-1) now fails closed.**
+  `a10::execute`/`certificate_ok` used to authorize a proof-required stage from
+  `Artifact.verified == true`, an identifier-prefix match, or
+  `Certificate::evidence` (a hash of the certificate's own fields). All three
+  are producer self-reports. The legacy executor now refuses any stage that
+  declares `requires=…` and directs callers to `a10::strict::execute_strict`.
+  Evidence: `host/tests/pipeline_authorization_test.cpp` — `PASS=67 FAIL=0`
+  (forged/self-hashed/unrelated/under-domained certificates all refused);
+  `integration_demo` and the Forge test assert the refusal.
+- **SMT encoding fidelity (5 defects).** Comparisons were encoded at the 1-bit
+  result width (`eq_i32(2,4)` "proved" equal), `sext` was a width coercion,
+  saturating shifts relied on the reader, `Select` required the condition to be
+  exactly `1`, and division/remainder could only be rejected. Now: comparisons
+  at the operand width with the predicate at the declared width, real
+  `(_ sign_extend d)`, explicit `ite` shift saturation, non-zero `Select`
+  conditions, and `bvudiv/bvurem/bvsdiv/bvsrem` with an explicit non-zero
+  divisor **definedness condition**. Evidence: `host/tests/proof_backend_test.cpp`
+  — `141/141` checks, **17 real z3 runs** (16 `unsat` discharges, of which 4 are
+  conditional-validity; 1 `sat` refutation as a negative control) with
+  `z3 5.0.0` on `PATH`.
+- **Self-hash certificates are no longer proofs.** The frozen v1
+  `Certificate` is metadata; the new `dynamo::sem::cert` v2 separates integrity,
+  structure, provenance, declared verdict and **replay**, and only replay can
+  return `Proved` (rewrite-chain re-application or a complete finite-domain
+  enumeration). Evidence:
+  `host/tests/certificate_replay_test.cpp` — `54/54` checks; a forged verdict,
+  a recomputed-hash forgery, a certificate for another obligation, a tampered
+  rule, an out-of-domain 64-bit use (`domain_too_large`) and the v1 self-hash
+  document are all refused; 128 rule/width points are re-derived sound.
+- **Fail-closed strict pipelines.** `dynamo.pipeline-strict/v1` +
+  `dynamo.pipeline-replay/v1` refuse untyped dependencies, producer/consumer
+  type disagreement, multi-producer ambiguity, self-issued certificates,
+  stale provenance, and any domain wider than the exhaustive-replay bound.
+  Evidence: the 67 checks above (`A1`–`I4` in the test output).
+- **Independent normative oracle.** `host/include/dynamo/oracle.hpp` re-derives
+  docs/17 without calling `sem::eval`: **35 254 cross-check cases, 0
+  mismatches**, 7 of 9 spec probes agree, and 10 finite identities are
+  discharged by real z3. The two remaining divergences are documented under
+  **OPEN**.
+- **Normative tables and reference implementation.** docs/17 now carries
+  exhaustive width-1..4 tables, 8/16/32/64 boundary tables, a mixed-width
+  tie-break and an executable transcription; `semantic_vectors_test` reports
+  `PASS=99 FAIL=0` (the original 56 vectors unchanged, plus ~2.29 M
+  `eval`-vs-`bitvec_ref` cross-checks).
+
+**DOCUMENTED only** — scope, design or binding statements with no executable
+evidence in this tree.
+
+- **No native/machine-code/object decoding.** Archon, Sandstone, yellowstone,
+  limestone and flintstone are documented Pebble bindings
+  ([docs/16-binary-lifting-and-lowering-scope.md](docs/16-binary-lifting-and-lowering-scope.md)).
+  The DRVM v1 / DSVM v1 readers are toy wire formats, not native decoders.
+- **Facet Lua files and data-plane contracts are declarative companions.**
+  They are schema-validated documents, not executed scripts; `pipeline.json` is
+  executed by C++ tests, the Lua profiles are not.
+- **Pebble trust levels** are recorded in
+  [interop/PEBBLE_BINDINGS.yaml](interop/PEBBLE_BINDINGS.yaml); only the
+  adapters exercised by the tests are compiled integrations.
+- **The verified lowering is compositional/local** (sound canonicalization +
+  reflexivity + local effect/definedness obligations), not whole-program SMT.
+
+**OPEN** — known, not fixed in this tree. None of these is claimed as done.
+
+- **Mixed-width narrowing still yields a false `certified`.** The private
+  canonicalizers in `rewrite_engine.hpp` (a05) and `proof_engine.hpp` (a06)
+  rewrite `Add_32(x_8, 0_32)` to `x_8`, dropping the width. They therefore
+  report `slt(add32(x_8,0),y) == slt(x,y)` as `certified` although evaluation
+  gives `0` vs `1` at `x = 0x80`. W07's `normalize.hpp` fixes this by restoring
+  an explicit `Zext` (or declining), but **that module is not merged**. The
+  shipped `wave -> threeaddr` certificates are unaffected (their rules are
+  width-preserving and the fixtures are same-width), but the *rule set* is not
+  width-sound in general. Reproduced by W12 on this tree; see
+  [docs/IMPLEMENTATION_MATRIX.md](docs/IMPLEMENTATION_MATRIX.md) → Open register.
+- **`a07::semantic_hash` sorts commutative operands without an effect gate**, so
+  `Add(Store(8,5), SDiv(1,0))` and its swap hash equally although one commits
+  the store and the other traps first. The hash is an equality *proxy*, not a
+  proof, but the proxy is unsound for effectful operands (W07's fix is
+  unmerged; reproduced by W12).
+- **Replay domains are bounded.** Certificate replay enumerates a finite domain
+  (metavariable product ≤ 2^16; `kMaxDomainBits = 20`, `kMaxDomainVars = 4` in
+  the strict pipeline). A 64-bit rule use is `Proved` only against its
+  documented identity with `machine_checked == false`, or refused under
+  `require_machine_checked_rules`.
+- **Strict pipeline format only.** Authorization requires a
+  `dynamo.pipeline-strict/v1` document. Both shipped example pipelines
+  (`examples/09-wave-dialect/contracts/pipeline.json`,
+  `examples/11-forge-facets/contracts/pipeline.json`) use the legacy
+  `dynamo.pipeline/v1` and declare `requires`, so the legacy executor now
+  refuses them by design; no example yet ships a strict document.
+- **No width-9..63 exhaustive coverage.** Widths 1–8 are exhaustive; 8/16/32/64
+  have boundary sets plus fixed-seed sweeps; 9–63 are boundary-tested only.
+- **Two oracle divergences remain**, both on hand-built *ill-formed* nodes where
+  the node width is narrower than an operand width (`Shl`/`AShr`): the
+  canonical engine follows docs/17's node-width rule, the oracle uses the
+  operand width. `e_bin` never constructs such nodes, so they are outside the
+  well-formed corpus.
+- **W09 (`facet_executor.hpp` / `orchestration_test`) and W11
+  (`adversarial_test.cpp`) are not merged**; their CTest targets are already
+  allowlisted in `host/cmake/dynamo_agents.cmake` and will register
+  automatically when they land.
+- **Bounded evidence is not proof.** 8 sampled inputs per lowering hop, the
+  35 254 oracle cases, the ~2.29 M reference cross-checks and every z3 identity
+  are evidence (or a finite-identity proof) — never universal equivalence.
+
 ## What is in this directory
 
 | Path | Contents |
 | --- | --- |
-| [AGENTS.md](AGENTS.md) | Working contract, vocabulary, layout and validation gates for future agents. |
+| `AGENTS.md` | Working contract, vocabulary, layout and validation gates for future agents (a local, untracked file; not part of the committed tree). |
 | [docs/](docs/README.md) | Design, status, decision and completeness documents: architecture, facets, IR anatomy, contracts, interop, verification, benchmarking, status, decision log, implementation matrix, glossary. |
 | [examples/](examples/README.md) | Worked IR projects, each with a `Dynamo.toml`, a C11 ABI header, CCAMR facet scripts, contracts and schemas. |
 | [interop/](interop/README.md) | The Pebble binding registry and thin adapter sketches. |
