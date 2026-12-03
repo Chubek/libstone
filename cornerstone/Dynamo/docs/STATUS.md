@@ -8,9 +8,13 @@ into an automatic optimization pipeline.
 ## Canonical semantic model and facets (current integration revision)
 
 This revision adds a **second, additive path** on top of the driver described
-above. It is real and committed, but it is **not** executed by the standalone
-driver below — do not confuse the two layers. Nothing in this section claims
-that the new engines have been run in this checkout.
+above. It is exposed through the header-only C++ library and a standalone CTest
+suite (NOT wired into the legacy driver verbs below — do not confuse the two
+layers). The new engines **are compiled and executed in this checkout**: a fresh
+post-merge build passes 51/51 CTest targets (38 legacy + 13 new), all 13 new
+tests are ASan/UBSan-clean, and the cross-engine `integration_demo` passes
+39/39. See [IMPLEMENTATION_MATRIX.md](IMPLEMENTATION_MATRIX.md) and
+[FINAL_REPORT.md](FINAL_REPORT.md).
 
 - **Frozen canonical model.** `host/include/dynamo/semantic.hpp` is the single
   authoritative, representation-independent `dynamo::sem::SemanticModel`
@@ -38,9 +42,11 @@ that the new engines have been run in this checkout.
   proof-grade via sound canonicalization + reflexivity with independently
   checkable, versioned certificates; bounded/differential execution is evidence,
   never a universal proof (ADR-003, ADR-004). All verdicts are strongly typed.
-- **Integration is post-merge.** The cross-engine `integration_demo.cpp` and the
-  full `ctest` are assembled and run by A00 after all branches merge. This
-  checkout does not execute them.
+- **Integration is complete and verified (post-merge, by A00).** The cross-engine
+  `integration_demo.cpp` drives every facet over the `wave` dialect and proves
+  the `wave -> threeaddr` lowering; the full `ctest` (51/51) and a sanitizer pass
+  over all new tests have been run on the merged tree. Evidence in
+  [FINAL_REPORT.md](FINAL_REPORT.md).
 
 The pre-existing driver, its verbs (`init/check/build/facet/verify/doc/bench`)
 and the completion table below are unchanged and remain accurate for the legacy

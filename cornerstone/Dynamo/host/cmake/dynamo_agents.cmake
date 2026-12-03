@@ -68,6 +68,12 @@ set(DYNAMO_AGENT_TESTS
   integration_demo         # A00 post-merge cross-engine demo (no _test suffix)
 )
 
+# A00 post-merge finalization: the two demonstrations read the example
+# declarations/contracts from disk. Pass the absolute example dir as argv[1]
+# from CTest (CTest runs from the build dir, where the relative default would
+# not resolve), and bake the same path as a compile-time fallback macro.
+set(_dynamo_example_dir "${DYNAMO_AGENT_TESTS_DIR}/../examples/09-wave-dialect")
+
 if(BUILD_TESTING)
   # Discover candidate sources. We glob *.cpp (not just *_test.cpp) so that
   # integration_demo.cpp is also discovered; the allowlist below decides which
@@ -87,7 +93,14 @@ if(BUILD_TESTING)
         target_include_directories(${_stem} PRIVATE
           "${DYNAMO_AGENT_TESTS_DIR}/include")
         target_compile_features(${_stem} PRIVATE cxx_std_20)
-        add_test(NAME dynamo.agent.${_stem} COMMAND ${_stem})
+        target_compile_definitions(${_stem} PRIVATE
+          DYNAMO_EXAMPLE_DIR="${_dynamo_example_dir}")
+        if(_stem STREQUAL "integration_demo" OR _stem STREQUAL "dialect_demo_test")
+          add_test(NAME dynamo.agent.${_stem}
+                   COMMAND ${_stem} "${_dynamo_example_dir}")
+        else()
+          add_test(NAME dynamo.agent.${_stem} COMMAND ${_stem})
+        endif()
       endif()
     endif()
   endforeach()

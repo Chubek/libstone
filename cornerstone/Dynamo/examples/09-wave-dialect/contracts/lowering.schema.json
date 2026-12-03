@@ -1,0 +1,30 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dynamo.lowering-contract/v1",
+  "description": "Typed lowering contract from the wave IR to the threeaddr IR. Governs lowering.contract.json.",
+  "type": "object",
+  "required": ["protocol", "source", "target", "mapping"],
+  "additionalProperties": false,
+  "properties": {
+    "protocol": {"type": "string"},
+    "version": {"type": "string"},
+    "source": {"type": "string"},
+    "target": {"type": "string"},
+    "source_representation": {"type": "string"},
+    "target_representation": {"type": "string"},
+    "description": {"type": "string"},
+    "mapping": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["source", "target", "correspondence"],
+        "additionalProperties": false,
+        "properties": {
+          "source": {"type": "string"},
+          "target": {"type": "string"},
+          "correspondence": {"type": "string"}
+        }
+      }
+    }
+  }
+}

@@ -51,10 +51,12 @@ zero from which Dynamo recovers the semantics of a facet.
 ## Canonical semantic model and facets (this revision)
 
 Alongside the driver described above, this revision adds a **canonical semantic
-model** layer. It is real and committed, but it is **not** run by the standalone
-driver; the two layers are additive and the existing verbs are unchanged
-([docs/STATUS.md](docs/STATUS.md)). Nothing here claims the new engines have
-been executed in this checkout.
+model** layer. The two layers are additive and the existing verbs are unchanged
+([docs/STATUS.md](docs/STATUS.md)). The new facet engines are exposed through the
+header-only C++ library, a standalone CTest suite, and the `wave` example; they
+are **compiled and executed** in this checkout (51/51 CTest targets pass on a
+fresh build). See [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md) for the full
+evidence-backed release report.
 
 - `host/include/dynamo/semantic.hpp` is the frozen, authoritative,
   representation-independent `dynamo::sem::SemanticModel`
@@ -77,11 +79,13 @@ been executed in this checkout.
   in [docs/DECISION_LOG.md](docs/DECISION_LOG.md) and tracks evidence-backed
   completeness in [docs/IMPLEMENTATION_MATRIX.md](docs/IMPLEMENTATION_MATRIX.md).
 
-The full cross-engine `integration_demo.cpp` and `ctest` are assembled and run
-by A00 after all branches merge; this checkout does not execute them.
-`dynamo.ir/v1`, all existing public header signatures and every driver verb are
-preserved (ADR-005). Benchmarking remains opt-in
-([Benchmarking](#benchmarking)).
+The full cross-engine `integration_demo.cpp` drives every facet over the `wave`
+dialect and demonstrates the verified `wave -> threeaddr` lowering; it passes
+39/39 checks. Post-merge verification: fresh CMake build OK, **51/51 CTest
+targets pass** (38 pre-existing + 13 new), all 13 new tests clean under
+ASan/UBSan, `dynamo check examples/09-wave-dialect` passes. `dynamo.ir/v1`, all
+existing public header signatures and every driver verb are preserved (ADR-005).
+Benchmarking remains opt-in ([Benchmarking](#benchmarking)).
 
 ## What is in this directory
 

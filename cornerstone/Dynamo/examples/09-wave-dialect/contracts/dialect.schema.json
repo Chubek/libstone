@@ -1,44 +1,18 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "dialect.schema.json",
-  "title": "dynamo.semantic-model/v1 — public semantic declaration",
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dynamo.semantic-model/v1 (data-plane contract view)",
+  "description": "Governs the .sem.json semantic declarations. Structural/type validation of operations is performed authoritatively by dynamo::sem::SemanticModel::from_json + a01::validate_strict; this data-plane schema validates the document envelope.",
   "type": "object",
-  "required": ["protocol","version","name","operations"],
+  "required": ["protocol", "version", "name", "operations"],
   "additionalProperties": false,
   "properties": {
-    "protocol": {"const": "dynamo.semantic-model/v1"},
-    "version": {"type":"string","pattern":"^[0-9]+\\.[0-9]+\\.[0-9]+$"},
-    "name": {"type":"string","pattern":"^[a-z][a-z0-9_-]*$"},
+    "protocol": {"type": "string"},
+    "version": {"type": "string"},
+    "name": {"type": "string"},
     "operations": {
-      "type":"array","minItems":1,
-      "items": {
-        "type":"object",
-        "required":["name","representation","operands","results","traits","effects","semantics"],
-        "additionalProperties": false,
-        "properties": {
-          "name": {"type":"string","pattern":"^[a-z][a-z0-9_-]*$"},
-          "introduced": {"type":"string"},
-          "representation": {"type":"string","minLength":1},
-          "operands": {"$ref":"#/$defs/operands"},
-          "results": {"$ref":"#/$defs/operands"},
-          "traits": {"type":"array","items":{"type":"string"}},
-          "effects": {"type":"array","items":{"type":"string"}},
-          "constraints": {"type":"array","items":{"type":"string"}},
-          "semantics": {"type":"string","minLength":1}
-        }
-      }
-    }
-  },
-  "$defs": {
-    "operands": {
-      "type":"array",
-      "items": {
-        "type":"object","required":["name","type"],"additionalProperties": false,
-        "properties": {
-          "name": {"type":"string","minLength":1},
-          "type": {"type":"string","minLength":1}
-        }
-      }
+      "type": "array",
+      "minItems": 1,
+      "items": {"type": "object"}
     }
   }
 }

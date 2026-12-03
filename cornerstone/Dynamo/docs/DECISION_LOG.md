@@ -79,3 +79,30 @@ here so they persist. They are not new A00-authored ADRs.
 Details live alongside each ADR in the coordination directory; this log and the
 matrix are the persistent record. Benchmarking remains opt-in and is never
 enabled by default.
+
+## Integration verification outcome (A00, 2026-12-03)
+
+All twelve agent branches (`dynamo/run-20261203-090625-1460716/A01..A12`) were
+merged into `master` with **zero conflicts** (disjoint file ownership). A00 then
+finalized integration:
+
+- Frozen `semantic.hpp` + 11 header-only facet engines + patched
+  `adapters/proof.cpp` (corrected `expect:sat` truth table) and
+  `adapters/synthesis.cpp` (lazy budgeted enumeration) all compile together in
+  one translation unit (no ODR collisions — distinct `dynamo::sem::aXX`
+  namespaces).
+- `host/cmake/dynamo_agents.cmake` registers 13 new standalone CTest targets via
+  an allowlist (no duplicate-target collision with the 38 legacy tests).
+- `host/tests/integration_demo.cpp` loads the `wave`/`threeaddr` declarations and
+  drives all facets, including A09's proof-grade verified lowering and A10's
+  certificate safety gate; it passes **39/39** under `-Werror`.
+- Fresh `cmake` configure + build OK; **51/51 CTest targets pass** (38 legacy +
+  13 new); all 13 new tests clean under `-fsanitize=undefined,address`;
+  `dynamo check examples/09-wave-dialect` passes (`dynamo.ir/v1` clean).
+- The `wave` example's data-plane contracts were given governing schemas so it
+  is a valid `dynamo.ir/v1` project (backwards-compatible `check`).
+
+This is the persistent sign-off record; the transient `/dev/shm/dynamo/<run-id>/`
+coordination memory (messages, status, contracts, reports) is not part of the
+repository. Full evidence: [FINAL_REPORT.md](FINAL_REPORT.md) and
+[IMPLEMENTATION_MATRIX.md](IMPLEMENTATION_MATRIX.md).
