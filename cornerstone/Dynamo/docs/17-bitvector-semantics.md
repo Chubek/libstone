@@ -143,9 +143,12 @@ Let `a' = a mod 2^w` and `b' = b mod 2^w`.
 - `Undef` and `Poison` evaluate to **undefined** (no bit pattern). Any operation
   consuming an undefined operand yields undefined — a parent MUST NOT
   manufacture a defined result from an undefined child. `freeze(x)` is the only
-  operation that turns undefined into a defined value (it yields `0`). `freeze`
-  MUST NOT launder a trap or budget exhaustion into a value: those are execution
-  failures, not nondeterministic values, and remain sticky.
+  operation that turns a VALUE's undefinedness into a defined value (it yields
+  `0`). `freeze` MUST NOT launder a trap or budget exhaustion into a value:
+  those are execution failures, not nondeterministic values, and remain sticky.
+  A statement (`Store`/`StateWrite`, width 0) has no value to define: `freeze`
+  of a void node is undefined even though the statement's effects (if any)
+  still occurred.
 - A trap (`Trap`, division by zero) sets `MachineState.trapped` and yields
   undefined; once trapped, every later evaluation is undefined.
 - `Seq` evaluates in order and returns the last value; a trap short-circuits.

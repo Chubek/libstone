@@ -1052,6 +1052,10 @@ inline EvalResult eval_impl(const SemExpr &e,
         // launder a trap or budget exhaustion into a defined value: those are
         // execution failures, not nondeterministic values.
         if (st.trapped || st.budget_exhausted) return {false, {}};
+        // A statement has no value to define. Evaluating it may have committed
+        // effects, but freeze must not manufacture a width-0 pseudo-value (it
+        // would otherwise bypass the "value-less child" rule of Parallel).
+        if (e.args.at(0).width == 0) return {false, {}};
         return defined(a.defined ? a.value.bits : 0, e.args.at(0).width);
     }
     case Op::Not: {

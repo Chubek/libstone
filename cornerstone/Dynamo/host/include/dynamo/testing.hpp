@@ -171,8 +171,10 @@ private:
         case Op::Freeze: {
             EvalResult a = run(e.args.at(0), env, st, depth + 1);
             // Match the canonical evaluator: freeze defines undef/poison but
-            // never launders a trap or budget exhaustion into a value.
+            // never launders a trap or budget exhaustion into a value, and a
+            // statement (width 0) has no value to define.
             if (st.trapped || st.budget_exhausted) return undef();
+            if (e.args.at(0).width == 0) return undef();
             return def(a.defined ? a.value.bits : 0, e.args.at(0).width);
         }
         case Op::Not: {

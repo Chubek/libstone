@@ -73,10 +73,9 @@ static void guard(bool cond, const std::string &what) {
 // registry below is the ONLY way a hole may pass, and it is checked both ways.
 static const std::vector<std::string> &known_holes() {
     static const std::vector<std::string> r = {
-        // (empty until an audit finding is pinned; see report)
-        "cert-adapter-witness-not-bound-to-hashes",
-        "freeze-manufactures-void-value",
-        "replay-domain-does-not-bind-occurrence-widths",
+        // Empty: the three findings from the audit round are fixed and their
+        // reproductions now hold as guards. Re-adding an id here requires a
+        // failing reproduction and an explicit A00 decision.
     };
     return r;
 }

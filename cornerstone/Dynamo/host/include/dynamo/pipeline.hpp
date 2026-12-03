@@ -600,6 +600,30 @@ inline ReplayResult replay(const ReplayRequest &req) {
   std::string pwhy;
   if (!pure_term(lhs, pwhy) || !pure_term(rhs, pwhy)) return reject(pwhy);
 
+  // The declared domain width must bind EVERY occurrence of a variable, not
+  // only its first occurrence: a wider nested occurrence would otherwise be
+  // evaluated on the narrower enumerated domain and a false claim could be
+  // proved (W11 defect D2).
+  {
+    std::string wwhy;
+    auto all_widths = [&](const SemExpr &root, auto &&self) -> bool {
+      if (root.op == Op::Var) {
+        if (root.width != cd.width) {
+          wwhy = "variable '" + root.name + "' occurs at width " +
+                 std::to_string(root.width) + " but the declared domain is " +
+                 std::to_string(cd.width);
+          return false;
+        }
+        return true;
+      }
+      for (const auto &a : root.args)
+        if (!self(a, self)) return false;
+      return true;
+    };
+    if (!all_widths(lhs, all_widths) || !all_widths(rhs, all_widths))
+      return reject(wwhy);
+  }
+
   std::set<std::string> used;
   collect_vars(lhs, used);
   collect_vars(rhs, used);

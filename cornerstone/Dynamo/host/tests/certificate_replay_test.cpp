@@ -397,14 +397,16 @@ static void test_v1_metadata_is_not_a_certificate() {
 static std::string pipeline_doc(const std::string &obligation, const std::string &kind,
                                 const std::string &verdict, unsigned width,
                                 const std::string &lhs, const std::string &rhs,
-                                const std::string &scheme = "exhaustive-bitvector") {
+                                const std::string &scheme = "exhaustive-bitvector",
+                                EntityId source_hash = 111,
+                                EntityId target_hash = 222) {
     json::J j = json::J::O();
     j.obj.emplace_back("protocol", json::J::S("dynamo.pipeline-replay/v1"));
     j.obj.emplace_back("version", json::J::S("1.0.0"));
     j.obj.emplace_back("obligation", json::J::S(obligation));
     j.obj.emplace_back("kind", json::J::S(kind));
-    j.obj.emplace_back("source_hash", json::J::I(111));
-    j.obj.emplace_back("target_hash", json::J::I(222));
+    j.obj.emplace_back("source_hash", json::J::I((long long)source_hash));
+    j.obj.emplace_back("target_hash", json::J::I((long long)target_hash));
     j.obj.emplace_back("verdict", json::J::S(verdict));
     j.obj.emplace_back("solver", json::J::S("exhaustive-bitvector"));
     json::J dom = json::J::O();
@@ -424,17 +426,27 @@ static std::string pipeline_doc(const std::string &obligation, const std::string
 
 static void test_pipeline_adapter() {
     std::cout << "== W06 adapter: dynamo::cert::replay ==\n";
+    const std::string lhs = "(Add 8 (Var 8 \"a\") (Const 8 0))";
+    const std::string rhs = "(Var 8 \"a\")";
+    // The adapter binds a witness to the artifacts the caller names, so the
+    // request hashes must be derived from the artifact terms (the strict
+    // pipeline's convention), not arbitrary integers.
+    auto semhash = [](const std::string &canonical) {
+        return stable_id(std::string("dynamo.semantics/v1|") + canonical);
+    };
+    const EntityId lhs_h = semhash(lhs);
+    const EntityId rhs_h = semhash(rhs);
+
     dynamo::cert::ReplayRequest req;
     req.obligation.id = "obligation:rewrite:model->program";
     req.obligation.kind = "rewrite";
-    req.obligation.source_hash = 111;
-    req.obligation.target_hash = 222;
+    req.obligation.source_hash = lhs_h;
+    req.obligation.target_hash = rhs_h;
     req.obligation.domain.width = 8;
     req.obligation.domain.variables = {"a"};
 
-    const std::string lhs = "(Add 8 (Var 8 \"a\") (Const 8 0))";
-    const std::string rhs = "(Var 8 \"a\")";
-    req.certificate_json = pipeline_doc(req.obligation.id, "rewrite", "proved", 8, lhs, rhs);
+    req.certificate_json = pipeline_doc(req.obligation.id, "rewrite", "proved", 8, lhs, rhs,
+                                        "exhaustive-bitvector", lhs_h, rhs_h);
     auto r = dynamo::cert::replay(req);
     check(r.status == dynamo::cert::ReplayResult::Status::Verified,
           "adapter verifies a witness replayed over the whole domain [" + r.reason + "]");
@@ -442,21 +454,32 @@ static void test_pipeline_adapter() {
 
     req.certificate_json = pipeline_doc(req.obligation.id, "rewrite", "proved", 8,
                                         "(Add 8 (Var 8 \"a\") (Const 8 1))",
-                                        "(Add 8 (Var 8 \"a\") (Const 8 2))");
+                                        "(Add 8 (Var 8 \"a\") (Const 8 2))",
+                                        "exhaustive-bitvector", lhs_h, rhs_h);
     check(dynamo::cert::replay(req).status == dynamo::cert::ReplayResult::Status::Rejected,
           "adapter rejects a false witness");
 
+    // A tautological witness that claims the real artifacts' hashes must be
+    // refused: the witness is not the transition the hashes name.
+    req.certificate_json = pipeline_doc(req.obligation.id, "rewrite", "proved", 8,
+                                        "(Var 8 \"a\")", "(Var 8 \"a\")",
+                                        "exhaustive-bitvector", lhs_h, rhs_h);
+    check(dynamo::cert::replay(req).status == dynamo::cert::ReplayResult::Status::Rejected,
+          "adapter rejects a tautological witness bound to unrelated artifact hashes");
+
     req.certificate_json = pipeline_doc(req.obligation.id, "rewrite", "proved", 8, lhs, rhs,
-                                        "trust-me");
+                                        "trust-me", lhs_h, rhs_h);
     check(dynamo::cert::replay(req).status ==
               dynamo::cert::ReplayResult::Status::Unsupported,
           "adapter refuses an unknown replay scheme (never Verified)");
 
-    req.certificate_json = pipeline_doc("obligation:other", "rewrite", "proved", 8, lhs, rhs);
+    req.certificate_json = pipeline_doc("obligation:other", "rewrite", "proved", 8, lhs, rhs,
+                                        "exhaustive-bitvector", lhs_h, rhs_h);
     check(dynamo::cert::replay(req).status == dynamo::cert::ReplayResult::Status::Rejected,
           "adapter rejects a certificate for a different obligation");
 
-    req.certificate_json = pipeline_doc(req.obligation.id, "rewrite", "unknown", 8, lhs, rhs);
+    req.certificate_json = pipeline_doc(req.obligation.id, "rewrite", "unknown", 8, lhs, rhs,
+                                        "exhaustive-bitvector", lhs_h, rhs_h);
     check(dynamo::cert::replay(req).status == dynamo::cert::ReplayResult::Status::Rejected,
           "adapter rejects a non-proof-grade declared verdict");
 }

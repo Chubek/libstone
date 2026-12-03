@@ -1240,8 +1240,9 @@ inline std::string join_witness(
 
 inline void collect_free_vars(const SemExpr &e, std::vector<VarDecl> &out) {
     if (e.op == Op::Var) {
-        for (const auto &v : out)
-            if (v.name == e.name) return;
+        // Record EVERY occurrence, including repeats with a different width.
+        // Deduplicating by name would let a wider later occurrence escape the
+        // declared-domain width check (W11 defect D2).
         out.push_back(VarDecl{e.name, e.width});
         return;
     }
@@ -2125,8 +2126,30 @@ inline ReplayResult replay(const ReplayRequest &req) {
     sem::cert::Obligation ob;
     ob.kind = req.obligation.kind;
     ob.model_version = sem::kModelVersion.to_string();
-    ob.source_sexp = rep->str("lhs");
-    ob.target_sexp = rep->str("rhs");
+    // Bind the witness to the artifacts the caller named. Without this, a
+    // document can claim the real hashes while carrying a tautological witness
+    // for an unrelated transition (W11 defect D1). The canonical forms are the
+    // artifact identities; the hashes must be derived from exactly those terms.
+    const std::string lhs_sexp = rep->str("lhs");
+    const std::string rhs_sexp = rep->str("rhs");
+    sem::SemExpr lhs_term;
+    sem::SemExpr rhs_term;
+    try {
+        lhs_term = sem::sexp_to_expr(lhs_sexp);
+        rhs_term = sem::sexp_to_expr(rhs_sexp);
+    } catch (const std::exception &e) {
+        return reject(std::string("malformed witness terms: ") + e.what());
+    }
+    const std::string lhs_c = sem::expr_to_sexp(lhs_term);
+    const std::string rhs_c = sem::expr_to_sexp(rhs_term);
+    auto semantics_hash = [](const std::string &canonical) {
+        return sem::stable_id(std::string("dynamo.semantics/v1|") + canonical);
+    };
+    if (semantics_hash(lhs_c) != req.obligation.source_hash ||
+        semantics_hash(rhs_c) != req.obligation.target_hash)
+        return reject("witness terms are not the artifacts this obligation names");
+    ob.source_sexp = lhs_c;
+    ob.target_sexp = rhs_c;
     ob.detail = "pipeline-replay/adapter";
     for (const auto &v : vars)
         ob.variables.push_back(sem::cert::VarDecl{v, req.obligation.domain.width});
