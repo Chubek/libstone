@@ -10,10 +10,14 @@
 //   - negated goal `sat`   (expect:unsat)  -> disproved, with a counterexample
 //   - `unsat` under declared assumptions   -> trusted assumption
 //   - unsupported logic/feature            -> unknown, never proved
+//   - a `sat` witness (expect:sat)         -> NEVER proved (instruction 73)
 //
 // The adapter is a thin binding: it must not upgrade an unknown/unsupported
-// result to `proved`, and must not report `trusted assumption` unless the
-// obligation actually declares assumptions (AGENTS.md §7, docs/06 §6.2).
+// result to `proved`, must not report `trusted assumption` unless the
+// obligation actually declares assumptions (AGENTS.md §7, docs/06 §6.2), and
+// must NOT treat a successful `expect:sat` satisfiability witness as a proof of
+// validity. The verdict classification is routed through the single corrected
+// truth table in <dynamo/proof_engine.hpp> (a06::classify_check).
 #include "../src/adapters/adapter.hpp"
 
 #include <dynamo/facet.hpp>
@@ -113,6 +117,30 @@ void run() {
             "assumptions": ["x >= 1 (declared, undischarged)"]
         })JSON");
         expect_verdict(result, "trusted assumption");
+    }
+
+    // REGRESSION (instruction 73): a SUCCESSFUL `expect:sat` obligation (the
+    // asserted goal is satisfiable, solver returns sat) is only a witness, NOT
+    // a proof of validity. It must NEVER be reported as `proved`. Before the
+    // fix, the old `goal_holds` logic promoted sat+expect:sat to proved.
+    {
+        auto result = run(model, *facet, R"JSON({
+            "protocol": "dynamo.obligation.v1",
+            "id": "sat-witness-not-proof",
+            "kind": "equivalence",
+            "logic": "QF_BV",
+            "expect": "sat",
+            "smt": "(set-logic QF_BV)\n(declare-const x (_ BitVec 8))\n(declare-const y (_ BitVec 8))\n(assert (not (= x y)))\n(check-sat)\n",
+            "assumptions": []
+        })JSON");
+        check(result.verdict != "proved",
+              "sat under expect:sat must NEVER be reported as proved");
+        check(result.verdict != "trusted assumption",
+              "sat under expect:sat must not be trusted assumption");
+        check(result.verdict == "disproved",
+              "sat under expect:sat is a witness, classified disproved");
+        check(result.detail.find("witness") != std::string::npos,
+              "expect:sat witness result should explain it is not a proof");
     }
 
     // unknown: an unsupported logic must never be promoted to proved.
