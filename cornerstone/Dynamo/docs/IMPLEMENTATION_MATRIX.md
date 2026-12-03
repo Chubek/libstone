@@ -130,11 +130,11 @@ worktree**; where a number could not be reproduced it is marked as reported.
 | SMT encoder fidelity + gated real backend | W04 | `proof_engine.hpp` (additive); `proof_backend_test.cpp` | `demonstrated` / `proved (finite)` | `141/141`; **17 real z3 runs** (16 `unsat`: 12 proved-validity, 4 conditional-validity; 1 `sat` refutation) |
 | Replayable certificates | W05 | `certificate.hpp`; `certificate_replay_test.cpp` | `demonstrated` / `proved (finite)` | `54/54`; forged/recomputed-hash/wrong-obligation/tampered-rule/`domain_too_large`/v1-self-hash all refused; 128 rule/width points re-derived sound |
 | Fail-closed pipeline authorization | W06 | `pipeline.hpp` `a10::strict`; `pipeline_authorization_test.cpp`; legacy path fails closed (F-1) | `demonstrated` | `PASS=67`; untyped dependency, type disagreement, multi-producer ambiguity, stale provenance, self-issued/under-domained certificates refused |
-| Shared normalization library | W07 | `normalize.hpp`; delegation in `rewrite_engine.hpp`/`synthesis_engine.hpp`/`lowering.hpp`; `normalize_test.cpp` | **`open` (not merged)** | Branch exists; files absent from `master`. Its two fixes are the Open register's O-1/O-2, which are **live** here. |
+| Shared normalization library | W07 | `normalize.hpp`; delegation in `rewrite_engine.hpp`/`synthesis_engine.hpp`/`lowering.hpp`; `normalize_test.cpp` | `demonstrated` | 86 checks; effectful subtrees never reordered; width changes insert `Zext` or decline; global synthesis budget; unsound mutant rejected |
 | Canonical consolidation bridge | W08 | `canonical_bridge.hpp`; `bridge_test.cpp` | `demonstrated` | 119 checks; unbound/renamed/mistyped/unknown-semantics declarations rejected, never approximated |
-| Executable facet orchestration | W09 | `facet_executor.hpp`; `orchestration_test.cpp` | **`open` (not merged)** | Absent from `master`; target already allowlisted in `host/cmake/dynamo_agents.cmake` |
+| Executable facet orchestration | W09 | `facet_executor.hpp`; `orchestration_test.cpp`; `dynamo execute` + `dynamo-execute-project` tool | `demonstrated` | 65 checks over six Forge stages; `dynamo.execute-cli` runs the project through the public driver and fails closed on a missing project |
 | Whole-program cross-IR lowering | W10 | `program_lowering.hpp`; `program_lowering_test.cpp` | `demonstrated` (bounded evidence) | 75 checks; 8/8 sampled inputs per hop; `add→sub` corruption refuted 2/8; certificates re-derive independently |
-| Adversarial correctness audit | W11 | `adversarial_test.cpp` | **`open` (not merged)** | Absent from `master`; target already allowlisted |
+| Adversarial correctness audit | W11 | `adversarial_test.cpp` | `demonstrated` | 167 guards, 0 holes; SMT-vs-evaluator fuzz 1600/1600 definedness, 1457/1457 value agreement (z3-confirmed); D1–D3 fixed and guarded |
 | Release docs reconciliation | W12 | `README.md`, `docs/STATUS.md`, `docs/FINAL_REPORT.md`, `docs/IMPLEMENTATION_MATRIX.md`, `reports/W12.md` | `demonstrated` (this file) | JSON validated with `python3 -m json.tool`; YAML parsed; relative links checked; fresh configure/build/`ctest` run; 8/8 corrective tests ASan/UBSan-clean |
 
 ### Defects fixed this round
@@ -149,6 +149,9 @@ Summarised here; the detailed evidence table is `docs/FINAL_REPORT.md` §10.1.
 | F-1 legacy authorization | `verified` boolean / id prefix / self-hashed certificate accepted as proof | A00 `874182adf` (fail closed) |
 | SMT encoding (comparison width, `sext`, shifts, `Select`, division) | Five divergences from docs/17, including a false "equality" for `eq_i32(2,4)` | W04 (additive) |
 | Self-hash certificates | v1 `evidence` was a hash of the certificate's own fields | W05 v2 replay spine |
+| D1 witness/hash binding | the pipeline replay adapter replayed witness terms from the document without binding them to the artifact hashes | A00 (adapter binding) |
+| D2 occurrence-width binding | a wider nested variable occurrence escaped the declared-domain check, proving a false rewrite and authorizing a stage | A00 (both replay engines) |
+| D3 freeze of a void statement | `freeze(store)` produced a defined width-0 value and bypassed `Parallel`'s value-less rule | A00 `freeze` void guard |
 
 ### Open register
 
@@ -157,11 +160,11 @@ are stable for follow-up.
 
 | ID | Severity | Item | Reproduced? | Owner |
 | --- | --- | --- | --- | --- |
-| O-1 | high | a05 `simplify_once` / a06 `canonical_form_rules` rewrite `Add_32(x_8,0_32)` to `x_8`, dropping the width ⇒ `certified` for a false equivalence (`eval` 0 vs 1 at `x=0x80`). W07's `normalize.hpp` (explicit `Zext` or decline) is unmerged. Shipped `wave -> threeaddr` certificates are width-preserving and unaffected. | yes, W12 | W07/A00 |
-| O-2 | medium | `a07::semantic_hash` sorts commutative operands without an effect gate ⇒ `Add(Store(8,5), SDiv(1,0))` and its swap hash equally although the observable machine state differs (store committed vs trap first). Equality proxy only, no proof minted, but unsound for effectful operands. | yes, W12 | W07/A00 |
-| O-3 | high | W07 `normalize.hpp` + `normalize_test.cpp` not merged, so its width/definedness/effect-safety fixes are absent. | yes (absent) | A00 |
-| O-4 | medium | W09 `facet_executor.hpp` + `orchestration_test.cpp` not merged; no production facet stage executors; the pipeline demo still uses a synthetic runner (now correctly refused for proof-required stages). | yes (absent) | A00 |
-| O-5 | medium | W11 `adversarial_test.cpp` not merged; no independent adversarial audit target. | yes (absent) | A00 |
+| O-1 | closed | a05/a06 mixed-width narrowing: `Add_32(x_8,0_32)` is now `Zext` or declined, never `x_8`; the narrowing pair is `unknown`. W07 merged; A00 proof fix. | fixed | A00/W07 |
+| O-2 | closed | `a07::semantic_hash` no longer sorts effectful commutative operands (W07). | fixed | W07 |
+| O-3 | closed | W07 `normalize.hpp` + `normalize_test.cpp` merged. | fixed | A00 |
+| O-4 | closed | W09 `facet_executor.hpp`/`orchestration_test.cpp` merged; public `dynamo execute` wired. | fixed | A00 |
+| O-5 | closed | W11 `adversarial_test.cpp` merged; its D1–D3 findings fixed. | fixed | A00 |
 | O-6 | medium | Replay domain is bounded: metavariable product ≤ 2^16; strict pipelines cap at `kMaxDomainBits = 20` / `kMaxDomainVars = 4`. 64-bit rule soundness is `machine_checked == false` or refused (`domain_too_large`). | yes | W05/W06 |
 | O-7 | medium | Strict pipeline format only (`dynamo.pipeline-strict/v1`). Both example pipelines use legacy `dynamo.pipeline/v1` with `requires`, so the legacy executor refuses them by design; no example ships a strict document. | yes | W06/A00 |
 | O-8 | low | Widths 9–63 are boundary-tested, not exhaustive; 8/16/32/64 add boundary sets and fixed-seed sweeps only. | yes | W01/W03 |
@@ -172,11 +175,11 @@ are stable for follow-up.
 
 ### Current suite
 
-**67 CTest targets: 66 pass, 1 environment-blocked** (`dynamo.bench-cli`), with
-a fresh configure + build recorded in `docs/FINAL_REPORT.md` §10.2. The
-corrective round added seven registered targets to the 60-target baseline:
+**71 CTest targets: 71 pass, 0 fail** in the full checkout (the sparse-worktree
+`dynamo.bench-cli` block is environmental and does not occur here; it validates
+the opt-in Mahak profile and performs no measurement). The corrective round
+added ten registered targets to the 60-target baseline:
 `exec_contract_test`, `oracle_crosscheck_test`, `proof_backend_test`,
-`certificate_replay_test`, `pipeline_authorization_test`, `bridge_test`,
-`program_lowering_test`. Three further stems (`normalize_test`,
-`orchestration_test`, `adversarial_test`) are already allowlisted in
-`host/cmake/dynamo_agents.cmake` and will register when W07/W09/W11 merge.
+`certificate_replay_test`, `pipeline_authorization_test`, `normalize_test`,
+`bridge_test`, `orchestration_test`, `program_lowering_test`,
+`adversarial_test`, plus the `dynamo.execute-cli` public-driver gate.

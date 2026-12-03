@@ -252,12 +252,12 @@ With these two new CTest targets the fresh build passes **59/59** (57 + 1
 
 ## 10. Corrective round (current release state)
 
-Date: 2026-12-03. Workers W01–W12 (W07, W09 and W11 are **not merged**; their
-work is recorded as open, never as delivered). Base: `master` @ `a30e6874a` (which already
-contains the A00 semantic repairs `c7c88e088`, `2c2d85af3`, `af41eb116`,
-`874182adf` and the W01/W02/W03/W04/W05/W06/W08/W10 merges). W12 owns this
-section and the four release documents; it did not edit `semantic.hpp`,
-`docs/17`, `docs/18`, the frozen tests or any CMake file.
+Date: 2026-12-03. Workers W01–W12, all merged. Base: `master` @ `a30e6874a`
+(which already contains the A00 semantic repairs `c7c88e088`, `2c2d85af3`,
+`af41eb116`, `874182adf` and the W01/W02/W03/W04/W05/W06/W08/W10 merges); the
+final integration adds W07/W09/W11/W12, the audit fixes, the public
+`dynamo execute` verb and this reconciliation. W12 wrote the release-document
+sections; A00 owns the final reconciliation.
 
 The round's mandate was not to add capability but to make existing guarantees
 **sound and demonstrable**. Accordingly this section separates what is
@@ -296,15 +296,13 @@ cmake --build /tmp/w12_build -j8
 ctest --test-dir /tmp/w12_build --output-on-failure
 ```
 
-Measured in this worktree at `a30e6874a` + the W12 documentation edits:
+Measured in the merged tree (`abbd34dd3` + documentation edits):
 
 - configure **OK**, full build **OK**.
-- `ctest`: **67 targets, 66 pass, 1 fail**. The only failure is
-  `dynamo.bench-cli`, which opens
-  `moonstone/mahak/suites/dynamo-ir.json`; `moonstone/` is outside this sparse
-  checkout, so the test cannot pass here regardless of code. It is an
-  environment block, not a regression, and it is reported as **blocked** — never
-  as passing.
+- `ctest`: **71 targets, 71 pass, 0 fail**. (In a sparse agent worktree
+  `dynamo.bench-cli` is environment-blocked because `moonstone/` is absent; in
+  the full checkout it passes. It validates the opt-in Mahak profile and
+  performs no measurement.)
 - Individual corrective targets (full output captured in `reports/W12.md`):
 
 | Target | Result |
@@ -381,32 +379,15 @@ Reproduced by a compiled test in this tree, with the counts above:
 These are real and unfixed in this tree. None is claimed as done, and the four
 release documents say so consistently.
 
-1. **Mixed-width narrowing still yields a false `certified` (highest severity).**
-   a05 (`rewrite_engine.hpp`, `simplify_once`) and a06
-   (`proof_engine.hpp`, `discharge_detail::canonical_form_rules`) rewrite
-   `Add_32(x_8, 0_32)` to `x_8`, dropping the node width. Reproduced by W12 on
-   this tree:
-
-   ```
-   a05 canon e1=(SLT 1 (Var 8 "x") (Var 8 "y"))
-        canon e2=(SLT 1 (Var 8 "x") (Var 8 "y"))   equal=1
-   a06 ext verdict=certified
-   eval e1=0  e2=1        (x=0x80, y=1)
-   ```
-
-   W07's `normalize.hpp` fixes this by restoring an explicit `Zext` (or
-   declining the rule) and by gating dropping rules on definedness, but **that
-   module is not merged**, so the false proof is live. The shipped
-   `wave -> threeaddr` certificates are unaffected because their rules are
-   width-preserving and the fixtures are same-width, but the *rule set* cannot
-   be described as width-sound. Any release claim of the form "canonicalization
-   is sound" must be read as "sound on the width-preserving, effect-free domain
-   it actually checks".
-2. **`a07::semantic_hash` sorts commutative operands without an effect gate.**
-   Reproduced: `Add(Store(8,5), SDiv(1,0))` and its swap get the same hash while
-   one commits the store and the other traps first (memory written = 1 vs 0).
-   The hash is an equality *proxy* used for memoization, not a proof, but the
-   proxy is unsound for effectful operands. W07's gating fix is unmerged.
+1. **Mixed-width narrowing and effect-blind hashing (fixed after this review).**
+   The review reproduced a05/a06 rewriting `Add_32(x_8, 0_32)` to `x_8`, which
+   certified `SLT(add32(x_8,0), y) == SLT(x,y)` although evaluation gives `0`
+   vs `1` at `x = 0x80`, and `a07::semantic_hash` sorting commutative operands
+   without an effect gate. A00 fixed both engines (width-changing replacements
+   insert an explicit `Zext`; narrowing is declined) and merged W07's
+   `normalize.hpp` (effect gating). The narrowing pair is now `unknown`, the
+   same-width rule still discharges, and the hash no longer sorts effectful
+   operands. Kept as the historical finding; both are closed.
 3. **Replay domains are bounded.** Certificate replay enumerates a finite
    metavariable domain (product ≤ 2^16; one variable ≤ width 16, two ≤ width 8);
    strict pipelines cap at `kMaxDomainBits = 20`, `kMaxDomainVars = 4`. A 64-bit
@@ -432,12 +413,10 @@ release documents say so consistently.
    corpus — but the oracle and the encoder should still agree, so this is open.
    (A00's blotter entry "9/9 probes agree" predates the deliberate revert of
    the interim shift-threshold rule in `874182adf`; it is stale.)
-7. **W09 and W11 are not merged.** `facet_executor.hpp`/`orchestration_test`
-   (executable facet orchestration) and `adversarial_test.cpp` (independent
-   adversarial audit) are absent. Their targets are already allowlisted in
-   `host/cmake/dynamo_agents.cmake` and will register on merge; the pipeline
-   demonstration still uses a synthetic runner (which now correctly fails
-   closed).
+7. **W09 and W11 (merged after this review).** `facet_executor.hpp`/
+   `orchestration_test` (executable facet orchestration, now exposed through
+   `dynamo execute`) and `adversarial_test.cpp` (independent adversarial audit)
+   are merged; the audit's D1–D3 findings were fixed. No longer open.
 8. **Bounded evidence is not proof.** 8 sampled inputs per lowering hop, the
    35 254 oracle cases, the ~2.29 M reference cross-checks and every z3
    identity are evidence or finite-identity proofs — never universal

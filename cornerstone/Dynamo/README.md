@@ -56,9 +56,8 @@ model** layer. The two layers are additive and the existing verbs are unchanged
 header-only C++ library, a standalone CTest suite, the `wave` example, and an
 additive `dynamo semantic <FILE.sem.json>` driver verb that reaches the canonical
 model (W1). They are **compiled and executed** in this checkout: the
-corrective-round tree has **67** CTest targets, of which **66 pass** here (the
-remaining one, `dynamo.bench-cli`, is environment-blocked by a sparse checkout —
-see [Corrective round](#corrective-round-demonstrated-documented-open)). See
+corrective-round tree has **71** CTest targets, all passing, and the public
+`dynamo execute` verb runs the Forge facet project end to end. See
 [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md) for the full evidence-backed
 release report and §10 for the corrective round.
 
@@ -101,11 +100,12 @@ Benchmarking remains opt-in ([Benchmarking](#benchmarking)).
 
 ## Corrective round: demonstrated, documented, open
 
-A corrective round (workers W01–W12; W07, W09 and W11 are **not merged** — see
-OPEN below) hardened the canonical semantics and the
-verification gates instead of expanding the feature catalogue. It is additive
-**except** where an unsafe path had to fail closed (defect F-1, below). Full
-evidence in [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md) §10; per-facet status
+A corrective round (workers W01–W12, all merged) hardened the canonical
+semantics and the verification gates instead of expanding the feature
+catalogue. It is additive **except** where an unsafe path had to fail closed
+(defects F-1 and the audit findings D1–D3, below). Full evidence in
+[docs/FINAL_REPORT.md](docs/FINAL_REPORT.md) §10 and
+[docs/19-corrective-round.md](docs/19-corrective-round.md); per-facet status
 in [docs/IMPLEMENTATION_MATRIX.md](docs/IMPLEMENTATION_MATRIX.md); the normative
 semantics are [docs/17-bitvector-semantics.md](docs/17-bitvector-semantics.md)
 and the execution obligations are
@@ -181,6 +181,26 @@ counts recorded.
   tie-break and an executable transcription; `semantic_vectors_test` reports
   `PASS=99 FAIL=0` (the original 56 vectors unchanged, plus ~2.29 M
   `eval`-vs-`bitvec_ref` cross-checks).
+- **One shared normalizer (W07).** `normalize.hpp` replaces the four divergent
+  private canonicalizers with per-rule preconditions and domains, refuses
+  effectful/trapping/undefined subtrees, inserts an explicit `Zext` instead of
+  narrowing, and charges a genuinely global synthesis budget. The former false
+  `certified` for `Add_32(x_8,0) == x_8` is now `unknown`. Evidence:
+  `normalize_test` (86 checks) plus the delegated engines' suites.
+- **Production facet execution (W09).** `facet_executor.hpp` drives the real
+  analysis/rewrite/proof/synthesis/lowering engines and the public
+  `dynamo execute` verb runs the Forge project end to end with per-stage honest
+  verdicts. Evidence: `orchestration_test` (65 checks) and `dynamo.execute-cli`.
+- **Whole-program lowering (W10).** `program_lowering.hpp` transforms concrete
+  Forge → Mirth → StackVM programs with structural obligations and bounded
+  concrete correspondence evidence (8/8 inputs per hop, and a corrupted
+  lowering is refuted). Evidence: `program_lowering_test` (75 checks).
+- **Adversarial audit (W11).** `adversarial_test` holds 167 guards with an
+  empty hole registry: SMT encoding vs evaluator (1600/1600 definedness,
+  1457/1457 value agreement, z3-confirmed), 16 write-log conflict shapes,
+  certificate forgery, and strict-pipeline refusals. Its three findings (D1
+  witness-hash binding, D2 occurrence-width binding, D3 `freeze` of a void
+  statement) were fixed and are now guarded.
 
 **DOCUMENTED only** — scope, design or binding statements with no executable
 evidence in this tree.
@@ -200,21 +220,11 @@ evidence in this tree.
 
 **OPEN** — known, not fixed in this tree. None of these is claimed as done.
 
-- **Mixed-width narrowing still yields a false `certified`.** The private
-  canonicalizers in `rewrite_engine.hpp` (a05) and `proof_engine.hpp` (a06)
-  rewrite `Add_32(x_8, 0_32)` to `x_8`, dropping the width. They therefore
-  report `slt(add32(x_8,0),y) == slt(x,y)` as `certified` although evaluation
-  gives `0` vs `1` at `x = 0x80`. W07's `normalize.hpp` fixes this by restoring
-  an explicit `Zext` (or declining), but **that module is not merged**. The
-  shipped `wave -> threeaddr` certificates are unaffected (their rules are
-  width-preserving and the fixtures are same-width), but the *rule set* is not
-  width-sound in general. Reproduced by W12 on this tree; see
-  [docs/IMPLEMENTATION_MATRIX.md](docs/IMPLEMENTATION_MATRIX.md) → Open register.
-- **`a07::semantic_hash` sorts commutative operands without an effect gate**, so
-  `Add(Store(8,5), SDiv(1,0))` and its swap hash equally although one commits
-  the store and the other traps first. The hash is an equality *proxy*, not a
-  proof, but the proxy is unsound for effectful operands (W07's fix is
-  unmerged; reproduced by W12).
+- **Two oracle divergences on hand-built ill-formed nodes.** The independent
+  oracle and the canonical engine agree on every well-formed case (35 254
+  cases) but read a shift node whose result width differs from its operand
+  widths differently. Such nodes are outside the documented well-formedness
+  domain; docs/17 §5 fixes the operation-width rule for well-formed nodes.
 - **Replay domains are bounded.** Certificate replay enumerates a finite domain
   (metavariable product ≤ 2^16; `kMaxDomainBits = 20`, `kMaxDomainVars = 4` in
   the strict pipeline). A 64-bit rule use is `Proved` only against its
@@ -233,10 +243,6 @@ evidence in this tree.
   canonical engine follows docs/17's node-width rule, the oracle uses the
   operand width. `e_bin` never constructs such nodes, so they are outside the
   well-formed corpus.
-- **W09 (`facet_executor.hpp` / `orchestration_test`) and W11
-  (`adversarial_test.cpp`) are not merged**; their CTest targets are already
-  allowlisted in `host/cmake/dynamo_agents.cmake` and will register
-  automatically when they land.
 - **Bounded evidence is not proof.** 8 sampled inputs per lowering hop, the
   35 254 oracle cases, the ~2.29 M reference cross-checks and every z3 identity
   are evidence (or a finite-identity proof) — never universal equivalence.

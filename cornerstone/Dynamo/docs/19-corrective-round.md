@@ -41,6 +41,9 @@ hardening** over new features:
 | 11 | four independent, divergent canonicalizers (rewrite, synthesis, proof, lowering) with unsound rules | one shared `normalize.hpp` with per-rule preconditions and domains; engines delegate | W07 86 checks; false proof withdrawn; four dangerous-op sets unified |
 | 12 | synthesis budget was per-verification, not global | one charged ledger per run | W07 |
 | 13 | replay certificates were metadata hashes | separate integrity / structure / provenance / declared verdict / semantic replay; only replay can prove | W05 54 checks incl. forged, self-hashed, unrelated, tampered, malformed |
+| 14 | the pipeline replay adapter validated artifact hashes but replayed witness terms from the same untrusted document, unbound to those hashes | the adapter requires the canonical witness terms to hash to exactly the obligation's source/target identities | W11 D1 reproduction now refused; positive control still authorizes |
+| 15 | the declared domain width bound only the first occurrence of a variable, so a wider nested occurrence was evaluated on the narrower domain (a false rewrite was proved and authorized) | every variable occurrence must match the declared domain width, in both replay engines | W11 D2 reproduction refused, including end-to-end strict authorization |
+| 16 | `freeze` of a void statement manufactured a defined width-0 pseudo-value, bypassing the value-less-child rule of `Parallel` | `freeze` is undefined for a void operand (effects still occur) | W11 D3 reproduction refused; contract and adversarial suites green |
 
 ## 3. Evidence
 
@@ -49,7 +52,7 @@ ASan+UBSan build for the corrective tests.
 
 | Area | Result |
 | --- | --- |
-| CTest (Debug) | **70/70 passed** |
+| CTest (Debug) | **71/71 passed** |
 | `semantic_vectors_test` | 99 vectors; exhaustive widths 1–8 and boundary sets to 64; ~2.29M `sem::eval` vs independent reference cross-checks |
 | `oracle_crosscheck_test` | 35,254 exhaustive/random cases, **0 mismatches**; 9/9 spec probes agree; **10 real z3 discharges** plus a `sat` negative control |
 | `proof_backend_test` | 141 checks; **14 real z3 discharges**; mock/unknown/timeout/sat never prove |
@@ -60,6 +63,7 @@ ASan+UBSan build for the corrective tests.
 | `normalize_test` | 86 checks; effectful subtrees not reordered; unsound mutant rejected |
 | `program_lowering_test` | 75 checks; two certified hops + 8/8 bounded concrete correspondence per hop, and a corrupted lowering is refuted |
 | `orchestration_test` | 65 checks; six Forge stages with honest per-stage verdicts |
+| `adversarial_test` | 167 guards, 0 holes; SMT-vs-evaluator fuzz 1600/1600 definedness and 1457/1457 value agreement, z3-confirmed; write-log attacks, certificate forgery, strict pipeline refusals |
 | `dynamo.execute-cli` | public driver runs the Forge project end to end; missing project fails closed |
 | `dynamo check` | passes on examples/10, 11, 12 (contract validation only) |
 
