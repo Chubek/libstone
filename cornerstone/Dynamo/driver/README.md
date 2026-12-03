@@ -25,6 +25,7 @@ runs the Phase 2 regression tests.
 | --- | --- | --- |
 | `dynamo init [--scaffold-script SCRIPT] [--name NAME] [--ir-kind KIND] [--version VERSION] [--description DESC] [DIR]` | Implemented | Writes `DIR/Dynamo.toml` (default: current directory), refusing to overwrite an existing file. |
 | `dynamo check [PROJECT_DIR ...]` | Implemented | Validates each project's `Dynamo.toml` and data plane; exits nonzero on any failure. |
+| `dynamo semantic <FILE>` | Implemented | Emits a deterministic `dynamo.semantic-report/v1` JSON report for a canonical `dynamo.semantic-model/v1` `.sem.json` file (canonical hash, per-operation stable ids, strict validation). |
 | `dynamo build [--output-dir DIR] [PROJECT_DIR]` | Implemented | Normalizes a linear control plane and emits a C11 header with operation descriptors and structural builders. |
 | `dynamo facet <analysis\|rewrite\|proof\|synthesis> [--name NAME] [PROJECT_DIR]` | Implemented | Lists normalized facet descriptors; `--run --contract PATH` executes a facet. |
 | `dynamo verify --contract PATH [--name NAME] [PROJECT_DIR]` | Implemented | Discharges one schema-validated proof obligation and exits successfully only if it is proved. |
@@ -37,6 +38,44 @@ runs the Phase 2 regression tests.
 | `dynamo verify --register-bytecode PATH [--lift] [--steps COUNT] [PROJECT_DIR]` | Implemented | Decodes bounded DRVM v1 toy bytes, then uses the existing register checker, execution and optional SSA lift. |
 | `dynamo doc [--output-dir DIR] [PROJECT_DIR]` | Implemented | Emits a Markdown reference generated from the normalized IR. |
 | `dynamo bench [--plan] [--mahak PATH] [--benchmark ID] [--store DIR] [--work-root DIR] [--format FMT]` | Implemented | Plans or explicitly runs the opt-in Mahak suite. |
+
+## `dynamo semantic`
+
+`dynamo semantic <FILE>` reaches the **canonical C++ semantic model**
+(`host/include/dynamo/semantic.hpp`, protocol `dynamo.semantic-model/v1`) from
+the driver. It is an additive verb: it does not change any existing verb and
+does **not** use the `dynamo-host` request protocol (which requires a legacy
+`Dynamo.toml` project model). Instead it dispatches to the small standalone
+binary `dynamo-semantic`, built from `host/src/semantic_tool.cpp` against the
+header-only helper `host/include/dynamo/semantic_host.hpp`.
+
+The tool parses the `.sem.json` file with `SemanticModel::from_json`, gates it
+with A01's `dynamo::sem::a01::validate_strict`, and prints one deterministic
+JSON line with protocol `dynamo.semantic-report/v1`:
+
+```
+{"protocol":"dynamo.semantic-report/v1","name":...,"version":...,"op_count":N,
+ "canonical_hash":"<decimal>","validation_ok":bool,
+ "operations":[{"name":..,"representation":..,"operand_count":N,
+                "result_count":N,"stable_id":"<decimal>","traits":[..],
+                "effects":[..]}, ...]}
+```
+
+`canonical_hash` and each per-operation `stable_id` are `uint64_t` content ids
+emitted as **decimal strings** (never lossy JSON integers). Field order is
+fixed and two runs on the same input are byte-identical. `validation_ok` is a
+strictly structural/typed gate, not a proof or universal-equivalence claim.
+
+Binary resolution: the driver uses `$DYNAMO_SEMANTIC_BINARY` when set, otherwise
+`dynamo-semantic` next to the invoked driver (`BIN_DIR`). Malformed or
+unreadable input yields a nonzero exit and a `dynamo-semantic:` error on stderr.
+
+For example (after building `dynamo-semantic`):
+
+```sh
+DYNAMO_SEMANTIC_BINARY=/path/to/dynamo-semantic \
+    python3 driver/dynamo semantic examples/09-wave-dialect/dialect.sem.json
+```
 
 ## `dynamo init` and the dynamo-init boundary
 
@@ -253,7 +292,7 @@ contains the driver entry and its `dynamo-host` companion;
 
 | File | Purpose |
 | --- | --- |
-| `dynamo` | Driver entry (`init`, `check`, `build`, `facet`, `verify`, `doc`, `bench`). |
+| `dynamo` | Driver entry (`init`, `check`, `semantic`, `build`, `facet`, `verify`, `doc`, `bench`). |
 | `dynamo-init.c` | C11 wrapper implementing `dynamo init` (POSIX process/pipe interfaces for the IPC boundary). |
 | `build.sh` | Standalone `cc` build of the wrapper; no CMake target (AGENTS.md §8). |
 | `schema/dynamo-ir-v1.schema.json` | The pinned `dynamo.ir/v1` schema. |

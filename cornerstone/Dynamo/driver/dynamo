@@ -42,6 +42,9 @@ Verbs:
   check [PROJECT_DIR ...]
       Validate Dynamo.toml (schema + referenced files) and run the
       data-plane contract validator when available. Implemented.
+  semantic <FILE>
+      Emit a deterministic canonical-semantic-model report for a
+      dynamo.semantic-model/v1 .sem.json file. Implemented.
   build [--output-dir DIR] [PROJECT_DIR]
       Generate a C11 descriptor and operation-builder header for a linear IR.
   doc [--output-dir DIR] [PROJECT_DIR]
@@ -308,6 +311,33 @@ def verb_check(args):
             continue
         ok = check_project(d, sys.stdout) and ok
     return 0 if ok else 1
+
+
+def cmd_semantic(args):
+    """Reach the canonical C++ semantic model via the dynamo-semantic tool.
+
+    Takes exactly one path to a dynamo.semantic-model/v1 .sem.json file and
+    dispatches to a small standalone binary (kept separate from dynamo-host,
+    whose request protocol requires a legacy Dynamo.toml project model).
+    """
+    if len(args) != 1:
+        print("dynamo semantic: error: expected exactly one FILE argument",
+              file=sys.stderr)
+        print(USAGE, file=sys.stderr)
+        return 2
+    path = args[0]
+    binary = (os.environ.get("DYNAMO_SEMANTIC_BINARY")
+              or os.path.join(BIN_DIR, "dynamo-semantic"))
+    if not os.path.isfile(binary):
+        print("dynamo semantic: error: %s not found; build the dynamo-semantic "
+              "tool (or set DYNAMO_SEMANTIC_BINARY)" % binary, file=sys.stderr)
+        return 1
+    try:
+        # stdout/stderr are inherited, so the tool's report is forwarded.
+        return subprocess.run([binary, path]).returncode
+    except OSError as exc:
+        print("dynamo semantic: error: %s" % exc, file=sys.stderr)
+        return 1
 
 
 def host_request(project_dir, doc):
@@ -627,6 +657,8 @@ def main(argv):
         return verb_init(args)
     if verb == "check":
         return verb_check(args)
+    if verb == "semantic":
+        return cmd_semantic(args)
     if verb in ("build", "doc", "facet", "verify"):
         return verb_host(verb, args)
     if verb == "bench":
