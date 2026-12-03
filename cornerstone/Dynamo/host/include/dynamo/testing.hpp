@@ -110,11 +110,16 @@ inline std::vector<Value> random_inputs(unsigned width, std::size_t n) {
 // dynamo::sem::eval, but implements the same modular, UB-free semantics so
 // that agreement over concrete inputs is meaningful EVIDENCE.
 //
-// It mirrors the frozen reference semantics including its documented quirks:
-//   * binary operands are masked to the RESULT node width before the op;
-//   * shifts are width-masked; division by zero traps (no UB);
-//   * signed division traps on INT64_MIN / -1;
-//   * a non-trapping op still yields a defined result even if a child trapped;
+// It implements the NORMATIVE bit-vector semantics (docs/17-bitvector-semantics.md)
+// INDEPENDENTLY of sem::eval (different control flow), NOT by copying it:
+//   * comparisons operate at the OPERAND width, not the result/predicate width;
+//   * sext genuinely sign-extends; zext zero-extends; trunc keeps low bits;
+//   * shl/lshr/ashr use SATURATING shift amounts (s>=width => 0 / sign-fill);
+//   * div/rem by zero traps; signed min/-1 wraps (sdiv->min, srem->0), no trap;
+//   * undefined child => undefined parent (no manufactured defined results);
+//   * unwritten state slots read as undefined; memory is zero-initialized;
+//   * Parallel: single evaluation vs a snapshot, write-set conflict detection,
+//     trapped children fail closed, shared step budget;
 //   * Call with no model is conservatively undefined.
 // ==========================================================================
 class IndependentEvaluator {
@@ -153,8 +158,8 @@ private:
         }
         case Op::StateRead: {
             auto it = st.slots.find(e.name);
-            std::uint64_t v = (it == st.slots.end()) ? 0 : it->second;
-            return def(v, e.width);
+            if (it == st.slots.end()) return undef(); // unwritten state is undefined
+            return def(it->second, e.width);
         }
         case Op::Trap:
             st.trapped = true;
@@ -169,20 +174,28 @@ private:
         }
         case Op::Not: {
             EvalResult a = run(e.args.at(0), env, st, depth + 1);
+            if (!a.defined) return undef();
             return def(~a.value.bits, e.width);
         }
         case Op::Neg: {
             EvalResult a = run(e.args.at(0), env, st, depth + 1);
+            if (!a.defined) return undef();
             return def(~a.value.bits + 1, e.width);
         }
         case Op::Zext: {
             EvalResult a = run(e.args.at(0), env, st, depth + 1);
+            if (!a.defined) return undef();
             return def(a.value.bits & imask(a.value.width), e.width);
         }
-        case Op::Sext:
+        case Op::Sext: {
+            EvalResult a = run(e.args.at(0), env, st, depth + 1);
+            if (!a.defined) return undef();
+            return def(static_cast<std::uint64_t>(isext(a.value.bits, a.value.width)), e.width);
+        }
         case Op::Trunc:
         case Op::Bitcast: {
             EvalResult a = run(e.args.at(0), env, st, depth + 1);
+            if (!a.defined) return undef();
             return def(a.value.bits, e.width);
         }
         case Op::Select: {
@@ -192,17 +205,20 @@ private:
         }
         case Op::Load: {
             EvalResult a = run(e.args.at(0), env, st, depth + 1);
-            auto it = st.memory.find(a.value.bits);
+            if (!a.defined) return undef();
+            auto it = st.memory.find(a.value.bits & imask(a.value.width));
             return def(it == st.memory.end() ? 0 : it->second, e.width);
         }
         case Op::Store: {
             EvalResult a = run(e.args.at(0), env, st, depth + 1);
             EvalResult v = run(e.args.at(1), env, st, depth + 1);
-            st.memory[a.value.bits] = v.value.bits & imask(v.value.width);
+            if (!a.defined || !v.defined) return undef();
+            st.memory[a.value.bits & imask(a.value.width)] = v.value.bits & imask(v.value.width);
             return undef();
         }
         case Op::StateWrite: {
             EvalResult v = run(e.args.at(0), env, st, depth + 1);
+            if (!v.defined) return undef();
             st.slots[e.name] = v.value.bits & imask(v.value.width);
             return undef();
         }
@@ -212,18 +228,59 @@ private:
             return last;
         }
         case Op::Parallel: {
-            MachineState snapshot = st;
+            // Same normative simultaneous-update rules as sem::eval, implemented
+            // independently: single evaluation vs the pre-state, per-child write
+            // sets, conflict => trap, trapped child => fail closed, shared budget.
+            const auto pre_mem = st.memory;
+            const auto pre_slots = st.slots;
+            struct W { std::map<std::uint64_t,std::uint64_t> m; std::map<std::string,std::uint64_t> s; };
+            std::vector<W> ws;
             std::vector<EvalResult> rs;
+            bool any_undef = false;
             for (const auto &a : e.args) {
-                MachineState tmp = snapshot;
-                rs.push_back(run(a, env, tmp, depth + 1));
+                MachineState tmp = st;
+                tmp.memory = pre_mem; tmp.slots = pre_slots;
+                const std::size_t before = tmp.steps;
+                EvalResult r = run(a, env, tmp, depth + 1);
+                if (tmp.steps > before) st.steps += (tmp.steps - before);
+                if (tmp.trapped) { st.trapped = true; st.trap_reason = tmp.trap_reason; }
+                if (tmp.budget_exhausted) st.budget_exhausted = true;
+                rs.push_back(r);
+                if (!r.defined && !tmp.trapped) any_undef = true;
+                W w;
+                for (const auto &kv : tmp.memory) {
+                    auto it = pre_mem.find(kv.first);
+                    if (it == pre_mem.end() || it->second != kv.second) w.m[kv.first] = kv.second;
+                }
+                for (const auto &kv : tmp.slots) {
+                    auto it = pre_slots.find(kv.first);
+                    if (it == pre_slots.end() || it->second != kv.second) w.s[kv.first] = kv.second;
+                }
+                ws.push_back(std::move(w));
+                if (st.trapped || st.budget_exhausted) break;
             }
-            for (const auto &a : e.args) {
-                MachineState tmp = snapshot;
-                (void)run(a, env, tmp, depth + 1);
-                for (const auto &kv : tmp.memory) st.memory[kv.first] = kv.second;
-                for (const auto &kv : tmp.slots) st.slots[kv.first] = kv.second;
+            if (st.trapped || st.budget_exhausted) return undef();
+            std::map<std::uint64_t,std::uint64_t> mc;
+            std::map<std::string,std::uint64_t> sc;
+            for (const auto &w : ws) {
+                for (const auto &kv : w.m) {
+                    auto it = mc.find(kv.first);
+                    if (it != mc.end() && it->second != kv.second) {
+                        st.trapped = true; st.trap_reason = "parallel write conflict"; return undef();
+                    }
+                    mc[kv.first] = kv.second;
+                }
+                for (const auto &kv : w.s) {
+                    auto it = sc.find(kv.first);
+                    if (it != sc.end() && it->second != kv.second) {
+                        st.trapped = true; st.trap_reason = "parallel write conflict"; return undef();
+                    }
+                    sc[kv.first] = kv.second;
+                }
             }
+            for (const auto &kv : mc) st.memory[kv.first] = kv.second;
+            for (const auto &kv : sc) st.slots[kv.first] = kv.second;
+            if (any_undef) return undef();
             return rs.empty() ? undef() : rs.back();
         }
         case Op::Call:
@@ -236,53 +293,63 @@ private:
 
         // Binary arithmetic / bitwise / comparisons.
         if (e.args.size() >= 2) {
+            const bool is_cmp = (e.op >= Op::Eq && e.op <= Op::SGE);
+            unsigned ow = is_cmp ? std::max(e.args[0].width, e.args[1].width) : e.width;
             EvalResult a = run(e.args.at(0), env, st, depth + 1);
+            if (!a.defined) return undef();
             EvalResult b = run(e.args.at(1), env, st, depth + 1);
-            std::uint64_t av = a.value.bits & imask(e.width);
-            std::uint64_t bv = b.value.bits & imask(e.width);
+            if (!b.defined) return undef();
+            if (ow == 0) ow = std::max(a.value.width, b.value.width);
+            if (ow == 0) ow = 64;
+            const std::uint64_t av = a.value.bits & imask(ow);
+            const std::uint64_t bv = b.value.bits & imask(ow);
+            const unsigned rw = (e.width == 0) ? 1u : e.width;
             switch (e.op) {
-            case Op::Add: return def(av + bv, e.width);
-            case Op::Sub: return def(av - bv, e.width);
-            case Op::Mul: return def(av * bv, e.width);
-            case Op::And: return def(av & bv, e.width);
-            case Op::Or:  return def(av | bv, e.width);
-            case Op::Xor: return def(av ^ bv, e.width);
-            case Op::Shl:  return def(av << (bv % 64), e.width);
-            case Op::LShr: return def(av >> (bv % 64), e.width);
+            case Op::Add: return def(av + bv, ow);
+            case Op::Sub: return def(av - bv, ow);
+            case Op::Mul: return def(av * bv, ow);
+            case Op::And: return def(av & bv, ow);
+            case Op::Or:  return def(av | bv, ow);
+            case Op::Xor: return def(av ^ bv, ow);
+            case Op::Shl: return def(bv >= ow ? 0 : (av << bv), ow);
+            case Op::LShr: return def(bv >= ow ? 0 : (av >> bv), ow);
             case Op::AShr: {
-                unsigned sh = static_cast<unsigned>(bv % (e.width ? e.width : 64));
-                return def(static_cast<std::uint64_t>(isext(av, e.width) >> sh), e.width);
+                std::int64_t sa = isext(av, ow);
+                if (bv >= ow) return def(sa < 0 ? imask(ow) : 0, ow);
+                return def(static_cast<std::uint64_t>(sa >> bv), ow);
             }
             case Op::UDiv:
                 if (bv == 0) { st.trapped = true; st.trap_reason = "division by zero"; return undef(); }
-                return def(av / bv, e.width);
+                return def(av / bv, ow);
             case Op::URem:
                 if (bv == 0) { st.trapped = true; st.trap_reason = "division by zero"; return undef(); }
-                return def(av % bv, e.width);
+                return def(av % bv, ow);
             case Op::SDiv: {
-                std::int64_t sa = isext(av, e.width), sb = isext(bv, e.width);
-                if (sb == 0 || (sa == std::numeric_limits<std::int64_t>::min() && sb == -1)) {
-                    st.trapped = true; st.trap_reason = "signed division trap"; return undef();
-                }
-                return def(static_cast<std::uint64_t>(sa / sb), e.width);
+                std::int64_t sa = isext(av, ow), sb = isext(bv, ow);
+                if (sb == 0) { st.trapped = true; st.trap_reason = "division by zero"; return undef(); }
+                const std::int64_t minw = (ow >= 64) ? std::numeric_limits<std::int64_t>::min()
+                                                     : -static_cast<std::int64_t>(std::uint64_t{1} << (ow - 1));
+                if (sa == minw && sb == -1) return def(static_cast<std::uint64_t>(minw), ow); // wrap
+                return def(static_cast<std::uint64_t>(sa / sb), ow);
             }
             case Op::SRem: {
-                std::int64_t sa = isext(av, e.width), sb = isext(bv, e.width);
-                if (sb == 0 || (sa == std::numeric_limits<std::int64_t>::min() && sb == -1)) {
-                    st.trapped = true; st.trap_reason = "signed division trap"; return undef();
-                }
-                return def(static_cast<std::uint64_t>(sa % sb), e.width);
+                std::int64_t sa = isext(av, ow), sb = isext(bv, ow);
+                if (sb == 0) { st.trapped = true; st.trap_reason = "division by zero"; return undef(); }
+                const std::int64_t minw = (ow >= 64) ? std::numeric_limits<std::int64_t>::min()
+                                                     : -static_cast<std::int64_t>(std::uint64_t{1} << (ow - 1));
+                if (sa == minw && sb == -1) return def(0, ow); // defined remainder
+                return def(static_cast<std::uint64_t>(sa % sb), ow);
             }
-            case Op::Eq: return def(av == bv ? 1 : 0, 1);
-            case Op::Ne: return def(av != bv ? 1 : 0, 1);
-            case Op::ULT: return def(av < bv ? 1 : 0, 1);
-            case Op::ULE: return def(av <= bv ? 1 : 0, 1);
-            case Op::UGT: return def(av > bv ? 1 : 0, 1);
-            case Op::UGE: return def(av >= bv ? 1 : 0, 1);
-            case Op::SLT: return def(isext(av, e.width) <  isext(bv, e.width) ? 1 : 0, 1);
-            case Op::SLE: return def(isext(av, e.width) <= isext(bv, e.width) ? 1 : 0, 1);
-            case Op::SGT: return def(isext(av, e.width) >  isext(bv, e.width) ? 1 : 0, 1);
-            case Op::SGE: return def(isext(av, e.width) >= isext(bv, e.width) ? 1 : 0, 1);
+            case Op::Eq: return def(av == bv ? 1 : 0, rw);
+            case Op::Ne: return def(av != bv ? 1 : 0, rw);
+            case Op::ULT: return def(av < bv ? 1 : 0, rw);
+            case Op::ULE: return def(av <= bv ? 1 : 0, rw);
+            case Op::UGT: return def(av > bv ? 1 : 0, rw);
+            case Op::UGE: return def(av >= bv ? 1 : 0, rw);
+            case Op::SLT: return def(isext(av, ow) <  isext(bv, ow) ? 1 : 0, rw);
+            case Op::SLE: return def(isext(av, ow) <= isext(bv, ow) ? 1 : 0, rw);
+            case Op::SGT: return def(isext(av, ow) >  isext(bv, ow) ? 1 : 0, rw);
+            case Op::SGE: return def(isext(av, ow) >= isext(bv, ow) ? 1 : 0, rw);
             default: break;
             }
         }
@@ -546,15 +613,21 @@ inline TestReport fuzz_semantics(std::size_t trials, const Budget &budget) {
         check(div_ok, "division_by_zero_traps");
     }
 
-    // ---- (H) signed-division INT64_MIN / -1 trap (no UB) -----------------
+    // ---- (H) signed-division INT64_MIN / -1 WRAPS (defined, no UB) -------
+    // Normative semantics (docs/17-bitvector-semantics.md): signed min / -1
+    // overflows; we DEFINine it as width wraparound (sdiv -> min, srem -> 0),
+    // not a trap, so there is no UB and both engines agree.
     {
         unsigned w = 64;
         SemExpr t = e_bin(Op::SDiv, e_const(static_cast<long long>(0x8000000000000000ULL), w),
                           e_const(-1, w));
         std::map<std::string, Value> env;
-        MachineState s = detail::fresh_state(budget);
-        EvalResult r = dynamo::sem::eval(t, env, s, nullptr);
-        check(!r.defined && s.trapped, "sdiv_int64_min_trap");
+        MachineState s1 = detail::fresh_state(budget), s2 = detail::fresh_state(budget);
+        EvalResult r1 = dynamo::sem::eval(t, env, s1, nullptr);
+        EvalResult r2 = eng2.eval(t, env, s2);
+        check(r1.defined && !s1.trapped &&
+              (r1.value.bits & imask(w)) == (0x8000000000000000ULL & imask(w)) &&
+              detail::result_agree(r1, r2), "sdiv_int64_min_wraps_defined");
     }
 
     // ---- (I) budget / resource exhaustion handled (no crash) -------------

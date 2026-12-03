@@ -72,6 +72,7 @@ set(DYNAMO_AGENT_TESTS
   lowering_ext_test        # W3 bidirectional lift + richer correspondences
   ccamr_ext_test           # W3 canonical .sem.json ingest
   forge_examples_test      # A00 sizable Forge worked-project integration test
+  semantic_vectors_test    # A00 normative bit-vector / execution regression vectors
 )
 
 # A00 post-merge finalization: the demonstrations and the W1/W3 tests read the
