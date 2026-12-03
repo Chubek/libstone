@@ -17,9 +17,12 @@
 // strongly typed enums from the frozen header — never strings.
 //
 // Equivalence is decided by a SOUND, DOCUMENTED canonicalization (a fast path):
-// equality of canonical forms => semantic equivalence for pure, total
-// bitvector expressions (see `canonicalize`). A bounded differential check is
-// NEVER used to claim universal equivalence. `check_certificate` re-runs the
+// equality of canonical forms => semantic equivalence. The canonicalizer is the
+// SHARED <dynamo/normalize.hpp> implementation whose rules are
+// value/width/definedness/effect preserving and whose preconditions are
+// explicit; it never reorders effectful operands and never narrows a node
+// (mixed-width identities are restored with an explicit `Zext`). A bounded
+// differential check is NEVER used to claim universal equivalence. `check_certificate` re-runs the
 // canonicalization/reflexivity decision so the equivalence claim itself is
 // independently re-checkable, in addition to the frozen Certificate's
 // evidence-integrity check (which detects tampering).
@@ -34,6 +37,7 @@
 // `apply` independently re-checks it (never trusting it blindly).
 // ===========================================================================
 
+#include <dynamo/normalize.hpp>
 #include <dynamo/semantic.hpp>
 
 #include <algorithm>
@@ -115,21 +119,12 @@ inline std::vector<std::string> split_tokens(const std::string &s) {
     return out;
 }
 
-// Effectful / non-total / trapping / nondeterministic op set. A subtree that
-// contains any of these is NOT "pure-total"; the sound canonicalizer never
-// reorders or eliminates inside such subtrees (conservative, prevents dropping
-// side effects or traps). This is a LOCAL gate, not a reimplementation of A08.
-inline bool dangerous_op(Op o) {
-    switch (o) {
-    case Op::Load: case Op::Store: case Op::StateRead: case Op::StateWrite:
-    case Op::Trap: case Op::Undef: case Op::Poison: case Op::Call:
-    case Op::Seq:  case Op::Parallel: case Op::Freeze:
-    case Op::UDiv: case Op::URem: case Op::SDiv: case Op::SRem:
-        return true;
-    default:
-        return false;
-    }
-}
+// Effect classification is SHARED with every other engine: the single
+// definition lives in <dynamo/normalize.hpp>. `dangerous_op` is the historical
+// name for "effectful OR non-total" (memory/state/call/composition/trap plus
+// undef/poison/freeze/div-rem) and is kept because the preservation checks
+// below are defined in terms of it.
+inline bool dangerous_op(Op o) { return normalize::is_unsafe_op(o); }
 
 inline bool has_effectful(const SemExpr &e) {
     if (dangerous_op(e.op)) return true;
@@ -149,23 +144,7 @@ inline std::size_t count_dangerous(const SemExpr &e) {
     return n;
 }
 
-inline bool is_commutative_binop(Op o) {
-    switch (o) {
-    case Op::Add: case Op::Mul: case Op::And: case Op::Or: case Op::Xor:
-    case Op::Eq:  case Op::Ne:
-        return true;
-    default:
-        return false;
-    }
-}
-inline bool is_arith_binop(Op o) {
-    switch (o) {
-    case Op::Add: case Op::Sub: case Op::Mul: case Op::And: case Op::Or: case Op::Xor:
-        return true;
-    default:
-        return false;
-    }
-}
+inline bool is_commutative_binop(Op o) { return normalize::is_commutative_op(o); }
 
 inline bool is_const(const SemExpr &e) { return e.op == Op::Const; }
 inline long long const_value(const SemExpr &e) {
@@ -184,107 +163,26 @@ inline int log2_of(long long v) {
     return k;
 }
 
-// Fold a binary op over two constants using UB-free modular arithmetic.
-inline std::optional<long long> fold_const(Op o, long long a, long long b, unsigned w) {
-    std::uint64_t ua = static_cast<std::uint64_t>(a) & mask_of(w);
-    std::uint64_t ub = static_cast<std::uint64_t>(b) & mask_of(w);
-    std::uint64_t r = 0;
-    switch (o) {
-    case Op::Add: r = ua + ub; break;
-    case Op::Sub: r = ua - ub; break;
-    case Op::Mul: r = ua * ub; break;
-    case Op::And: r = ua & ub; break;
-    case Op::Or:  r = ua | ub; break;
-    case Op::Xor: r = ua ^ ub; break;
-    default: return std::nullopt;
-    }
-    return static_cast<long long>(r & mask_of(w));
+// --------------------------------------------------------------------------
+// Canonicalization is DELEGATED to the single shared, effect-safe
+// implementation in <dynamo/normalize.hpp>. The old private `simplify_once` /
+// `canon_node` pair is gone: it rewrote `Add_w(x_8, 0) -> x_8`, silently
+// narrowing the node's declared width, which is UNSOUND in a signed-comparison
+// context (see reports/W07.md). normalize.hpp restores the width with an
+// explicit `Zext` or declines the rewrite.
+// --------------------------------------------------------------------------
+inline normalize::Options normalize_options(const Budget &budget) {
+    normalize::Options o;
+    o.algebraic = true;
+    o.commutative_sort = true;
+    o.width_coercion = true; // never narrow
+    o.max_steps = budget.max_steps;
+    o.max_depth = budget.max_depth;
+    return o;
 }
 
-// Apply ONE sound simplification at node `e` (children already canonical).
-// Returns nullopt when no transformation applies (stable normal form). All
-// transformations are semantics-preserving for pure, total bitvectors and are
-// applied ONLY when both arguments are pure-total and width in (0,64].
-inline std::optional<SemExpr> simplify_once(const SemExpr &e) {
-    if (e.width == 0 || e.width > 64) return std::nullopt;
-    if (has_effectful(e)) return std::nullopt;
-    if (e.args.size() != 2) return std::nullopt;
-
-    const SemExpr &a = e.args[0];
-    const SemExpr &b = e.args[1];
-
-    // (1) Constant folding.
-    if (is_const(a) && is_const(b)) {
-        if (auto v = fold_const(e.op, const_value(a), const_value(b), e.width))
-            return e_const(*v, e.width);
-    }
-
-    if (is_arith_binop(e.op)) {
-        // (2) Identities (x is pure-total by the has_effectful guard above).
-        long long av = is_const(a) ? const_value(a) : -1;
-        long long bv = is_const(b) ? const_value(b) : -1;
-        if (e.op == Op::Add) {
-            if (is_const(b) && bv == 0) return a;           // add x 0 -> x
-            if (is_const(a) && av == 0) return b;           // add 0 x -> x
-        } else if (e.op == Op::Sub) {
-            if (is_const(b) && bv == 0) return a;           // sub x 0 -> x
-        } else if (e.op == Op::Mul) {
-            if ((is_const(b) && bv == 1) || (is_const(a) && av == 1)) return is_const(a) ? b : a;
-            if ((is_const(b) && bv == 0) || (is_const(a) && av == 0)) return e_const(0, e.width);
-        } else if (e.op == Op::Or || e.op == Op::Xor) {
-            if (is_const(b) && bv == 0) return a;
-            if (is_const(a) && av == 0) return b;
-        } else if (e.op == Op::And) {
-            if ((is_const(b) && bv == 0) || (is_const(a) && av == 0)) return e_const(0, e.width);
-        }
-
-        // (3) mul by 2^k (1<=k<min(w,63)) -> shl by k  (sound modulo 2^w).
-        if (e.op == Op::Mul) {
-            auto try_shift = [&](const SemExpr &c, const SemExpr &other) -> std::optional<SemExpr> {
-                if (!is_const(c)) return std::nullopt;
-                long long cv = const_value(c);
-                if (!is_positive_power_of_two(cv)) return std::nullopt;
-                int k = log2_of(cv);
-                int limit = static_cast<int>(std::min<unsigned>(e.width, 62));
-                if (k < 1 || k >= limit) return std::nullopt;
-                SemExpr sh = e_bin(Op::Shl, other, e_const(k, e.width));
-                sh.width = e.width;
-                return sh;
-            };
-            if (auto s = try_shift(b, a)) return *s;
-            if (auto s = try_shift(a, b)) return *s;
-        }
-    }
-
-    // (4) Commutative normalization: sort the two args by canonical sexp.
-    // Only when unchanged order differs (guarantees termination of the loop).
-    if (is_commutative_binop(e.op)) {
-        std::string sa = expr_to_sexp(a), sb = expr_to_sexp(b);
-        if (sb < sa) {
-            SemExpr out = e;
-            out.args[0] = b;
-            out.args[1] = a;
-            return out;
-        }
-    }
-    return std::nullopt;
-}
-
-inline SemExpr canon_node(const SemExpr &e, Ctx &c, unsigned depth) {
-    if (depth > c.budget.max_depth) { c.exceeded = true; return e; }
-    if (!c.tick()) return e;
-    SemExpr cur = e;
-    for (auto &a : cur.args) a = canon_node(a, c, depth + 1);
-    // Iterate sound simplifications to a fixpoint (bounded by the global step
-    // budget so unbounded normalization is impossible).
-    for (std::size_t i = 0; i < c.budget.max_steps; ++i) {
-        if (c.exceeded) break;
-        auto s = simplify_once(cur);
-        if (!s) break;
-        cur = *s;
-        if (!c.tick()) break;
-    }
-    return cur;
+inline normalize::Result canonical_result(const SemExpr &e, const Budget &budget) {
+    return normalize::canonical(e, normalize_options(budget));
 }
 
 // --------------------------------------------------------------------------
@@ -513,16 +411,20 @@ inline Decision decide(const SemExpr &before, const SemExpr &after, const Budget
         d.rules = {"reflexivity"};
         return d;
     }
-    // (a) Canonical-form equality under the documented sound normalization.
-    Ctx c1{budget, 0, false}, c2{budget, 0, false};
-    std::string cb = expr_to_sexp(canon_node(before, c1, 0));
-    std::string ca = expr_to_sexp(canon_node(after, c2, 0));
-    if (!c1.exceeded && !c2.exceeded && cb == ca) {
+    // (b) Canonical-form equality under the shared, sound, effect-safe
+    //     normalization (normalize.hpp). Every rule it applies is width- and
+    //     effect-preserving, so equal normal forms imply equivalence. A budget
+    //     truncation means "no decision" (Unknown), never a proof.
+    normalize::Result rb = canonical_result(before, budget);
+    normalize::Result ra = canonical_result(after, budget);
+    if (!rb.budget_exceeded && !ra.budget_exceeded && rb.sexp() == ra.sexp()) {
         d.verdict = Verdict::Certified;
         d.solver = "canonicalization";
-        d.rules = {"add_zero", "sub_zero", "mul_one", "mul_zero",
-                   "and_or_xor_zero", "mul_pow2_to_shl", "const_fold",
-                   "commutative_sort"};
+        std::set<std::string> fired;
+        for (normalize::Rule r : rb.applied) fired.insert(std::string(normalize::rule_name(r)));
+        for (normalize::Rule r : ra.applied) fired.insert(std::string(normalize::rule_name(r)));
+        d.rules.assign(fired.begin(), fired.end());
+        if (d.rules.empty()) d.rules.push_back("canonical-form-equality");
     } else {
         d.verdict = Verdict::Unknown;
         d.solver = "none";
@@ -532,8 +434,7 @@ inline Decision decide(const SemExpr &before, const SemExpr &after, const Budget
 }
 
 inline std::string canonical_sexp_impl(const SemExpr &e, const Budget &budget) {
-    Ctx c{budget, 0, false};
-    return expr_to_sexp(canon_node(e, c, 0));
+    return canonical_result(e, budget).sexp();
 }
 
 // --------------------------------------------------------------------------
@@ -564,8 +465,7 @@ inline Certificate mint_certificate(Verdict v, const std::string &subject,
 // Public helpers (additive).
 // --------------------------------------------------------------------------
 inline SemExpr canonicalize(const SemExpr &e, const Budget &budget) {
-    detail::Ctx c{budget, 0, false};
-    return detail::canon_node(e, c, 0);
+    return detail::canonical_result(e, budget).expr;
 }
 inline std::string canonical_sexp(const SemExpr &e, const Budget &budget) {
     return detail::canonical_sexp_impl(e, budget);

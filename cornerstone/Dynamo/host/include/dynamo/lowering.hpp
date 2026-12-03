@@ -23,7 +23,12 @@
 // is used ONLY as an extra cross-check recorded in `detail`. It is NEVER the
 // proof and NEVER grounds a claim of universal equivalence.
 //
-// SOUND CANONICALIZATION RULES (the complete set; recorded in every Certificate)
+// SOUND CANONICALIZATION RULES (recorded in every Certificate). R1/R2 are the
+// rules this wave/threeaddr contract needs; `a09::canonicalize` now delegates to
+// the SHARED <dynamo/normalize.hpp> canonicalizer, so the same explicit,
+// preconditioned rule catalog is used (add/sub/or/xor zero, mul one/zero, and
+// zero, select-const, mul-pow2, always width-preserving). Only rules that
+// actually fired are recorded.
 //   R1 "NegToSub"          : Neg(x) -> Sub(0, x), 0 = Const(0, width(x)).
 //                            Sound under the model's modular two's-complement
 //                            semantics: Neg(x) == (~x + 1) == (0 - x) mod 2^w.
@@ -35,7 +40,9 @@
 //                            op(a,b) and op(b,a) share a canonical order.
 //                            Sound because declared commutativity makes
 //                            op(a,b) == op(b,a); only {Add,Mul,And,Or,Xor} may
-//                            ever be reordered (soundness guard).
+//                            ever be reordered (soundness guard) and BOTH
+//                            operands must be reorder-safe, so effectful or
+//                            undefined operands keep their evaluation order.
 //   Note: `Sub(a,b) -> Add(a, Neg(b))` is deliberately NOT enabled: it would
 //         interact non-terminating with R1 and is not needed here.
 //   Proof principle "CanonicalFormReflexivity": canon(src) == canon(dst) implies
@@ -59,6 +66,7 @@
 // contracts/A09-interface.md.
 // ===========================================================================
 
+#include <dynamo/normalize.hpp>
 #include <dynamo/semantic.hpp>
 
 #include <algorithm>
@@ -105,11 +113,13 @@ inline std::vector<std::string> sound_rule_names() {
 
 // Only these Ops are *inherently* commutative under the model's semantics; the
 // declared Trait::Commutative enables them but cannot make a non-commutative op
-// (e.g. Sub) reorderable. This is a soundness guard for R2.
+// (e.g. Sub) reorderable. This is a soundness guard for R2. The definition is
+// SHARED (normalize::is_commutative_op also admits Eq/Ne, which this lowering
+// engine never selects because its models declare no such trait).
 inline bool sound_commutative(Op o) {
     switch (o) {
     case Op::Add: case Op::Mul: case Op::And: case Op::Or: case Op::Xor:
-        return true;
+        return normalize::is_commutative_op(o);
     default:
         return false;
     }
@@ -143,6 +153,7 @@ struct CanonicalizationResult {
     std::string sexp;                      // canonical S-expression (identity)
     std::vector<std::string> rules_fired;  // sound rules that actually changed it
     EntityId hash = 0;                     // stable_id(sexp)
+    bool budget_exceeded = false;          // normalization truncated => no proof
 };
 
 namespace detail {
@@ -169,60 +180,29 @@ inline void collect_vars(const SemExpr &e, std::set<std::string> &out,
 } // namespace detail
 
 // Apply the documented sound normalization rules bottom-up to a fixed point.
+//
+// DELEGATED to <dynamo/normalize.hpp>: the rule set, the preconditions and the
+// effect/width safety gates live there (NegToSub, add/sub/or/xor zero, mul one/
+// zero, and zero, select-const, mul-pow2, and the trait-gated commutative sort).
+// Commutative sorting is restricted here to the callers' `comm` set (derived
+// from declared Trait::Commutative) and is additionally gated on both operands
+// being reorder-safe, so effectful/undefined operands are never reordered.
 inline CanonicalizationResult canonicalize(const SemExpr &input,
                                             const std::set<Op> &comm) {
-    // Post-order recursion: canonicalize children first.
-    SemExpr node = input;
-    std::set<std::string> fired;
-    for (auto &child : node.args) {
-        CanonicalizationResult cr = canonicalize(child, comm);
-        child = std::move(cr.expr);
-        for (const auto &r : cr.rules_fired) fired.insert(r);
-    }
-
-    // Local rewrite rules applied (in fixed order) until stable. The two rules
-    // are terminating: R1 removes a Neg (and introduces no new Neg because its
-    // children were already canonicalized); R2 sorts a total order into its
-    // fixed point. A small guard bounds the loop for safety.
-    bool changed = true;
-    int guard = 0;
-    while (changed && guard++ < 8) {
-        changed = false;
-
-        // R1: Neg(x) -> Sub(0, x).
-        if (node.op == Op::Neg && node.args.size() == 1) {
-            SemExpr zero;
-            zero.op = Op::Const;
-            zero.width = node.args[0].width;
-            zero.imm = 0;
-            SemExpr sub;
-            sub.op = Op::Sub;
-            sub.width = node.width ? node.width
-                                   : mask_width(zero.width, node.args[0].width);
-            sub.args = {std::move(zero), node.args[0]};
-            node = std::move(sub);
-            fired.insert(kRuleNegToSub);
-            changed = true;
-        }
-
-        // R2: commutative argument sorting (declared trait + soundness guard).
-        if (node.args.size() == 2 && sound_commutative(node.op) &&
-            comm.count(node.op)) {
-            std::string s0 = expr_to_sexp(node.args[0]);
-            std::string s1 = expr_to_sexp(node.args[1]);
-            if (s0 > s1) {
-                std::swap(node.args[0], node.args[1]);
-                fired.insert(kRuleCommutativeSort);
-                changed = true;
-            }
-        }
-    }
-
+    normalize::Result nr =
+        normalize::canonical(input, normalize::Options::lowering(comm));
     CanonicalizationResult res;
-    res.expr = node;
-    res.sexp = expr_to_sexp(node);
-    res.rules_fired.assign(fired.begin(), fired.end()); // std::set => sorted/deterministic
+    res.expr = std::move(nr.expr);
+    res.sexp = expr_to_sexp(res.expr);
+    res.rules_fired.clear();
+    for (normalize::Rule r : nr.applied)
+        res.rules_fired.push_back(std::string(normalize::rule_name(r)));
+    // std::set-like deterministic (sorted) order, as before.
+    std::sort(res.rules_fired.begin(), res.rules_fired.end());
+    res.rules_fired.erase(std::unique(res.rules_fired.begin(), res.rules_fired.end()),
+                          res.rules_fired.end());
     res.hash = stable_id(res.sexp);
+    res.budget_exceeded = nr.budget_exceeded;
     return res;
 }
 
@@ -391,6 +371,7 @@ inline bool recheck_certificate(const Certificate &c) {
     }
     CanonicalizationResult rs = canonicalize(src_expr, comm);
     CanonicalizationResult rt = canonicalize(dst_expr, comm);
+    if (rs.budget_exceeded || rt.budget_exceeded) return false;
 
     // The embedded canonical forms must be exactly reproducible.
     if (rs.sexp != csrc || rt.sexp != cdst) return false;
@@ -470,8 +451,10 @@ inline LoweringOutcome verify_lowering(const SemanticModel &src,
 
         const bool corr_valid =
             (corr == "identity" || corr == "equivalence");
-        const bool proved =
-            so && to && corr_valid && (cr_s.sexp == cr_t.sexp);
+        // A truncated normalization (budget) is NOT a proof of equality.
+        const bool proved = so && to && corr_valid &&
+                            !cr_s.budget_exceeded && !cr_t.budget_exceeded &&
+                            (cr_s.sexp == cr_t.sexp);
 
         // Union of sound rules that fired on either side (sorted, deterministic).
         std::set<std::string> fired;
@@ -549,9 +532,13 @@ inline LoweringOutcome verify_lowering(const SemanticModel &src,
         "Source IR '" + contract.source + "' (representations: " + reps +
         ") -> target IR '" + contract.target + "' (representations: " + reps2 +
         ") are DISTINCT IR profiles (canonical hashes differ).\n"
-        "Sound normalization rules applied to BOTH source and target SemExpr: "
-        "NegToSub [Neg(x)->Sub(0,x)], CommutativeSort [declared "
-        "Trait::Commutative, soundness-guarded to Add/Mul/And/Or/Xor]. "
+        "Sound normalization rules applied to BOTH source and target SemExpr "
+        "(shared normalize.hpp catalog, each rule with an explicit precondition "
+        "and a width/effect gate; the rules that actually fired are listed per "
+        "pair below): NegToSub [Neg(x)->Sub(0,x)], CommutativeSort [declared "
+        "Trait::Commutative, soundness-guarded to Add/Mul/And/Or/Xor, "
+        "reorder-safe operands only], plus algebraic identities where "
+        "applicable. "
         "Proof principle: CanonicalFormReflexivity — if canon(src)==canon(dst) "
         "then src==dst by transitivity of the sound local identities "
         "(compositional/local, instruction 79). Identity pairs already share a "
@@ -644,16 +631,10 @@ inline bool w3_has_richer_corr_node(const SemExpr &e, std::size_t depth = 0) {
 
 // Rigid nodes: effectful/composition/definedness nodes are kept structural by
 // canonicalize (only their pure operand sub-trees are normalized).
-inline bool w3_is_rigid_op(Op o) {
-    switch (o) {
-    case Op::Load: case Op::Store: case Op::StateRead: case Op::StateWrite:
-    case Op::Call: case Op::Seq: case Op::Parallel: case Op::Trap:
-    case Op::Undef: case Op::Poison: case Op::Freeze:
-        return true;
-    default:
-        return false;
-    }
-}
+// RIGID = never rewritten. The single definition is shared with every other
+// engine (normalize::is_unsafe_op = observable effect OR non-total/undefined),
+// so the footprint/definedness witnesses below and the canonicalizer agree.
+inline bool w3_is_rigid_op(Op o) { return normalize::is_unsafe_op(o); }
 
 inline bool w3_is_richer_corr(std::string_view c) {
     return c == "sequence" || c == "effectful" || c == "memory" ||
@@ -837,8 +818,10 @@ inline std::vector<Certificate> w3_pair_certificates(
     const bool richer = w3_pair_is_richer(src, dst, corr);
     if (!richer) {
         // Single-certificate reflexivity path (like verify_lowering). For a
-        // single expression sf_s==sf_t iff canon(src)==canon(dst).
-        const bool proved = (sf_s == sf_t);
+        // single expression sf_s==sf_t iff canon(src)==canon(dst). A truncated
+        // normalization is never proof-grade.
+        const bool proved = (sf_s == sf_t) && !cs.budget_exceeded &&
+                            !ct.budget_exceeded;
         return {w3_make_ext_cert(base + "#observable_state", "observable_state",
                                  src, dst, cs, ct, comm_csv, sf_s, sf_t,
                                  fp_s, fp_t, def_s, def_t, eff_s, eff_t, proved)};
@@ -847,7 +830,8 @@ inline std::vector<Certificate> w3_pair_certificates(
     // RICHER correspondence: three independent LOCAL obligations.
     const bool eff_ok = (fp_s == fp_t) && (eff_s == eff_t);
     const bool def_ok = (def_s == def_t);
-    const bool obs_ok = (sf_s == sf_t); // per-step reflexivity + step count
+    const bool obs_ok = (sf_s == sf_t) && !cs.budget_exceeded &&
+                        !ct.budget_exceeded; // per-step reflexivity + step count
     std::vector<Certificate> out;
     out.push_back(w3_make_ext_cert(base + "#effect", "effect",
                                    src, dst, cs, ct, comm_csv, sf_s, sf_t,
@@ -893,6 +877,7 @@ inline bool w3_recheck_ext_certificate_impl(const Certificate &c) {
     } catch (...) { return false; }
     CanonicalizationResult rs = canonicalize(src_expr, comm);
     CanonicalizationResult rt = canonicalize(dst_expr, comm);
+    if (rs.budget_exceeded || rt.budget_exceeded) return false;
 
     // Embedded values must be REPRODUCIBLE from the original semantics.
     if (rs.sexp != csrc || rt.sexp != cdst) return false;
