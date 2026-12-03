@@ -61,6 +61,8 @@ Verbs:
        --allow-lua-invariants explicitly enables the bounded pure Lua expression subset.
    verify --stack-program PATH [--steps COUNT] [PROJECT_DIR]
        Verify a stack-VM program and optionally execute it with a step budget.
+   verify --stack-bytecode PATH [--steps COUNT] [PROJECT_DIR]
+       Decode bounded DSVM v1 toy bytes, then use the same stack verifier.
    verify --register-program PATH [--lift] [--steps COUNT] [PROJECT_DIR]
        Verify a register-VM program and optionally execute it with a step budget.
        With --lift, emit acyclic SSA after verification and a concrete return check.
@@ -84,8 +86,9 @@ FACET_KEYS = ("analysis", "rewrite", "proof", "synthesis")
 REWRITE_PASSES = ("rooted-dce", "const-fold", "copy-prop", "const-prop", "algebraic", "cse",
                   "loop-algebraic")
 
-# DRVM v1 wire bound; keep aligned with register_vm_bytecode.hpp and docs/13.
+# Toy wire bounds; keep aligned with the host headers and docs/13 and docs/14.
 MAX_REGISTER_BYTECODE_BYTES = 16 + 4096 * 24
+MAX_STACK_BYTECODE_BYTES = 16 + 4096 * 12
 
 
 def rewrite_pipeline(text):
@@ -400,6 +403,8 @@ def verb_host(verb, args):
                             help="SSA program (project JSON document, path relative to the working directory)")
         source.add_argument("--stack-program", type=Path, metavar="PATH",
                             help="stack-VM program (project JSON document)")
+        source.add_argument("--stack-bytecode", type=Path, metavar="PATH",
+                            help="DSVM v1 toy bytecode file (relative to the working directory)")
         source.add_argument("--register-program", type=Path, metavar="PATH",
                             help="register-VM program (project JSON document)")
         source.add_argument("--register-bytecode", type=Path, metavar="PATH",
@@ -434,6 +439,8 @@ def verb_host(verb, args):
     if verb == "verify":
         if options.stack_program is not None:
             vm_program = ("stack-program", options.stack_program)
+        elif options.stack_bytecode is not None:
+            vm_program = ("stack-bytecode", options.stack_bytecode)
         elif options.register_program is not None:
             vm_program = ("register-program", options.register_program)
         elif options.register_bytecode is not None:
@@ -453,7 +460,8 @@ def verb_host(verb, args):
         parser.error("--name cannot be used with --program or a VM program")
     if verb == "verify" and options.steps is not None:
         if not vm_program:
-            parser.error("--steps requires --stack-program, --register-program or --register-bytecode")
+            parser.error("--steps requires --stack-program, --stack-bytecode, "
+                         "--register-program or --register-bytecode")
         if options.steps < 0:
             parser.error("--steps must be nonnegative")
     run_facet = verb == "facet" and options.run
@@ -468,13 +476,15 @@ def verb_host(verb, args):
         if verb == "verify":
             if vm_program:
                 kind, path = vm_program
-                if kind == "register-bytecode":
+                if kind in ("register-bytecode", "stack-bytecode"):
                     # Snapshot the explicitly selected binary once, with a bound
                     # before hex/JSON expansion. Binary sources are not contracts.
+                    limit = (MAX_REGISTER_BYTECODE_BYTES if kind == "register-bytecode"
+                             else MAX_STACK_BYTECODE_BYTES)
                     with path.open("rb") as source:
-                        payload = source.read(MAX_REGISTER_BYTECODE_BYTES + 1)
-                    if len(payload) > MAX_REGISTER_BYTECODE_BYTES:
-                        raise ValueError("--register-bytecode exceeds the limit of 98320 bytes")
+                        payload = source.read(limit + 1)
+                    if len(payload) > limit:
+                        raise ValueError("--%s exceeds the limit of %d bytes" % (kind, limit))
                     bytecode_hex = payload.hex()
                 else:
                     inputs = [("--" + kind, path)]

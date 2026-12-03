@@ -5,8 +5,9 @@ schema-governed contracts and a README that says which Pebbles it binds to.
 
 > **Status:** the standalone driver generates a C11 header and a reference
 > document for `01-linear-3ac`. CTest `dynamo.e2e` exercises the four adapters
-> against that project, and `dynamo.vm-cli` verifies and executes the integer
-> program in `03-stack-vm`. Lua callbacks remain illustrative. Every JSON contract is checked with
+> against that project, `dynamo.vm-cli` verifies and executes the integer
+> program in `03-stack-vm`, and `dynamo.stack-memory-calls` runs the extended
+> program in `08-stack-memory-calls`. Lua callbacks remain illustrative. Every JSON contract is checked with
 > `dynamo-validate` ([../tools/validator/README.md](../tools/validator/README.md))
 > and every YAML/CSV contract against its schema from its canonical JSON view
 > ([../tools/gates/dynamo-gates.sh](../tools/gates/dynamo-gates.sh)).
@@ -21,6 +22,7 @@ schema-governed contracts and a README that says which Pebbles it binds to.
 | 05 | [05-tree-dialect-interop](05-tree-dialect-interop/README.md) | `tree` | analysis, rewrite | Tree declaration inspection and illustrative equality-saturation and analysis facets. |
 | 06 | [06-smt-superopt](06-smt-superopt/README.md) | `linear` | proof, synthesis | Bounded CEGIS search with equivalence obligations and a cost objective. |
 | 07 | [07-register-memory-calls](07-register-memory-calls/README.md) | `register_vm` | — | Fixed initialized i64 cells, internal calls and recursion with bounded execution. |
+| 08 | [08-stack-memory-calls](08-stack-memory-calls/README.md) | `stack_vm` | — | Fixed initialized i32 cells, internal calls and recursion with private operand stacks. |
 
 ## The common skeleton
 
@@ -43,8 +45,9 @@ is described in [../docs/07-benchmarking.md](../docs/07-benchmarking.md).
 ## Reading order
 
 Start with 01, then 02 for the proof gate, 03 for non-register machines, 04 for
-binary tooling, 05 for interop, and 06 for synthesis. Each README lists the
-Pebbles it binds to; the authoritative registry is
+binary tooling, 05 for interop, and 06 for synthesis. Examples 07 and 08 show
+the bounded memory/call extensions of the register and stack VMs. Each README
+lists the Pebbles it binds to; the authoritative registry is
 [../interop/PEBBLE_BINDINGS.yaml](../interop/PEBBLE_BINDINGS.yaml).
 
 ## Adding an example

@@ -42,6 +42,7 @@ add_library(ldynamo STATIC
   src/register_vm_bytecode.cpp
   src/register_vm_lift.cpp
   src/register_vm_program.cpp
+  src/stack_vm_bytecode.cpp
   src/ssa_bitvectors.cpp
   src/ssa_compare.cpp
   src/ssa_evaluate.cpp
@@ -125,6 +126,24 @@ if(BUILD_TESTING)
   add_executable(dynamo-stack-vm-test tests/stack_vm_test.cpp)
   target_link_libraries(dynamo-stack-vm-test PRIVATE ldynamo)
   add_test(NAME dynamo.stack-vm COMMAND dynamo-stack-vm-test "${stack_example}")
+
+  set(stack_memory_example "${CMAKE_CURRENT_SOURCE_DIR}/../examples/08-stack-memory-calls")
+  add_executable(dynamo-stack-memory-calls-test tests/stack_vm_memory_calls_test.cpp)
+  target_link_libraries(dynamo-stack-memory-calls-test PRIVATE ldynamo)
+  add_test(NAME dynamo.stack-memory-calls COMMAND dynamo-stack-memory-calls-test "${stack_memory_example}")
+  add_test(NAME dynamo.stack-memory-calls-cli
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/stack_vm_memory_calls_cli.py"
+            "${dynamo_driver}" "${stack_memory_example}"
+  )
+
+  add_executable(dynamo-stack-bytecode-test tests/stack_vm_bytecode_test.cpp)
+  target_link_libraries(dynamo-stack-bytecode-test PRIVATE ldynamo)
+  add_test(NAME dynamo.stack-bytecode COMMAND dynamo-stack-bytecode-test "${stack_example}")
+
+  add_test(NAME dynamo.stack-bytecode-cli
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/stack_vm_bytecode_cli.py"
+            "${dynamo_driver}" "${stack_example}"
+  )
 
   add_executable(dynamo-register-vm-test tests/register_vm_test.cpp)
   target_link_libraries(dynamo-register-vm-test PRIVATE ldynamo)

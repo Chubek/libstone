@@ -21,6 +21,7 @@ and what remains planned.
 | 11 | [11-binary-lifting.md](11-binary-lifting.md) | How does Dynamo lift a bounded decoded register program to SSA, and what is checked? |
 | 12 | [12-project-invariants.md](12-project-invariants.md) | How are project-defined predicates checked against verified SSA? |
 | 13 | [13-register-bytecode.md](13-register-bytecode.md) | How does bounded toy bytecode feed the existing register verifier and lifter? |
+| 14 | [14-stack-bytecode.md](14-stack-bytecode.md) | How does bounded toy bytecode feed the existing stack verifier? |
 | — | [STATUS.md](STATUS.md) | What exists, what is planned, what is open? |
 | — | [GLOSSARY.md](GLOSSARY.md) | What do the shared terms mean? |
 

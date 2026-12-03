@@ -9,13 +9,19 @@
 
 #include <map>
 #include <stdexcept>
+#include <string>
+#include <utility>
 
 namespace dynamo {
 namespace {
 
 namespace vm = firestone::vm;
+constexpr std::size_t max_cells = 1024;
+constexpr std::size_t max_functions = 32; // Including the entry.
+constexpr std::size_t max_call_depth = 64;
 // Each source instruction expands to at most three Firestone instructions.
-constexpr std::size_t verify_budget = 3 * detail::max_vm_instructions;
+constexpr std::size_t verify_budget = 32768;
+constexpr auto memory_symbol = "$dynamo.stack-memory";
 
 std::optional<vm::Opcode> opcode(std::string_view semantics) {
     using enum vm::Opcode;
@@ -28,160 +34,338 @@ std::optional<vm::Opcode> opcode(std::string_view semantics) {
     if (semantics == "i32.jump") return Jump;
     if (semantics == "i32.branchz" || semantics == "i32.branchnz") return Branch;
     if (semantics == "i32.return") return Return;
+    if (semantics == "i32.cell.load") return GetField;
+    if (semantics == "i32.cell.store") return SetField;
+    if (semantics == "i32.call") return Call;
     return std::nullopt;
 }
 
-StackVmResult invalid(std::string code, std::string message,
-                      std::optional<std::size_t> index = std::nullopt) {
-    return detail::invalid_vm_program<std::int32_t>(std::move(code), std::move(message), index);
+// The source-level stack effect of a binding. Firestone's opcode table cannot
+// describe the three operations whose lowering hides an object handle or whose
+// operand count is signature-dependent.
+struct Effect {
+    std::size_t pop, push;
+};
+
+Effect source_effect(vm::Opcode bound) {
+    using enum vm::Opcode;
+    if (bound == Return) return {1, 0};
+    if (bound == GetField) return {0, 1};
+    if (bound == SetField) return {1, 0};
+    if (bound == Call) return {0, 1};
+    const auto &info = vm::opcode_info(bound);
+    return {static_cast<std::size_t>(info.inputs), static_cast<std::size_t>(info.outputs)};
 }
 
-// A budget unit is a source operation, even when it expands to multiple Pebble
-// operations. This adapter schedules groups; Firestone owns every VM step.
-struct SourceInstructionRunner {
-    const std::vector<std::size_t> &offsets;
-    const std::vector<std::size_t> &source_indices;
+StackVmResult invalid(std::string code, std::string message,
+                      std::optional<std::size_t> index = std::nullopt,
+                      std::optional<std::string> function = std::nullopt) {
+    auto result = detail::invalid_vm_program<std::int32_t>(std::move(code), std::move(message), index);
+    result.diagnostics.front().function = std::move(function);
+    return result;
+}
 
-    vm::ExecutionResult run(const vm::Module &module, vm::Index entry,
-                            const std::vector<vm::Value> &arguments,
-                            vm::Environment &environment, const vm::ExecutionLimits &limits) const {
+std::size_t read_index(const Json::Value &value, std::string_view json, const std::string &where) {
+    const auto number = detail::json_integer(value, json);
+    if (!number || !std::in_range<std::size_t>(*number) ||
+        static_cast<std::size_t>(*number) == vm::no_index)
+        throw std::invalid_argument(where + ": expected a nonnegative index");
+    return static_cast<std::size_t>(*number);
+}
+
+std::vector<StackVmOperation> read_instructions(const Json::Value &instructions, std::string_view json) {
+    if (!instructions.isArray() || instructions.size() > detail::max_vm_instructions)
+        throw std::invalid_argument("expected at most 4096 stack VM instructions");
+    std::vector<StackVmOperation> result;
+    result.reserve(instructions.size());
+    for (const auto &item : instructions) {
+        const auto where = "stack VM instruction " + std::to_string(result.size());
+        if (!item.isObject() || !detail::vm_name(item["op"]))
+            throw std::invalid_argument(where + ": expected an object with an op name");
+        StackVmOperation operation{item["op"].asString(), std::nullopt, {}, std::nullopt, std::nullopt};
+        for (const auto &field : item.getMemberNames()) {
+            if (field == "imm") {
+                const auto immediate = detail::json_integer(item[field], json);
+                if (!immediate || !std::in_range<std::int32_t>(*immediate))
+                    throw std::invalid_argument(where + ": imm must be a signed 32-bit integer");
+                operation.immediate = static_cast<std::int32_t>(*immediate);
+            } else if (field == "targets") {
+                const auto &targets = item[field];
+                if (!targets.isArray() || targets.empty() || targets.size() > 2)
+                    throw std::invalid_argument(where + ": targets must contain one or two indices");
+                for (const auto &target : targets) {
+                    const auto index = detail::json_integer(target, json);
+                    if (!index || *index < 0 || *index >= detail::max_vm_instructions)
+                        throw std::invalid_argument(where + ": target must be an integer in [0, 4095]");
+                    operation.targets.push_back(static_cast<std::size_t>(*index));
+                }
+            } else if (field == "cell") {
+                operation.cell = read_index(item[field], json, where + ".cell");
+            } else if (field == "callee") {
+                if (!detail::vm_name(item[field]))
+                    throw std::invalid_argument(where + ".callee: expected a nonempty name without NUL");
+                operation.callee = item[field].asString();
+            } else if (field != "op") {
+                throw std::invalid_argument(where + ": unexpected field " + field);
+            }
+        }
+        result.push_back(std::move(operation));
+    }
+    return result;
+}
+
+struct SourceMap {
+    std::vector<std::size_t> offsets, indices;
+};
+
+VmProgramDiagnostic diagnostic(const vm::Module &module, const std::vector<SourceMap> &maps,
+                                std::string code, std::string message,
+                                std::size_t function, std::size_t instruction) {
+    VmProgramDiagnostic result{std::move(code), std::move(message), std::nullopt, std::nullopt};
+    if (function < module.size()) {
+        if (function != 0) result.function = module.function(function).name;
+        if (instruction != vm::no_index)
+            result.instruction = maps.at(function).indices.at(instruction);
+    }
+    return result;
+}
+
+StackVmResult check_module(const vm::Module &module, const StackVmProgram &program,
+                           const std::vector<SourceMap> &maps, std::optional<std::size_t> budget) {
+    StackVmResult result;
+    for (const auto &failure : module.verify(verify_budget))
+        result.diagnostics.push_back(diagnostic(module, maps, failure.code, failure.message,
+                                                 failure.node, failure.instruction));
+    if (!result.diagnostics.empty()) return result;
+    if (!budget) return {VmProgramStatus::verified, {}, std::nullopt, std::nullopt};
+
+    // A fresh typed Firestone object owns every cell. Its handle is pushed by
+    // a hidden GetGlobal immediately before a field access and is never named
+    // by a source instruction.
+    vm::Environment environment;
+    if (!program.memory.empty()) {
+        vm::MetaObject schema;
+        schema.name = "dynamo.i32.cells";
+        std::map<std::string, vm::Value> fields;
+        for (std::size_t cell = 0; cell < program.memory.size(); ++cell) {
+            const auto name = std::to_string(cell);
+            schema.fields.emplace(name, vm::ValueKind::Integer);
+            fields.emplace(name, program.memory[cell]);
+        }
+        const auto object = environment.create_object(std::move(schema), std::move(fields));
+        environment.set_global(memory_symbol, object);
+    }
+    const vm::ExecutionLimits limits{*budget, program.call_depth, detail::max_vm_instructions + 1};
+    try {
         vm::ExecutionState state;
-        state.frames.push(vm::make_frame(module, entry, arguments), limits.call_depth);
+        state.frames.push(vm::make_frame(module, 0, {}), limits.call_depth);
         std::size_t executed = 0;
-        while (!state.complete() && executed < limits.instructions) {
-            const auto source = source_indices.at(state.frames.top().pc);
-            const auto count = offsets[source + 1] - offsets[source];
+        while (!state.complete() && executed < *budget) {
+            const auto &frame = state.frames.top();
+            const auto &map = maps.at(frame.function);
+            const auto source = map.indices.at(frame.pc);
+            const auto count = map.offsets[source + 1] - map.offsets[source];
+            // Only memory accesses and branches expand into several Firestone
+            // instructions; each complete source instruction, including calls
+            // and returns in every activation, costs one step.
             for (std::size_t part = 0; part < count; ++part)
                 vm::step(module, environment, state, limits);
             ++executed;
         }
-        state.instructions = executed;
-        const auto stop = state.complete() ? vm::ExecutionStop::Returned : vm::ExecutionStop::Budget;
-        return {stop, std::move(state)};
+        if (!state.complete())
+            return {VmProgramStatus::budget_exhausted, {}, std::nullopt, executed};
+        const auto value = vm::require<std::int64_t>(*state.result);
+        return {VmProgramStatus::returned, {}, static_cast<std::int32_t>(value), executed};
+    } catch (const vm::VMError &error) {
+        return {VmProgramStatus::trapped,
+                {diagnostic(module, maps, error.code, error.what(),
+                            error.position.function, error.position.instruction)},
+                std::nullopt, std::nullopt};
     }
-};
+}
 
 } // namespace
 
 StackVmProgram parse_stack_vm_program(std::string_view json) {
-    const auto root = detail::read_vm_program(json, "dynamo.stack-program.v1");
-    StackVmProgram program{root["ir"].asString(), {}};
-    const auto &instructions = root["instructions"];
-    program.instructions.reserve(instructions.size());
-    for (const auto &inst : instructions) {
-        const auto where = "stack VM instruction " + std::to_string(program.instructions.size());
-        if (!inst.isObject() || !detail::vm_name(inst["op"]) ||
-            inst.size() != 1u + inst.isMember("imm") + inst.isMember("targets"))
-            throw std::invalid_argument(where + ": expected op, optional imm and optional targets");
-        StackVmOperation operation{inst["op"].asString(), std::nullopt, {}};
-        if (inst.isMember("imm")) {
-            const auto immediate = detail::json_integer(inst["imm"], json);
-            if (!immediate || !std::in_range<std::int32_t>(*immediate))
-                throw std::invalid_argument(where + ": imm must be a signed 32-bit integer");
-            operation.immediate = static_cast<std::int32_t>(*immediate);
+    const auto root = detail::read_vm_program(json, "dynamo.stack-program.v1",
+                                             {"memory", "functions", "call_depth"});
+    StackVmProgram program{root["ir"].asString(), read_instructions(root["instructions"], json)};
+    if (root.isMember("memory")) {
+        const auto &memory = root["memory"];
+        if (!memory.isArray() || memory.size() > max_cells)
+            throw std::invalid_argument("stack VM memory must be an array of at most 1024 initialized i32 cells");
+        for (const auto &value : memory) {
+            const auto integer = detail::json_integer(value, json);
+            if (!integer || !std::in_range<std::int32_t>(*integer))
+                throw std::invalid_argument("stack VM memory requires signed 32-bit JSON integers");
+            program.memory.push_back(static_cast<std::int32_t>(*integer));
         }
-        if (inst.isMember("targets")) {
-            const auto &targets = inst["targets"];
-            if (!targets.isArray() || targets.empty() || targets.size() > 2)
-                throw std::invalid_argument(where + ": targets must contain one or two indices");
-            for (const auto &target : targets) {
-                const auto index = detail::json_integer(target, json);
-                if (!index || *index < 0 || *index >= detail::max_vm_instructions)
-                    throw std::invalid_argument(where + ": target must be an integer in [0, 4095]");
-                operation.targets.push_back(static_cast<std::size_t>(*index));
-            }
+    }
+    if (root.isMember("call_depth")) {
+        program.call_depth = read_index(root["call_depth"], json, "call_depth");
+        if (program.call_depth == 0 || program.call_depth > max_call_depth)
+            throw std::invalid_argument("stack VM call_depth must be in [1, 64]");
+    }
+    if (root.isMember("functions")) {
+        const auto &functions = root["functions"];
+        if (!functions.isArray() || functions.size() >= max_functions)
+            throw std::invalid_argument("stack VM supports at most 31 additional functions");
+        std::size_t total = program.instructions.size();
+        for (const auto &function : functions) {
+            if (!function.isObject() || function.size() != 2 || !detail::vm_name(function["name"]) ||
+                !function.isMember("instructions"))
+                throw std::invalid_argument("stack VM function requires only name and instructions");
+            auto instructions = read_instructions(function["instructions"], json);
+            total += instructions.size();
+            if (total > detail::max_vm_instructions)
+                throw std::invalid_argument("stack VM exceeds the cumulative limit of 4096 instructions");
+            program.functions.push_back({function["name"].asString(), std::move(instructions)});
         }
-        program.instructions.push_back(std::move(operation));
     }
     return program;
 }
 
 StackVmResult check_stack_vm_program(const Model &model, const StackVmProgram &program,
                                     std::optional<std::size_t> step_budget) {
+    using enum vm::Opcode;
     const auto *profile = model.stack_vm_profile();
     if (!profile || model.name() != program.ir)
         return invalid("vm.model", "program IR must match a stack_vm model");
-    if (program.instructions.size() > detail::max_vm_instructions)
-        return invalid("vm.limit", "stack VM program exceeds the limit of 4096 instructions");
+    if (program.instructions.size() > detail::max_vm_instructions || program.memory.size() > max_cells ||
+        program.functions.size() >= max_functions || !program.call_depth || program.call_depth > max_call_depth)
+        return invalid("vm.limit", "stack VM supports 4096 instructions, 1024 cells, 32 functions and call_depth in [1, 64]");
 
-    std::map<std::string_view, const StackVmInstruction *> declarations;
+    struct Declaration {
+        std::optional<vm::Opcode> bound;
+        const StackVmInstruction *source;
+    };
+    std::map<std::string_view, Declaration> declarations;
     for (const auto &instruction : profile->instructions)
-        declarations.emplace(instruction.name, &instruction);
+        declarations.emplace(instruction.name,
+                             Declaration{instruction.semantics ? opcode(*instruction.semantics)
+                                                              : std::nullopt,
+                                         &instruction});
 
     vm::Module module;
-    vm::Function function;
-    function.name = program.ir;
-    function.model = vm::VMModel::Stack;
-    function.signature.result = vm::ValueKind::Integer;
-    std::vector<std::size_t> offsets, source_indices;
-    for (std::size_t index = 0; index < program.instructions.size(); ++index) {
-        const auto &operation = program.instructions[index];
-        const auto declaration = declarations.find(operation.op);
-        if (declaration == declarations.end())
-            return invalid("vm.opcode", "instruction is not declared: " + operation.op, index);
-        const auto &instruction = *declaration->second;
-        const auto bound = instruction.semantics ? opcode(*instruction.semantics) : std::nullopt;
-        if (!bound)
-            return invalid("vm.semantics", "instruction has no supported semantics: " + operation.op, index);
-        const bool returning = *bound == vm::Opcode::Return;
-        const bool branching = *bound == vm::Opcode::Branch;
-        const auto &effect = vm::opcode_info(*bound);
-        const auto pops = returning ? 1 : effect.inputs;
-        if (instruction.pop != static_cast<std::size_t>(pops) ||
-            instruction.push != static_cast<std::size_t>(effect.outputs))
-            return invalid("vm.stack.effect", "declared stack effect disagrees with " + *instruction.semantics, index);
-        const bool constant = *bound == vm::Opcode::Constant;
-        if (constant != operation.immediate.has_value())
-            return invalid("vm.immediate", constant ? "const requires imm" : "unexpected imm", index);
-        const std::size_t target_count = branching ? 2 : *bound == vm::Opcode::Jump ? 1 : 0;
-        if (operation.targets.size() != target_count)
-            return invalid("vm.target", "unexpected number of control targets", index);
-        for (auto target : operation.targets)
-            if (target >= program.instructions.size())
-                return invalid("vm.target", "target is outside the program", index);
+    std::vector<const std::vector<StackVmOperation> *> bodies{&program.instructions};
+    std::map<std::string, std::size_t> callees{{program.ir, 0}};
+    std::size_t total = program.instructions.size();
+    for (const auto &function : program.functions) {
+        if (function.name.empty() || function.name.find('\0') != std::string::npos ||
+            !callees.emplace(function.name, bodies.size()).second)
+            return invalid("vm.function", "function names must be nonempty, without NUL and unique including the entry IR name");
+        if (function.instructions.size() > detail::max_vm_instructions ||
+            total > detail::max_vm_instructions - function.instructions.size())
+            return invalid("vm.limit", "stack VM exceeds the cumulative limit of 4096 instructions");
+        total += function.instructions.size();
+        bodies.push_back(&function.instructions);
+    }
+    std::vector<SourceMap> maps(bodies.size());
+    for (std::size_t f = 0; f < bodies.size(); ++f) {
+        vm::Function function;
+        function.name = f == 0 ? program.ir : program.functions[f - 1].name;
+        function.model = vm::VMModel::Stack;
+        function.signature.result = vm::ValueKind::Integer;
+        const auto &body = *bodies[f];
+        auto &map = maps[f];
+        for (std::size_t index = 0; index < body.size(); ++index) {
+            const auto &operation = body[index];
+            const auto reject = [&](std::string code, std::string message) {
+                return invalid(std::move(code), std::move(message), index,
+                               f == 0 ? std::nullopt : std::optional{function.name});
+            };
+            const auto declaration = declarations.find(operation.op);
+            if (declaration == declarations.end())
+                return reject("vm.opcode", "instruction is not declared: " + operation.op);
+            const auto &declared = declaration->second;
+            if (!declared.bound)
+                return reject("vm.semantics", "instruction has no supported semantics: " + operation.op);
+            const auto bound = *declared.bound;
+            const auto effect = source_effect(bound);
+            const bool memory = bound == GetField || bound == SetField;
+            const bool call = bound == Call;
+            const bool returning = bound == Return;
+            const bool branching = bound == Branch;
+            const bool constant = bound == Constant;
+            const std::size_t target_count = branching ? 2 : bound == Jump ? 1 : 0;
+            // The declared effect is checked against the source contract, not
+            // against the expanded Firestone group.
+            if (declared.source->pop != effect.pop || declared.source->push != effect.push)
+                return reject("vm.stack.effect", "declared stack effect disagrees with the bound semantics");
+            if (constant != operation.immediate.has_value())
+                return reject("vm.immediate", constant ? "const requires imm" : "unexpected imm");
+            if (memory != operation.cell.has_value())
+                return reject("vm.cell", memory ? "memory access requires cell" : "unexpected cell");
+            if (memory && *operation.cell >= program.memory.size())
+                return reject("vm.cell", "cell is outside the explicitly initialized memory");
+            if (call != operation.callee.has_value())
+                return reject("vm.call", call ? "call requires callee" : "unexpected callee");
+            if (call && !callees.contains(*operation.callee))
+                return reject("vm.call", "unknown internal callee: " + *operation.callee);
+            if (operation.targets.size() != target_count)
+                return reject("vm.target", "unexpected number of control targets");
+            for (auto target : operation.targets)
+                if (target >= body.size())
+                    return reject("vm.target", "target is outside the function");
 
-        offsets.push_back(function.code.size());
-        if (branching) {
-            vm::Instruction zero;
-            zero.opcode = vm::Opcode::Constant;
-            zero.bits = 32;
-            zero.index = module.constants.add(std::int32_t{0});
-            function.code.emit(std::move(zero));
-            vm::Instruction comparison;
-            comparison.opcode = *instruction.semantics == "i32.branchz" ? vm::Opcode::Eq : vm::Opcode::Ne;
-            comparison.bits = 32;
-            function.code.emit(std::move(comparison));
+            map.offsets.push_back(function.code.size());
+            if (branching) {
+                vm::Instruction zero;
+                zero.opcode = Constant;
+                zero.bits = 32;
+                zero.index = module.constants.add(std::int32_t{0});
+                function.code.emit(std::move(zero));
+                vm::Instruction comparison;
+                comparison.opcode = *declared.source->semantics == "i32.branchz" ? Eq : Ne;
+                comparison.bits = 32;
+                function.code.emit(std::move(comparison));
+            }
+            if (memory) {
+                vm::Instruction handle;
+                handle.opcode = GetGlobal;
+                handle.bits = 32;
+                handle.symbol = memory_symbol;
+                function.code.emit(std::move(handle));
+                if (bound == SetField) {
+                    // SetField expects [object, value]; the value is already on
+                    // the source stack, so put the hidden handle beneath it.
+                    vm::Instruction exchange;
+                    exchange.opcode = Swap;
+                    exchange.bits = 32;
+                    function.code.emit(std::move(exchange));
+                }
+            }
+            vm::Instruction lowered;
+            lowered.opcode = bound;
+            lowered.bits = 32;
+            if (constant)
+                lowered.index = module.constants.add(*operation.immediate);
+            if (returning)
+                lowered.argument_count = 1;
+            if (call) {
+                lowered.index = callees.at(*operation.callee);
+                lowered.argument_count = 0;
+            }
+            if (memory)
+                lowered.symbol = std::to_string(*operation.cell);
+            if (target_count != 0)
+                lowered.target = operation.targets[0];
+            if (branching)
+                lowered.alternate = operation.targets[1];
+            function.code.emit(std::move(lowered));
+            map.indices.resize(function.code.size(), index);
         }
-        vm::Instruction lowered;
-        lowered.opcode = *bound;
-        lowered.bits = 32;
-        if (constant)
-            lowered.index = module.constants.add(*operation.immediate);
-        if (returning)
-            lowered.argument_count = 1;
-        if (target_count != 0)
-            lowered.target = operation.targets[0];
-        if (branching)
-            lowered.alternate = operation.targets[1];
-        function.code.emit(std::move(lowered));
-        source_indices.resize(function.code.size(), index);
+        map.offsets.push_back(function.code.size());
+        for (std::size_t pc = 0; pc < function.code.size(); ++pc) {
+            auto &instruction = function.code.at(pc);
+            if (instruction.target != vm::no_index)
+                instruction.target = map.offsets[instruction.target];
+            if (instruction.alternate != vm::no_index)
+                instruction.alternate = map.offsets[instruction.alternate];
+        }
+        module.add_function(std::move(function));
     }
-    offsets.push_back(function.code.size());
-    for (std::size_t pc = 0; pc < function.code.size(); ++pc) {
-        auto &instruction = function.code.at(pc);
-        if (instruction.target != vm::no_index)
-            instruction.target = offsets[instruction.target];
-        if (instruction.alternate != vm::no_index)
-            instruction.alternate = offsets[instruction.alternate];
-    }
-    const auto entry = module.add_function(std::move(function));
-    auto result = detail::check_vm_module<std::int32_t>(module, entry, step_budget,
-                        detail::max_vm_instructions + 1,
-                        SourceInstructionRunner{offsets, source_indices}, verify_budget);
-    for (auto &diagnostic : result.diagnostics)
-        if (diagnostic.instruction)
-            diagnostic.instruction = source_indices.at(*diagnostic.instruction);
-    return result;
+    return check_module(module, program, maps, step_budget);
 }
 
 } // namespace dynamo

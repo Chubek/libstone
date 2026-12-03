@@ -1,0 +1,30 @@
+schema = "dynamo.ir/v1"
+name = "stackcell"
+version = "0.1.0"
+description = "Bounded VM-owned i32 cells and internal zero-argument stack calls"
+
+[ir]
+kind = "stack_vm"
+profile = "facets/ir.stackcell.lua"
+
+[abi]
+header = "stackcell.h"
+binding = "tourchstone/xbind"
+
+[control_plane]
+entry = "facets/ir.stackcell.lua"
+serialisation = ["sexp", "json"]
+
+[data_plane]
+schemas = "contracts/*.schema.json"
+documents = "contracts/*"
+
+[facets]
+analysis = []
+rewrite = []
+proof = []
+synthesis = []
+
+[benchmark]
+enabled = false
+profile = "dynamo"

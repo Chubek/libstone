@@ -1,0 +1,36 @@
+{
+  "protocol": "dynamo.stack-program.v1",
+  "ir": "stackcell",
+  "memory": [40],
+  "call_depth": 3,
+  "instructions": [
+    {"op": "iconst", "imm": 99},
+    {"op": "ipop"},
+    {"op": "icall", "callee": "increment"},
+    {"op": "cload", "cell": 0},
+    {"op": "iadd"},
+    {"op": "ireturn"}
+  ],
+  "functions": [
+    {
+      "name": "increment",
+      "instructions": [
+        {"op": "cload", "cell": 0},
+        {"op": "iconst", "imm": 1},
+        {"op": "iadd"},
+        {"op": "idup"},
+        {"op": "cstore", "cell": 0},
+        {"op": "icall", "callee": "read"},
+        {"op": "ipop"},
+        {"op": "ireturn"}
+      ]
+    },
+    {
+      "name": "read",
+      "instructions": [
+        {"op": "cload", "cell": 0},
+        {"op": "ireturn"}
+      ]
+    }
+  ]
+}

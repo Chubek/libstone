@@ -30,7 +30,8 @@ runs the Phase 2 regression tests.
 | `dynamo verify --contract PATH [--name NAME] [PROJECT_DIR]` | Implemented | Discharges one schema-validated proof obligation and exits successfully only if it is proved. |
 | `dynamo verify --program PATH [--against CANDIDATE \| --rewrite PASS[,PASS...]] [PROJECT_DIR]` | Implemented | Checks typed SSA with Firestone. `--against` checks return-value equivalence; `--rewrite` applies selected passes (`rooted-dce`, `const-fold`, `copy-prop`, `const-prop`, `algebraic`, `cse`) in order and proves the changed candidate against the source. Exclusive `loop-algebraic` uses a checked structural certificate for cyclic blocks. |
 | `dynamo verify --program PATH --invariants CONTRACT [PROJECT_DIR]` | Implemented | Checks project-defined structural predicates after SSA verification; all results must be `satisfied`. |
-| `dynamo verify --stack-program PATH [--steps COUNT] [PROJECT_DIR]` | Implemented | Checks a stack-VM program, including branch targets and reachable join heights. With `--steps`, runs it under an explicit instruction budget. |
+| `dynamo verify --stack-program PATH [--steps COUNT] [PROJECT_DIR]` | Implemented | Checks a stack-VM program, including branch targets, reachable join heights, fixed cells and internal calls. With `--steps`, runs it under an explicit instruction budget. |
+| `dynamo verify --stack-bytecode PATH [--steps COUNT] [PROJECT_DIR]` | Implemented | Decodes bounded DSVM v1 toy bytes, then uses the existing stack checker and execution. |
 | `dynamo verify --register-program PATH [--steps COUNT] [PROJECT_DIR]` | Implemented | Checks register-VM control flow and definite assignment. With `--steps`, runs the program under an explicit instruction budget. |
 | `dynamo verify --register-program PATH --lift [--steps COUNT] [PROJECT_DIR]` | Implemented | Emits verified SSA for bounded acyclic decoded register programs after a concrete VM/SSA return check. Optional execution reports go to stderr. |
 | `dynamo verify --register-bytecode PATH [--lift] [--steps COUNT] [PROJECT_DIR]` | Implemented | Decodes bounded DRVM v1 toy bytes, then uses the existing register checker, execution and optional SSA lift. |
@@ -208,7 +209,11 @@ fields and targets are always checked. `targets` contains source instruction
 indices. Pass `--steps COUNT` to also run it; a trap or an exhausted budget exits
 unsuccessfully, with no value. Each source instruction (including a branch,
 jump or return) counts as one step. Structural verification does not prove
-termination or absence of overflow. See [Stack VM programs](../docs/09-stack-vm-programs.md).
+termination or absence of overflow. The optional `memory`, `functions` and
+`call_depth` fields describe fixed initialized i32 cells and zero-argument
+internal i32 calls, with private operand stacks per activation and a shared
+source instruction budget. See [Stack VM programs](../docs/09-stack-vm-programs.md)
+for the extension's limits and truth conditions.
 
 `dynamo verify --register-program` checks the same contract rules and uses the
 same execution statuses. Branches and jumps use instruction indices; the
@@ -233,6 +238,12 @@ working directory, including outside `contracts/`. It snapshots at most
 It uses the same statuses, execution budgets and lift checks as the decoded
 JSON path; project and JSON contract validation still apply. Object files and
 native instructions remain unsupported.
+
+`--stack-bytecode PATH` applies the same explicit-path and snapshot rules with
+a bound of 49,168 bytes and the [DSVM v1 toy wire format](../docs/14-stack-bytecode.md).
+It decodes the scalar and control opcodes into the existing stack checker;
+cells, internal functions, SSA lifting, objects and native instructions are
+not encoded. Both binary verbs keep project and JSON contract validation.
 
 These commands default to the current project directory. The build directory
 contains the driver entry and its `dynamo-host` companion;

@@ -230,9 +230,14 @@ void run(const fs::path &example) {
           R"({"op":"call","callee":""})", R"({"op":"call","callee":"x\u0000y"})",
           R"({"op":"call","callee":1})", R"({"op":"call","host_pointer":0})"})
         parse_reject(std::string(R"({"protocol":"dynamo.register-program.v1","ir":"cellvm","instructions":[)") + instruction + "]}");
+    // The stack dialect now has its own cell extension (example 08). A
+    // register-specific field is still rejected by its parser.
+    const auto stack_cells = parse_stack_vm_program(
+        R"({"protocol":"dynamo.stack-program.v1","ir":"stackvm","instructions":[],"memory":[]})");
+    check(stack_cells.memory.empty(), "stack cell array was not parsed");
     try {
-        parse_stack_vm_program(R"({"protocol":"dynamo.stack-program.v1","ir":"stackvm","instructions":[],"memory":[]})");
-        throw std::runtime_error("register-only extension accepted by stack parser");
+        parse_stack_vm_program(R"({"protocol":"dynamo.stack-program.v1","ir":"stackvm","instructions":[{"op":"iconst","imm":1,"dst":0}]})");
+        throw std::runtime_error("register-specific field accepted by stack parser");
     } catch (const std::invalid_argument &) {
     }
 }

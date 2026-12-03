@@ -75,7 +75,7 @@ bindings:
     adapter: host/src/stack_vm_program.cpp
     contract: dynamo.stack-program.v1
     trust: checked
-    usage: "Verify and optionally execute straight-line stack programs using the checked signed i32 operations explicitly bound by the profile; budget exhaustion and traps return no value."
+    usage: "Verify and optionally execute explicitly bound signed i32 stack programs: control flow, reachable join heights, fixed initialized i32 cells in typed Environment objects, and zero-argument internal calls under source instruction and activation-depth limits. DSVM v1 toy bytes decode the scalar opcodes into this adapter; no host pointers or native bindings are exposed. See also examples/08-stack-memory-calls."
     example: examples/03-stack-vm
 
   - pebble: firestone/libvm

@@ -23,11 +23,12 @@ supplies measurements.
 > checked structural certificate (`certified`), without an SMT verdict.
 > The verifier also discharges
 > explicit SMT-LIB2 obligations, executes stack- and register-VM programs under
-> a budget (including stack-VM control flow and register-VM cells and internal
-> calls), and lifts acyclic scalar register programs to verified SSA. A bounded
-> [DRVM v1 toy bytecode reader](docs/13-register-bytecode.md) feeds the scalar
-> register checker and lifter. C++ hosts can also evaluate the
-> integer SSA subset. See
+> a budget (including control flow, fixed initialized cells and internal calls
+> in both VM kinds), and lifts acyclic scalar register programs to verified SSA.
+> Bounded [DRVM v1](docs/13-register-bytecode.md) and
+> [DSVM v1](docs/14-stack-bytecode.md) toy bytecode readers feed the scalar
+> register and stack checkers; the former also feeds the lifter. C++ hosts can
+> also evaluate the integer SSA subset. See
 > [docs/STATUS.md](docs/STATUS.md) for supported scope and limitations.
 
 ## The idea in one paragraph
