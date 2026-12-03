@@ -902,9 +902,20 @@ struct Value {
     std::uint64_t bits = 0;
     unsigned width = 0;
 };
+// One committed write, recorded in program order. `Parallel` uses this log to
+// capture each child's writes exactly: a diff of before/after state cannot see
+// a write whose value equals the pre-state value, which would silently drop
+// real (and potentially conflicting) writes.
+struct WriteRecord {
+    bool is_memory = false;
+    std::uint64_t address = 0;   // valid when is_memory
+    std::string slot;            // valid when !is_memory
+    std::uint64_t value = 0;
+};
 struct MachineState {
     std::map<std::uint64_t, std::uint64_t> memory;
     std::map<std::string, std::uint64_t> slots;
+    std::vector<WriteRecord> write_log;
     bool trapped = false;
     std::string trap_reason;
     std::size_t steps = 0;
@@ -1036,6 +1047,10 @@ inline EvalResult eval_impl(const SemExpr &e,
         return {false, {}};
     case Op::Freeze: {
         auto a = eval_impl(e.args.at(0), env, st, model, depth + 1);
+        // Freeze is the definition point for UNDEFINED/POISON, but it must not
+        // launder a trap or budget exhaustion into a defined value: those are
+        // execution failures, not nondeterministic values.
+        if (st.trapped || st.budget_exhausted) return {false, {}};
         return defined(a.defined ? a.value.bits : 0, e.args.at(0).width);
     }
     case Op::Not: {
@@ -1089,13 +1104,18 @@ inline EvalResult eval_impl(const SemExpr &e,
         auto a = eval_impl(e.args.at(0), env, st, model, depth + 1);
         auto v = eval_impl(e.args.at(1), env, st, model, depth + 1);
         if (!a.defined || !v.defined) return {false, {}}; // do not commit undefined
-        st.memory[a.value.bits & mask_of(a.value.width)] = v.value.bits & mask_of(v.value.width);
+        const std::uint64_t addr = a.value.bits & mask_of(a.value.width);
+        const std::uint64_t val = v.value.bits & mask_of(v.value.width);
+        st.memory[addr] = val;
+        st.write_log.push_back(WriteRecord{true, addr, std::string{}, val});
         return {false, {}};
     }
     case Op::StateWrite: {
         auto v = eval_impl(e.args.at(0), env, st, model, depth + 1);
         if (!v.defined) return {false, {}}; // do not commit undefined
-        st.slots[e.name] = v.value.bits & mask_of(v.value.width);
+        const std::uint64_t val = v.value.bits & mask_of(v.value.width);
+        st.slots[e.name] = val;
+        st.write_log.push_back(WriteRecord{false, 0, e.name, val});
         return {false, {}};
     }
     case Op::Seq: {
@@ -1128,20 +1148,22 @@ inline EvalResult eval_impl(const SemExpr &e,
             sub.memory = pre_mem;        // children read the pre-state
             sub.slots = pre_slots;
             const std::size_t before = sub.steps;
+            const std::size_t log_before = sub.write_log.size();
             EvalResult r = eval_impl(child, env, sub, model, depth + 1);
             if (sub.steps > before) st.steps += (sub.steps - before); // shared budget
             if (sub.trapped) { st.trapped = true; st.trap_reason = sub.trap_reason; }
             if (sub.budget_exhausted) st.budget_exhausted = true;
             results.push_back(r);
             if (!r.defined && !sub.trapped) any_undef = true;
+            // Capture exactly the writes this child committed. The explicit log
+            // records writes whose value equals the pre-state value, unlike a
+            // state diff. Multiple writes to one location inside a single child
+            // are sequential (not a conflict); the last value wins.
             WSet w;
-            for (const auto &kv : sub.memory) {
-                auto it = pre_mem.find(kv.first);
-                if (it == pre_mem.end() || it->second != kv.second) w.mem[kv.first] = kv.second;
-            }
-            for (const auto &kv : sub.slots) {
-                auto it = pre_slots.find(kv.first);
-                if (it == pre_slots.end() || it->second != kv.second) w.slots[kv.first] = kv.second;
+            for (std::size_t i = log_before; i < sub.write_log.size(); ++i) {
+                const WriteRecord &rec = sub.write_log[i];
+                if (rec.is_memory) w.mem[rec.address] = rec.value;
+                else w.slots[rec.slot] = rec.value;
             }
             writes.push_back(std::move(w));
             if (st.trapped || st.budget_exhausted) break;
@@ -1167,13 +1189,22 @@ inline EvalResult eval_impl(const SemExpr &e,
                 slot_commit[kv.first] = kv.second;
             }
         }
-        for (const auto &kv : mem_commit) st.memory[kv.first] = kv.second;
-        for (const auto &kv : slot_commit) st.slots[kv.first] = kv.second;
+        for (const auto &kv : mem_commit) {
+            st.memory[kv.first] = kv.second;
+            st.write_log.push_back(WriteRecord{true, kv.first, std::string{}, kv.second});
+        }
+        for (const auto &kv : slot_commit) {
+            st.slots[kv.first] = kv.second;
+            st.write_log.push_back(WriteRecord{false, 0, kv.first, kv.second});
+        }
         if (any_undef) return {false, {}};
         return results.empty() ? EvalResult{false, {}} : results.back();
     }
     case Op::Call: {
-        if (!model || depth >= st.max_call_depth) return {false, {}};
+        // max_call_depth bounds RECURSION, not AST depth: a deeply nested but
+        // non-recursive expression must still evaluate. `call_depth` counts
+        // active calls.
+        if (!model || st.call_depth >= st.max_call_depth) return {false, {}};
         const OperationDecl *op = model->find(e.name);
         if (!op) return {false, {}};
         std::map<std::string, Value> local = env;
@@ -1208,9 +1239,21 @@ inline EvalResult eval_impl(const SemExpr &e,
         const unsigned rw = (e.width == 0) ? 1u : e.width; // result/predicate width
         switch (e.op) {
         case Op::Add: case Op::Sub: case Op::Mul: case Op::And: case Op::Or:
-        case Op::Xor: case Op::Shl: case Op::LShr: case Op::AShr:
+        case Op::Xor:
         case Op::UDiv: case Op::URem: case Op::SDiv: case Op::SRem:
             return bin(av, bv, ow);
+        case Op::Shl: case Op::LShr: case Op::AShr: {
+            // The shift threshold is the SHIFTED VALUE's width (docs/17 §5),
+            // not the shift amount's width and not blindly the node width. The
+            // amount is used as an unsigned value; values >= the shifted width
+            // saturate. The result is presented at the node width.
+            unsigned sw = a.value.width ? a.value.width : (e.width ? e.width : 64);
+            const std::uint64_t sv = a.value.bits & mask_of(sw);
+            EvalResult r = bin(sv, b.value.bits, sw);
+            if (r.defined && e.width && e.width != sw)
+                return defined(r.value.bits, e.width);
+            return r;
+        }
         case Op::Eq: return defined(av == bv ? 1 : 0, rw);
         case Op::Ne: return defined(av != bv ? 1 : 0, rw);
         case Op::ULT: return defined(av < bv ? 1 : 0, rw);

@@ -46,8 +46,9 @@ made `eq_i32(2,4)` compare only the low bit and report *equal*.)
 
 ## 5. Shifts (SATURATING shift amount)
 
-Let `s` be the unsigned shift amount (right operand, at operand width) and `w`
-the shifted value's width.
+Let `s` be the unsigned shift amount (right operand, taken as an unsigned
+integer at its own width) and `w` the **shifted value's** width (the left
+operand's width; for well-formed nodes this equals the node width).
 
 - `shl(x,s)  = s >= w ? 0 : (x << s)`
 - `lshr(x,s) = s >= w ? 0 : (x >> s)`
@@ -56,6 +57,12 @@ the shifted value's width.
 Because `s < w <= 64` on the non-saturating branch, the C++ shift is always
 defined (no shift-by-width UB). Regression: `shl8(1,8)==0`, `lshr8(0x80,8)==0`,
 `ashr8(0x80,8)==0xFF`, `ashr8(0x80,7)==0xFF`.
+
+The shift threshold must be derived from the shifted value's width, never from
+the shift amount's width. Given a hand-built node whose result width differs
+from the shifted value's width, the result is presented at the node width. This
+rule exists because an earlier evaluator masked the amount to the node width, so
+`shl` of `1` by `256` at width 8 yielded `1` instead of `0`.
 
 ## 6. Division and remainder
 
@@ -72,7 +79,9 @@ defined (no shift-by-width UB). Regression: `shl8(1,8)==0`, `lshr8(0x80,8)==0`,
 - `Undef` and `Poison` evaluate to **undefined** (no bit pattern). Any operation
   consuming an undefined operand yields undefined — a parent MUST NOT
   manufacture a defined result from an undefined child. `freeze(x)` is the only
-  operation that turns undefined into a defined value (it yields `0`).
+  operation that turns undefined into a defined value (it yields `0`). `freeze`
+  MUST NOT launder a trap or budget exhaustion into a value: those are execution
+  failures, not nondeterministic values, and remain sticky.
 - A trap (`Trap`, division by zero) sets `MachineState.trapped` and yields
   undefined; once trapped, every later evaluation is undefined.
 - `Seq` evaluates in order and returns the last value; a trap short-circuits.
@@ -81,7 +90,10 @@ defined (no shift-by-width UB). Regression: `shl8(1,8)==0`, `lshr8(0x80,8)==0`,
   `steps > max_steps`, `budget_exhausted` is set and every result is undefined.
   `max_call_depth` bounds recursion.
 - `Call`: an undefined argument yields an undefined call; a missing operation or
-  a null model yields undefined; depth beyond `max_call_depth` is undefined.
+  a null model yields undefined. `max_call_depth` bounds **recursion** and is
+  checked against the active call depth (`MachineState.call_depth`), not against
+  the AST depth; a deeply nested but non-recursive expression must still
+  evaluate.
 
 ## 8. Machine state
 
@@ -100,8 +112,13 @@ defined (no shift-by-width UB). Regression: `shl8(1,8)==0`, `lshr8(0x80,8)==0`,
    snapshot** (`memory`/`slots` captured before any child runs). Children share
    the parent's step budget (their consumed steps are folded back cumulatively)
    and the parent's trap/budget flags.
-2. Each child's writes are captured as a **write set** (the delta from the
-   snapshot), not applied eagerly.
+2. Each child's writes are captured in a **write log** (an explicit record of
+   committed writes), not inferred from a state diff. A diff cannot see a write
+   whose value equals the snapshot value, which would silently drop a real
+   write; the log records it. Several sequential writes to one location inside
+   one child collapse to the last value (no self-conflict). Writes from a nested
+   `Parallel` are logged when that construct commits, so an enclosing
+   `Parallel` observes them.
 3. **Conflict rule**: if two children write the same memory address or state
    slot to *different* values, the construct **traps** (`parallel write
    conflict`) and **no writes commit** (fail-closed). Identical values are not a
