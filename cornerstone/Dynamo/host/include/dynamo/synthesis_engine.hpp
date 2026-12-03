@@ -40,6 +40,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -656,6 +657,153 @@ inline SynthOutcomeEx synthesize_ex(const SynthRequest &req, const SemanticModel
 // EXACT C10 signature.
 inline SynthOutcome synthesize(const SynthRequest &req, const SemanticModel *model) {
     return synthesize_ex(req, model).outcome;
+}
+
+// ==========================================================================
+// 8. EXTENDED synthesis (ADDITIVE): proof-grade verifier-gated adoption.
+// ==========================================================================
+// Limitation being fixed (FINAL_REPORT §7): the original `synthesize` adopts
+// ONLY reflexivity-identical candidates. `synthesize_ext` keeps that sound
+// reflexivity fast path AND adds an interchangeable, externally-supplied
+// equivalence verifier: a NON-reflexive candidate may be adopted ONLY when the
+// verifier returns a PROOF-GRADE verdict (Proved / Certified). Bounded /
+// differential / inconclusive / solver-unknown / timeout / disproved results
+// are NEVER adopted (no false proof — instruction 76).
+//
+// `synthesize` and `synthesize_ex` are left EXACTLY as they are. This function
+// is independent and shares ONE BudgetLedger between lazy, memoized candidate
+// generation (CandidateStream) and verification, so the search is bounded.
+//
+// The verifier is a trusted, externally-bound proof authority (e.g. a host
+// binding a06::prove_equivalence_ext / headstone-SMTLIB2 / novostone-PCC).
+// This module does NOT reimplement any equivalence algorithm; it only gates
+// adoption on the typed Verdict and emits a versioned, independently-checkable
+// Certificate for every adopted candidate.
+// --------------------------------------------------------------------------
+
+// Independent re-check a consumer can run on an extended (verifier-discharged)
+// outcome. Returns true ONLY for a proof-grade, independently-checkable
+// "synthesis" certificate. Unlike verify_synthesis_certificate (the reflexivity
+// verifier), this does NOT require source_hash == target_hash, because a
+// verifier-discharged candidate is NON-reflexive by design.
+inline bool verify_synthesis_ext_certificate(const SynthOutcome &out,
+                                             const SemExpr &target) {
+    const Certificate &c = out.certificate;
+    if (out.status != SynthesisStatus::Found) return false;
+    if (is_null_candidate(out.candidate)) return false;
+    if (c.kind != "synthesis") return false;
+    if (!is_proof_grade(c.verdict)) return false;
+    if (!c.independently_checkable()) return false;
+    if (c.source_hash != canonical_hash(target)) return false;
+    if (c.target_hash != canonical_hash(out.candidate)) return false;
+    if (c.evidence != Certificate::compute_evidence(
+                          c.source_hash, c.target_hash, c.verdict, c.subject,
+                          c.rules))
+        return false;
+    return true;
+}
+
+// verifier signature: a typed Verdict for (candidate, target). A proof-grade
+// Verdict (Proved/Certified) is the ONLY thing that can authorize adoption of a
+// NON-reflexive candidate. Empty verifier => only sound reflexivity can adopt.
+using SynthVerifier =
+    std::function<Verdict(const SemExpr &candidate, const SemExpr &target)>;
+
+inline SynthOutcome synthesize_ext(const SynthRequest &req,
+                                   const SemanticModel *model,
+                                   SynthVerifier verifier) {
+    // `model` is retained for API parity with synthesize(); the verifier is the
+    // discharge authority here, so no concrete evaluation is used as a proof.
+    (void)model;
+
+    BudgetLedger ledger(req.budget);     // ONE shared budget
+    CandidateStream stream(req, ledger); // lazy, cost-ordered, memoized, bounded
+    SynthOutcome out;                    // default: Unknown / null candidate
+
+    std::size_t examined = 0;
+    while (auto cand = stream.next()) {
+        // Verification draws from the SAME shared budget as generation.
+        if (!ledger.spend(1)) break;
+        ++examined;
+
+        // SOUND fast path: canonical reflexivity (no verifier needed).
+        const bool reflexive =
+            canonical_sexp(*cand) == canonical_sexp(req.target);
+
+        Verdict v = Verdict::Unknown;
+        if (reflexive) {
+            v = Verdict::Certified; // sound structural discharge
+        } else if (verifier) {
+            v = verifier(*cand, req.target);
+        }
+
+        // GATE: adopt ONLY a sound reflexivity fast path OR a proof-grade
+        // verifier verdict. Unknown / Disproved / timeout / TrustedAssumption /
+        // Conditional / Error are NEVER adopted (no false proof).
+        const bool proof_grade = is_proof_grade(v); // Proved | Certified
+        if (!reflexive && !proof_grade) continue;
+
+        // Independently-checkable, versioned Certificate for EVERY adoption.
+        Certificate cert;
+        cert.protocol = "dynamo.certificate/v1";
+        cert.version = kModelVersion;
+        cert.kind = "synthesis";
+        cert.subject = "synthesis";
+        cert.source_hash = canonical_hash(req.target);
+        cert.target_hash = canonical_hash(*cand);
+        cert.verdict = Verdict::Certified; // proof-grade (verdict Certified)
+        if (reflexive) {
+            cert.solver = "reflexivity+canonicalization";
+            cert.rules = {"structural-reflexivity", "commutative-canonicalization"};
+        } else {
+            cert.solver = "equivalence-verifier";
+            cert.rules = {"proof-grade-equivalence-verifier", "verifier-discharge"};
+        }
+        cert.evidence = Certificate::compute_evidence(
+            cert.source_hash, cert.target_hash, cert.verdict, cert.subject,
+            cert.rules);
+
+        // Defensive independent gate: a failed check is never adopted.
+        if (!cert.independently_checkable() || !cert.is_proof()) continue;
+
+        out.status = SynthesisStatus::Found;
+        out.candidate = *cand;
+        out.explored = examined;
+        out.certificate = std::move(cert);
+        if (!verify_synthesis_ext_certificate(out, req.target)) {
+            out = SynthOutcome{}; // should be unreachable; never adopt a bad cert
+            continue;
+        }
+        out.detail =
+            std::string("SOUND PROOF: ") +
+            (reflexive
+                 ? "canonical reflexivity (structural identity with the target)"
+                 : "the interchangeable equivalence verifier returned a "
+                   "PROOF-GRADE verdict (Proved/Certified) for a NON-reflexive "
+                   "candidate; it was discharged by a trusted proof authority, "
+                   "NOT by bounded/differential testing") +
+            ". Adopted with a versioned, independently-checkable Certificate "
+            "(kind 'synthesis', verdict Certified, evidence = "
+            "Certificate::compute_evidence). Bounded concrete evaluation is "
+            "evidence ONLY and is NOT the basis of this proof; no solver "
+            "unknown/timeout was relied upon; no universal-equivalence claim "
+            "is made from differential testing. Budget: " +
+            req.budget.to_string() + ".";
+        return out;
+    }
+
+    out.status = ledger.exhausted() ? SynthesisStatus::Exhausted
+                                    : SynthesisStatus::Unknown;
+    out.candidate = null_candidate();
+    out.explored = examined;
+    out.certificate = Certificate{}; // Unknown verdict -> NOT a proof
+    out.detail =
+        "No soundly-equivalent candidate found within the shared budget: no "
+        "reflexive candidate and NO candidate discharged by a proof-grade "
+        "verifier verdict. Bounded/differential/inconclusive evaluation can "
+        "NEVER prove universal equivalence, so nothing was adopted (null) and "
+        "no false proof was emitted. Budget: " + req.budget.to_string() + ".";
+    return out;
 }
 
 } // namespace a07

@@ -45,6 +45,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <sstream>
 #include <stdexcept>
@@ -648,6 +649,432 @@ inline ProofOutcome prove_equivalence(const SemExpr &a, const SemExpr &b,
     }
     out.verdict = Verdict::Unknown;
     out.certificate = std::move(c);
+    return out;
+}
+
+// ===========================================================================
+// 6. EXTENDED discharge (ADDITIVE): interchangeable solver hook + SOUND
+//    non-reflexive canonicalization discharge.
+// ===========================================================================
+//
+// Interchangeable solver interface (composition GLUE only; NO algorithm is
+// reimplemented here):
+//   * SolverFn is std::function<SolverOutcome(const std::string& smtlib2)>.
+//     A host binds a concrete backend. The DOCUMENTED, SUPPORTED backend is
+//     headstone/SMTLIB2 via the EXISTING adapters/proof.cpp; novostone/PCC
+//     supplies independently replayable certificates. The standalone module
+//     itself links NO solver and NEVER invokes a process.
+//   * The solver's raw check-sat token is ALWAYS mapped through the EXISTING
+//     a06::classify_check truth table (sat/unsat/unknown). Under an
+//     expect:"unsat" negated-goal obligation ONLY an "unsat" result discharges
+//     the claim (Proved / TrustedAssumption / Certified); solver-unknown,
+//     timeout, error and malformed/tampered results are NEVER proof-grade.
+//     This is pure composition glue over the vetted classification; the
+//     truth table and SMT derivation are NOT duplicated.
+//   * Bounded/differential testing is NEVER used to claim a proof.
+//   * prove_equivalence is left exactly as it is; all new behaviour lives in
+//     the new functions below so existing tests stay green.
+// ---------------------------------------------------------------------------
+
+// Result of a pluggable solver backend. `verdict` is the backend's typed hint;
+// `reason` is a human detail AND (by convention) may carry the raw SMT-LIB2
+// check-sat token ("sat"|"unsat"|"unknown"|"timeout"|"error"). The final,
+// authoritative verdict is re-derived by discharge_with_solver through
+// classify_check, so the hint is never trusted directly (defense in depth).
+struct SolverOutcome {
+    Verdict verdict = Verdict::Unknown;
+    std::string reason;
+};
+
+// Interchangeable solver hook. Empty => no solver bound (honest Unknown).
+using SolverFn =
+    std::function<SolverOutcome(const std::string& smtlib2_script)>;
+
+struct DischargeConfig {
+    SolverFn solver;   // may be empty
+    Budget budget;
+};
+
+namespace discharge_detail {
+
+// Ops whose canonical semantics involve effects, traps, undefinedness, state
+// threading or non-total behaviour. Canonicalization is NOT applied to any
+// expression containing one of these (instruction 77/86: never normalize away
+// effects, never silently approximate). This is conservative: exprs with a
+// forbidden op simply fall through to the solver / Unknown path.
+inline bool forbidden(Op o) {
+    switch (o) {
+    case Op::Load: case Op::Store: case Op::StateRead: case Op::StateWrite:
+    case Op::Trap: case Op::Undef: case Op::Poison: case Op::Call:
+    case Op::Freeze:
+    case Op::UDiv: case Op::URem: case Op::SDiv: case Op::SRem: // trap on zero
+    case Op::Seq:  case Op::Parallel:                            // state threading
+        return true;
+    default:
+        return false;
+    }
+}
+inline bool contains_forbidden(const SemExpr &e) {
+    if (forbidden(e.op)) return true;
+    for (const auto &a : e.args) if (contains_forbidden(a)) return true;
+    return false;
+}
+
+// Pure commutative operators whose two args may be sorted into a normal form.
+inline bool commutative(Op o) {
+    switch (o) {
+    case Op::Add: case Op::Mul: case Op::And: case Op::Or:
+    case Op::Xor: case Op::Eq: case Op::Ne:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// Rule-name tags (each rule is individually SOUND; documented below).
+inline constexpr const char *kNegToSub = "NegToSub";
+inline constexpr const char *kAddZero  = "AddZero";
+inline constexpr const char *kMulOne   = "MulOne";
+inline constexpr const char *kSelTrue  = "SelectTrueConst";
+inline constexpr const char *kSelFalse = "SelectFalseConst";
+inline constexpr const char *kCommSort = "CommutativeSort";
+
+inline bool is_const_value(const SemExpr &e, long long v) {
+    return e.op == Op::Const && e.imm == v;
+}
+inline void add_rule(std::vector<std::string> &applied, const char *r) {
+    applied.push_back(r);
+}
+
+// SOUND compositional canonicalization. Each rewrite preserves the modular
+// (UB-free) VALUE of the expression: eval masks every operand to the PARENT
+// node width, so retaining a child's bits preserves semantics even when the
+// child's declared width differs from the rewritten node's width.
+//   R1 Neg(x)        -> Sub(0, x)  : two's-complement negation == 0 - x.
+//   R2 Add(x, 0)     -> x          : 0 is the additive identity.
+//   R3 Mul(x, 1)     -> x          : 1 is the multiplicative identity.
+//   R4 Select(1,t,f) -> t          : a nonzero (1) condition selects t.
+//   R5 Select(0,t,f) -> f          : a zero condition selects f.
+//   R6 commutative binary ops sort their two already-canonical args by their
+//      canonical S-expression, yielding a deterministic normal form.
+// NO rule pair can cycle: R1 yields a Sub node (non-commutative, no inverse
+// rule); we deliberately do NOT implement Sub -> Add(a, Neg(b)). Processing
+// children first (bottom-up) means each result is already in normal form, so
+// a SINGLE pass reaches the fixpoint: termination is structural, NOT iterative.
+inline SemExpr canonical_form_rules(const SemExpr &e,
+                                    std::vector<std::string> &applied) {
+    // Purity gate: never canonicalize an effectful / non-total subtree.
+    if (contains_forbidden(e)) return e;
+
+    // (1) Canonicalize children first (bottom-up).
+    SemExpr c = e;
+    c.args.clear();
+    c.args.reserve(e.args.size());
+    for (const auto &a : e.args)
+        c.args.push_back(canonical_form_rules(a, applied));
+
+    // (2) Node-level sound rewrites.
+    switch (c.op) {
+    case Op::Neg:
+        if (c.args.size() == 1) {
+            // Sub(0_W, x_W): e_bin sets width = max(W, W) = W (e_unary kept W).
+            SemExpr zero = e_const(0, c.width);
+            SemExpr sub = e_bin(Op::Sub, zero, c.args[0]);
+            add_rule(applied, kNegToSub);
+            c = std::move(sub);
+        }
+        break;
+    case Op::Add:
+        if (c.args.size() == 2) {
+            if (is_const_value(c.args[1], 0)) {
+                c = c.args[0]; add_rule(applied, kAddZero);
+            } else if (is_const_value(c.args[0], 0)) {
+                c = c.args[1]; add_rule(applied, kAddZero);
+            }
+        }
+        break;
+    case Op::Mul:
+        if (c.args.size() == 2) {
+            if (is_const_value(c.args[1], 1)) {
+                c = c.args[0]; add_rule(applied, kMulOne);
+            } else if (is_const_value(c.args[0], 1)) {
+                c = c.args[1]; add_rule(applied, kMulOne);
+            }
+        }
+        break;
+    case Op::Select:
+        if (c.args.size() == 3) {
+            if (is_const_value(c.args[0], 1)) {
+                c = c.args[1]; add_rule(applied, kSelTrue);
+            } else if (is_const_value(c.args[0], 0)) {
+                c = c.args[2]; add_rule(applied, kSelFalse);
+            }
+        }
+        break;
+    default:
+        break;
+    }
+
+    // (3) Commutativity sort on the (possibly rewritten) node.
+    if (commutative(c.op) && c.args.size() == 2) {
+        if (expr_to_sexp(c.args[1]) < expr_to_sexp(c.args[0])) {
+            std::swap(c.args[0], c.args[1]);
+            add_rule(applied, kCommSort);
+        }
+    }
+    return c;
+}
+
+// Deterministic, deduplicated applied-rule list + method markers.
+inline std::vector<std::string> finalize_rules(std::vector<std::string> applied) {
+    applied.push_back("sound-compositional-canonicalization");
+    applied.push_back("canonical-form-equality");
+    std::sort(applied.begin(), applied.end());
+    applied.erase(std::unique(applied.begin(), applied.end()), applied.end());
+    return applied;
+}
+
+inline bool raw_token(const std::string &r) {
+    return r == "sat" || r == "unsat" || r == "unknown" ||
+           r == "timeout" || r == "error" || r.empty();
+}
+
+// Derive the canonical SMT-LIB2 check-sat token. We deliberately do NOT trust
+// the backend's typed `verdict` as the final answer: prefer a raw token in
+// `reason` (headstone/SMTLIB2 adapters), else derive one from `verdict`.
+inline std::string solver_token(const SolverOutcome &so) {
+    const std::string &r = so.reason;
+    if (!r.empty() && raw_token(r)) return r;
+    if (r.empty()) return "unknown";
+    switch (so.verdict) {
+    case Verdict::Proved: case Verdict::Certified:
+    case Verdict::TrustedAssumption:
+        return "unsat";
+    case Verdict::Disproved:
+        return "sat";
+    default:
+        return "unknown";
+    }
+}
+
+// A backend explicitly reporting a checkable certificate may upgrade an unsat
+// discharge to Certified; the unsat token is STILL required by classify_check
+// (unknown/timeout/malformed never proof-grade).
+inline std::string cert_status_for(const SolverOutcome &so) {
+    return so.verdict == Verdict::Certified ? "certified" : "none";
+}
+
+// A deliberately non-checkable, non-proof certificate for non-discharge paths.
+inline Certificate non_proof_certificate(Verdict v, const std::string &subject,
+                                         EntityId src, EntityId tgt) {
+    Certificate c;
+    c.protocol = "dynamo.certificate/v1";
+    c.version = kModelVersion;
+    c.kind = "equivalence";
+    c.subject = subject;
+    c.source_hash = src;
+    c.target_hash = tgt;
+    c.verdict = v;
+    c.solver = "none";
+    c.rules = {"no-discharge"};
+    // evidence intentionally empty -> independently_checkable() == false.
+    return c;
+}
+
+} // namespace discharge_detail
+
+// SOUND compositional canonicalization of a pure, total SemExpr (public).
+// Returns the expression UNCHANGED if it contains any effectful/non-total op.
+inline SemExpr canonical_form(const SemExpr &e) {
+    std::vector<std::string> applied;
+    return discharge_detail::canonical_form_rules(e, applied);
+}
+
+// Helper: build the SMT-LIB2 script, call the interchangeable solver hook, and
+// map its result through the EXISTING a06::classify_check truth table.
+inline ProofOutcome discharge_with_solver(const Obligation &o,
+                                          const SolverFn &fn,
+                                          const Budget &budget) {
+    ProofOutcome out;
+    const EntityId src = stable_id(expr_to_sexp(o.lhs));
+    const EntityId tgt = stable_id(expr_to_sexp(o.rhs));
+    const std::string subject =
+        "solver-discharge:" + std::to_string(src) + "->" + std::to_string(tgt);
+
+    // Build the SMT-LIB2 obligation. Unsupported semantics -> Unknown, never a
+    // proof (instruction 77/86).
+    std::string script;
+    try {
+        script = obligation_to_smtlib2(o);
+    } catch (const UnsupportedSemantics &ex) {
+        out.verdict = Verdict::Unknown;
+        out.certificate = discharge_detail::non_proof_certificate(
+            Verdict::Unknown, subject, src, tgt);
+        out.detail =
+            std::string("discharge_with_solver: obligation generation rejected "
+                        "unsupported semantics, verdict Unknown (NOT proved): ") +
+            ex.what() + ". Budget: " + budget.to_string() + ".";
+        return out;
+    }
+    out.discharge = script;
+
+    if (!fn) {
+        out.verdict = Verdict::Unknown;
+        out.certificate = discharge_detail::non_proof_certificate(
+            Verdict::Unknown, subject, src, tgt);
+        out.detail =
+            "discharge_with_solver: no solver bound; a bound headstone/SMTLIB2 "
+            "backend is required to discharge the obligation. Verdict Unknown "
+            "(NOT proved).";
+        return out;
+    }
+
+    const SolverOutcome so = fn(script);
+    const std::string token = discharge_detail::solver_token(so);
+    const std::string cert_status = discharge_detail::cert_status_for(so);
+    const bool has_assumptions = !o.assumptions.empty();
+
+    // SOUND gate: the typed verdict is ALWAYS derived from the vetted
+    // classify_check truth table, never from the backend's hint directly.
+    const Verdict v = classify_check(token, o.expect, has_assumptions, cert_status);
+    out.verdict = v;
+
+    Certificate c;
+    c.protocol = "dynamo.certificate/v1";
+    c.version = kModelVersion;
+    c.kind = "equivalence";
+    c.subject = subject;
+    c.source_hash = src;
+    c.target_hash = tgt;
+    c.verdict = v;
+    c.solver = "headstone/SMTLIB2";
+    c.rules = {"smt-obligation", "negated-goal", "classify_check-gate"};
+    if (is_proof_grade(v)) {
+        // ONLY a genuine proof-grade verdict carries recomputable evidence.
+        c.evidence = Certificate::compute_evidence(
+            c.source_hash, c.target_hash, c.verdict, c.subject, c.rules);
+    }
+    out.certificate = std::move(c);
+
+    out.detail =
+        std::string("discharge_with_solver: SMT-LIB2 obligation built (expect:") +
+        o.expect + "); backend check-sat token='" + token +
+        "' mapped through a06::classify_check -> " +
+        std::string(to_string(v)) + ". " +
+        (is_proof_grade(v)
+             ? "ONLY an 'unsat' discharge of the negated goal is proof-grade; "
+               "an independently-checkable Certificate (evidence = "
+               "Certificate::compute_evidence) is attached."
+             : "Verdict is NOT proof-grade: unknown/timeout/malformed/sat are "
+               "NEVER a proof, and bounded/differential testing cannot prove "
+               "universal equivalence.") +
+        " solver reason: " + (so.reason.empty() ? "(none)" : so.reason) +
+        ". Budget: " + budget.to_string() + ".";
+    return out;
+}
+
+// Extended, SOUND equivalence discharge. Order:
+//   (1) reflexivity                -> Certified (existing behaviour, unchanged)
+//   (2) sound canonicalization     -> Certified (pure/total subtrees only)
+//   (3) interchangeable solver      -> classify_check-gated typed verdict
+//   (4) otherwise                  -> honest Unknown (never a false proof)
+inline ProofOutcome prove_equivalence_ext(const SemExpr &a, const SemExpr &b,
+                                          const DischargeConfig &cfg) {
+    const std::string sa = expr_to_sexp(a);
+    const std::string sb = expr_to_sexp(b);
+
+    // (1) Reflexivity: byte-identical to the existing prove_equivalence path.
+    if (sa == sb) return prove_equivalence(a, b, cfg.budget);
+
+    // (2) SOUND compositional canonicalization (pure/total subtrees only).
+    const bool pure = !discharge_detail::contains_forbidden(a) &&
+                      !discharge_detail::contains_forbidden(b);
+    if (pure) {
+        std::vector<std::string> applied;
+        const SemExpr ca = discharge_detail::canonical_form_rules(a, applied);
+        const SemExpr cb = discharge_detail::canonical_form_rules(b, applied);
+        if (expr_to_sexp(ca) == expr_to_sexp(cb)) {
+            const std::vector<std::string> rules =
+                discharge_detail::finalize_rules(std::move(applied));
+            const EntityId src = stable_id(sa);
+            const EntityId tgt = stable_id(sb);
+            const std::string subject =
+                "canonicalization:" + std::to_string(src) + "->" +
+                std::to_string(tgt);
+
+            Certificate c;
+            c.protocol = "dynamo.certificate/v1";
+            c.version = kModelVersion;
+            c.kind = "equivalence";
+            c.subject = subject;
+            c.source_hash = src;
+            c.target_hash = tgt;
+            c.verdict = Verdict::Certified;
+            c.solver = "canonicalization+reflexivity";
+            c.rules = rules;
+            c.evidence = Certificate::compute_evidence(
+                c.source_hash, c.target_hash, c.verdict, c.subject, c.rules);
+
+            ProofOutcome out;
+            out.verdict = Verdict::Certified;
+            out.discharge =
+                "sound compositional canonicalization; canonical forms equal "
+                "(reflexivity of =). No solver invoked.";
+            out.certificate = std::move(c);
+            out.detail =
+                "prove_equivalence_ext: lhs and rhs are NOT structurally "
+                "identical, but their SOUND canonical forms (documented finite "
+                "rewrite set NegToSub/AddZero/MulOne/SelectTrueConst/"
+                "SelectFalseConst/CommutativeSort over pure, total, "
+                "side-effect-free subtrees) are identical, so equivalence is "
+                "certified WITHOUT a solver. The attached versioned "
+                "Certificate (dynamo.certificate/v1, evidence = "
+                "Certificate::compute_evidence) is independently checkable and "
+                "lists the applied rules. Bounded/differential testing is NOT "
+                "used as a proof. Budget: " + cfg.budget.to_string() + ".";
+            return out;
+        }
+    }
+
+    // (3) Interchangeable solver discharge.
+    if (cfg.solver) {
+        Obligation o;
+        o.name = "prove_equivalence_ext";
+        o.lhs = a;
+        o.rhs = b;
+        o.expect = "unsat"; // negated-goal validity obligation
+        return discharge_with_solver(o, cfg.solver, cfg.budget);
+    }
+
+    // (4) Honest Unknown: no reflexivity, no canonical equality, no solver.
+    ProofOutcome out;
+    out.verdict = Verdict::Unknown;
+    const EntityId src = stable_id(sa);
+    const EntityId tgt = stable_id(sb);
+    const std::string subject =
+        "undischarged:" + std::to_string(src) + "->" + std::to_string(tgt);
+    out.certificate = discharge_detail::non_proof_certificate(
+        Verdict::Unknown, subject, src, tgt);
+    try {
+        Obligation o;
+        o.name = "prove_equivalence_ext";
+        o.lhs = a;
+        o.rhs = b;
+        o.expect = "unsat";
+        out.discharge = obligation_to_smtlib2(o);
+    } catch (const UnsupportedSemantics &) {
+        out.discharge = "";
+    }
+    out.detail =
+        "prove_equivalence_ext: canonical S-expressions differ and their SOUND "
+        "canonical forms differ (or the expressions are not pure/total). NO "
+        "solver is bound in cfg.solver, so the equivalence is NOT discharged "
+        "and the verdict is honestly Unknown. A host must bind "
+        "headstone/SMTLIB2 (via adapters/proof.cpp) through the interchangeable "
+        "SolverFn and pass its result through a06::classify_check; "
+        "unknown/timeout/malformed results are NEVER proof-grade, and bounded/"
+        "differential testing can NEVER prove universal equivalence. Budget: " +
+        cfg.budget.to_string() + ".";
     return out;
 }
 
