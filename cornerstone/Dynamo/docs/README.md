@@ -22,6 +22,10 @@ and what remains planned.
 | 12 | [12-project-invariants.md](12-project-invariants.md) | How are project-defined predicates checked against verified SSA? |
 | 13 | [13-register-bytecode.md](13-register-bytecode.md) | How does bounded toy bytecode feed the existing register verifier and lifter? |
 | 14 | [14-stack-bytecode.md](14-stack-bytecode.md) | How does bounded toy bytecode feed the existing stack verifier? |
+| 16 | [16-binary-lifting-and-lowering-scope.md](16-binary-lifting-and-lowering-scope.md) | What is the honest scope of lifting and lowering? |
+| 17 | [17-bitvector-semantics.md](17-bitvector-semantics.md) | **Normative** bit-vector and execution semantics, with exhaustive tables. |
+| 18 | [18-execution-contract.md](18-execution-contract.md) | The execution contract: Parallel, undefinedness, traps, budget. |
+| 19 | [19-corrective-round.md](19-corrective-round.md) | What this corrective round fixed, and the evidence for it. |
 | — | [STATUS.md](STATUS.md) | What exists, what is planned, what is open? |
 | — | [GLOSSARY.md](GLOSSARY.md) | What do the shared terms mean? |
 
