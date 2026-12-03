@@ -100,8 +100,13 @@ defined (no shift-by-width UB). Regression: `shl8(1,8)==0`, `lshr8(0x80,8)==0`,
    snapshot** (`memory`/`slots` captured before any child runs). Children share
    the parent's step budget (their consumed steps are folded back cumulatively)
    and the parent's trap/budget flags.
-2. Each child's writes are captured as a **write set** (the delta from the
-   snapshot), not applied eagerly.
+2. Each child's writes are captured in a **write log** (an explicit record of
+   committed writes), not inferred from a state diff. A diff cannot see a write
+   whose value equals the snapshot value, which would silently drop a real
+   write; the log records it. Several sequential writes to one location inside
+   one child collapse to the last value (no self-conflict). Writes from a nested
+   `Parallel` are logged when that construct commits, so an enclosing
+   `Parallel` observes them.
 3. **Conflict rule**: if two children write the same memory address or state
    slot to *different* values, the construct **traps** (`parallel write
    conflict`) and **no writes commit** (fail-closed). Identical values are not a
