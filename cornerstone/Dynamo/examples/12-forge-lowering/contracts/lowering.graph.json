@@ -1,0 +1,181 @@
+{
+  "protocol": "dynamo.lowering-contract/v1",
+  "version": "1.0.0",
+  "source": "forge",
+  "target": "mirth",
+  "source_representation": "graph",
+  "target_representation": "linear",
+  "description": "Lower the Forge graph/SSA IR to linear three-address code. 'neg' is an equivalence pair: Forge uses Neg(x), Mirth uses Sub(0,x); discharged by the documented NegToSub canonicalization rule.",
+  "mapping": [
+    {
+      "source": "add",
+      "target": "add",
+      "correspondence": "identity"
+    },
+    {
+      "source": "sub",
+      "target": "sub",
+      "correspondence": "identity"
+    },
+    {
+      "source": "mul",
+      "target": "mul",
+      "correspondence": "identity"
+    },
+    {
+      "source": "and",
+      "target": "and",
+      "correspondence": "identity"
+    },
+    {
+      "source": "or",
+      "target": "or",
+      "correspondence": "identity"
+    },
+    {
+      "source": "xor",
+      "target": "xor",
+      "correspondence": "identity"
+    },
+    {
+      "source": "shl",
+      "target": "shl",
+      "correspondence": "identity"
+    },
+    {
+      "source": "lshr",
+      "target": "lshr",
+      "correspondence": "identity"
+    },
+    {
+      "source": "ashr",
+      "target": "ashr",
+      "correspondence": "identity"
+    },
+    {
+      "source": "neg",
+      "target": "neg",
+      "correspondence": "equivalence"
+    },
+    {
+      "source": "not",
+      "target": "not",
+      "correspondence": "identity"
+    },
+    {
+      "source": "eq",
+      "target": "eq",
+      "correspondence": "identity"
+    },
+    {
+      "source": "ne",
+      "target": "ne",
+      "correspondence": "identity"
+    },
+    {
+      "source": "ult",
+      "target": "ult",
+      "correspondence": "identity"
+    },
+    {
+      "source": "ule",
+      "target": "ule",
+      "correspondence": "identity"
+    },
+    {
+      "source": "ugt",
+      "target": "ugt",
+      "correspondence": "identity"
+    },
+    {
+      "source": "uge",
+      "target": "uge",
+      "correspondence": "identity"
+    },
+    {
+      "source": "slt",
+      "target": "slt",
+      "correspondence": "identity"
+    },
+    {
+      "source": "sle",
+      "target": "sle",
+      "correspondence": "identity"
+    },
+    {
+      "source": "sgt",
+      "target": "sgt",
+      "correspondence": "identity"
+    },
+    {
+      "source": "sge",
+      "target": "sge",
+      "correspondence": "identity"
+    },
+    {
+      "source": "zext",
+      "target": "zext",
+      "correspondence": "identity"
+    },
+    {
+      "source": "sext",
+      "target": "sext",
+      "correspondence": "identity"
+    },
+    {
+      "source": "trunc",
+      "target": "trunc",
+      "correspondence": "identity"
+    },
+    {
+      "source": "bitcast",
+      "target": "bitcast",
+      "correspondence": "identity"
+    },
+    {
+      "source": "select",
+      "target": "select",
+      "correspondence": "identity"
+    },
+    {
+      "source": "const",
+      "target": "const",
+      "correspondence": "identity"
+    },
+    {
+      "source": "udiv",
+      "target": "udiv",
+      "correspondence": "identity"
+    },
+    {
+      "source": "urem",
+      "target": "urem",
+      "correspondence": "identity"
+    },
+    {
+      "source": "sdiv",
+      "target": "sdiv",
+      "correspondence": "identity"
+    },
+    {
+      "source": "srem",
+      "target": "srem",
+      "correspondence": "identity"
+    },
+    {
+      "source": "load",
+      "target": "load",
+      "correspondence": "identity"
+    },
+    {
+      "source": "store",
+      "target": "store",
+      "correspondence": "identity"
+    },
+    {
+      "source": "trap",
+      "target": "trap",
+      "correspondence": "identity"
+    }
+  ]
+}

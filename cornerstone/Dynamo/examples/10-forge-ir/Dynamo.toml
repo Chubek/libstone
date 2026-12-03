@@ -1,0 +1,30 @@
+schema = "dynamo.ir/v1"
+name = "forge"
+version = "1.0.0"
+description = "Forge: a 34-operation typed 32/64-bit integer core IR defined purely by a public semantic declaration."
+
+[ir]
+kind = "forge"
+profile = "facets/semantic.forge.lua"
+
+[abi]
+header = "forge.h"
+binding = "tourchstone/xbind"
+
+[control_plane]
+entry = "facets/semantic.forge.lua"
+serialisation = ["sexp", "json", "yaml"]
+
+[data_plane]
+schemas = "contracts/*.schema.json"
+documents = "contracts/*"
+
+[facets]
+analysis = ["facets/semantic.forge.lua"]
+rewrite = ["facets/semantic.forge.lua"]
+proof = ["facets/semantic.forge.lua"]
+synthesis = ["facets/semantic.forge.lua"]
+
+[benchmark]
+enabled = false
+profile = "dynamo"

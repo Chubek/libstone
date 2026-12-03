@@ -1,0 +1,38 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dynamo.stack-effects/v1",
+  "type": "object",
+  "required": [
+    "protocol",
+    "operations"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "protocol": {
+      "type": "string"
+    },
+    "operations": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "pops",
+          "pushes"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "pops": {
+            "type": "integer"
+          },
+          "pushes": {
+            "type": "integer"
+          }
+        }
+      }
+    }
+  }
+}

@@ -69,3 +69,26 @@ synthesis (A07), IR generation/type-check (A03), ingestion (A02) and registry
 with proof-grade, independently-checkable certificates. Differential/bounded
 checks are explicitly labelled evidence, not universal proof. Mahak benchmarking
 remains opt-in and was not triggered.
+
+## Sizable worked project — Forge examples (examples 10–12)
+
+Three further example directories form **one sizable, coherent project** (see
+`examples/README.md`): `10-forge-ir` (a 34-operation typed integer core IR in a
+single public `.sem.json` declaration), `11-forge-facets` (five schema-governed
+analysis/rewrite/proof/synthesis/pipeline contracts), and `12-forge-lowering`
+(a three-level graph/SSA → linear → stack-VM IR stack with typed lowering
+contracts and a bidirectional `lift()` round trip). All three are valid
+`dynamo.ir/v1` projects (`dynamo check` PASS) driven by public declarations.
+
+| Artifact | Status | Evidence |
+| --- | --- | --- |
+| `forge.sem.json` / `mirth.sem.json` / `stackvm.sem.json` | complete (verified) | `dynamo semantic` → 34/34/22 ops, `validation_ok=true`; `a01::validate_strict` ok |
+| Data-plane + lowering contracts | delivered (validated) | `dynamo check` PASS on all 3 projects; paired strict-audit-safe schemas |
+| `host/tests/forge_examples_test.cpp` | complete (verified) | `dynamo.agent.forge_examples_test` **29/29 PASS**, ASan/UBSan-clean — drives A01–A11 over the declarations |
+| `host/tests/forge_examples_cli.py` | complete (verified) | `dynamo.forge-examples-cli` PASS — `dynamo semantic` on all 3 declarations |
+
+Facet Lua files are labelled declarative companions and data-plane contracts are
+validated documents (not executed); `pipeline.json` is additionally executed by
+the C++ test. Native/binary decoding is NOT claimed. With these two targets the
+fresh build passes **59/59** CTest (57 + 2). Details in
+[FINAL_REPORT.md](FINAL_REPORT.md) §9.

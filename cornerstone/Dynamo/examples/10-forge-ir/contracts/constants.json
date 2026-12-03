@@ -1,0 +1,25 @@
+{
+  "protocol": "dynamo.constants/v1",
+  "constants": [
+    {
+      "name": "WORD_WIDTH",
+      "type": "nat",
+      "value": 32
+    },
+    {
+      "name": "MASK32",
+      "type": "bits:32",
+      "value": 4294967295
+    },
+    {
+      "name": "SIGN_BIT",
+      "type": "bits:32",
+      "value": 2147483648
+    },
+    {
+      "name": "MAX_VECTOR_LANES",
+      "type": "nat",
+      "value": 8
+    }
+  ]
+}

@@ -1,0 +1,38 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dynamo.constants/v1",
+  "type": "object",
+  "required": [
+    "protocol",
+    "constants"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "protocol": {
+      "type": "string"
+    },
+    "constants": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "name",
+          "type",
+          "value"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "value": {
+            "type": "integer"
+          }
+        }
+      }
+    }
+  }
+}

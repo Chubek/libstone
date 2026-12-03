@@ -1,0 +1,8 @@
+{
+  "protocol": "dynamo.obligation.v1",
+  "id": "forge-add-zero",
+  "kind": "equivalence",
+  "logic": "QF_BV",
+  "expect": "unsat",
+  "smt": "(set-logic QF_BV)\n(declare-const x (_ BitVec 32))\n(assert (not (= (bvadd x (_ bv0 32)) x)))\n(check-sat)\n"
+}

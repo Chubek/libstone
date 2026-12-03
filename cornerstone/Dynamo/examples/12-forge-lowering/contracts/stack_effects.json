@@ -1,0 +1,45 @@
+{
+  "protocol": "dynamo.stack-effects/v1",
+  "operations": [
+    {
+      "name": "add",
+      "pops": 2,
+      "pushes": 1
+    },
+    {
+      "name": "mul",
+      "pops": 2,
+      "pushes": 1
+    },
+    {
+      "name": "neg",
+      "pops": 1,
+      "pushes": 1
+    },
+    {
+      "name": "const",
+      "pops": 0,
+      "pushes": 1
+    },
+    {
+      "name": "load",
+      "pops": 1,
+      "pushes": 1
+    },
+    {
+      "name": "store",
+      "pops": 2,
+      "pushes": 0
+    },
+    {
+      "name": "select",
+      "pops": 3,
+      "pushes": 1
+    },
+    {
+      "name": "trap",
+      "pops": 0,
+      "pushes": 0
+    }
+  ]
+}

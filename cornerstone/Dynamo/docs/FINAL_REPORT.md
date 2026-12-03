@@ -84,7 +84,8 @@ Results (A00, merged tree):
 - `ctest`: **51/51 PASS** — 38 pre-existing + 13 new `dynamo.agent.*` targets.
   The existing `dynamo.proof` and `dynamo.synthesis` tests still pass with the
   patched adapters ⇒ backwards compatibility preserved.
-  After the W1–W3 fix round (§8) the same fresh build passes **57/57**.
+  After the W1–W3 fix round (§8) the same fresh build passes **57/57**, and after
+  the sizable Forge worked examples (§9) it passes **59/59**.
 - Sanitizer standalone pass (`-fsanitize=undefined,address`): **13/13 clean**, 0
   diagnostics (modular arithmetic, no UB).
 - `integration_demo.cpp`: **39/39 PASS**, warning-free under `-Werror`.
@@ -210,3 +211,35 @@ Post-merge verification (A00, merged tree, fresh build):
 - Sanitizer pass (`-fsanitize=undefined,address`) over all 5 new tests: **clean**.
 - Existing 51 targets, `integration_demo` (39/39), `dynamo.ir/v1` and all public
   interfaces remain green/unchanged. Mahak benchmarking still opt-in.
+
+## 9. Sizable worked project — the Forge examples (examples 10–12)
+
+To exercise the framework at realistic scale, three new example directories
+form **one coherent, sizable project** (see `examples/README.md`):
+
+- `examples/10-forge-ir/` — `forge.sem.json`, a **34-operation** typed 32/64-bit
+  integer core IR (arithmetic, logic, shifts, comparisons, conversions,
+  selection, trapping division, memory, control) defined by one public
+  `dynamo.semantic-model/v1` declaration, plus `Dynamo.toml`, a C11 ABI header,
+  a companion Lua profile and two paired data-plane contracts.
+- `examples/11-forge-facets/` — the data plane: analysis, rewrite, proof,
+  synthesis and pipeline contracts, each with a governing `*.schema.json` (all
+  `dynamo check`-clean), including an executed 6-stage facet schedule.
+- `examples/12-forge-lowering/` — a three-level IR stack: `forge` (graph/SSA) →
+  `mirth` (linear) → `stackvm`, with typed lowering contracts for both hops,
+  a bidirectional `lift()` round trip, and a declarative stack-effects contract.
+
+These are **executable**, not illustrative: `dynamo semantic` reports each model
+(34/34/22 ops, `validation_ok=true`), `dynamo check` passes on all three project
+dirs, `a03::generate_c11` emits a 15 KB standalone C11 header for the 34-op IR
+that compiles as a C11 consumer, and `host/tests/forge_examples_test.cpp` drives
+A01–A11 (validation, registry, C11 generation, canonical ingest, interpretation
++ effects, analysis, rewriting, proof/solver, synthesis, verified multi-level
+lowering + lift, pipeline execution, fuzzing) over the same declarations —
+**29/29 PASS**, ASan/UBSan-clean. `host/tests/forge_examples_cli.py` exercises
+the driver verb against all three declarations. Facet Lua files are declarative
+companions and data-plane contracts are validated documents (both labelled
+honestly); native binary decoding is NOT claimed.
+
+With these two new CTest targets the fresh build passes **59/59** (57 + 1
+`dynamo.agent.forge_examples_test` + 1 `dynamo.forge-examples-cli`).

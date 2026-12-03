@@ -11,8 +11,8 @@ This revision adds a **second, additive path** on top of the driver described
 above. It is exposed through the header-only C++ library, a standalone CTest
 suite, and one NEW additive driver verb `dynamo semantic <FILE.sem.json>` (W1);
 the legacy driver verbs are unchanged. The new engines **are compiled and
-executed in this checkout**: a fresh post-merge build passes 57/57 CTest targets
-(38 pre-existing + 18 new standalone + 1 CLI), all new tests are ASan/UBSan-clean,
+executed in this checkout**: a fresh post-merge build passes 59/59 CTest targets
+(38 pre-existing + 19 new standalone + 2 CLI), all new tests are ASan/UBSan-clean,
 and the cross-engine `integration_demo` passes 39/39 checks. A second fix round
 (W1–W3) closed the previously-open
 driver-reachability, proof-solver, synthesis-verifier, bidirectional-lifting and
@@ -47,9 +47,9 @@ and [FINAL_REPORT.md](FINAL_REPORT.md) §8.
   never a universal proof (ADR-003, ADR-004). All verdicts are strongly typed.
 - **Integration is complete and verified (post-merge, by A00).** The cross-engine
   `integration_demo.cpp` drives every facet over the `wave` dialect and proves
-  the `wave -> threeaddr` lowering; the full `ctest` (57/57 after the W1–W3 fix
-  round) and a sanitizer pass over all new tests have been run on the merged
-  tree. Evidence in [FINAL_REPORT.md](FINAL_REPORT.md).
+  the `wave -> threeaddr` lowering; the full `ctest` (59/59 after the W1–W3 fix
+  round and the sizable Forge examples) and a sanitizer pass over all new tests
+  have been run on the merged tree. Evidence in [FINAL_REPORT.md](FINAL_REPORT.md).
 
 The pre-existing driver verbs (`init/check/build/facet/verify/doc/bench`) are
 unchanged and an additive `semantic` verb was added (W1); the completion table

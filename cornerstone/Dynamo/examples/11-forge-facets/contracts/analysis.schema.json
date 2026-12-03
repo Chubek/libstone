@@ -1,0 +1,51 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "dynamo.analysis/v1",
+  "type": "object",
+  "required": [
+    "protocol",
+    "domain",
+    "direction",
+    "solver"
+  ],
+  "additionalProperties": false,
+  "properties": {
+    "protocol": {
+      "type": "string"
+    },
+    "domain": {
+      "type": "string"
+    },
+    "direction": {
+      "type": "string"
+    },
+    "solver": {
+      "type": "string"
+    },
+    "lattices": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "transfers": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": [
+          "op",
+          "rule"
+        ],
+        "additionalProperties": false,
+        "properties": {
+          "op": {
+            "type": "string"
+          },
+          "rule": {
+            "type": "string"
+          }
+        }
+      }
+    }
+  }
+}

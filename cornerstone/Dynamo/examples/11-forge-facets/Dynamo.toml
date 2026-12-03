@@ -1,0 +1,30 @@
+schema = "dynamo.ir/v1"
+name = "forgeopt"
+version = "1.0.0"
+description = "Forge optimization facet project: analysis, rewrite, proof, synthesis and pipeline data-plane contracts for the Forge IR."
+
+[ir]
+kind = "forgeopt"
+profile = "facets/semantic.forgeopt.lua"
+
+[abi]
+header = "forgeopt.h"
+binding = "tourchstone/xbind"
+
+[control_plane]
+entry = "facets/semantic.forgeopt.lua"
+serialisation = ["sexp", "json", "yaml"]
+
+[data_plane]
+schemas = "contracts/*.schema.json"
+documents = "contracts/*"
+
+[facets]
+analysis = ["facets/semantic.forgeopt.lua"]
+rewrite = ["facets/semantic.forgeopt.lua"]
+proof = ["facets/semantic.forgeopt.lua"]
+synthesis = ["facets/semantic.forgeopt.lua"]
+
+[benchmark]
+enabled = false
+profile = "dynamo"

@@ -1,0 +1,1008 @@
+{
+  "protocol": "dynamo.semantic-model/v1",
+  "version": "1.0.0",
+  "name": "mirth",
+  "operations": [
+    {
+      "name": "add",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "a",
+          "type": "int:32"
+        },
+        {
+          "name": "b",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Commutative",
+        "Associative",
+        "Pure"
+      ],
+      "effects": [
+        "Pure"
+      ],
+      "constraints": [
+        "Equal(0,1)"
+      ],
+      "semantics": "(Add 32 (Var 32 \"a\") (Var 32 \"b\"))"
+    },
+    {
+      "name": "sub",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "a",
+          "type": "int:32"
+        },
+        {
+          "name": "b",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Pure"
+      ],
+      "effects": [
+        "Pure"
+      ],
+      "constraints": [
+        "Equal(0,1)"
+      ],
+      "semantics": "(Sub 32 (Var 32 \"a\") (Var 32 \"b\"))"
+    },
+    {
+      "name": "mul",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "a",
+          "type": "int:32"
+        },
+        {
+          "name": "b",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Commutative",
+        "Associative",
+        "Pure"
+      ],
+      "effects": [
+        "Pure"
+      ],
+      "constraints": [
+        "Equal(0,1)"
+      ],
+      "semantics": "(Mul 32 (Var 32 \"a\") (Var 32 \"b\"))"
+    },
+    {
+      "name": "and",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "a",
+          "type": "int:32"
+        },
+        {
+          "name": "b",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Commutative",
+        "Associative",
+        "Idempotent",
+        "Pure"
+      ],
+      "effects": [
+        "Pure"
+      ],
+      "constraints": [
+        "Equal(0,1)"
+      ],
+      "semantics": "(And 32 (Var 32 \"a\") (Var 32 \"b\"))"
+    },
+    {
+      "name": "or",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "a",
+          "type": "int:32"
+        },
+        {
+          "name": "b",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Commutative",
+        "Associative",
+        "Idempotent",
+        "Pure"
+      ],
+      "effects": [
+        "Pure"
+      ],
+      "constraints": [
+        "Equal(0,1)"
+      ],
+      "semantics": "(Or 32 (Var 32 \"a\") (Var 32 \"b\"))"
+    },
+    {
+      "name": "xor",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "a",
+          "type": "int:32"
+        },
+        {
+          "name": "b",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Commutative",
+        "Associative",
+        "Pure"
+      ],
+      "effects": [
+        "Pure"
+      ],
+      "constraints": [
+        "Equal(0,1)"
+      ],
+      "semantics": "(Xor 32 (Var 32 \"a\") (Var 32 \"b\"))"
+    },
+    {
+      "name": "shl",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "a",
+          "type": "int:32"
+        },
+        {
+          "name": "b",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Pure"
+      ],
+      "effects": [
+        "Pure"
+      ],
+      "constraints": [
+        "Equal(0,1)"
+      ],
+      "semantics": "(Shl 32 (Var 32 \"a\") (Var 32 \"b\"))"
+    },
+    {
+      "name": "lshr",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "a",
+          "type": "int:32"
+        },
+        {
+          "name": "b",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Pure"
+      ],
+      "effects": [
+        "Pure"
+      ],
+      "constraints": [
+        "Equal(0,1)"
+      ],
+      "semantics": "(LShr 32 (Var 32 \"a\") (Var 32 \"b\"))"
+    },
+    {
+      "name": "ashr",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "a",
+          "type": "int:32"
+        },
+        {
+          "name": "b",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Pure"
+      ],
+      "effects": [
+        "Pure"
+      ],
+      "constraints": [
+        "Equal(0,1)"
+      ],
+      "semantics": "(AShr 32 (Var 32 \"a\") (Var 32 \"b\"))"
+    },
+    {
+      "name": "neg",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "x",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Pure"
+      ],
+      "effects": [
+        "Pure"
+      ],
+      "constraints": [],
+      "semantics": "(Sub 32 (Const 32 0) (Var 32 \"x\"))"
+    },
+    {
+      "name": "not",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "x",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Pure"
+      ],
+      "effects": [
+        "Pure"
+      ],
+      "constraints": [],
+      "semantics": "(Not 32 (Var 32 \"x\"))"
+    },
+    {
+      "name": "eq",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "a",
+          "type": "int:32"
+        },
+        {
+          "name": "b",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Commutative",
+        "Pure"
+      ],
+      "effects": [
+        "Pure"
+      ],
+      "constraints": [
+        "Equal(0,1)"
+      ],
+      "semantics": "(Eq 32 (Var 32 \"a\") (Var 32 \"b\"))"
+    },
+    {
+      "name": "ne",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "a",
+          "type": "int:32"
+        },
+        {
+          "name": "b",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Commutative",
+        "Pure"
+      ],
+      "effects": [
+        "Pure"
+      ],
+      "constraints": [
+        "Equal(0,1)"
+      ],
+      "semantics": "(Ne 32 (Var 32 \"a\") (Var 32 \"b\"))"
+    },
+    {
+      "name": "ult",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "a",
+          "type": "int:32"
+        },
+        {
+          "name": "b",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Pure"
+      ],
+      "effects": [
+        "Pure"
+      ],
+      "constraints": [
+        "Equal(0,1)"
+      ],
+      "semantics": "(ULT 32 (Var 32 \"a\") (Var 32 \"b\"))"
+    },
+    {
+      "name": "ule",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "a",
+          "type": "int:32"
+        },
+        {
+          "name": "b",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Pure"
+      ],
+      "effects": [
+        "Pure"
+      ],
+      "constraints": [
+        "Equal(0,1)"
+      ],
+      "semantics": "(ULE 32 (Var 32 \"a\") (Var 32 \"b\"))"
+    },
+    {
+      "name": "ugt",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "a",
+          "type": "int:32"
+        },
+        {
+          "name": "b",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Pure"
+      ],
+      "effects": [
+        "Pure"
+      ],
+      "constraints": [
+        "Equal(0,1)"
+      ],
+      "semantics": "(UGT 32 (Var 32 \"a\") (Var 32 \"b\"))"
+    },
+    {
+      "name": "uge",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "a",
+          "type": "int:32"
+        },
+        {
+          "name": "b",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Pure"
+      ],
+      "effects": [
+        "Pure"
+      ],
+      "constraints": [
+        "Equal(0,1)"
+      ],
+      "semantics": "(UGE 32 (Var 32 \"a\") (Var 32 \"b\"))"
+    },
+    {
+      "name": "slt",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "a",
+          "type": "int:32"
+        },
+        {
+          "name": "b",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Pure"
+      ],
+      "effects": [
+        "Pure"
+      ],
+      "constraints": [
+        "Equal(0,1)"
+      ],
+      "semantics": "(SLT 32 (Var 32 \"a\") (Var 32 \"b\"))"
+    },
+    {
+      "name": "sle",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "a",
+          "type": "int:32"
+        },
+        {
+          "name": "b",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Pure"
+      ],
+      "effects": [
+        "Pure"
+      ],
+      "constraints": [
+        "Equal(0,1)"
+      ],
+      "semantics": "(SLE 32 (Var 32 \"a\") (Var 32 \"b\"))"
+    },
+    {
+      "name": "sgt",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "a",
+          "type": "int:32"
+        },
+        {
+          "name": "b",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Pure"
+      ],
+      "effects": [
+        "Pure"
+      ],
+      "constraints": [
+        "Equal(0,1)"
+      ],
+      "semantics": "(SGT 32 (Var 32 \"a\") (Var 32 \"b\"))"
+    },
+    {
+      "name": "sge",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "a",
+          "type": "int:32"
+        },
+        {
+          "name": "b",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Pure"
+      ],
+      "effects": [
+        "Pure"
+      ],
+      "constraints": [
+        "Equal(0,1)"
+      ],
+      "semantics": "(SGE 32 (Var 32 \"a\") (Var 32 \"b\"))"
+    },
+    {
+      "name": "zext",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "x",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:64"
+        }
+      ],
+      "traits": [
+        "Pure"
+      ],
+      "effects": [
+        "Pure"
+      ],
+      "constraints": [],
+      "semantics": "(Zext 64 (Var 32 \"x\"))"
+    },
+    {
+      "name": "sext",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "x",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:64"
+        }
+      ],
+      "traits": [
+        "Pure"
+      ],
+      "effects": [
+        "Pure"
+      ],
+      "constraints": [],
+      "semantics": "(Sext 64 (Var 32 \"x\"))"
+    },
+    {
+      "name": "trunc",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "x",
+          "type": "int:64"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Pure"
+      ],
+      "effects": [
+        "Pure"
+      ],
+      "constraints": [],
+      "semantics": "(Trunc 32 (Var 64 \"x\"))"
+    },
+    {
+      "name": "bitcast",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "x",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Pure"
+      ],
+      "effects": [
+        "Pure"
+      ],
+      "constraints": [],
+      "semantics": "(Bitcast 32 (Var 32 \"x\"))"
+    },
+    {
+      "name": "select",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "cond",
+          "type": "bool"
+        },
+        {
+          "name": "t",
+          "type": "int:32"
+        },
+        {
+          "name": "f",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Pure"
+      ],
+      "effects": [
+        "Pure"
+      ],
+      "constraints": [],
+      "semantics": "(Select 32 (Var 1 \"cond\") (Var 32 \"t\") (Var 32 \"f\"))"
+    },
+    {
+      "name": "const",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "value",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Pure",
+        "Terminating"
+      ],
+      "effects": [
+        "Pure"
+      ],
+      "constraints": [],
+      "semantics": "(Var 32 \"value\")"
+    },
+    {
+      "name": "udiv",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "a",
+          "type": "int:32"
+        },
+        {
+          "name": "b",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Terminating"
+      ],
+      "effects": [
+        "MayTrap"
+      ],
+      "constraints": [
+        "Equal(0,1)"
+      ],
+      "semantics": "(UDiv 32 (Var 32 \"a\") (Var 32 \"b\"))"
+    },
+    {
+      "name": "urem",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "a",
+          "type": "int:32"
+        },
+        {
+          "name": "b",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Terminating"
+      ],
+      "effects": [
+        "MayTrap"
+      ],
+      "constraints": [
+        "Equal(0,1)"
+      ],
+      "semantics": "(URem 32 (Var 32 \"a\") (Var 32 \"b\"))"
+    },
+    {
+      "name": "sdiv",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "a",
+          "type": "int:32"
+        },
+        {
+          "name": "b",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Terminating"
+      ],
+      "effects": [
+        "MayTrap"
+      ],
+      "constraints": [
+        "Equal(0,1)"
+      ],
+      "semantics": "(SDiv 32 (Var 32 \"a\") (Var 32 \"b\"))"
+    },
+    {
+      "name": "srem",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "a",
+          "type": "int:32"
+        },
+        {
+          "name": "b",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Terminating"
+      ],
+      "effects": [
+        "MayTrap"
+      ],
+      "constraints": [
+        "Equal(0,1)"
+      ],
+      "semantics": "(SRem 32 (Var 32 \"a\") (Var 32 \"b\"))"
+    },
+    {
+      "name": "load",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "addr",
+          "type": "int:32"
+        }
+      ],
+      "results": [
+        {
+          "name": "r",
+          "type": "int:32"
+        }
+      ],
+      "traits": [
+        "Terminating"
+      ],
+      "effects": [
+        "ReadsMemory",
+        "MayTrap"
+      ],
+      "constraints": [],
+      "semantics": "(Load 32 (Var 32 \"addr\"))"
+    },
+    {
+      "name": "store",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        {
+          "name": "addr",
+          "type": "int:32"
+        },
+        {
+          "name": "val",
+          "type": "int:32"
+        }
+      ],
+      "results": [],
+      "traits": [
+        "Terminating"
+      ],
+      "effects": [
+        "WritesMemory"
+      ],
+      "constraints": [],
+      "semantics": "(Store 0 (Var 32 \"addr\") (Var 32 \"val\"))"
+    },
+    {
+      "name": "trap",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [],
+      "results": [],
+      "traits": [
+        "Terminating"
+      ],
+      "effects": [
+        "MayTrap"
+      ],
+      "constraints": [],
+      "semantics": "(Trap 0)"
+    }
+  ]
+}

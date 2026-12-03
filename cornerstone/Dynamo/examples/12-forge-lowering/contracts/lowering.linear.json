@@ -1,0 +1,121 @@
+{
+  "protocol": "dynamo.lowering-contract/v1",
+  "version": "1.0.0",
+  "source": "mirth",
+  "target": "stackvm",
+  "source_representation": "linear",
+  "target_representation": "stack_vm",
+  "description": "Lower linear three-address code to the stack-VM IR. Value semantics are shared; stack discipline is a separate declarative contract (stack_effects.json).",
+  "mapping": [
+    {
+      "source": "add",
+      "target": "add",
+      "correspondence": "identity"
+    },
+    {
+      "source": "sub",
+      "target": "sub",
+      "correspondence": "identity"
+    },
+    {
+      "source": "mul",
+      "target": "mul",
+      "correspondence": "identity"
+    },
+    {
+      "source": "and",
+      "target": "and",
+      "correspondence": "identity"
+    },
+    {
+      "source": "or",
+      "target": "or",
+      "correspondence": "identity"
+    },
+    {
+      "source": "xor",
+      "target": "xor",
+      "correspondence": "identity"
+    },
+    {
+      "source": "shl",
+      "target": "shl",
+      "correspondence": "identity"
+    },
+    {
+      "source": "lshr",
+      "target": "lshr",
+      "correspondence": "identity"
+    },
+    {
+      "source": "ashr",
+      "target": "ashr",
+      "correspondence": "identity"
+    },
+    {
+      "source": "neg",
+      "target": "neg",
+      "correspondence": "identity"
+    },
+    {
+      "source": "not",
+      "target": "not",
+      "correspondence": "identity"
+    },
+    {
+      "source": "eq",
+      "target": "eq",
+      "correspondence": "identity"
+    },
+    {
+      "source": "ne",
+      "target": "ne",
+      "correspondence": "identity"
+    },
+    {
+      "source": "ult",
+      "target": "ult",
+      "correspondence": "identity"
+    },
+    {
+      "source": "slt",
+      "target": "slt",
+      "correspondence": "identity"
+    },
+    {
+      "source": "zext",
+      "target": "zext",
+      "correspondence": "identity"
+    },
+    {
+      "source": "trunc",
+      "target": "trunc",
+      "correspondence": "identity"
+    },
+    {
+      "source": "select",
+      "target": "select",
+      "correspondence": "identity"
+    },
+    {
+      "source": "const",
+      "target": "const",
+      "correspondence": "identity"
+    },
+    {
+      "source": "load",
+      "target": "load",
+      "correspondence": "identity"
+    },
+    {
+      "source": "store",
+      "target": "store",
+      "correspondence": "identity"
+    },
+    {
+      "source": "trap",
+      "target": "trap",
+      "correspondence": "identity"
+    }
+  ]
+}

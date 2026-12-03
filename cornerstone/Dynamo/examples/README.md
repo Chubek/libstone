@@ -23,6 +23,45 @@ schema-governed contracts and a README that says which Pebbles it binds to.
 | 06 | [06-smt-superopt](06-smt-superopt/README.md) | `linear` | proof, synthesis | Bounded CEGIS search with equivalence obligations and a cost objective. |
 | 07 | [07-register-memory-calls](07-register-memory-calls/README.md) | `register_vm` | — | Fixed initialized i64 cells, internal calls and recursion with bounded execution. |
 | 08 | [08-stack-memory-calls](08-stack-memory-calls/README.md) | `stack_vm` | — | Fixed initialized i32 cells, internal calls and recursion with private operand stacks. |
+| 09 | [09-wave-dialect](09-wave-dialect/README.md) | `wave` (custom) | analysis, rewrite, proof, synthesis | A previously-unsupported predicated-dataflow IR added **using only public semantic declarations**; acquires interpretation, analysis, rewriting, proof and synthesis, plus verified lowering to a distinct linear IR. |
+| 10 | [10-forge-ir](10-forge-ir/README.md) | `forge` (custom) | analysis, rewrite, proof, synthesis | The sizable **Forge** core IR: a 34-operation typed integer core defined by one public declaration, driven by every facet engine. |
+| 11 | [11-forge-facets](11-forge-facets/README.md) | `forgeopt` (custom) | analysis, rewrite, proof, synthesis, pipeline | The Forge **data plane**: five schema-governed facet + pipeline contracts, including an executed dependency-aware schedule. |
+| 12 | [12-forge-lowering](12-forge-lowering/README.md) | `forgelower` (custom) | analysis, rewrite, proof, synthesis | The Forge **three-level IR stack** (graph/SSA → linear → stack VM) with typed lowering contracts, proof-grade certificates and a bidirectional lift round trip. |
+
+## The Forge worked project (examples 10–12)
+
+`10-forge-ir`, `11-forge-facets` and `12-forge-lowering` together form **one
+sizable, coherent project** — a realistic multi-level retargetable IR/toolchain
+specification — rather than three unrelated mini-examples:
+
+- **`10-forge-ir/forge.sem.json`** is a 34-operation `dynamo.semantic-model/v1`
+  declaration (arithmetic, logic, shifts, comparisons, conversions, selection,
+  trapping division, memory, control). It is the single authoritative control
+  plane consumed by every downstream engine.
+- **`11-forge-facets/contracts/`** holds the data plane: analysis, rewrite, proof,
+  synthesis and pipeline contracts, each paired with a governing `*.schema.json`
+  (so `dynamo check` passes). The `pipeline.json` schedule is additionally
+  executed by the test below.
+- **`12-forge-lowering/`** declares two further, genuinely distinct IR
+  representations (`mirth` linear, `stackvm` stack VM) plus typed lowering
+  contracts for both hops (`forge → mirth → stackvm`) and a declarative stack-
+  effect contract.
+
+Unlike the earlier illustrative Lua facets, these examples have **executable
+evidence**: `dynamo semantic <file>` reports each canonical model, and
+`host/tests/forge_examples_test.cpp` loads the declarations and drives A01–A11
+(validation, C11 generation, ingest, interpretation, analysis, rewriting, proof,
+synthesis, verified multi-level lowering + lift, pipeline execution and fuzzing)
+over the same model. `host/tests/forge_examples_cli.py` exercises the driver verb
+against all three declarations. `dynamo check` passes on all three project dirs.
+
+What is **declarative / illustrative** (stated honestly in each README): the
+CCAMR Lua facet files are companion declarations (not executable callbacks), and
+the data-plane contracts are schema-validated documents (not executed programs;
+`pipeline.json` is the one that is also executed by the C++ test). Native/binary
+decoding is NOT claimed (see
+[../docs/16-binary-lifting-and-lowering-scope.md](../docs/16-binary-lifting-and-lowering-scope.md)).
+Benchmarking remains opt-in.
 
 ## The common skeleton
 

@@ -1,0 +1,25 @@
+{
+  "protocol": "dynamo.invariants/v1",
+  "invariants": [
+    {
+      "name": "single_assignment",
+      "kind": "structural"
+    },
+    {
+      "name": "dominance",
+      "kind": "structural"
+    },
+    {
+      "name": "type_consistency",
+      "kind": "type"
+    },
+    {
+      "name": "width_bounds",
+      "kind": "width"
+    },
+    {
+      "name": "definedness",
+      "kind": "effect"
+    }
+  ]
+}

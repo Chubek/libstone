@@ -1,0 +1,30 @@
+schema = "dynamo.ir/v1"
+name = "forgelower"
+version = "1.0.0"
+description = "Forge multi-level lowering: graph/SSA -> linear three-address -> stack VM, with typed lowering contracts and certificate gates."
+
+[ir]
+kind = "forgelower"
+profile = "facets/semantic.forgelower.lua"
+
+[abi]
+header = "forgelower.h"
+binding = "tourchstone/xbind"
+
+[control_plane]
+entry = "facets/semantic.forgelower.lua"
+serialisation = ["sexp", "json", "yaml"]
+
+[data_plane]
+schemas = "contracts/*.schema.json"
+documents = "contracts/*"
+
+[facets]
+analysis = ["facets/semantic.forgelower.lua"]
+rewrite = ["facets/semantic.forgelower.lua"]
+proof = ["facets/semantic.forgelower.lua"]
+synthesis = ["facets/semantic.forgelower.lua"]
+
+[benchmark]
+enabled = false
+profile = "dynamo"

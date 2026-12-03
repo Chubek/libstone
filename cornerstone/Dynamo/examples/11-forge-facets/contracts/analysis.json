@@ -1,0 +1,25 @@
+{
+  "protocol": "dynamo.analysis/v1",
+  "domain": "ConstantValue",
+  "direction": "forward",
+  "solver": "sparse_worklist",
+  "lattices": [
+    "Constant",
+    "Interval",
+    "KnownBits"
+  ],
+  "transfers": [
+    {
+      "op": "add",
+      "rule": "Constant(a) +% Constant(b) => Constant(a+b mod 2^32)"
+    },
+    {
+      "op": "and",
+      "rule": "known-bits meet of operands"
+    },
+    {
+      "op": "select",
+      "rule": "join of the taken and not-taken branches"
+    }
+  ]
+}

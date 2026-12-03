@@ -88,6 +88,12 @@ verifier-gated synthesis, bidirectional lifting, canonical declaration ingest,
 and a precise native-decoding scope doc. Post-merge verification: fresh CMake
 build OK, **57/57 CTest targets pass** (51 + 5 new standalone + 1 CLI), all new
 tests clean under ASan/UBSan, `dynamo check examples/09-wave-dialect` passes.
+A sizable multi-part worked project lives in
+[examples/10-forge-ir](examples/10-forge-ir/README.md),
+[11-forge-facets](examples/11-forge-facets/README.md) and
+[12-forge-lowering](examples/12-forge-lowering/README.md) (a 34-operation IR,
+full facet/pipeline contracts and a verified three-level lowering stack, all
+driven by public declarations — see [examples/README.md](examples/README.md)).
 `dynamo.ir/v1`, all
 existing public header signatures and every driver verb are preserved (ADR-005).
 Benchmarking remains opt-in ([Benchmarking](#benchmarking)).

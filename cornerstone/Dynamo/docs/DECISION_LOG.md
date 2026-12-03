@@ -135,3 +135,29 @@ Post-merge verification (A00): fresh `cmake` build OK (incl. `dynamo-semantic`);
 tests ASan/UBSan-clean; existing 51 targets + `integration_demo` 39/39 +
 `dynamo.ir/v1` unchanged. Persistent evidence: [FINAL_REPORT.md](FINAL_REPORT.md)
 §8 and [IMPLEMENTATION_MATRIX.md](IMPLEMENTATION_MATRIX.md).
+
+## Sizable worked project — Forge examples (A00, 2026-12-03)
+
+Decision: exercise the framework at realistic scale with **one coherent project
+across several example directories** (`examples/10-forge-ir`,
+`examples/11-forge-facets`, `examples/12-forge-lowering`), rather than more tiny
+mini-examples. All are driven by public `dynamo.semantic-model/v1` declarations
+and `dynamo.ir/v1` manifests with paired data-plane contracts.
+
+- `10-forge-ir/forge.sem.json`: a 34-operation typed integer core IR (single
+  authoritative control plane).
+- `11-forge-facets/`: five schema-governed facet/pipeline contracts (data plane).
+- `12-forge-lowering/`: a three-level graph/SSA → linear → stack-VM IR stack with
+  typed lowering contracts and a bidirectional lift round trip.
+
+Decision: examples must carry **executable evidence**, not just illustrations.
+`host/tests/forge_examples_test.cpp` (29/29, ASan/UBSan-clean) drives A01–A11
+over the declarations; `host/tests/forge_examples_cli.py` exercises the
+`dynamo semantic` verb; `dynamo check` passes on all three project dirs.
+Facet Lua companions and data-plane contracts are honestly labelled declarative
+/ validated-documents; native binary decoding is NOT claimed.
+
+Post-merge verification: fresh build **59/59 CTest PASS** (57 + 2 new targets),
+`dynamo.ir/v1` and all existing interfaces unchanged. Persistent evidence:
+[FINAL_REPORT.md](FINAL_REPORT.md) §9, [IMPLEMENTATION_MATRIX.md](IMPLEMENTATION_MATRIX.md),
+[examples/README.md](../examples/README.md).

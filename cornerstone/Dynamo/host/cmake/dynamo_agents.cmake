@@ -71,6 +71,7 @@ set(DYNAMO_AGENT_TESTS
   synthesis_discharge_test # W2 verifier-gated synthesis
   lowering_ext_test        # W3 bidirectional lift + richer correspondences
   ccamr_ext_test           # W3 canonical .sem.json ingest
+  forge_examples_test      # A00 sizable Forge worked-project integration test
 )
 
 # A00 post-merge finalization: the demonstrations and the W1/W3 tests read the
@@ -78,6 +79,9 @@ set(DYNAMO_AGENT_TESTS
 # argv[1] from CTest (CTest runs from the build dir, where the relative default
 # would not resolve), and bake the same path as a compile-time fallback macro.
 set(_dynamo_example_dir "${DYNAMO_AGENT_TESTS_DIR}/../examples/09-wave-dialect")
+# The Forge worked project (examples 10-12) spans several directories; tests
+# locate them through the examples/ root baked in as DYNAMO_EXAMPLES_DIR.
+set(_dynamo_examples_root "${DYNAMO_AGENT_TESTS_DIR}/../examples")
 
 # Stems whose test accepts the example directory as argv[1]. All other standalone
 # tests take no arguments (passing none is harmless).
@@ -104,8 +108,12 @@ if(BUILD_TESTING)
           "${DYNAMO_AGENT_TESTS_DIR}/include")
         target_compile_features(${_stem} PRIVATE cxx_std_20)
         target_compile_definitions(${_stem} PRIVATE
-          DYNAMO_EXAMPLE_DIR="${_dynamo_example_dir}")
-        if(_stem IN_LIST _dynamo_example_stems)
+          DYNAMO_EXAMPLE_DIR="${_dynamo_example_dir}"
+          DYNAMO_EXAMPLES_DIR="${_dynamo_examples_root}")
+        if(_stem STREQUAL "forge_examples_test")
+          add_test(NAME dynamo.agent.${_stem}
+                   COMMAND ${_stem} "${_dynamo_examples_root}")
+        elseif(_stem IN_LIST _dynamo_example_stems)
           add_test(NAME dynamo.agent.${_stem}
                    COMMAND ${_stem} "${_dynamo_example_dir}")
         else()
@@ -122,5 +130,14 @@ if(BUILD_TESTING)
              COMMAND "${Python3_EXECUTABLE}" "${DYNAMO_AGENT_TESTS_DIR}/tests/semantic_cli.py"
                      "${dynamo_driver}" "$<TARGET_FILE:dynamo-semantic>"
                      "${_dynamo_example_dir}")
+  endif()
+
+  # A00 sizable Forge worked-project CLI test: `dynamo semantic` on every public
+  # declaration in examples 10-12.
+  if(TARGET dynamo-semantic AND EXISTS "${DYNAMO_AGENT_TESTS_DIR}/tests/forge_examples_cli.py")
+    add_test(NAME dynamo.forge-examples-cli
+             COMMAND "${Python3_EXECUTABLE}" "${DYNAMO_AGENT_TESTS_DIR}/tests/forge_examples_cli.py"
+                     "${dynamo_driver}" "$<TARGET_FILE:dynamo-semantic>"
+                     "${_dynamo_examples_root}")
   endif()
 endif()

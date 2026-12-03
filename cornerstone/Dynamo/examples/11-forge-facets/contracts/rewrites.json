@@ -1,0 +1,29 @@
+{
+  "protocol": "dynamo.rewrites/v1",
+  "rules": [
+    {
+      "name": "add_zero",
+      "pattern": "(Add 32 $x (Const 32 0))",
+      "replacement": "$x",
+      "guard": "true"
+    },
+    {
+      "name": "mul_one",
+      "pattern": "(Mul 32 $x (Const 32 1))",
+      "replacement": "$x",
+      "guard": "true"
+    },
+    {
+      "name": "sub_self",
+      "pattern": "(Sub 32 $x $x)",
+      "replacement": "(Const 32 0)",
+      "guard": "true"
+    },
+    {
+      "name": "and_self",
+      "pattern": "(And 32 $x $x)",
+      "replacement": "$x",
+      "guard": "true"
+    }
+  ]
+}
