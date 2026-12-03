@@ -223,7 +223,9 @@ int main(int argc, char **argv) {
             }
             return a;
         });
-    ck(run.ok, "A10 pipeline executes deterministically with a valid certificate");
+    ck(!run.ok, "A10 REFUSES legacy self-hashed certificate authorization (F-1)");
+    ck(!run.authorization_established,
+       "A10 never reports legacy authorization as established");
 
     // ---- A11 property/fuzz correctness ------------------------------------
     ck(a11::fuzz_semantics(50, budget).failed == 0,

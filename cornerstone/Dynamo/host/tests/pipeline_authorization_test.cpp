@@ -698,8 +698,7 @@ int main() {
       return a;
     };
     PipelineRun lr = execute(lp, runner);
-    check(lr.ok, "J1 DEFECT F-1 confirmed: legacy execute() accepts verified==true "
-                 "as authorization (unsafe, frozen by existing tests)");
+    check(!lr.ok, "J1 legacy execute() refuses verified==true as authorization (F-1 fixed)");
     check(!lr.authorization_established,
           "J2 legacy run reports authorization_established == false");
     check(has_diag([&] { strict::StrictRun s; for (auto &d : lr.diagnostics) s.diagnostics.push_back(d); return s; }(),
@@ -723,9 +722,10 @@ int main() {
       return c.to_json();
     }();
     std::string why;
-    check(certificate_ok(selfhash, why),
-          "J4 DEFECT F-1 confirmed: legacy certificate_ok() accepts a self-hashed "
-          "certificate that proves nothing");
+    check(!certificate_ok(selfhash, why),
+          "J4 legacy certificate_ok() refuses a self-hashed certificate (F-1 fixed)");
+    check(why.find("F-1") != std::string::npos,
+          "J4b the refusal names the fail-closed reason");
 
     Params p = ok;
     p.cert_payload = selfhash.payload_json;

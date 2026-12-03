@@ -51,11 +51,16 @@ static Artifact simple_runner(const Stage& s, const std::map<std::string,Artifac
 static Pipeline happy_pipeline() {
   Pipeline p;
   p.name = "happy";
+  // Execution mechanics (order, artifacts, determinism, invalidation). This
+  // fixture intentionally declares no required certificate: proof-required
+  // stages are refused by the legacy executor (defect F-1) and authorized only
+  // through a10::strict::execute_strict, covered by
+  // pipeline_authorization_test.
   p.stages = {
     Stage{"ingest","ingest",{},{"model"},""},
     Stage{"analyze","analysis",{"model"},{"facts"},""},
     Stage{"prove","proof",{"facts"},{"certificate:x"},""},
-    Stage{"rewrite","rewrite",{"model","facts"},{"program"},"certificate:x"},
+    Stage{"rewrite","rewrite",{"model","facts"},{"program"},""},
     Stage{"lower","lowering",{"program"},{"lowered"},""}
   };
   return p;
@@ -230,10 +235,19 @@ int main() {
           "no unverified transformation propagates (program not produced)");
   }
 
-  // (I) real, independently-checkable certificates via the versioned contract
+  // (I) legacy authorization can never establish a proof (defect F-1).
+  // A matching self-hash, a matching protocol and a proof-grade verdict are all
+  // producer-controlled metadata; none is an independently checked discharge.
+  // Every such pipeline is refused and directed to the strict executor, whose
+  // acceptance is covered by pipeline_authorization_test.
   {
-    check(execute(cert_pipeline(), cert_runner(make_cert_json(Verdict::Proved, false, "dynamo.certificate/v1"))).ok,
-          "valid/verified certificate is accepted");
+    PipelineRun r = execute(cert_pipeline(),
+                            cert_runner(make_cert_json(Verdict::Proved, false, "dynamo.certificate/v1")));
+    check(!r.ok, "legacy execute refuses a self-hashed 'proved' certificate (F-1)");
+    check(!r.authorization_established,
+          "legacy run never reports authorization as established");
+    check(!r.artifacts.count("program"),
+          "refused legacy authorization produces no transform artifact");
     check(!execute(cert_pipeline(), cert_runner(make_cert_json(Verdict::Proved, true, "dynamo.certificate/v1"))).ok,
           "tampered certificate (bad evidence) is refused");
     check(!execute(cert_pipeline(), cert_runner(make_cert_json(Verdict::Proved, false, "dynamo.certificate/v2"))).ok,

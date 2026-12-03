@@ -187,25 +187,20 @@ inline PipelineRun execute(
     std::vector<EntityId> ih;
     for (const auto& n : s.needs) ih.push_back(avail.at(n).hash);
     if (!s.requires_cert.empty()) {
-      std::vector<const Artifact*> matches;
-      for (const auto& kv : avail)
-        if (detail::sw(kv.second.id, s.requires_cert)) matches.push_back(&kv.second);
-      if (matches.empty()) return fail("stage " + id + " requires certificate " + s.requires_cert + " but none is present; refused");
-      const Artifact* chosen = nullptr; std::string reason;
-      for (const Artifact* a : matches) {
-        std::string w; if (detail::cert_ok(*a, w)) { chosen = a; break; } reason = w;
-      }
-      if (!chosen) return fail("stage " + id + " requires a VERIFIED, independently-checkable certificate " + s.requires_cert + "; refused (" + reason + ")");
-      // DEFECT F-1 (W06): this acceptance rests on `Artifact.verified`, an
-      // id-PREFIX match and/or a certificate whose evidence is a hash of its own
-      // fields. None of these is an independently checked proof. Kept for
-      // published-behaviour compatibility, but stated loudly and NOT reported as
-      // authorization (`authorization_established` stays false).
-      run.diagnostics.push_back(
-          "stage " + id + " legacy authorization via '" + chosen->id +
-          "': verified flag / id-prefix match / self-hashed evidence is NOT a proof "
-          "(defect F-1); use strict::execute_strict for authorization");
-      ih.push_back(chosen->hash);
+      // FAIL CLOSED (defect F-1, corrective round). A stage that declares a
+      // required certificate is a proof-required transition. The legacy
+      // executor has no way to establish one: `Artifact.verified` is a producer
+      // self-report, an identifier prefix is not evidence, and the legacy
+      // Certificate's `evidence` is a hash of fields the certificate itself
+      // supplies. None of these is an independently checked proof, so the stage
+      // is refused outright. Authorize such pipelines through
+      // a10::strict::execute_strict with a replayable, obligation-bound
+      // certificate.
+      return fail("stage " + id + " declares requires='" + s.requires_cert +
+                  "'; legacy pipeline authorization cannot establish an "
+                  "independently checked proof (defect F-1); use "
+                  "a10::strict::execute_strict with a replayable certificate; "
+                  "refused");
     }
     std::string fp = detail::fprint(ih);
     Artifact out;
@@ -225,14 +220,22 @@ inline PipelineRun execute(
 }
 
 inline bool certificate_ok(const Artifact& a, std::string& why) {
-  return detail::cert_ok(a, why);
+  // FAIL CLOSED (defect F-1). The legacy predicate answers "is this artifact
+  // marked verified / does its self-hash match", which is producer self-report,
+  // not an independently checked proof. It therefore never authorizes.
+  (void)a;
+  why = "legacy certificate_ok() cannot establish a proof (defect F-1); use "
+        "a10::strict replay bound to the exact obligation";
+  return false;
 }
 
 // ==========================================================================
 // W06 CORRECTIVE ROUND -- fail-closed pipeline authorization
-// (instructions 38-41, 69). Everything below is ADDITIVE: `parse_pipeline`,
-// `execute`, `topo_order`, `has_cycle` and `certificate_ok` above keep their
-// published behaviour byte-for-byte.
+// (instructions 38-41, 69). Everything below is ADDITIVE, except that the
+// legacy `execute` and `certificate_ok` now FAIL CLOSED for proof-required
+// stages: they refuse rather than accept a producer self-report (defect F-1).
+// `parse_pipeline`, `topo_order` and `has_cycle` keep their published
+// behaviour.
 //
 // ---------------------------------------------------------------------------
 // DEFECT F-1 (audited in the existing public path; see reports/W06.md)

@@ -229,7 +229,13 @@ int main(int argc, char **argv) {
         return a;
     };
     auto run = a10::execute(pl, cert_runner);
-    ck(run.ok, "A10 pipeline executes deterministically with a valid certificate");
+    // DEFECT F-1: this certificate is a self-hash over producer-supplied fields,
+    // so the legacy executor must refuse it. Proof-required pipelines are only
+    // authorized by a10::strict::execute_strict with a replayable certificate
+    // bound to the exact obligation. See pipeline_authorization_test.
+    ck(!run.ok, "A10 REFUSES legacy self-hashed certificate authorization (F-1)");
+    ck(!run.authorization_established,
+       "A10 never reports legacy authorization as established");
 
     // ---- A11 property/fuzz/differential correctness -----------------------
     ck(a11::fuzz_semantics(50, budget).failed == 0,

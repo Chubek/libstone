@@ -1239,21 +1239,13 @@ inline EvalResult eval_impl(const SemExpr &e,
         const unsigned rw = (e.width == 0) ? 1u : e.width; // result/predicate width
         switch (e.op) {
         case Op::Add: case Op::Sub: case Op::Mul: case Op::And: case Op::Or:
-        case Op::Xor:
+        case Op::Xor: case Op::Shl: case Op::LShr: case Op::AShr:
         case Op::UDiv: case Op::URem: case Op::SDiv: case Op::SRem:
+            // Shifts use the operation width (`ow`, the node width for a
+            // well-formed node) as the saturation threshold; a narrower
+            // operand is zero-extended to it like every other binary op
+            // (docs/17 §13). This makes shl(1:i8, 8:i16) == 0x100 at width 16.
             return bin(av, bv, ow);
-        case Op::Shl: case Op::LShr: case Op::AShr: {
-            // The shift threshold is the SHIFTED VALUE's width (docs/17 §5),
-            // not the shift amount's width and not blindly the node width. The
-            // amount is used as an unsigned value; values >= the shifted width
-            // saturate. The result is presented at the node width.
-            unsigned sw = a.value.width ? a.value.width : (e.width ? e.width : 64);
-            const std::uint64_t sv = a.value.bits & mask_of(sw);
-            EvalResult r = bin(sv, b.value.bits, sw);
-            if (r.defined && e.width && e.width != sw)
-                return defined(r.value.bits, e.width);
-            return r;
-        }
         case Op::Eq: return defined(av == bv ? 1 : 0, rw);
         case Op::Ne: return defined(av != bv ? 1 : 0, rw);
         case Op::ULT: return defined(av < bv ? 1 : 0, rw);
