@@ -1,0 +1,6 @@
+; After MuLL checks and unboxes operands, select catalog operations for binary64.
+; (select PATTERN CATALOG-OP (VARIABLES-IN-OPERAND-ORDER) COST)
+(select (number-add ?left ?right) add (?left ?right) 1)
+(select (number-sub ?left ?right) sub (?left ?right) 1)
+(select (number-mul ?left ?right) mul (?left ?right) 1)
+(select (number-div ?left ?right) div (?left ?right) 1)

@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+bin_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+if [[ -f "$bin_dir/../cli/mull.py" ]]; then
+    driver="$bin_dir/../cli/mull.py"
+elif [[ -f "$bin_dir/mull.py" ]]; then
+    driver="$bin_dir/mull.py"
+else
+    driver="$bin_dir/@MULL_DRIVER_FROM_BIN@"
+fi
+exec "${PYTHON:-python3}" "$driver" "$@"

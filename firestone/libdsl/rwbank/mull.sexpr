@@ -1,0 +1,34 @@
+; Directed MuLL AST reductions. Run language validation before reduction.
+; Short-circuit operators return operand values and evaluate only the chosen
+; right operand. Preserve evaluation of every operand that can have effects.
+; Do not reassociate arithmetic: MuLL numbers use finite IEEE binary64.
+(rewrite true-and
+  (binary "and" (names) ?site (literal "true" (names) ?left) ?right)
+  ?right)
+(rewrite false-and
+  (binary "and" (names) ?site (literal "false" (names) ?left) ?right)
+  (literal "false" (names) ?site))
+(rewrite nil-and
+  (binary "and" (names) ?site (literal "nil" (names) ?left) ?right)
+  (literal "nil" (names) ?site))
+(rewrite true-or
+  (binary "or" (names) ?site (literal "true" (names) ?left) ?right)
+  (literal "true" (names) ?site))
+(rewrite false-or
+  (binary "or" (names) ?site (literal "false" (names) ?left) ?right)
+  ?right)
+(rewrite nil-or
+  (binary "or" (names) ?site (literal "nil" (names) ?left) ?right)
+  ?right)
+(rewrite positive-number
+  (unary "+" (names) ?site (number ?value (names) ?origin))
+  (number ?value (names) ?origin))
+(rewrite not-true
+  (unary "not" (names) ?site (literal "true" (names) ?origin))
+  (literal "false" (names) ?site))
+(rewrite not-false
+  (unary "not" (names) ?site (literal "false" (names) ?origin))
+  (literal "true" (names) ?site))
+(rewrite not-nil
+  (unary "not" (names) ?site (literal "nil" (names) ?origin))
+  (literal "true" (names) ?site))

@@ -1,0 +1,49 @@
+// Selected WebAssembly MVP forms from library/archml/wasm.am.
+// This is a typed stack machine, not a register ISA or a complete module encoder.
+arch wasm {
+    word_size = 32;
+    addr_size = 32;
+    endian = little;
+    mode = "wasm32 MVP subset";
+    stack = "typed operand stack";
+    coverage = "selected integer forms, nop, unreachable, drop and select";
+    constants = "canonical single-byte signed LEB128 only: -64..63";
+}
+
+// Generated machine catalog
+machine {"id":"i32.clz","inst":"i32.clz","encoding":"67","pcode":"(wasm-unary clz 32)","constraints":"none"}
+machine {"id":"i32.ctz","inst":"i32.ctz","encoding":"68","pcode":"(wasm-unary ctz 32)","constraints":"none"}
+machine {"id":"i32.popcnt","inst":"i32.popcnt","encoding":"69","pcode":"(wasm-unary popcnt 32)","constraints":"none"}
+machine {"id":"i32.add","inst":"i32.add","encoding":"6a","pcode":"(wasm-bin add 32)","constraints":"none"}
+machine {"id":"i32.sub","inst":"i32.sub","encoding":"6b","pcode":"(wasm-bin sub 32)","constraints":"none"}
+machine {"id":"i32.mul","inst":"i32.mul","encoding":"6c","pcode":"(wasm-bin mul 32)","constraints":"none"}
+machine {"id":"i32.and","inst":"i32.and","encoding":"71","pcode":"(wasm-bin and 32)","constraints":"none"}
+machine {"id":"i32.or","inst":"i32.or","encoding":"72","pcode":"(wasm-bin or 32)","constraints":"none"}
+machine {"id":"i32.xor","inst":"i32.xor","encoding":"73","pcode":"(wasm-bin xor 32)","constraints":"none"}
+machine {"id":"i32.shl","inst":"i32.shl","encoding":"74","pcode":"(wasm-bin shl 32)","constraints":"none"}
+machine {"id":"i32.shr_s","inst":"i32.shr_s","encoding":"75","pcode":"(wasm-bin shr_s 32)","constraints":"none"}
+machine {"id":"i32.shr_u","inst":"i32.shr_u","encoding":"76","pcode":"(wasm-bin shr_u 32)","constraints":"none"}
+machine {"id":"i32.rotl","inst":"i32.rotl","encoding":"77","pcode":"(wasm-bin rotl 32)","constraints":"none"}
+machine {"id":"i32.rotr","inst":"i32.rotr","encoding":"78","pcode":"(wasm-bin rotr 32)","constraints":"none"}
+machine {"id":"i32.const-sleb7","inst":"i32.const {value}","encoding":"4100","pcode":"(wasm-const 32 (read value))","constraints":"Only canonical one-byte signed LEB128 values -64..63; continuation bit fixed zero.","immediate":{"name":"value","bits":7,"signed":true,"min":"-64","max":63,"bit_offset":8}}
+machine {"id":"i32.eqz","inst":"i32.eqz","encoding":"45","pcode":"(wasm-unary eqz 32)","constraints":"none"}
+machine {"id":"i64.clz","inst":"i64.clz","encoding":"79","pcode":"(wasm-unary clz 64)","constraints":"none"}
+machine {"id":"i64.ctz","inst":"i64.ctz","encoding":"7a","pcode":"(wasm-unary ctz 64)","constraints":"none"}
+machine {"id":"i64.popcnt","inst":"i64.popcnt","encoding":"7b","pcode":"(wasm-unary popcnt 64)","constraints":"none"}
+machine {"id":"i64.add","inst":"i64.add","encoding":"7c","pcode":"(wasm-bin add 64)","constraints":"none"}
+machine {"id":"i64.sub","inst":"i64.sub","encoding":"7d","pcode":"(wasm-bin sub 64)","constraints":"none"}
+machine {"id":"i64.mul","inst":"i64.mul","encoding":"7e","pcode":"(wasm-bin mul 64)","constraints":"none"}
+machine {"id":"i64.and","inst":"i64.and","encoding":"83","pcode":"(wasm-bin and 64)","constraints":"none"}
+machine {"id":"i64.or","inst":"i64.or","encoding":"84","pcode":"(wasm-bin or 64)","constraints":"none"}
+machine {"id":"i64.xor","inst":"i64.xor","encoding":"85","pcode":"(wasm-bin xor 64)","constraints":"none"}
+machine {"id":"i64.shl","inst":"i64.shl","encoding":"86","pcode":"(wasm-bin shl 64)","constraints":"none"}
+machine {"id":"i64.shr_s","inst":"i64.shr_s","encoding":"87","pcode":"(wasm-bin shr_s 64)","constraints":"none"}
+machine {"id":"i64.shr_u","inst":"i64.shr_u","encoding":"88","pcode":"(wasm-bin shr_u 64)","constraints":"none"}
+machine {"id":"i64.rotl","inst":"i64.rotl","encoding":"89","pcode":"(wasm-bin rotl 64)","constraints":"none"}
+machine {"id":"i64.rotr","inst":"i64.rotr","encoding":"8a","pcode":"(wasm-bin rotr 64)","constraints":"none"}
+machine {"id":"i64.const-sleb7","inst":"i64.const {value}","encoding":"4200","pcode":"(wasm-const 64 (read value))","constraints":"Only canonical one-byte signed LEB128 values -64..63; continuation bit fixed zero.","immediate":{"name":"value","bits":7,"signed":true,"min":"-64","max":63,"bit_offset":8}}
+machine {"id":"i64.eqz","inst":"i64.eqz","encoding":"50","pcode":"(wasm-unary eqz 64)","constraints":"none"}
+machine {"id":"unreachable","inst":"unreachable","encoding":"00","pcode":"(trap unreachable)","constraints":"none"}
+machine {"id":"nop","inst":"nop","encoding":"01","pcode":"(nop)","constraints":"none"}
+machine {"id":"drop","inst":"drop","encoding":"1a","pcode":"(wasm-drop)","constraints":"none"}
+machine {"id":"select","inst":"select","encoding":"1b","pcode":"(wasm-select)","constraints":"none"}
