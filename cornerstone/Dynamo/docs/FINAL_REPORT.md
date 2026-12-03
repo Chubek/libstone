@@ -84,6 +84,7 @@ Results (A00, merged tree):
 - `ctest`: **51/51 PASS** — 38 pre-existing + 13 new `dynamo.agent.*` targets.
   The existing `dynamo.proof` and `dynamo.synthesis` tests still pass with the
   patched adapters ⇒ backwards compatibility preserved.
+  After the W1–W3 fix round (§8) the same fresh build passes **57/57**.
 - Sanitizer standalone pass (`-fsanitize=undefined,address`): **13/13 clean**, 0
   diagnostics (modular arithmetic, no UB).
 - `integration_demo.cpp`: **39/39 PASS**, warning-free under `-Werror`.
@@ -147,30 +148,65 @@ implementation + docs + report (#90).
 
 ## 7. Honest limitations / genuine blockers (instruction 89)
 
-- **New facets are not wired into the legacy `dynamo` driver CLI verbs.** They
-  are exposed through the header-only C++ library (`ldynamo` include surface),
-  the standalone CTest suite, the `wave` example and `integration_demo.cpp`.
-  All existing verbs are preserved; no new CLI verb was added. This is the one
-  place where "extending documented capabilities" is delivered via library API
-  and tested examples rather than a new driver subcommand.
-- **A02 ingests a fixed, immutable CCAMR-style S-expression projection**, not raw
-  CCAMR Lua execution (the Lua engine remains a documented Pebble binding).
-  Unsupported constructs are rejected explicitly, never approximated.
-- **A06's header-only module generates SMT-LIB2 obligations and classifies
-  verdicts; it does not embed a solver.** Solver-backed discharge remains in the
-  existing `headstone/SMTLIB2` adapter (patched for the truth-table fix).
-- **A07 adopts only candidates proven by structural/canonical reflexivity**;
-  SMT-based equivalence of arbitrary programs remains bounded by the shared
-  budget (instruction 76 honored — no false proofs).
-- **A09 supports NO native/binary decoding.** Archon/Sandstone/yellowstone/
-  limestone/flintstone are documented bindings only; verified lowering operates
-  on already-parsed `SemanticModel`s.
-- The verified lowering proof is **compositional/local** (a finite set of sound
-  canonicalization rules + reflexivity), not a whole-program SMT proof; this is
-  intentional (instruction 79) and honestly scoped.
+A second round of THREE workers (W1–W3, see §8) fixed the actionable items below.
+Only genuine, inherent scope boundaries remain:
+
+- **[FIXED by W1] New facets reachable from the driver CLI.** An additive
+  `dynamo semantic <FILE.sem.json>` verb now reaches the canonical C++ model via a
+  new standalone `dynamo-semantic` binary (`host/include/dynamo/semantic_host.hpp`,
+  `host/src/semantic_tool.cpp`); all existing verbs are preserved.
+- **[FIXED by W3] A02 canonical declaration ingest.** `ingest_semantic_model()`
+  now accepts the public `dynamo.semantic-model/v1` `.sem.json` form directly
+  (immutable, budgeted, capability-gated), in addition to the CCAMR-style
+  projection. Raw CCAMR *Lua execution* remains a documented Pebble binding —
+  executable semantics are recovered from immutable serialised declarations, by
+  design (AGENTS.md §3); unsupported constructs are still rejected explicitly.
+- **[FIXED by W2] A06 interchangeable solver / non-reflexive discharge.**
+  `SolverFn`/`DischargeConfig`/`prove_equivalence_ext` add an interchangeable
+  solver hook (headstone/SMTLIB2 is the supported backend via `adapters/proof.cpp`)
+  plus SOUND compositional canonicalization that discharges non-reflexive
+  equivalences; `discharge_with_solver` maps results through `classify_check`.
+- **[FIXED by W2] A07 verifier-gated synthesis.** `synthesize_ext` can adopt a
+  non-reflexive candidate when an injected proof-grade verifier discharges it,
+  with an independently-checkable certificate; Unknown/timeout never adopted.
+- **[DOCUMENTED by W3] A09 native/binary decoding.** NO native/machine-code/object
+  decoding is claimed; Archon/Sandstone/yellowstone/limestone/flintstone are
+  documented bindings only. `docs/16-binary-lifting-and-lowering-scope.md` states
+  precisely what IS supported (declaration-level semantic lifting/lowering) and
+  what is NOT (instruction 54). W3 also added **bidirectional `lift()`** and
+  compositional memory/state/call/sequence correspondences.
+- The verified lowering proof remains **compositional/local** (sound
+  canonicalization + reflexivity + local effect/definedness obligations), not a
+  whole-program SMT proof; this is intentional (instruction 79) and honestly
+  scoped. W2's solver hook permits injection of a general solver while the
+  standalone modules stay link-free.
 - Decisions in `/dev/shm/dynamo/<run-id>/` are transient; the persistent record
   is `docs/DECISION_LOG.md` + `docs/IMPLEMENTATION_MATRIX.md` in this repo.
 
 No acceptance criterion was left claimed-complete on a stub or placeholder. The
-full build and test suite are green on the merged tree; the items above are
+full build and test suite are green on the merged tree; the remaining items are
 genuine scope boundaries, not broken functionality.
+
+## 8. Fix round — W1, W2, W3 (2026-12-03)
+
+Three isolated workers fixed the §7 actionable limitations additively (no
+existing behavior removed). Details in `docs/DECISION_LOG.md` and
+`docs/IMPLEMENTATION_MATRIX.md`; per-worker evidence in
+`/dev/shm/dynamo/<run-id>/reports/W{1,2,3}.md`.
+
+| Worker | Limitation fixed | Key additions |
+| --- | --- | --- |
+| W1 | driver CLI unreachable | `dynamo semantic` verb, `semantic_host.hpp`, `semantic_tool.cpp`, `semantic_host_test.cpp`, `semantic_cli.py` |
+| W2 | proof solver/reflexivity-only; synthesis reflexivity-only | `proof_engine.hpp`: `SolverFn`/`DischargeConfig`/`canonical_form`/`prove_equivalence_ext`; `synthesis_engine.hpp`: `synthesize_ext`; 2 new tests |
+| W3 | one-way lowering / fixed ingest / native-decoding scope | `lowering.hpp`: `lift()`/`verify_lowering_ext()`; `ccamr_profile.hpp`: `ingest_semantic_model()`; `docs/16-…scope.md`; 2 new tests |
+
+Post-merge verification (A00, merged tree, fresh build):
+- `cmake` configure + full build **OK** (incl. the `dynamo-semantic` executable).
+- `ctest`: **57/57 PASS** — 51 previous + 5 new standalone `dynamo.agent.*` tests
+  (`semantic_host_test`, `proof_discharge_test`, `synthesis_discharge_test`,
+  `lowering_ext_test`, `ccamr_ext_test`) + 1 `dynamo.semantic-cli` CLI test.
+- `dynamo semantic examples/09-wave-dialect/dialect.sem.json` → exit 0, valid
+  `dynamo.semantic-report/v1` JSON (op_count 11, validation_ok true).
+- Sanitizer pass (`-fsanitize=undefined,address`) over all 5 new tests: **clean**.
+- Existing 51 targets, `integration_demo` (39/39), `dynamo.ir/v1` and all public
+  interfaces remain green/unchanged. Mahak benchmarking still opt-in.

@@ -53,10 +53,11 @@ zero from which Dynamo recovers the semantics of a facet.
 Alongside the driver described above, this revision adds a **canonical semantic
 model** layer. The two layers are additive and the existing verbs are unchanged
 ([docs/STATUS.md](docs/STATUS.md)). The new facet engines are exposed through the
-header-only C++ library, a standalone CTest suite, and the `wave` example; they
-are **compiled and executed** in this checkout (51/51 CTest targets pass on a
-fresh build). See [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md) for the full
-evidence-backed release report.
+header-only C++ library, a standalone CTest suite, the `wave` example, and an
+additive `dynamo semantic <FILE.sem.json>` driver verb that reaches the canonical
+model (W1). They are **compiled and executed** in this checkout (**57/57** CTest
+targets pass on a fresh build). See [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md)
+for the full evidence-backed release report.
 
 - `host/include/dynamo/semantic.hpp` is the frozen, authoritative,
   representation-independent `dynamo::sem::SemanticModel`
@@ -81,9 +82,13 @@ evidence-backed release report.
 
 The full cross-engine `integration_demo.cpp` drives every facet over the `wave`
 dialect and demonstrates the verified `wave -> threeaddr` lowering; it passes
-39/39 checks. Post-merge verification: fresh CMake build OK, **51/51 CTest
-targets pass** (38 pre-existing + 13 new), all 13 new tests clean under
-ASan/UBSan, `dynamo check examples/09-wave-dialect` passes. `dynamo.ir/v1`, all
+39/39 checks. A second fix round (W1–W3) added the `dynamo semantic` verb, an
+interchangeable proof solver hook with sound non-reflexive discharge,
+verifier-gated synthesis, bidirectional lifting, canonical declaration ingest,
+and a precise native-decoding scope doc. Post-merge verification: fresh CMake
+build OK, **57/57 CTest targets pass** (51 + 5 new standalone + 1 CLI), all new
+tests clean under ASan/UBSan, `dynamo check examples/09-wave-dialect` passes.
+`dynamo.ir/v1`, all
 existing public header signatures and every driver verb are preserved (ADR-005).
 Benchmarking remains opt-in ([Benchmarking](#benchmarking)).
 

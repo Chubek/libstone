@@ -66,13 +66,23 @@ set(DYNAMO_AGENT_TESTS
   testing_test             # A11 correctness infrastructure
   dialect_demo_test        # A11 wave-dialect demonstration
   integration_demo         # A00 post-merge cross-engine demo (no _test suffix)
+  semantic_host_test       # W1 driver reachability / canonical-model report
+  proof_discharge_test     # W2 solver hook + sound canonicalization
+  synthesis_discharge_test # W2 verifier-gated synthesis
+  lowering_ext_test        # W3 bidirectional lift + richer correspondences
+  ccamr_ext_test           # W3 canonical .sem.json ingest
 )
 
-# A00 post-merge finalization: the two demonstrations read the example
-# declarations/contracts from disk. Pass the absolute example dir as argv[1]
-# from CTest (CTest runs from the build dir, where the relative default would
-# not resolve), and bake the same path as a compile-time fallback macro.
+# A00 post-merge finalization: the demonstrations and the W1/W3 tests read the
+# example declarations/contracts from disk. Pass the absolute example dir as
+# argv[1] from CTest (CTest runs from the build dir, where the relative default
+# would not resolve), and bake the same path as a compile-time fallback macro.
 set(_dynamo_example_dir "${DYNAMO_AGENT_TESTS_DIR}/../examples/09-wave-dialect")
+
+# Stems whose test accepts the example directory as argv[1]. All other standalone
+# tests take no arguments (passing none is harmless).
+set(_dynamo_example_stems
+  integration_demo dialect_demo_test semantic_host_test lowering_ext_test ccamr_ext_test)
 
 if(BUILD_TESTING)
   # Discover candidate sources. We glob *.cpp (not just *_test.cpp) so that
@@ -95,7 +105,7 @@ if(BUILD_TESTING)
         target_compile_features(${_stem} PRIVATE cxx_std_20)
         target_compile_definitions(${_stem} PRIVATE
           DYNAMO_EXAMPLE_DIR="${_dynamo_example_dir}")
-        if(_stem STREQUAL "integration_demo" OR _stem STREQUAL "dialect_demo_test")
+        if(_stem IN_LIST _dynamo_example_stems)
           add_test(NAME dynamo.agent.${_stem}
                    COMMAND ${_stem} "${_dynamo_example_dir}")
         else()
@@ -104,4 +114,13 @@ if(BUILD_TESTING)
       endif()
     endif()
   endforeach()
+
+  # W1 driver-reachability CLI test: `dynamo semantic <FILE.sem.json>` reaches the
+  # canonical C++ model through the standalone dynamo-semantic binary.
+  if(TARGET dynamo-semantic AND EXISTS "${DYNAMO_AGENT_TESTS_DIR}/tests/semantic_cli.py")
+    add_test(NAME dynamo.semantic-cli
+             COMMAND "${Python3_EXECUTABLE}" "${DYNAMO_AGENT_TESTS_DIR}/tests/semantic_cli.py"
+                     "${dynamo_driver}" "$<TARGET_FILE:dynamo-semantic>"
+                     "${_dynamo_example_dir}")
+  endif()
 endif()

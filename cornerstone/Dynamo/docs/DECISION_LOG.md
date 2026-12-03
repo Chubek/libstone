@@ -106,3 +106,32 @@ This is the persistent sign-off record; the transient `/dev/shm/dynamo/<run-id>/
 coordination memory (messages, status, contracts, reports) is not part of the
 repository. Full evidence: [FINAL_REPORT.md](FINAL_REPORT.md) and
 [IMPLEMENTATION_MATRIX.md](IMPLEMENTATION_MATRIX.md).
+
+## Fix-round outcome — W1, W2, W3 (A00, 2026-12-03)
+
+A second round of THREE isolated workers fixed the actionable limitations from
+`docs/FINAL_REPORT.md` §7, additively (no existing behavior removed). All three
+branches merged into `master` with zero conflicts.
+
+- **W1 (driver reachability):** new additive `dynamo semantic <FILE.sem.json>`
+  verb + standalone `dynamo-semantic` binary (`semantic_host.hpp`,
+  `semantic_tool.cpp`) reaching the frozen canonical model. All existing verbs
+  preserved. Addresses the original STATUS.md "does not compose ... into a
+  driver command" gap and instruction 80.
+- **W2 (proof/synthesis depth):** `proof_engine.hpp` gains an interchangeable
+  `SolverFn`/`DischargeConfig` (headstone/SMTLIB2 as the documented supported
+  backend), SOUND compositional `canonical_form` discharge for non-reflexive
+  equivalences, and `prove_equivalence_ext`; `synthesis_engine.hpp` gains
+  verifier-gated `synthesize_ext`. `prove_equivalence` / `synthesize` unchanged.
+- **W3 (lowering/ingest scope):** `lowering.hpp` gains bidirectional `lift()`
+  and compositional memory/state/call/sequence correspondences;
+  `ccamr_profile.hpp` gains `ingest_semantic_model()` (canonical `.sem.json`);
+  `docs/16-binary-lifting-and-lowering-scope.md` states precisely that NO native
+  binary decoding is claimed (instruction 54 — documented bindings only).
+
+Post-merge verification (A00): fresh `cmake` build OK (incl. `dynamo-semantic`);
+**57/57 CTest PASS** (51 + 5 new standalone + 1 `dynamo.semantic-cli`);
+`dynamo semantic` verb exit 0 with a valid `dynamo.semantic-report/v1`; all 5 new
+tests ASan/UBSan-clean; existing 51 targets + `integration_demo` 39/39 +
+`dynamo.ir/v1` unchanged. Persistent evidence: [FINAL_REPORT.md](FINAL_REPORT.md)
+§8 and [IMPLEMENTATION_MATRIX.md](IMPLEMENTATION_MATRIX.md).

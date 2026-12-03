@@ -8,13 +8,16 @@ into an automatic optimization pipeline.
 ## Canonical semantic model and facets (current integration revision)
 
 This revision adds a **second, additive path** on top of the driver described
-above. It is exposed through the header-only C++ library and a standalone CTest
-suite (NOT wired into the legacy driver verbs below — do not confuse the two
-layers). The new engines **are compiled and executed in this checkout**: a fresh
-post-merge build passes 51/51 CTest targets (38 legacy + 13 new), all 13 new
-tests are ASan/UBSan-clean, and the cross-engine `integration_demo` passes
-39/39. See [IMPLEMENTATION_MATRIX.md](IMPLEMENTATION_MATRIX.md) and
-[FINAL_REPORT.md](FINAL_REPORT.md).
+above. It is exposed through the header-only C++ library, a standalone CTest
+suite, and one NEW additive driver verb `dynamo semantic <FILE.sem.json>` (W1);
+the legacy driver verbs are unchanged. The new engines **are compiled and
+executed in this checkout**: a fresh post-merge build passes 57/57 CTest targets
+(38 pre-existing + 18 new standalone + 1 CLI), all new tests are ASan/UBSan-clean,
+and the cross-engine `integration_demo` passes 39/39 checks. A second fix round
+(W1–W3) closed the previously-open
+driver-reachability, proof-solver, synthesis-verifier, bidirectional-lifting and
+canonical-ingest gaps. See [IMPLEMENTATION_MATRIX.md](IMPLEMENTATION_MATRIX.md)
+and [FINAL_REPORT.md](FINAL_REPORT.md) §8.
 
 - **Frozen canonical model.** `host/include/dynamo/semantic.hpp` is the single
   authoritative, representation-independent `dynamo::sem::SemanticModel`
@@ -44,14 +47,15 @@ tests are ASan/UBSan-clean, and the cross-engine `integration_demo` passes
   never a universal proof (ADR-003, ADR-004). All verdicts are strongly typed.
 - **Integration is complete and verified (post-merge, by A00).** The cross-engine
   `integration_demo.cpp` drives every facet over the `wave` dialect and proves
-  the `wave -> threeaddr` lowering; the full `ctest` (51/51) and a sanitizer pass
-  over all new tests have been run on the merged tree. Evidence in
-  [FINAL_REPORT.md](FINAL_REPORT.md).
+  the `wave -> threeaddr` lowering; the full `ctest` (57/57 after the W1–W3 fix
+  round) and a sanitizer pass over all new tests have been run on the merged
+  tree. Evidence in [FINAL_REPORT.md](FINAL_REPORT.md).
 
-The pre-existing driver, its verbs (`init/check/build/facet/verify/doc/bench`)
-and the completion table below are unchanged and remain accurate for the legacy
-layer. The new layer does not alter `dynamo.ir/v1`, existing public header
-signatures, or any driver verb (ADR-005). Benchmarking stays opt-in.
+The pre-existing driver verbs (`init/check/build/facet/verify/doc/bench`) are
+unchanged and an additive `semantic` verb was added (W1); the completion table
+below remains accurate for the legacy layer. The new layer does not alter
+`dynamo.ir/v1`, existing public header signatures, or any existing driver verb
+(ADR-005). Benchmarking stays opt-in.
 
 ## Completion
 

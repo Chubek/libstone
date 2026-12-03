@@ -75,6 +75,12 @@ target_link_libraries(ldynamo PRIVATE Headstone::CCAMR PkgConfig::JsonCpp blacks
 add_executable(dynamo-host src/main.cpp)
 target_link_libraries(dynamo-host PRIVATE ldynamo PkgConfig::JsonCpp)
 
+# W1: standalone `dynamo semantic <FILE.sem.json>` tool reaching the canonical
+# semantic model. Header-only deps (semantic.hpp + semantic_ext.hpp); no link libs.
+add_executable(dynamo-semantic src/semantic_tool.cpp)
+target_include_directories(dynamo-semantic PRIVATE include)
+target_compile_features(dynamo-semantic PRIVATE cxx_std_20)
+
 add_executable(dynamo-init ../driver/dynamo-init.c)
 set_target_properties(dynamo-init PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
 target_compile_definitions(dynamo-init PRIVATE _POSIX_C_SOURCE=200809L)
@@ -88,7 +94,7 @@ add_custom_target(dynamo ALL
   COMMAND "${CMAKE_COMMAND}" -E create_symlink
           "${CMAKE_CURRENT_SOURCE_DIR}/../driver/dynamo"
           "$<TARGET_FILE_DIR:dynamo-host>/dynamo"
-  DEPENDS dynamo-host dynamo-init dynamo-validate
+  DEPENDS dynamo-host dynamo-semantic dynamo-init dynamo-validate
   VERBATIM
 )
 

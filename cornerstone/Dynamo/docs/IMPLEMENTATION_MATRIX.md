@@ -22,6 +22,12 @@ complete CTest suite, and an ASan/UBSan standalone pass:
 - `dynamo check examples/09-wave-dialect` → **PASS** (dynamo.ir/v1 clean)
 - `integration_demo` → **39/39 PASS**, warning-free under `-Werror`
 
+**Fix round W1–W3 (second integration):** a second fresh build
+(`build/dynamo-fix`) after the three fix-worker merges passes **57/57** CTest
+targets (51 above + 5 new standalone tests + 1 `dynamo.semantic-cli`), the
+`dynamo semantic` verb returns a valid report, and all 5 new tests are
+ASan/UBSan-clean. Details in `docs/FINAL_REPORT.md` §8.
+
 ## Legend
 
 | Status | Meaning |
@@ -46,6 +52,10 @@ complete CTest suite, and an ASan/UBSan standalone pass:
 | Correctness infrastructure | A11 | `testing.hpp`, `testing_test.cpp`, `dialect_demo_test.cpp` | property/fuzz/differential tests, boundary/adversarial cases | complete (verified) | `dynamo.agent.testing_test` + `dynamo.agent.dialect_demo_test` PASS; sanitizer clean |
 | Integration / docs / build | A12 | `host/cmake/dynamo_agents.cmake`, docs, `PEBBLE_BINDINGS.yaml` | API consistency, merge order, compatibility, decision log, matrix | delivered (validated) | CMake configure SUCCESS; 13 agent targets registered; validation gates pass (reports/A12.md) |
 | Full cross-engine demo (capstone) | A00 | `host/tests/integration_demo.cpp` | new dialect acquires all capabilities + verified lowering + A10 safety gate (instructions 81-83) | complete (verified) | `dynamo.agent.integration_demo` PASS; standalone `-Werror` build → **39/39 PASS**; sanitizer clean |
+| Driver CLI reachability | W1 | `semantic_host.hpp`, `semantic_tool.cpp`, `semantic_host_test.cpp`, `semantic_cli.py`, `dynamo semantic` verb | canonical model reachable from the standalone driver; additive, all verbs preserved | complete (verified) | `dynamo.agent.semantic_host_test` PASS (20/20); `dynamo.semantic-cli` PASS (4/4); sanitizer clean |
+| Proof solver/discharge depth | W2 | `proof_engine.hpp` (+), `proof_discharge_test.cpp` | interchangeable `SolverFn`, sound non-reflexive canonicalization, typed verdicts; `prove_equivalence` unchanged | complete (verified) | `dynamo.agent.proof_discharge_test` PASS (61/61); existing `proof_engine_test` 52/52 intact; sanitizer clean |
+| Verifier-gated synthesis | W2 | `synthesis_engine.hpp` (+), `synthesis_discharge_test.cpp` | adopts non-reflexive candidates on a proof-grade verifier; `synthesize` unchanged | complete (verified) | `dynamo.agent.synthesis_discharge_test` PASS (38/38); existing `synthesis_engine_test` 32/32 intact; sanitizer clean |
+| Bidirectional lift / richer lowering / canonical ingest | W3 | `lowering.hpp` (+), `ccamr_profile.hpp` (+), `lowering_ext_test.cpp`, `ccamr_ext_test.cpp`, `docs/16-…scope.md` | `lift()` round-trip, memory/state/call/sequence correspondences, `ingest_semantic_model`, precise native-decoding scope | complete (verified) | `dynamo.agent.lowering_ext_test` PASS (30/30); `dynamo.agent.ccamr_ext_test` PASS (21/21); existing tests intact; sanitizer clean |
 
 ## Capstone evidence (instructions 81-83)
 
