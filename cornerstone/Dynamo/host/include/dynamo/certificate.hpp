@@ -35,16 +35,15 @@
 //     matching content hash is NEVER proof;
 //   * complete enumeration of a declared FINITE domain is a genuine universal
 //     statement about exactly that domain and nothing wider;
-//   * a rule whose soundness cannot be re-derived by the engine at the used
-//     width is reported as `soundness = documented-identity` and the result
-//     is flagged `machine_checked == false`; callers may demand
-//     `ReplayOptions::require_machine_checked_rules`;
+//   * non-enumerable rule instances require an explicitly trusted host solver
+//     on an engine-generated query; otherwise replay returns unknown;
 //   * solver timeout / unknown / unsupported / malformed input fails closed.
 //
 // Header-only, stdlib-only, depends only on the frozen semantic.hpp.
 // ===========================================================================
 
 #include <dynamo/semantic.hpp>
+#include <dynamo/proof_engine.hpp>
 
 #include <algorithm>
 #include <cstddef>
@@ -767,8 +766,8 @@ inline bool is_pure_total(const SemExpr &e) {
 // (`justification`).  Replay additionally re-derives each *use* by complete
 // enumeration of the metavariable values at the width actually used, when
 // that finite domain fits the budget; beyond the budget the result is
-// reported as `documented-identity` with machine_checked == false rather than
-// silently promoted to a checked proof.
+// left unknown unless a host explicitly trusts a solver on an engine-generated
+// query; such a result is marked trusted rather than independently checked.
 // ---------------------------------------------------------------------------
 struct Rule {
     std::string id;
@@ -985,14 +984,11 @@ inline RuleSoundness check_rule_soundness(const Rule &r, const Bindings &matched
         for (const auto &a : p.args) walk(a);
     };
     walk(r.lhs_pat);
-    if (metas.empty()) {
-        out.checked = true;
-        out.sound = true;
-        out.domain = 1;
-        out.detail = "no metavariables (closed rule)";
+    unsigned long long product = 1;
+    if (max_assignments == 0) {
+        out.detail = "zero assignment budget";
         return out;
     }
-    unsigned long long product = 1;
     for (unsigned w : widths) {
         if (w == 0 || w >= 32) {
             out.detail = "metavariable width " + std::to_string(w) +
@@ -1197,10 +1193,13 @@ struct ReplayOptions {
     // Upper bound on the number of assignments of a *complete* finite-domain
     // enumeration (obligation replay and per-use rule soundness).
     std::size_t max_assignments = 1u << 16;
-    // When true, a rule whose soundness could not be re-derived by complete
-    // enumeration makes the whole replay Unknown instead of falling back to
-    // the rule's documented algebraic identity.
+    // Require independently checked enumeration, even when solver trust is
+    // enabled. Unchecked documented identities are always rejected.
     bool require_machine_checked_rules = false;
+    // Opt in to trusting the host-bound solver and the A06 SMT encoder. The
+    // checker must execute the exact engine-generated script, not a producer
+    // script. An unsat response is trusted, not a checked proof certificate.
+    bool trust_smt_checker_for_rules = false;
 };
 
 struct ReplayResult {
@@ -1210,8 +1209,8 @@ struct ReplayResult {
     std::vector<std::string> trace;
     StructuralReport structure;
     bool declared_agrees = false; // diagnostics only, never consulted
-    bool machine_checked = false; // rule soundness re-derived by enumeration
-    std::string soundness;        // "exhaustive(N)" | "documented-identity" | ""
+    bool machine_checked = false; // independently re-derived by enumeration
+    std::string soundness;        // "exhaustive" | "trusted-smt" | ""
     bool proof() const { return status == ReplayStatus::Proved; }
     bool refutation() const { return status == ReplayStatus::Disproved; }
     bool accepted() const { return proof() || refutation(); }
@@ -1427,7 +1426,7 @@ inline ReplayResult replay_chain(const Certificate &c, const Obligation &ob,
                       "obligation does not declare the 'pure-total' assumption");
 
     std::map<std::string, std::pair<bool, std::string>> soundness_cache;
-    bool all_machine_checked = true;
+    bool used_trusted_smt = false;
 
     for (std::size_t i = 0; i < steps.size(); ++i) {
         const ProofStep &s = steps[i];
@@ -1489,16 +1488,47 @@ inline ReplayResult replay_chain(const Certificate &c, const Obligation &ob,
                               where + ": rule is UNSOUND at the used width: " +
                                   rs.detail);
             if (!rs.checked) {
-                if (opts.require_machine_checked_rules)
+                if (opts.require_machine_checked_rules ||
+                    !opts.trust_smt_checker_for_rules || !opts.smt_checker)
                     return finish(res, c, ReplayStatus::Unknown,
                                   "domain_too_large",
                                   where + ": soundness re-derivation: " + rs.detail);
-                all_machine_checked = false;
+                // Abstract the matched terms as fresh variables: the generated
+                // query checks the rule itself for all values, never a
+                // certificate-supplied script. Restrict substitution to pure,
+                // total terms; the solver models values, not effects.
+                Bindings abstract = b;
+                unsigned n = 0;
+                for (auto &kv : abstract.term) {
+                    if (!is_pure_total(kv.second))
+                        return finish(res, c, ReplayStatus::Unknown,
+                                      "unsupported_rule_semantics",
+                                      where + ": SMT rule replay requires pure-total subterms");
+                    kv.second = e_var("dynamo_meta_" + std::to_string(n++),
+                                      kv.second.width);
+                }
+                std::string reply;
+                try {
+                    a06::Obligation goal;
+                    goal.name = "rule";
+                    goal.lhs = instantiate_pattern(r->lhs_pat, abstract);
+                    goal.rhs = instantiate_pattern(r->rhs_pat, abstract);
+                    if (goal.lhs.width != goal.rhs.width)
+                        return finish(res, c, ReplayStatus::Unknown,
+                                      "unsupported_rule_semantics", where + ": width mismatch");
+                    reply = opts.smt_checker->check(a06::obligation_to_smtlib2(goal));
+                } catch (const std::exception &e) {
+                    return finish(res, c, ReplayStatus::Unknown, "solver_error",
+                                  where + ": " + e.what());
+                }
+                if (reply != "unsat")
+                    return finish(res, c, ReplayStatus::Unknown, "solver_inconclusive",
+                                  where + ": solver returned '" + reply + "'");
+                used_trusted_smt = true;
                 it = soundness_cache
-                         .emplace(key, std::make_pair(
-                                           false, "documented-identity: " +
-                                                      r->justification))
-                         .first;
+                          .emplace(key, std::make_pair(
+                                            false, "trusted-smt"))
+                          .first;
             } else {
                 it = soundness_cache
                          .emplace(key, std::make_pair(
@@ -1517,8 +1547,8 @@ inline ReplayResult replay_chain(const Certificate &c, const Obligation &ob,
                       "the chain is sound so far but ends at " + expr_to_sexp(cur) +
                           ", not at the obligation target");
 
-    res.machine_checked = all_machine_checked;
-    res.soundness = all_machine_checked ? "exhaustive" : "documented-identity";
+    res.machine_checked = !used_trusted_smt;
+    res.soundness = used_trusted_smt ? "trusted-smt" : "exhaustive";
     res.trace.push_back("final: " + ob.target_sexp);
     return finish(res, c, ReplayStatus::Proved, "ok",
                   "chain re-applied by the engine and reaches the target");
@@ -1540,6 +1570,9 @@ inline ReplayResult replay_enumeration(const Certificate &c, const Obligation &o
     if (!canonical_sexp(ob.target_sexp, dst, &why))
         return finish(res, c, ReplayStatus::Error, "malformed_sexp",
                       "obligation target: " + why);
+    if (!is_pure_total(src) || !is_pure_total(dst))
+        return finish(res, c, ReplayStatus::Unknown, "unsupported_semantics",
+                      "enumeration compares pure total values only, not state or effects");
 
     std::vector<VarDecl> free_vars;
     collect_free_vars(src, free_vars);
@@ -1565,6 +1598,9 @@ inline ReplayResult replay_enumeration(const Certificate &c, const Obligation &o
     std::sort(order.begin(), order.end(),
               [](const VarDecl &a, const VarDecl &b) { return a.name < b.name; });
     unsigned long long product = 1;
+    if (opts.max_assignments == 0)
+        return finish(res, c, ReplayStatus::Unknown, "domain_too_large",
+                      "enumeration budget is zero");
     for (const auto &v : order) {
         if (v.width == 0 || v.width >= 32)
             return finish(res, c, ReplayStatus::Unknown, "domain_too_large",

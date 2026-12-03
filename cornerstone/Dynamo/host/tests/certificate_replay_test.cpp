@@ -17,8 +17,10 @@
 #include <dynamo/certificate.hpp>
 
 #include <iostream>
+#include <cstdlib>
 #include <string>
 #include <vector>
+#include <unistd.h>
 
 using namespace dynamo::sem;
 using namespace dynamo::sem::cert;
@@ -326,6 +328,41 @@ static void test_assumptions_and_versions() {
                    "a certificate from another semantic-model line is refused");
 }
 
+struct Z3Checker : SmtChecker {
+    std::string check(std::string_view script) const override {
+        const char *tmp = std::getenv("TMPDIR");
+        std::string pattern = std::string(tmp ? tmp : "/tmp") + "/dynamo-w13-smt-XXXXXX";
+        std::vector<char> filename(pattern.begin(), pattern.end());
+        filename.push_back('\0');
+        char *path = filename.data();
+        int fd = mkstemp(path);
+        if (fd < 0) throw std::runtime_error("mkstemp failed");
+        FILE *file = fdopen(fd, "w");
+        if (!file) { close(fd); unlink(path); throw std::runtime_error("fdopen failed"); }
+        bool ok = fwrite(script.data(), 1, script.size(), file) == script.size();
+        ok = fclose(file) == 0 && ok;
+        if (!ok) { unlink(path); throw std::runtime_error("query write failed"); }
+        std::string quoted = "'";
+        for (const char *p = path; *p; ++p)
+            quoted += *p == '\'' ? "'\\''" : std::string(1, *p);
+        std::string command = "z3 -smt2 " + quoted + "'";
+        FILE *pipe = popen(command.c_str(), "r");
+        if (!pipe) { unlink(path); throw std::runtime_error("z3 launch failed"); }
+        char buf[128] = {};
+        std::string reply;
+        while (fgets(buf, sizeof(buf), pipe)) reply += buf;
+        int status = pclose(pipe);
+        unlink(path);
+        if (status != 0) throw std::runtime_error("z3 failed");
+        if (!reply.empty() && reply.back() == '\n') reply.pop_back();
+        return reply;
+    }
+};
+
+struct UnknownChecker : SmtChecker {
+    std::string check(std::string_view) const override { return "unknown"; }
+};
+
 static void test_wide_width_is_not_machine_checked() {
     std::cout << "== honesty: width beyond the enumeration bound ==\n";
     SemExpr src = e_bin(Op::Add, e_var("x", 64), e_const(0, 64));
@@ -334,12 +371,63 @@ static void test_wide_width_is_not_machine_checked() {
     Cert c = issue_chain(ob, derive(ob.source_sexp, {"AddZeroR"}).steps, "wide",
                                 "unit-test");
     ReplayResult r = replay(c, ob);
-    check(r.proof() && !r.machine_checked && r.soundness == "documented-identity",
-          "64-bit chain is Proved but explicitly NOT machine-checked");
+    check_rejected(r, ReplayStatus::Unknown, "domain_too_large",
+                   "64-bit chain is not proved by an unchecked identity");
     ReplayOptions strict;
     strict.require_machine_checked_rules = true;
     check_rejected(replay(c, ob, strict), ReplayStatus::Unknown, "domain_too_large",
                    "a strict policy refuses un-machine-checked rule soundness");
+    Z3Checker z3;
+    strict.smt_checker = &z3;
+    check(!replay(c, ob, strict).proof(), "binding a solver alone does not grant trust");
+    strict.trust_smt_checker_for_rules = true;
+    check(!replay(c, ob, strict).proof(), "strict mode rejects trusted solver results");
+    strict.require_machine_checked_rules = false;
+    const bool have_z3 = std::system("command -v z3 >/dev/null 2>&1") == 0;
+    if (have_z3) {
+        r = replay(c, ob, strict);
+        check(r.proof() && !r.machine_checked && r.soundness == "trusted-smt",
+              "64-bit add-zero checked by explicitly trusted Z3 [" + r.detail + "]");
+    } else {
+        std::cout << "SKIP: Z3 not found; wide solver integration checks\n";
+    }
+    SemExpr zz = e_var("z", 64), aa = e_var("a", 64);
+    SemExpr ab = e_bin(Op::Add, zz, aa);
+    SemExpr ba = e_bin(Op::Add, aa, zz);
+    Obligation comm = make_obligation(kKindRewrite, ab, ba,
+                                      {{"pure-total", ""}}, {{"z", 64}, {"a", 64}},
+                                      "commute/64");
+    Cert cc = issue_chain(comm, {make_step("CommutativeSort", ab, ba)}, "commute", "test");
+    if (have_z3) {
+        auto cr = replay(cc, comm, strict);
+        check(cr.proof() && cr.soundness == "trusted-smt",
+              "64-bit two-variable commutativity checked by Z3 [" + cr.detail + "]");
+    }
+    UnknownChecker unknown;
+    strict.smt_checker = &unknown;
+    check_rejected(replay(c, ob, strict), ReplayStatus::Unknown, "solver_inconclusive",
+                   "solver unknown never proves a wide identity");
+
+    SemExpr wide = e_var("x", 64);
+    SemExpr false_rhs = e_bin(Op::Add, wide, e_const(1, 64));
+    Obligation bad = make_obligation(kKindRewrite, src, false_rhs, {}, {{"x", 64}}, "bad");
+    Cert forged = issue_chain(bad, {make_step("AddZeroR", src, false_rhs)}, "bad", "test");
+    strict.smt_checker = &z3;
+    check(!replay(forged, bad, strict).proof(),
+          "fabricated wide rule result rejected even with trusted Z3");
+
+    Obligation eff = make_obligation(kKindEquivalence, e_load(8, e_const(0, 8)),
+                                     e_const(0, 8), {}, {}, "effect");
+    check_rejected(replay(issue_enumeration(eff, "effect", "test"), eff),
+                   ReplayStatus::Unknown, "unsupported_semantics",
+                   "enumeration cannot prove effectful terms by comparing values only");
+
+    Rule closed;
+    closed.lhs_pat = PatternParser("(Const 8 0)").parse();
+    closed.rhs_pat = PatternParser("(Const 8 1)").parse();
+    auto closed_check = dynamo::sem::cert::detail::check_rule_soundness(closed, {}, 1);
+    check(closed_check.checked && !closed_check.sound,
+          "closed false rule is evaluated rather than assumed sound");
 }
 
 static void test_counterexample_evidence() {
