@@ -47,6 +47,7 @@
 #include <cstdint>
 #include <functional>
 #include <map>
+#include <ostream>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -239,152 +240,300 @@ inline std::string mem_sort() {
 // for constructs that cannot be faithfully modelled (effects/traps/undefined).
 inline std::string emit_bv(const SemExpr &e);
 
-// Emit a Bool-sorted comparison of two operands coerced to a common width.
-inline std::string emit_cmp_bool(const SemExpr &e) {
-    const SemExpr &a = e.args.at(0);
-    const SemExpr &b = e.args.at(1);
-    const unsigned w = mask_width(a.width, b.width);
-    const std::string as = coerce(emit_bv(a), a.width, w);
-    const std::string bs = coerce(emit_bv(b), b.width, w);
+// ---------------------------------------------------------------------------
+// 2.1 Definedness-aware encoding core (normative: docs/17 §2-§7)
+// ---------------------------------------------------------------------------
+//
+// `Encoded` carries BOTH halves of the faithful encoding of one expression:
+//
+//   * `value`   : a BitVec term of exactly `width` bits. Where the canonical
+//                 semantics is UNDEFINED the value is arbitrary and is NEVER
+//                 observed, because callers conjoin `defined`.
+//   * `defined` : a Bool term that is true exactly when `eval()` (docs/17 §7)
+//                 yields a bit pattern for this expression: every operand is
+//                 defined and no trap occurs on the *executed* path. It is the
+//                 literal `true` when the expression is unconditionally total.
+//
+// Why both halves are required: docs/17 §6 makes division/remainder by zero a
+// TRAP (undefined), and SMT-LIB bvudiv/bvurem are total ((bvudiv s 0) is
+// all-ones, (bvurem s 0) is s). A single total term would therefore silently
+// change behaviour. `value` uses bvudiv/bvurem/bvsdiv/bvsrem only underneath
+// the emitted `defined` condition; SMT-LIB defines bvsdiv(min,-1) = min and
+// bvsrem(min,-1) = 0, which is exactly the normative two's-complement
+// wraparound of docs/17 §6 (verified against z3).
+struct Encoded {
+    std::string value;             // BitVec-sorted term, `width` bits
+    std::string defined = "true";  // Bool-sorted definedness predicate
+    unsigned width = 0;            // width of `value`
+};
+
+inline std::string bv_lit(std::uint64_t v, unsigned w) {
+    return "(_ bv" + std::to_string(v) + " " + std::to_string(w) + ")";
+}
+
+inline std::string bool_and(const std::string &a, const std::string &b) {
+    if (a == "true") return b;
+    if (b == "true") return a;
+    return "(and " + a + " " + b + ")";
+}
+
+inline std::string bool_ands(const std::vector<std::string> &xs) {
+    std::string r = "true";
+    for (const auto &x : xs)
+        if (!x.empty() && x != r) r = bool_and(r, x);
+    return r;
+}
+
+// Emit BOTH the value and the definedness predicate for an expression.
+// `guarded == false` is the legacy strict mode: a TOTAL QF_BV/AUFBV term is
+// requested, so trapping division/remainder is rejected (a total term cannot
+// represent a trap). `guarded == true` is the faithful mode: division emits
+// its divisor!=0 condition and reports it through `defined`.
+//
+// Semantics mirrored from docs/17 (never copied from eval()'s code paths):
+//   §2 modular arithmetic at the node width (operands masked, results masked);
+//   §3 comparisons at the OPERAND width max(arg0.width, arg1.width);
+//   §4 zext = zero-extension from the source width, sext = real sign-extension,
+//      trunc/bitcast = low destination bits;
+//   §5 saturating shift amounts: s >= w yields 0 / sign-fill;
+//   §6 udiv/urem/sdiv/srem trap on a zero divisor; signed min/-1 wraps;
+//   §7 Undef/Poison/traps propagate undefinedness, so those constructs are
+//      rejected rather than approximated.
+inline Encoded encode_expr(const SemExpr &e, bool guarded) {
+    // Constructs whose canonical semantics is a MACHINE-STATE effect (a trap
+    // flag, a state slot, a call frame) rather than a value. These cannot be
+    // faithfully turned into a term even with definedness conditions, so they
+    // are rejected explicitly: an explicit conservative outcome, never an
+    // approximation.
     switch (e.op) {
-    case Op::Eq:  return "(= " + as + " " + bs + ")";
-    case Op::Ne:  return "(distinct " + as + " " + bs + ")";
-    case Op::ULT: return "(bvult " + as + " " + bs + ")";
-    case Op::ULE: return "(bvule " + as + " " + bs + ")";
-    case Op::UGT: return "(bvugt " + as + " " + bs + ")";
-    case Op::UGE: return "(bvuge " + as + " " + bs + ")";
-    case Op::SLT: return "(bvslt " + as + " " + bs + ")";
-    case Op::SLE: return "(bvsle " + as + " " + bs + ")";
-    case Op::SGT: return "(bvsgt " + as + " " + bs + ")";
-    case Op::SGE: return "(bvsge " + as + " " + bs + ")";
-    default: break;
-    }
-    throw UnsupportedSemantics("not a comparison op");
-}
-
-inline bool is_cmp(Op o) {
-    switch (o) {
-    case Op::Eq: case Op::Ne: case Op::ULT: case Op::ULE: case Op::UGT:
-    case Op::UGE: case Op::SLT: case Op::SLE: case Op::SGT: case Op::SGE:
-        return true;
-    default: return false;
-    }
-}
-
-inline std::string emit_bin_at(const SemExpr &e, unsigned w) {
-    return coerce(emit_bv(e), e.width, w);
-}
-
-inline std::string emit_bv(const SemExpr &e) {
-    require_bv_width(e.width);
-    switch (e.op) {
-    case Op::Const: {
-        // Modular literal: mask the immediate to the node width.
-        const std::uint64_t v =
-            static_cast<std::uint64_t>(e.imm) & mask_of(e.width);
-        return "(_ bv" + std::to_string(v) + " " +
-               std::to_string(e.width) + ")";
-    }
-    case Op::Var:
-        return smt_symbol(e.name);
-
-    // Modular integer / bitwise arithmetic (QF_BV). Operands are coerced to the
-    // node's result width, mirroring the canonical modular masking.
-    case Op::Add:
-    case Op::Sub:
-    case Op::Mul:
-    case Op::And:
-    case Op::Or:
-    case Op::Xor:
-    case Op::Shl:
-    case Op::LShr:
-    case Op::AShr: {
-        const std::string a = emit_bin_at(e.args.at(0), e.width);
-        const std::string b = emit_bin_at(e.args.at(1), e.width);
-        const char *op = "bvadd";
-        switch (e.op) {
-        case Op::Add: op = "bvadd"; break;
-        case Op::Sub: op = "bvsub"; break;
-        case Op::Mul: op = "bvmul"; break;
-        case Op::And: op = "bvand"; break;
-        case Op::Or:  op = "bvor";  break;
-        case Op::Xor: op = "bvxor"; break;
-        case Op::Shl: op = "bvshl"; break;
-        case Op::LShr: op = "bvlshr"; break;
-        case Op::AShr: op = "bvashr"; break;
-        default: break;
-        }
-        return std::string("(") + op + " " + a + " " + b + ")";
-    }
-
-    case Op::Not: return "(bvnot " + emit_bin_at(e.args.at(0), e.width) + ")";
-    case Op::Neg: return "(bvneg " + emit_bin_at(e.args.at(0), e.width) + ")";
-
-    // Comparisons yield a 1-bit value in the canonical model; we encode the
-    // Bool result back into (_ BitVec 1) via ite to stay well-sorted.
-    case Op::Eq: case Op::Ne: case Op::ULT: case Op::ULE: case Op::UGT:
-    case Op::UGE: case Op::SLT: case Op::SLE: case Op::SGT: case Op::SGE:
-        return "(ite " + emit_cmp_bool(e) + " (_ bv1 1) (_ bv0 1))";
-
-    // Control flow via ite. The condition is a 1-bit value in the model, so we
-    // convert it to a Bool with (= cond #b1).
-    case Op::Select: {
-        const std::string c =
-            "(= " + emit_bv(e.args.at(0)) + " (_ bv1 1))";
-        const std::string t = emit_bin_at(e.args.at(1), e.width);
-        const std::string f = emit_bin_at(e.args.at(2), e.width);
-        return "(ite " + c + " " + t + " " + f + ")";
-    }
-
-    // Width transformations. The canonical model's eval() re-masks conversions
-    // to the target width; we mirror that with zero_extend/extract. Sext uses
-    // sign_extend for a faithful bitvector reading, but is documented as a
-    // modelling choice in the interface contract.
-    case Op::Zext:
-    case Op::Trunc:
-    case Op::Bitcast:
-        return coerce(emit_bv(e.args.at(0)), e.args.at(0).width, e.width);
-    case Op::Sext: {
-        const unsigned from = e.args.at(0).width;
-        const std::string a = emit_bv(e.args.at(0));
-        if (e.width == from) return a;
-        if (e.width > from)
-            return "((_ sign_extend " + std::to_string(e.width - from) + ") " +
-                   a + ")";
-        return "((_ extract " + std::to_string(e.width - 1) + " 0) " + a + ")";
-    }
-
-    // Explicitly modelled memory READ (QF_AUFBV array, select). A Load reads a
-    // byte-addressed array; a wider load is assembled from consecutive bytes is
-    // NOT attempted (that would approximate endianness/effects), so only
-    // 8-bit loads are admitted faithfully.
-    case Op::Load: {
-        if (e.width != kMemByteWidth)
-            throw UnsupportedSemantics(
-                "Load width != 8 cannot be modelled without approximating "
-                "byte assembly/endianness");
-        const std::string addr =
-            coerce(emit_bv(e.args.at(0)), e.args.at(0).width, kMemAddrWidth);
-        return "(select " + std::string(kMemorySymbol) + " " + addr + ")";
-    }
-
-    // The following constructs carry trapping, effect, undefinedness,
-    // nondeterminism, control-transfer or state-threading semantics that a
-    // pure QF_BV/QF_AUFBV term cannot capture without silent approximation.
-    // They are REJECTED explicitly (instruction 77/86), never approximated.
-    case Op::UDiv: case Op::URem: case Op::SDiv: case Op::SRem:
-        throw UnsupportedSemantics(
-            "division/remainder trap on a zero divisor in canonical semantics; "
-            "QF_BV division is total and would silently change behaviour");
     case Op::Store: case Op::StateRead: case Op::StateWrite:
     case Op::Seq: case Op::Parallel: case Op::Trap: case Op::Undef:
     case Op::Poison: case Op::Freeze: case Op::Call:
         throw UnsupportedSemantics(
             std::string("op '") + std::string(op_name(e.op)) +
             "' has effects/traps/undefinedness/state that cannot be faithfully "
-            "modelled as a pure QF_BV term; use a compositional region rule");
+            "modelled as a pure QF_BV/AUFBV term" +
+            (guarded ? " even with explicit definedness conditions (a trap or a"
+                       " state write is a machine-state effect, not a value"
+                       " predicate)" : "") +
+            "; use a compositional region rule");
+    default:
+        break;
+    }
+
+    // Every remaining op yields a bitvector, so the node width must be inside
+    // the canonical model range (docs/17 §1: 1 <= width <= 64).
+    require_bv_width(e.width);
+    const unsigned W = e.width;
+
+    auto enc = [&](std::size_t i) -> Encoded {
+        if (i >= e.args.size())
+            throw UnsupportedSemantics(
+                "malformed node '" + std::string(op_name(e.op)) +
+                "': missing argument " + std::to_string(i));
+        return encode_expr(e.args[i], guarded);
+    };
+
+    switch (e.op) {
+    case Op::Const: {
+        // Modular literal: mask the immediate to the node width.
+        const std::uint64_t v =
+            static_cast<std::uint64_t>(e.imm) & mask_of(e.width);
+        return Encoded{bv_lit(v, e.width), "true", e.width};
+    }
+    case Op::Var:
+        return Encoded{smt_symbol(e.name), "true", e.width};
+
+    // Modular integer / bitwise arithmetic (QF_BV, docs/17 §2). Operands are
+    // coerced to the node's result width, mirroring the canonical masking.
+    case Op::Add: case Op::Sub: case Op::Mul:
+    case Op::And: case Op::Or: case Op::Xor: {
+        const Encoded a = enc(0);
+        const Encoded b = enc(1);
+        const char *f = "bvadd";
+        switch (e.op) {
+        case Op::Add: f = "bvadd"; break;
+        case Op::Sub: f = "bvsub"; break;
+        case Op::Mul: f = "bvmul"; break;
+        case Op::And: f = "bvand"; break;
+        case Op::Or:  f = "bvor";  break;
+        default:      f = "bvxor"; break;
+        }
+        Encoded r;
+        r.value = std::string("(") + f + " " + coerce(a.value, a.width, W) +
+                  " " + coerce(b.value, b.width, W) + ")";
+        r.defined = bool_and(a.defined, b.defined);
+        r.width = W;
+        return r;
+    }
+
+    // Shifts with the NORMATIVE saturating shift amount (docs/17 §5): the
+    // amount is an unsigned number at the operation width, and s >= width
+    // saturates (0 for shl/lshr, sign-fill for ashr). The saturation is an
+    // explicit `ite` so the encoding states the rule instead of relying on a
+    // reader knowing that SMT-LIB shifts happen to saturate too.
+    case Op::Shl: case Op::LShr: case Op::AShr: {
+        const Encoded a = enc(0);
+        const Encoded b = enc(1);
+        const std::string av = coerce(a.value, a.width, W);
+        const std::string bv = coerce(b.value, b.width, W);
+        const std::string saturated = "(bvuge " + bv + " " + bv_lit(W, W) + ")";
+        std::string val;
+        if (e.op == Op::Shl) {
+            val = "(ite " + saturated + " " + bv_lit(0, W) + " (bvshl " + av +
+                  " " + bv + "))";
+        } else if (e.op == Op::LShr) {
+            val = "(ite " + saturated + " " + bv_lit(0, W) + " (bvlshr " + av +
+                  " " + bv + "))";
+        } else {
+            const std::string sign =
+                "(= ((_ extract " + std::to_string(W - 1) + " " +
+                std::to_string(W - 1) + ") " + av + ") #b1)";
+            const std::string fill = "(ite " + sign + " " + bv_lit(mask_of(W), W) +
+                                     " " + bv_lit(0, W) + ")";
+            val = "(ite " + saturated + " " + fill + " (bvashr " + av + " " + bv +
+                  "))";
+        }
+        return Encoded{val, bool_and(a.defined, b.defined), W};
+    }
+
+    // Division / remainder (docs/17 §6). A zero divisor TRAPS => undefined.
+    // In strict mode we must refuse (a total term would change behaviour); in
+    // guarded mode we emit the divisor!=0 definedness condition alongside the
+    // SMT-LIB operation whose signed overflow case is normative (min/-1 wraps).
+    case Op::UDiv: case Op::URem: case Op::SDiv: case Op::SRem: {
+        if (!guarded)
+            throw UnsupportedSemantics(
+                "division/remainder trap on a zero divisor in canonical "
+                "semantics; QF_BV division is total and would silently change "
+                "behaviour");
+        const Encoded a = enc(0);
+        const Encoded b = enc(1);
+        const std::string av = coerce(a.value, a.width, W);
+        const std::string bv = coerce(b.value, b.width, W);
+        const char *f = "bvudiv";
+        switch (e.op) {
+        case Op::UDiv: f = "bvudiv"; break;
+        case Op::URem: f = "bvurem"; break;
+        case Op::SDiv: f = "bvsdiv"; break;
+        default:       f = "bvsrem"; break;
+        }
+        Encoded r;
+        r.value = std::string("(") + f + " " + av + " " + bv + ")";
+        r.defined = bool_ands({a.defined, b.defined,
+                               "(distinct " + bv + " " + bv_lit(0, W) + ")"});
+        r.width = W;
+        return r;
+    }
+
+    case Op::Not: {
+        const Encoded a = enc(0);
+        return Encoded{"(bvnot " + coerce(a.value, a.width, W) + ")", a.defined, W};
+    }
+    case Op::Neg: {
+        const Encoded a = enc(0);
+        return Encoded{"(bvneg " + coerce(a.value, a.width, W) + ")", a.defined, W};
+    }
+
+    // Comparisons (docs/17 §3): compare at the OPERAND width
+    // ow = max(arg0.width, arg1.width), NEVER at the predicate result width.
+    // Signed comparisons interpret the two's-complement value at ow (which is
+    // what sign-extending both operands to 64 bits computes). The predicate is
+    // bit 1/0 zero-extended to the node's declared result width.
+    case Op::Eq: case Op::Ne: case Op::ULT: case Op::ULE: case Op::UGT:
+    case Op::UGE: case Op::SLT: case Op::SLE: case Op::SGT: case Op::SGE: {
+        const Encoded a = enc(0);
+        const Encoded b = enc(1);
+        const unsigned ow = mask_width(a.width, b.width);
+        require_bv_width(ow);
+        const std::string as = coerce(a.value, a.width, ow);
+        const std::string bs = coerce(b.value, b.width, ow);
+        std::string cmp;
+        switch (e.op) {
+        case Op::Eq:  cmp = "(= " + as + " " + bs + ")"; break;
+        case Op::Ne:  cmp = "(distinct " + as + " " + bs + ")"; break;
+        case Op::ULT: cmp = "(bvult " + as + " " + bs + ")"; break;
+        case Op::ULE: cmp = "(bvule " + as + " " + bs + ")"; break;
+        case Op::UGT: cmp = "(bvugt " + as + " " + bs + ")"; break;
+        case Op::UGE: cmp = "(bvuge " + as + " " + bs + ")"; break;
+        case Op::SLT: cmp = "(bvslt " + as + " " + bs + ")"; break;
+        case Op::SLE: cmp = "(bvsle " + as + " " + bs + ")"; break;
+        case Op::SGT: cmp = "(bvsgt " + as + " " + bs + ")"; break;
+        default:      cmp = "(bvsge " + as + " " + bs + ")"; break;
+        }
+        return Encoded{"(ite " + cmp + " " + bv_lit(1, W) + " " + bv_lit(0, W) +
+                           ")",
+                       bool_and(a.defined, b.defined), W};
+    }
+
+    // Control flow via ite. docs/17 §7: a condition is TRUE iff it is
+    // NON-ZERO (eval tests `c.value.bits ? 1 : 2`), not merely equal to 1.
+    // Only the SELECTED branch is required to be defined.
+    case Op::Select: {
+        const Encoded c = enc(0);
+        const Encoded t = enc(1);
+        const Encoded f = enc(2);
+        require_bv_width(c.width);
+        const std::string cond =
+            "(distinct " + c.value + " " + bv_lit(0, c.width) + ")";
+        const std::string branch_defined =
+            (t.defined == "true" && f.defined == "true")
+                ? std::string("true")
+                : "(ite " + cond + " " + t.defined + " " + f.defined + ")";
+        Encoded r;
+        r.value = "(ite " + cond + " " + coerce(t.value, t.width, W) + " " +
+                  coerce(f.value, f.width, W) + ")";
+        r.defined = bool_and(c.defined, branch_defined);
+        r.width = W;
+        return r;
+    }
+
+    // Width transformations (docs/17 §4). zext keeps the source's low bits and
+    // zeros above them; sext is a GENUINE sign extension from the source width;
+    // trunc/bitcast keep the low destination-width bits.
+    case Op::Zext: case Op::Trunc: case Op::Bitcast: {
+        const Encoded a = enc(0);
+        return Encoded{coerce(a.value, a.width, W), a.defined, W};
+    }
+    case Op::Sext: {
+        const Encoded a = enc(0);
+        std::string v;
+        if (W == a.width) {
+            v = a.value;
+        } else if (W > a.width) {
+            v = "((_ sign_extend " + std::to_string(W - a.width) + ") " +
+                a.value + ")";
+        } else {
+            v = "((_ extract " + std::to_string(W - 1) + " 0) " + a.value + ")";
+        }
+        return Encoded{v, a.defined, W};
+    }
+
+    // Explicitly modelled memory READ (QF_AUFBV array, select). `dynamo_mem` is
+    // an unconstrained byte-addressed array, which is the faithful abstraction
+    // of an ARBITRARY pre-state memory (docs/17 §8: each address has a stable
+    // byte, loads of the same address agree). A wider load would require
+    // assembling consecutive bytes (endianness + addressing-mode effects), so
+    // only 8-bit loads are admitted; anything else is rejected, not guessed.
+    case Op::Load: {
+        if (e.width != kMemByteWidth)
+            throw UnsupportedSemantics(
+                "Load width != 8 cannot be modelled without approximating "
+                "byte assembly/endianness");
+        const Encoded a = enc(0);
+        const std::string addr = coerce(a.value, a.width, kMemAddrWidth);
+        return Encoded{"(select " + std::string(kMemorySymbol) + " " + addr + ")",
+                       a.defined, e.width};
+    }
+
+    default:
+        break;
     }
     throw UnsupportedSemantics("unhandled expression op");
+}
+
+inline std::string emit_bv(const SemExpr &e) {
+    return encode_expr(e, /*guarded=*/false).value;
 }
 
 // Collect free variables (name -> width) from an expression, deterministically
@@ -428,6 +577,12 @@ inline bool supported(const SemExpr &e) {
 // to_smtlib2: a QF_BV (or QF_AUFBV) bitvector TERM for a pure SemExpr.
 // Callers declare the referenced variables / memory (see obligation builder).
 // Throws UnsupportedSemantics for constructs that cannot be modelled faithfully.
+//
+// IMPORTANT (faithfulness): this function's contract is a TOTAL term, so it
+// MUST reject trapping division/remainder (docs/17 §6) instead of letting
+// SMT-LIB's total bvudiv/bvurem silently change behaviour. For such
+// expressions use encode_term() / obligation_to_smtlib2_conditional(), which
+// emit the explicit `defined` (non-zero-divisor) condition alongside the value.
 inline std::string to_smtlib2(const SemExpr &e) {
     return detail::emit_bv(e);
 }
@@ -440,6 +595,186 @@ inline bool supported_for_smt(const SemExpr &e) {
 // Free variables (name -> width) referenced by an expression.
 inline std::map<std::string, unsigned> free_variables(const SemExpr &e) {
     return detail::free_variables(e);
+}
+
+// ---------------------------------------------------------------------------
+// 2b. Definedness-conditional encoding (ADDITIVE; normative: docs/17 §5-§7)
+// ---------------------------------------------------------------------------
+//
+// Why this exists. `to_smtlib2` returns a TOTAL QF_BV/AUFBV term, so it MUST
+// reject trapping division/remainder (docs/17 §6). A caller that wants to
+// encode such an expression faithfully — without approximating it — uses the
+// pair below: the value term AND the Bool condition under which the canonical
+// evaluator produces that value at all. The pair is the normative "partial
+// term": (defined => value is the docs/17 result).
+//
+// The three encodings that are easy to get wrong, and are normative here:
+//   * comparisons compare at the OPERAND width, never at the 1-bit result
+//     width (docs/17 §3);
+//   * sign extension is a REAL sign extension from the source width (§4);
+//   * shift amounts SATURATE at the operation width (§5), encoded as an
+//     explicit `ite`, and a Select condition is true iff NON-ZERO (§7).
+struct EncodedTerm {
+    std::string value;             // BitVec-sorted term of `width` bits
+    std::string defined = "true";  // Bool-sorted definedness/partiality guard
+    unsigned width = 0;
+    bool conditional() const { return defined != "true"; }
+};
+
+// Defined below (section 3); forward-declared so the conditional builder can
+// reuse the vetted legacy script verbatim for unconditional expressions.
+inline std::string obligation_to_smtlib2(const Obligation &o);
+
+// Encode an expression faithfully, emitting explicit definedness conditions for
+// trapping division/remainder. Throws UnsupportedSemantics (never approximates)
+// for state/effect/undefined constructs: Store, StateRead, StateWrite, Seq,
+// Parallel, Trap, Undef, Poison, Freeze, Call and non-8-bit Loads.
+inline EncodedTerm encode_term(const SemExpr &e) {
+    const detail::Encoded r = detail::encode_expr(e, /*guarded=*/true);
+    EncodedTerm t;
+    t.value = r.value;
+    t.defined = r.defined;
+    t.width = r.width;
+    return t;
+}
+
+// Whether encode_term(e) succeeds (throws only UnsupportedSemantics).
+inline bool supported_for_smt_conditional(const SemExpr &e) {
+    try {
+        (void)encode_term(e);
+        return true;
+    } catch (const UnsupportedSemantics &) {
+        return false;
+    }
+}
+
+// A complete SMT-LIB2 script plus the sub-terms that were emitted, so a caller
+// can inspect (and independently re-check) what was claimed.
+struct ConditionalScript {
+    std::string script;
+    std::string lhs_value;
+    std::string rhs_value;
+    std::string lhs_defined = "true";
+    std::string rhs_defined = "true";
+    bool conditional = false;   // a non-trivial definedness condition was used
+    std::string logic = "QF_BV";
+};
+
+namespace detail {
+
+// The SMT-LIB logic needed for a pair of expressions.
+inline std::string logic_for(const SemExpr &a, const SemExpr &b) {
+    return (has_memory(a) || has_memory(b)) ? "QF_AUFBV" : "QF_BV";
+}
+
+// Declare every free variable (deterministic order) and the memory array when
+// needed. Call AFTER (set-logic ...), as the SMT-LIB standard requires.
+inline void declare_terms(std::ostream &s, const SemExpr &a, const SemExpr &b) {
+    std::map<std::string, unsigned> vars = free_variables(a);
+    for (const auto &[n, w] : free_variables(b)) {
+        auto it = vars.find(n);
+        if (it == vars.end()) vars.emplace(n, w);
+        else if (it->second != w)
+            throw UnsupportedSemantics(
+                "variable '" + n +
+                "' used at inconsistent widths across lhs/rhs");
+    }
+    for (const auto &[n, w] : vars) {
+        require_bv_width(w);
+        s << "(declare-const " << smt_symbol(n) << " (_ BitVec " << w << "))\n";
+    }
+    if (has_memory(a) || has_memory(b))
+        s << "(declare-const " << kMemorySymbol << " " << mem_sort() << ")\n";
+}
+
+inline std::size_t node_count(const SemExpr &e, unsigned depth = 0) {
+    // Defensive: an absurdly deep expression is refused (the caller compares
+    // this against budget.max_nodes) instead of overflowing the stack here.
+    if (depth > 4096) return std::size_t{1} << 30;
+    std::size_t n = 1;
+    for (const auto &a : e.args) n += node_count(a, depth + 1);
+    return n;
+}
+
+} // namespace detail
+
+// Build a complete SMT-LIB2 script whose goal is
+//   expect:unsat -> (dl ∧ dr ∧ ¬(lhs = rhs))     (unsat == validity)
+//   expect:sat   -> (dl ∧ dr ∧  (lhs = rhs))     (sat == witness, NOT validity)
+// with `dl`/`dr` the definedness conditions (omitted when unconditionally
+// total, in which case the script is byte-identical to
+// obligation_to_smtlib2(), so the legacy contract is preserved exactly).
+inline ConditionalScript obligation_to_smtlib2_conditional(const Obligation &o) {
+    const std::string expect = (o.expect == "sat") ? "sat" : "unsat";
+    const EncodedTerm lt = encode_term(o.lhs);
+    const EncodedTerm rt = encode_term(o.rhs);
+
+    ConditionalScript out;
+    out.lhs_value = lt.value;
+    out.rhs_value = rt.value;
+    out.lhs_defined = lt.defined;
+    out.rhs_defined = rt.defined;
+    out.conditional = lt.conditional() || rt.conditional();
+
+    // Unconditional: reuse the vetted legacy builder verbatim. This is safe
+    // because a total (unconditional) expression contains no division by a
+    // possibly-zero divisor, so the legacy strict encoder cannot throw.
+    if (!out.conditional) {
+        out.script = obligation_to_smtlib2(o);
+        out.logic = (detail::has_memory(o.lhs) || detail::has_memory(o.rhs))
+                        ? "QF_AUFBV"
+                        : "QF_BV";
+        return out;
+    }
+
+    std::ostringstream s;
+    s << "; Dynamo A06 translation-validation obligation: " << o.name << "\n";
+    s << "; expect:" << expect
+      << " (negated-goal convention: unsat discharges validity)\n";
+    s << "; conditional: the goal is asserted only where BOTH sides are defined"
+         " (docs/17 §7: a trap or an undefined operand yields no value)\n";
+    out.logic = detail::logic_for(o.lhs, o.rhs);
+    s << "(set-logic " << out.logic << ")\n";
+    detail::declare_terms(s, o.lhs, o.rhs);
+    for (const auto &a : o.assumptions)
+        if (!a.empty()) s << "(assert " << a << ")\n";
+
+    std::string l = lt.value;
+    std::string r = rt.value;
+    if (o.lhs.width != o.rhs.width) {
+        const unsigned w = mask_width(o.lhs.width, o.rhs.width);
+        l = detail::coerce(l, o.lhs.width, w);
+        r = detail::coerce(r, o.rhs.width, w);
+    }
+    const std::string eq = "(= " + l + " " + r + ")";
+    const std::string goal =
+        std::string("(and ") + lt.defined + " " + rt.defined + " " +
+        (expect == "sat" ? eq : "(not " + eq + ")") + ")";
+    s << "(assert " << goal << ")\n";
+    s << "(check-sat)\n";
+    out.script = s.str();
+    return out;
+}
+
+// Separate obligation for DEFINEDNESS/TRAP AGREEMENT:
+//   expect:unsat -> unsat means "both sides are defined on exactly the same
+//                   inputs"; sat is a trap-mismatch witness.
+// This is the check that turns a ConditionalValidity equivalence into a
+// trap-preserving one; it is never implicit.
+inline std::string definedness_agreement_to_smtlib2(const Obligation &o) {
+    const EncodedTerm lt = encode_term(o.lhs);
+    const EncodedTerm rt = encode_term(o.rhs);
+    std::ostringstream s;
+    s << "; Dynamo A06 definedness-agreement obligation: " << o.name << "\n";
+    s << "; expect:unsat (unsat == the two sides trap / are undefined under"
+         " exactly the same inputs)\n";
+    s << "(set-logic " << detail::logic_for(o.lhs, o.rhs) << ")\n";
+    detail::declare_terms(s, o.lhs, o.rhs);
+    for (const auto &a : o.assumptions)
+        if (!a.empty()) s << "(assert " << a << ")\n";
+    s << "(assert (distinct " << lt.defined << " " << rt.defined << "))\n";
+    s << "(check-sat)\n";
+    return s.str();
 }
 
 // ---------------------------------------------------------------------------
@@ -687,6 +1022,13 @@ struct SolverOutcome {
 };
 
 // Interchangeable solver hook. Empty => no solver bound (honest Unknown).
+//
+// NOTE (trust boundary): this legacy hook receives a raw SolverOutcome and is
+// therefore only as trustworthy as the binding. Use it only for a REAL solver.
+// The gated API in section 7 (SolverBackend + discharge_obligation +
+// authorized_as_proof) is the sound path: it refuses to authorize a proof from
+// a backend that is not declared BackendKind::Real, and it accepts only the
+// literal raw check-sat token.
 using SolverFn =
     std::function<SolverOutcome(const std::string& smtlib2_script)>;
 
@@ -1076,6 +1418,346 @@ inline ProofOutcome prove_equivalence_ext(const SemExpr &a, const SemExpr &b,
         "differential testing can NEVER prove universal equivalence. Budget: " +
         cfg.budget.to_string() + ".";
     return out;
+}
+
+// ===========================================================================
+// 7. REAL-backend discharge with SEPARATED outcome categories (ADDITIVE)
+// ===========================================================================
+//
+// The legacy discharge_with_solver() openly trusts its SolverFn to be a real
+// backend (its tests bind fakes). The API below makes the trust boundary
+// explicit, so unsound authorization is impossible:
+//
+//   * A backend DECLARES BackendKind::Real. Only a Real backend, whose reason
+//     is literally one of the raw check-sat tokens (sat|unsat|unknown|timeout|
+//     error), whose token is "unsat", for an EXPECTED-UNSAT obligation, with no
+//     declared assumptions and no definedness conditions, can produce
+//     OutcomeKind::ProvedValidity / Verdict::Proved. Nothing else is ever a
+//     proof: Mock/None backends, an inferred token, a solver
+//     unknown/timeout/error, or a sat (counterexample) never prove.
+//   * Satisfiability (expect:sat) is a WITNESS search (OutcomeKind::
+//     SatisfiabilityWitness / NoWitness). It is never validity, and never a
+//     proof, even with a certificate.
+//   * Definedness conditions (docs/17 §6/§7: division by zero, or any operand
+//     that may be undefined) downgrade an unsat discharge to
+//     OutcomeKind::ConditionalValidity with Verdict::Conditional: the claim is
+//     only "equal WHERE BOTH SIDES ARE DEFINED". Trap agreement is a separate
+//     obligation (definedness_agreement_to_smtlib2) and is never assumed.
+//   * Declared assumptions downgrade to ConditionalValidity with
+//     Verdict::TrustedAssumption (the unchanged legacy truth table).
+//   * authorized_as_proof() is the ONLY gate a consumer may use to accept a
+//     proof; it is false for every other category.
+//
+// Truth-table summary (expect, raw token, guards, assumptions) -> category:
+//
+//   ("sat",    sat,     -)                  -> SatisfiabilityWitness (never proved)
+//   ("sat",    unsat,   -)                  -> NoWitness              (never proved)
+//   ("unsat",  sat,     -)                  -> Counterexample         (never proved)
+//   ("unsat",  unknown/timeout/error/"", -) -> Inconclusive           (never proved)
+//   ("unsat",  unsat,  guards)              -> ConditionalValidity    (never proved)
+//   ("unsat",  unsat,  assumptions)         -> ConditionalValidity    (never proved)
+//   ("unsat",  unsat,  neither)             -> ProvedValidity         (PROOF)
+//
+// The verdict is always re-derived through the existing classify_check truth
+// table (a backend's typed hint is never trusted) and then downgraded when the
+// discharged statement is only conditional.
+
+enum class BackendKind {
+    None, // no backend bound
+    Mock, // explicitly NOT a real solver (test double, simulator harness, ...)
+    Real  // a real independent satisfiability solver
+};
+
+enum class OutcomeKind {
+    ProvedValidity,        // real unsat of the negated goal: universal validity
+    Counterexample,        // real sat of the negated goal: concrete refutation
+    SatisfiabilityWitness, // expect:sat + sat: a witness, NOT a validity proof
+    NoWitness,             // expect:sat + unsat: no witness exists
+    ConditionalValidity,   // valid only under declared assumptions/definedness
+    Inconclusive,          // unknown/timeout/error/unsupported/no real backend
+    Malformed              // malformed obligation (never discharged)
+};
+
+inline std::string_view outcome_name(OutcomeKind k) {
+    switch (k) {
+    case OutcomeKind::ProvedValidity: return "proved-validity";
+    case OutcomeKind::Counterexample: return "counterexample";
+    case OutcomeKind::SatisfiabilityWitness: return "satisfiability-witness";
+    case OutcomeKind::NoWitness: return "no-witness";
+    case OutcomeKind::ConditionalValidity: return "conditional-validity";
+    case OutcomeKind::Inconclusive: return "inconclusive";
+    case OutcomeKind::Malformed: return "malformed";
+    }
+    return "inconclusive";
+}
+
+// A raw check-sat answer from a backend. There is deliberately NO verdict
+// field: the only thing a backend may report about provability is the solver's
+// own token, so there is nothing to trust beyond it.
+struct BackendReply {
+    std::string token;  // "sat" | "unsat" | "unknown" | "timeout" | "error"
+    std::string model;  // optional witness/counterexample text (evidence only)
+    std::string note;   // optional human note (NEVER interpreted as a verdict)
+};
+
+// Interchangeable REAL-solver hook: receives the complete SMT-LIB2 script.
+using BackendFn = std::function<BackendReply(const std::string &smtlib2_script)>;
+
+// A backend binding, with an explicit trust declaration.
+struct SolverBackend {
+    std::string name = "none";
+    BackendKind kind = BackendKind::None;
+    BackendFn run;
+};
+
+// One discharge attempt, with the categories kept apart.
+struct DischargeResult {
+    OutcomeKind outcome = OutcomeKind::Inconclusive;
+    Verdict verdict = Verdict::Unknown;
+    BackendKind backend_kind = BackendKind::None;
+    std::string backend = "none";
+    std::string expect = "unsat";   // "unsat" (validity) | "sat" (satisfiability)
+    std::string token;              // raw check-sat token, "" when not reached
+    std::string model;              // counterexample/witness text (may be empty)
+    std::string script;             // the exact SMT-LIB2 script that was sent
+    std::string lhs_defined = "true";
+    std::string rhs_defined = "true";
+    bool used_definedness_conditions = false;
+    bool used_assumptions = false;
+    bool conditional = false;       // either of the above
+    std::string unsupported_reason; // set when the obligation was rejected
+    Certificate certificate;
+    std::string detail;
+};
+
+// Admissible raw tokens. A backend reason that is not one of these is NOT
+// accepted as a check-sat answer (no inference from a claimed verdict).
+inline bool is_raw_token(std::string_view t) {
+    return t == "sat" || t == "unsat" || t == "unknown" || t == "timeout" ||
+           t == "error" || t.empty();
+}
+
+// THE authorization gate. True ONLY for an unconditional validity proof that a
+// declared-real backend discharged with a literal "unsat" answer and that
+// carries an independently checkable, proof-grade certificate.
+inline bool authorized_as_proof(const DischargeResult &r) {
+    if (r.outcome != OutcomeKind::ProvedValidity) return false;
+    if (r.backend_kind != BackendKind::Real) return false;
+    if (r.token != "unsat") return false;
+    if (!(r.expect == "unsat")) return false;
+    if (r.used_definedness_conditions || r.used_assumptions || r.conditional)
+        return false;
+    if (!is_proof_grade(r.verdict)) return false;
+    if (!certificate_is_proof_grade(r.certificate)) return false;
+    return true;
+}
+
+// Discharge one obligation through a declared backend. Never throws for a
+// well-formed Obligation: every failure mode is an explicit outcome.
+inline DischargeResult discharge_obligation(const Obligation &o,
+                                            const SolverBackend &backend,
+                                            const Budget &budget) {
+    DischargeResult r;
+    r.backend = backend.name.empty() ? "none" : backend.name;
+    r.backend_kind = backend.kind;
+    r.expect = (o.expect == "sat") ? "sat" : "unsat";
+
+    // (1) Malformed obligation: refuse, never discharge.
+    if (o.expect != "sat" && o.expect != "unsat") {
+        r.outcome = OutcomeKind::Malformed;
+        r.verdict = Verdict::Error;
+        r.detail = "discharge_obligation: obligation '" + o.name +
+                   "' has expect='" + o.expect +
+                   "' but only 'unsat' (negated-goal validity) or 'sat' "
+                   "(satisfiability) are well-formed. Nothing was discharged.";
+        return r;
+    }
+
+    // (2) Resource budget: refuse explicitly rather than truncate the encoding.
+    const std::size_t nodes =
+        detail::node_count(o.lhs) + detail::node_count(o.rhs);
+    if (nodes > budget.max_nodes) {
+        r.outcome = OutcomeKind::Inconclusive;
+        r.detail = "discharge_obligation: obligation '" + o.name + "' has " +
+                   std::to_string(nodes) +
+                   " term nodes, exceeding budget.max_nodes=" +
+                   std::to_string(budget.max_nodes) +
+                   ". Nothing was discharged (verdict Unknown).";
+        return r;
+    }
+
+    // (3) Build the SMT-LIB2 script. Unsupported semantics => explicit refusal.
+    ConditionalScript cs;
+    try {
+        cs = obligation_to_smtlib2_conditional(o);
+    } catch (const UnsupportedSemantics &ex) {
+        r.outcome = OutcomeKind::Inconclusive;
+        r.unsupported_reason = ex.what();
+        r.detail =
+            std::string("discharge_obligation: the obligation could not be "
+                        "encoded faithfully and was REJECTED (verdict Unknown, "
+                        "never approximated): ") +
+            ex.what() + ".";
+        r.certificate = discharge_detail::non_proof_certificate(
+            Verdict::Unknown,
+            "rejected:" + std::to_string(stable_id(expr_to_sexp(o.lhs))),
+            stable_id(expr_to_sexp(o.lhs)),
+            stable_id(expr_to_sexp(o.rhs)));
+        return r;
+    } catch (const std::exception &ex) {
+        r.outcome = OutcomeKind::Inconclusive;
+        r.unsupported_reason = ex.what();
+        r.detail = std::string("discharge_obligation: encoding failed: ") +
+                   ex.what() + ". Verdict Unknown.";
+        return r;
+    }
+    r.script = cs.script;
+    r.lhs_defined = cs.lhs_defined;
+    r.rhs_defined = cs.rhs_defined;
+    r.used_definedness_conditions = cs.conditional;
+    r.used_assumptions = !o.assumptions.empty();
+    r.conditional = r.used_definedness_conditions || r.used_assumptions;
+
+    // (4) A bound backend is required. A Mock/None backend is recorded but can
+    //     never discharge a proof (defense in depth: even an "unsat" from a
+    //     mock leaves the category Inconclusive).
+    if (!backend.run || backend.kind == BackendKind::None) {
+        r.outcome = OutcomeKind::Inconclusive;
+        r.verdict = Verdict::Unknown;
+        r.detail = "discharge_obligation: no backend bound (backend='" +
+                   r.backend + "'); the script was generated but NOT "
+                   "discharged. Verdict Unknown (never proved).";
+        r.certificate = discharge_detail::non_proof_certificate(
+            Verdict::Unknown,
+            "undischarged:" + std::to_string(stable_id(cs.script)),
+            stable_id(expr_to_sexp(o.lhs)), stable_id(expr_to_sexp(o.rhs)));
+        return r;
+    }
+
+    // (5) Invoke the backend. Only a literal raw token is accepted.
+    BackendReply reply;
+    try {
+        reply = backend.run(cs.script);
+    } catch (const std::exception &ex) {
+        r.outcome = OutcomeKind::Inconclusive;
+        r.detail = std::string("discharge_obligation: backend '") + r.backend +
+                   "' threw: " + ex.what() +
+                   ". Verdict Unknown (a crashing backend proves nothing).";
+        return r;
+    }
+    if (!is_raw_token(reply.token)) {
+        r.outcome = OutcomeKind::Inconclusive;
+        r.verdict = Verdict::Unknown;
+        r.detail = "discharge_obligation: backend '" + r.backend +
+                   "' did not return a raw check-sat token (got '" + reply.token +
+                   "'); a self-reported verdict is NOT accepted as a solver "
+                   "answer. Verdict Unknown (never proved).";
+        return r;
+    }
+    r.token = reply.token;
+    r.model = reply.model;
+
+    // (6) Classify. A definitive answer from a declared-real backend is needed
+    //     before the legacy classify_check truth table is consulted at all.
+    const bool definitive = (r.token == "sat" || r.token == "unsat");
+    if (!definitive || backend.kind != BackendKind::Real) {
+        r.outcome = OutcomeKind::Inconclusive;
+        r.verdict = Verdict::Unknown;
+        r.certificate = discharge_detail::non_proof_certificate(
+            Verdict::Unknown,
+            "inconclusive:" + std::to_string(stable_id(cs.script)),
+            stable_id(expr_to_sexp(o.lhs)), stable_id(expr_to_sexp(o.rhs)));
+        r.detail =
+            std::string("discharge_obligation: ") +
+            (definitive
+                 ? "backend '" + r.backend +
+                       "' is declared NOT real (BackendKind::Mock/None), so its "
+                       "'" + r.token + "' answer cannot authorize a proof."
+                 : "solver returned '" + r.token +
+                       "' (unknown/timeout/error), which is never a proof.") +
+            " Verdict Unknown.";
+        return r;
+    }
+
+    // The legacy truth table is the single classification authority.
+    const Verdict tv =
+        classify_check(r.token, o.expect, r.used_assumptions, "none");
+
+    if (r.expect == "sat") {
+        // Satisfiability is never a validity proof.
+        r.outcome = (r.token == "sat") ? OutcomeKind::SatisfiabilityWitness
+                                       : OutcomeKind::NoWitness;
+        r.verdict = tv; // Disproved in both cases by classify_check
+    } else if (r.token == "sat") {
+        r.outcome = OutcomeKind::Counterexample;
+        r.verdict = Verdict::Disproved;
+    } else if (r.used_assumptions) {
+        r.outcome = OutcomeKind::ConditionalValidity;
+        r.verdict = Verdict::TrustedAssumption;
+    } else if (r.used_definedness_conditions) {
+        // The discharge is real, but the assertion carried definedness guards:
+        // it says nothing about inputs where a side traps (docs/17 §6/§7).
+        r.outcome = OutcomeKind::ConditionalValidity;
+        r.verdict = Verdict::Conditional;
+    } else {
+        r.outcome = OutcomeKind::ProvedValidity;
+        r.verdict = tv; // Proved (no certificate was supplied by the backend)
+    }
+
+    // (7) Certificate: bound to the exact script that was discharged, and
+    //     equipped with recomputable evidence ONLY for a proof-grade verdict.
+    Certificate c;
+    c.protocol = "dynamo.certificate/v1";
+    c.version = kModelVersion;
+    c.kind = "equivalence";
+    c.subject = "smt-discharge:" + std::to_string(stable_id(cs.script)) + ":" +
+                o.name;
+    c.source_hash = stable_id(expr_to_sexp(o.lhs));
+    c.target_hash = stable_id(expr_to_sexp(o.rhs));
+    c.verdict = r.verdict;
+    c.solver = r.backend;
+    c.rules = {"smt-obligation", "negated-goal", "classify_check-gate",
+               "declared-real-backend"};
+    if (r.used_definedness_conditions)
+        c.rules.push_back("definedness-conditional");
+    if (r.used_assumptions) c.rules.push_back("declared-assumptions");
+    if (is_proof_grade(r.verdict)) {
+        c.evidence = Certificate::compute_evidence(
+            c.source_hash, c.target_hash, c.verdict, c.subject, c.rules);
+    }
+    r.certificate = std::move(c);
+
+    r.detail =
+        std::string("discharge_obligation: expect:") + r.expect +
+        ", backend '" + r.backend + "' (declared real), raw token='" + r.token +
+        "' -> " + std::string(outcome_name(r.outcome)) + " / Verdict " +
+        std::string(to_string(r.verdict)) + ". " +
+        (r.outcome == OutcomeKind::ProvedValidity
+             ? "ONLY this category is proof-grade: a real solver returned "
+               "'unsat' for the negated goal with no assumptions and no "
+               "definedness conditions."
+             : "NOT proof-grade: only an unconditional real 'unsat' discharge "
+               "of an expected-unsat obligation authorizes a proof; bounded or "
+               "differential execution cannot.") +
+        (r.used_definedness_conditions
+             ? " The obligation carried definedness conditions, so equivalence "
+               "holds only where both sides are defined; check trap agreement "
+               "with definedness_agreement_to_smtlib2()."
+             : "") +
+        " Budget: " + budget.to_string() + ".";
+    return r;
+}
+
+// Convenience: validity (equivalence) obligation for two expressions.
+inline DischargeResult discharge_equivalence(const SemExpr &a, const SemExpr &b,
+                                             const SolverBackend &backend,
+                                             const Budget &budget) {
+    Obligation o;
+    o.name = "discharge_equivalence";
+    o.lhs = a;
+    o.rhs = b;
+    o.expect = "unsat"; // negated-goal validity obligation
+    return discharge_obligation(o, backend, budget);
 }
 
 } // namespace a06
