@@ -2,15 +2,80 @@
 
 Decisions are made in the transient coordination memory
 (`/dev/shm/dynamo/<run-id>/decisions/`) and mirrored here because shared memory
-is transient (instruction 16). Maintained by A12; seeded by A00.
+is transient (instruction 16). Maintained by A12; seeded by A00. All five ADRs
+were accepted by A00 (principal architect) on **2026-12-03**. This log is the
+persistent record; new decisions are appended here by A12 with status and date.
 
-| ADR | Title | Status |
-| --- | --- | --- |
-| ADR-001 | Canonical semantic model as the single authoritative source (`dynamo::sem::SemanticModel`, `semantic.hpp`) | Accepted |
-| ADR-002 | Header-only, independently-compilable facet modules (parallel-safe) | Accepted |
-| ADR-003 | Strongly typed verdicts + versioned, independently checkable certificates; fix `expect:sat` | Accepted |
-| ADR-004 | Resource budgets across generation and verification; lazy bounded synthesis; UB-free modular arithmetic | Accepted |
-| ADR-005 | Backwards compatibility with `dynamo.ir/v1`; new IR via public declarations; verified lowering; opt-in benchmarking | Accepted |
+## ADRs
 
-Details live alongside each ADR in the coordination directory; this log is the
-persistent record. New decisions must be appended here by A12 with status and date.
+| ADR | Title | Status | Date |
+| --- | --- | --- | --- |
+| ADR-001 | Canonical semantic model as the single authoritative source (`dynamo::sem::SemanticModel`, `semantic.hpp`) | Accepted | 2026-12-03 |
+| ADR-002 | Header-only, independently-compilable facet modules (parallel-safe) | Accepted | 2026-12-03 |
+| ADR-003 | Strongly typed verdicts + versioned, independently checkable certificates; fix `expect:sat` | Accepted | 2026-12-03 |
+| ADR-004 | Resource budgets across generation and verification; lazy bounded synthesis; UB-free modular arithmetic | Accepted | 2026-12-03 |
+| ADR-005 | Backwards compatibility with `dynamo.ir/v1`; new IR via public declarations; verified lowering; opt-in benchmarking | Accepted | 2026-12-03 |
+
+### One-line details (mirrored from `$ROOT/decisions/ADR-00N.md`)
+
+- **ADR-001.** Freeze a header-only, representation-independent
+  `dynamo::sem::SemanticModel` (`host/include/dynamo/semantic.hpp`, protocol
+  `dynamo.semantic-model/v1`, `kModelVersion 1.0.0`); every downstream engine
+  consumes it and no competing opcode catalogue is kept. Consequence: adding an
+  IR is a data declaration, and semantics drive interpretation / analysis /
+  rewrite / proof / synthesis / lowering uniformly.
+- **ADR-002.** Each facet is a HEADER-ONLY C++20 module
+  (`host/include/dynamo/<mod>.hpp`) plus a standalone
+  `host/tests/<mod>_test.cpp` that includes only `semantic.hpp` + its own header;
+  agents live in distinct `dynamo::sem::aXX` namespaces to avoid ODR collisions.
+  Consequence: disjoint, conflict-free ownership and single-`g++` isolation
+  tests; A00 assembles the cross-engine integration test after merge.
+- **ADR-003.** Strongly typed enums (`Verdict`, `AnalysisStatus`,
+  `RewriteStatus`, `SynthesisStatus`, `Truth`); `proved`/`certified` only from a
+  discharged obligation or a sound fast path (reflexivity / canonical-form
+  equality); `unknown`, timeout, solver-unknown, malformed/missing certificate
+  and unsupported semantics are NEVER proof-grade; `Conditional` and
+  `TrustedAssumption` are distinct from `Proved`. `Certificate` is versioned
+  (`dynamo.certificate/v1`) with recomputable, independently checkable evidence.
+  Consequence: A06 fixes `adapters/proof.cpp`; A05/A07/A09 gate adoption on
+  certificates; A11 rejects unknown/timeout/tampered certificates.
+- **ADR-004.** A shared `Budget{max_steps,max_candidates,max_nodes,max_depth}`
+  is threaded through evaluation, ingestion (A02), analysis (A04), synthesis
+  (A07), rewriting (A05), proof (A06) and lowering (A09); generation and
+  verification share one global budget. A07 replaces eager recursive
+  materialization with lazy, cost-ordered, memoized enumeration + semantic
+  hashing + canonicalization + counterexample reuse + pruning (also patches
+  `adapters/synthesis.cpp`). Exhaustion yields conservative `Unknown`/`Error`,
+  never a silently partial or "proved" result; all arithmetic is modular and
+  UB-free (instruction 75).
+- **ADR-005.** Preserve `dynamo.ir/v1` schema keys, all existing public headers'
+  existing signatures and every existing standalone driver verb
+  (`init/check/build/facet/verify/doc/bench`); ADD only. The `wave` IR is added
+  purely through `examples/09-wave-dialect/*.sem.json` public declarations +
+  contracts, with `Dynamo.toml` pinning `dynamo.ir/v1` and
+  `benchmark.enabled=false`. Verified lowering `wave (dataflow) -> threeaddr
+  (linear)` carries proof-grade certificates. Deterministic outputs and
+  standalone generated C11 consumers are preserved (A03). Mahak benchmarking
+  stays opt-in. Final completeness is recorded in
+  [IMPLEMENTATION_MATRIX.md](IMPLEMENTATION_MATRIX.md); decisions are mirrored
+  into repo docs because shared memory is transient.
+
+## Decisions and clarifications recorded during integration (A12)
+
+These are decisions/clarifications that arose during the run (from A00 and the
+facet agents' `dependency` / `report` / `interface_proposal` messages), recorded
+here so they persist. They are not new A00-authored ADRs.
+
+| ID | Decision / clarification | Provenance | Status | Date |
+| --- | --- | --- | --- | --- |
+| ID-01 | `host/cmake/dynamo_agents.cmake` registers the NEW agent tests via an **explicit allowlist intersected with a `file(GLOB)` discovery**, NOT a bare glob of `tests/*_test.cpp`. A bare glob would create DUPLICATE `add_executable` targets for the ~22 pre-existing tests and break configuration. Empty glob (agent files absent) must yield ZERO targets so a local configure still works. | A00 `dependency` "dynamo_agents.cmake allowlist" (`1796277703384092673`) | Adopted by A12 | 2026-12-03 |
+| ID-02 | `a01::structurally_equivalent` is a **reflexivity fast path ONLY**: a `false` result means `Unknown`, never `Disproved`. A01 is the designated authority on the frozen `semantic.hpp`; consume as-is (do not edit). | A01 `dependency` (`1796277726513732759`) | Recorded | 2026-12-03 |
+| ID-03 | Trust/binding boundaries for the canonical-model sub-engines are recorded in `interop/PEBBLE_BINDINGS.yaml`: A02 = `checked` (not proof-grade); A04 = `TrustedAssumption` / soundness-contracted (wetstone + weighstone); A05 = `external-discharge-rechecked` / `glue-only` (blackstone + firestone/librewrite + firestone/libeqsat); A08 = `core-trusted` frozen `sem::eval`, **no** libstone Pebble reimplemented; A11 = **evidence-only**, no Pebble reimplemented. | A02/A04/A05/A08/A11 `dependency`/`report` messages in `$ROOT/inboxes/A12` | Recorded | 2026-12-03 |
+| ID-04 | Pebble-path, facet, contract-schema, trust-level and version facts for binding rows come from agents' `dependency`/`report` messages **where available**, otherwise from the substrate table in Dynamo/AGENTS.md §3 and PROTOCOL.md §7. Agents' finer trust wording is preserved verbatim in each row's `trust_detail`/`usage` while `trust` keeps the registry's existing vocabulary. | A12 (task instruction 65 / AGENTS.md §7.6) | Recorded | 2026-12-03 |
+| ID-05 | **Merge order for A06.** `host/src/adapters/proof.cpp` now `#include`s `<dynamo/proof_engine.hpp>`; both files must land together in A06's single commit. Do NOT reorder so `proof.cpp` merges without the header. `proof_engine.hpp` is header-only on the frozen `semantic.hpp` (no new link deps); A00's post-merge full `ctest` verifies the compiled-library patch. | A06 `blocker` (`1796278444408126300`) + `report` (`1796278497273815459`) | Recorded (merge constraint for A00) | 2026-12-03 |
+| ID-06 | Several engines (A01, A03, A09, A10, A11) bind **no** libstone Pebble algorithm (core `dynamo::sem` primitives / prior-art references / composition glue / evidence-only). These are recorded as `documented_only: true` rows (or explicit usage notes) in `interop/PEBBLE_BINDINGS.yaml`, never as claims of reimplementation or execution. A09 explicitly claims NO native/binary decoding. Pebble rows for A07's evidence-only backends (moonstone/supersonic, novostone/ActionSemantics) are documented-only; A07 emits its OWN sound reflexivity certificate and trusts no Pebble verdict. | A01/A03/A07/A09/A10/A11 `dependency`/`report` messages | Recorded | 2026-12-03 |
+| ID-07 | **Merge order for A07.** `host/src/adapters/synthesis.cpp` (the lazy, budgeted candidate stream) is patched by A07 and is part of the compiled `ldynamo` (already `cxx_std_20`); `host/tests/synthesis_test.cpp` is left UNCHANGED. It is a disjoint file (no other agent owns it), so the merge is conflict-free; A00's post-merge full `ctest` must confirm `synthesis_test` still passes. No schema / verb changes. | A07 `discovery` (`1796278972958831140`) + `report` (`1796279027535850921`) | Recorded (merge constraint for A00) | 2026-12-03 |
+
+Details live alongside each ADR in the coordination directory; this log and the
+matrix are the persistent record. Benchmarking remains opt-in and is never
+enabled by default.

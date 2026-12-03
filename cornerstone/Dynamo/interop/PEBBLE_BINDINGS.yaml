@@ -278,6 +278,369 @@ bindings:
     usage: "Parsing Dynamo.toml during project initialisation and checks"
     example: examples/01-linear-3ac
 
+  # ------------------------------------------------------------------------
+  # Canonical-model sub-engine bindings (A12, integration). Added rows only;
+  # every pre-existing row above is kept unchanged (instruction 5 / ADR-005).
+  #
+  # The ten header-only facet engines A01..A10 consume the frozen, authoritative
+  # dynamo::sem::SemanticModel (protocol dynamo.semantic-model/v1,
+  # kModelVersion 1.0.0). One row per engine names the libstone Pebble whose
+  # algorithms the engine composes with, the consuming facet, the contract /
+  # protocol schema, a trust level and a version. These engines implement
+  # Dynamo's composition glue only; they do NOT reimplement a Pebble's
+  # algorithms. Pebble paths, facets, contracts and trust details come from the
+  # agents' `dependency`/`report` messages in ROOT/inboxes/A12 where present
+  # (A01, A02, A04, A05, A08, A11), otherwise from Dynamo/AGENTS.md §3
+  # "The libstone substrate" and PROTOCOL.md §7. `version` is the canonical-
+  # model version each binding targets. `trust` keeps the registry's existing
+  # vocabulary (checked / verified / external); the finer trust wording supplied
+  # by each agent is recorded verbatim in the row `usage` / `trust_detail`.
+  #
+  # A08 (effect interpreter), A11 (testing infra) and A01 (canonical model)
+  # explicitly declared that they bind NO libstone Pebble algorithm: A11 is
+  # evidence-only Dynamo glue, A08 uses the frozen core `dynamo::sem::eval`
+  # (core-trusted, same TU), and A01 consumes `semantic.hpp` as-is. Their rows
+  # below are conceptual substrate bindings with explicit usage notes, not
+  # claims of Pebble reimplementation. Supplementary rows record additional
+  # Pebbles an engine named. Every Pebble path used here resolves to a real
+  # directory in the checkout (validated by A12's Pebble-path gate).
+  # ------------------------------------------------------------------------
+  - pebble: cornerstone/Archon
+    facet: canonical_model
+    adapter: host/include/dynamo/semantic_ext.hpp
+    contract: dynamo.semantic-model/v1
+    trust: verified
+    version: 1.0.0
+    engine: A01
+    model: dynamo.semantic-model/v1
+    trust_detail: "no libstone Pebble reimplemented (A01 dependency message)"
+    usage: "Canonical semantic model / registry. A01 consumes the frozen semantic.hpp as-is (designated authority, DO NOT EDIT); ASIR (cornerstone/Archon) is the §3 precedent for a unified, representation-independent model + capability matrices. Adds strict validation, a versioned ModelRegistry, effect/trait/representation/id queries and structurally_equivalent — a reflexivity fast path ONLY (false = Unknown, NOT Disproved)."
+    example: examples/09-wave-dialect
+
+  - pebble: headstone/CCAMR
+    facet: control_plane
+    adapter: host/include/dynamo/ccamr_profile.hpp
+    contract: dynamo.ast.v1
+    trust: checked
+    version: 1.0.0
+    engine: A02
+    model: dynamo.semantic-model/v1
+    trust_detail: "checked (NOT proof-grade) — A02 report/dependency messages"
+    usage: "A02 translates a SUPPORTED, immutable CCAMR sexp-AST subset into the canonical SemanticModel; does NOT reimplement the Lua engine. Bounded-eval analogue host/src/lua_invariant.cpp (dynamo.invariants.v1, checked); illustrative adapter interop/adapters/ccamr-ast.lua (dynamo.ast.v1, checked). Ingestion is checked; execution gates on a pure-op whitelist + budget; unsupported/exotic/forbidden/budget/malformed are rejected explicitly, never approximated. 66 checks PASS + sanitizers (reports/A02.md)."
+    example: examples/09-wave-dialect
+
+  - pebble: firestone
+    facet: ir_generation
+    adapter: host/include/dynamo/ir_gen.hpp
+    contract: dynamo.ir/v1
+    trust: verified
+    version: 1.0.0
+    engine: A03
+    model: dynamo.semantic-model/v1
+    trust_detail: "substrate §3; A03 report names documented-only reference bindings (rows below)"
+    usage: "Generic IR builders, verifiers and self-contained C11 emission generated from declarations — no hardcoded opcode catalogue (firestone control-plane representations). Preserves dynamo.ir/v1 (ADR-005)."
+    example: examples/09-wave-dialect
+
+  - pebble: wetstone
+    facet: analysis
+    adapter: host/include/dynamo/abstract_analysis.hpp
+    contract: dynamo.facts/v1
+    trust: checked
+    version: 1.0.0
+    engine: A04
+    model: dynamo.semantic-model/v1
+    trust_detail: "TrustedAssumption / soundness-contracted (A04 dependency message)"
+    usage: "Abstract interpretation: SemExpr-derived transfer functions glued to wetstone::ai domains + wetstone::df::solve (soundness-contracted solver); A04 does NOT reimplement their algorithms. Truncated/Partial results mapped conservatively, never proved. weighstone fact arithmetic is a supplementary row below."
+    example: examples/09-wave-dialect
+
+  - pebble: blackstone
+    facet: rewrite
+    adapter: host/include/dynamo/rewrite_engine.hpp
+    contract: dynamo.contract.rewrite/v1
+    trust: checked
+    version: 1.0.0
+    engine: A05
+    model: dynamo.semantic-model/v1
+    trust_detail: "external-discharge-rechecked (A05 dependency message)"
+    usage: "Declarative rewrite rules derived from semantics; adoption gated by a Proof/Certified certificate or canonical-form reflexivity. blackstone kernels discharge SMT equivalence via external rule.proof certificates that are rechecked (external-discharge-rechecked); A08 effect_interp is the authoritative effect inference, A05 does a local preservation check only. firestone/librewrite and firestone/libeqsat are supplementary rows below."
+    example: examples/09-wave-dialect
+
+  - pebble: headstone/SMTLIB2
+    facet: proof
+    adapter: host/include/dynamo/proof_engine.hpp
+    contract: dynamo.obligation/v1
+    trust: checked
+    version: 1.0.0
+    engine: A06
+    model: dynamo.semantic-model/v1
+    trust_detail: "checked — headstone/SMTLIB2 supported backend (A06 report); novostone/PCC documented row below"
+    usage: "SMT-LIB2 derivation of obligations, strongly typed Verdict classification and versioned certificates (ADR-003); expect:sat under expect:sat is never Proved. Also patches host/src/adapters/proof.cpp."
+    example: examples/09-wave-dialect
+
+  - pebble: headstone/SMTLIB2
+    facet: synthesis
+    adapter: host/include/dynamo/synthesis_engine.hpp
+    contract: dynamo.contract.grammar/v1
+    trust: checked
+    version: 1.0.0
+    engine: A07
+    model: dynamo.semantic-model/v1
+    trust_detail: "backend evidence (headstone/SMTLIB2); evidence-only for supersonic/ActionSemantics; A07 emits its OWN sound reflexivity certificate, trusts NO Pebble verdict (A07 dependency + report)"
+    usage: "Lazy, cost-ordered, memoized, budgeted candidate enumeration with semantic hashing; every adopted candidate independently verified (ADR-004). Also patches host/src/adapters/synthesis.cpp. A07 composition glue only: headstone/SMTLIB2 is backend EVIDENCE, moonstone/supersonic + novostone/ActionSemantics are evidence-only; A07 emits its OWN sound reflexivity certificate and trusts no Pebble verdict (supplementary rows below). 32 passed, 0 failed (reports/A07.md)."
+    example: examples/09-wave-dialect
+
+  - pebble: firestone
+    facet: interpretation
+    adapter: host/include/dynamo/effect_interp.hpp
+    contract: dynamo.semantic-model/v1
+    trust: checked
+    version: 1.0.0
+    engine: A08
+    model: dynamo.semantic-model/v1
+    trust_detail: "core-trusted, same TU; NO libstone Pebble reimplemented (A08 interface_proposal + report)"
+    usage: "Concrete interpreters + effect inference derived from SemExpr semantics (structural walk, NOT an opcode switch), with definedness preservation. A08 binds NO libstone Pebble algorithm: concrete semantics come from the frozen core dynamo::sem::eval (core-trusted, same TU); composition glue only. firestone is the §3 substrate home for VM/execution, recorded as a conceptual binding. 56/56 PASS clean + UBSan/ASan (reports/A08.md)."
+    example: examples/09-wave-dialect
+
+  - pebble: flintstone
+    facet: lowering
+    adapter: host/include/dynamo/lowering.hpp
+    contract: dynamo.lowering-contract/v1
+    trust: verified
+    version: 1.0.0
+    engine: A09
+    model: dynamo.semantic-model/v1
+    trust_detail: "substrate §3; A09 report names documented-only bindings (rows below); NO native/binary decoding"
+    usage: "Typed, proof-grade cross-IR lowering (verified wave -> threeaddr) discharged by sound canonicalization + reflexivity with independently checkable certificates (flintstone parametric dialects / verified lowering; limestone supplies lifting)."
+    example: examples/09-wave-dialect
+
+  - pebble: novostone
+    facet: composition
+    adapter: host/include/dynamo/pipeline.hpp
+    contract: dynamo.pipeline/v1
+    trust: checked
+    version: 1.0.0
+    engine: A10
+    model: dynamo.semantic-model/v1
+    trust_detail: "pure deterministic, frozen-model helpers only; NO libstone Pebble reimplemented (A10 interface_proposal + report)"
+    usage: "Dependency-aware facet pipeline: topo order, cycle detection, typed Artifacts, refusal of stages with absent/unverified requires certificates and stale-fact invalidation. Integrates via versioned contracts (sem::json, sem::stable_id FNV-1a, sem::Certificate evidence recomputation, sem::Artifact) — all frozen-model helpers, pure/deterministic; A10 binds NO libstone Pebble algorithm (A10 report). novostone is recorded as a conceptual substrate binding. 26 PASS, ALL PASS (reports/A10.md)."
+    example: examples/09-wave-dialect
+
+  # Supplementary rows: additional Pebbles explicitly named by agents in their
+  # dependency messages (A04: weighstone; A05: firestone/librewrite + libeqsat).
+  - pebble: weighstone
+    facet: analysis
+    adapter: host/include/dynamo/abstract_analysis.hpp
+    contract: dynamo.facts/v1
+    trust: checked
+    version: 1.0.0
+    engine: A04
+    model: dynamo.semantic-model/v1
+    trust_detail: "TrustedAssumption / soundness-contracted (A04 dependency message)"
+    usage: "Weighstone::CCINT Interval / Congruence / KnownBits fact arithmetic for the analysis facet; A04 glues SemExpr-derived transfer functions only, does NOT reimplement, and maps Truncated/Partial conservatively (never proved)."
+    example: examples/09-wave-dialect
+
+  - pebble: firestone/librewrite
+    facet: rewrite
+    adapter: host/include/dynamo/rewrite_engine.hpp
+    contract: dynamo.contract.rewrite/v1
+    trust: checked
+    version: 1.0.0
+    engine: A05
+    model: dynamo.semantic-model/v1
+    trust_detail: "glue-only (A05 dependency message)"
+    usage: "Rewrite strategy / matching from firestone/librewrite; A05 supplies composition glue only, no Pebble algorithm reimplemented."
+    example: examples/09-wave-dialect
+
+  - pebble: firestone/libeqsat
+    facet: rewrite
+    adapter: host/include/dynamo/rewrite_engine.hpp
+    contract: dynamo.contract.rewrite/v1
+    trust: checked
+    version: 1.0.0
+    engine: A05
+    model: dynamo.semantic-model/v1
+    trust_detail: "external-discharge-rechecked (A05 dependency message)"
+    usage: "Equality-saturation equivalence certificates from firestone/libeqsat, re-checked before any rewrite is adopted (external-discharge-rechecked); no Pebble algorithm reimplemented."
+    example: examples/09-wave-dialect
+
+  # Supplementary rows: A07 synthesis evidence-only backends (A07 dependency/report).
+  - pebble: moonstone/supersonic
+    facet: synthesis
+    adapter: host/include/dynamo/synthesis_engine.hpp
+    contract: dynamo.contract.grammar/v1
+    trust: checked
+    version: 1.0.0
+    engine: A07
+    model: dynamo.semantic-model/v1
+    documented_only: true
+    trust_detail: "heuristic, evidence-only (A07 dependency message)"
+    usage: "Bounded integer-expr CEGIS heuristic as evidence only; A07 composition glue, no reimplementation, trusts no Pebble verdict."
+    example: examples/09-wave-dialect
+
+  - pebble: novostone/ActionSemantics
+    facet: synthesis
+    adapter: host/include/dynamo/synthesis_engine.hpp
+    contract: dynamo.contract.grammar/v1
+    trust: checked
+    version: 1.0.0
+    engine: A07
+    model: dynamo.semantic-model/v1
+    documented_only: true
+    trust_detail: "spec-driven, evidence-only unless proof-carrying (A07 dependency message)"
+    usage: ".acsem grammar / synthesis targets used spec-driven, evidence-only unless proof-carrying; A07 composition glue, no reimplementation."
+    example: examples/09-wave-dialect
+
+  # A11 (testing infra) is not one of the ten facet engines: per its dependency
+  # message it binds NO libstone Pebble algorithm (evidence-only Dynamo glue, a
+  # second evaluator used as a differential cross-check, never proof-grade).
+
+  # ------------------------------------------------------------------------
+  # Agent-reported DOCUMENTED / REFERENCE bindings (A12). The agents below
+  # explicitly asked A12 to record these in `PEBBLE_BINDINGS.yaml`. They are
+  # documentation / prior-art / precedent bindings: the engines do NOT
+  # reimplement, link or execute these Pebbles (ADR §7.2 "Describe once").
+  # `documented_only: true` marks that fact. All Pebble paths resolve to real
+  # checkout directories (A12 Pebble-path gate). `version` = canonical-model
+  # version. Trust follows the registry vocabulary; the agent's exact wording is
+  # in `trust_detail`.
+  # ------------------------------------------------------------------------
+
+  # A03 (ir_gen) — reference / prior art, "reference (no code reused)" per A03.
+  - pebble: cornerstone/LLSynth
+    facet: ir_generation
+    adapter: host/include/dynamo/ir_gen.hpp
+    contract: dynamo.ir/v1
+    trust: checked
+    version: 1.0.0
+    engine: A03
+    model: dynamo.semantic-model/v1
+    documented_only: true
+    trust_detail: "reference (no code reused) — A03 report/discovery messages"
+    usage: "Language-tool / interpreter synthesis prior art for declaration-driven IR generation; A03 documents only, does NOT reimplement."
+    example: examples/09-wave-dialect
+
+  - pebble: cornerstone/Amalgam8
+    facet: ir_generation
+    adapter: host/include/dynamo/ir_gen.hpp
+    contract: dynamo.ir/v1
+    trust: checked
+    version: 1.0.0
+    engine: A03
+    model: dynamo.semantic-model/v1
+    documented_only: true
+    trust_detail: "reference (no code reused) — A03 report"
+    usage: "Staged header-only C11 emission prior art for generated C11 ABI headers; A03 documents only."
+    example: examples/09-wave-dialect
+
+  - pebble: cornerstone/Cephyr
+    facet: ir_generation
+    adapter: host/include/dynamo/ir_gen.hpp
+    contract: dynamo.ir/v1
+    trust: checked
+    version: 1.0.0
+    engine: A03
+    model: dynamo.semantic-model/v1
+    documented_only: true
+    trust_detail: "reference (no code reused) — A03 report"
+    usage: "C11 emission over machine IR prior art / worked consumer of generated IR; A03 documents only."
+    example: examples/09-wave-dialect
+
+  - pebble: tourchstone/xbind
+    facet: ir_generation
+    adapter: host/include/dynamo/ir_gen.hpp
+    contract: dynamo.abi/v1
+    trust: checked
+    version: 1.0.0
+    engine: A03
+    model: dynamo.semantic-model/v1
+    documented_only: true
+    trust_detail: "reference (no code reused) — A03 report (AGENTS.md §6 step 2)"
+    usage: "FFI / binding surface for generated C11 ABI headers; A03 documents only."
+    example: examples/09-wave-dialect
+
+  # A06 (proof) — additional documented backend alongside headstone/SMTLIB2 (primary row).
+  - pebble: novostone/PCC
+    facet: proof
+    adapter: host/include/dynamo/proof_engine.hpp
+    contract: dynamo.certificate/v1
+    trust: checked
+    version: 1.0.0
+    engine: A06
+    model: dynamo.semantic-model/v1
+    documented_only: true
+    trust_detail: "checked — A06 discovery/report messages"
+    usage: "Proof-carrying-code format precedent for the versioned, independently_checkable Certificate (compute_evidence / replay); A06 documents, does NOT reimplement. headstone/SMTLIB2 is the supported backend (A06 primary row)."
+    example: examples/09-wave-dialect
+
+  # A09 (lowering) — DOCUMENTED ONLY bindings, no reimplementation / link / execution
+  # (A09 dependency + report messages). A09 supports NO native/binary decoding; it
+  # operates only on already-parsed SemanticModels. flintstone also appears as the
+  # A09 primary (lowering-facet) row above; this is its documented precedent facet.
+  - pebble: cornerstone/Archon
+    facet: control_plane
+    adapter: host/include/dynamo/lowering.hpp
+    contract: dynamo.isa.v1
+    trust: checked
+    version: 1.0.0
+    engine: A09
+    model: dynamo.semantic-model/v1
+    documented_only: true
+    trust_detail: "checked — A09 report (DOCUMENTED ONLY)"
+    usage: "Architecture descriptions / ASIR as an ISA-level control-plane precedent; documented only, no reimplementation."
+    example: examples/09-wave-dialect
+
+  - pebble: sandstone
+    facet: analysis
+    adapter: host/include/dynamo/lowering.hpp
+    contract: dynamo.encoding.v1
+    trust: checked
+    version: 1.0.0
+    engine: A09
+    model: dynamo.semantic-model/v1
+    documented_only: true
+    trust_detail: "checked — A09 report (DOCUMENTED ONLY)"
+    usage: "SymAS/DSymspec/ArchML encodings and decoders as a binary-analysis precedent; documented only (A09 claims NO native/binary decoding)."
+    example: examples/09-wave-dialect
+
+  - pebble: yellowstone
+    facet: analysis
+    adapter: host/include/dynamo/lowering.hpp
+    contract: dynamo.object.v1
+    trust: checked
+    version: 1.0.0
+    engine: A09
+    model: dynamo.semantic-model/v1
+    documented_only: true
+    trust_detail: "checked — A09 report (DOCUMENTED ONLY)"
+    usage: "qBFD/DWARF/WASM object tooling as a binary-lifting precedent; documented only, no reimplementation."
+    example: examples/09-wave-dialect
+
+  - pebble: limestone
+    facet: rewrite
+    adapter: host/include/dynamo/lowering.hpp
+    contract: dynamo.mir.v1
+    trust: checked
+    version: 1.0.0
+    engine: A09
+    model: dynamo.semantic-model/v1
+    documented_only: true
+    trust_detail: "checked — A09 report (DOCUMENTED ONLY)"
+    usage: "Machine IR / binary-translation facet precedent for lifting; documented only, no reimplementation."
+    example: examples/09-wave-dialect
+
+  - pebble: flintstone
+    facet: control_plane
+    adapter: host/include/dynamo/lowering.hpp
+    contract: dynamo.dialect.v1
+    trust: verified
+    version: 1.0.0
+    engine: A09
+    model: dynamo.semantic-model/v1
+    documented_only: true
+    trust_detail: "verified — A09 report (verified-lowering precedent, DOCUMENTED ONLY)"
+    usage: "Parametric-dialect / verified-lowering precedent; documented only. The A09 PRIMARY row above records flintstone as the lowering-facet composition binding."
+    example: examples/09-wave-dialect
+
 # Opt-in only. No example or pipeline enables measurement by default.
 benchmark:
   profile: dynamo
