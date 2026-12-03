@@ -1,0 +1,487 @@
+// W05 standalone test — replayable certificate architecture.
+//
+// Compile + run (single line):
+//   g++ -std=c++20 -O1 -Wall -Wextra -I host/include host/tests/certificate_replay_test.cpp
+//       -o /tmp/w05_cert_test && /tmp/w05_cert_test
+//
+// What this test establishes:
+//   * a sound canonicalization chain is re-derived by the engine and Proved;
+//   * a complete finite-domain enumeration proof is Proved / refuted;
+//   * every registry rule is re-verified by exhaustive enumeration and any
+//     unsound rule is REPORTED (not silently trusted);
+//   * all adversarial certificates FAIL replay: forged verdict, checksum-valid
+//     but unreplayable, certificate bound to a different obligation, tampered
+//     rule, tampered step, unsupported rule, malformed JSON, missing/violated
+//     assumption, wrong model version, a v1 metadata hash, and a witness that
+//     does not refute.
+#include <dynamo/certificate.hpp>
+
+#include <iostream>
+#include <string>
+#include <vector>
+
+using namespace dynamo::sem;
+using namespace dynamo::sem::cert;
+using Cert = dynamo::sem::cert::Certificate;
+
+static int g_checks = 0;
+static int g_failures = 0;
+
+static void check(bool cond, const std::string &label) {
+    ++g_checks;
+    if (cond) {
+        std::cout << "PASS: " << label << "\n";
+    } else {
+        std::cout << "FAIL: " << label << "\n";
+        ++g_failures;
+    }
+}
+
+// A certificate is only acceptable if replay never proved it.
+static void check_rejected(const ReplayResult &r, ReplayStatus want,
+                           const std::string &code, const std::string &label) {
+    check(!r.proof() && r.status == want && r.code == code,
+          label + " [got " + std::string(replay_status_name(r.status)) + "/" +
+              r.code + ": " + r.detail + "]");
+}
+
+// ---------------------------------------------------------------------------
+// Fixtures
+// ---------------------------------------------------------------------------
+static SemExpr vx(unsigned w = 8) { return e_var("x", w); }
+static SemExpr add0() { return e_bin(Op::Add, vx(), e_const(0, 8)); }
+static SemExpr mul1() { return e_bin(Op::Mul, vx(), e_const(1, 8)); }
+
+static Obligation chain_obligation() {
+    // (add (mul x 1) 0)  ->  x      via MulOneR then AddZeroR
+    SemExpr src = e_bin(Op::Add, mul1(), e_const(0, 8));
+    return make_obligation(kKindRewrite, src, vx(), {}, {{"x", 8}}, "add-zero/mul-one");
+}
+
+static void test_positive_chain() {
+    std::cout << "== positive: sound canonicalization replay ==\n";
+    const Obligation ob = chain_obligation();
+    Derivation d = derive(ob.source_sexp, {"MulOneR", "AddZeroR"});
+    check(d.complete && d.steps.size() == 2 && d.form == ob.target_sexp,
+          "producer derivation reaches the target in 2 steps");
+
+    Cert c = issue_chain(ob, d.steps, "add-zero/mul-one", "unit-test");
+    check(c.integrity_ok(), "issued certificate has a valid content hash");
+    check(Cert::from_json(c.to_json()).to_json() == c.to_json(),
+          "certificate JSON round-trips byte-identically");
+    check(Cert::from_json(c.to_json()).integrity_ok(),
+          "round-tripped certificate keeps a valid content hash");
+
+    const ReplayResult r = replay_json(c.to_json(), ob);
+    check(r.proof(), "sound chain replays as Proved [" + r.code + "]");
+    check(r.structure.ok(), "structure is valid");
+    check(r.machine_checked && r.soundness == "exhaustive",
+          "rule soundness re-derived by exhaustive enumeration");
+    check(r.declared_agrees, "replay agrees with the declared verdict (diagnostic)");
+    check(r.trace.size() == 3, "replay traces both steps plus the final form");
+
+    // The declared verdict is a claim: flipping it must not change the outcome.
+    Cert flipped = c;
+    flipped.declared.recorded = "disproved";
+    flipped.seal();
+    const ReplayResult r2 = replay(flipped, ob);
+    check(r2.proof() && !r2.declared_agrees,
+          "a declared 'disproved' cannot lower a re-derived proof (replay wins)");
+}
+
+static void test_positive_pure_total_and_enumeration() {
+    std::cout << "== positive: pure-total rule + complete enumeration ==\n";
+
+    // x ^ x == 0 drops one evaluation, so it needs the pure-total domain.
+    SemExpr src = e_bin(Op::Xor, vx(), vx());
+    Obligation ob = make_obligation(kKindRewrite, src, e_const(0, 8),
+                                    {{"pure-total", "operands are total, pure"}},
+                                    {{"x", 8}}, "xor-self");
+    Derivation d = derive(ob.source_sexp, {"XorSelf"});
+    Cert c = issue_chain(ob, d.steps, "xor-self", "unit-test");
+    ReplayResult r = replay(c, ob);
+    check(r.proof() && r.machine_checked, "XorSelf chain replays as Proved [" + r.code + "]");
+
+    // Complete enumeration of the declared 8-bit domain.
+    Obligation en = make_obligation(kKindEquivalence, src, e_const(0, 8), {}, {{"x", 8}},
+                                    "xor-self/enum");
+    Cert ce = issue_enumeration(en, "xor-self/enum", "unit-test");
+    ReplayResult re = replay(ce, en);
+    check(re.proof() && re.machine_checked && re.code == "ok",
+          "complete enumeration Proves x^x == 0 over all 256 inputs");
+    check(re.trace.size() == 1, "enumeration trace records the assignment count");
+
+    // A genuine refutation (a counterexample, not a proof).
+    Obligation bad = make_obligation(
+        kKindEquivalence, e_bin(Op::Add, vx(), e_const(1, 8)),
+        e_bin(Op::Add, vx(), e_const(2, 8)), {}, {{"x", 8}}, "false/add");
+    Cert cb = issue_enumeration(bad, "false/add", "unit-test");
+    ReplayResult rb = replay(cb, bad);
+    check(rb.status == ReplayStatus::Disproved && rb.refutation(),
+          "enumeration refutes a false equivalence with a witness [" + rb.detail + "]");
+}
+
+static void test_rule_table_soundness() {
+    std::cout << "== rule table: exhaustive soundness re-derivation ==\n";
+    const std::vector<unsigned> widths = {1, 2, 3, 4, 5, 6, 7, 8};
+    const auto checks = verify_rule_table(widths);
+    int checked_n = 0, unsound_n = 0, skipped_n = 0;
+    for (const auto &rc : checks) {
+        if (!rc.checked) {
+            ++skipped_n;
+            std::cout << "      (not enumerated) " << rc.rule << "@" << rc.width
+                      << ": " << rc.detail << "\n";
+        } else if (!rc.sound) {
+            ++unsound_n;
+            std::cout << "      UNSOUND " << rc.rule << "@" << rc.width << ": "
+                      << rc.detail << "\n";
+        } else {
+            ++checked_n;
+        }
+    }
+    check(unsound_n == 0, "every registry rule is sound at every enumerated width (" +
+                              std::to_string(checked_n) + " rule/width points checked, " +
+                              std::to_string(unsound_n) + " unsound, " +
+                              std::to_string(skipped_n) + " not enumerable)");
+    check(checked_n == static_cast<int>(checks.size()) && skipped_n == 0,
+          "all " + std::to_string(checks.size()) +
+              " rule/width/operator points were exhaustively checked");
+    bool saw_all_commutative = true;
+    for (const char *op : {"Add", "Mul", "And", "Or", "Xor"}) {
+        bool found = false;
+        for (const auto &rc : checks)
+            if (rc.rule == std::string("CommutativeSort[") + op + "]" && rc.width == 8 &&
+                rc.checked && rc.sound)
+                found = true;
+        saw_all_commutative = saw_all_commutative && found;
+    }
+    check(saw_all_commutative,
+          "CommutativeSort is machine-checked sound for Add/Mul/And/Or/Xor at width 8");
+}
+
+// ---------------------------------------------------------------------------
+// Adversarial cases — every one must FAIL replay
+// ---------------------------------------------------------------------------
+static void test_forged_verdict() {
+    std::cout << "== adversarial: forged verdict ==\n";
+    Obligation ob = chain_obligation();
+    Cert c = issue_chain(ob, derive(ob.source_sexp, {"MulOneR", "AddZeroR"}).steps,
+                                "forged", "attacker");
+    // Keep the (valid) proof but claim a different target, then re-seal so the
+    // content hash is self-consistent.
+    Cert forged = c;
+    forged.obligation.target_sexp = expr_to_sexp(e_bin(Op::Add, vx(), e_const(2, 8)));
+    forged.seal();
+    check(forged.integrity_ok(), "forged certificate has a recomputed, valid content hash");
+    check(forged.declared.recorded == "proved" && forged.declared.trusted,
+          "forged certificate self-reports proved + trusted");
+    const ReplayResult r = replay(forged, forged.obligation);
+    check_rejected(r, ReplayStatus::Unknown, "incomplete_chain",
+                   "forged verdict fails: the derivation does not reach the claimed target");
+    check(!authorize(forged, forged.obligation).authorized,
+          "authorization gate refuses a forged verdict");
+}
+
+static void test_checksum_valid_but_unreplayable() {
+    std::cout << "== adversarial: checksum-valid but unreplayable ==\n";
+    Obligation ob = chain_obligation();
+    Cert c = issue_chain(ob, derive(ob.source_sexp, {"MulOneR", "AddZeroR"}).steps,
+                                "smt", "attacker");
+    c.evidence.kind = EvidenceKind::SmtScript;
+    c.evidence.steps.clear();
+    c.evidence.smt_script = "(assert false) ; trust me";
+    c.declared.backend = "z3";
+    c.seal();
+    const std::string text = c.to_json();
+    // Round-trip through the parser: checksum-valid, structurally valid.
+    const Cert parsed = Cert::from_json(text);
+    check(parsed.integrity_ok() && check_structure(parsed).ok(),
+          "the document is integrity- and structure-valid");
+    const ReplayResult r = replay(parsed, ob);
+    check_rejected(r, ReplayStatus::Unknown, "unchecked_smt_script",
+                   "a producer-supplied SMT script (even 'unsat') is not a proof");
+    check(!r.declared_agrees, "diagnostic records that the declared verdict disagrees");
+}
+
+static void test_different_obligation() {
+    std::cout << "== adversarial: certificate for a different obligation ==\n";
+    Obligation ob = chain_obligation();
+    Cert c = issue_chain(ob, derive(ob.source_sexp, {"MulOneR", "AddZeroR"}).steps,
+                                "bound", "unit-test");
+    Obligation other = make_obligation(kKindRewrite, add0(), vx(), {}, {{"x", 8}},
+                                       "a different subject");
+    check(other.id() != ob.id(), "the two obligations have different ids");
+    const ReplayResult r = replay(c, other);
+    check_rejected(r, ReplayStatus::Error, "different_obligation",
+                   "certificate bound to another obligation is refused");
+    // Same forms, different declared assumptions => a different obligation id.
+    Obligation re_assumed = ob;
+    re_assumed.assumptions.push_back(Assumption{"pure-total", "added later"});
+    check(re_assumed.id() != ob.id(), "assumptions are part of the identity");
+    check_rejected(replay(c, re_assumed), ReplayStatus::Error, "different_obligation",
+                   "a certificate cannot be re-used under different assumptions");
+    // Sanity: the unmodified certificate still proves its own obligation.
+    check(replay(c, ob).proof(), "the untampered certificate still proves its own obligation");
+}
+
+static void test_tampered_rule() {
+    std::cout << "== adversarial: tampered rule / step ==\n";
+    Obligation ob = chain_obligation();
+    Cert base = issue_chain(
+        ob, derive(ob.source_sexp, {"MulOneR", "AddZeroR"}).steps, "tamper", "unit-test");
+
+    Cert swap = base;
+    swap.evidence.steps[0].rule = "AddZeroL";
+    swap.seal();
+    check_rejected(replay(swap, ob), ReplayStatus::Error, "rule_application_mismatch",
+                   "swapping in a different registry rule is detected");
+
+    Cert rewrite_to = base;
+    rewrite_to.evidence.steps[0].to_sexp = expr_to_sexp(e_bin(Op::Mul, vx(), e_const(2, 8)));
+    rewrite_to.seal();
+    check_rejected(replay(rewrite_to, ob), ReplayStatus::Error,
+                   "rule_application_mismatch",
+                   "a fabricated step result is detected (engine re-applies the rule)");
+
+    Cert unknown_rule = base;
+    unknown_rule.evidence.steps[0].rule = "MagicFusion";
+    unknown_rule.seal();
+    check_rejected(replay(unknown_rule, ob), ReplayStatus::Error, "unsupported_rule",
+                   "an unsupported rule id is refused");
+
+    Cert bad_version = base;
+    bad_version.evidence.steps[0].rule_version = "9";
+    bad_version.seal();
+    check_rejected(replay(bad_version, ob), ReplayStatus::Error, "unsupported_rule",
+                   "a rule version that is not in the registry is refused");
+
+    Cert discontinuity = base;
+    discontinuity.evidence.steps[1].from_sexp = expr_to_sexp(vx());
+    discontinuity.seal();
+    check_rejected(replay(discontinuity, ob), ReplayStatus::Unknown, "chain_discontinuity",
+                   "a chain that does not continue from the current term is refused");
+}
+
+static void test_integrity_and_malformed() {
+    std::cout << "== adversarial: integrity / malformed JSON ==\n";
+    Obligation ob = chain_obligation();
+    Cert c = issue_chain(
+        ob, derive(ob.source_sexp, {"MulOneR", "AddZeroR"}).steps, "integrity", "unit-test");
+
+    Cert tampered = c;
+    tampered.subject = "something else"; // hashed field, hash NOT recomputed
+    check(!tampered.integrity_ok(), "content hash detects the mutation");
+    check_rejected(replay(tampered, ob), ReplayStatus::Error, "integrity_mismatch",
+                   "an unrecomputed content hash is refused");
+
+    const std::vector<std::string> malformed = {
+        "",
+        "{",
+        "{\"schema\":\"dynamo.certificate/v2\"}",
+        "[]",
+        "{\"protocol\":\"dynamo.certificate/v2\",\"protocol\":\"x\"}",
+        "{\"protocol\":\"dynamo.certificate/v2\",\"kind\":1}",
+    };
+    int refused = 0;
+    for (const auto &text : malformed) {
+        const ReplayResult r = replay_json(text, ob);
+        if (!r.proof() && r.status == ReplayStatus::Error && r.code == "malformed_json")
+            ++refused;
+    }
+    check(refused == static_cast<int>(malformed.size()),
+          "all " + std::to_string(malformed.size()) +
+              " malformed documents are refused as malformed_json");
+}
+
+static void test_assumptions_and_versions() {
+    std::cout << "== adversarial: assumptions / model version ==\n";
+    SemExpr src = e_bin(Op::Xor, vx(), vx());
+    Obligation with = make_obligation(kKindRewrite, src, e_const(0, 8),
+                                      {{"pure-total", "declared"}}, {{"x", 8}}, "xor");
+    Obligation without = make_obligation(kKindRewrite, src, e_const(0, 8), {},
+                                         {{"x", 8}}, "xor");
+    Cert c = issue_chain(with, derive(with.source_sexp, {"XorSelf"}).steps, "xor",
+                                "unit-test");
+    check(replay(c, with).proof(), "the declared pure-total domain replays as Proved");
+
+    Cert undeclared = issue_chain(
+        without, derive(without.source_sexp, {"XorSelf"}).steps, "xor", "unit-test");
+    check_rejected(replay(undeclared, without), ReplayStatus::Error, "assumption_missing",
+                   "a record-dropping rule without the declared domain is refused");
+
+    // AndSelf applied to a Load is not in the pure-total domain.
+    SemExpr load = e_load(8, e_const(0, 8));
+    Obligation effectful = make_obligation(kKindRewrite, e_bin(Op::And, load, load), load,
+                                           {{"pure-total", "claimed"}}, {}, "and-self");
+    Cert ce = issue_chain(effectful, {make_step("AndSelf", e_bin(Op::And, load, load),
+                                                       load)},
+                                 "and-self", "unit-test");
+    check_rejected(replay(ce, effectful), ReplayStatus::Error, "assumption_violated",
+                   "a pure-total claim over an effectful subtree is refused");
+
+    Cert wrong_model = c;
+    wrong_model.provenance.model_version = "2.0.0";
+    wrong_model.seal();
+    check_rejected(replay(wrong_model, with), ReplayStatus::Error, "model_version_mismatch",
+                   "a certificate from another semantic-model line is refused");
+}
+
+static void test_wide_width_is_not_machine_checked() {
+    std::cout << "== honesty: width beyond the enumeration bound ==\n";
+    SemExpr src = e_bin(Op::Add, e_var("x", 64), e_const(0, 64));
+    Obligation ob = make_obligation(kKindRewrite, src, e_var("x", 64), {}, {{"x", 64}},
+                                    "add-zero/64");
+    Cert c = issue_chain(ob, derive(ob.source_sexp, {"AddZeroR"}).steps, "wide",
+                                "unit-test");
+    ReplayResult r = replay(c, ob);
+    check(r.proof() && !r.machine_checked && r.soundness == "documented-identity",
+          "64-bit chain is Proved but explicitly NOT machine-checked");
+    ReplayOptions strict;
+    strict.require_machine_checked_rules = true;
+    check_rejected(replay(c, ob, strict), ReplayStatus::Unknown, "domain_too_large",
+                   "a strict policy refuses un-machine-checked rule soundness");
+}
+
+static void test_counterexample_evidence() {
+    std::cout << "== counterexample evidence ==\n";
+    Obligation ob = make_obligation(kKindEquivalence, e_bin(Op::Add, vx(), e_const(1, 8)),
+                                    e_bin(Op::Add, vx(), e_const(2, 8)), {}, {{"x", 8}},
+                                    "false/add");
+    Cert c = issue_chain(ob, {}, "cex", "unit-test");
+    c.evidence.kind = EvidenceKind::Counterexample;
+    c.evidence.counterexample = {{"x", 0}};
+    c.seal();
+    const ReplayResult r = replay(c, ob);
+    check(r.status == ReplayStatus::Disproved && r.refutation(),
+          "a re-executed witness refutes the false obligation [" + r.detail + "]");
+
+    Cert weak = c;
+    weak.obligation.target_sexp = weak.obligation.source_sexp;
+    weak.seal();
+    check_rejected(replay(weak, weak.obligation), ReplayStatus::Unknown,
+                   "counterexample_not_refuting",
+                   "a witness that does not refute is refused");
+
+    Cert partial = c;
+    partial.evidence.counterexample.clear();
+    partial.evidence.counterexample = {{"y", 1}};
+    partial.seal();
+    check_rejected(replay(partial, ob), ReplayStatus::Unknown,
+                   "counterexample_not_refuting",
+                   "a witness missing a variable assignment is refused");
+}
+
+static void test_v1_metadata_is_not_a_certificate() {
+    std::cout << "== v1 self-hash metadata is not accepted ==\n";
+    // Exactly what the frozen sem::Certificate emits (a self-hash + verdict).
+    dynamo::sem::Certificate v1;
+    v1.kind = "rewrite";
+    v1.subject = "add-zero";
+    v1.source_hash = 11;
+    v1.target_hash = 22;
+    v1.verdict = Verdict::Proved;
+    v1.evidence = dynamo::sem::Certificate::compute_evidence(11, 22, Verdict::Proved, "add-zero",
+                                                     {"AddZeroR"});
+    v1.solver = "canonicalization";
+    v1.rules = {"AddZeroR"};
+    check(v1.independently_checkable() && v1.is_proof(),
+          "the frozen v1 record still self-reports as an independent proof");
+    const ReplayResult r = replay_json(v1.to_json(), chain_obligation());
+    check(!r.proof() && r.status == ReplayStatus::Error,
+          "the v2 engine refuses the v1 self-hash document [" + r.code + "]");
+}
+
+// ---------------------------------------------------------------------------
+// W06 adapter (dynamo.pipeline-replay/v1, scheme exhaustive-bitvector)
+// ---------------------------------------------------------------------------
+static std::string pipeline_doc(const std::string &obligation, const std::string &kind,
+                                const std::string &verdict, unsigned width,
+                                const std::string &lhs, const std::string &rhs,
+                                const std::string &scheme = "exhaustive-bitvector") {
+    json::J j = json::J::O();
+    j.obj.emplace_back("protocol", json::J::S("dynamo.pipeline-replay/v1"));
+    j.obj.emplace_back("version", json::J::S("1.0.0"));
+    j.obj.emplace_back("obligation", json::J::S(obligation));
+    j.obj.emplace_back("kind", json::J::S(kind));
+    j.obj.emplace_back("source_hash", json::J::I(111));
+    j.obj.emplace_back("target_hash", json::J::I(222));
+    j.obj.emplace_back("verdict", json::J::S(verdict));
+    j.obj.emplace_back("solver", json::J::S("exhaustive-bitvector"));
+    json::J dom = json::J::O();
+    dom.obj.emplace_back("width", json::J::I(static_cast<long long>(width)));
+    json::J vars = json::J::A();
+    vars.arr.push_back(json::J::S("a"));
+    dom.obj.emplace_back("variables", std::move(vars));
+    j.obj.emplace_back("domain", std::move(dom));
+    json::J rep = json::J::O();
+    rep.obj.emplace_back("scheme", json::J::S(scheme));
+    rep.obj.emplace_back("lhs", json::J::S(lhs));
+    rep.obj.emplace_back("rhs", json::J::S(rhs));
+    j.obj.emplace_back("replay", std::move(rep));
+    j.obj.emplace_back("evidence", json::J::S("1234567890"));
+    return json::write(j);
+}
+
+static void test_pipeline_adapter() {
+    std::cout << "== W06 adapter: dynamo::cert::replay ==\n";
+    dynamo::cert::ReplayRequest req;
+    req.obligation.id = "obligation:rewrite:model->program";
+    req.obligation.kind = "rewrite";
+    req.obligation.source_hash = 111;
+    req.obligation.target_hash = 222;
+    req.obligation.domain.width = 8;
+    req.obligation.domain.variables = {"a"};
+
+    const std::string lhs = "(Add 8 (Var 8 \"a\") (Const 8 0))";
+    const std::string rhs = "(Var 8 \"a\")";
+    req.certificate_json = pipeline_doc(req.obligation.id, "rewrite", "proved", 8, lhs, rhs);
+    auto r = dynamo::cert::replay(req);
+    check(r.status == dynamo::cert::ReplayResult::Status::Verified,
+          "adapter verifies a witness replayed over the whole domain [" + r.reason + "]");
+    check(r.replay_hash != 0, "adapter reports a deterministic replay hash");
+
+    req.certificate_json = pipeline_doc(req.obligation.id, "rewrite", "proved", 8,
+                                        "(Add 8 (Var 8 \"a\") (Const 8 1))",
+                                        "(Add 8 (Var 8 \"a\") (Const 8 2))");
+    check(dynamo::cert::replay(req).status == dynamo::cert::ReplayResult::Status::Rejected,
+          "adapter rejects a false witness");
+
+    req.certificate_json = pipeline_doc(req.obligation.id, "rewrite", "proved", 8, lhs, rhs,
+                                        "trust-me");
+    check(dynamo::cert::replay(req).status ==
+              dynamo::cert::ReplayResult::Status::Unsupported,
+          "adapter refuses an unknown replay scheme (never Verified)");
+
+    req.certificate_json = pipeline_doc("obligation:other", "rewrite", "proved", 8, lhs, rhs);
+    check(dynamo::cert::replay(req).status == dynamo::cert::ReplayResult::Status::Rejected,
+          "adapter rejects a certificate for a different obligation");
+
+    req.certificate_json = pipeline_doc(req.obligation.id, "rewrite", "unknown", 8, lhs, rhs);
+    check(dynamo::cert::replay(req).status == dynamo::cert::ReplayResult::Status::Rejected,
+          "adapter rejects a non-proof-grade declared verdict");
+}
+
+int main() {
+    std::cout << "W05 certificate replay standalone test\n";
+    test_positive_chain();
+    test_positive_pure_total_and_enumeration();
+    test_rule_table_soundness();
+    test_forged_verdict();
+    test_checksum_valid_but_unreplayable();
+    test_different_obligation();
+    test_tampered_rule();
+    test_integrity_and_malformed();
+    test_assumptions_and_versions();
+    test_wide_width_is_not_machine_checked();
+    test_counterexample_evidence();
+    test_v1_metadata_is_not_a_certificate();
+    test_pipeline_adapter();
+    std::cout << "---- " << (g_checks - g_failures) << "/" << g_checks
+              << " checks passed ----\n";
+    if (g_failures) {
+        std::cout << "RESULT: FAIL (" << g_failures << " failing)\n";
+        return 1;
+    }
+    std::cout << "RESULT: PASS\n";
+    return 0;
+}
