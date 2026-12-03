@@ -121,7 +121,7 @@ if(BUILD_TESTING)
         target_compile_definitions(${_stem} PRIVATE
           DYNAMO_EXAMPLE_DIR="${_dynamo_example_dir}"
           DYNAMO_EXAMPLES_DIR="${_dynamo_examples_root}")
-        if(_stem STREQUAL "forge_examples_test")
+        if(_stem STREQUAL "forge_examples_test" OR _stem STREQUAL "orchestration_test")
           add_test(NAME dynamo.agent.${_stem}
                    COMMAND ${_stem} "${_dynamo_examples_root}")
         elseif(_stem IN_LIST _dynamo_example_stems)

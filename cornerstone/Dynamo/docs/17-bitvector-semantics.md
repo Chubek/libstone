@@ -182,7 +182,11 @@ Let `a' = a mod 2^w` and `b' = b mod 2^w`.
    write; the log records it. Several sequential writes to one location inside
    one child collapse to the last value (no self-conflict). Writes from a nested
    `Parallel` are logged when that construct commits, so an enclosing
-   `Parallel` observes them.
+   `Parallel` observes them. The log is **append-only for the state's
+   lifetime**; a consumer interested in one construct takes an offset. A
+   simultaneous commit appends its writes in deterministic key order (memory
+   ascending, then slots lexicographically), not child order; and a commit that
+   has completed is never rolled back by a later failure.
 3. **Conflict rule**: if two children write the same memory address or state
    slot to *different* values, the construct **traps** (`parallel write
    conflict`) and **no writes commit** (fail-closed). Identical values are not a

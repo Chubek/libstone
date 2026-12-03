@@ -1084,6 +1084,15 @@ inline constexpr const char *kCommSort = "CommutativeSort";
 inline bool is_const_value(const SemExpr &e, long long v) {
     return e.op == Op::Const && e.imm == v;
 }
+// Width-preserving replacement for a rewritten subterm. A rule that returns a
+// narrower operand must ZERO-EXTEND it to the node width (docs/17 §13), never
+// silently narrow the term: Add_32(x_8, 0) is zext_32(x_8), not x_8. A
+// narrowing replacement is refused (returns false).
+inline bool coerce_width(const SemExpr &x, unsigned w, SemExpr &out) {
+    if (x.width == w) { out = x; return true; }
+    if (x.width < w) { out = e_conv(Op::Zext, w, x); return true; }
+    return false;
+}
 inline void add_rule(std::vector<std::string> &applied, const char *r) {
     applied.push_back(r);
 }
@@ -1129,27 +1138,45 @@ inline SemExpr canonical_form_rules(const SemExpr &e,
     case Op::Add:
         if (c.args.size() == 2) {
             if (is_const_value(c.args[1], 0)) {
-                c = c.args[0]; add_rule(applied, kAddZero);
+                SemExpr r;
+                if (coerce_width(c.args[0], c.width, r)) {
+                    c = std::move(r); add_rule(applied, kAddZero);
+                }
             } else if (is_const_value(c.args[0], 0)) {
-                c = c.args[1]; add_rule(applied, kAddZero);
+                SemExpr r;
+                if (coerce_width(c.args[1], c.width, r)) {
+                    c = std::move(r); add_rule(applied, kAddZero);
+                }
             }
         }
         break;
     case Op::Mul:
         if (c.args.size() == 2) {
             if (is_const_value(c.args[1], 1)) {
-                c = c.args[0]; add_rule(applied, kMulOne);
+                SemExpr r;
+                if (coerce_width(c.args[0], c.width, r)) {
+                    c = std::move(r); add_rule(applied, kMulOne);
+                }
             } else if (is_const_value(c.args[0], 1)) {
-                c = c.args[1]; add_rule(applied, kMulOne);
+                SemExpr r;
+                if (coerce_width(c.args[1], c.width, r)) {
+                    c = std::move(r); add_rule(applied, kMulOne);
+                }
             }
         }
         break;
     case Op::Select:
         if (c.args.size() == 3) {
             if (is_const_value(c.args[0], 1)) {
-                c = c.args[1]; add_rule(applied, kSelTrue);
+                SemExpr r;
+                if (coerce_width(c.args[1], c.width, r)) {
+                    c = std::move(r); add_rule(applied, kSelTrue);
+                }
             } else if (is_const_value(c.args[0], 0)) {
-                c = c.args[2]; add_rule(applied, kSelFalse);
+                SemExpr r;
+                if (coerce_width(c.args[2], c.width, r)) {
+                    c = std::move(r); add_rule(applied, kSelFalse);
+                }
             }
         }
         break;
@@ -1185,18 +1212,12 @@ inline bool raw_token(const std::string &r) {
 // the backend's typed `verdict` as the final answer: prefer a raw token in
 // `reason` (headstone/SMTLIB2 adapters), else derive one from `verdict`.
 inline std::string solver_token(const SolverOutcome &so) {
+    // ONLY a literal check-sat token counts as a solver answer. A typed verdict
+    // is a backend hint, not an answer: mapping Certified/Proved + prose to
+    // "unsat" let an unvetted hook fabricate a proof (defect found by W09).
     const std::string &r = so.reason;
     if (!r.empty() && raw_token(r)) return r;
-    if (r.empty()) return "unknown";
-    switch (so.verdict) {
-    case Verdict::Proved: case Verdict::Certified:
-    case Verdict::TrustedAssumption:
-        return "unsat";
-    case Verdict::Disproved:
-        return "sat";
-    default:
-        return "unknown";
-    }
+    return "unknown";
 }
 
 // A backend explicitly reporting a checkable certificate may upgrade an unsat

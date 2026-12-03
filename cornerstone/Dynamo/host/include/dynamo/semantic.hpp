@@ -902,10 +902,11 @@ struct Value {
     std::uint64_t bits = 0;
     unsigned width = 0;
 };
-// One committed write, recorded in program order. `Parallel` uses this log to
-// capture each child's writes exactly: a diff of before/after state cannot see
-// a write whose value equals the pre-state value, which would silently drop
-// real (and potentially conflicting) writes.
+// One committed write. Sequential evaluation records writes in program order;
+// a simultaneous `Parallel` commit appends all of its writes together in
+// deterministic key order (memory ascending, then slots lexicographically),
+// which is not child order. The log is append-only for the state's lifetime:
+// consumers that need "writes since a point" take an offset.
 struct WriteRecord {
     bool is_memory = false;
     std::uint64_t address = 0;   // valid when is_memory
