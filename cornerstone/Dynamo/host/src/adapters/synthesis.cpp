@@ -2,6 +2,11 @@
 // CEGIS-style search over an instruction grammar. Each enumerated candidate is
 // verified against the source expression through a real `smtlib2::Session`.
 //
+// A07: candidate materialization is now LAZY, cost-ordered, memoized and
+// BOUNDED by ONE global budget shared across generation AND verification
+// (see `CandidateStream` / `SharedBudget` / `enumerate` below). The eager
+// recursive `generate()` that built full vectors at every cost split is gone.
+//
 // Truth contract (docs/02-semantic-facets.md, AGENTS.md §7, docs/06-verification.md):
 //   - a candidate whose normalized term is syntactically identical to the
 //     source term is equivalent by reflexivity of `=`; that is a complete
@@ -28,13 +33,18 @@
 
 #include <json/json.h>
 
+#include <algorithm>
 #include <cctype>
+#include <cstddef>
 #include <cstdint>
+#include <deque>
+#include <functional>
 #include <map>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -44,6 +54,9 @@ namespace {
 constexpr std::string_view kEngine = "headstone/SMTLIB2";
 constexpr std::size_t kDefaultMaxVariables = 65536;
 constexpr std::size_t kDefaultMaxWork = 10000000;
+// Hard ceiling on the number of work units shared by generation + verification.
+// Bounds the whole search so enumeration can never be unbounded.
+constexpr std::size_t kDefaultGlobalBudget = 200000;
 
 struct Semantics {
     std::string smt_op;      // bvadd, bvsub, bvand, bvor, bvxor, bvshl, bvlshr
@@ -60,6 +73,8 @@ struct Contract {
     int max_instructions = 0;
     int max_expression_depth = 0;
     std::size_t max_work = kDefaultMaxWork;
+    // ONE global work budget shared by candidate generation AND verification.
+    std::size_t global_budget = kDefaultGlobalBudget;
 };
 
 // Collapse runs of whitespace to single spaces so two spellings of the same
@@ -173,6 +188,10 @@ Contract parse_contract(const std::string &json)
         fail("'bounds.max_expression_depth' must be positive");
     if (bounds.isMember("max_work"))
         contract.max_work = bounds["max_work"].asUInt64();
+    if (bounds.isMember("max_candidates")) {
+        const auto cap = bounds["max_candidates"].asUInt64();
+        if (cap > 0) contract.global_budget = cap;
+    }
 
     if (root.isMember("immediates")) {
         if (!root["immediates"].isArray())
@@ -193,19 +212,53 @@ struct Expr {
     int depth = 1;       // expression-tree depth (leaf == 1)
 };
 
-// Enumerate register-valued expressions of exactly `cost` instructions and
-// depth <= max_depth over the ordered grammar. reg_reg operations combine two
-// register-valued subexpressions; reg_imm operations combine one subexpression
-// with an immediate literal.
-std::vector<Expr> generate(const Contract &contract, int cost, int max_depth)
+// --------------------------------------------------------------------------
+// LAZY, budgeted, memoized candidate enumeration (A07).
+//
+// The old `generate()` recursively MATERIALIZED a full std::vector<Expr> at
+// every cost split (exponential, eagerly built before any candidate could be
+// verified). It is replaced by:
+//   * `enumerate` - a recursive GENERATOR that yields ONE Expr at a time via a
+//     sink callback (no intermediate vector materialization); returning false
+//     from the sink short-circuits the ENTIRE recursion immediately;
+//   * `CandidateStream` - a lazy iterator whose `next()` pulls one candidate on
+//     demand, building cost levels only as they are needed, memoizing by the
+//     normalized-term hash (canonical dedup) and stopping when the shared
+//     budget is exhausted;
+//   * `SharedBudget` - ONE global work counter decremented by BOTH generation
+//     (in CandidateStream) AND verification (in run_synthesis), so the resource
+//     ceiling is enforced across the two together rather than separately.
+// Enumeration order, the Expr/program construction, the verdict behaviour and
+// the structural-reflexivity fast path are all preserved.
+// --------------------------------------------------------------------------
+struct SharedBudget {
+    std::size_t remaining;
+    std::size_t generated = 0;
+    std::size_t verified = 0;
+    explicit SharedBudget(std::size_t r) : remaining(r) {}
+    bool take(std::size_t n = 1) {
+        if (n > remaining) { remaining = 0; return false; }
+        remaining -= n;
+        return true;
+    }
+    bool exhausted() const { return remaining == 0; }
+};
+
+// Sink returns false to STOP generation (propagated through the recursion).
+using ExprSink = std::function<bool(Expr)>;
+
+// Yield-based recursive enumeration of register-valued expressions of exactly
+// `cost` instructions and depth <= max_depth. reg_reg combines two register-
+// valued subexpressions; reg_imm combines one subexpression with an immediate.
+bool enumerate(const Contract &contract, int cost, int max_depth, const ExprSink &sink)
 {
     if (max_depth < 1)
-        return {};
-    std::vector<Expr> result;
+        return true;
     if (cost == 0) {
         for (const auto &input : contract.inputs)
-            result.push_back({input, input, 0, 1});
-        return result;
+            if (!sink(Expr{input, input, 0, 1}))
+                return false;
+        return true;
     }
 
     const int child_depth = max_depth - 1;
@@ -214,39 +267,87 @@ std::vector<Expr> generate(const Contract &contract, int cost, int max_depth)
         if (!entry.immediate) {
             for (int left_cost = 0; left_cost <= cost - 1; ++left_cost) {
                 const int right_cost = cost - 1 - left_cost;
-                const auto lefts = generate(contract, left_cost, child_depth);
-                const auto rights = generate(contract, right_cost, child_depth);
-                for (const auto &left : lefts) {
-                    for (const auto &right : rights) {
-                        Expr expr;
-                        expr.smt = "(" + entry.smt_op + " " + left.smt + " " + right.smt + ")";
-                        expr.program = mnemonic + "(" + left.program + ", " + right.program + ")";
-                        expr.cost = cost;
-                        expr.depth = 1 + std::max(left.depth, right.depth);
-                        if (expr.depth <= max_depth)
-                            result.push_back(std::move(expr));
-                    }
-                }
+                if (!enumerate(contract, left_cost, child_depth,
+                               [&](const Expr &left) {
+                                   return enumerate(contract, right_cost, child_depth,
+                                                    [&](const Expr &right) {
+                                                        Expr expr;
+                                                        expr.smt = "(" + entry.smt_op + " " +
+                                                                   left.smt + " " + right.smt + ")";
+                                                        expr.program = mnemonic + "(" +
+                                                                       left.program + ", " +
+                                                                       right.program + ")";
+                                                        expr.cost = cost;
+                                                        expr.depth = 1 + std::max(left.depth, right.depth);
+                                                        if (expr.depth > max_depth)
+                                                            return true; // skip, keep going
+                                                        return sink(std::move(expr));
+                                                    });
+                               }))
+                    return false;
             }
         } else {
-            const auto lefts = generate(contract, cost - 1, child_depth);
-            for (const auto &left : lefts) {
-                for (const auto immediate : contract.immediates) {
-                    Expr expr;
-                    expr.smt = "(" + entry.smt_op + " " + left.smt + " " +
-                               bv_literal(immediate, contract.bit_width) + ")";
-                    expr.program = mnemonic + "(" + left.program + ", " +
-                                   std::to_string(immediate) + ")";
-                    expr.cost = cost;
-                    expr.depth = left.depth + 1;
-                    if (expr.depth <= max_depth)
-                        result.push_back(std::move(expr));
-                }
-            }
+            if (!enumerate(contract, cost - 1, child_depth,
+                           [&](const Expr &left) {
+                               for (const auto immediate : contract.immediates) {
+                                   Expr expr;
+                                   expr.smt = "(" + entry.smt_op + " " + left.smt + " " +
+                                              bv_literal(immediate, contract.bit_width) + ")";
+                                   expr.program = mnemonic + "(" + left.program + ", " +
+                                                  std::to_string(immediate) + ")";
+                                   expr.cost = cost;
+                                   expr.depth = left.depth + 1;
+                                   if (expr.depth > max_depth)
+                                       continue; // skip, keep going
+                                   if (!sink(std::move(expr)))
+                                       return false;
+                               }
+                               return true;
+                           }))
+                return false;
         }
     }
-    return result;
+    return true;
 }
+
+// Lazy iterator: pulls ONE candidate at a time; builds cost levels on demand.
+class CandidateStream {
+public:
+    CandidateStream(const Contract &contract, SharedBudget &budget)
+        : contract_(contract), budget_(budget) {}
+
+    std::optional<Expr> next()
+    {
+        while (pending_.empty()) {
+            if (budget_.exhausted() || cost_ > contract_.max_instructions)
+                return std::nullopt;
+            // Build exactly ONE cost level on demand, bounded by the shared
+            // budget (generation decrements the SAME counter as verification).
+            enumerate(contract_, cost_, contract_.max_expression_depth,
+                      [this](Expr expr) -> bool {
+                          const std::string key = normalize_term(expr.smt);
+                          if (!seen_.insert(key).second)
+                              return true; // memoized canonical dedup
+                          if (!budget_.take())
+                              return false; // shared budget exhausted
+                          ++budget_.generated;
+                          pending_.push_back(std::move(expr));
+                          return !budget_.exhausted();
+                      });
+            ++cost_;
+        }
+        Expr expr = std::move(pending_.front());
+        pending_.pop_front();
+        return expr;
+    }
+
+private:
+    const Contract &contract_;
+    SharedBudget &budget_;
+    std::deque<Expr> pending_;
+    std::unordered_set<std::string> seen_;
+    int cost_ = 1;
+};
 
 std::optional<smtlib2::CheckResult> last_check(const std::vector<smtlib2::Response> &responses)
 {
@@ -331,43 +432,55 @@ SynthesisResult run_synthesis(const FacetRun &run)
 {
     const Contract contract = parse_contract(run.contract_json);
 
+    // ONE global budget shared by candidate generation AND candidate
+    // verification. Both decrement `budget` below; when it is exhausted the
+    // search stops and reports `unknown` (never a false proof).
+    SharedBudget budget(contract.global_budget);
+    CandidateStream stream(contract, budget);
+
     long checked = 0;
     long disproved = 0;
 
-    for (int cost = 1; cost <= contract.max_instructions; ++cost) {
-        const auto candidates = generate(contract, cost, contract.max_expression_depth);
-        for (const auto &candidate : candidates) {
-            ++checked;
+    while (auto candidate = stream.next()) {
+        ++checked;
 
-            // Structural identity: a term identical to the source denotes the
-            // same function, so equivalence holds by reflexivity of `=`.
-            if (normalize_term(candidate.smt) == contract.source_term)
-                return proved(candidate, checked,
-                              "syntactic identity with the source term "
-                              "(reflexivity of '=')");
+        // Structural identity: a term identical to the source denotes the
+        // same function, so equivalence holds by reflexivity of `=`. This
+        // sound fast path needs no solver and no extra budget.
+        if (normalize_term(candidate->smt) == contract.source_term)
+            return proved(*candidate, checked,
+                          "syntactic identity with the source term "
+                          "(reflexivity of '=')");
 
-            std::string counterexample;
-            smtlib2::CheckResult result = smtlib2::CheckResult::unknown;
-            try {
-                result = verify(contract, candidate.smt, counterexample);
-            } catch (const std::exception &) {
-                result = smtlib2::CheckResult::unknown;
-            }
+        // Solver verification consumes the SAME shared global budget.
+        if (!budget.take())
+            break;
+        ++budget.verified;
 
-            if (result == smtlib2::CheckResult::unsat)
-                return proved(candidate, checked,
-                              "solver returned unsat for (not (= source candidate))");
-            if (result == smtlib2::CheckResult::sat)
-                ++disproved;
-            // `unknown` is skipped: it is never promoted to a proof.
+        std::string counterexample;
+        smtlib2::CheckResult result = smtlib2::CheckResult::unknown;
+        try {
+            result = verify(contract, candidate->smt, counterexample);
+        } catch (const std::exception &) {
+            result = smtlib2::CheckResult::unknown;
         }
+
+        if (result == smtlib2::CheckResult::unsat)
+            return proved(*candidate, checked,
+                          "solver returned unsat for (not (= source candidate))");
+        if (result == smtlib2::CheckResult::sat)
+            ++disproved;
+        // `unknown` is skipped: it is never promoted to a proof.
     }
 
     SynthesisResult outcome;
     outcome.verification = "unknown";
     outcome.candidate_json = "null";
-    outcome.detail = "bounded synthesis enumerated " + std::to_string(checked) +
-                     " candidate(s) within max_instructions=" +
+    outcome.detail = "bounded lazy synthesis enumerated " + std::to_string(checked) +
+                     " candidate(s) (generated=" + std::to_string(budget.generated) +
+                     ", verified=" + std::to_string(budget.verified) +
+                     ", shared budget=" + std::to_string(contract.global_budget) +
+                     ") within max_instructions=" +
                      std::to_string(contract.max_instructions) + " (" +
                      std::to_string(disproved) + " disproved by counterexample); none was "
                      "verified equivalent to the source expression, and no candidate was adopted";
