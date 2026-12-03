@@ -1,0 +1,14 @@
+{
+  "protocol": "dynamo.pipeline/v1",
+  "version": "1.0.0",
+  "name": "wave-demo",
+  "description": "A dependency-aware facet schedule. Each stage declares typed artifacts it consumes/produces; the pipeline resolves a deterministic topological order, invalidates stale artifacts, and refuses unverified transformations.",
+  "stages": [
+    {"id":"ingest","facet":"ingest","needs":[],"produces":["model"]},
+    {"id":"analyze","facet":"analysis","needs":["model"],"produces":["facts"]},
+    {"id":"rewrite","facet":"rewrite","needs":["model","facts"],"produces":["program"],"requires":"certificate:analysis"},
+    {"id":"prove","facet":"proof","needs":["program"],"produces":["certificate"]},
+    {"id":"synthesize","facet":"synthesis","needs":["program","certificate"],"produces":["candidate"]},
+    {"id":"lower","facet":"lowering","needs":["candidate"],"produces":["lowered"]}
+  ]
+}

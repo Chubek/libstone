@@ -1,0 +1,22 @@
+{
+  "protocol": "dynamo.lowering-contract/v1",
+  "version": "1.0.0",
+  "source": "wave",
+  "target": "threeaddr",
+  "source_representation": "wave",
+  "target_representation": "linear",
+  "description": "Typed lowering from the predicated dataflow 'wave' IR to linear three-address code. 'identity' pairs share a canonical SemExpr; 'equivalence' pairs require translation validation (wave.neg uses Neg while threeaddr.neg uses Sub(0,x)).",
+  "mapping": [
+    {"source":"wconst","target":"mov","correspondence":"identity"},
+    {"source":"wadd","target":"add","correspondence":"identity"},
+    {"source":"wsub","target":"sub","correspondence":"identity"},
+    {"source":"wmul","target":"mul","correspondence":"identity"},
+    {"source":"wneg","target":"neg","correspondence":"equivalence"},
+    {"source":"wand","target":"and","correspondence":"identity"},
+    {"source":"wselect","target":"select","correspondence":"identity"},
+    {"source":"wzext","target":"zext","correspondence":"identity"},
+    {"source":"wload","target":"load","correspondence":"identity"},
+    {"source":"wstore","target":"store","correspondence":"identity"},
+    {"source":"wtrap","target":"trap","correspondence":"identity"}
+  ]
+}

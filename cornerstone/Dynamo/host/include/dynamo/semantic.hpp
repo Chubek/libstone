@@ -1,0 +1,1344 @@
+#ifndef DYNAMO_SEMANTIC_HPP
+#define DYNAMO_SEMANTIC_HPP
+
+// ===========================================================================
+// Dynamo canonical, typed, representation-independent semantic model.
+// Protocol: dynamo.semantic-model/v1   (see docs/DECISION_LOG.md ADR-001)
+//
+// This is the FROZEN, PUBLISHED interface contract (A00). It is the single
+// authoritative source consumed by every downstream engine (analysis, rewrite,
+// proof, synthesis, interpretation, lowering, pipelines). It is intentionally
+// header-only and self-contained (standard library only), so every facet can be
+// compiled and tested in isolation. No JSONCPP / Lua / SMTLIB2 linkage is needed
+// to build against this header.
+//
+// Design rules honored here:
+//   * representation independence: an OperationDecl has a `representation` tag,
+//     not a fixed opcode; semantics is an expression tree, not an enum switch.
+//   * explicit, versioned semantics: every model and operation carries a Version.
+//   * stable deterministic ids: stable_id() is a content hash, never an index.
+//   * deterministic serialization: to_json()/from_json() and canonical_form().
+//   * modular arithmetic with NO undefined behaviour (instruction 75): all
+//     arithmetic is unsigned wrap then mask; shifts are width-masked; division
+//     by zero traps instead of invoking UB.
+//   * strongly typed verdicts/statuses (instruction 72): enums, not strings.
+// ===========================================================================
+
+#include <algorithm>
+#include <cctype>
+#include <cstddef>
+#include <cstdint>
+#include <cstdio>
+#include <limits>
+#include <map>
+#include <optional>
+#include <set>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+namespace dynamo {
+namespace sem {
+
+// --------------------------------------------------------------------------
+// 1. Versioning
+// --------------------------------------------------------------------------
+struct Version {
+    unsigned major = 1, minor = 0, patch = 0;
+    constexpr Version() = default;
+    constexpr Version(unsigned ma, unsigned mi, unsigned pa)
+        : major(ma), minor(mi), patch(pa) {}
+    std::string to_string() const {
+        return std::to_string(major) + "." + std::to_string(minor) + "." +
+               std::to_string(patch);
+    }
+    static Version parse(std::string_view s) {
+        unsigned a = 0, b = 0, c = 0;
+        if (std::sscanf(std::string(s).c_str(), "%u.%u.%u", &a, &b, &c) != 3)
+            throw std::runtime_error("invalid semantic version: " + std::string(s));
+        return Version(a, b, c);
+    }
+    constexpr bool compatible_with(const Version &o) const {
+        return major == o.major && minor == o.minor; // same major.minor line
+    }
+    constexpr bool operator==(const Version &o) const {
+        return major == o.major && minor == o.minor && patch == o.patch;
+    }
+};
+inline constexpr Version kModelVersion{1, 0, 0};
+inline constexpr const char *kProtocol = "dynamo.semantic-model/v1";
+
+// --------------------------------------------------------------------------
+// 2. Strongly typed verdicts / statuses (instruction 72)
+// --------------------------------------------------------------------------
+enum class Verdict {
+    Proved,           // obligation discharged by a solver or a sound fast path
+    Disproved,        // a concrete counterexample / refutation exists
+    Unknown,          // timeout, budget exhaustion, unsupported, solver unknown
+    Certified,        // accompanied by an independently checkable certificate
+    Conditional,      // holds only under declared assumptions/preconditions
+    TrustedAssumption,// discharged relative to unproven declared assumptions
+    Error             // malformed obligation / certificate
+};
+inline std::string_view to_string(Verdict v) {
+    switch (v) {
+    case Verdict::Proved: return "proved";
+    case Verdict::Disproved: return "disproved";
+    case Verdict::Unknown: return "unknown";
+    case Verdict::Certified: return "certified";
+    case Verdict::Conditional: return "conditional";
+    case Verdict::TrustedAssumption: return "trusted assumption";
+    case Verdict::Error: return "error";
+    }
+    return "unknown";
+}
+inline std::optional<Verdict> verdict_from_string(std::string_view s) {
+    if (s == "proved") return Verdict::Proved;
+    if (s == "disproved") return Verdict::Disproved;
+    if (s == "unknown") return Verdict::Unknown;
+    if (s == "certified") return Verdict::Certified;
+    if (s == "conditional") return Verdict::Conditional;
+    if (s == "trusted assumption") return Verdict::TrustedAssumption;
+    if (s == "error") return Verdict::Error;
+    return std::nullopt;
+}
+// A verdict that may be relied upon as a proof gate.
+inline bool is_proof_grade(Verdict v) {
+    return v == Verdict::Proved || v == Verdict::Certified;
+}
+enum class AnalysisStatus { Complete, Partial, Unknown, Error };
+enum class RewriteStatus { Applied, Rejected, Error };
+enum class Truth { Satisfied, Violated, Unknown };
+enum class SynthesisStatus { Found, Exhausted, Unknown, Error };
+
+// --------------------------------------------------------------------------
+// 3. Effect bitmask
+// --------------------------------------------------------------------------
+enum class Effect : std::uint32_t {
+    None = 0,
+    Pure = 1u << 0,
+    ReadsMemory = 1u << 1,
+    WritesMemory = 1u << 2,
+    MayTrap = 1u << 3,
+    MayDiverge = 1u << 4,
+    Observable = 1u << 5,
+    External = 1u << 6,
+    Control = 1u << 7,
+    StateRead = 1u << 8,
+    StateWrite = 1u << 9,
+};
+struct EffectSet {
+    std::uint32_t bits = 0;
+    constexpr EffectSet() = default;
+    constexpr explicit EffectSet(std::uint32_t b) : bits(b) {}
+    constexpr EffectSet(Effect e) : bits(static_cast<std::uint32_t>(e)) {}
+    constexpr EffectSet &add(Effect e) { bits |= static_cast<std::uint32_t>(e); return *this; }
+    constexpr bool has(Effect e) const { return (bits & static_cast<std::uint32_t>(e)) != 0; }
+    constexpr bool pure() const {
+        return !has(Effect::ReadsMemory) && !has(Effect::WritesMemory) &&
+               !has(Effect::MayTrap) && !has(Effect::MayDiverge) &&
+               !has(Effect::External) && !has(Effect::StateWrite) &&
+               !has(Effect::Control);
+    }
+    std::string to_string() const; // defined after helpers
+};
+// Free-function tables are defined in section 12; forward-declare for the
+// serialization helpers that live inside SemanticModel (section 10).
+inline std::string_view effect_name(Effect e);
+inline std::optional<Effect> effect_from_name(std::string_view s);
+
+// --------------------------------------------------------------------------
+// 4. Stable deterministic identifiers (FNV-1a 64-bit content hash)
+// --------------------------------------------------------------------------
+using EntityId = std::uint64_t;
+inline EntityId stable_id(std::string_view s) {
+    std::uint64_t h = 1469598103934665603ULL;
+    for (unsigned char c : s) {
+        h ^= static_cast<std::uint64_t>(c);
+        h *= 1099511628211ULL;
+    }
+    return h;
+}
+
+// --------------------------------------------------------------------------
+// 5. Types and type constraints
+// --------------------------------------------------------------------------
+enum class TypeKind { Int, Bool, Float, Bits, Vector, Pointer, Token, Custom };
+struct Type {
+    TypeKind kind = TypeKind::Int;
+    unsigned width = 32;      // bits (or lane count for Vector)
+    std::string name;         // Custom tag / vector element type / address space
+    bool operator==(const Type &o) const {
+        return kind == o.kind && width == o.width && name == o.name;
+    }
+    bool operator!=(const Type &o) const { return !(*this == o); }
+    std::string to_string() const; // defined below
+};
+inline Type t_int(unsigned w) { return Type{TypeKind::Int, w, {}}; }
+inline Type t_bool() { return Type{TypeKind::Bool, 1, {}}; }
+inline Type t_bits(unsigned w) { return Type{TypeKind::Bits, w, {}}; }
+inline Type t_float(unsigned w) { return Type{TypeKind::Float, w, {}}; }
+inline Type t_vector(unsigned n, std::string elem) {
+    return Type{TypeKind::Vector, n, std::move(elem)};
+}
+inline Type t_pointer(std::string space) {
+    return Type{TypeKind::Pointer, 64, std::move(space)};
+}
+inline Type t_token(std::string effect) {
+    return Type{TypeKind::Token, 0, std::move(effect)};
+}
+inline Type t_custom(std::string name) {
+    return Type{TypeKind::Custom, 0, std::move(name)};
+}
+inline std::string Type::to_string() const {
+    switch (kind) {
+    case TypeKind::Int: return "int:" + std::to_string(width);
+    case TypeKind::Bool: return "bool";
+    case TypeKind::Float: return "float:" + std::to_string(width);
+    case TypeKind::Bits: return "bits:" + std::to_string(width);
+    case TypeKind::Vector: return "vec:" + std::to_string(width) + ":" + name;
+    case TypeKind::Pointer: return "ptr:" + name;
+    case TypeKind::Token: return "token:" + name;
+    case TypeKind::Custom: return "custom:" + name;
+    }
+    return "custom:?";
+}
+inline Type type_from_string(std::string_view s) {
+    auto colon = s.find(':');
+    std::string head = std::string(s.substr(0, colon));
+    std::string rest = colon == std::string_view::npos
+                           ? std::string{}
+                           : std::string(s.substr(colon + 1));
+    auto num = [&](std::string_view v) -> unsigned {
+        unsigned x = 0; std::sscanf(std::string(v).c_str(), "%u", &x); return x;
+    };
+    if (head == "int") return t_int(num(rest));
+    if (head == "bool") return t_bool();
+    if (head == "float") return t_float(num(rest));
+    if (head == "bits") return t_bits(num(rest));
+    if (head == "ptr") return t_pointer(rest);
+    if (head == "token") return t_token(rest);
+    if (head == "custom") return t_custom(rest);
+    if (head == "vec") {
+        auto c = rest.find(':');
+        unsigned n = num(rest.substr(0, c));
+        std::string elem = c == std::string::npos ? "int" : rest.substr(c + 1);
+        return t_vector(n, elem);
+    }
+    throw std::runtime_error("unknown type: " + std::string(s));
+}
+
+struct TypeConstraint {
+    enum class Kind { Equal, SameWidth, Integer, WidthIn, Distinct } kind = Kind::Equal;
+    std::vector<unsigned> indices;   // operand indices the constraint ranges over
+    std::vector<unsigned> widths;    // for WidthIn
+    std::string to_string() const {
+        std::string k;
+        switch (kind) {
+        case Kind::Equal: k = "Equal"; break;
+        case Kind::SameWidth: k = "SameWidth"; break;
+        case Kind::Integer: k = "Integer"; break;
+        case Kind::WidthIn: k = "WidthIn"; break;
+        case Kind::Distinct: k = "Distinct"; break;
+        }
+        std::string r = k + "(";
+        for (std::size_t i = 0; i < indices.size(); ++i)
+            r += (i ? "," : "") + std::to_string(indices[i]);
+        r += ")";
+        return r;
+    }
+};
+inline TypeConstraint c_equal(std::vector<unsigned> ix) {
+    return TypeConstraint{TypeConstraint::Kind::Equal, std::move(ix), {}};
+}
+inline TypeConstraint c_same_width(std::vector<unsigned> ix) {
+    return TypeConstraint{TypeConstraint::Kind::SameWidth, std::move(ix), {}};
+}
+inline TypeConstraint c_integer(std::vector<unsigned> ix) {
+    return TypeConstraint{TypeConstraint::Kind::Integer, std::move(ix), {}};
+}
+inline TypeConstraint c_width_in(std::vector<unsigned> ix, std::vector<unsigned> w) {
+    return TypeConstraint{TypeConstraint::Kind::WidthIn, std::move(ix), std::move(w)};
+}
+
+// --------------------------------------------------------------------------
+// 6. Semantic expression tree (ArchSem-like, representation independent)
+// --------------------------------------------------------------------------
+enum class Op {
+    Const, Var,
+    Add, Sub, Mul, And, Or, Xor, Shl, LShr, AShr,
+    UDiv, URem, SDiv, SRem,
+    Not, Neg,
+    Eq, Ne, ULT, ULE, UGT, UGE, SLT, SLE, SGT, SGE,
+    Select, Zext, Sext, Trunc, Bitcast,
+    Load, Store, StateRead, StateWrite,
+    Seq, Parallel, Trap, Undef, Poison, Freeze, Call,
+};
+inline std::string_view op_name(Op o);
+inline std::optional<Op> op_from_name(std::string_view s);
+
+struct SemExpr {
+    Op op = Op::Const;
+    unsigned width = 0;            // result width in bits (0 == void/statement)
+    long long imm = 0;             // Const literal
+    std::string name;              // Var name / State slot / Call target
+    std::vector<SemExpr> args;
+};
+
+inline unsigned mask_width(unsigned a, unsigned b) { return std::max(a, b); }
+inline SemExpr e_const(long long v, unsigned w) {
+    SemExpr e; e.op = Op::Const; e.width = w; e.imm = v; return e;
+}
+inline SemExpr e_var(std::string n, unsigned w) {
+    SemExpr e; e.op = Op::Var; e.width = w; e.name = std::move(n); return e;
+}
+inline SemExpr e_bin(Op o, SemExpr a, SemExpr b) {
+    SemExpr e; e.op = o; e.width = mask_width(a.width, b.width);
+    e.args = {std::move(a), std::move(b)}; return e;
+}
+inline SemExpr e_cmp(Op o, SemExpr a, SemExpr b) {
+    SemExpr e; e.op = o; e.width = 1;
+    e.args = {std::move(a), std::move(b)}; return e;
+}
+inline SemExpr e_unary(Op o, SemExpr a) {
+    SemExpr e; e.op = o; e.width = a.width; e.args = {std::move(a)}; return e;
+}
+inline SemExpr e_select(SemExpr c, SemExpr t, SemExpr f) {
+    SemExpr e; e.op = Op::Select; e.width = mask_width(t.width, f.width);
+    e.args = {std::move(c), std::move(t), std::move(f)}; return e;
+}
+inline SemExpr e_conv(Op o, unsigned w, SemExpr a) {
+    SemExpr e; e.op = o; e.width = w; e.args = {std::move(a)}; return e;
+}
+inline SemExpr e_load(unsigned w, SemExpr addr) {
+    SemExpr e; e.op = Op::Load; e.width = w; e.args = {std::move(addr)}; return e;
+}
+inline SemExpr e_store(SemExpr addr, SemExpr val) {
+    SemExpr e; e.op = Op::Store; e.width = 0;
+    e.args = {std::move(addr), std::move(val)}; return e;
+}
+inline SemExpr e_state_read(std::string slot, unsigned w) {
+    SemExpr e; e.op = Op::StateRead; e.width = w; e.name = std::move(slot); return e;
+}
+inline SemExpr e_state_write(std::string slot, SemExpr val) {
+    SemExpr e; e.op = Op::StateWrite; e.width = 0;
+    e.name = std::move(slot); e.args = {std::move(val)}; return e;
+}
+inline SemExpr e_seq(std::vector<SemExpr> xs) {
+    SemExpr e; e.op = Op::Seq; e.width = xs.empty() ? 0 : xs.back().width;
+    e.args = std::move(xs); return e;
+}
+inline SemExpr e_parallel(std::vector<SemExpr> xs) {
+    SemExpr e; e.op = Op::Parallel; e.width = xs.empty() ? 0 : xs.back().width;
+    e.args = std::move(xs); return e;
+}
+inline SemExpr e_trap() { SemExpr e; e.op = Op::Trap; e.width = 0; return e; }
+inline SemExpr e_undef(unsigned w) { SemExpr e; e.op = Op::Undef; e.width = w; return e; }
+inline SemExpr e_poison(unsigned w) { SemExpr e; e.op = Op::Poison; e.width = w; return e; }
+inline SemExpr e_freeze(SemExpr a) { return e_unary(Op::Freeze, std::move(a)); }
+inline SemExpr e_call(std::string target, std::vector<SemExpr> args) {
+    SemExpr e; e.op = Op::Call; e.width = args.empty() ? 0 : args.back().width;
+    e.name = std::move(target); e.args = std::move(args); return e;
+}
+
+// Canonical S-expression structural form (deterministic; used for hashing/certs).
+inline std::string quote(std::string_view s) {
+    std::string r = "\"";
+    for (char c : s) {
+        if (c == '"' || c == '\\') r += '\\';
+        r += c;
+    }
+    return r + "\"";
+}
+// Uniform canonical form: (Op <width> <op-specific-fields> <args...>).
+// Emitting the result width for EVERY node makes the width part of the
+// structural identity and lets the parser reconstruct conversions, selects,
+// phis and comparisons exactly (no implicit "width = first arg" guess).
+inline std::string expr_to_sexp(const SemExpr &e) {
+    std::string r = "(" + std::string(op_name(e.op)) + " " +
+                    std::to_string(e.width);
+    switch (e.op) {
+    case Op::Const:
+        r += " " + std::to_string(e.imm);
+        break;
+    case Op::Var:
+    case Op::StateRead:
+        r += " " + quote(e.name);
+        break;
+    case Op::StateWrite:
+    case Op::Call:
+        r += " " + quote(e.name);
+        for (const auto &a : e.args) r += " " + expr_to_sexp(a);
+        break;
+    case Op::Trap:
+    case Op::Undef:
+    case Op::Poison:
+        break;
+    default:
+        for (const auto &a : e.args) r += " " + expr_to_sexp(a);
+        break;
+    }
+    return r + ")";
+}
+
+// --------------------------------------------------------------------------
+// 7. Traits
+// --------------------------------------------------------------------------
+enum class Trait { Commutative, Associative, Idempotent, Pure, Terminating, Vectorizable };
+inline std::string_view trait_name(Trait t) {
+    switch (t) {
+    case Trait::Commutative: return "Commutative";
+    case Trait::Associative: return "Associative";
+    case Trait::Idempotent: return "Idempotent";
+    case Trait::Pure: return "Pure";
+    case Trait::Terminating: return "Terminating";
+    case Trait::Vectorizable: return "Vectorizable";
+    }
+    return "?";
+}
+inline std::optional<Trait> trait_from_name(std::string_view s) {
+    if (s == "Commutative") return Trait::Commutative;
+    if (s == "Associative") return Trait::Associative;
+    if (s == "Idempotent") return Trait::Idempotent;
+    if (s == "Pure") return Trait::Pure;
+    if (s == "Terminating") return Trait::Terminating;
+    if (s == "Vectorizable") return Trait::Vectorizable;
+    return std::nullopt;
+}
+
+// --------------------------------------------------------------------------
+// 8. Operation declaration (canonical signature, authoritative semantics)
+// --------------------------------------------------------------------------
+struct Operand {
+    std::string name;
+    Type type;
+};
+struct OperationDecl {
+    std::string name;                 // stable identifier
+    Version introduced = kModelVersion;
+    std::string representation = "custom"; // linear|tree|graph|stack|register|custom
+    std::vector<Operand> operands;
+    std::vector<Operand> results;
+    std::vector<Trait> traits;
+    EffectSet effects;
+    std::vector<TypeConstraint> constraints;
+    SemExpr semantics;                // authoritative state transformation
+    EntityId id() const {
+        return stable_id(expr_to_sexp(semantics) + "|" + name + "|" +
+                         introduced.to_string());
+    }
+};
+
+struct ValidationIssue {
+    std::string where;
+    std::string message;
+    bool fatal = true;
+};
+struct ValidationReport {
+    std::vector<ValidationIssue> issues;
+    bool ok() const {
+        for (const auto &i : issues) if (i.fatal) return false;
+        return true;
+    }
+    std::string to_string() const {
+        if (issues.empty()) return "valid";
+        std::string r;
+        for (const auto &i : issues)
+            r += (i.fatal ? "[error] " : "[warn] ") + i.where + ": " + i.message + "\n";
+        return r;
+    }
+};
+
+// --------------------------------------------------------------------------
+// 9. Minimal deterministic JSON (self-contained, dependency-free)
+// --------------------------------------------------------------------------
+namespace json {
+struct J {
+    enum class K { Null, Bool, Int, Str, Arr, Obj } k = K::Null;
+    bool b = false;
+    long long i = 0;
+    std::string s;
+    std::vector<J> arr;
+    std::vector<std::pair<std::string, J>> obj;
+    const J *get(const std::string &key) const {
+        for (const auto &p : obj) if (p.first == key) return &p.second;
+        return nullptr;
+    }
+    std::string str(const std::string &key, const std::string &d = "") const {
+        const J *v = get(key);
+        return (v && v->k == K::Str) ? v->s : d;
+    }
+    long long num(const std::string &key, long long d = 0) const {
+        const J *v = get(key);
+        return (v && v->k == K::Int) ? v->i : d;
+    }
+    bool boolean(const std::string &key, bool d = false) const {
+        const J *v = get(key);
+        return (v && v->k == K::Bool) ? v->b : d;
+    }
+    const std::vector<J> *array(const std::string &key) const {
+        const J *v = get(key);
+        return (v && v->k == K::Arr) ? &v->arr : nullptr;
+    }
+    static J S(std::string v) { J j; j.k = K::Str; j.s = std::move(v); return j; }
+    static J I(long long v) { J j; j.k = K::Int; j.i = v; return j; }
+    static J B(bool v) { J j; j.k = K::Bool; j.b = v; return j; }
+    static J A() { J j; j.k = K::Arr; return j; }
+    static J O() { J j; j.k = K::Obj; return j; }
+};
+
+inline std::string escape(std::string_view s) {
+    std::string r;
+    for (unsigned char c : s) {
+        switch (c) {
+        case '"': r += "\\\""; break;
+        case '\\': r += "\\\\"; break;
+        case '\n': r += "\\n"; break;
+        case '\r': r += "\\r"; break;
+        case '\t': r += "\\t"; break;
+        default:
+            if (c < 0x20) { char buf[8]; std::snprintf(buf, sizeof(buf), "\\u%04x", c); r += buf; }
+            else r += static_cast<char>(c);
+        }
+    }
+    return r;
+}
+
+inline std::string write(const J &j) {
+    switch (j.k) {
+    case J::K::Null: return "null";
+    case J::K::Bool: return j.b ? "true" : "false";
+    case J::K::Int: return std::to_string(j.i);
+    case J::K::Str: return "\"" + escape(j.s) + "\"";
+    case J::K::Arr: {
+        std::string r = "[";
+        for (std::size_t i = 0; i < j.arr.size(); ++i)
+            r += (i ? "," : "") + write(j.arr[i]);
+        return r + "]";
+    }
+    case J::K::Obj: {
+        std::string r = "{";
+        for (std::size_t i = 0; i < j.obj.size(); ++i) {
+            if (i) r += ",";
+            r += "\"";
+            r += escape(j.obj[i].first);
+            r += "\":";
+            r += write(j.obj[i].second);
+        }
+        return r + "}";
+    }
+    }
+    return "null";
+}
+
+class Parser {
+public:
+    explicit Parser(std::string_view text) : s_(text) {}
+    J parse() {
+        J v = value();
+        ws();
+        if (pos_ != s_.size())
+            throw std::runtime_error("trailing JSON content at offset " +
+                                     std::to_string(pos_));
+        return v;
+    }
+private:
+    std::string_view s_;
+    std::size_t pos_ = 0;
+    void ws() {
+        while (pos_ < s_.size() &&
+               std::isspace(static_cast<unsigned char>(s_[pos_]))) ++pos_;
+    }
+    char peek() { ws(); return pos_ < s_.size() ? s_[pos_] : '\0'; }
+    char take() { ws(); return pos_ < s_.size() ? s_[pos_++] : '\0'; }
+    void expect(char c) {
+        char g = take();
+        if (g != c)
+            throw std::runtime_error(std::string("expected '") + c + "' got '" + g + "'");
+    }
+    J value() {
+        char c = peek();
+        if (c == '{') return object();
+        if (c == '[') return array();
+        if (c == '"') { J j; j.k = J::K::Str; j.s = string(); return j; }
+        if (c == 't' || c == 'f') return literal_bool();
+        if (c == 'n') return literal_null();
+        if (c == '-' || (c >= '0' && c <= '9')) return number();
+        throw std::runtime_error(std::string("unexpected JSON char '") + c + "'");
+    }
+    J object() {
+        J j = J::O(); expect('{');
+        if (peek() == '}') { expect('}'); return j; }
+        for (;;) {
+            std::string key = string();
+            expect(':');
+            j.obj.emplace_back(std::move(key), value());
+            char c = take();
+            if (c == '}') break;
+            if (c != ',') throw std::runtime_error("expected ',' or '}' in object");
+        }
+        return j;
+    }
+    J array() {
+        J j = J::A(); expect('[');
+        if (peek() == ']') { expect(']'); return j; }
+        for (;;) {
+            j.arr.push_back(value());
+            char c = take();
+            if (c == ']') break;
+            if (c != ',') throw std::runtime_error("expected ',' or ']' in array");
+        }
+        return j;
+    }
+    std::string string() {
+        expect('"');
+        std::string r;
+        while (pos_ < s_.size()) {
+            char c = s_[pos_++];
+            if (c == '"') return r;
+            if (c == '\\') {
+                if (pos_ >= s_.size()) break;
+                char e = s_[pos_++];
+                switch (e) {
+                case 'n': r += '\n'; break;
+                case 'r': r += '\r'; break;
+                case 't': r += '\t'; break;
+                case 'b': r += '\b'; break;
+                case 'f': r += '\f'; break;
+                case '"': r += '"'; break;
+                case '\\': r += '\\'; break;
+                case '/': r += '/'; break;
+                case 'u': {
+                    unsigned code = 0;
+                    if (pos_ + 4 <= s_.size()) {
+                        std::sscanf(std::string(s_.substr(pos_, 4)).c_str(), "%x", &code);
+                        pos_ += 4;
+                    }
+                    if (code < 0x80) r += static_cast<char>(code);
+                    else r += '?'; // BMP-only subset is sufficient for semantic ids
+                    break;
+                }
+                default: r += e;
+                }
+            } else {
+                r += c;
+            }
+        }
+        throw std::runtime_error("unterminated JSON string");
+    }
+    J literal_bool() {
+        if (s_.compare(pos_, 4, "true") == 0) { pos_ += 4; return J::B(true); }
+        if (s_.compare(pos_, 5, "false") == 0) { pos_ += 5; return J::B(false); }
+        throw std::runtime_error("bad boolean literal");
+    }
+    J literal_null() {
+        if (s_.compare(pos_, 4, "null") == 0) { pos_ += 4; return J(); }
+        throw std::runtime_error("bad null literal");
+    }
+    J number() {
+        std::size_t start = pos_;
+        if (peek() == '-') ++pos_;
+        while (pos_ < s_.size() && std::isdigit(static_cast<unsigned char>(s_[pos_])))
+            ++pos_;
+        std::string t(s_.substr(start, pos_ - start));
+        long long v = 0;
+        std::sscanf(t.c_str(), "%lld", &v);
+        return J::I(v);
+    }
+};
+inline J parse(std::string_view text) { return Parser(text).parse(); }
+} // namespace json
+
+// S-expression parser for SemExpr (canonical serialized semantics).
+class SexpParser {
+public:
+    explicit SexpParser(std::string_view t) : s_(t) {}
+    SemExpr parse() {
+        SemExpr e = expr();
+        ws();
+        if (pos_ != s_.size())
+            throw std::runtime_error("trailing sexp content");
+        return e;
+    }
+private:
+    std::string_view s_;
+    std::size_t pos_ = 0;
+    void ws() {
+        while (pos_ < s_.size() && std::isspace(static_cast<unsigned char>(s_[pos_]))) ++pos_;
+    }
+    char peek() { ws(); return pos_ < s_.size() ? s_[pos_] : '\0'; }
+    std::string atom() {
+        ws();
+        if (pos_ < s_.size() && s_[pos_] == '"') {
+            ++pos_;
+            std::string r;
+            while (pos_ < s_.size() && s_[pos_] != '"') {
+                char c = s_[pos_++];
+                if (c == '\\' && pos_ < s_.size()) c = s_[pos_++];
+                r += c;
+            }
+            if (pos_ < s_.size()) ++pos_;
+            return r;
+        }
+        std::size_t st = pos_;
+        while (pos_ < s_.size() &&
+               !std::isspace(static_cast<unsigned char>(s_[pos_])) &&
+               s_[pos_] != '(' && s_[pos_] != ')') ++pos_;
+        return std::string(s_.substr(st, pos_ - st));
+    }
+    SemExpr expr() {
+        ws();
+        if (pos_ >= s_.size() || s_[pos_] != '(')
+            throw std::runtime_error("expected '(' in semantic expression");
+        ++pos_;
+        std::string tag = atom();
+        Op op = op_from_name(tag).value_or(Op::Undef);
+        SemExpr e; e.op = op;
+        auto num = [&]() -> long long {
+            std::string a = atom(); long long v = 0;
+            std::sscanf(a.c_str(), "%lld", &v); return v;
+        };
+        e.width = static_cast<unsigned>(num()); // every node carries its width
+        switch (op) {
+        case Op::Const:
+            e.imm = num();
+            break;
+        case Op::Var:
+        case Op::StateRead:
+            e.name = atom();
+            break;
+        case Op::StateWrite:
+        case Op::Call:
+            e.name = atom();
+            while (peek() != ')' && peek() != '\0') e.args.push_back(expr());
+            break;
+        case Op::Trap:
+        case Op::Undef:
+        case Op::Poison:
+            break;
+        default:
+            while (peek() != ')' && peek() != '\0') e.args.push_back(expr());
+            break;
+        }
+        ws();
+        if (pos_ >= s_.size() || s_[pos_] != ')')
+            throw std::runtime_error("expected ')' in semantic expression");
+        ++pos_;
+        return e;
+    }
+};
+inline SemExpr sexp_to_expr(std::string_view t) { return SexpParser(t).parse(); }
+
+// --------------------------------------------------------------------------
+// 10. SemanticModel — the authoritative database
+// --------------------------------------------------------------------------
+class SemanticModel {
+public:
+    SemanticModel() = default;
+    SemanticModel(std::string name, Version v = kModelVersion)
+        : name_(std::move(name)), version_(v) {}
+
+    const std::string &name() const { return name_; }
+    const Version &version() const { return version_; }
+    const std::vector<OperationDecl> &operations() const { return ops_; }
+    std::size_t size() const { return ops_.size(); }
+
+    bool add_operation(OperationDecl op) {
+        if (op.name.empty()) return false;
+        for (const auto &o : ops_) if (o.name == op.name) return false;
+        ops_.push_back(std::move(op));
+        return true;
+    }
+    const OperationDecl *find(std::string_view name) const {
+        for (const auto &o : ops_) if (o.name == name) return &o;
+        return nullptr;
+    }
+
+    // Deterministic canonical structural form (stable across runs).
+    std::string canonical_form() const {
+        std::string r = std::string(kProtocol) + "|" + version_.to_string() +
+                        "|" + name_ + "|";
+        std::vector<std::string> chunks;
+        for (const auto &o : ops_) chunks.push_back(operation_form(o));
+        std::sort(chunks.begin(), chunks.end());
+        for (const auto &c : chunks) r += c + ";";
+        return r;
+    }
+    EntityId canonical_hash() const { return stable_id(canonical_form()); }
+
+    // Deterministic JSON serialization / parsing (round-trip stable).
+    std::string to_json() const {
+        json::J root = json::J::O();
+        root.obj.emplace_back("protocol", json::J::S(kProtocol));
+        root.obj.emplace_back("version", json::J::S(version_.to_string()));
+        root.obj.emplace_back("name", json::J::S(name_));
+        json::J arr = json::J::A();
+        for (const auto &o : ops_) arr.arr.push_back(operation_json(o));
+        root.obj.emplace_back("operations", std::move(arr));
+        return json::write(root);
+    }
+    static SemanticModel from_json(std::string_view text) {
+        json::J root = json::parse(text);
+        std::string proto = root.str("protocol");
+        if (proto != kProtocol)
+            throw std::runtime_error("not a dynamo.semantic-model/v1 document");
+        SemanticModel m(root.str("name"), Version::parse(root.str("version", "1.0.0")));
+        if (const auto *arr = root.array("operations")) {
+            for (const auto &j : *arr) m.add_operation(operation_from_json(j));
+        }
+        return m;
+    }
+
+    // Structural + type validation (A01 extends with strict passes).
+    ValidationReport validate() const;
+
+private:
+    std::string name_;
+    Version version_ = kModelVersion;
+    std::vector<OperationDecl> ops_;
+
+    static std::string operation_form(const OperationDecl &o) {
+        std::string r = o.name + "@" + o.introduced.to_string() + "#" +
+                        o.representation + "(";
+        for (const auto &a : o.operands) r += a.name + ":" + a.type.to_string() + ",";
+        r += ")->(";
+        for (const auto &a : o.results) r += a.name + ":" + a.type.to_string() + ",";
+        r += "){";
+        for (auto t : o.traits) r += std::string(trait_name(t)) + ",";
+        r += "}" + o.effects.to_string() + "=" + expr_to_sexp(o.semantics);
+        return r;
+    }
+    static json::J operand_json(const Operand &o) {
+        json::J j = json::J::O();
+        j.obj.emplace_back("name", json::J::S(o.name));
+        j.obj.emplace_back("type", json::J::S(o.type.to_string()));
+        return j;
+    }
+    static Operand operand_from_json(const json::J &j) {
+        return Operand{j.str("name"), type_from_string(j.str("type", "int:32"))};
+    }
+    static json::J operation_json(const OperationDecl &o) {
+        json::J j = json::J::O();
+        j.obj.emplace_back("name", json::J::S(o.name));
+        j.obj.emplace_back("introduced", json::J::S(o.introduced.to_string()));
+        j.obj.emplace_back("representation", json::J::S(o.representation));
+        json::J ops = json::J::A(), res = json::J::A(), tr = json::J::A(),
+                ef = json::J::A(), co = json::J::A();
+        for (const auto &a : o.operands) ops.arr.push_back(operand_json(a));
+        for (const auto &a : o.results) res.arr.push_back(operand_json(a));
+        for (auto t : o.traits) tr.arr.push_back(json::J::S(std::string(trait_name(t))));
+        for (auto e : {Effect::Pure, Effect::ReadsMemory, Effect::WritesMemory,
+                       Effect::MayTrap, Effect::MayDiverge, Effect::Observable,
+                       Effect::External, Effect::Control, Effect::StateRead,
+                       Effect::StateWrite})
+            if (o.effects.has(e)) ef.arr.push_back(json::J::S(std::string(effect_name(e))));
+        for (const auto &c : o.constraints) co.arr.push_back(json::J::S(c.to_string()));
+        j.obj.emplace_back("operands", std::move(ops));
+        j.obj.emplace_back("results", std::move(res));
+        j.obj.emplace_back("traits", std::move(tr));
+        j.obj.emplace_back("effects", std::move(ef));
+        j.obj.emplace_back("constraints", std::move(co));
+        j.obj.emplace_back("semantics", json::J::S(expr_to_sexp(o.semantics)));
+        return j;
+    }
+    static OperationDecl operation_from_json(const json::J &j) {
+        OperationDecl o;
+        o.name = j.str("name");
+        o.introduced = Version::parse(j.str("introduced", "1.0.0"));
+        o.representation = j.str("representation", "custom");
+        if (const auto *a = j.array("operands"))
+            for (const auto &x : *a) o.operands.push_back(operand_from_json(x));
+        if (const auto *a = j.array("results"))
+            for (const auto &x : *a) o.results.push_back(operand_from_json(x));
+        if (const auto *a = j.array("traits"))
+            for (const auto &x : *a)
+                if (x.k == json::J::K::Str)
+                    if (auto t = trait_from_name(x.s)) o.traits.push_back(*t);
+        if (const auto *a = j.array("effects"))
+            for (const auto &x : *a)
+                if (x.k == json::J::K::Str)
+                    if (auto e = effect_from_name(x.s)) o.effects.add(*e);
+        if (const auto *a = j.array("constraints"))
+            for (const auto &x : *a)
+                if (x.k == json::J::K::Str) o.constraints.push_back(parse_constraint(x.s));
+        o.semantics = sexp_to_expr(j.str("semantics", "(Undef 0)"));
+        return o;
+    }
+    static TypeConstraint parse_constraint(std::string_view s) {
+        auto p = s.find('(');
+        std::string k = std::string(s.substr(0, p));
+        std::vector<unsigned> ix;
+        if (p != std::string_view::npos) {
+            auto inner = s.substr(p + 1);
+            auto e = inner.find(')');
+            std::string body = std::string(inner.substr(0, e));
+            std::size_t st = 0;
+            while (st < body.size()) {
+                auto c = body.find(',', st);
+                std::string tok = body.substr(st, c == std::string::npos ? c : c - st);
+                if (!tok.empty()) { unsigned v = 0; std::sscanf(tok.c_str(), "%u", &v); ix.push_back(v); }
+                if (c == std::string::npos) break;
+                st = c + 1;
+            }
+        }
+        TypeConstraint c;
+        if (k == "SameWidth") c.kind = TypeConstraint::Kind::SameWidth;
+        else if (k == "Integer") c.kind = TypeConstraint::Kind::Integer;
+        else if (k == "WidthIn") c.kind = TypeConstraint::Kind::WidthIn;
+        else if (k == "Distinct") c.kind = TypeConstraint::Kind::Distinct;
+        else c.kind = TypeConstraint::Kind::Equal;
+        c.indices = std::move(ix);
+        return c;
+    }
+};
+
+// --------------------------------------------------------------------------
+// 11. Concrete evaluation (modular, UB-free, budgeted)
+// --------------------------------------------------------------------------
+struct Value {
+    std::uint64_t bits = 0;
+    unsigned width = 0;
+};
+struct MachineState {
+    std::map<std::uint64_t, std::uint64_t> memory;
+    std::map<std::string, std::uint64_t> slots;
+    bool trapped = false;
+    std::string trap_reason;
+    std::size_t steps = 0;
+    std::size_t max_steps = 100000; // deterministic resource budget
+    bool budget_exhausted = false;
+    std::size_t call_depth = 0;
+    std::size_t max_call_depth = 32;
+};
+struct EvalResult {
+    bool defined = false;
+    Value value;
+};
+
+inline std::uint64_t mask_of(unsigned w) {
+    if (w >= 64) return ~std::uint64_t{0};
+    if (w == 0) return 0;
+    return (std::uint64_t{1} << w) - 1;
+}
+inline std::int64_t sext_i64(std::uint64_t bits, unsigned w) {
+    if (w == 0) return 0;
+    if (w >= 64) return static_cast<std::int64_t>(bits);
+    std::uint64_t m = mask_of(w);
+    bits &= m;
+    std::uint64_t sign = std::uint64_t{1} << (w - 1);
+    if (bits & sign)
+        return static_cast<std::int64_t>(bits | ~m);
+    return static_cast<std::int64_t>(bits);
+}
+
+inline EvalResult eval(const SemExpr &e,
+                       const std::map<std::string, Value> &env,
+                       MachineState &st,
+                       const SemanticModel *model = nullptr,
+                       std::size_t depth = 0);
+
+inline EvalResult eval_impl(const SemExpr &e,
+                            const std::map<std::string, Value> &env,
+                            MachineState &st,
+                            const SemanticModel *model,
+                            std::size_t depth) {
+    if (st.trapped || st.budget_exhausted) return {false, {}};
+    if (++st.steps > st.max_steps) { st.budget_exhausted = true; return {false, {}}; }
+    auto defined = [&](std::uint64_t bits, unsigned w) -> EvalResult {
+        return {true, Value{bits & mask_of(w), w}};
+    };
+    auto bin = [&](std::uint64_t a, std::uint64_t b) -> EvalResult {
+        std::uint64_t r = 0;
+        switch (e.op) {
+        case Op::Add: r = a + b; break;           // unsigned wrap, then mask
+        case Op::Sub: r = a - b; break;
+        case Op::Mul: r = a * b; break;
+        case Op::And: r = a & b; break;
+        case Op::Or: r = a | b; break;
+        case Op::Xor: r = a ^ b; break;
+        case Op::Shl: r = (b % 64 >= 64) ? 0 : (a << (b % 64)); break;
+        case Op::LShr: r = (b % 64 >= 64) ? 0 : (a >> (b % 64)); break;
+        case Op::AShr: {
+            unsigned sh = static_cast<unsigned>(b % (e.width ? e.width : 64));
+            r = static_cast<std::uint64_t>(sext_i64(a, e.width) >> sh);
+            break;
+        }
+        case Op::UDiv:
+            if (b == 0) { st.trapped = true; st.trap_reason = "division by zero"; return {false, {}}; }
+            r = a / b; break;
+        case Op::URem:
+            if (b == 0) { st.trapped = true; st.trap_reason = "division by zero"; return {false, {}}; }
+            r = a % b; break;
+        case Op::SDiv: {
+            std::int64_t sa = sext_i64(a, e.width), sb = sext_i64(b, e.width);
+            if (sb == 0 || (sa == std::numeric_limits<std::int64_t>::min() && sb == -1)) {
+                st.trapped = true; st.trap_reason = "signed division trap"; return {false, {}};
+            }
+            r = static_cast<std::uint64_t>(sa / sb); break;
+        }
+        case Op::SRem: {
+            std::int64_t sa = sext_i64(a, e.width), sb = sext_i64(b, e.width);
+            if (sb == 0 || (sa == std::numeric_limits<std::int64_t>::min() && sb == -1)) {
+                st.trapped = true; st.trap_reason = "signed division trap"; return {false, {}};
+            }
+            r = static_cast<std::uint64_t>(sa % sb); break;
+        }
+        default: break;
+        }
+        return defined(r, e.width);
+    };
+
+    switch (e.op) {
+    case Op::Const: return defined(static_cast<std::uint64_t>(e.imm), e.width);
+    case Op::Var: {
+        auto it = env.find(e.name);
+        if (it == env.end()) return {false, {}};
+        return {true, Value{it->second.bits & mask_of(e.width), e.width}};
+    }
+    case Op::StateRead: {
+        auto it = st.slots.find(e.name);
+        std::uint64_t v = it == st.slots.end() ? 0 : it->second;
+        return defined(v, e.width);
+    }
+    case Op::Trap:
+        st.trapped = true; st.trap_reason = "explicit trap";
+        return {false, {}};
+    case Op::Undef:
+    case Op::Poison:
+        return {false, {}};
+    case Op::Freeze: {
+        auto a = eval_impl(e.args.at(0), env, st, model, depth + 1);
+        return defined(a.defined ? a.value.bits : 0, e.args.at(0).width);
+    }
+    case Op::Not: {
+        auto a = eval_impl(e.args.at(0), env, st, model, depth + 1);
+        return defined(~a.value.bits, e.width);
+    }
+    case Op::Neg: {
+        auto a = eval_impl(e.args.at(0), env, st, model, depth + 1);
+        return defined(~a.value.bits + 1, e.width);
+    }
+    case Op::Zext: {
+        auto a = eval_impl(e.args.at(0), env, st, model, depth + 1);
+        return defined(a.value.bits & mask_of(a.value.width), e.width);
+    }
+    case Op::Sext:
+    case Op::Trunc:
+    case Op::Bitcast: {
+        auto a = eval_impl(e.args.at(0), env, st, model, depth + 1);
+        return defined(a.value.bits, e.width);
+    }
+    case Op::Select: {
+        auto c = eval_impl(e.args.at(0), env, st, model, depth + 1);
+        if (!c.defined) return {false, {}};
+        return eval_impl(e.args.at(c.value.bits ? 1 : 2), env, st, model, depth + 1);
+    }
+    case Op::Load: {
+        auto a = eval_impl(e.args.at(0), env, st, model, depth + 1);
+        auto it = st.memory.find(a.value.bits);
+        return defined(it == st.memory.end() ? 0 : it->second, e.width);
+    }
+    case Op::Store: {
+        auto a = eval_impl(e.args.at(0), env, st, model, depth + 1);
+        auto v = eval_impl(e.args.at(1), env, st, model, depth + 1);
+        st.memory[a.value.bits] = v.value.bits & mask_of(v.value.width);
+        return {false, {}};
+    }
+    case Op::StateWrite: {
+        auto v = eval_impl(e.args.at(0), env, st, model, depth + 1);
+        st.slots[e.name] = v.value.bits & mask_of(v.value.width);
+        return {false, {}};
+    }
+    case Op::Seq: {
+        EvalResult last{false, {}};
+        for (const auto &a : e.args) last = eval_impl(a, env, st, model, depth + 1);
+        return last;
+    }
+    case Op::Parallel: {
+        // Evaluate all RHS against the pre-update state, then commit writes.
+        MachineState snapshot = st;
+        std::vector<EvalResult> rs;
+        for (const auto &a : e.args) {
+            MachineState tmp = snapshot;
+            rs.push_back(eval_impl(a, env, tmp, model, depth + 1));
+        }
+        // Commit memory/slot writes from each arg against the snapshot.
+        for (const auto &a : e.args) {
+            MachineState tmp = snapshot;
+            (void)eval_impl(a, env, tmp, model, depth + 1);
+            for (const auto &kv : tmp.memory) st.memory[kv.first] = kv.second;
+            for (const auto &kv : tmp.slots) st.slots[kv.first] = kv.second;
+        }
+        return rs.empty() ? EvalResult{false, {}} : rs.back();
+    }
+    case Op::Call: {
+        if (!model || depth >= st.max_call_depth) return {false, {}};
+        const OperationDecl *op = model->find(e.name);
+        if (!op) return {false, {}};
+        std::map<std::string, Value> local = env;
+        for (std::size_t i = 0; i < op->operands.size() && i < e.args.size(); ++i) {
+            auto a = eval_impl(e.args[i], env, st, model, depth + 1);
+            local[op->operands[i].name] = a.value;
+        }
+        st.call_depth++;
+        auto r = eval_impl(op->semantics, local, st, model, depth + 1);
+        st.call_depth--;
+        return r;
+    }
+    default: break;
+    }
+
+    // Binary arithmetic / bitwise / comparisons.
+    if (e.args.size() >= 2) {
+        auto a = eval_impl(e.args.at(0), env, st, model, depth + 1);
+        auto b = eval_impl(e.args.at(1), env, st, model, depth + 1);
+        std::uint64_t av = a.value.bits & mask_of(e.width);
+        std::uint64_t bv = b.value.bits & mask_of(e.width);
+        switch (e.op) {
+        case Op::Add: case Op::Sub: case Op::Mul: case Op::And: case Op::Or:
+        case Op::Xor: case Op::Shl: case Op::LShr: case Op::AShr:
+        case Op::UDiv: case Op::URem: case Op::SDiv: case Op::SRem:
+            return bin(av, bv);
+        case Op::Eq: return defined(av == bv ? 1 : 0, 1);
+        case Op::Ne: return defined(av != bv ? 1 : 0, 1);
+        case Op::ULT: return defined(av < bv ? 1 : 0, 1);
+        case Op::ULE: return defined(av <= bv ? 1 : 0, 1);
+        case Op::UGT: return defined(av > bv ? 1 : 0, 1);
+        case Op::UGE: return defined(av >= bv ? 1 : 0, 1);
+        case Op::SLT: return defined(sext_i64(av, e.width) < sext_i64(bv, e.width) ? 1 : 0, 1);
+        case Op::SLE: return defined(sext_i64(av, e.width) <= sext_i64(bv, e.width) ? 1 : 0, 1);
+        case Op::SGT: return defined(sext_i64(av, e.width) > sext_i64(bv, e.width) ? 1 : 0, 1);
+        case Op::SGE: return defined(sext_i64(av, e.width) >= sext_i64(bv, e.width) ? 1 : 0, 1);
+        default: break;
+        }
+    }
+    return {false, {}};
+}
+
+inline EvalResult eval(const SemExpr &e,
+                       const std::map<std::string, Value> &env,
+                       MachineState &st,
+                       const SemanticModel *model,
+                       std::size_t depth) {
+    return eval_impl(e, env, st, model, depth);
+}
+
+// --------------------------------------------------------------------------
+// 12. op/effect name tables + validation + EffectSet::to_string
+// --------------------------------------------------------------------------
+inline std::string_view op_name(Op o) {
+    switch (o) {
+    case Op::Const: return "Const"; case Op::Var: return "Var";
+    case Op::Add: return "Add"; case Op::Sub: return "Sub"; case Op::Mul: return "Mul";
+    case Op::And: return "And"; case Op::Or: return "Or"; case Op::Xor: return "Xor";
+    case Op::Shl: return "Shl"; case Op::LShr: return "LShr"; case Op::AShr: return "AShr";
+    case Op::UDiv: return "UDiv"; case Op::URem: return "URem";
+    case Op::SDiv: return "SDiv"; case Op::SRem: return "SRem";
+    case Op::Not: return "Not"; case Op::Neg: return "Neg";
+    case Op::Eq: return "Eq"; case Op::Ne: return "Ne";
+    case Op::ULT: return "ULT"; case Op::ULE: return "ULE";
+    case Op::UGT: return "UGT"; case Op::UGE: return "UGE";
+    case Op::SLT: return "SLT"; case Op::SLE: return "SLE";
+    case Op::SGT: return "SGT"; case Op::SGE: return "SGE";
+    case Op::Select: return "Select";
+    case Op::Zext: return "Zext"; case Op::Sext: return "Sext";
+    case Op::Trunc: return "Trunc"; case Op::Bitcast: return "Bitcast";
+    case Op::Load: return "Load"; case Op::Store: return "Store";
+    case Op::StateRead: return "StateRead"; case Op::StateWrite: return "StateWrite";
+    case Op::Seq: return "Seq"; case Op::Parallel: return "Parallel";
+    case Op::Trap: return "Trap"; case Op::Undef: return "Undef";
+    case Op::Poison: return "Poison"; case Op::Freeze: return "Freeze";
+    case Op::Call: return "Call";
+    }
+    return "Undef";
+}
+inline std::optional<Op> op_from_name(std::string_view s) {
+    static const std::pair<std::string_view, Op> table[] = {
+        {"Const",Op::Const},{"Var",Op::Var},{"Add",Op::Add},{"Sub",Op::Sub},
+        {"Mul",Op::Mul},{"And",Op::And},{"Or",Op::Or},{"Xor",Op::Xor},
+        {"Shl",Op::Shl},{"LShr",Op::LShr},{"AShr",Op::AShr},{"UDiv",Op::UDiv},
+        {"URem",Op::URem},{"SDiv",Op::SDiv},{"SRem",Op::SRem},{"Not",Op::Not},
+        {"Neg",Op::Neg},{"Eq",Op::Eq},{"Ne",Op::Ne},{"ULT",Op::ULT},
+        {"ULE",Op::ULE},{"UGT",Op::UGT},{"UGE",Op::UGE},{"SLT",Op::SLT},
+        {"SLE",Op::SLE},{"SGT",Op::SGT},{"SGE",Op::SGE},{"Select",Op::Select},
+        {"Zext",Op::Zext},{"Sext",Op::Sext},{"Trunc",Op::Trunc},
+        {"Bitcast",Op::Bitcast},{"Load",Op::Load},{"Store",Op::Store},
+        {"StateRead",Op::StateRead},{"StateWrite",Op::StateWrite},
+        {"Seq",Op::Seq},{"Parallel",Op::Parallel},{"Trap",Op::Trap},
+        {"Undef",Op::Undef},{"Poison",Op::Poison},{"Freeze",Op::Freeze},
+        {"Call",Op::Call},
+    };
+    for (const auto &p : table) if (p.first == s) return p.second;
+    return std::nullopt;
+}
+inline std::string_view effect_name(Effect e) {
+    switch (e) {
+    case Effect::None: return "None"; case Effect::Pure: return "Pure";
+    case Effect::ReadsMemory: return "ReadsMemory";
+    case Effect::WritesMemory: return "WritesMemory";
+    case Effect::MayTrap: return "MayTrap"; case Effect::MayDiverge: return "MayDiverge";
+    case Effect::Observable: return "Observable"; case Effect::External: return "External";
+    case Effect::Control: return "Control"; case Effect::StateRead: return "StateRead";
+    case Effect::StateWrite: return "StateWrite";
+    }
+    return "None";
+}
+inline std::optional<Effect> effect_from_name(std::string_view s) {
+    if (s == "Pure") return Effect::Pure;
+    if (s == "ReadsMemory") return Effect::ReadsMemory;
+    if (s == "WritesMemory") return Effect::WritesMemory;
+    if (s == "MayTrap") return Effect::MayTrap;
+    if (s == "MayDiverge") return Effect::MayDiverge;
+    if (s == "Observable") return Effect::Observable;
+    if (s == "External") return Effect::External;
+    if (s == "Control") return Effect::Control;
+    if (s == "StateRead") return Effect::StateRead;
+    if (s == "StateWrite") return Effect::StateWrite;
+    return std::nullopt;
+}
+inline std::string EffectSet::to_string() const {
+    std::string r;
+    for (auto e : {Effect::Pure, Effect::ReadsMemory, Effect::WritesMemory,
+                   Effect::MayTrap, Effect::MayDiverge, Effect::Observable,
+                   Effect::External, Effect::Control, Effect::StateRead,
+                   Effect::StateWrite})
+        if (has(e)) r += std::string(effect_name(e)) + "|";
+    return r.empty() ? "None" : r.substr(0, r.size() - 1);
+}
+
+inline ValidationReport SemanticModel::validate() const {
+    ValidationReport rep;
+    if (name_.empty())
+        rep.issues.push_back({"$.name", "model name is empty", true});
+    if (version_ != kModelVersion && !version_.compatible_with(kModelVersion))
+        rep.issues.push_back({"$.version", "incompatible major version", true});
+    std::set<std::string> seen;
+    for (const auto &o : ops_) {
+        const std::string w = "$.operations[" + o.name + "]";
+        if (o.name.empty()) { rep.issues.push_back({w, "empty operation name", true}); continue; }
+        if (!seen.insert(o.name).second)
+            rep.issues.push_back({w, "duplicate operation name", true});
+        if (o.results.empty() && o.effects.pure())
+            rep.issues.push_back({w, "pure operation has no results", false});
+        if (o.traits.empty() && !o.effects.pure())
+            rep.issues.push_back({w, "effectful operation declares no traits", false});
+        for (const auto &c : o.constraints) {
+            for (unsigned ix : c.indices)
+                if (ix >= o.operands.size())
+                    rep.issues.push_back({w, "constraint index out of range", true});
+        }
+        // Width sanity on semantic expression leaves.
+        if (o.semantics.width > 64)
+            rep.issues.push_back({w, "result width exceeds 64 bits", true});
+    }
+    return rep;
+}
+
+// --------------------------------------------------------------------------
+// 13. Shared resource budget, certificate and artifact (used by every facet)
+// --------------------------------------------------------------------------
+struct Budget {
+    std::size_t max_steps = 1000000;      // evaluation/callback step ceiling
+    std::size_t max_candidates = 100000; // synthesis/enumeration ceiling
+    std::size_t max_nodes = 100000;      // expression/DAG node ceiling
+    std::size_t max_depth = 32;          // recursion/call depth ceiling
+    std::string to_string() const {
+        return "steps=" + std::to_string(max_steps) +
+               ",candidates=" + std::to_string(max_candidates) +
+               ",nodes=" + std::to_string(max_nodes) +
+               ",depth=" + std::to_string(max_depth);
+    }
+};
+
+// Versioned, independently checkable proof / transformation certificate
+// (instructions 42, 78). `evidence` is a deterministic function of the
+// certificate's own verifiable fields, so a consumer can recompute it and
+// reject tampering without trusting the producer.
+struct Certificate {
+    std::string protocol = "dynamo.certificate/v1";
+    Version version = kModelVersion;
+    std::string kind;              // equivalence|refinement|lowering|analysis|rewrite
+    std::string subject;           // e.g. "wneg->neg"
+    EntityId source_hash = 0;
+    EntityId target_hash = 0;
+    Verdict verdict = Verdict::Unknown;
+    std::string evidence;          // deterministic, recomputable
+    std::string solver;             // discharge backend or "reflexivity"/"canonicalization"
+    std::vector<std::string> rules; // sound normalization/proof rules used
+
+    static std::string compute_evidence(EntityId s, EntityId t, Verdict v,
+                                        const std::string &subj,
+                                        const std::vector<std::string> &rs) {
+        std::string r = std::to_string(s) + "|" + std::to_string(t) + "|" +
+                        std::string(to_string(v)) + "|" + subj;
+        for (const auto &x : rs) r += "|" + x;
+        return std::to_string(stable_id(r));
+    }
+    EntityId id() const { return stable_id(to_json()); }
+    bool independently_checkable() const {
+        return verdict != Verdict::Error &&
+               evidence == compute_evidence(source_hash, target_hash, verdict,
+                                            subject, rules);
+    }
+    bool is_proof() const { return is_proof_grade(verdict); }
+    std::string to_json() const {
+        json::J j = json::J::O();
+        j.obj.emplace_back("protocol", json::J::S(protocol));
+        j.obj.emplace_back("version", json::J::S(version.to_string()));
+        j.obj.emplace_back("kind", json::J::S(kind));
+        j.obj.emplace_back("subject", json::J::S(subject));
+        j.obj.emplace_back("source_hash", json::J::I((long long)source_hash));
+        j.obj.emplace_back("target_hash", json::J::I((long long)target_hash));
+        j.obj.emplace_back("verdict", json::J::S(std::string(to_string(verdict))));
+        j.obj.emplace_back("evidence", json::J::S(evidence));
+        j.obj.emplace_back("solver", json::J::S(solver));
+        json::J a = json::J::A();
+        for (const auto &r : rules) a.arr.push_back(json::J::S(r));
+        j.obj.emplace_back("rules", std::move(a));
+        return json::write(j);
+    }
+    static Certificate from_json(std::string_view text) {
+        json::J j = json::parse(text);
+        Certificate c;
+        c.protocol = j.str("protocol");
+        c.version = Version::parse(j.str("version", "1.0.0"));
+        c.kind = j.str("kind");
+        c.subject = j.str("subject");
+        c.source_hash = (EntityId)j.num("source_hash");
+        c.target_hash = (EntityId)j.num("target_hash");
+        c.verdict = verdict_from_string(j.str("verdict", "unknown"))
+                        .value_or(Verdict::Unknown);
+        c.evidence = j.str("evidence");
+        c.solver = j.str("solver");
+        if (const auto *a = j.array("rules"))
+            for (const auto &x : *a)
+                if (x.k == json::J::K::Str) c.rules.push_back(x.s);
+        return c;
+    }
+};
+
+// Typed artifact exchanged between pipeline stages (instruction 57).
+struct Artifact {
+    std::string id;
+    std::string type;
+    std::string payload_json;
+    EntityId hash = 0;
+    bool verified = false;
+    std::string to_json() const {
+        json::J j = json::J::O();
+        j.obj.emplace_back("id", json::J::S(id));
+        j.obj.emplace_back("type", json::J::S(type));
+        j.obj.emplace_back("payload", json::J::S(payload_json));
+        j.obj.emplace_back("hash", json::J::I((long long)hash));
+        j.obj.emplace_back("verified", json::J::B(verified));
+        return json::write(j);
+    }
+};
+
+} // namespace sem
+} // namespace dynamo
+
+#endif // DYNAMO_SEMANTIC_HPP

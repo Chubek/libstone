@@ -1,0 +1,30 @@
+schema = "dynamo.ir/v1"
+name = "wave"
+version = "1.0.0"
+description = "A predicated dataflow IR added using only public semantic declarations (dialect.sem.json) and contracts; no hardcoded Dynamo C++ opcode entries."
+
+[ir]
+kind = "wave"
+profile = "facets/semantic.wave.lua"
+
+[abi]
+header = "wave.h"
+binding = "tourchstone/xbind"
+
+[control_plane]
+entry = "facets/semantic.wave.lua"
+serialisation = ["sexp", "json"]
+
+[data_plane]
+schemas = "contracts/*.schema.json"
+documents = "contracts/*"
+
+[facets]
+analysis = ["facets/semantic.wave.lua"]
+rewrite = ["facets/semantic.wave.lua"]
+proof = ["facets/semantic.wave.lua"]
+synthesis = ["facets/semantic.wave.lua"]
+
+[benchmark]
+enabled = false
+profile = "dynamo"
