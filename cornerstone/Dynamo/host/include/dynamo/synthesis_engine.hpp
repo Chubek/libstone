@@ -35,6 +35,7 @@
 //   This module consumes ONLY the frozen canonical model; it emits a sound
 //   reflexivity certificate of its own rather than trusting any Pebble verdict.
 // ===========================================================================
+#include <dynamo/normalize.hpp>
 #include <dynamo/semantic.hpp>
 
 #include <algorithm>
@@ -55,39 +56,25 @@ namespace a07 {
 
 // --------------------------------------------------------------------------
 // 1. Canonicalization + semantic hashing
+//
+// DELEGATED to the single shared, effect-safe implementation in
+// <dynamo/normalize.hpp>. This module deliberately uses the STRUCTURAL policy
+// (commutation sort only, no elimination rules): `semantic_hash` is a stable
+// content hash that is embedded in synthesis certificates, so the policy stays
+// hash-compatible. Crucially the sort is now EFFECT-GATED: operands that may
+// read/write memory/state, call, trap or be undefined are never reordered (the
+// previous private copy sorted them unconditionally).
 // --------------------------------------------------------------------------
-inline bool is_commutative(Op o) {
-    switch (o) {
-    case Op::Add:
-    case Op::Mul:
-    case Op::And:
-    case Op::Or:
-    case Op::Xor:
-    case Op::Eq:
-    case Op::Ne:
-        return true;
-    default:
-        return false;
-    }
-}
+inline bool is_commutative(Op o) { return normalize::is_commutative_op(o); }
 
-// Recursively canonicalize: children first, then sort the two args of a
-// commutative operator by their canonical S-expression. This is a SOUND,
-// documented normalization (equality of canonical forms => reflexivity of =).
+inline normalize::Options canonical_options() {
+    return normalize::Options::structural_hash();
+}
 inline SemExpr canonical_expr(const SemExpr &e) {
-    SemExpr c = e;
-    std::vector<SemExpr> args;
-    args.reserve(e.args.size());
-    for (const auto &a : e.args) args.push_back(canonical_expr(a));
-    if (is_commutative(e.op) && args.size() == 2) {
-        if (expr_to_sexp(args[1]) < expr_to_sexp(args[0]))
-            std::swap(args[0], args[1]);
-    }
-    c.args = std::move(args);
-    return c;
+    return normalize::canonical_expr(e, canonical_options());
 }
 inline std::string canonical_sexp(const SemExpr &e) {
-    return expr_to_sexp(canonical_expr(e));
+    return normalize::canonical_sexp(e, canonical_options());
 }
 // Stable content hash of the canonical S-expression.
 inline EntityId canonical_hash(const SemExpr &e) {
@@ -208,13 +195,23 @@ struct BudgetLedger {
     std::size_t steps;           // remaining shared work units
     std::size_t emitted = 0;     // distinct candidates pulled (<= max_candidates)
     std::size_t nodes = 0;       // cumulative nodes of pulled candidates
+    std::size_t spent = 0;       // total work units spent (all phases)
+    std::size_t eval_work = 0;   // the subset charged to concrete evaluation
 
     explicit BudgetLedger(const Budget &b) : limits(b), steps(b.max_steps) {}
 
     bool spend(std::size_t n = 1) {
-        if (n > steps) { steps = 0; return false; }
+        if (n > steps) { spent += steps; steps = 0; return false; }
         steps -= n;
+        spent += n;
         return true;
+    }
+    // Concrete evaluation is charged to the SAME counter: work performed by
+    // `eval` is never free, so one global budget really bounds the whole search
+    // (generation + verification + evaluation).
+    bool spend_eval(std::size_t n) {
+        eval_work += n;
+        return spend(n);
     }
     bool can_emit(std::size_t nc) const {
         return steps > 0 && emitted < limits.max_candidates &&
@@ -433,7 +430,13 @@ public:
         // structurally-similar candidate signature, skipping a fresh full eval.
         for (const auto &cex : counterexamples_) {
             if (cex.sig != sig) continue;
-            if (!matches(candidate, cex.env)) {
+            std::string rwhy;
+            const EvalMatch m = matches(candidate, cex.env, rwhy);
+            if (m == EvalMatch::BudgetOut) {
+                why = rwhy + " - INCONCLUSIVE (no refutation is claimed)";
+                return Check::Inconclusive;
+            }
+            if (m == EvalMatch::Mismatch) {
                 ++reuse_skips_;
                 why = "refuted by a CACHED counterexample (reuse) - evidence only";
                 return Check::Disproved;
@@ -444,7 +447,13 @@ public:
         // matching on ALL sampled inputs is INCONCLUSIVE, never a proof.
         ++full_evals_;
         for (const auto &env : inputs_) {
-            if (!matches(candidate, env)) {
+            std::string ewhy;
+            const EvalMatch m = matches(candidate, env, ewhy);
+            if (m == EvalMatch::BudgetOut) {
+                why = ewhy + " - INCONCLUSIVE (no refutation is claimed)";
+                return Check::Inconclusive;
+            }
+            if (m == EvalMatch::Mismatch) {
                 counterexamples_.push_back(Cex{env, sig});
                 why = "disproved by a concrete counterexample - evidence only, not a proof";
                 return Check::Disproved;
@@ -508,23 +517,35 @@ private:
             inputs_.push_back(env);
         }
     }
+    enum class EvalMatch { Match, Mismatch, BudgetOut };
     static bool same(const EvalResult &a, const EvalResult &b) {
         if (a.defined != b.defined) return false;
         if (!a.defined) return true;
         const unsigned w = std::max(a.value.width, b.value.width);
         return (a.value.bits & mask_of(w)) == (b.value.bits & mask_of(w));
     }
-    bool matches(const SemExpr &candidate, const Env &env) const {
+    // Evaluate one sampled environment pair and CHARGE the work performed to the
+    // single global ledger. `kMaxEval` bounds one pair; the ledger bounds the sum.
+    EvalMatch matches(const SemExpr &candidate, const Env &env, std::string &why) {
+        static constexpr std::size_t kMaxEval = 4096;
+        const std::size_t afford = std::min<std::size_t>(ledger_.steps, kMaxEval);
+        if (afford == 0) {
+            why = "global budget exhausted before concrete evaluation";
+            return EvalMatch::BudgetOut;
+        }
         MachineState st;
-        st.max_steps = std::min<std::size_t>(ledger_.steps, 4096);
-        if (st.max_steps == 0) return true; // no budget: treat as inconclusive, not refute
+        st.max_steps = afford;
         const EvalResult t = eval(target_, env, st, model_, 0);
         MachineState st2;
-        st2.max_steps = st.max_steps;
+        st2.max_steps = afford;
         st2.memory = st.memory;
         st2.slots = st.slots;
         const EvalResult c = eval(candidate, env, st2, model_, 0);
-        return same(t, c);
+        if (!ledger_.spend_eval(st.steps + st2.steps)) {
+            why = "global budget exhausted during concrete evaluation";
+            return EvalMatch::BudgetOut;
+        }
+        return same(t, c) ? EvalMatch::Match : EvalMatch::Mismatch;
     }
 };
 
@@ -542,6 +563,9 @@ struct SynthStats {
     std::size_t counterexamples_cached = 0;
     std::size_t counterexample_reuses = 0;
     bool budget_exhausted = false;
+    // ONE global ledger (generation + verification + concrete evaluation).
+    std::size_t work_units = 0;  // total units spent
+    std::size_t eval_work = 0;   // units charged to concrete evaluation
 };
 struct SynthOutcomeEx {
     SynthOutcome outcome;
@@ -625,6 +649,8 @@ inline SynthOutcomeEx synthesize_ex(const SynthRequest &req, const SemanticModel
             st.counterexamples_cached = verifier.counterexamples_cached();
             st.counterexample_reuses = verifier.reuse_skips();
             st.budget_exhausted = ledger.exhausted();
+            st.work_units = ledger.spent;
+            st.eval_work = ledger.eval_work;
             return ex;
         }
         if (verdict == EquivalenceVerifier::Check::Disproved) ++st.refuted;
@@ -638,6 +664,8 @@ inline SynthOutcomeEx synthesize_ex(const SynthRequest &req, const SemanticModel
     st.counterexamples_cached = verifier.counterexamples_cached();
     st.counterexample_reuses = verifier.reuse_skips();
     st.budget_exhausted = ledger.exhausted();
+    st.work_units = ledger.spent;
+    st.eval_work = ledger.eval_work;
 
     out.status = st.budget_exhausted ? SynthesisStatus::Exhausted
                                      : SynthesisStatus::Unknown;
