@@ -48,12 +48,47 @@ survive that serialisation, and because `typing.NewTerm` carries semantic type
 hints that are recorded without being judged. The serialised AST is the ground
 zero from which Dynamo recovers the semantics of a facet.
 
+## Canonical semantic model and facets (this revision)
+
+Alongside the driver described above, this revision adds a **canonical semantic
+model** layer. It is real and committed, but it is **not** run by the standalone
+driver; the two layers are additive and the existing verbs are unchanged
+([docs/STATUS.md](docs/STATUS.md)). Nothing here claims the new engines have
+been executed in this checkout.
+
+- `host/include/dynamo/semantic.hpp` is the frozen, authoritative,
+  representation-independent `dynamo::sem::SemanticModel`
+  (`dynamo.semantic-model/v1`, version 1.0.0). Every facet engine consumes it;
+  there is no competing opcode catalogue.
+- A new IR is a **public data declaration**, not a C++ change: `wave`
+  (predicated dataflow) and `threeaddr` (linear) are declared in
+  [examples/09-wave-dialect/](examples/09-wave-dialect/) with a typed lowering
+  contract and pipeline. `Dynamo.toml` still pins `dynamo.ir/v1`.
+- Eleven header-only C++20 facet engines (A01..A11) live in
+  `host/include/dynamo/<mod>.hpp`, each in its own `dynamo::sem::aXX`
+  namespace, with a standalone `host/tests/<mod>_test.cpp`. Verified lowering
+  (`wave -> threeaddr`) is proof-grade via sound canonicalization with
+  independently checkable, versioned certificates; bounded execution is
+  evidence, never a universal proof.
+- A12 registers these as standalone CTest targets through
+  `host/cmake/dynamo_agents.cmake` (an explicit allowlist that avoids duplicate
+  targets), records the Pebble/trust bindings in
+  [interop/PEBBLE_BINDINGS.yaml](interop/PEBBLE_BINDINGS.yaml), mirrors decisions
+  in [docs/DECISION_LOG.md](docs/DECISION_LOG.md) and tracks evidence-backed
+  completeness in [docs/IMPLEMENTATION_MATRIX.md](docs/IMPLEMENTATION_MATRIX.md).
+
+The full cross-engine `integration_demo.cpp` and `ctest` are assembled and run
+by A00 after all branches merge; this checkout does not execute them.
+`dynamo.ir/v1`, all existing public header signatures and every driver verb are
+preserved (ADR-005). Benchmarking remains opt-in
+([Benchmarking](#benchmarking)).
+
 ## What is in this directory
 
 | Path | Contents |
 | --- | --- |
 | [AGENTS.md](AGENTS.md) | Working contract, vocabulary, layout and validation gates for future agents. |
-| [docs/](docs/README.md) | Preliminary design documents: architecture, facets, IR anatomy, contracts, interop, verification, benchmarking, status, glossary. |
+| [docs/](docs/README.md) | Design, status, decision and completeness documents: architecture, facets, IR anatomy, contracts, interop, verification, benchmarking, status, decision log, implementation matrix, glossary. |
 | [examples/](examples/README.md) | Worked IR projects, each with a `Dynamo.toml`, a C11 ABI header, CCAMR facet scripts, contracts and schemas. |
 | [interop/](interop/README.md) | The Pebble binding registry and thin adapter sketches. |
 | [bench/](bench/README.md) | How to reach the `dynamo` Mahak profile; benchmarking is opt-in. |

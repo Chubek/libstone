@@ -266,4 +266,5 @@ if(BUILD_TESTING)
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/register_vm_lift_cli.py"
             "${dynamo_driver}" "${register_example}"
   )
+  include(cmake/dynamo_agents.cmake)
 endif()

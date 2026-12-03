@@ -5,6 +5,48 @@ progressive: it can inspect declarations and execute individual Pebble adapters,
 but it does not yet execute an IR's CCAMR Lua callbacks or compose the adapters
 into an automatic optimization pipeline.
 
+## Canonical semantic model and facets (current integration revision)
+
+This revision adds a **second, additive path** on top of the driver described
+above. It is real and committed, but it is **not** executed by the standalone
+driver below — do not confuse the two layers. Nothing in this section claims
+that the new engines have been run in this checkout.
+
+- **Frozen canonical model.** `host/include/dynamo/semantic.hpp` is the single
+  authoritative, representation-independent `dynamo::sem::SemanticModel`
+  (protocol `dynamo.semantic-model/v1`, version 1.0.0). Its typed `SemExpr`
+  semantics, stable content ids, deterministic (de)serialization, strongly typed
+  verdicts and budgeted, UB-free evaluator are consumed by every facet engine.
+  There is no competing opcode catalogue (ADR-001,
+  [DECISION_LOG.md](DECISION_LOG.md)).
+- **IRs as data declarations.** The `wave` (predicated dataflow) and `threeaddr`
+  (linear) IRs are declared purely as `examples/09-wave-dialect/*.sem.json`
+  public declarations plus a typed lowering contract and pipeline; adding an IR
+  is a data declaration, not a C++ opcode change. `Dynamo.toml` pins
+  `dynamo.ir/v1` and `benchmark.enabled=false`.
+- **Header-only facet engines.** Eleven agents (A01..A11) deliver header-only
+  C++20 modules in `host/include/dynamo/<mod>.hpp` (canonical model/registry,
+  ingestion, IR generation, abstract analysis, rewriting, proof, synthesis,
+  effect/interpreter, lowering, pipeline and correctness infrastructure), each
+  in its own `dynamo::sem::aXX` namespace with a standalone
+  `host/tests/<mod>_test.cpp`. Each is compiled and tested in its own worktree;
+  see [IMPLEMENTATION_MATRIX.md](IMPLEMENTATION_MATRIX.md) for per-facet,
+  evidence-backed status. A12 registers them as standalone CTest targets via
+  `host/cmake/dynamo_agents.cmake` (an explicit allowlist, so no duplicate
+  targets with the existing tests).
+- **Verified lowering and truth rules.** Lowering `wave -> threeaddr` is
+  proof-grade via sound canonicalization + reflexivity with independently
+  checkable, versioned certificates; bounded/differential execution is evidence,
+  never a universal proof (ADR-003, ADR-004). All verdicts are strongly typed.
+- **Integration is post-merge.** The cross-engine `integration_demo.cpp` and the
+  full `ctest` are assembled and run by A00 after all branches merge. This
+  checkout does not execute them.
+
+The pre-existing driver, its verbs (`init/check/build/facet/verify/doc/bench`)
+and the completion table below are unchanged and remain accurate for the legacy
+layer. The new layer does not alter `dynamo.ir/v1`, existing public header
+signatures, or any driver verb (ADR-005). Benchmarking stays opt-in.
+
 ## Completion
 
 | Area | State | Evidence |
