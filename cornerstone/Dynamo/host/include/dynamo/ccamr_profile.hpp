@@ -689,5 +689,96 @@ inline CallbackResult eval_callback(std::string_view expr_sexp,
     return res;
 }
 
+// ===========================================================================
+// ADDITIVE EXTENSION (W3 fix round, 2026-12-03).
+//
+// Fixes FINAL_REPORT section 7 (A02): ingest previously accepted ONLY a fixed
+// immutable CCAMR S-expression projection. This adds ingestion of the CANONICAL
+// PUBLIC declaration form `dynamo.semantic-model/v1` (the `.sem.json` files) as
+// an ALTERNATIVE immutable input. `ingest`, `eval_callback` and
+// `capability_allowed` are UNCHANGED. eval_callback capability restrictions
+// CONTINUE to apply to any callback execution; ingest_semantic_model does NOT
+// execute callbacks (it only parses + structurally validates a declaration).
+// Unknown `representation` tags are DATA (allowed). No raw Lua is parsed; no
+// host capability, native hook or Pebble adapter is invoked.
+// ===========================================================================
+
+namespace detail {
+
+// Depth-bounded SemExpr node count (deterministic; guards recursion). A depth
+// overflow reports depth_cap+1 so the caller conservatively hits the budget.
+inline std::size_t w3_sem_node_count(const SemExpr& e, std::size_t depth_cap,
+                                     std::size_t depth = 0) {
+    if (depth > depth_cap) return depth_cap + 1;
+    std::size_t n = 1;
+    for (const auto& a : e.args)
+        n += w3_sem_node_count(a, depth_cap, depth + 1);
+    return n;
+}
+
+} // namespace detail
+
+// Ingest the CANONICAL public `.sem.json` declaration form as an ALTERNATIVE
+// immutable input to the fixed CCAMR S-expression projection of `ingest`.
+inline IngestResult ingest_semantic_model(std::string_view sem_json,
+                                          const Budget& budget) {
+    IngestResult res; // default status = Malformed
+
+    // (1) Budget: bound BOTH the raw declaration string length and the total
+    //     SemExpr node count by Budget.max_nodes (a tiny budget => BudgetExceeded).
+    if (sem_json.size() > budget.max_nodes) {
+        res.status = ProfileStatus::BudgetExceeded;
+        res.detail = "ingest_semantic_model: declaration string length exceeds "
+                     "budget.max_nodes";
+        return res;
+    }
+
+    // (2) Parse via the CANONICAL public declaration form. from_json checks the
+    //     protocol tag and throws on malformed JSON / wrong protocol / bad
+    //     version. Any throw => Malformed (never a fabricated/partial model).
+    SemanticModel model;
+    try {
+        model = SemanticModel::from_json(sem_json);
+    } catch (const std::exception& ex) {
+        res.status = ProfileStatus::Malformed;
+        res.detail = std::string("ingest_semantic_model: malformed JSON / wrong "
+                                 "protocol / bad version: ") + ex.what();
+        return res;
+    }
+
+    // (3) Node-count budget over ALL operation semantics (conservative).
+    std::size_t nodes = 0;
+    for (const auto& op : model.operations()) {
+        nodes += detail::w3_sem_node_count(op.semantics, budget.max_depth);
+        if (nodes > budget.max_nodes) {
+            res.status = ProfileStatus::BudgetExceeded;
+            res.detail = "ingest_semantic_model: SemExpr node count exceeds "
+                         "budget.max_nodes";
+            return res;
+        }
+    }
+
+    // (4) STRUCTURAL validation via the self-contained SemanticModel::validate()
+    //     (no link dependency on a01 or any adapter). Unknown `representation`
+    //     tags are data and are ALLOWED (validate() never rejects them).
+    ValidationReport vr = model.validate();
+    if (!vr.ok()) {
+        res.status = ProfileStatus::Malformed;
+        res.detail = "ingest_semantic_model: canonical structural validation "
+                     "failed: " + vr.to_string();
+        return res;
+    }
+
+    // (5) Ok with the populated model. Deterministic: from_json/to_json are
+    //     deterministic, so two calls on identical input yield identical
+    //     to_json()/canonical_hash(). No callbacks are executed here.
+    res.status = ProfileStatus::Ok;
+    res.model = std::move(model);
+    res.detail = "ok: ingested canonical .sem.json declaration with " +
+                 std::to_string(res.model.size()) + " operation(s); "
+                 "no callbacks executed; unknown representation tags kept as data";
+    return res;
+}
+
 } // namespace dynamo::sem::a02
 #endif // DYNAMO_A02_CCAMR_PROFILE_HPP

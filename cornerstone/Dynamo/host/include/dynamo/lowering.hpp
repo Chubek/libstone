@@ -574,6 +574,581 @@ inline LoweringOutcome verify_lowering(const SemanticModel &src,
     return out;
 }
 
+// ===========================================================================
+// ADDITIVE EXTENSIONS (W3 fix round, 2026-12-03).
+//
+// Fixes FINAL_REPORT section 7 (A09): one-directional lowering had NO lifting,
+// NO richer (memory/state/call) correspondences, and NO precise native-decoding
+// capability statement. This block ADDS (verify_lowering itself is UNCHANGED):
+//   * a09::lift                     - bidirectional (round-trip) correspondence,
+//   * a09::verify_lowering_ext     - compositional richer / sequence correspondences,
+//   * a09::recheck_ext_certificate - independent re-derivation of ext certs.
+//
+// SOUND RULES (reused core, never weakened):
+//   * CanonicalFormReflexivity: canon(src)==canon(dst) => src==dst. `canonicalize`
+//     fires ONLY pure rewrites (NegToSub; CommutativeSort on a sound allowlist);
+//     it NEVER rewrites effectful nodes (Load/Store/StateRead/StateWrite/Call/
+//     Seq/Parallel/Trap/Undef/Poison/Freeze), keeping them RIGID while their pure
+//     operand sub-trees are canonicalized. Reflexivity of this normal form is
+//     SOUND even for effectful expressions: identical canonical forms have the
+//     same value AND the same observable effects.
+//   * Compositionality (instruction 79): a richer correspondence is decomposed
+//     into LOCAL obligations - (1) effect compatibility, (2) definedness,
+//     (3) observable-state equivalence - each discharged by a sound, conservative
+//     LOCAL check and each carrying its OWN versioned, independently-checkable
+//     Certificate. The ONLY equivalence establisher is reflexivity of canonical
+//     form; effect/definedness are conservative gates (exact match required).
+//     Any obligation not discharged locally => Verdict::Unknown / ok=false,
+//     NEVER proof-grade.
+//   * Sequences: a `Seq` (multi-instruction) correspondence is verified STEP-WISE
+//     (flatten both sides to ordered step lists; require equal step count and
+//     per-step canonical-form reflexivity). Seq of pairwise-equivalent ordered
+//     steps is equivalent (eval_impl Seq returns the last value, effects
+//     accumulate in order); a single expression is a one-step sequence. Mismatch
+//     => Unknown. Parallel is a single rigid node (distinct semantics).
+//   * Bounded concrete evaluation (detail::bounded_crosscheck) is EVIDENCE /
+//     CROSS-CHECK ONLY - "NOT THE PROOF"; never a universal-equivalence claim
+//     (instruction 76).
+//   * NO native/binary decoding is implemented or claimed (instruction 54):
+//     see docs/16-binary-lifting-and-lowering-scope.md.
+// ===========================================================================
+
+// Result of a BIDIRECTIONAL (round-trip) lowering + lifting verification.
+struct LiftOutcome {
+    bool ok;
+    Verdict verdict;
+    std::vector<Certificate> certificates;
+    std::string detail;
+};
+
+inline constexpr const char *kExtProofPrinciple = "CompositionalReflexivity";
+inline constexpr const char *kExtSolver =
+    "compositional-canonicalization+reflexivity";
+
+namespace detail {
+
+// The five named richer node families (memory/state/call) drive the DECISION to
+// decompose a pair into local obligations.
+inline bool w3_has_richer_corr_node(const SemExpr &e, std::size_t depth = 0) {
+    if (depth > 4096) return false;
+    switch (e.op) {
+    case Op::Load: case Op::Store: case Op::StateRead:
+    case Op::StateWrite: case Op::Call:
+        return true;
+    default: break;
+    }
+    for (const auto &a : e.args)
+        if (w3_has_richer_corr_node(a, depth + 1)) return true;
+    return false;
+}
+
+// Rigid nodes: effectful/composition/definedness nodes are kept structural by
+// canonicalize (only their pure operand sub-trees are normalized).
+inline bool w3_is_rigid_op(Op o) {
+    switch (o) {
+    case Op::Load: case Op::Store: case Op::StateRead: case Op::StateWrite:
+    case Op::Call: case Op::Seq: case Op::Parallel: case Op::Trap:
+    case Op::Undef: case Op::Poison: case Op::Freeze:
+        return true;
+    default:
+        return false;
+    }
+}
+
+inline bool w3_is_richer_corr(std::string_view c) {
+    return c == "sequence" || c == "effectful" || c == "memory" ||
+           c == "state" || c == "call" || c == "compositional";
+}
+inline bool w3_is_known_corr(std::string_view c) {
+    return c == "identity" || c == "equivalence" || w3_is_richer_corr(c);
+}
+inline bool w3_pair_is_richer(const SemExpr &s, const SemExpr &t,
+                              std::string_view corr) {
+    return w3_is_richer_corr(corr) || w3_has_richer_corr_node(s) ||
+           w3_has_richer_corr_node(t);
+}
+
+// Deterministic effect-compatibility fingerprint over a step list: sorted
+// multiset of rigid-node signatures. Purely a function of the SemExpr, so it is
+// RE-DERIVABLE at recheck time (no trust in the producer).
+inline void w3_collect_footprint(const SemExpr &e, std::vector<std::string> &out,
+                                 std::size_t depth = 0) {
+    if (depth > 4096) return;
+    if (w3_is_rigid_op(e.op)) {
+        std::string sig = std::string(op_name(e.op));
+        if (e.op == Op::StateRead || e.op == Op::StateWrite || e.op == Op::Call)
+            sig += ":" + e.name;
+        if (e.op == Op::Undef || e.op == Op::Poison)
+            sig += ":" + std::to_string(e.width);
+        out.push_back(sig);
+    }
+    for (const auto &a : e.args) w3_collect_footprint(a, out, depth + 1);
+}
+inline std::string w3_footprint_steps(const std::vector<SemExpr> &steps) {
+    std::vector<std::string> v;
+    for (const auto &s : steps) w3_collect_footprint(s, v);
+    std::sort(v.begin(), v.end());
+    std::string r;
+    for (const auto &x : v) { if (!r.empty()) r += ","; r += x; }
+    return r;
+}
+
+// Deterministic definedness signature over a step list (order-preserving):
+// pre-order tokens for definedness-relevant nodes + step root widths.
+inline void w3_defsig_walk(const SemExpr &e, std::string &out,
+                           std::size_t depth = 0) {
+    if (depth > 4096) return;
+    switch (e.op) {
+    case Op::Trap: out += "T" + std::to_string(e.width) + ";"; break;
+    case Op::Undef: out += "U" + std::to_string(e.width) + ";"; break;
+    case Op::Poison: out += "P" + std::to_string(e.width) + ";"; break;
+    case Op::Freeze: out += "F;"; break;
+    default: break;
+    }
+    for (const auto &a : e.args) w3_defsig_walk(a, out, depth + 1);
+}
+inline std::string w3_definedness_steps(const std::vector<SemExpr> &steps) {
+    std::string r;
+    for (const auto &s : steps) {
+        w3_defsig_walk(s, r);
+        r += "@w" + std::to_string(s.width) + ";";
+    }
+    return r;
+}
+
+// Flatten a (possibly multi-instruction) expression into ordered steps.
+inline std::vector<SemExpr> w3_flatten_steps(const SemExpr &e) {
+    if (e.op == Op::Seq) return e.args;
+    return {e};
+}
+// Joined canonical forms of ordered steps (per-step reflexivity + count).
+inline std::string w3_step_forms(const std::vector<SemExpr> &steps,
+                                 const std::set<Op> &comm) {
+    std::string r;
+    for (const auto &s : steps) {
+        if (!r.empty()) r += "||";
+        r += canonicalize(s, comm).sexp;
+    }
+    return r;
+}
+
+// Reverse a lowering contract so the SAME verify_lowering machinery verifies the
+// lifting (dst -> src) direction. Correspondences are symmetric.
+inline LoweringContract w3_reverse_contract(const LoweringContract &c) {
+    LoweringContract rev;
+    rev.source = c.target;
+    rev.target = c.source;
+    rev.mapping.reserve(c.mapping.size());
+    for (const auto &m : c.mapping)
+        rev.mapping.emplace_back(std::get<1>(m), std::get<0>(m), std::get<2>(m));
+    return rev;
+}
+
+// Clone a certificate, tag it with an explicit direction, RECOMPUTE evidence so
+// it stays versioned + independently_checkable.
+inline Certificate w3_retag_certificate(const Certificate &c0, const char *dir) {
+    Certificate c1 = c0;
+    c1.subject = std::string(dir) + ":" + c0.subject;
+    c1.rules.push_back(std::string("w.direction=") + dir);
+    c1.evidence = Certificate::compute_evidence(
+        c1.source_hash, c1.target_hash, c1.verdict, c1.subject, c1.rules);
+    (void)dir;
+    return c1;
+}
+
+} // namespace detail
+
+namespace detail {
+
+// Build ONE ext obligation certificate (versioned, independently checkable).
+inline Certificate w3_make_ext_cert(
+    const std::string &subject, std::string_view obligation,
+    const SemExpr &src, const SemExpr &dst,
+    const CanonicalizationResult &cs, const CanonicalizationResult &ct,
+    const std::string &comm_csv,
+    const std::string &steps_s, const std::string &steps_t,
+    const std::string &fp_s, const std::string &fp_t,
+    const std::string &def_s, const std::string &def_t,
+    std::uint32_t eff_s, std::uint32_t eff_t,
+    bool proved) {
+    Certificate cert;
+    cert.protocol = "dynamo.certificate/v1";
+    cert.version = kModelVersion;
+    cert.kind = "lowering_ext";
+    cert.subject = subject;
+    cert.source_hash = cs.hash;
+    cert.target_hash = ct.hash;
+    cert.verdict = proved ? Verdict::Certified : Verdict::Unknown;
+    cert.solver = kExtSolver;
+
+    std::set<std::string> fired;
+    for (const auto &r : cs.rules_fired) fired.insert(r);
+    for (const auto &r : ct.rules_fired) fired.insert(r);
+    for (const auto &r : fired) cert.rules.push_back(r);
+    cert.rules.push_back(kProofPrinciple);
+    cert.rules.push_back(kExtProofPrinciple);
+    cert.rules.push_back("w.obligation=" + std::string(obligation));
+    cert.rules.push_back("w.src=" + expr_to_sexp(src));
+    cert.rules.push_back("w.dst=" + expr_to_sexp(dst));
+    cert.rules.push_back("w.csrc=" + cs.sexp);
+    cert.rules.push_back("w.cdst=" + ct.sexp);
+    cert.rules.push_back("w.comm=" + comm_csv);
+    cert.rules.push_back("w.steps_s=" + steps_s);
+    cert.rules.push_back("w.steps_t=" + steps_t);
+    cert.rules.push_back("w.fp_s=" + fp_s);
+    cert.rules.push_back("w.fp_t=" + fp_t);
+    cert.rules.push_back("w.def_s=" + def_s);
+    cert.rules.push_back("w.def_t=" + def_t);
+    cert.rules.push_back("w.eff_s=" + std::to_string(eff_s));
+    cert.rules.push_back("w.eff_t=" + std::to_string(eff_t));
+
+    cert.evidence = Certificate::compute_evidence(
+        cert.source_hash, cert.target_hash, cert.verdict, cert.subject, cert.rules);
+    return cert;
+}
+
+// Build ALL certificates for ONE correspondence pair (compositional, instruction 79).
+inline std::vector<Certificate> w3_pair_certificates(
+    const std::string &sname, const std::string &tname, std::string_view corr,
+    const SemExpr &src, const SemExpr &dst,
+    const std::set<Op> &comm, const std::string &comm_csv,
+    std::uint32_t eff_s, std::uint32_t eff_t,
+    bool ops_found, bool corr_valid) {
+    CanonicalizationResult cs = canonicalize(src, comm);
+    CanonicalizationResult ct = canonicalize(dst, comm);
+    std::vector<SemExpr> ss = w3_flatten_steps(src);
+    std::vector<SemExpr> ts = w3_flatten_steps(dst);
+    const std::string sf_s = w3_step_forms(ss, comm);
+    const std::string sf_t = w3_step_forms(ts, comm);
+    const std::string fp_s = w3_footprint_steps(ss);
+    const std::string fp_t = w3_footprint_steps(ts);
+    const std::string def_s = w3_definedness_steps(ss);
+    const std::string def_t = w3_definedness_steps(ts);
+    const std::string base = sname + "->" + tname;
+
+    // Missing ops / unknown correspondence => a single Unknown certificate
+    // (never a false proof).
+    if (!ops_found || !corr_valid) {
+        return {w3_make_ext_cert(base + "#observable_state", "observable_state",
+                                 src, dst, cs, ct, comm_csv, sf_s, sf_t,
+                                 fp_s, fp_t, def_s, def_t, eff_s, eff_t, false)};
+    }
+
+    const bool richer = w3_pair_is_richer(src, dst, corr);
+    if (!richer) {
+        // Single-certificate reflexivity path (like verify_lowering). For a
+        // single expression sf_s==sf_t iff canon(src)==canon(dst).
+        const bool proved = (sf_s == sf_t);
+        return {w3_make_ext_cert(base + "#observable_state", "observable_state",
+                                 src, dst, cs, ct, comm_csv, sf_s, sf_t,
+                                 fp_s, fp_t, def_s, def_t, eff_s, eff_t, proved)};
+    }
+
+    // RICHER correspondence: three independent LOCAL obligations.
+    const bool eff_ok = (fp_s == fp_t) && (eff_s == eff_t);
+    const bool def_ok = (def_s == def_t);
+    const bool obs_ok = (sf_s == sf_t); // per-step reflexivity + step count
+    std::vector<Certificate> out;
+    out.push_back(w3_make_ext_cert(base + "#effect", "effect",
+                                   src, dst, cs, ct, comm_csv, sf_s, sf_t,
+                                   fp_s, fp_t, def_s, def_t, eff_s, eff_t, eff_ok));
+    out.push_back(w3_make_ext_cert(base + "#definedness", "definedness",
+                                   src, dst, cs, ct, comm_csv, sf_s, sf_t,
+                                   fp_s, fp_t, def_s, def_t, eff_s, eff_t, def_ok));
+    out.push_back(w3_make_ext_cert(base + "#observable_state", "observable_state",
+                                   src, dst, cs, ct, comm_csv, sf_s, sf_t,
+                                   fp_s, fp_t, def_s, def_t, eff_s, eff_t, obs_ok));
+    return out;
+}
+
+// Re-derive an ext certificate from its embedded witness (no trust in producer).
+inline bool w3_recheck_ext_certificate_impl(const Certificate &c) {
+    if (!c.independently_checkable()) return false;
+    if (c.kind != "lowering_ext") return false;
+    if (c.protocol != "dynamo.certificate/v1") return false;
+    if (c.solver != kExtSolver) return false;
+
+    std::string src_sexp, dst_sexp, csrc, cdst, comm_csv, obligation;
+    std::string steps_s, steps_t, fp_s, fp_t, def_s, def_t, eff_s, eff_t;
+    if (!witness(c.rules, "w.src=", src_sexp)) return false;
+    if (!witness(c.rules, "w.dst=", dst_sexp)) return false;
+    if (!witness(c.rules, "w.csrc=", csrc)) return false;
+    if (!witness(c.rules, "w.cdst=", cdst)) return false;
+    if (!witness(c.rules, "w.comm=", comm_csv)) return false;
+    if (!witness(c.rules, "w.obligation=", obligation)) return false;
+    if (!witness(c.rules, "w.steps_s=", steps_s)) return false;
+    if (!witness(c.rules, "w.steps_t=", steps_t)) return false;
+    if (!witness(c.rules, "w.fp_s=", fp_s)) return false;
+    if (!witness(c.rules, "w.fp_t=", fp_t)) return false;
+    if (!witness(c.rules, "w.def_s=", def_s)) return false;
+    if (!witness(c.rules, "w.def_t=", def_t)) return false;
+    if (!witness(c.rules, "w.eff_s=", eff_s)) return false;
+    if (!witness(c.rules, "w.eff_t=", eff_t)) return false;
+
+    std::set<Op> comm = comm_from_string(comm_csv);
+    SemExpr src_expr, dst_expr;
+    try {
+        src_expr = sexp_to_expr(src_sexp);
+        dst_expr = sexp_to_expr(dst_sexp);
+    } catch (...) { return false; }
+    CanonicalizationResult rs = canonicalize(src_expr, comm);
+    CanonicalizationResult rt = canonicalize(dst_expr, comm);
+
+    // Embedded values must be REPRODUCIBLE from the original semantics.
+    if (rs.sexp != csrc || rt.sexp != cdst) return false;
+    if (c.source_hash != stable_id(csrc)) return false;
+    if (c.target_hash != stable_id(cdst)) return false;
+    if (w3_step_forms(w3_flatten_steps(src_expr), comm) != steps_s) return false;
+    if (w3_step_forms(w3_flatten_steps(dst_expr), comm) != steps_t) return false;
+    if (w3_footprint_steps(w3_flatten_steps(src_expr)) != fp_s) return false;
+    if (w3_footprint_steps(w3_flatten_steps(dst_expr)) != fp_t) return false;
+    if (w3_definedness_steps(w3_flatten_steps(src_expr)) != def_s) return false;
+    if (w3_definedness_steps(w3_flatten_steps(dst_expr)) != def_t) return false;
+
+    // A proof-grade claim must be JUSTIFIED by this obligation's local check.
+    bool justified = false;
+    if (obligation == "effect")
+        justified = (fp_s == fp_t) && (eff_s == eff_t);
+    else if (obligation == "definedness")
+        justified = (def_s == def_t);
+    else if (obligation == "observable_state")
+        justified = (steps_s == steps_t);
+    else
+        return false;
+    if (is_proof_grade(c.verdict) && !justified) return false;
+    if (c.verdict == Verdict::Unknown && justified) return false;
+    return true;
+}
+
+// Core BIDIRECTIONAL round-trip engine (used by both lift overloads).
+inline LiftOutcome w3_lift_impl(const SemanticModel &src, const SemanticModel &dst,
+                                const LoweringContract &fwd_c,
+                                const LoweringContract &inv_c,
+                                const Budget &budget, bool auto_derived) {
+    LiftOutcome out;
+    out.ok = false;
+    out.verdict = Verdict::Unknown;
+
+    // Direction 1: lowering src -> dst (existing, UNCHANGED engine).
+    LoweringOutcome fwd = verify_lowering(src, dst, fwd_c, budget);
+    // Direction 2: lifting dst -> src (reverse correspondence, SAME machinery).
+    LoweringOutcome bwd = verify_lowering(dst, src, inv_c, budget);
+
+    for (const auto &c0 : fwd.certificates)
+        out.certificates.push_back(w3_retag_certificate(c0, "lowering"));
+    for (const auto &c0 : bwd.certificates)
+        out.certificates.push_back(w3_retag_certificate(c0, "lifting"));
+
+    bool all_checkable = true;
+    for (const auto &c0 : out.certificates)
+        all_checkable &= c0.independently_checkable();
+
+    const bool symmetric = !fwd_c.mapping.empty() &&
+                           (fwd_c.mapping.size() == inv_c.mapping.size());
+    const bool both = fwd.ok && bwd.ok &&
+                      is_proof_grade(fwd.verdict) && is_proof_grade(bwd.verdict);
+
+    // Bounded concrete evaluation over forward pairs - CROSS-CHECK ONLY.
+    std::size_t xmatches = 0, xtotal = 0;
+    for (const auto &m : fwd_c.mapping) {
+        const OperationDecl *so = src.find(std::get<0>(m));
+        const OperationDecl *to = dst.find(std::get<1>(m));
+        SemExpr s_sem = so ? so->semantics : e_undef(0);
+        SemExpr t_sem = to ? to->semantics : e_undef(0);
+        auto pr = bounded_crosscheck(s_sem, t_sem, budget);
+        xmatches += pr.first;
+        xtotal += pr.second;
+    }
+
+    if (both && all_checkable && symmetric) {
+        out.ok = true;
+        out.verdict = Verdict::Certified;
+    }
+
+    out.detail =
+        "VERIFIED BIDIRECTIONAL (ROUND-TRIP) LOWERING + LIFTING.\n"
+        "Direction 1 lowering " + fwd_c.source + " -> " + fwd_c.target +
+        ": " + std::string(to_string(fwd.verdict)) + " (ok=" +
+        (fwd.ok ? "true" : "false") + ", " +
+        std::to_string(fwd.certificates.size()) + " certificates).\n"
+        "Direction 2 lifting " + inv_c.source + " -> " + inv_c.target +
+        ": " + std::string(to_string(bwd.verdict)) + " (ok=" +
+        (bwd.ok ? "true" : "false") + ", " +
+        std::to_string(bwd.certificates.size()) + " certificates).\n" +
+        (auto_derived
+             ? "The lifting correspondence was AUTO-DERIVED by reversing the "
+               "lowering contract (correspondences are symmetric)."
+             : "The lifting correspondence was SUPPLIED by the caller.") + "\n"
+        "The reverse direction is verified by building the reversed "
+        "correspondence and reusing the SAME sound canonicalization + "
+        "reflexivity machinery (NegToSub, CommutativeSort on a sound allowlist, "
+        "CanonicalFormReflexivity). Proof-grade is granted ONLY when BOTH "
+        "directions discharge AND every retagged certificate is independently "
+        "checkable AND the round trip is symmetric (equal, non-empty mapping "
+        "counts). A broken / one-directional mapping is NOT proof-grade.\n"
+        "Bounded concrete evaluation cross-check: " +
+        std::to_string(xmatches) + "/" + std::to_string(xtotal) +
+        " deterministic sample evaluations agreed. THIS IS A CROSS-CHECK ONLY, "
+        "NOT THE PROOF. We do NOT claim universal equivalence from differential "
+        "testing or bounded concrete execution (instruction 76); the proof is "
+        "the SOUND CANONICALIZATION certified in BOTH directions.\n"
+        "Certificates from BOTH directions are versioned and independently "
+        "checkable (re-tagged with explicit lowering:/lifting: direction, "
+        "evidence recomputed). NO native/binary decoding is performed or claimed.\n"
+        "Overall verdict: " + std::string(to_string(out.verdict)) +
+        " (ok=" + (out.ok ? "true" : "false") + ").\n";
+    return out;
+}
+
+} // namespace detail
+
+// Independent re-derivation check for an ext certificate (public helper).
+inline bool recheck_ext_certificate(const Certificate &c) {
+    return detail::w3_recheck_ext_certificate_impl(c);
+}
+
+// --------------------------------------------------------------------------
+// lift - BIDIRECTIONAL (round-trip) lowering + lifting verification.
+// Primary: the lifting correspondence is AUTO-DERIVED by reversing `c`.
+// --------------------------------------------------------------------------
+inline LiftOutcome lift(const SemanticModel &src, const SemanticModel &dst,
+                        const LoweringContract &c, const Budget &budget) {
+    return detail::w3_lift_impl(src, dst, c, detail::w3_reverse_contract(c),
+                                budget, true);
+}
+
+// Overload: the caller supplies an EXPLICIT lifting correspondence. A missing /
+// broken / one-directional inverse makes the round trip NOT proof-grade (this
+// is how the "one-directional mapping" refusal is exercised).
+inline LiftOutcome lift(const SemanticModel &src, const SemanticModel &dst,
+                        const LoweringContract &forward,
+                        const LoweringContract &inverse,
+                        const Budget &budget) {
+    return detail::w3_lift_impl(src, dst, forward, inverse, budget, false);
+}
+
+// --------------------------------------------------------------------------
+// verify_lowering_ext - like verify_lowering, PLUS richer (memory/state/call)
+// correspondences and "sequence" (multi-instruction) correspondences.
+//
+// SOUND: reflexivity of the canonical form is the ONLY equivalence establisher;
+// effect compatibility and definedness are conservative (exact-match) gates.
+// Any obligation not discharged locally => Verdict::Unknown / ok=false, NEVER
+// proved. Pure pairs keep a SINGLE-certificate reflexivity path, so the standard
+// `wave -> threeaddr` contract still verifies exactly as before.
+// --------------------------------------------------------------------------
+inline LoweringOutcome verify_lowering_ext(const SemanticModel &src,
+                                          const SemanticModel &dst,
+                                          const LoweringContract &contract,
+                                          const Budget &budget) {
+    LoweringOutcome out;
+    out.ok = false;
+    out.verdict = Verdict::Unknown;
+
+    if (contract.mapping.empty()) {
+        out.detail = "No mapping pairs; nothing proved. Verdict Unknown.";
+        return out;
+    }
+    if (src.canonical_hash() == dst.canonical_hash()) {
+        out.detail = "Source and target SemanticModels are identical; a "
+                     "cross-IR lowering requires DISTINCT IR profiles. "
+                     "Verdict Unknown.";
+        return out;
+    }
+    std::size_t total_nodes = 0;
+    for (const auto &op : src.operations())
+        total_nodes += detail::count_nodes(op.semantics, budget.max_nodes);
+    for (const auto &op : dst.operations())
+        total_nodes += detail::count_nodes(op.semantics, budget.max_nodes);
+    if (total_nodes > budget.max_nodes) {
+        out.detail = "Budget exceeded (max_nodes=" +
+                     std::to_string(budget.max_nodes) + "); Verdict Unknown.";
+        return out;
+    }
+
+    const std::set<Op> comm = derive_commutative_ops(src, dst);
+    const std::string comm_csv = detail::comm_to_string(comm);
+
+    bool all_proved = true;
+    std::size_t richer_pairs = 0, sequence_pairs = 0;
+    std::size_t xmatches = 0, xtotal = 0;
+    std::string per_pair;
+
+    for (const auto &m : contract.mapping) {
+        const std::string &sname = std::get<0>(m);
+        const std::string &tname = std::get<1>(m);
+        const std::string &corr = std::get<2>(m);
+        const OperationDecl *so = src.find(sname);
+        const OperationDecl *to = dst.find(tname);
+        const bool ops_found = (so != nullptr) && (to != nullptr);
+        const bool corr_valid = detail::w3_is_known_corr(corr);
+        SemExpr s_sem = so ? so->semantics : e_undef(0);
+        SemExpr t_sem = to ? to->semantics : e_undef(0);
+        const std::uint32_t eff_s = so ? so->effects.bits : 0u;
+        const std::uint32_t eff_t = to ? to->effects.bits : 0u;
+
+        std::vector<Certificate> certs = detail::w3_pair_certificates(
+            sname, tname, corr, s_sem, t_sem, comm, comm_csv,
+            eff_s, eff_t, ops_found, corr_valid);
+
+        bool pair_ok = true;
+        for (const auto &c0 : certs) {
+            out.certificates.push_back(c0);
+            if (!is_proof_grade(c0.verdict)) pair_ok = false;
+        }
+        if (!pair_ok) all_proved = false;
+        if (detail::w3_pair_is_richer(s_sem, t_sem, corr)) ++richer_pairs;
+        if (corr == "sequence") ++sequence_pairs;
+
+        auto pr = detail::bounded_crosscheck(s_sem, t_sem, budget);
+        xmatches += pr.first;
+        xtotal += pr.second;
+
+        per_pair += "  [" + corr + "] " + sname + "->" + tname + " -> " +
+                    std::to_string(certs.size()) + " obligation cert(s):";
+        for (const auto &c0 : certs)
+            per_pair += " " + c0.subject.substr(c0.subject.find('#')) +
+                        "=" + std::string(to_string(c0.verdict));
+        per_pair += "\n";
+    }
+
+    if (all_proved) {
+        out.ok = true;
+        out.verdict = Verdict::Certified;
+    }
+
+    out.detail =
+        "VERIFIED CROSS-IR LOWERING (extended, COMPOSITIONAL).\n"
+        "Proof: SOUND CANONICALIZATION + REFLEXIVITY (canonicalize applies only "
+        "pure rewrites; memory/state/call/Seq/Parallel/Trap/Undef/Poison/Freeze "
+        "nodes stay RIGID with pure operands canonicalized). RICHER pairs are "
+        "DECOMPOSED into LOCAL obligations (instruction 79): effect "
+        "compatibility (declared effects + rigid-node footprint), definedness "
+        "(definedness signature), observable-state equivalence (step-wise "
+        "reflexivity of canonical forms). Each obligation yields its OWN "
+        "versioned, independently-checkable Certificate (kind=lowering_ext, "
+        "re-derivable via a09::recheck_ext_certificate). \"sequence\" pairs "
+        "flatten to ordered steps and require per-step reflexivity + equal step "
+        "count. Pure pairs keep the single-certificate reflexivity path.\n"
+        "SOUND: reflexivity is the ONLY equivalence establisher; effect/"
+        "definedness are conservative gates. Any obligation not discharged "
+        "locally => Unknown / ok=false, NEVER proved. " +
+        std::to_string(richer_pairs) + " richer pair(s), " +
+        std::to_string(sequence_pairs) + " sequence pair(s).\n"
+        "Per-pair results:\n" + per_pair + "\n"
+        "Bounded concrete evaluation cross-check: " +
+        std::to_string(xmatches) + "/" + std::to_string(xtotal) +
+        " deterministic sample evaluations agreed. THIS IS A CROSS-CHECK ONLY, "
+        "NOT THE PROOF. We do NOT claim universal equivalence from differential "
+        "testing or bounded concrete execution (instruction 76).\n"
+        "Each of " + std::to_string(out.certificates.size()) +
+        " certificates is versioned and independently checkable.\n"
+        "NO native/binary decoding is performed or claimed (instruction 54).\n"
+        "Overall verdict: " + std::string(to_string(out.verdict)) +
+        " (ok=" + (out.ok ? "true" : "false") + ").\n";
+    return out;
+}
+
 } // namespace a09
 } // namespace sem
 } // namespace dynamo
