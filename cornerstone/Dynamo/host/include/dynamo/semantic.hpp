@@ -1201,7 +1201,10 @@ inline EvalResult eval_impl(const SemExpr &e,
         return results.empty() ? EvalResult{false, {}} : results.back();
     }
     case Op::Call: {
-        if (!model || depth >= st.max_call_depth) return {false, {}};
+        // max_call_depth bounds RECURSION, not AST depth: a deeply nested but
+        // non-recursive expression must still evaluate. `call_depth` counts
+        // active calls.
+        if (!model || st.call_depth >= st.max_call_depth) return {false, {}};
         const OperationDecl *op = model->find(e.name);
         if (!op) return {false, {}};
         std::map<std::string, Value> local = env;
@@ -1236,9 +1239,21 @@ inline EvalResult eval_impl(const SemExpr &e,
         const unsigned rw = (e.width == 0) ? 1u : e.width; // result/predicate width
         switch (e.op) {
         case Op::Add: case Op::Sub: case Op::Mul: case Op::And: case Op::Or:
-        case Op::Xor: case Op::Shl: case Op::LShr: case Op::AShr:
+        case Op::Xor:
         case Op::UDiv: case Op::URem: case Op::SDiv: case Op::SRem:
             return bin(av, bv, ow);
+        case Op::Shl: case Op::LShr: case Op::AShr: {
+            // The shift threshold is the SHIFTED VALUE's width (docs/17 §5),
+            // not the shift amount's width and not blindly the node width. The
+            // amount is used as an unsigned value; values >= the shifted width
+            // saturate. The result is presented at the node width.
+            unsigned sw = a.value.width ? a.value.width : (e.width ? e.width : 64);
+            const std::uint64_t sv = a.value.bits & mask_of(sw);
+            EvalResult r = bin(sv, b.value.bits, sw);
+            if (r.defined && e.width && e.width != sw)
+                return defined(r.value.bits, e.width);
+            return r;
+        }
         case Op::Eq: return defined(av == bv ? 1 : 0, rw);
         case Op::Ne: return defined(av != bv ? 1 : 0, rw);
         case Op::ULT: return defined(av < bv ? 1 : 0, rw);
