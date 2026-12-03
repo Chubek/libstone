@@ -1047,6 +1047,10 @@ inline EvalResult eval_impl(const SemExpr &e,
         return {false, {}};
     case Op::Freeze: {
         auto a = eval_impl(e.args.at(0), env, st, model, depth + 1);
+        // Freeze is the definition point for UNDEFINED/POISON, but it must not
+        // launder a trap or budget exhaustion into a defined value: those are
+        // execution failures, not nondeterministic values.
+        if (st.trapped || st.budget_exhausted) return {false, {}};
         return defined(a.defined ? a.value.bits : 0, e.args.at(0).width);
     }
     case Op::Not: {
