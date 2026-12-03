@@ -45,6 +45,11 @@ Verbs:
   semantic <FILE>
       Emit a deterministic canonical-semantic-model report for a
       dynamo.semantic-model/v1 .sem.json file. Implemented.
+  execute [PROJECT_DIR] [--aux DIR]... [--primary NAME]
+          [--seed-op OP --bind NAME=VALUE]...
+      Run the project's analysis, rewrite, proof, synthesis and lowering stages
+      through the real engines and print a dynamo.facet-execution/v1 report.
+      Exits non-zero unless every selected stage completes. Implemented.
   build [--output-dir DIR] [PROJECT_DIR]
       Generate a C11 descriptor and operation-builder header for a linear IR.
   doc [--output-dir DIR] [PROJECT_DIR]
@@ -337,6 +342,54 @@ def cmd_semantic(args):
         return subprocess.run([binary, path]).returncode
     except OSError as exc:
         print("dynamo semantic: error: %s" % exc, file=sys.stderr)
+        return 1
+
+
+def cmd_execute(args):
+    """Run a project's facet stages through the real engines (public driver).
+
+    Diagnostics and the deterministic dynamo.facet-execution/v1 JSON report are
+    forwarded from dynamo-execute-project. Exit status is the tool's.
+    """
+    root = None
+    tool_args = []
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in ("-h", "--help"):
+            print("usage: dynamo execute [PROJECT_DIR] [--aux DIR]... "
+                  "[--primary NAME] [--seed-op OP --bind NAME=VALUE]...")
+            return 0
+        if a in ("--aux", "--primary", "--seed-op", "--bind", "--width", "--cases"):
+            if i + 1 >= len(args):
+                print("dynamo execute: error: %s requires a value" % a, file=sys.stderr)
+                return 2
+            tool_args.append(a)
+            tool_args.append(args[i + 1])
+            i += 2
+            continue
+        if a.startswith("-"):
+            print("dynamo execute: error: unknown option '%s'" % a, file=sys.stderr)
+            return 2
+        if root is not None:
+            print("dynamo execute: error: expected at most one PROJECT_DIR",
+                  file=sys.stderr)
+            return 2
+        root = a
+        i += 1
+    if root is None:
+        root = "."
+    binary = (os.environ.get("DYNAMO_EXECUTE_BINARY")
+              or os.path.join(BIN_DIR, "dynamo-execute-project"))
+    if not os.path.isfile(binary):
+        print("dynamo execute: error: %s not found; build the "
+              "dynamo-execute-project tool (or set DYNAMO_EXECUTE_BINARY)"
+              % binary, file=sys.stderr)
+        return 1
+    try:
+        return subprocess.run([binary, "--root", root] + tool_args).returncode
+    except OSError as exc:
+        print("dynamo execute: error: %s" % exc, file=sys.stderr)
         return 1
 
 
@@ -659,6 +712,8 @@ def main(argv):
         return verb_check(args)
     if verb == "semantic":
         return cmd_semantic(args)
+    if verb == "execute":
+        return cmd_execute(args)
     if verb in ("build", "doc", "facet", "verify"):
         return verb_host(verb, args)
     if verb == "bench":

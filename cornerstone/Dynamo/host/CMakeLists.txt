@@ -81,6 +81,14 @@ add_executable(dynamo-semantic src/semantic_tool.cpp)
 target_include_directories(dynamo-semantic PRIVATE include)
 target_compile_features(dynamo-semantic PRIVATE cxx_std_20)
 
+# Whole-project facet execution (`dynamo execute`): discovers a project, loads
+# its models/contracts, and runs the real analysis/rewrite/proof/synthesis/
+# lowering stages. Header-only; prints a deterministic dynamo.facet-execution/v1
+# report and exits non-zero unless the execution completes.
+add_executable(dynamo-execute-project src/execute_project_tool.cpp)
+target_include_directories(dynamo-execute-project PRIVATE include)
+target_compile_features(dynamo-execute-project PRIVATE cxx_std_20)
+
 add_executable(dynamo-init ../driver/dynamo-init.c)
 set_target_properties(dynamo-init PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
 target_compile_definitions(dynamo-init PRIVATE _POSIX_C_SOURCE=200809L)

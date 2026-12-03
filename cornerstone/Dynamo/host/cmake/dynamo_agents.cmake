@@ -134,6 +134,15 @@ if(BUILD_TESTING)
     endif()
   endforeach()
 
+  # Public-driver whole-project execution acceptance: `dynamo execute` runs the
+  # Forge facet project through the real engines (examples 10-12).
+  if(TARGET dynamo-execute-project AND EXISTS "${DYNAMO_AGENT_TESTS_DIR}/tests/execute_cli.py")
+    add_test(NAME dynamo.execute-cli
+             COMMAND "${Python3_EXECUTABLE}" "${DYNAMO_AGENT_TESTS_DIR}/tests/execute_cli.py"
+                     "${dynamo_driver}" "$<TARGET_FILE:dynamo-execute-project>"
+                     "${_dynamo_examples_root}")
+  endif()
+
   # W1 driver-reachability CLI test: `dynamo semantic <FILE.sem.json>` reaches the
   # canonical C++ model through the standalone dynamo-semantic binary.
   if(TARGET dynamo-semantic AND EXISTS "${DYNAMO_AGENT_TESTS_DIR}/tests/semantic_cli.py")
