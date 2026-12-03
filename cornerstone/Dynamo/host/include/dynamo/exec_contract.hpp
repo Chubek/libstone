@@ -84,6 +84,13 @@ struct Outcome {
     std::size_t steps = 0;         // cumulative step count (§7 shared counter)
     std::map<std::uint64_t, std::uint64_t> memory;
     std::map<std::string, std::uint64_t> slots;
+    // Committed-write log carried by `MachineState` (docs/17 §9.2). It is the
+    // capture mechanism `Parallel` uses, and it is observable, so the contract
+    // can state obligations about *what was written* rather than only about the
+    // resulting memory/slot contents. Append-only for the life of the state:
+    // consumers that want one construct's writes must take a base offset first
+    // (which is exactly what `Parallel` does).
+    std::vector<sem::WriteRecord> write_log;
 
     bool value_is(std::uint64_t expect) const { return defined && bits == expect; }
     bool slot_is(const std::string &name, std::uint64_t expect) const {
@@ -92,9 +99,38 @@ struct Outcome {
     }
     bool has_slot(const std::string &name) const { return slots.count(name) != 0; }
 
+    // Log introspection (docs/18 §5.2). Records are appended in commit order.
+    std::size_t log_size() const { return write_log.size(); }
+    std::size_t logs_for_memory(std::uint64_t addr) const {
+        std::size_t n = 0;
+        for (const auto &w : write_log)
+            if (w.is_memory && w.address == addr) ++n;
+        return n;
+    }
+    std::size_t logs_for_slot(const std::string &name) const {
+        std::size_t n = 0;
+        for (const auto &w : write_log)
+            if (!w.is_memory && w.slot == name) ++n;
+        return n;
+    }
+    // Last logged value for a location; `found` reports whether it was written.
+    std::uint64_t last_logged(bool is_memory, std::uint64_t addr,
+                              const std::string &slot, bool &found) const {
+        std::uint64_t v = 0;
+        found = false;
+        for (const auto &w : write_log) {
+            if (is_memory ? (w.is_memory && w.address == addr)
+                          : (!w.is_memory && w.slot == slot)) {
+                v = w.value;
+                found = true;
+            }
+        }
+        return v;
+    }
+
     // Deterministic, compact, printable identity of this observation. Used as
     // the pinned evidence for a registered nonconformance, so it must stay
-    // stable (sorted maps, fixed field order).
+    // stable (sorted maps, fixed field order, log order preserved exactly).
     std::string signature() const {
         std::string r = "defined=" + std::to_string(defined ? 1 : 0);
         r += " bits=" + std::to_string(bits);
@@ -117,7 +153,15 @@ struct Outcome {
             first = false;
             r += kv.first + ":" + std::to_string(kv.second);
         }
-        return r + "}";
+        r += "} log=[";
+        first = true;
+        for (const auto &w : write_log) {
+            if (!first) r += ",";
+            first = false;
+            r += (w.is_memory ? "m" + std::to_string(w.address) : "s" + w.slot);
+            r += "=" + std::to_string(w.value);
+        }
+        return r + "]";
     }
 };
 
@@ -132,6 +176,7 @@ inline Outcome project(const sem::EvalResult &r, const sem::MachineState &st) {
     o.steps = st.steps;
     o.memory = st.memory;
     o.slots = st.slots;
+    o.write_log = st.write_log;
     return o;
 }
 
@@ -243,22 +288,23 @@ inline void apply_write_set(sem::MachineState &st, const WriteSet &w) {
 }
 
 // --------------------------------------------------------------------------
-// 4. Write-set capture: state diffing is LOSSY (defect D-1 root cause)
+// 4. Why a state diff is NOT a capture (historical defect D-1, fixed)
 // --------------------------------------------------------------------------
-// `delta_write_set` computes the difference between two states. It is provided
-// because the canonical evaluator uses exactly this shape of capture, and the
-// difference matters:
+// `delta_write_set` computes the difference between two states. It is kept as
+// the counter-example that motivated the write log:
 //
 //   A write whose value equals the pre-state value is INVISIBLE here, yet it is
 //   still a write. docs/17 §9.3 speaks of the values children *write*, not of
 //   the values they *change the state to*, so a delta-based capture cannot
 //   implement §9.3 faithfully: with pre-state x == 1,
 //   `Parallel([write x 1, write x 2])` must trap (1 != 2) but a delta capture
-//   sees only {x:2} and commits.
+//   sees only {x:2} and would commit.
 //
-// A faithful capture must log performed writes (write log), not differences.
-// This helper exists to *demonstrate and pin* the defect, never to justify it.
-// Keep it out of any conformance decision that is not about D-1.
+// Master c7c88e088 replaced the diff with an explicit committed-write log
+// (`MachineState::write_log`), so the canonical engine now conforms
+// (docs/18 §8). This helper remains as documentation of the failure mode and
+// for reasoning about engines that still diff states; it is never used to judge
+// the canonical engine.
 inline WriteSet delta_write_set(const sem::MachineState &pre,
                                 const sem::MachineState &post) {
     WriteSet w;
@@ -547,6 +593,50 @@ inline bool any_mem(const Outcome &o) { return !o.memory.empty(); }
 
 } // namespace detail
 
+// Small, immutable operation models used by the call/recursion obligations
+// (docs/17 §7: `max_call_depth` bounds recursion, not AST depth).
+inline const sem::SemanticModel &contract_models() {
+    static const sem::SemanticModel m = [] {
+        sem::SemanticModel mm("exec-contract-models");
+        sem::OperationDecl inc{};
+        inc.name = "inc";
+        inc.representation = "custom";
+        inc.operands = {{"x", sem::t_int(32)}};
+        inc.results = {{"r", sem::t_int(32)}};
+        inc.semantics = sem::e_bin(sem::Op::Add, sem::e_var("x", 32), sem::e_const(1, 32));
+        (void)mm.add_operation(inc);
+
+        sem::OperationDecl rec{};
+        rec.name = "rec";
+        rec.representation = "custom";
+        rec.operands = {{"x", sem::t_int(32)}};
+        rec.results = {{"r", sem::t_int(32)}};
+        rec.semantics = sem::e_call("rec", {sem::e_var("x", 32)});
+        (void)mm.add_operation(rec);
+
+        sem::OperationDecl down{};
+        down.name = "down";
+        down.representation = "custom";
+        down.operands = {{"x", sem::t_int(32)}};
+        down.results = {{"r", sem::t_int(32)}};
+        down.semantics = sem::e_select(
+            sem::e_bin(sem::Op::Eq, sem::e_var("x", 32), sem::e_const(0, 32)),
+            sem::e_const(0, 32),
+            sem::e_call("down", {sem::e_bin(sem::Op::Sub, sem::e_var("x", 32),
+                                           sem::e_const(1, 32))}));
+        (void)mm.add_operation(down);
+
+        sem::OperationDecl setx{};
+        setx.name = "setx";
+        setx.representation = "custom";
+        setx.operands = {{"v", sem::t_int(32)}};
+        setx.semantics = sem::e_state_write("x", sem::e_var("v", 32));
+        (void)mm.add_operation(setx);
+        return mm;
+    }();
+    return m;
+}
+
 inline std::vector<Probe> canonical_probes() {
     using detail::c;
     using detail::ld;
@@ -725,8 +815,8 @@ inline std::vector<Probe> canonical_probes() {
                        std::to_string(o.has_slot("x") ? o.slots.at("x") : 0) + ")";
             if (o.trap_reason != kConflictReason)
                 return "trapped for the wrong reason: '" + o.trap_reason + "'";
-            if (o.has_slot("x") && o.slots.at("x") != 1)
-                return "writes committed despite the conflict (fail-closed violated)";
+            if (!o.slot_is("x", 1)) return "the pre-state value x=1 was not preserved";
+            if (!o.write_log.empty()) return "writes were logged despite the conflict (fail-closed violated)";
             return "";
         }));
 
@@ -747,8 +837,8 @@ inline std::vector<Probe> canonical_probes() {
                        std::to_string(o.has_slot("x") ? o.slots.at("x") : 0) + ")";
             if (o.trap_reason != kConflictReason)
                 return "trapped for the wrong reason: '" + o.trap_reason + "'";
-            if (o.has_slot("x") && o.slots.at("x") != 1)
-                return "writes committed despite the conflict (fail-closed violated)";
+            if (!o.slot_is("x", 1)) return "the pre-state value x=1 was not preserved";
+            if (!o.write_log.empty()) return "writes were logged despite the conflict (fail-closed violated)";
             return "";
         }));
 
@@ -769,8 +859,9 @@ inline std::vector<Probe> canonical_probes() {
             if (o.trap_reason != kConflictReason)
                 return "trapped for the wrong reason: '" + o.trap_reason + "'";
             auto it = o.memory.find(0);
-            if (it != o.memory.end() && it->second != 7)
-                return "writes committed despite the conflict (fail-closed violated)";
+            if (it == o.memory.end() || it->second != 7)
+                return "the pre-state value mem[0]=7 was not preserved";
+            if (!o.write_log.empty()) return "writes were logged despite the conflict (fail-closed violated)";
             return "";
         }));
 
@@ -784,6 +875,8 @@ inline std::vector<Probe> canonical_probes() {
             if (!o.trapped) return "three-way conflict did not trap";
             if (o.has_slot("x") || o.has_slot("y"))
                 return "some writes committed despite the conflict (fail-closed violated)";
+            if (!o.write_log.empty())
+                return "some writes were logged despite the conflict (fail-closed violated)";
             return "";
         }));
 
@@ -1217,28 +1310,362 @@ inline std::vector<Probe> canonical_probes() {
             return "";
         }));
 
+    // ---------------- committed-write log (docs/17 §9.2) ----------------
+    // docs/17 §9.2 is normative about the capture mechanism: writes are recorded
+    // in an explicit log (not inferred from a state diff), sequential writes to
+    // one location inside a child collapse to the last value, and writes from a
+    // nested Parallel are logged when that construct commits so an enclosing
+    // Parallel observes them.
+    ps.push_back(make_single(
+        "log.single-child-unchanged-slot", R9_2,
+        "a write of the value already held still counts as a write (one child, no conflict)",
+        RuleGrade::Normative,
+        sem::e_parallel({wr("x", c(1))}),
+        [] {
+            sem::MachineState s;
+            s.slots["x"] = 1;
+            return s;
+        }(),
+        [](const Outcome &o) -> std::string {
+            if (o.trapped) return "a lone unchanged write trapped: " + o.trap_reason;
+            if (!o.slot_is("x", 1)) return "x is not 1 after the write";
+            if (o.logs_for_slot("x") != 1)
+                return "the unchanged write was not logged exactly once (a "
+                       "value-based capture would log it zero times)";
+            bool found = false;
+            if (o.last_logged(false, 0, "x", found) != 1 || !found)
+                return "the logged value is not 1";
+            return "";
+        }));
+
+    ps.push_back(make_single(
+        "log.single-child-unchanged-memory", R9_2,
+        "an unchanged memory store still counts as a write (one child, no conflict)",
+        RuleGrade::Normative,
+        sem::e_parallel({st(0, c(3))}),
+        [] {
+            sem::MachineState s;
+            s.memory[0] = 3;
+            return s;
+        }(),
+        [](const Outcome &o) -> std::string {
+            if (o.trapped) return "a lone unchanged store trapped: " + o.trap_reason;
+            auto it = o.memory.find(0);
+            if (it == o.memory.end() || it->second != 3) return "mem[0] is not 3";
+            if (o.logs_for_memory(0) != 1)
+                return "the unchanged store was not logged exactly once";
+            return "";
+        }));
+
+    ps.push_back(make_single(
+        "log.seq-collapse", R9_2,
+        "sequential writes to one location inside a child collapse to the last value",
+        RuleGrade::Normative,
+        sem::e_parallel({sem::e_seq({wr("x", c(1)), wr("x", c(2))}), wr("y", c(3))}),
+        sem::MachineState{},
+        [](const Outcome &o) -> std::string {
+            if (o.trapped) return "sequential intra-child writes produced a conflict: " + o.trap_reason;
+            if (!o.slot_is("x", 2)) return "x is not the child's last value 2";
+            if (!o.slot_is("y", 3)) return "sibling write y=3 did not commit";
+            if (o.log_size() != 2)
+                return "commit log has " + std::to_string(o.log_size()) +
+                       " records; a collapsed write set commits one record per location";
+            if (o.logs_for_slot("x") != 1 || o.logs_for_slot("y") != 1)
+                return "a location was logged more than once by the commit";
+            bool found = false;
+            if (o.last_logged(false, 0, "x", found) != 2) return "logged x is not 2";
+            return "";
+        }));
+
+    ps.push_back(make_single(
+        "log.nested-parallel", R9_2,
+        "writes committed by a nested Parallel are observed (once) by the enclosing one",
+        RuleGrade::Normative,
+        sem::e_parallel({sem::e_seq({sem::e_parallel({wr("a", c(1))}), wr("b", c(2))})}),
+        sem::MachineState{},
+        [](const Outcome &o) -> std::string {
+            if (o.trapped) return "nested commit trapped: " + o.trap_reason;
+            if (!o.slot_is("a", 1) || !o.slot_is("b", 2))
+                return "a nested Parallel's write was not carried into the enclosing construct";
+            if (o.log_size() != 2)
+                return "nested writes were logged " + std::to_string(o.log_size()) +
+                       " times (expected exactly one record per location)";
+            if (o.logs_for_slot("a") != 1 || o.logs_for_slot("b") != 1)
+                return "a location was duplicated in the log by nesting";
+            return "";
+        }));
+
+    ps.push_back(make_single(
+        "log.call-writes-captured", R9_2,
+        "writes performed inside a Call are captured by the enclosing Parallel",
+        RuleGrade::Normative,
+        sem::e_parallel({sem::e_call("setx", {c(7)}), wr("y", c(1))}),
+        sem::MachineState{},
+        [](const Outcome &o) -> std::string {
+            if (o.trapped) return "call write trapped: " + o.trap_reason;
+            if (!o.slot_is("x", 7) || !o.slot_is("y", 1))
+                return "the call's write was not captured/committed";
+            if (o.log_size() != 2) return "expected two committed writes in the log";
+            return "";
+        },
+        &contract_models()));
+
+    ps.push_back(make_single(
+        "log.trapped-child-discards-writes", R9_4,
+        "a trapped child's already-performed writes are not logged/committed",
+        RuleGrade::Normative,
+        sem::e_parallel({sem::e_seq({wr("y", c(2)), sem::e_trap()}), wr("z", c(3))}),
+        sem::MachineState{},
+        [](const Outcome &o) -> std::string {
+            if (!o.trapped) return "trap did not propagate";
+            if (o.has_slot("y") || o.has_slot("z")) return "a write committed despite the trap";
+            if (!o.write_log.empty())
+                return "the write log is non-empty after a trap: a pre-trap write leaked";
+            return "";
+        }));
+
+    ps.push_back(make_single(
+        "log.nested-commit-in-trapped-child", R9_4,
+        "a nested Parallel's commit inside a subsequently trapped child is discarded",
+        RuleGrade::Normative,
+        sem::e_parallel({sem::e_seq({sem::e_parallel({wr("x", c(1))}), sem::e_trap()}),
+                         wr("z", c(3))}),
+        sem::MachineState{},
+        [](const Outcome &o) -> std::string {
+            if (!o.trapped) return "trap did not propagate";
+            if (o.has_slot("x") || o.has_slot("z")) return "a write committed despite the trap";
+            if (!o.write_log.empty())
+                return "a nested commit leaked into the log through the trapping child";
+            return "";
+        }));
+
+    ps.push_back(make_single(
+        "log.budget-child-discards-writes", R7,
+        "writes performed before budget exhaustion are not logged/committed",
+        RuleGrade::Normative,
+        sem::e_parallel({sem::e_seq({wr("y", c(2)), c(1), c(2), c(3)}), wr("z", c(3))}),
+        [] {
+            sem::MachineState s;
+            s.max_steps = 4;
+            return s;
+        }(),
+        [](const Outcome &o) -> std::string {
+            if (!o.budget_exhausted) return "budget was not exhausted";
+            if (o.has_slot("y") || o.has_slot("z")) return "a write committed after exhaustion";
+            if (!o.write_log.empty()) return "the write log is non-empty after exhaustion";
+            return "";
+        }));
+
+    ps.push_back(make_single(
+        "log.store-undefined-not-logged", R8,
+        "a store of an undefined value logs nothing (it never committed)",
+        RuleGrade::Normative,
+        sem::e_store(c(0), sem::e_undef(32)),
+        [] {
+            sem::MachineState s;
+            s.memory[0] = 7;
+            return s;
+        }(),
+        [](const Outcome &o) -> std::string {
+            if (o.trapped) return "a store of an undefined value trapped";
+            if (!o.write_log.empty()) return "an uncommitted store appeared in the write log";
+            auto it = o.memory.find(0);
+            if (it == o.memory.end() || it->second != 7) return "the live value was destroyed";
+            return "";
+        }));
+
+    ps.push_back(make_single(
+        "log.append-not-reset", R9_2,
+        "the log is append-only: a new commit is appended after pre-existing records",
+        RuleGrade::Interpretation,
+        sem::e_parallel({wr("x", c(1))}),
+        [] {
+            sem::MachineState s;
+            s.memory[9] = 5;
+            s.write_log.push_back(sem::WriteRecord{true, 9, std::string{}, 5});
+            return s;
+        }(),
+        [](const Outcome &o) -> std::string {
+            if (o.log_size() != 2)
+                return "expected the historical record plus the new commit, got " +
+                       std::to_string(o.log_size()) + " record(s)";
+            const sem::WriteRecord &first = o.write_log.front();
+            if (!first.is_memory || first.address != 9 || first.value != 5)
+                return "the pre-existing log record was destroyed or reordered";
+            bool found = false;
+            if (o.last_logged(false, 0, "x", found) != 1 || !found)
+                return "the new commit was not appended";
+            return "";
+        }));
+
+    ps.push_back(make_single(
+        "log.no-rollback-after-commit", R9_3,
+        "a completed Parallel's commit is not rolled back by a later trap",
+        RuleGrade::Interpretation,
+        sem::e_seq({sem::e_parallel({wr("x", c(1))}), sem::e_trap()}),
+        sem::MachineState{},
+        [](const Outcome &o) -> std::string {
+            if (!o.trapped) return "the trailing trap did not fire";
+            if (!o.slot_is("x", 1))
+                return "the earlier commit was rolled back by a later trap (fail-closed "
+                       "governs a construct's own write set, not completed commits)";
+            if (o.log_size() != 1) return "the committed write is missing from the log";
+            return "";
+        }));
+
+    {   // Determinism is a project invariant (docs/12): identical input, identical
+        // outcome -- including the committed-write log.
+        sem::SemExpr expr = sem::e_parallel(
+            {sem::e_seq({wr("x", c(1)), wr("x", c(2))}), wr("y", c(3))});
+        Probe p;
+        p.id = "log.deterministic";
+        p.rule = "docs/12 invariants";
+        p.intent = "evaluating the same construct twice yields the same outcome and log";
+        p.grade = RuleGrade::Normative;
+        p.run = [expr](const Evaluator &ev) {
+            std::vector<Outcome> outs;
+            outs.push_back(ev(expr, sem::MachineState{}, nullptr));
+            outs.push_back(ev(expr, sem::MachineState{}, nullptr));
+            return outs;
+        };
+        p.violation = [](const std::vector<Outcome> &o) -> std::string {
+            if (o.size() != 2) return "probe needs two observations";
+            if (o[0].signature() != o[1].signature())
+                return "two identical evaluations differ:\n  " + o[0].signature() +
+                       "\n  " + o[1].signature();
+            return "";
+        };
+        ps.push_back(std::move(p));
+    }
+
+    // ---------------- freeze must not launder failures (docs/17 §7) ------
+    ps.push_back(make_single(
+        "freeze.does-not-launder-trap", R7,
+        "freeze(Undef) == 0 but freeze(Trap) stays undefined and trapped",
+        RuleGrade::Normative,
+        sem::e_freeze(sem::e_trap()),
+        sem::MachineState{},
+        [](const Outcome &o) -> std::string {
+            if (!o.trapped) return "freeze swallowed the trap";
+            if (o.trap_reason != "explicit trap") return "trap reason was lost";
+            if (o.defined) return "freeze manufactured a value from a trap";
+            return "";
+        }));
+
+    ps.push_back(make_single(
+        "freeze.does-not-launder-div0", R7,
+        "freeze(div-by-zero) stays undefined and trapped",
+        RuleGrade::Normative,
+        sem::e_freeze(sem::e_bin(sem::Op::UDiv, c(1), c(0))),
+        sem::MachineState{},
+        [](const Outcome &o) -> std::string {
+            if (!o.trapped) return "freeze swallowed the division-by-zero trap";
+            if (o.trap_reason != "division by zero") return "trap reason was lost";
+            if (o.defined) return "freeze manufactured a value from a trap";
+            return "";
+        }));
+
+    ps.push_back(make_single(
+        "freeze.does-not-launder-budget", R7,
+        "freeze(.) stays undefined when the step budget is exhausted",
+        RuleGrade::Normative,
+        sem::e_freeze(c(1)),
+        [] {
+            sem::MachineState s;
+            s.max_steps = 1;
+            return s;
+        }(),
+        [](const Outcome &o) -> std::string {
+            if (!o.budget_exhausted) return "budget was not exhausted";
+            if (o.defined) return "freeze manufactured a value from budget exhaustion";
+            if (o.trapped) return "budget exhaustion was reported as a trap";
+            return "";
+        }));
+
+    ps.push_back(make_single(
+        "freeze.in-child-no-launder", R7,
+        "a laundering freeze inside a child cannot hide a trap from Parallel",
+        RuleGrade::Normative,
+        sem::e_parallel({sem::e_seq({wr("y", c(1)), sem::e_freeze(sem::e_trap())}),
+                         wr("z", c(2))}),
+        sem::MachineState{},
+        [](const Outcome &o) -> std::string {
+            if (!o.trapped) return "the trap was laundered away by freeze";
+            if (o.has_slot("y") || o.has_slot("z")) return "a write committed despite the trap";
+            if (!o.write_log.empty()) return "the write log is non-empty after a trap";
+            return "";
+        }));
+
+    // ---------------- call depth bounds recursion (docs/17 §7) ----------
+    {   // A deeply nested (non-recursive) expression must still evaluate: the
+        // depth limit is on active calls, not on AST depth.
+        sem::SemExpr e = sem::e_call("inc", {c(41)});
+        for (int i = 0; i < 40; ++i) e = sem::e_unary(sem::Op::Neg, e);
+        Probe p;
+        p.id = "call.deep-nesting-not-recursion";
+        p.rule = R7;
+        p.intent = "a deeply nested non-recursive expression is not cut by max_call_depth";
+        p.grade = RuleGrade::Normative;
+        const sem::SemanticModel *m = &contract_models();
+        p.run = [e, m](const Evaluator &ev) {
+            std::vector<Outcome> outs;
+            outs.push_back(ev(e, sem::MachineState{}, m));
+            return outs;
+        };
+        p.violation = [](const std::vector<Outcome> &o) -> std::string {
+            if (o.empty()) return "probe produced no observation";
+            if (!o[0].defined)
+                return "a call at AST depth 41 was rejected: max_call_depth was "
+                       "applied to AST depth instead of active recursion";
+            if (o[0].bits != 42) return "inc(41) under 40 negations is not 42 (mod 2^32)";
+            return "";
+        };
+        ps.push_back(std::move(p));
+    }
+
+    ps.push_back(make_single(
+        "call.recursion-bounded", R7,
+        "unbounded recursion terminates as undefined (not a trap, no crash)",
+        RuleGrade::Normative,
+        sem::e_call("rec", {c(1)}),
+        sem::MachineState{},
+        [](const Outcome &o) -> std::string {
+            if (o.defined) return "unbounded recursion produced a value";
+            if (o.trapped) return "recursion depth was reported as a trap";
+            return "";
+        },
+        &contract_models()));
+
+    ps.push_back(make_single(
+        "call.recursion-within-depth", R7,
+        "recursion below max_call_depth still evaluates",
+        RuleGrade::Normative,
+        sem::e_call("down", {c(5)}),
+        sem::MachineState{},
+        [](const Outcome &o) -> std::string {
+            if (!o.defined) return "a 6-deep recursion (limit 32) was rejected";
+            if (o.bits != 0) return "down(5) is not 0";
+            return "";
+        },
+        &contract_models()));
+
     return ps;
 }
 
-// The pinned nonconformance registry. Every entry must reproduce exactly; see
-// docs/18 §8 (D-1) for the analysis and the required fix.
+// The pinned nonconformance registry.
+//
+// Round 1 carried three entries for defect D-1 (delta-based write capture hid a
+// write whose value equalled the pre-state, so a real §9.3 conflict was not
+// detected). Master c7c88e088 replaced the diff with the committed-write log in
+// `MachineState`, and those three probes now CONFORM, so the registry is empty.
+//
+// The mechanism is kept (and exercised by the test against deliberately stale /
+// wrong-shape entries) so a future nonconformance cannot be absorbed silently:
+// an entry whose probe conforms fails the suite, and an entry whose wrong
+// behaviour changed shape fails the suite. Re-adding an entry is a *waiver* and
+// must be justified in docs/18, not a way to make the suite green.
 inline std::vector<KnownDefect> canonical_known_defects() {
-    return {
-        {"parallel.conflict.preexisting-equal-first",
-         "D-1: delta-based write capture hides a write whose value equals the "
-         "pre-state, so a real §9.3 conflict is not detected",
-         "docs/17 §9.3",
-         "defined=0 bits=0 w=0 trap=0 budget=0 steps=5 mem={} slots={x:2}"},
-        {"parallel.conflict.preexisting-equal-second",
-         "D-1: same conflict missed when the pre-state-equal write is the "
-         "second child",
-         "docs/17 §9.3",
-         "defined=0 bits=0 w=0 trap=0 budget=0 steps=5 mem={} slots={x:2}"},
-        {"parallel.conflict.memory-preexisting",
-         "D-1: same conflict missed for memory locations",
-         "docs/17 §9.3",
-         "defined=0 bits=0 w=0 trap=0 budget=0 steps=7 mem={0:9} slots={}"},
-    };
+    return {};
 }
 
 } // namespace exec_contract
