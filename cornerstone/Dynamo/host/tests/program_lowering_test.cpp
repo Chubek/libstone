@@ -232,11 +232,20 @@ static void report_evidence(const CorrespondenceEvidence &ev,
 
 int main(int argc, char **argv) {
     try {
+#ifndef DYNAMO_EXAMPLES_DIR
+#define DYNAMO_EXAMPLES_DIR ""
+#endif
+        // Resolution order: explicit argv[1], the build-time examples root
+        // baked in by CMake, $DYNAMO_EXAMPLES_DIR, then the source-relative
+        // default. This keeps the standalone and CTest invocations identical.
+        const std::string baked = DYNAMO_EXAMPLES_DIR;
         const std::string ex =
             (argc > 1) ? argv[1]
-                       : (std::getenv("DYNAMO_EXAMPLES_DIR")
-                              ? std::string(std::getenv("DYNAMO_EXAMPLES_DIR"))
-                              : std::string("examples"));
+                       : (!baked.empty()
+                              ? baked
+                              : (std::getenv("DYNAMO_EXAMPLES_DIR")
+                                     ? std::string(std::getenv("DYNAMO_EXAMPLES_DIR"))
+                                     : std::string("examples")));
         const Budget budget;
 
         std::cout << "=== W10 whole-program lowering "

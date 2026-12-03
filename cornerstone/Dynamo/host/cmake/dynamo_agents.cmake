@@ -73,6 +73,16 @@ set(DYNAMO_AGENT_TESTS
   ccamr_ext_test           # W3 canonical .sem.json ingest
   forge_examples_test      # A00 sizable Forge worked-project integration test
   semantic_vectors_test    # A00 normative bit-vector / execution regression vectors
+  exec_contract_test  # corrective round
+  oracle_crosscheck_test  # corrective round
+  proof_backend_test  # corrective round
+  certificate_replay_test  # corrective round
+  pipeline_authorization_test  # corrective round
+  normalize_test  # corrective round
+  bridge_test  # corrective round
+  orchestration_test  # corrective round
+  program_lowering_test  # corrective round
+  adversarial_test  # corrective round
 )
 
 # A00 post-merge finalization: the demonstrations and the W1/W3 tests read the
