@@ -300,6 +300,69 @@ void exhaustive_small_widths() {
     }
 }
 
+// Hand-built node widths need not equal e_bin's max operand width. Sections
+// 1/5 and 13 conflict on this case; these vectors test the explicitly stated
+// node-width interpretation, not a purported resolution of that conflict.
+void mixed_shift_vectors() {
+    struct Vector { Op op; unsigned w, aw, bw; long long a, b; std::uint64_t expected; };
+    const Vector vectors[] = {
+        {Op::Shl, 8, 8, 16, 1, 0x100, 1},
+        {Op::LShr, 8, 16, 16, 0x180, 0x100, 0x80},
+        {Op::AShr, 16, 8, 8, 0x80, 1, 0x40},
+        {Op::AShr, 8, 16, 16, 0x180, 1, 0xc0},
+        {Op::Shl, 16, 8, 16, 1, 8, 0x100},
+        {Op::AShr, 16, 8, 16, 0x80, 16, 0},
+        {Op::AShr, 8, 8, 16, 0x80, 8, 0xff},
+        {Op::AShr, 64, 64, 8, -1, 63, ~std::uint64_t{0}},
+        {Op::LShr, 64, 64, 8, -1, 64, 0},
+        {Op::Shl, 64, 8, 8, 1, 63, std::uint64_t{1} << 63}
+    };
+    for (const auto &v : vectors) {
+        SemExpr e;
+        e.op = v.op;
+        e.width = v.w;
+        e.args = {C(v.a, v.aw), C(v.b, v.bw)};
+        check_case("mixed-shift", "node-width interpretation", e);
+        const Snapshot expected{true, v.expected, v.w, false, false, {}, {}};
+        for (const Snapshot &actual : {canonical_run(e, {}, nullptr, 100000),
+                                       oracle_run(e, {}, nullptr, 100000)}) {
+            ++g_stats.cases;
+            ++g_stats.cases_by_section["shift-expected"];
+            if (!difference(actual, expected).empty()) {
+                ++g_stats.mismatches;
+                ++g_stats.by_section["shift-expected"];
+                std::cout << "[MISMATCH] shift-expected: "
+                          << dynamo::sem::expr_to_sexp(e) << " got "
+                          << one_line(actual) << " expected " << one_line(expected) << "\n";
+            }
+        }
+    }
+
+    // Outside §1's domain: test the oracle's defensive refusal only. The
+    // canonical evaluator has separate legacy behavior and may execute UB for
+    // widths >64; do not compare or claim these are specified values.
+    for (Op op : {Op::Shl, Op::LShr, Op::AShr}) {
+        for (unsigned position = 0; position != 3; ++position) {
+            for (unsigned bad : {0u, 65u, 128u}) {
+                SemExpr e;
+                e.op = op;
+                e.width = position == 0 ? bad : 8;
+                e.args = {C(1, position == 1 ? bad : 8),
+                          C(64, position == 2 ? bad : 8)};
+                const Snapshot result = oracle_run(e, {}, nullptr, 100000);
+                ++g_stats.cases;
+                ++g_stats.cases_by_section["shift-invalid"];
+                if (result.defined || result.trapped || result.budget ||
+                    !result.memory.empty() || !result.slots.empty()) {
+                    ++g_stats.mismatches;
+                    ++g_stats.by_section["shift-invalid"];
+                    std::cout << "[MISMATCH] shift-invalid: " << one_line(result) << "\n";
+                }
+            }
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------
 // 2. Deterministic pseudo-random expressions at 8/16/32/64 bits
 // ---------------------------------------------------------------------------
@@ -504,16 +567,16 @@ void spec_probes() {
     probe("G1b", "Select with an undefined UNSELECTED (true) branch",
           e_select(C(0, 1), e_undef(32), C(5, 32)));
 
-    // G3 / W03-03: shift amount width. §5 says the amount is taken "at operand
-    // width" (= max(arg widths) per §3); one engine instead masks it to the
-    // node's declared result width. Built by hand: e_bin would widen the node.
+    // G3: §1/§5 specify node width; §13 states max operand widths.
+    // These hand-built probes exercise the former interpretation, without
+    // asserting that agreement resolves the inconsistency.
     {
         SemExpr shl;
         shl.op = Op::Shl;
         shl.width = 8;
         shl.args = {C(1, 8), C(0x100, 16)};
-        probe("G3a", "shl8(1, 0x100) with a 16-bit amount: saturate to 0 or "
-                     "mask the amount to 8 bits and shift by 0?",
+        probe("G3a", "hand-built shl8 with 16-bit amount: §1/§5 node-width "
+                      "interpretation (conflicts with §13 wording)",
               shl);
     }
     {
@@ -521,8 +584,8 @@ void spec_probes() {
         ashr.op = Op::AShr;
         ashr.width = 16;
         ashr.args = {C(0x80, 8), C(1, 8)};
-        probe("G3b", "ashr of an 8-bit 0x80 in a 16-bit node: sign-extend from "
-                     "the operand width or from the node width?",
+        probe("G3b", "hand-built ashr16 of i8 0x80: §1/§5 node-width "
+                      "interpretation (conflicts with §13 wording)",
               ashr);
     }
 
@@ -794,6 +857,11 @@ int main(int argc, char **argv) {
     section_report("convert");
     section_report("select");
     section_report("undefined");
+
+    mixed_shift_vectors();
+    section_report("mixed-shift");
+    section_report("shift-expected");
+    section_report("shift-invalid");
 
     random_wide_expressions();
     section_report("random");

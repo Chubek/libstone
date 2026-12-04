@@ -43,15 +43,14 @@
 //       value. ORACLE-CHOICE: a trap is not undefinedness, so freeze does NOT
 //       manufacture a value after a trapped child; the node is undefined and
 //       the machine stays trapped.
-//   G3. Shift-amount width. [§5] takes the amount "at operand width" — the
-//       term [§3] defines as max(arg widths) — while the shifted value has its
-//       own width `w`. ORACLE-CHOICE: mask the amount at
-//       max(arg0.width, arg1.width); use arg0.width as `w`; mask the result
-//       to the node width. For a node whose declared width is narrower than
-//       its shift operand this makes a large amount saturate to 0 instead of
-//       being pre-masked away.
-//   G4. void (width 0) nodes are outside [§1] (1 <= width <= 64); trim() then
-//       yields 0, consistent with mask_of(0) == 0.
+//   G3. [§1, §5] define shift operation width as the node width, whereas
+//       [§13] says max operand widths. These agree for e_bin nodes but not
+//       necessarily hand-built ones. ORACLE-CHOICE: follow the explicit
+//       node-width rules of §1 and §5; do not treat that choice as a resolution
+//       of the textual inconsistency.
+//   G4. Widths outside 1..64 are outside the value domain [§1]. Shift nodes
+//       with such widths fail closed here, rather than inventing semantics or
+//       allowing host-language shifts by 64 or more.
 // ===========================================================================
 
 #include <algorithm>
@@ -334,16 +333,18 @@ private:
                        const std::map<std::string, sem::Value> &env,
                        sem::MachineState &st) {
         if (e.args.size() < 2) return {};
+        // No normative shift behavior is specified outside the value domain.
+        if (e.width == 0 || e.width > 64 ||
+            e.args[0].width == 0 || e.args[0].width > 64 ||
+            e.args[1].width == 0 || e.args[1].width > 64) return {};
         Outcome a = eval(e.args[0], env, st);
         if (!a.defined) return {};
         Outcome b = eval(e.args[1], env, st);
         if (!b.defined) return {};
-        // [§5]/G3: `w` is the shifted value's width; the amount is taken at
-        // the operand width (max of the two operand widths).
-        const unsigned w = e.args[0].width;
-        const unsigned ow = std::max(e.args[0].width, e.args[1].width);
-        const std::uint64_t x = a.value.bits;
-        const std::uint64_t s = detail::trim(b.value.bits, ow);
+        // [§1, §5]/G3: both operands and the result use the node width.
+        const unsigned w = e.width;
+        const std::uint64_t x = detail::trim(a.value.bits, w);
+        const std::uint64_t s = detail::trim(b.value.bits, w);
         std::uint64_t r = 0;
         switch (e.op) {
         case sem::Op::Shl: r = detail::shift_left(x, s, w); break;
@@ -351,7 +352,7 @@ private:
         case sem::Op::AShr: r = detail::shift_right_arith(x, s, w); break;
         default: return {};
         }
-        return make(r, e.width); // node result width (== w when well formed)
+        return make(r, w);
     }
 
     // -- division / remainder ----------------------------------------------
