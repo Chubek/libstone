@@ -248,7 +248,7 @@ evidence in this tree.
 | [examples/](examples/README.md) | Worked IR projects, each with a `Dynamo.toml`, a C11 ABI header, CCAMR facet scripts, contracts and schemas. |
 | [interop/](interop/README.md) | The Pebble binding registry and thin adapter sketches. |
 | [bench/](bench/README.md) | How to reach the `dynamo` Mahak profile; benchmarking is opt-in. |
-| `../../PEBBLES.yaml` | Repository-wide manifest of all Pebbles, grouped by creed. |
+| [MANIFEST.yaml](../../MANIFEST.yaml) | Repository-wide, tag-based subsystem inventory. |
 
 ## A first look
 

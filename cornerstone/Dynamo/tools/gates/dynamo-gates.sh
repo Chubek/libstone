@@ -6,15 +6,15 @@
 #   1. python3 -m json.tool over every JSON contract and schema under
 #      cornerstone/Dynamo (the two intentionally malformed fixtures of the
 #      validator test suite are excluded — they exist to produce errors);
-#   2. a YAML parse over interop/PEBBLE_BINDINGS.yaml and PEBBLES.yaml;
+#   2. parse the local binding registry and validate the root MANIFEST.yaml;
 #   3. YAML and CSV contracts validated against their *.schema.json from
 #      their canonical JSON views (docs/04 §4.1, §4.7), via python jsonschema;
 #   4. every Pebble path named in interop/PEBBLE_BINDINGS.yaml exists in the
 #      checkout;
 #   5. a relative-link check over the markdown files introduced with the
 #      validator and gates, plus docs/04-contracts.md;
-#   6. dynamo-validate --project over every example project (the conformance
-#      run); the validator is built first if it is not present;
+#   6. validate each example's project contracts or standalone pipeline
+#      document; the validator is built first if it is not present;
 #   7. mahak validate on the opt-in Mahak profile, when a mahak binary is on
 #      PATH (skipped with a notice otherwise; never a benchmark run).
 #
@@ -61,15 +61,18 @@ else
     report fail "gate 1: $n_json_bad of $n_json JSON files failed to parse"
 fi
 
-echo "== gate 2: YAML parse over the binding registries"
-for f in "$dynamo/interop/PEBBLE_BINDINGS.yaml" "$repo/PEBBLES.yaml"; do
-    if python3 -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1]))' "$f" \
-        >/dev/null 2>&1; then
-        report ok "gate 2: $(basename "$f") parses"
-    else
-        report fail "gate 2: $(basename "$f") does not parse"
-    fi
-done
+echo "== gate 2: local binding registry and repository manifest"
+if python3 -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1]))' \
+    "$dynamo/interop/PEBBLE_BINDINGS.yaml"; then
+    report ok "gate 2: PEBBLE_BINDINGS.yaml parses"
+else
+    report fail "gate 2: PEBBLE_BINDINGS.yaml does not parse"
+fi
+if python3 "$repo/scripts/manifest.py" validate; then
+    report ok "gate 2: MANIFEST.yaml validates"
+else
+    report fail "gate 2: MANIFEST.yaml does not validate"
+fi
 
 echo "== gate 3: YAML/CSV contracts validated from canonical JSON views"
 python3 - "$dynamo" <<'PY'
@@ -229,7 +232,7 @@ else
     report fail "gate 5: a relative markdown link is broken"
 fi
 
-echo "== gate 6: conformance run — dynamo-validate --project over every example"
+echo "== gate 6: validate example contracts and the standalone strict pipeline"
 bin=/mnt/warble/tempdir/opencode/dynamo-build/dynamo-validate
 if [ ! -x "$bin" ]; then
     sh "$dynamo/tools/validator/build.sh" "$bin" >/dev/null || {
@@ -238,15 +241,20 @@ if [ ! -x "$bin" ]; then
     }
 fi
 if [ -n "$bin" ] && [ -x "$bin" ]; then
-    n_examples=0
     for d in "$dynamo"/examples/*/; do
-        n_examples=$((n_examples + 1))
-        out=$("$bin" --project "$d" 2>&1)
-        rc=$?
-        if [ "$rc" -eq 0 ]; then
-            report ok "gate 6: $(basename "$d") contracts validate (rc=0)"
+        example=$(basename "$d")
+        case "$example" in
+            13-strict-pipeline)
+                set -- "${d}pipeline.json" "${d}pipeline.schema.json"
+                ;;
+            *)
+                set -- --project "$d"
+                ;;
+        esac
+        if out=$("$bin" "$@" 2>&1); then
+            report ok "gate 6: $example validates"
         else
-            report fail "gate 6: $(basename "$d") failed (rc=$rc)" "$out"
+            report fail "gate 6: $example failed (rc=$?)" "$out"
         fi
     done
 fi

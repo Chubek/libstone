@@ -1,7 +1,7 @@
 # libstone: LLVM on Crack!
 
 libstone is a semi-experimental, semi-slop, semi-genuine monorepo containing several
-'Pebbles' for development of domain-specific and general-purpose languages. It
+subsystems for development of domain-specific and general-purpose languages. It
 dogfoods several languages of its own. libstone contains no implementation of 
 'original' general-purpose languages; but it has loads of genuinely innovative
 and original DSLs. It also contains tools for static analysis, FFI, memory management,
@@ -84,12 +84,15 @@ I'll allow the following diagram to explain the curent state of libstone:
 At this moment, the crown jewel of libstone is `cornerstone/Cephyr`, a *fully ISO/IEC
 9899 C11* conformant implementation of C and its standard library. 
 
-A 'Pebble' in libstone terminology refers to all the directories at the 
-root ending in *stone. Their names are sometimes semantic (for example, `headstone`)
-is dedicated to constructing header-only libraries and languages. The
-[PEBBLES.yaml](PEBBLES.yaml) manifest inventories every Pebble and notable
-sub-Pebble: what it does, its creed, its state of completion, its features and
-its usages with examples. 
+The top-level subsystems are the directories at the root ending in *stone. Their
+names are sometimes semantic (for example, `headstone` is dedicated to
+constructing header-only libraries and languages). The
+[MANIFEST.yaml](MANIFEST.yaml) file is a fully machine-readable inventory of every
+top-level subsystem and selected components. Each entry has structured fields
+and a set of **tags** whose vocabulary is declared
+up front in `tag_registry` (design principle, status, scope, kind and domain).
+`scripts/manifest.py` validates and queries the manifest; see
+[scripts/README.md](scripts/README.md) for the tooling.
 
 
 ## Building libstone

@@ -27,9 +27,24 @@ TARGETS = {
     "Python": ("compilers/Python.c", "dombind/dompybind", "typedefs/Python-Default.sexpr"),
     "Ruby": ("compilers/Ruby.c", "dombind/domrubybind", "typedefs/Ruby-Default.sexpr"),
     "Rust": ("compilers/Rust.c", "dombind/domrustbind", "typedefs/Rust-Default.sexpr"),
+    "SMLNJ": ("compilers/SMLNJ.c", "dombind/domsmlnjbind", "typedefs/SMLNJ-Default.sexpr"),
+    "Crystal": ("compilers/Crystal.c", "dombind/domcrystalbind", "typedefs/Crystal-Default.sexpr"),
+    "Pascal": ("compilers/Pascal.c", "dombind/dompascalbind", "typedefs/Pascal-Default.sexpr"),
+    "Tcl": ("compilers/Tcl.c", "dombind/domtclbind", "typedefs/Tcl-Default.sexpr"),
 }
 
-TARGET_DUMP_LINE = "targets: " + " ".join(TARGETS)
+HELLO_SPEC = "tourchstone/xbind/examples/hello/hello.xbind"
+DOGFOOD_SPEC = "tourchstone/xbind/Dogfooding.xbind"
+BASE_TARGETS = tuple(name for name in TARGETS if name not in {"SMLNJ", "Crystal", "Pascal", "Tcl"})
+
+
+def spec_targets(relative: str) -> tuple[str, ...]:
+    if relative == HELLO_SPEC:
+        return tuple(TARGETS)
+    if relative == DOGFOOD_SPEC:
+        return (*BASE_TARGETS, "Pascal", "Tcl")
+    return BASE_TARGETS
+
 
 REPOSITORY_SPECS = {
     "yellowstone/Yellowstone.xbind": "yellowstone",
@@ -37,11 +52,13 @@ REPOSITORY_SPECS = {
     "limestone/Limestone.xbind": "limestone",
     "blackstone/Blackstone.xbind": "blackstone",
     "firestone/Firestone.xbind": "firestone",
+    "flintstone/Flintstone.xbind": "flintstone",
+    "headstone/SMTLIB2/SMTLIB2.xbind": "smtlib2",
     "tourchstone/Tourchstone.xbind": "tourchstone",
     "tourchstone/dyninvoke/DynINVOKE.xbind": "dyninvoke",
     "tourchstone/dynload/DynLOAD.xbind": "dynload",
-    "tourchstone/xbind/Dogfooding.xbind": "dogfooding",
-    "tourchstone/xbind/examples/hello/hello.xbind": "hello",
+    DOGFOOD_SPEC: "dogfooding",
+    HELLO_SPEC: "hello",
 }
 
 # Jiterati is a gitlink and may be absent in a non-recursive checkout.
@@ -76,6 +93,15 @@ def balanced_sexpr(text: str) -> bool:
 def repo_root(root: Path) -> Path:
     # root is normally <repo>/tourchstone/xbind.
     return root.parents[1]
+
+
+def spec_include_dirs(spec: Path) -> list[Path]:
+    return [spec.parent, spec.parent / "include"]
+
+
+def resolve_header(spec: Path, header: str) -> Path:
+    candidates = [directory / header for directory in spec_include_dirs(spec)]
+    return next((candidate for candidate in candidates if candidate.is_file()), candidates[0])
 
 
 def lua_string(value: str) -> str:
@@ -138,7 +164,7 @@ class XBindRegimen(unittest.TestCase):
                 path = repo / relative
                 text = path.read_text(encoding="utf-8")
                 self.assertIn(f'name = "{library}"', text)
-                for target in TARGETS:
+                for target in spec_targets(relative):
                     self.assertIn(f'xbind.target("{target}"', text)
 
                 header_match = re.search(r"headers\s*=\s*\{([^}]*)\}", text, re.S)
@@ -146,7 +172,7 @@ class XBindRegimen(unittest.TestCase):
                 headers = re.findall(r'"([^"]+)"', header_match.group(1))
                 self.assertTrue(headers, relative)
                 for header in headers:
-                    self.assertTrue((path.parent / header).is_file(), header)
+                    self.assertTrue(resolve_header(path, header).is_file(), header)
 
     def test_repository_spec_functions_match_headers(self) -> None:
         repo = repo_root(self.root)
@@ -159,7 +185,7 @@ class XBindRegimen(unittest.TestCase):
                 header_match = re.search(r"headers\s*=\s*\{([^}]*)\}", text, re.S)
                 headers = re.findall(r'"([^"]+)"', header_match.group(1)) if header_match else []
                 header_text = "\n".join(
-                    (path.parent / header).read_text(encoding="utf-8", errors="ignore")
+                    resolve_header(path, header).read_text(encoding="utf-8", errors="ignore")
                     for header in headers
                 )
                 for function in functions:
@@ -205,7 +231,7 @@ class XBindRegimen(unittest.TestCase):
                     + "assert(m.name=="
                     + lua_string(library)
                     + "); "
-                    + "assert(#m.targets==9); "
+                    + f"assert(#m.targets=={len(spec_targets(relative))}); "
                     + "print(m.name)"
                 )
                 subprocess.run([lua, "-e", script], check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
@@ -237,7 +263,7 @@ class XBindRegimen(unittest.TestCase):
             stdout=subprocess.PIPE,
         )
         self.assertIn("library: hello", dump_result.stdout)
-        self.assertIn(TARGET_DUMP_LINE, dump_result.stdout)
+        self.assertIn("targets: " + " ".join(spec_targets(HELLO_SPEC)) + "\n", dump_result.stdout)
         self.assertIn("hello_add -> int", dump_result.stdout)
         dogfood_result = subprocess.run(
             [self.cli, "--dump-spec", "Dogfooding", str(self.root)],
@@ -246,7 +272,7 @@ class XBindRegimen(unittest.TestCase):
             stdout=subprocess.PIPE,
         )
         self.assertIn("library: dogfooding", dogfood_result.stdout)
-        self.assertIn(TARGET_DUMP_LINE, dogfood_result.stdout)
+        self.assertIn("targets: " + " ".join(spec_targets(DOGFOOD_SPEC)) + "\n", dogfood_result.stdout)
         self.assertIn("xbind_version -> const char *", dogfood_result.stdout)
 
 

@@ -35,7 +35,7 @@ For the agent-facing rules, start at [../AGENTS.md](../AGENTS.md). For the
 worked projects, start at [../examples/README.md](../examples/README.md). For
 the machine-readable Pebble registry, see
 [../interop/PEBBLE_BINDINGS.yaml](../interop/PEBBLE_BINDINGS.yaml) and the
-repository-wide [PEBBLES.yaml](../../../PEBBLES.yaml).
+repository-wide [MANIFEST.yaml](../../../MANIFEST.yaml).
 
 ## Conventions used here
 

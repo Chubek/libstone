@@ -16,6 +16,32 @@
 
 namespace {
 
+struct Emitter {
+  const char* target;
+  const char* command;
+  const char* backend;
+  std::string (*emit)(const xbind::qamrpp::Manifest&, const std::string&);
+};
+
+constexpr Emitter emitters[] = {
+  {"Crystal", "--emit-crystal", "crystal-ffi-direct-link", xbind::codegen::emit_crystal},
+  {"D", "--emit-d", "d-externc-direct-link", xbind::codegen::emit_d},
+  {"Go", "--emit-go", "go-cgo-direct-link", xbind::codegen::emit_go},
+  {"Java", "--emit-java", "java-jni-direct-link", xbind::codegen::emit_java},
+  {"Java", "--emit-java-class", "java-jni-direct-link", xbind::codegen::emit_java_class},
+  {"Lua", "--emit-lua", "lua54-direct-link", xbind::codegen::emit_lua},
+  {"NodeJS", "--emit-nodejs", "nodejs-napi-direct-link", xbind::codegen::emit_nodejs},
+  {"OCaml", "--emit-ocaml", "ocaml-direct-link", xbind::codegen::emit_ocaml},
+  {"OCaml", "--emit-ocaml-ml", "ocaml-direct-link", xbind::codegen::emit_ocaml_ml},
+  {"Pascal", "--emit-pascal", "fpc-cdecl-direct-link", xbind::codegen::emit_pascal},
+  {"Python", "--emit-python", "cpython-direct-link", xbind::codegen::emit_python},
+  {"Ruby", "--emit-ruby", "cruby-direct-link", xbind::codegen::emit_ruby},
+  {"Rust", "--emit-rust", "rust-ffi-direct-link", xbind::codegen::emit_rust},
+  {"SMLNJ", "--emit-smlnj", "smlnj-nlffi", xbind::codegen::emit_smlnj},
+  {"SMLNJ", "--emit-smlnj-c", "smlnj-nlffi", xbind::codegen::emit_smlnj_c},
+  {"Tcl", "--emit-tcl", "tcl86-direct-link", xbind::codegen::emit_tcl},
+};
+
 bool has_suffix(const std::string &value, const std::string &suffix) {
   return value.size() >= suffix.size() &&
          value.compare(value.size() - suffix.size(), suffix.size(), suffix) == 0;
@@ -28,11 +54,11 @@ bool file_exists(const std::string &path) {
   return input.good();
 }
 
-std::string data_directory(const char* argv0) {
+std::string data_directory(const char* argv0, const char* typedef_file) {
   namespace fs = std::filesystem;
   if (const char* data = std::getenv("XBIND_DATA_DIR"); data && *data) return data;
-  auto has_map = [](const fs::path& dir) {
-    return file_exists((dir / "typedefs/Lua-Default.sexpr").string());
+  auto has_map = [&](const fs::path& dir) {
+    return file_exists((dir / typedef_file).string());
   };
   fs::path executable(argv0);
   if (!executable.has_parent_path()) {
@@ -86,7 +112,22 @@ void print_usage(std::ostream &stream) {
          << "  --discover IMAGE [ARCH]        Inventory an image without loading it.\n"
          << "  --bind-ir IMAGE SPEC [ARCH]    Match explicit declarations to image exports.\n"
          << "  --emit-check LIB [DIR]         Write C++20 exact-signature assertions.\n"
-         << "  --emit-lua LIB [DIR]           Write Lua 5.4 glue through DomLuaBind.\n";
+         << "  --emit-crystal LIB [DIR]       Write Crystal C FFI declarations.\n"
+         << "  --emit-d LIB [DIR]             Write a D extern(C) module.\n"
+         << "  --emit-go LIB [DIR]            Write Go bindings through cgo.\n"
+         << "  --emit-java LIB [DIR]          Write Java JNI C++ stubs.\n"
+         << "  --emit-java-class LIB [DIR]    Write the matching Java class.\n"
+         << "  --emit-lua LIB [DIR]           Write Lua 5.4 glue through DomLuaBind.\n"
+         << "  --emit-nodejs LIB [DIR]        Write a Node-API C++ addon.\n"
+         << "  --emit-ocaml LIB [DIR]         Write OCaml native stubs.\n"
+         << "  --emit-ocaml-ml LIB [DIR]      Write matching OCaml declarations.\n"
+         << "  --emit-pascal LIB [DIR]        Write a Free Pascal unit.\n"
+         << "  --emit-python LIB [DIR]        Write a CPython extension through DomPyBind.\n"
+         << "  --emit-ruby LIB [DIR]          Write a CRuby extension through DomRubyBind.\n"
+         << "  --emit-rust LIB [DIR]          Write Rust C FFI declarations.\n"
+         << "  --emit-smlnj LIB [DIR]         Write Standard ML of New Jersey bindings.\n"
+         << "  --emit-smlnj-c LIB [DIR]       Write the matching SML/NJ C bridge.\n"
+         << "  --emit-tcl LIB [DIR]           Write a Tcl 8.6 extension.\n";
 }
 
 void print_target(const xbind_target_info &target) {
@@ -118,7 +159,7 @@ std::string resolve_spec_or_throw(const std::string &library,
   return resolved;
 }
 
-int command_spec(int argc, char **argv) {
+int command_spec(int argc, char **argv, const Emitter* emitter = nullptr) {
   if (argc < 3 || argc > 4) {
     std::cerr << "xbind: " << argv[1]
               << " requires a library name or spec path\n";
@@ -129,12 +170,13 @@ int command_spec(int argc, char **argv) {
   try {
     const std::string spec = resolve_spec_or_throw(argv[2], directory);
     const xbind::qamrpp::Manifest manifest = xbind::qamrpp::load_spec_file(spec);
-    if (std::strcmp(argv[1], "--dump-ir") == 0) {
+    if (emitter) {
+      const auto* target = xbind_find_target(emitter->target);
+      std::cout << emitter->emit(manifest, data_directory(argv[0], target->typedef_file));
+    } else if (std::strcmp(argv[1], "--dump-ir") == 0) {
       std::cout << xbind::codegen::dump_ir(manifest);
     } else if (std::strcmp(argv[1], "--emit-check") == 0) {
       std::cout << xbind::codegen::emit_check(manifest);
-    } else if (std::strcmp(argv[1], "--emit-lua") == 0) {
-      std::cout << xbind::codegen::emit_lua(manifest, data_directory(argv[0]));
     } else if (std::strcmp(argv[1], "--dump-spec") == 0) {
       std::cout << xbind::qamrpp::dump_manifest(manifest);
     } else {
@@ -195,9 +237,11 @@ int main(int argc, char **argv) {
     for (size_t i = 0; i < xbind_target_count(); ++i) {
       if (i) std::cout << ',';
       const auto* target = xbind_target_at(i);
-      const bool lua = std::strcmp(target->name, "Lua") == 0;
+      const char* backend = "scaffold-only";
+      for (const auto& emitter : emitters)
+        if (std::strcmp(target->name, emitter.target) == 0) backend = emitter.backend;
       std::cout << "{\"name\":\"" << target->name << "\",\"backend\":\""
-                << (lua ? "lua54-direct-link" : "scaffold-only") << "\"}";
+                << backend << "\"}";
     }
     std::cout << "]}\n";
     return 0;
@@ -254,9 +298,11 @@ int main(int argc, char **argv) {
     }
   }
 
+  for (const auto& emitter : emitters)
+    if (std::strcmp(argv[1], emitter.command) == 0) return command_spec(argc, argv, &emitter);
+
   if (std::strcmp(argv[1], "--check-spec") == 0 || std::strcmp(argv[1], "--dump-spec") == 0 ||
-      std::strcmp(argv[1], "--dump-ir") == 0 || std::strcmp(argv[1], "--emit-check") == 0 ||
-      std::strcmp(argv[1], "--emit-lua") == 0) {
+      std::strcmp(argv[1], "--dump-ir") == 0 || std::strcmp(argv[1], "--emit-check") == 0) {
     return command_spec(argc, argv);
   }
 

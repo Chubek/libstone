@@ -69,8 +69,9 @@ headers. Compiler, linker and runtime failures remain failures.
 
 ## Scope and remaining limits
 
-- Lua is the only implemented XBind emitter. The other eight targets retain
-  their spec/type-map/runtime inventories, not generated-binding guarantees.
+- All thirteen registered XBind targets (Crystal, D, Free Pascal, Go, Java,
+  Lua, NodeJS, OCaml, Python, Ruby, Rust, SML/NJ, and Tcl) have native binding
+  emitters; use `xbind --capabilities` to inspect each backend.
 - JSON is a spec IR, not a parsed C header AST. Compiler assertions verify exact
   selected signatures; general header parsing/source spans remain incomplete.
 - Records, callbacks, automatic out-buffer/string marshalling and automatic

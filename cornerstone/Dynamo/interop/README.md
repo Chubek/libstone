@@ -76,4 +76,4 @@ example enables measurement by default. See
 ## Repository-wide view
 
 For every Pebble's features, usages, examples, completion assessment and
-**creed**, see [../../../PEBBLES.yaml](../../../PEBBLES.yaml).
+**principle** tag, see [../../../MANIFEST.yaml](../../../MANIFEST.yaml).

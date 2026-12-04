@@ -28,6 +28,14 @@ static const xbind_target_info xbind_targets[] = {
      "CRuby embedding and extensions"},
     {"Rust", "compilers/Rust.c", "dombind/domrustbind", "typedefs/Rust-Default.sexpr",
      "Rust extern C buffers, callbacks, and panic containment"},
+    {"SMLNJ", "compilers/SMLNJ.c", "dombind/domsmlnjbind", "typedefs/SMLNJ-Default.sexpr",
+     "Standard ML of New Jersey native C interface"},
+    {"Crystal", "compilers/Crystal.c", "dombind/domcrystalbind", "typedefs/Crystal-Default.sexpr",
+     "Crystal lib declarations using the native C ABI"},
+    {"Pascal", "compilers/Pascal.c", "dombind/dompascalbind", "typedefs/Pascal-Default.sexpr",
+     "Free Pascal cdecl units using the native C ABI"},
+    {"Tcl", "compilers/Tcl.c", "dombind/domtclbind", "typedefs/Tcl-Default.sexpr",
+     "Tcl 8.6 native C extensions"},
 };
 
 static int xbind_ascii_ieq(const char *left, const char *right) {
@@ -187,6 +195,12 @@ const xbind_target_info *xbind_find_target(const char *name) {
   }
   if (xbind_ascii_ieq(name, "Node") || xbind_ascii_ieq(name, "NodeJs")) {
     return xbind_find_target("NodeJS");
+  }
+  if (xbind_ascii_ieq(name, "SML/NJ")) {
+    return xbind_find_target("SMLNJ");
+  }
+  if (xbind_ascii_ieq(name, "FPC") || xbind_ascii_ieq(name, "Object Pascal")) {
+    return xbind_find_target("Pascal");
   }
   return NULL;
 }

@@ -120,7 +120,6 @@ feature predicates and versioned schemas keep generated artefacts reproducible.
 Dynamo sits with the other Cornerstone generators. Where ASDL generates ASTs,
 LLSynth generates language tools, Archon generates architecture databases and
 Cephyr consumes Archon's machine IR, Dynamo generates *intermediate
-representations and the reasoning attached to them*. The complete list of
-Pebbles, their features and their completion state is the repository manifest
-[PEBBLES.yaml](../../../PEBBLES.yaml); Dynamo's own bindings are in
+representations and the reasoning attached to them*. The repository-wide
+[MANIFEST.yaml](../../../MANIFEST.yaml) catalogs the subsystems. Dynamo's own bindings are in
 [../interop/PEBBLE_BINDINGS.yaml](../interop/PEBBLE_BINDINGS.yaml).

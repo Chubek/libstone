@@ -1,0 +1,119 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  manifest:
+    name: Validate manifest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install Python virtual environment support
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-venv
+      - name: Validate MANIFEST.yaml
+        run: |
+          python3 -m venv "$RUNNER_TEMP/manifest-venv"
+          source "$RUNNER_TEMP/manifest-venv/bin/activate"
+          python3 -m pip install PyYAML
+          python3 scripts/manifest.py validate --strict-paths
+
+  sandstone:
+    # The standalone build is usable while the aggregate tree has build failures.
+    name: Build and test Sandstone
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential clang cmake \
+            libboost-json-dev libzstd-dev perl python3 zlib1g-dev
+      - name: Configure
+        # Keep test assertions enabled and limit debug symbol size.
+        run: |
+          cmake -S sandstone -B build/ci-sandstone -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_C_FLAGS_DEBUG=-g1 -DCMAKE_CXX_FLAGS_DEBUG=-g1 \
+            -DBUILD_TESTING=ON
+      - name: Build
+        run: cmake --build build/ci-sandstone --parallel 2
+      - name: Test
+        id: test
+        run: ctest --test-dir build/ci-sandstone --output-on-failure --no-tests=error
+      - name: Upload failed test log
+        if: ${{ failure() && steps.test.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandstone-ctest-log
+          path: build/ci-sandstone/Testing/Temporary/LastTest.log
+          retention-days: 7
+      - name: Archive the staged install
+        if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
+        run: |
+          cmake --install build/ci-sandstone --prefix "$RUNNER_TEMP/sandstone-install"
+          tar -czf "$RUNNER_TEMP/sandstone-linux-${RUNNER_ARCH}.tar.gz" \
+            -C "$RUNNER_TEMP/sandstone-install" .
+      - name: Upload the staged install
+        if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sandstone-linux-${{ runner.arch }}
+          path: ${{ runner.temp }}/sandstone-linux-${{ runner.arch }}.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  dynamo:
+    name: Build and test Dynamo
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Install build and driver dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake \
+            libjsoncpp-dev pkg-config python3-venv
+          python3 -m venv "$RUNNER_TEMP/dynamo-venv"
+          "$RUNNER_TEMP/dynamo-venv/bin/python3" -m pip install jsonschema
+          echo "$RUNNER_TEMP/dynamo-venv/bin" >> "$GITHUB_PATH"
+      - name: Configure
+        run: |
+          cmake -S cornerstone/Dynamo/host -B build/ci-dynamo \
+            -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
+      - name: Build
+        run: cmake --build build/ci-dynamo --parallel 2
+      - name: Test
+        id: test
+        run: ctest --test-dir build/ci-dynamo --output-on-failure --no-tests=error --parallel 2
+      - name: Upload failed test log
+        if: ${{ failure() && steps.test.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dynamo-ctest-log
+          path: build/ci-dynamo/Testing/Temporary/LastTest.log
+          retention-days: 7

@@ -10,7 +10,8 @@ from q import QCompiler
 compiler = QCompiler(search_path=[str(root), str(qlib)])
 output = Path(sys.argv[1])
 output.parent.mkdir(parents=True, exist_ok=True)
-# The C++ layer needs object, interpreter and call primitives. The full C
+# Primitives used by the C++ layer and generated XBind extensions. The full
 # aggregate remains available independently (some container templates use C).
 output.write_text("\n".join(compiler.compile(str(root / f"{name}.q"))
-                              for name in ("pyinit", "pyobj", "pycall")), encoding="utf-8")
+                              for name in ("pyinit", "pyobj", "pycall", "pyconv", "pymodule")),
+                  encoding="utf-8")

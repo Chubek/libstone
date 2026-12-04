@@ -1,14 +1,15 @@
 # XBind
 
-XBind is the Tourchstone binding-spec runner and Lua binding generator. It aims to serve the
+XBind is the Tourchstone binding-spec runner and native binding generator. It aims to serve the
 same role as SWIG for this tree: read a C API, apply a Lua-written binding spec,
 normalize the requested surface, map C types into a target language, then lower
 the result through the DomBind runtime libraries.
 
 The implemented slice includes recursive manifest validation, deterministic JSON
-IR, compiler-checked C signatures, Lua type-map resolution, and executable
-Lua 5.4 glue through DomLuaBind. The other eight language targets remain
-inventories, not working emitters. There is no general C header parser. See
+IR, compiler-checked C signatures, and native binding emitters for every
+registered target (Crystal, D, Free Pascal, Go, Java, Lua, NodeJS, OCaml,
+Python, Ruby, Rust, SML/NJ, and Tcl). Use `--capabilities` to inspect each
+target's backend. There is no general C header parser. See
 [`MANUAL.md`](MANUAL.md) for the spec authoring guide and current binding
 coverage.
 
@@ -18,7 +19,7 @@ coverage.
 | --- | --- |
 | `xbind.c`, `xbind.h`, `xbind.hpp` | Small C/C++ API plus a scaffold CLI for discovery and layout checks. |
 | `xbind_qamrpp.*` | QaMRpp-backed executor for `.xbind` Lua specs. |
-| `xbind_codegen.*` | Deterministic IR, exact-signature probes, Lua/DomLuaBind emitter. |
+| `xbind_codegen*` | Deterministic IR, exact-signature probes, and target emitters. |
 | `MANUAL.md` | Spec authoring guide, target matrix, current repository specs, and limitations. |
 | `cmake/XBindQaMRpp.cmake` | CMake locator for the configured `third_party/qamrpp` checkout (`XBIND_QAMRPP_ROOT`). |
 | `lxbind/` | Lua helpers used by `.xbind`/`.lua` specs. |
@@ -30,7 +31,7 @@ coverage.
 | `Dogfooding.xbind` | XBind's self-binding spec for the stable `xbind.h` query surface. |
 | `XFeats.schema.json` | Feature-manifest schema for binding transformation features. |
 
-## Target inventory (Lua emission implemented)
+## Target inventory
 
 | Target | DomBind library | Default type map |
 | --- | --- | --- |
@@ -43,6 +44,10 @@ coverage.
 | Python | `dombind/dompybind` | `typedefs/Python-Default.sexpr` |
 | Ruby | `dombind/domrubybind` | `typedefs/Ruby-Default.sexpr` |
 | Rust | `dombind/domrustbind` | `typedefs/Rust-Default.sexpr` |
+| SML/NJ (`SMLNJ`) | `dombind/domsmlnjbind` | `typedefs/SMLNJ-Default.sexpr` |
+| Crystal | `dombind/domcrystalbind` | `typedefs/Crystal-Default.sexpr` |
+| Free Pascal (`Pascal`) | `dombind/dompascalbind` | `typedefs/Pascal-Default.sexpr` |
+| Tcl | `dombind/domtclbind` | `typedefs/Tcl-Default.sexpr` |
 
 ## Spec files
 
@@ -66,6 +71,10 @@ return xbind.library {
     xbind.target("Python", { module = "hello" }),
     xbind.target("Ruby", { extension = "hello" }),
     xbind.target("Rust", { crate = "hello_sys" }),
+    xbind.target("SMLNJ", { structure = "Hello" }),
+    xbind.target("Crystal", { lib = "LibHello" }),
+    xbind.target("Pascal", { unit = "hello" }),
+    xbind.target("Tcl", { package = "hello" }),
   },
   functions = {
     xbind.func("hello_add", {
@@ -76,12 +85,12 @@ return xbind.library {
 }
 ```
 
-Lua emission parses `typedefs/Lua-Default.sexpr`, then applies library overrides
+Each emitter parses its target's default type map, then applies library overrides
 and target-local overrides, in that order. Requested `stdlib` entries are retained
 as metadata; their placeholder implementations are not executed.
 
-Repository specs list all nine targets. The implemented Lua surface is deliberately
-callback-free and record-free; explicit opaque pointers are unmanaged handles.
+Each spec selects its targets explicitly. See the [manual](MANUAL.md#type-maps)
+for each emitter's supported types and ownership conventions.
 See `MANUAL.md` for the per-spec coverage table.
 
 ## Build and smoke checks
@@ -103,7 +112,22 @@ Useful CLI probes:
 /tmp/opencode/xbind-build/xbind --dump-spec hello tourchstone/xbind/examples/hello
 /tmp/opencode/xbind-build/xbind --dump-ir hello tourchstone/xbind/examples/hello
 /tmp/opencode/xbind-build/xbind --emit-check hello tourchstone/xbind/examples/hello
+/tmp/opencode/xbind-build/xbind --emit-crystal hello tourchstone/xbind/examples/hello
+/tmp/opencode/xbind-build/xbind --emit-d hello tourchstone/xbind/examples/hello
+/tmp/opencode/xbind-build/xbind --emit-go hello tourchstone/xbind/examples/hello
+/tmp/opencode/xbind-build/xbind --emit-java hello tourchstone/xbind/examples/hello
+/tmp/opencode/xbind-build/xbind --emit-java-class hello tourchstone/xbind/examples/hello
 /tmp/opencode/xbind-build/xbind --emit-lua hello tourchstone/xbind/examples/hello
+/tmp/opencode/xbind-build/xbind --emit-nodejs hello tourchstone/xbind/examples/hello
+/tmp/opencode/xbind-build/xbind --emit-ocaml hello tourchstone/xbind/examples/hello
+/tmp/opencode/xbind-build/xbind --emit-ocaml-ml hello tourchstone/xbind/examples/hello
+/tmp/opencode/xbind-build/xbind --emit-pascal hello tourchstone/xbind/examples/hello
+/tmp/opencode/xbind-build/xbind --emit-python hello tourchstone/xbind/examples/hello
+/tmp/opencode/xbind-build/xbind --emit-ruby hello tourchstone/xbind/examples/hello
+/tmp/opencode/xbind-build/xbind --emit-rust hello tourchstone/xbind/examples/hello
+/tmp/opencode/xbind-build/xbind --emit-smlnj hello tourchstone/xbind/examples/hello
+/tmp/opencode/xbind-build/xbind --emit-smlnj-c hello tourchstone/xbind/examples/hello
+/tmp/opencode/xbind-build/xbind --emit-tcl hello tourchstone/xbind/examples/hello
 ```
 
 The `--check-spec` and `--dump-spec` commands execute the spec with the
@@ -126,8 +150,8 @@ cmake -S tourchstone/xbind -B /tmp/opencode/xbind-build \
 2. Validate dense arrays, constructor kinds, names, duplicates, annotations and types.
 3. Preserve typedefs, target options, function/parameter annotations in JSON IR.
 4. Emit exact C++ function-pointer assertions; the compiler verifies the headers.
-5. Resolve Lua defaults, library overrides and target-local overrides.
-6. Emit scalar/string/opaque-pointer glue using DomLuaBind primitives.
+5. Resolve target defaults, library overrides and target-local overrides.
+6. Emit glue for the target's native C boundary.
 7. Compile and execute hello and self-binding modules in the test suite.
 
 Header AST ingestion, source spans, automatic ownership, records, callbacks,

@@ -41,7 +41,11 @@ target_include_directories(xbind PUBLIC
 target_compile_definitions(xbind PRIVATE XBIND_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}")
 libstone_warnings(xbind)
 
-add_library(xbind_qamrpp STATIC xbind_qamrpp.cpp xbind_codegen.cpp xbind_discovery.cpp)
+add_library(xbind_qamrpp STATIC
+  xbind_qamrpp.cpp xbind_codegen.cpp xbind_codegen_crystal.cpp xbind_codegen_d.cpp
+  xbind_codegen_go.cpp xbind_codegen_java.cpp xbind_codegen_nodejs.cpp xbind_codegen_ocaml.cpp
+  xbind_codegen_pascal.cpp xbind_codegen_rust.cpp xbind_codegen_smlnj.cpp xbind_codegen_tcl.cpp
+  xbind_discovery.cpp)
 set_target_properties(xbind_qamrpp PROPERTIES POSITION_INDEPENDENT_CODE ON EXPORT_NAME QaMRppSpec)
 add_library(XBind::QaMRppSpec ALIAS xbind_qamrpp)
 target_compile_features(xbind_qamrpp PUBLIC cxx_std_20)
@@ -119,7 +123,7 @@ if(TARGET qamrpp_xbind)
 endif()
 install(FILES xbind.h xbind.hpp xbind_qamrpp.hpp xbind_codegen.hpp xbind_discovery.hpp
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/xbind)
-install(FILES INTEROPERABILITY.md DESTINATION ${CMAKE_INSTALL_DATADIR}/xbind)
+install(FILES INTEROPERABILITY.md MANUAL.md DESTINATION ${CMAKE_INSTALL_DATADIR}/xbind)
 install(DIRECTORY lxbind/ DESTINATION ${CMAKE_INSTALL_DATADIR}/xbind/lxbind)
 install(DIRECTORY stdlib/ DESTINATION ${CMAKE_INSTALL_DATADIR}/xbind/stdlib)
 install(DIRECTORY typedefs/ DESTINATION ${CMAKE_INSTALL_DATADIR}/xbind/typedefs)
@@ -147,6 +151,14 @@ if(XBIND_BUILD_TESTS)
       --cc ${CMAKE_C_COMPILER} --cxx ${CMAKE_CXX_COMPILER}
       --work ${CMAKE_CURRENT_BINARY_DIR})
   set_tests_properties(xbind.codegen PROPERTIES TIMEOUT 180)
+  foreach(backend IN ITEMS crystal d go java nodejs ocaml pascal rust smlnj tcl)
+    add_test(NAME xbind.codegen-${backend}
+      COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_${backend}_codegen.py
+        --root ${CMAKE_CURRENT_SOURCE_DIR} --cli $<TARGET_FILE:xbind_cli>
+        --cc ${CMAKE_C_COMPILER} --cxx ${CMAKE_CXX_COMPILER}
+        --work ${CMAKE_CURRENT_BINARY_DIR})
+    set_tests_properties(xbind.codegen-${backend} PROPERTIES TIMEOUT 180)
+  endforeach()
   add_test(NAME xbind.discovery
     COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/tests/test_discovery.py
       --cli $<TARGET_FILE:xbind_cli> --cxx ${CMAKE_CXX_COMPILER}

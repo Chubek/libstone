@@ -58,8 +58,16 @@ return x.library{name="fixture",headers={"fixture.h"},targets={x.target("Lua")},
     def test_capabilities(self):
         caps = json.loads(self.run_ok(ARGS.cli, "--capabilities"))
         self.assertEqual(caps["binary_discovery"], bool(ARGS.enabled))
-        self.assertEqual(len(caps["targets"]), 9)
-        self.assertEqual([t["name"] for t in caps["targets"] if t["backend"] != "scaffold-only"], ["Lua"])
+        self.assertEqual(len(caps["targets"]), 13)
+        self.assertEqual(
+            {t["name"]: t["backend"] for t in caps["targets"] if t["backend"] != "scaffold-only"},
+            {"Crystal": "crystal-ffi-direct-link", "D": "d-externc-direct-link",
+             "Go": "go-cgo-direct-link", "Java": "java-jni-direct-link",
+             "Lua": "lua54-direct-link", "NodeJS": "nodejs-napi-direct-link",
+             "OCaml": "ocaml-direct-link", "Pascal": "fpc-cdecl-direct-link",
+             "Python": "cpython-direct-link", "Ruby": "cruby-direct-link",
+             "Rust": "rust-ffi-direct-link", "SMLNJ": "smlnj-nlffi", "Tcl": "tcl86-direct-link"},
+        )
         if not ARGS.enabled:
             self.cli_bad("not built", "--discover", "unused")
 

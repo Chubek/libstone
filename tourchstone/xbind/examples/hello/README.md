@@ -1,18 +1,28 @@
 # hello XBind fixture
 
-This fixture is intentionally small. It gives the driver one C header and one
-`.xbind` spec to resolve before the real parser/generator exists.
+This fixture pairs a small C library with one `.xbind` spec. It exercises
+integer, floating-point, and borrowed string bindings.
 
-Expected spec probes (the fixture is also compiled/executed by `xbind.codegen`):
+Run these commands from `tourchstone/xbind`:
 
 ```sh
 xbind --find-spec hello examples/hello
 xbind --dump-spec hello examples/hello
-xbind --target Lua
+xbind --capabilities
+xbind --emit-crystal hello examples/hello
+xbind --emit-d hello examples/hello
+xbind --emit-go hello examples/hello
+xbind --emit-java hello examples/hello
+xbind --emit-java-class hello examples/hello
+xbind --emit-nodejs hello examples/hello
+xbind --emit-ocaml-ml hello examples/hello
+xbind --emit-pascal hello examples/hello
+xbind --emit-rust hello examples/hello
+xbind --emit-smlnj hello examples/hello
+xbind --emit-tcl hello examples/hello
 ```
 
-The spec targets every supported backend: D, Go, Java, Lua, NodeJS, OCaml,
-Python, Ruby, and Rust.
-
-Future end-to-end checks should generate and run bindings for `hello_add`,
-`hello_scale`, and `hello_greet`.
+The code generation tests compile and run this fixture for each emitter when
+its SDK is available.
+See the [manual](../../MANUAL.md#ir-signature-checks-and-binding-generation)
+for build commands.

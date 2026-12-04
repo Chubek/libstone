@@ -1,11 +1,10 @@
 # XBind manual
 
-XBind is Tourchstone's binding-spec runner and Lua binding generator. A spec is a
+XBind is Tourchstone's binding-spec runner and native binding generator. A spec is a
 Lua file (`.xbind` or `.lua`) that declares which C headers, symbols, target
 languages, and type overrides a library wants. The current implementation can
 resolve, execute, recursively validate, and summarize specs through QaMRpp. It
-also emits JSON IR, exact C-signature probes, and Lua 5.4 bindings through
-DomLuaBind. Header parsing and the other eight language emitters remain unimplemented.
+also emits JSON IR, exact C-signature probes, and native bindings.
 
 ## Quick start
 
@@ -30,8 +29,9 @@ Useful probes:
 
 ## Target backends
 
-Every committed `.xbind` spec lists the full target inventory. Only Lua has an
-implemented emitter; the presence of a target is not a code-generation guarantee.
+Use `--capabilities` to check emitter availability. All thirteen registered
+targets have binding emitters; D, Java, and NodeJS use `--emit-d`,
+`--emit-java`/`--emit-java-class`, and `--emit-nodejs` respectively.
 
 | Target | Target option examples | DomBind runtime | Default typedef map |
 | --- | --- | --- | --- |
@@ -44,9 +44,24 @@ implemented emitter; the presence of a target is not a code-generation guarantee
 | Python | `{ module = "name" }` | `dombind/dompybind` | `typedefs/Python-Default.sexpr` |
 | Ruby | `{ extension = "name" }` | `dombind/domrubybind` | `typedefs/Ruby-Default.sexpr` |
 | Rust | `{ crate = "name_sys" }` | `dombind/domrustbind` | `typedefs/Rust-Default.sexpr` |
+| SML/NJ (`SMLNJ`) | `{ structure = "Name" }` | `dombind/domsmlnjbind` | `typedefs/SMLNJ-Default.sexpr` |
+| Crystal | `{ lib = "LibName" }` | `dombind/domcrystalbind` | `typedefs/Crystal-Default.sexpr` |
+| Free Pascal (`Pascal`) | `{ unit = "name" }` | `dombind/dompascalbind` | `typedefs/Pascal-Default.sexpr` |
+| Tcl | `{ package = "name" }` | `dombind/domtclbind` | `typedefs/Tcl-Default.sexpr` |
 
-`--dump-ir` preserves target options and target-local typedefs. Lua emission
-honors its `module` option (a C identifier); the default is the library name.
+`--dump-ir` preserves target options and target-local typedefs. Lua and Python
+use `module` as the import name. Ruby uses `extension` as the name passed to
+`require` and uppercases its first letter to form the Ruby module constant
+(`hello` becomes `Hello`). These names default to the library name and must be
+C identifiers; Ruby extension names must start with an ASCII letter.
+Go uses `package`, Rust uses `crate`, and OCaml uses `library` as the module
+file's basename. SML/NJ uses `structure`; its canonical target name in specs
+is `SMLNJ`. Crystal uses `lib` for its `lib` constant, Free Pascal uses `unit`
+for its unit basename, and Tcl uses `package` for its package and namespace.
+D uses `module` for its D module name (a dotted name such as `pkg.edge` is saved
+as `pkg/edge.d`). Java uses `package` and `class` for the generated JNI class,
+and loads a native library derived from the class name. NodeJS uses `addon` for
+the resulting `<addon>.node` module.
 
 ## Spec shape
 
@@ -96,7 +111,7 @@ return xbind.library {
 | `version` | no | Spec/API version. Defaults to `XBIND_VERSION`. |
 | `headers` | no | Header paths relative to the spec directory. |
 | `stdlib` | no | Planned XBind helper modules requested by the spec. |
-| `targets` | no | `xbind.target` entries. Current repository specs list all nine targets. |
+| `targets` | no | `xbind.target` entries for the backends the spec selects. |
 | `typedefs` | no | Spec-local type-map overrides applied after defaults. |
 | `functions` | no | `xbind.func` declarations to bind. |
 | `modules` | no | Future grouping surface for larger libraries. |
@@ -141,9 +156,8 @@ sandbox: execute only trusted Lua. Header checking is a separate compile step;
 
 ## Type maps
 
-Lua emission parses `typedefs/Lua-Default.sexpr`, applies library-local
-`xbind.typedef` entries, then Lua target-local overrides. Other targets' map files
-are inventories only. Defaults cover:
+Each emitter parses the matching default map in `typedefs/`, applies library-local
+`xbind.typedef` entries, then target-local overrides. The maps list:
 
 - `void`
 - `bool`, `_Bool`
@@ -178,7 +192,21 @@ in IR; they do **not** install a finalizer or prevent double destruction. Call
 the matching destructor once and invalidate all aliases. Borrowed strings are
 copied into Lua strings; opaque pointers retain no owner.
 
-## IR, signature checks and Lua generation
+Python and Ruby accept positional arguments and support bounded C integers
+(including explicitly mapped enum types), floating point values, Booleans,
+`void`, borrowed `const char *` strings, and unmanaged opaque pointers. Shared
+specs can use `int`, `string` and `opaque` in library-wide overrides. The caller
+must pass enum values from the documented C enum domain. `nullable=true` allows
+`None` / `nil` for pointer inputs. Null pointer results and `void` returns become
+`None` / `nil`. Python encodes and decodes C strings as UTF-8. Ruby passes string
+bytes unchanged and tags returned strings as UTF-8. Both reject embedded NUL
+on input and copy the result. The C function may use a borrowed string only
+for the duration of the call and must not re-enter the VM while using its bytes.
+Python wraps opaque pointers in named capsules; Ruby uses typed-data objects.
+Pass handles back to functions in the same extension with the matching C type.
+These wrappers retain no native owner and provide no cleanup or lifetime tracking.
+
+## IR, signature checks and binding generation
 
 ```sh
 xb=/tmp/opencode/xbind-build/xbind
@@ -197,20 +225,211 @@ c++ -std=c++20 -shared -fPIC -I/tmp/opencode -Itourchstone/xbind/examples/hello 
 LUA_CPATH='/tmp/opencode/?.so' lua5.4 -e 'assert(require("hello").hello_add(2,5)==7)'
 ```
 
+For Python and Ruby on Linux, using the same `hello.o`:
+
+```sh
+xb=/tmp/opencode/xbind-build/xbind
+xbind_dir=tourchstone/xbind
+hello=$xbind_dir/examples/hello
+mkdir -p /tmp/opencode/python /tmp/opencode/ruby
+
+"$xb" --emit-python "$hello/hello.xbind" > /tmp/opencode/python.cpp
+python3 "$xbind_dir/dombind/dompybind/generate.py" /tmp/opencode/dompybind/capi.h
+c++ -std=c++20 -shared -fPIC -I/tmp/opencode -I"$hello" $(python3-config --includes) \
+  /tmp/opencode/python.cpp /tmp/opencode/hello.o \
+  -o "/tmp/opencode/python/hello$(python3-config --extension-suffix)"
+PYTHONPATH=/tmp/opencode/python python3 -c 'import hello; assert hello.hello_add(2, 5) == 7'
+
+"$xb" --emit-ruby "$hello/hello.xbind" > /tmp/opencode/ruby.cpp
+PYTHONPATH="$xbind_dir/dombind/domqlib" \
+  python3 "$xbind_dir/dombind/domrubybind/generate.py" /tmp/opencode/domrubybind/capi.h
+ruby_sdk="ruby-$(ruby -e 'print RUBY_VERSION.split(".").first(2).join(".")')"
+c++ -std=c++20 -shared -fPIC -I/tmp/opencode -I"$hello" \
+  /tmp/opencode/ruby.cpp /tmp/opencode/hello.o $(pkg-config --cflags --libs "$ruby_sdk") \
+  -o /tmp/opencode/ruby/hello.so
+ruby -I/tmp/opencode/ruby -rhello -e 'raise unless Hello.hello_add(2, 5) == 7'
+```
+
+Build the Go package and Rust FFI library from the same spec:
+
+```sh
+mkdir -p /tmp/opencode/go
+"$xb" --emit-go "$hello/hello.xbind" > /tmp/opencode/go/hello.go
+cp "$hello/hello.c" "$hello/hello.h" /tmp/opencode/go/
+(cd /tmp/opencode/go && go mod init example.com/hello && CGO_ENABLED=1 go build .)
+
+"$xb" --emit-rust "$hello/hello.xbind" > /tmp/opencode/hello_sys.rs
+"$xb" --emit-check "$hello/hello.xbind" > /tmp/opencode/hello-check.cpp
+c++ -std=c++20 -fsyntax-only -I"$hello" /tmp/opencode/hello-check.cpp
+ar rcs /tmp/opencode/libhello.a /tmp/opencode/hello.o
+rustc --edition=2021 --crate-name hello_sys --crate-type rlib \
+  -L native=/tmp/opencode -l static=hello /tmp/opencode/hello_sys.rs \
+  -o /tmp/opencode/libhello_sys.rlib
+```
+
+Build the Go source with cgo enabled and a GCC- or Clang-compatible C11
+compiler. The generated C preamble checks the declared signatures. Make the
+headers available to cgo and provide the C implementation as a source file in
+the Go package or through the linker. The Go wrapper exports names such as
+`HelloAdd` for `hello_add` and uses checked scalar conversions. It copies
+borrowed strings, uses `*string` for nullable strings, and panics when an
+argument is out of range or contains an embedded NUL. Explicitly mapped
+unmanaged pointers use `unsafe.Pointer`; the caller owns the lifetime.
+
+For Rust, compile the separate `--emit-check` C++ probe against
+the headers for the build target before compiling the Rust source and linking
+the C library. Rust 1.82+ is required. Calls through the Rust C declarations
+require `unsafe`; the caller must honor the C API's pointer, lifetime and
+threading contracts. Rust uses the target's C scalar types and raw pointers
+for C strings and buffers, and requires explicit `opaque` mappings for
+pointers to otherwise unknown object types. Unknown by-value types (including
+custom aliases and enums) and non-C calling conventions are unsupported.
+
+For OCaml, generate both halves from the same spec and link them with the C
+implementation:
+
+```sh
+mkdir -p /tmp/opencode/ocaml
+"$xb" --emit-ocaml "$hello/hello.xbind" > /tmp/opencode/ocaml/hello_stubs.c
+"$xb" --emit-ocaml-ml "$hello/hello.xbind" > /tmp/opencode/ocaml/hello.ml
+cc -std=c11 -I"$(ocamlc -where)" -I"$hello" -c /tmp/opencode/ocaml/hello_stubs.c \
+  -o /tmp/opencode/ocaml/hello_stubs.o
+cp /tmp/opencode/hello.o /tmp/opencode/ocaml/hello_impl.o
+printf 'let () = assert (Hello.hello_add 2 5 = 7)\n' > /tmp/opencode/ocaml/main.ml
+(cd /tmp/opencode/ocaml && \
+  ocamlc -custom -o example hello_stubs.o hello_impl.o hello.ml main.ml && ./example)
+```
+
+The generated C11 stubs verify signatures with GCC or Clang. Use `ocamlopt`
+instead of `ocamlc -custom` to build native OCaml code. OCaml uses checked scalar
+conversions and `option` for nullable strings and annotated nullable pointers.
+The stubs copy borrowed strings and reject embedded NUL on input. Explicitly
+mapped opaque pointers are caller-managed `nativeint` handles.
+
+For SML/NJ, use the 32-bit x86 Linux runtime with NLFFI (`ml-nlffigen` and
+the `$c/c.cm` library). A compiler with 32-bit C development support is required
+for the bridge, even when building on a 64-bit Linux host.
+
+```sh
+mkdir -p /tmp/opencode/smlnj
+"$xb" --emit-smlnj "$hello/hello.xbind" > /tmp/opencode/smlnj/Hello.sml
+"$xb" --emit-smlnj-c "$hello/hello.xbind" > /tmp/opencode/smlnj/bridge.c
+cc -m32 -std=c11 -shared -fPIC -DXBIND_SMLNJ_IMPLEMENTATION \
+  -I"$hello" /tmp/opencode/smlnj/bridge.c "$hello/hello.c" \
+  -o /tmp/opencode/smlnj/libxbind_smlnj.so
+```
+
+The generated `Hello.sml` includes the `DynLinkage` loader and `ml-nlffigen`
+instructions. The C bridge verifies signatures when compiled and exposes plain
+prototypes to `ml-nlffigen`. The resulting structure takes tuple arguments,
+e.g. `Hello.hello_add (2, 5)`. It supports C `int`, `unsigned int`, Boolean,
+`double`, `void` returns, and borrowed C strings; `nullable=true` maps a
+string input or return to an SML `option`. `int` conversions check the tagged
+SML range; use an explicit `Int32.int` map for the full C `int` range.
+
+For Crystal and Free Pascal, generate raw C declarations and compile the
+companion `--emit-check` probe before linking. The following commands reuse
+the probe and `hello.o` built above:
+
+```sh
+mkdir -p /tmp/opencode/crystal /tmp/opencode/pascal
+"$xb" --emit-crystal "$hello/hello.xbind" > /tmp/opencode/crystal/bindings.cr
+printf 'require "./bindings"\nraise "unexpected sum" unless LibHello.hello_add(2, 5) == 7\n' \
+  > /tmp/opencode/crystal/main.cr
+(cd /tmp/opencode/crystal && crystal build main.cr --link-flags /tmp/opencode/hello.o && ./main)
+
+"$xb" --emit-pascal "$hello/hello.xbind" > /tmp/opencode/pascal/hello.pas
+printf 'program main;\n{$mode delphi}\nuses hello;\nbegin if hello_add(2, 5) <> 7 then Halt(1); end.\n' \
+  > /tmp/opencode/pascal/main.pas
+(cd /tmp/opencode/pascal && fpc -Fu. -k/tmp/opencode/hello.o main.pas && ./main)
+```
+
+Save the Pascal output under its lowercase unit name. Both targets expose C
+strings and other pointers as raw values; the caller must honor the C API's
+nullability, mutability, and lifetime rules. An explicit Pascal mapping for a
+C scalar typedef must match the typedef's underlying C ABI type.
+
+For Tcl, use the Tcl 8.6 headers and libraries. On Linux, with `pkg-config`
+pointing to the Tcl 8.6 SDK:
+
+```sh
+mkdir -p /tmp/opencode/tcl
+"$xb" --emit-tcl "$hello/hello.xbind" > /tmp/opencode/tcl/hello_stubs.cpp
+c++ -std=c++20 -shared -fPIC -I"$hello" $(pkg-config --cflags tcl) \
+  /tmp/opencode/tcl/hello_stubs.cpp /tmp/opencode/hello.o \
+  $(pkg-config --libs tcl) -o /tmp/opencode/tcl/hello.so
+tclsh <<'EOF'
+load /tmp/opencode/tcl/hello.so Hello
+if {[::hello::hello_add 2 5] != 7} {error "unexpected sum"}
+EOF
+```
+
+The extension publishes the manifest version under `package` and registers
+commands in `::<package>::`. It checks scalar ranges and converts borrowed
+C strings to and from UTF-8. A nullable argument or result uses a zero- or
+one-element list: `{}` represents NULL and `[list ""]` represents an empty
+string. Opaque handles must stay in their typed Tcl objects and do not own
+native memory.
+
+For D, generate an `extern(C)` module and link it with the C object using any
+D compiler (DMD, LDC, or GDC):
+
+```sh
+mkdir -p /tmp/opencode/d
+"$xb" --emit-d "$hello/hello.xbind" > /tmp/opencode/d/hello.d
+printf 'import hello; void main() { assert(hello_add(2, 5) == 7); }\n' > /tmp/opencode/d/main.d
+(cd /tmp/opencode/d && ldc2 -I. main.d hello.d /tmp/opencode/hello.o -of=demo && ./demo)
+```
+
+For Java, generate both halves and compile the JNI stubs plus a Java host
+(set `JAVA_HOME` to a JDK; use `$JAVA_HOME/include` and
+`$JAVA_HOME/include/linux` for the JNI headers):
+
+```sh
+mkdir -p /tmp/opencode/java
+"$xb" --emit-java "$hello/hello.xbind" > /tmp/opencode/java/hello_jni.cpp
+"$xb" --emit-java-class "$hello/hello.xbind" > /tmp/opencode/java/Hello.java
+c++ -std=c++20 -fPIC -shared -I"$hello" -I"$JAVA_HOME/include" \
+  -I"$JAVA_HOME/include/linux" /tmp/opencode/java/hello_jni.cpp \
+  /tmp/opencode/hello.o -o /tmp/opencode/java/libhello_jni.so
+printf 'import stone.hello.Hello;\npublic class Main { public static void main(String[] a) { if (Hello.hello_add(2,5)!=7) throw new RuntimeException(); } }\n' \
+  > /tmp/opencode/java/Main.java
+(cd /tmp/opencode/java && "$JAVA_HOME/bin/javac" -d . Hello.java Main.java \
+  && "$JAVA_HOME/bin/java" -Djava.library.path=. -cp . Main)
+```
+
+For NodeJS, generate a Node-API addon and load it with `require` (Node-API 8+):
+
+```sh
+mkdir -p /tmp/opencode/nodejs
+"$xb" --emit-nodejs "$hello/hello.xbind" > /tmp/opencode/nodejs/hello_node.cpp
+c++ -std=c++20 -shared -fPIC -I"$hello" -isystem /usr/include/node \
+  /tmp/opencode/nodejs/hello_node.cpp /tmp/opencode/hello.o \
+  -o /tmp/opencode/nodejs/hello.node
+node -e 'console.log(require("/tmp/opencode/nodejs/hello.node").hello_add(2, 5))'
+```
+
+The C strings, byte views and opaque handles exposed by these three backends
+are raw C pointers; the caller is responsible for nullability, mutability,
+encoding, and lifetime. Java opaques are unmanaged `long` values, NodeJS
+opaques are typed external handles, and `size_t` maps to a BigInt on NodeJS.
+
 IR schema version 1 preserves declaration order, sorted annotation keys,
 library/version/path, headers, stdlib and feature tags, target options and
 typedefs, function signatures and parameter annotations. The path records spec
 provenance; repeated invocations with the same path produce identical bytes.
 The IR is a spec IR, not a header AST. `--emit-check` emits `std::is_same_v`
 assertions against the included declarations, diagnosing missing symbols and
-return/parameter mismatches without linking. Generated Lua source includes the
-same assertions. Empty C surfaces (Firestone/Jiterati) cannot emit a Lua module.
+return/parameter mismatches without linking. The Lua, Python, Ruby and Tcl emitters
+include these assertions in their output. Inventory-only C surfaces cannot emit
+bindings.
 
 Generation writes source to stdout, diagnostics to stderr, and never emits a
 partial source on lowering failure. Exit codes: 0 success, 1 spec/lowering error,
-2 invalid command usage. Lua generation defaults to the source-tree map;
-set `XBIND_DATA_DIR=/prefix/share/xbind` for installed or relocated data. The
-C++ `emit_lua` API accepts an explicit data root.
+2 invalid command usage. The CLI looks for installed data relative to the
+executable before falling back to the configured install or source-tree path.
+Set `XBIND_DATA_DIR=/prefix/share/xbind` to override the root. The C++ emitter
+APIs accept an explicit data root.
 
 ## Validation regimen
 
@@ -257,12 +476,11 @@ lua5.4 -e 'package.path="tourchstone/xbind/lxbind/?.lua;"..package.path; local x
 ## Current limitations
 
 - Header parsing and source-span preservation are not implemented yet.
-- `compilers/` directories remain reserved; the working Lua emitter is
-  `xbind_codegen.cpp`. The other eight target emitters are not implemented.
+- `compilers/` directories remain reserved; emitters live in `xbind_codegen*.cpp`.
 - Enums explicitly mapped to integers work. Records, callbacks, automatic
   `T **` out-parameter/buffer marshalling and ownership-transfer wrappers do not.
 - `Yellowstone.xbind` requires out-string marshalling: signature checks pass,
-  but Lua emission fails explicitly instead of producing unsafe fake wrappers.
+  but the emitters reject this unsupported lowering.
 - `firestone/Firestone.xbind` is intentionally a header inventory because
   Firestone currently exposes C++ headers, not a stable extern-C surface.
 - `--dump-spec` remains the concise summary; use `--dump-ir` for annotations,

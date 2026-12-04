@@ -124,10 +124,12 @@ function M.validate_library(manifest)
   require_string(manifest.name, "library name")
   require_string(manifest.version, "library version")
   local supported = {D=true, Go=true, Java=true, Lua=true, NodeJS=true,
-                     OCaml=true, Python=true, Ruby=true, Rust=true}
+                     OCaml=true, Python=true, Ruby=true, Rust=true, SMLNJ=true,
+                     Crystal=true, Pascal=true, Tcl=true}
   local function options(value)
     for _, key in ipairs({"ownership", "range", "encoding", "direction",
-        "module", "package", "class", "addon", "library", "extension", "crate"}) do
+        "module", "package", "class", "addon", "library", "extension", "crate",
+        "abi", "calling_convention", "structure", "lib", "unit"}) do
       if value[key] ~= nil then require_string(value[key], key) end
     end
     if value.nullable ~= nil and type(value.nullable) ~= "boolean" then

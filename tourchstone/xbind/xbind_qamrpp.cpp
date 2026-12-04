@@ -429,8 +429,8 @@ std::vector<Function> function_array(Context &ctx, const ValuePtr &table) {
 Options read_options(Context& ctx, const ValuePtr& table) {
   Options result;
   for (const char* key : {"ownership", "range", "encoding", "direction",
-                         "module", "package", "class", "addon", "library",
-                         "extension", "crate"}) {
+                          "module", "package", "class", "addon", "library",
+                          "extension", "crate", "abi", "calling_convention", "structure", "lib", "unit"}) {
     auto v = raw_get(ctx, table, key);
     if (v && v->type != Value::NIL) result[key] = string_field(ctx, table, key, true);
   }

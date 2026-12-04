@@ -5,9 +5,9 @@ adapters and never duplicates their algorithms. The machine-readable registry
 is [../interop/PEBBLE_BINDINGS.yaml](../interop/PEBBLE_BINDINGS.yaml); this
 chapter explains the shape of a binding and the reasoning behind it.
 
-The repository-wide manifest [PEBBLES.yaml](../../../PEBBLES.yaml) records every
-Pebble's features, usages, examples, completion state and **creed**. Dynamo's
-own creed is *specification-first*: describe once, generate many. Bindings are
+The repository-wide [MANIFEST.yaml](../../../MANIFEST.yaml) records subsystem
+features, examples, completion state and tags. Dynamo's
+own principle is *specification-first*: describe once, generate many. Bindings are
 how that description reaches the rest of libstone.
 
 ## 5.1 What a binding is

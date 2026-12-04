@@ -5,9 +5,7 @@ local xbind = require("lxbind")
 -- callback-free query surface is bound: version, status strings, and the
 -- target inventory. xbind_resolve_spec (out-buffer) and xbind_check_layout
 -- (diagnostic callback) wait for buffer/callback IR. This spec is the
--- self-host check: if XBind cannot describe and regenerate its own queries
--- through the Lua emitter, the self-hosting slice is incomplete. Other targets
--- remain inventory-only, not implemented emitters.
+-- self-host check: executable tests regenerate XBind's own queries.
 return xbind.library {
   name = "dogfooding",
   version = "0.1.0",
@@ -24,6 +22,8 @@ return xbind.library {
     xbind.target("Python", { module = "dogfooding" }),
     xbind.target("Ruby", { extension = "dogfooding" }),
     xbind.target("Rust", { crate = "dogfooding_sys" }),
+    xbind.target("Pascal", { unit = "dogfooding" }),
+    xbind.target("Tcl", { package = "dogfooding" }),
   },
   typedefs = {
     xbind.typedef("xbind_status", "int", { range = "status" }),

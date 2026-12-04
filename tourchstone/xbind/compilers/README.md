@@ -15,6 +15,10 @@ Current target directories:
 - `Python.c` -> `dombind/dompybind`
 - `Ruby.c` -> `dombind/domrubybind`
 - `Rust.c` -> `dombind/domrustbind`
+- `SMLNJ.c` -> `dombind/domsmlnjbind`
+- `Crystal.c` -> `dombind/domcrystalbind`
+- `Pascal.c` -> `dombind/dompascalbind`
+- `Tcl.c` -> `dombind/domtclbind`
 
 The first backend should implement a small traceable pipeline:
 
@@ -23,10 +27,13 @@ The first backend should implement a small traceable pipeline:
 3. request DomBind primitives,
 4. emit source files plus a target-native smoke test.
 
-Current status: the directories are reserved. `../xbind_codegen.cpp` implements
-the JSON spec IR, compiler signature checks, and the working Lua emitter through
-DomLuaBind. `../tests/test_codegen.py` compiles and executes hello and self-binding
-modules. The other eight emitters are not implemented. Next steps:
+Current status: `../xbind_codegen.cpp` implements the JSON spec IR, compiler
+signature checks, and the Lua, Python and Ruby emitters through DomBind. The
+remaining targets (Crystal, D, Free Pascal, Go, Java, NodeJS, OCaml, Rust,
+SML/NJ, and Tcl) have dedicated files under `../xbind_codegen_*.cpp`. Every
+registered target has a working emitter; the code generation tests compile and
+run real native bindings (with SDK-dependent tests skipping when a toolchain is
+unavailable). Next steps:
 
 1. add header AST/source-span ingestion alongside the exact compiler checks;
 2. extend the same IR to additional target emitters;

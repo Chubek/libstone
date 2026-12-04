@@ -25,14 +25,41 @@ endif()
 run("${CMAKE_CTEST_COMMAND}" --test-dir "${WORK}/consumer"
     --output-on-failure ${ctest_config_arg})
 
-if(NOT EXISTS "${prefix}/${DATADIR}/xbind/typedefs/Lua-Default.sexpr")
-  message(FATAL_ERROR "XBind Lua data not installed")
-endif()
 set(cli "${prefix}/${BINDIR}/xbind${EXE_SUFFIX}")
 run("${cli}" --capabilities)
-execute_process(COMMAND "${CMAKE_COMMAND}" -E env --unset=XBIND_DATA_DIR
-    "${cli}" --emit-lua "${SOURCE}/examples/hello/hello.xbind"
-    RESULT_VARIABLE status OUTPUT_VARIABLE lua)
-if(NOT status STREQUAL "0" OR NOT lua MATCHES "luaopen_hello")
-  message(FATAL_ERROR "Installed CLI could not emit hello Lua bindings (${status})")
-endif()
+
+function(check_emitter target marker)
+  # Optional third argument overrides the installed typedef filename; "NodeJS"
+  # is registered with the map file "NodeJs-Default.sexpr".
+  set(typedef "${target}-Default.sexpr")
+  if(ARGC GREATER 2)
+    set(typedef "${ARGV2}")
+  endif()
+  string(TOLOWER "${target}" command)
+  if(NOT EXISTS "${prefix}/${DATADIR}/xbind/typedefs/${typedef}")
+    message(FATAL_ERROR "XBind ${target} data not installed: ${typedef}")
+  endif()
+  execute_process(COMMAND "${CMAKE_COMMAND}" -E env --unset=XBIND_DATA_DIR
+      "${cli}" "--emit-${command}" "${SOURCE}/examples/hello/hello.xbind"
+      RESULT_VARIABLE status OUTPUT_VARIABLE bindings)
+  if(NOT status STREQUAL "0" OR NOT bindings MATCHES "${marker}")
+    message(FATAL_ERROR "Installed CLI could not emit hello ${target} bindings (${status})")
+  endif()
+endfunction()
+
+check_emitter(Crystal "lib LibHello")
+check_emitter(D "extern\\(C\\)")
+check_emitter(Go "package hello")
+check_emitter(Java "jni\\.h")
+check_emitter(Lua "luaopen_hello")
+check_emitter(NodeJS "NAPI_MODULE" "NodeJs-Default.sexpr")
+check_emitter(OCaml "hello_add")
+check_emitter(Pascal "unit hello")
+check_emitter(Python "pymodule_define\\(hello")
+check_emitter(Ruby "Init_hello")
+check_emitter(Rust "extern \"C\"")
+check_emitter(SMLNJ "Hello")
+check_emitter(Tcl "Hello_Init")
+run("${cli}" --emit-java-class "${SOURCE}/examples/hello/hello.xbind")
+run("${cli}" --emit-ocaml-ml "${SOURCE}/examples/hello/hello.xbind")
+run("${cli}" --emit-smlnj-c "${SOURCE}/examples/hello/hello.xbind")

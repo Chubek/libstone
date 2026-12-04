@@ -1,0 +1,12 @@
+(xbind-typedefs
+  (target "SMLNJ")
+  (version "0.1.0")
+  (description "Default C-to-SML/NJ type map loaded before user overrides.")
+  (map (c "void") (native "unit") (direction "return"))
+  (map (c "bool") (native "bool"))
+  (map (c "_Bool") (native "bool"))
+  (map (c "int") (native "int"))
+  (map (c "unsigned int") (native "Word32.word"))
+  (map (c "double") (native "real"))
+  (map (c "const char *") (native "string") (ownership "borrowed"))
+)

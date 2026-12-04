@@ -10,7 +10,7 @@ int calls(const char* isa_dir) {
   size_t gpr = 0, fpr = 0;
   return dinv_isa_regcounts(DINV_ABI_SYSV_AMD64, isa_dir, &gpr, &fpr) != DINV_OK ||
          gpr == 0 || fpr == 0 ||
-         xbind_target_count() != 9 ||
+         xbind_target_count() != 13 ||
          dinv_type_size(&dinv_type_i32) != 4 ||
          archbfd_abi_version() != ARCHBFD_ABI_VERSION;
 }

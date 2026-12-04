@@ -1,9 +1,9 @@
 # XBind validation regimen
 
-The current suite implements the first executable slice: strict spec contracts,
-deterministic JSON IR, compiler-verified signatures and Lua/DomLuaBind generation.
-General header parsing, records, callbacks, buffers, automatic ownership and eight
-other language emitters remain explicitly incomplete.
+The current suite implements strict spec contracts, deterministic JSON IR,
+compiler-verified signatures, and native binding generation for all thirteen
+registered targets. General header parsing, records, callbacks, buffers,
+automatic ownership remain incomplete.
 
 ## Implemented acceptance gates
 
@@ -16,9 +16,13 @@ other language emitters remain explicitly incomplete.
 - Duplicate entries, sparse/keyed arrays, malformed constructor kinds, invalid
   nullability and nonempty unsupported modules fail explicitly.
 - Driver and loadable QaMRpp module share the same constructors/validator.
-- Lua defaults, library overrides and target overrides feed the real emitter.
-- Hello and self-binding modules compile through DomLuaBind and execute under
-  Lua 5.4; range, arity, type, nil and embedded-NUL failures are exercised.
+- Emitters apply defaults, library overrides and target overrides.
+- Hello and self-binding modules compile through DomBind and execute under
+  Lua 5.4, CPython and CRuby; range, arity, type, null and embedded-NUL cases are exercised.
+- Crystal, D, Free Pascal, Go, Java, NodeJS, OCaml, Rust, SML/NJ, and Tcl
+  bindings compile and run against the C fixture when their respective
+  toolchains are installed (Java, SML/NJ and other SDK-dependent cases skip
+  when the SDK is absent).
 - Unsupported lowering fails with empty stdout, never a partial/fake wrapper.
 
 The stages below retain the roadmap; their "checks to add" entries are not
@@ -32,13 +36,12 @@ Checks:
 
 - `xbind --check-layout <root>` succeeds.
 - `xbind --check-spec hello <root>/examples/hello` succeeds through QaMRpp.
-- `xbind --dump-spec Dogfooding <root>` succeeds and lists every backend.
+- `xbind --dump-spec Dogfooding <root>` succeeds and lists its selected backends.
 - `python tests/regimen.py --root <root> --cli <built-xbind>` succeeds.
 - Every supported target has a compiler directory, DomBind directory, and default
   typedef map.
 - `XFeats.schema.json` parses as JSON.
-- `examples/hello/hello.xbind` targets D, Go, Java, Lua, NodeJS, OCaml,
-  Python, Ruby, and Rust.
+- `examples/hello/hello.xbind` selects every registered target.
 
 ## Stage 1: Lua spec contract
 

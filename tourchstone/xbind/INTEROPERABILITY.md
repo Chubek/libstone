@@ -8,7 +8,7 @@ an export name, a symbol table entry, or an address.
 | Yellowstone qBFD / ArchBFD | Object or image bytes | Offline format, sections, symbols and mappings. qBFD supplies normalized image and linkage metadata to C++ consumers; ArchBFD is the separate stable application ABI. A linked virtual address, an RVA and a file offset are not interchangeable. |
 | Tourchstone dynload | Path, inspection/loading policy, export selector | Offline inspection or a native module handle. Inspection neither runs constructors nor returns callable pointers. Native resolution requires a compatible shared library and a live handle; the operating system performs loading. |
 | Tourchstone dyninvoke | Explicit signature, ABI, argument storage and native function address | ABI-specific layouts and, where supported, actual calls or closures. Layout success does not imply execution or closure support. Do not call addresses obtained from offline qBFD metadata. |
-| XBind | Trusted Lua manifest, declaration headers and optionally an offline image | Deterministic spec IR, export inventory and manifest-to-export mapping, compiler signature assertions, and direct-link Lua 5.4 glue. The other eight language targets are registered scaffolds, not emitters. |
+| XBind | Trusted Lua manifest, declaration headers and optionally an offline image | Deterministic spec IR, export inventory and manifest-to-export mapping, compiler signature assertions, and native bindings. |
 
 ## XBind workflow
 
@@ -18,7 +18,22 @@ xbind --discover libhello.so
 xbind --bind-ir libhello.so /path/to/hello.xbind
 xbind --emit-check /path/to/hello.xbind > check.cpp
 c++ -std=c++20 -fsyntax-only -I/path/to/headers check.cpp
+xbind --emit-crystal /path/to/hello.xbind > hello.cr
+xbind --emit-d /path/to/hello.xbind > hello.d
+xbind --emit-go /path/to/hello.xbind > hello.go
+xbind --emit-java /path/to/hello.xbind > hello_jni.cpp
+xbind --emit-java-class /path/to/hello.xbind > Hello.java
 xbind --emit-lua /path/to/hello.xbind > hello_lua.cpp
+xbind --emit-nodejs /path/to/hello.xbind > hello_node.cpp
+xbind --emit-ocaml /path/to/hello.xbind > hello_stubs.c
+xbind --emit-ocaml-ml /path/to/hello.xbind > hello.ml
+xbind --emit-pascal /path/to/hello.xbind > hello.pas
+xbind --emit-python /path/to/hello.xbind > hello_python.cpp
+xbind --emit-ruby /path/to/hello.xbind > hello_ruby.cpp
+xbind --emit-rust /path/to/hello.xbind > hello_sys.rs
+xbind --emit-smlnj /path/to/hello.xbind > hello.sml
+xbind --emit-smlnj-c /path/to/hello.xbind > hello_smlnj.c
+xbind --emit-tcl /path/to/hello.xbind > hello_tcl.cpp
 ```
 
 `--discover` inventories imports, exports and needed libraries without loading
@@ -40,13 +55,13 @@ The binding IR says `declared-unchecked` even when all export names match.
 Compile the emitted assertions with the target compiler to check exact pointer
 types against the actual headers, then link against the intended library. This
 does not independently prove the library implements those declarations. The
-export IR is a separate inspection artifact: the Lua backend compiles and links
-against headers and rejects raw name/version/ordinal overrides rather than ignoring
-them. It does not use dyninvoke, load an arbitrary binary by name, or support
+export IR is a separate inspection artifact: the emitters generate source to
+link against the intended library and reject raw name/version/ordinal overrides.
+They do not use dyninvoke, load an arbitrary binary by name, or support
 callbacks, variadics, records by value, automatic pointer lifetimes or out
-buffers. It supports the scalar subset, borrowed C strings and explicitly
-mapped opaque pointers. Compile emitted glue with the Lua 5.4 SDK and the
-DomLuaBind C API (`dombind/domluabind/generate.py`).
+buffers. They support scalars, borrowed C strings and explicitly mapped opaque
+pointers. See [the manual](MANUAL.md#ir-signature-checks-and-binding-generation)
+for SDK and DomBind build commands.
 Integer-mapped C enum inputs require values from the C enum's documented domain;
 the emitter does not derive an enum's valid values from its declaration.
 

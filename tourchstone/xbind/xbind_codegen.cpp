@@ -1,5 +1,8 @@
 #include "xbind_codegen.hpp"
+#include "xbind_codegen_common.hpp"
 #include "xbind_json.hpp"
+#include "xbind_native_runtime.hpp"
+#include "xbind.h"
 
 #include <algorithm>
 #include <cctype>
@@ -7,12 +10,13 @@
 #include <map>
 #include <sstream>
 #include <stdexcept>
+#include <string_view>
 
 namespace xbind::codegen {
 namespace {
 using namespace qamrpp;
 
-using detail::json_quote;
+using xbind::detail::json_quote;
 
 void options(std::ostream& out, const Options& values) {
   out << '{';
@@ -109,10 +113,30 @@ public:
     return result;
   }
 };
+} // namespace
 
-std::map<std::string, Typedef> lua_types(const Manifest& manifest, const std::string& root) {
-  std::ifstream file(root + "/typedefs/Lua-Default.sexpr");
-  if (!file) throw std::runtime_error("cannot read Lua default typedef map at " + root);
+namespace detail {
+using namespace qamrpp;
+
+const Target& require_target(const Manifest& manifest, std::string_view name) {
+  auto target = std::find_if(manifest.target_options.begin(), manifest.target_options.end(),
+                             [&](const Target& t) { return t.name == name; });
+  if (target == manifest.target_options.end())
+    throw std::runtime_error("spec does not select " + std::string(name));
+  return *target;
+}
+
+std::map<std::string, Typedef> target_types(const Manifest& manifest, const Target& selected,
+                                          const std::string& root) {
+  const auto& name = selected.name;
+  // The canonical typedef filename comes from the target registry: some names
+  // (e.g. "NodeJS") differ in case from their map file ("NodeJs-Default.sexpr").
+  const auto* info = ::xbind_find_target(name.c_str());
+  const std::string relative = info && info->typedef_file ? info->typedef_file
+                                                          : "typedefs/" + name + "-Default.sexpr";
+  const auto path = root + "/" + relative;
+  std::ifstream file(path);
+  if (!file) throw std::runtime_error("cannot read default typedef map at " + path);
   std::ostringstream contents;
   contents << file.rdbuf();
   auto tree = SexpReader(contents.str()).read();
@@ -125,8 +149,8 @@ std::map<std::string, Typedef> lua_types(const Manifest& manifest, const std::st
     if (!node.list || node.children.empty()) throw std::runtime_error("invalid typedef entry");
     const auto& tag = node.children[0].atom;
     if (tag == "target") {
-      if (node.children.size() != 2 || node.children[1].atom != "Lua" || target)
-        throw std::runtime_error("invalid Lua typedef target");
+      if (node.children.size() != 2 || node.children[1].atom != name || target)
+        throw std::runtime_error("invalid " + name + " typedef target");
       target = true;
     } else if (tag == "map") {
       Options fields;
@@ -143,18 +167,57 @@ std::map<std::string, Typedef> lua_types(const Manifest& manifest, const std::st
       throw std::runtime_error("unknown typedef form: " + tag);
     }
   }
-  if (!target) throw std::runtime_error("missing Lua typedef target");
+  if (!target) throw std::runtime_error("missing " + name + " typedef target");
   for (const auto& type : manifest.typedefs) result[type.c_type] = type;
-  auto lua = std::find_if(manifest.target_options.begin(), manifest.target_options.end(),
-                         [](const Target& t) { return t.name == "Lua"; });
-  if (lua == manifest.target_options.end()) throw std::runtime_error("spec does not select Lua");
-  for (const auto& type : lua->typedefs) result[type.c_type] = type;
+  for (const auto& type : selected.typedefs) result[type.c_type] = type;
   return result;
 }
 
 std::string option(const Options& opts, const std::string& key) {
   auto it = opts.find(key);
   return it == opts.end() ? "" : it->second;
+}
+
+void check_direct_link(const Manifest& m, const std::string& target) {
+  if (m.functions.empty()) throw std::runtime_error("inventory-only spec has no C functions to emit");
+  for (const auto& f : m.functions)
+    if (f.options.count("symbol") || f.options.count("symbol_version") ||
+        f.options.count("symbol_ordinal"))
+      throw std::runtime_error("direct-link " + target + " glue does not support binary symbol overrides: " + f.name);
+}
+
+void check_c_abi(const Manifest& manifest, const Target& target) {
+  const auto check = [&](const Options& options) {
+    for (const char* key : {"abi", "calling_convention"}) {
+      const auto abi = option(options, key);
+      if (!abi.empty() && abi != "C" && abi != "c")
+        throw std::runtime_error(target.name + " direct-link bindings require the C ABI: " + abi);
+    }
+  };
+  check(target.options);
+  for (const auto& function : manifest.functions) check(function.options);
+}
+} // namespace detail
+
+namespace {
+using detail::check_direct_link;
+using detail::option;
+using detail::require_target;
+using detail::target_types;
+
+std::string cpp_type(const std::string& c_type) {
+  // C headers normally expose C99's _Bool as bool to their C++ consumers.
+  std::string result;
+  size_t start = 0;
+  while (start < c_type.size()) {
+    auto end = c_type.find_first_of(" \t\r\n\f\v*", start);
+    auto word = c_type.substr(start, end - start);
+    result += word == "_Bool" ? "bool" : word;
+    if (end == std::string::npos) break;
+    result += c_type[end];
+    start = end + 1;
+  }
+  return result;
 }
 } // namespace
 
@@ -200,10 +263,10 @@ std::string emit_check(const qamrpp::Manifest& m) {
   out << "// Generated by XBind: compile as C++20; no link step required.\n#include <type_traits>\n";
   for (const auto& header : m.headers) out << "#include " << json_quote(header) << '\n';
   for (const auto& f : m.functions) {
-    out << "static_assert(std::is_same_v<decltype(&" << f.name << "), " << f.returns << " (*)(";
+    out << "static_assert(std::is_same_v<decltype(&" << f.name << "), " << cpp_type(f.returns) << " (*)(";
     for (size_t i = 0; i < f.params.size(); ++i) {
       if (i) out << ", ";
-      out << f.params[i].c_type;
+      out << cpp_type(f.params[i].c_type);
     }
     out << ")>, \"XBind signature mismatch: " << f.name << "\");\n";
   }
@@ -211,15 +274,10 @@ std::string emit_check(const qamrpp::Manifest& m) {
 }
 
 std::string emit_lua(const qamrpp::Manifest& m, const std::string& root) {
-  if (m.functions.empty()) throw std::runtime_error("inventory-only spec has no C functions to emit");
-  for (const auto& f : m.functions)
-    if (f.options.count("symbol") || f.options.count("symbol_version") ||
-        f.options.count("symbol_ordinal"))
-      throw std::runtime_error("direct-link Lua glue does not support binary symbol overrides: " + f.name);
-  auto types = lua_types(m, root);
-  auto target = std::find_if(m.target_options.begin(), m.target_options.end(),
-                            [](const qamrpp::Target& t) { return t.name == "Lua"; });
-  auto module = option(target->options, "module");
+  check_direct_link(m, "Lua");
+  const auto& target = require_target(m, "Lua");
+  auto types = target_types(m, target, root);
+  auto module = option(target.options, "module");
   if (module.empty()) module = m.name;
   if (module.empty() || (!std::isalpha(static_cast<unsigned char>(module[0])) && module[0] != '_') ||
       module.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != std::string::npos)
@@ -347,5 +405,134 @@ template<class T> void xb_push_integer(lua_State* L, T value) {
     out << "  lua_pushcfunction(L, xb_fn_" << i << "); luatable_set(L, -2, " << json_quote(m.functions[i].name) << ");\n";
   out << "  return 1;\n}\n";
   return out.str();
+}
+
+namespace {
+std::string emit_native(const Manifest& m, const std::string& root, bool python) {
+  const std::string name = python ? "Python" : "Ruby";
+  check_direct_link(m, name);
+  const auto& target = require_target(m, name);
+  const auto types = target_types(m, target, root);
+  auto module = option(target.options, python ? "module" : "extension");
+  if (module.empty()) module = m.name;
+  const std::string letters = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+  if (module.empty() || (letters.find(module[0]) == std::string::npos && (!python || module[0] != '_')) ||
+      module.find_first_not_of(letters + "0123456789_") != std::string::npos)
+    throw std::runtime_error(name + " module name is not a valid extension identifier: " + module);
+
+  auto lower = [&](const std::string& c, const Options& overrides, bool returning) {
+    auto it = types.find(c);
+    if (it == types.end()) throw std::runtime_error("unmapped " + name + " type: " + c);
+    auto opts = it->second.options;
+    for (const auto& [key, value] : overrides) opts[key] = value;
+    auto native = it->second.native_type;
+    if (native == "int" || (!python && native == "Integer")) native = "integer";
+    if (native == (python ? "float" : "Float")) native = "number";
+    if (native == (python ? "bool" : "true_or_false")) native = "boolean";
+    if (native == (python ? "str" : "String")) native = "string";
+    if (native == "opaque" || native == (python ? "capsule" : "Data")) native = "pointer";
+    if (native == (python ? "None" : "nil")) native = "void";
+
+    const auto ownership = option(opts, "ownership");
+    const auto direction = option(opts, "direction");
+    if (ownership == "out_string" || (!direction.empty() && direction != (returning ? "return" : "in")))
+      throw std::runtime_error(name + " out-buffer or direction lowering is not supported: " + c);
+    if (native == "void" && (c != "void" || !returning))
+      throw std::runtime_error(name + " void mapping requires a void return: " + c);
+    if (native == "string" && (c != "const char *" || ownership != "borrowed"))
+      throw std::runtime_error(name + " strings require borrowed const char *: " + c);
+    if (native == "pointer" && (c.find('*') == std::string::npos ||
+                               (ownership != "borrowed" && ownership != "opaque")))
+      throw std::runtime_error(name + " opaque mapping requires a borrowed or unmanaged pointer: " + c);
+    if (native != "void" && native != "integer" && native != "number" &&
+        native != "boolean" && native != "string" && native != "pointer")
+      throw std::runtime_error("unsupported " + name + " native type: " + native);
+    return std::pair{native, option(opts, "nullable") == "true"};
+  };
+
+  std::ostringstream out;
+  out << (python ? "#include <dompybind/capi.h>\n" : "#include <domrubybind/capi.h>\n")
+      << emit_check(m) << xbind::detail::native_common
+      << (python ? xbind::detail::python_runtime : xbind::detail::ruby_runtime)
+      << "namespace xb_generated {\n";
+  for (size_t i = 0; i < m.functions.size(); ++i) {
+    const auto& f = m.functions[i];
+    if (python) {
+      out << "static PyObject* fn_" << i << "(PyObject*, PyObject* args) {\n"
+          << "  if (PyTuple_GET_SIZE(args) != " << f.params.size() << ") {\n"
+          << "    PyErr_SetString(PyExc_TypeError, \"expected " << f.params.size() << " arguments\");\n"
+          << "    return nullptr;\n  }\n";
+    } else {
+      out << "static VALUE fn_" << i << "(int argc, VALUE* " << (f.params.empty() ? "" : "argv")
+          << ", VALUE) {\n  rb_check_arity(argc, " << f.params.size() << ", " << f.params.size() << ");\n";
+    }
+
+    std::vector<size_t> ruby_strings;
+    for (size_t j = 0; j < f.params.size(); ++j) {
+      const auto& p = f.params[j];
+      auto [native, nullable] = lower(p.c_type, p.options, false);
+      out << "  auto p" << j << " = xb_get_" << native;
+      if (native != "string") out << '<' << cpp_type(p.c_type) << '>';
+      if (python) out << "(PyTuple_GET_ITEM(args, " << j << ')';
+      else out << "(argv[" << j << ']';
+      if (native == "string" || native == "pointer") out << (nullable ? ", true" : ", false");
+      if (python && native == "pointer") out << ", " << json_quote(module + ":" + p.c_type);
+      out << ");\n";
+      if (python) out << "  if (PyErr_Occurred()) return nullptr;\n";
+      else if (native == "string") ruby_strings.push_back(j);
+    }
+    const auto native = lower(f.returns, f.options, true).first;
+    out << "  ";
+    if (native != "void") out << "auto result = ";
+    out << "::" << f.name << '(';
+    for (size_t j = 0; j < f.params.size(); ++j) {
+      if (j) out << ", ";
+      const bool ruby_string = std::binary_search(ruby_strings.begin(), ruby_strings.end(), j);
+      if (ruby_string) out << "xb_string_data(";
+      out << 'p' << j;
+      if (ruby_string) out << ')';
+    }
+    out << ");\n";
+    if (native != "void") {
+      out << "  auto converted = xb_put_" << native << "(result";
+      if (python && native == "pointer") out << ", " << json_quote(module + ":" + f.returns);
+      out << ");\n";
+    }
+    // Keep roots alive through result conversion: a borrowed result may
+    // point into one of the arguments.
+    for (size_t j : ruby_strings) out << "  RB_GC_GUARD(p" << j << ");\n";
+    if (native == "void") out << "  return " << (python ? "Py_NewRef(Py_None)" : "Qnil") << ";\n";
+    else out << "  return converted;\n";
+    out << "}\n";
+  }
+  if (python) {
+    out << "static PyMethodDef methods[] = {\n";
+    for (size_t i = 0; i < m.functions.size(); ++i)
+      out << "  {" << json_quote(m.functions[i].name) << ", fn_" << i << ", METH_VARARGS, nullptr},\n";
+    out << "  {nullptr, nullptr, 0, nullptr}\n};\n";
+  }
+  out << "} // namespace xb_generated\n} // namespace\n";
+  if (python) {
+    out << "pymodule_define(" << module << ", nullptr, xb_generated::methods)\n";
+  } else {
+    auto constant = module;
+    constant[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(constant[0])));
+    out << "extern \"C\" {\nRUBY_FUNC_EXPORTED void Init_" << module << "() {\n"
+        << "  VALUE mod = rubymodule_new(" << json_quote(constant) << ");\n";
+    for (size_t i = 0; i < m.functions.size(); ++i)
+      out << "  rubymodule_function(mod, " << json_quote(m.functions[i].name)
+          << ", xb_generated::fn_" << i << ");\n";
+    out << "}\n}\n";
+  }
+  return out.str();
+}
+} // namespace
+
+std::string emit_python(const qamrpp::Manifest& m, const std::string& root) {
+  return emit_native(m, root, true);
+}
+
+std::string emit_ruby(const qamrpp::Manifest& m, const std::string& root) {
+  return emit_native(m, root, false);
 }
 } // namespace xbind::codegen

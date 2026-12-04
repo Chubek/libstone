@@ -5,8 +5,8 @@ another Pebble, Dynamo uses that meaning.
 
 | Term | Meaning in Dynamo |
 | --- | --- |
-| **Pebble** | A top-level libstone subsystem; the root directories ending in `stone`. See [PEBBLES.yaml](../../../PEBBLES.yaml). |
-| **Creed** | A Pebble's governing commitment — the invariant it will not trade away for convenience. Used to group Pebbles in the manifest. |
+| **Pebble** | A top-level libstone subsystem; the root directories ending in `stone`. See [MANIFEST.yaml](../../../MANIFEST.yaml). |
+| **Creed** | A Pebble's governing commitment — the invariant it will not trade away for convenience, recorded as a `principle` tag in the manifest. |
 | **Control plane** | The IR: its shape, operations and semantics, written as CCAMR Lua facet scripts plus a `Dynamo.toml` declaration. |
 | **Data plane** | The contracts that drive what is done with an IR. |
 | **Contract** | A schema-governed document: JSON, YAML, CSV, S-expression or SQLite. |

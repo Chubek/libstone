@@ -1,6 +1,6 @@
 local xbind = require("lxbind")
 
--- hello fixture: compiled and executed through the Lua/DomLuaBind emitter.
+-- Hello fixture used by the executable binding generator tests.
 -- Targets every supported backend so the all-target smoke matrix has a
 -- trivial first row. C types are intentionally limited to the default
 -- typedef maps (int/double/string) so no per-target override is needed
@@ -21,6 +21,10 @@ return xbind.library {
     xbind.target("Python", { module = "hello" }),
     xbind.target("Ruby", { extension = "hello" }),
     xbind.target("Rust", { crate = "hello_sys" }),
+    xbind.target("SMLNJ", { structure = "Hello" }),
+    xbind.target("Crystal", { lib = "LibHello" }),
+    xbind.target("Pascal", { unit = "hello" }),
+    xbind.target("Tcl", { package = "hello" }),
   },
   typedefs = {
     xbind.typedef("const char *", "string", { ownership = "borrowed" }),
