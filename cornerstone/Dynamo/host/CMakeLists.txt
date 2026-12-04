@@ -30,6 +30,7 @@ if(NOT TARGET blackstone)
 endif()
 
 add_library(ldynamo STATIC
+  src/embed.cpp
   src/ccamr_ingest.cpp
   src/documentation.cpp
   src/emit_c11.cpp
@@ -108,6 +109,10 @@ add_custom_target(dynamo ALL
 
 if(BUILD_TESTING)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
+  add_executable(dynamo-embed-test tests/embed_test.c)
+  target_link_libraries(dynamo-embed-test PRIVATE ldynamo)
+  set_target_properties(dynamo-embed-test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES)
+  add_test(NAME dynamo.embed COMMAND dynamo-embed-test)
   set(linear_example "${CMAKE_CURRENT_SOURCE_DIR}/../examples/01-linear-3ac")
 
   set(graphical_example "${CMAKE_CURRENT_SOURCE_DIR}/../examples/02-graphical-ssa")
