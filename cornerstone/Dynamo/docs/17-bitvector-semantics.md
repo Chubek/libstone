@@ -27,11 +27,11 @@ where it is produced, so no value ever carries bits above its own width.
 - `ow = max(arg0.width, arg1.width)` for the ten comparison operators, whose
   result is a 1-bit predicate (§3).
 
-The expression constructors (`e_bin`) set a binary node's width to
-`max(arg0.width, arg1.width)`, so for a well-formed node both definitions agree
-for arithmetic as well. Operands are reduced modulo `2^ow` before the operation
-and results modulo `2^ow` after it. Operands of *different* widths are defined
-behaviour, not an error (§13).
+`e_bin` defaults the result width to `max(arg0.width, arg1.width)`. When an
+arithmetic, bitwise, shift or division node explicitly declares a different
+width in the supported range, that declared width still determines `ow`.
+Operands are reduced modulo `2^ow` before the operation and non-comparison
+results modulo `2^ow` after it. Mixed-width operands are defined (§13).
 
 ## 2. Arithmetic and bitwise (modular, UB-free)
 
@@ -226,9 +226,8 @@ produced.
   `2^w x 2^w` operand pairs, and every unary table covers all `2^w` operands.
   Widths 3 and 4 are included precisely because they expose carry/borrow chains,
   sign-bit behaviour and the `min_w / -1` case that a 1- or 2-bit table cannot.
-* All binary operators use the **operation width** `ow = max(arg0.width,
-  arg1.width)` (§2, §3, §13); for these tables both operands have width `w`, so
-  `ow = w`.
+* These tables use operands of width `w` and the default operation width
+  `ow = w` (§1 and §13).
 * Operands are reduced modulo `2^w` before the operation and results are reduced
   modulo `2^w` after it (§1, §2).
 * Comparison tables show the 1-bit predicate; when the node's declared result
@@ -1703,13 +1702,19 @@ The same predicates at 16/32/64 follow from §3 with `w` replaced; signedness af
 
 ## 13. Mixed-width operands (normative tie-break)
 
-For a binary node with operand declarations of different widths the **operation width** is `ow = max(arg0.width, arg1.width)`; both operand bit patterns are reduced modulo `2^ow` before the operation. Consequences, all normative:
+The operation-width rules in §1 apply to mixed-width operands. Comparisons use
+the wider operand's width. Other binary operations use the node's declared width,
+which defaults to the wider operand's width when constructed with `e_bin`.
+Both operand bit patterns are reduced modulo `2^ow` before the operation.
 
-* The narrower operand is **zero**-extended to `ow` (masking), never sign-extended. Signedness enters only inside `slt/sle/sgt/sge` and `sdiv/srem`/`ashr`, which sign-extend from `ow`.
+* Operands narrower than `ow` are **zero**-extended; wider operands are truncated.
+  Signed comparisons, signed division and remainder, and `ashr` interpret the
+  resulting bit pattern as signed at `ow`.
 * A shift's width `w` is `ow`, i.e. the *node* width, not necessarily the shifted operand's own declared width.
-* Conversion nodes (`zext/sext/trunc/bitcast`) are the explicit way to change an operand's width; they are the only ops with an independent result width.
+* Use conversion nodes (`zext/sext/trunc/bitcast`) to express standalone width
+  changes, especially sign extension before a signed operation.
 
-Illustration with `arg0: i8`, `arg1: i16` (`ow = 16`):
+Illustration with `arg0: i8`, `arg1: i16` and the default operation width of 16:
 
 | `a` (i8) | `b` (i16) | eq | ne | ult | slt | `add`@16 | `shl`@16 |
 |---|---|---|---|---|---|---|---|

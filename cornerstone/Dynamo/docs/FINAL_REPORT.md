@@ -4,11 +4,9 @@ Date: 2026-12-03. Run id: `run-20261203-090625-1460716`.
 Baseline: `master` @ `21195f7c8`. Frozen-foundation commit: `6ff5ee9ea`.
 Integration: all 12 agent branches merged with **zero conflicts**.
 
-> **Reading note.** §4, §8 and §9 record the CTest/check counts of their own
-> rounds (51/51, 57/57, 59/59). They were accurate then and are kept as history.
-> The **current** tree state, including what is demonstrated, merely documented
-> and still open after the corrective round, is **§10** — read it first if you
-> only read one section.
+> **Reading note.** This report records the original and corrective rounds.
+> [STATUS.md](STATUS.md) supersedes §10 for current scope and tests after the
+> W13–W18 and embedding ABI merges.
 
 ## 1. What was requested
 

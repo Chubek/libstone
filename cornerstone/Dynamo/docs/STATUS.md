@@ -16,11 +16,9 @@ evidence is in [FINAL_REPORT.md](FINAL_REPORT.md) §10 and per-facet status in
 [IMPLEMENTATION_MATRIX.md](IMPLEMENTATION_MATRIX.md).
 
 **Measured in this tree** (fresh `cmake` configure + build, then `ctest`):
-**71 CTest targets, 71 pass, 0 fail**. `dynamo.bench-cli` validates the Mahak
-profile but performs no measurement (benchmarking stays opt-in); in a sparse
-worktree without the `moonstone` sibling it is environment-blocked, not a code
-failure. Every corrective-round test below is also clean under
-`-fsanitize=address,undefined`.
+**75 CTest targets, 75 pass, 0 fail**. `dynamo.bench-cli` validates the Mahak
+profile without measuring. The separate opt-in measurement is recorded in
+[20-benchmark-evidence.md](20-benchmark-evidence.md).
 
 **DEMONSTRATED** (compiled test in this tree; counts recorded):
 
@@ -29,11 +27,13 @@ failure. Every corrective-round test below is also clean under
 | Parallel write capture (D-1): explicit `write_log`, conflict traps, pre-state preserved, nothing logged | `dynamo.agent.exec_contract_test` — `PASS=136`, 59 obligations (54 normative + 5 interpretation), `conform=59 known_defect=0`, 3 former waivers asserted conforming, 3 mutant evaluators rejected |
 | `Freeze` cannot launder a trap or budget exhaustion | obligations `freeze.does-not-launder-trap`, `freeze.does-not-launder-div0`, `freeze.does-not-launder-budget`, `freeze.in-child-no-launder`; oracle probes `W03-D3a/D3b` now agree |
 | `max_call_depth` bounds recursion, not AST depth | obligations `call.deep-nesting-not-recursion`, `call.recursion-bounded`, `call.recursion-within-depth`; oracle probes `W03-D1a/D2a` now agree |
-| Legacy pipeline authorization fails closed (defect F-1) | `dynamo.agent.pipeline_authorization_test` — `PASS=67`; forged, self-hashed, unrelated and under-domained certificates refused; `integration_demo` asserts the refusal |
+| Legacy pipeline authorization fails closed (defect F-1) | `dynamo.agent.pipeline_authorization_test` refuses forged, self-hashed, unrelated and under-domained certificates; `integration_demo` asserts the refusal |
 | SMT encoder matches docs/17 (comparison width, `sext`, saturating shifts, non-zero `Select`, division definedness) | `dynamo.agent.proof_backend_test` — `141/141` checks, 17 real z3 runs (16 `unsat`: 12 proved-validity + 4 conditional; 1 `sat` refutation control) |
-| Certificates must replay; self-hash is metadata | `dynamo.agent.certificate_replay_test` — `54/54`; forged verdict, recomputed-hash forgery, wrong obligation, tampered rule, 64-bit `domain_too_large` and the v1 self-hash document refused; 128 rule/width points re-derived |
-| Strict, replay-bound pipeline authorization | `dynamo.pipeline-strict/v1` path in the same 67 checks (untyped dependency, type disagreement, multi-producer, stale provenance, out-of-bound domain refused) |
-| Independent normative oracle (does not call `sem::eval`) | `dynamo.agent.oracle_crosscheck_test` — 35 254 cases, 0 mismatches, 7/9 probes agree, 10 z3 discharges + 1 sat control |
+| Certificates must replay; self-hash is metadata | `dynamo.agent.certificate_replay_test` — `63/63`; forged verdicts refused and unchecked wide rules return `Unknown` by default |
+| Strict pipeline authorization | `dynamo.agent.strict_example_test` exercises term replay; `dynamo.agent.pipeline_authorization_test` also checks the exact bytes of restricted SysV AMD64 bodies and refuses unrelated stage outputs |
+| Independent normative oracle (does not call `sem::eval`) | `dynamo.agent.oracle_crosscheck_test --strict` — 35,311 cases, 0 mismatches, 9/9 probes agree, 10 Z3 discharges + 1 `sat` control |
+| Straight-line lifting and payload verification | `dynamo.agent.program_lifting_test` checks slot-stack to linear translation in one model; `dynamo.agent.payload_verification_test` checks the native affine subset |
+| C embedding | `dynamo.embed` exercises the versioned static `ldynamo` ABI from a C consumer |
 | Normative tables + independent reference | docs/17 §11–§14 + Appendix A; `dynamo.agent.semantic_vectors_test` — `PASS=99`, ~2.29 M `eval`-vs-`bitvec_ref` cross-checks |
 | Canonical consolidation bridge (declarations, CCAMR projection, SSA, register/stack VM) | `dynamo.agent.bridge_test` — 119 checks; unbound/renamed/mistyped declarations rejected explicitly |
 | Whole-program lowering Forge→Mirth→StackVM with executable evidence | `dynamo.agent.program_lowering_test` — 75 checks; 8/8 sampled inputs per hop; a corrupted `add→sub` is refuted by the sampler |
@@ -42,7 +42,7 @@ failure. Every corrective-round test below is also clean under
 | Public driver end-to-end acceptance | `dynamo.execute-cli` — `dynamo execute` runs the Forge facet project through ingest/analyze/rewrite/prove/synthesize/lower; a missing project fails closed |
 | Adversarial audit with a non-vacuity discipline | `dynamo.agent.adversarial_test` — 167 guards, 0 holes; 1600/1600 encoder-vs-evaluator definedness and 1457/1457 value agreement, z3-confirmed; certificate forgery and strict-pipeline refusals |
 
-**DOCUMENTED only** (no executable evidence in this tree): native/machine-code
+**DOCUMENTED only** (no executable evidence in this tree): general native lifting
 and object decoding (see [16-binary-lifting-and-lowering-scope.md](16-binary-lifting-and-lowering-scope.md));
 facet Lua files and data-plane contracts as declarative companions; Pebble trust
 levels in [../interop/PEBBLE_BINDINGS.yaml](../interop/PEBBLE_BINDINGS.yaml);
@@ -51,19 +51,15 @@ principle.
 
 **OPEN** (known, not fixed here — not claimed as done):
 
-1. **Replay is bounded.** Metavariable product ≤ 2^16; strict pipelines cap at
-   `kMaxDomainBits = 20`/`kMaxDomainVars = 4`; 64-bit rule soundness is
-   `machine_checked == false` or refused.
-2. **Strict pipeline format only.** Both example pipelines use the legacy
-   `dynamo.pipeline/v1` and declare `requires`, so the legacy executor refuses
-   them by design; no example ships a strict document yet. The public
-   `dynamo execute` verb does not route through the legacy executor.
+1. **Term replay is bounded.** Metavariable product ≤ 2^16; strict term replay
+   caps at 20 bits and 4 variables. Wide rule use can require an explicitly
+   trusted SMT checker, whose result is not machine-checked proof evidence.
+2. **The CLI does not execute strict pipelines.** The
+   [strict example](../examples/13-strict-pipeline/README.md) runs via the C++
+   API. Wave and Forge retain their legacy schedules.
 3. **Widths 9–63 are boundary-tested, not exhaustive**; widths 1–8 are
    exhaustive, 8/16/32/64 add fixed-seed sweeps.
-4. **Two oracle divergences** remain on hand-built *ill-formed* nodes whose node
-   width is narrower than an operand width (`Shl`/`AShr`); `e_bin` never builds
-   them, and docs/17 §5 fixes the operation-width rule for well-formed nodes.
-5. **Bounded evidence is never a proof.** Sampled execution, the oracle corpus,
+4. **Bounded evidence is never a proof.** Sampled execution, the oracle corpus,
    the reference cross-checks and the z3 identities are evidence (or
    finite-identity proofs), not universal equivalence.
 
@@ -73,8 +69,8 @@ This revision adds a **second, additive path** on top of the driver described
 above. It is exposed through the header-only C++ library, a standalone CTest
 suite, and one NEW additive driver verb `dynamo semantic <FILE.sem.json>` (W1);
 the legacy driver verbs are unchanged. The new engines **are compiled and
-executed in this checkout**: the corrective-round tree has 71 CTest targets, all
-passing here, all corrective-round tests ASan/UBSan-clean, and the
+executed in this checkout**: the merged tree has 75 CTest targets, all
+passing here, and the
 cross-engine `integration_demo` passes 40/40 checks. A second fix round
 (W1–W3) closed the previously-open
 driver-reachability, proof-solver, synthesis-verifier, bidirectional-lifting and
@@ -114,9 +110,9 @@ the corrective-round numbers above. See
   mixed-width replacements insert an explicit `Zext` or are declined.
 - **Integration is complete and verified (post-merge, by A00).** The cross-engine
   `integration_demo.cpp` drives every facet over the `wave` dialect and proves
-  the `wave -> threeaddr` lowering; the full `ctest` (**71 of 71 targets**) and
-  a sanitizer pass over the corrective-round tests have been run on the merged
-  tree. Evidence in [FINAL_REPORT.md](FINAL_REPORT.md) §10. The verified-lowering
+  the `wave -> threeaddr` lowering. The full `ctest` suite passes
+  (**75 of 75 targets**). Earlier corrective-round evidence is in
+  [FINAL_REPORT.md](FINAL_REPORT.md) §10. The verified-lowering
   claim is limited to width-preserving rules and the shipped same-width fixtures.
 
 The pre-existing driver verbs (`init/check/build/facet/verify/doc/bench`) are

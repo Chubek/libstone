@@ -27,6 +27,7 @@ schema-governed contracts and a README that says which Pebbles it binds to.
 | 10 | [10-forge-ir](10-forge-ir/README.md) | `forge` (custom) | analysis, rewrite, proof, synthesis | The sizable **Forge** core IR: a 34-operation typed integer core defined by one public declaration, driven by every facet engine. |
 | 11 | [11-forge-facets](11-forge-facets/README.md) | `forgeopt` (custom) | analysis, rewrite, proof, synthesis, pipeline | The Forge **data plane**: five schema-governed facet + pipeline contracts, including an executed dependency-aware schedule. |
 | 12 | [12-forge-lowering](12-forge-lowering/README.md) | `forgelower` (custom) | analysis, rewrite, proof, synthesis | The Forge **three-level IR stack** (graph/SSA → linear → stack VM) with typed lowering contracts, proof-grade certificates and a bidirectional lift round trip. |
+| 13 | [13-strict-pipeline](13-strict-pipeline/README.md) | bit-vector expressions | rewrite, proof | C++ host example that replays a bound certificate and refuses to publish an unproved target. |
 
 ## The Forge worked project (examples 10–12)
 

@@ -26,6 +26,8 @@ and what remains planned.
 | 17 | [17-bitvector-semantics.md](17-bitvector-semantics.md) | **Normative** bit-vector and execution semantics, with exhaustive tables. |
 | 18 | [18-execution-contract.md](18-execution-contract.md) | The execution contract: Parallel, undefinedness, traps, budget. |
 | 19 | [19-corrective-round.md](19-corrective-round.md) | What this corrective round fixed, and the evidence for it. |
+| — | [Dynamo embedding C ABI v1](20-embedding-c-abi.md) | How can a C host build and inspect a model and verify SSA structure? |
+| — | [Mahak benchmark evidence](20-benchmark-evidence.md) | What did the opt-in stack-VM measurement exercise? |
 | — | [STATUS.md](STATUS.md) | What exists, what is planned, what is open? |
 | — | [GLOSSARY.md](GLOSSARY.md) | What do the shared terms mean? |
 

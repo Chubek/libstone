@@ -83,6 +83,9 @@ set(DYNAMO_AGENT_TESTS
   orchestration_test  # corrective round
   program_lowering_test  # corrective round
   adversarial_test  # corrective round
+  payload_verification_test
+  program_lifting_test
+  strict_example_test
 )
 
 # A00 post-merge finalization: the demonstrations and the W1/W3 tests read the
@@ -121,9 +124,15 @@ if(BUILD_TESTING)
         target_compile_definitions(${_stem} PRIVATE
           DYNAMO_EXAMPLE_DIR="${_dynamo_example_dir}"
           DYNAMO_EXAMPLES_DIR="${_dynamo_examples_root}")
-        if(_stem STREQUAL "forge_examples_test" OR _stem STREQUAL "orchestration_test")
+        if(_stem STREQUAL "forge_examples_test" OR _stem STREQUAL "orchestration_test"
+           OR _stem STREQUAL "program_lifting_test")
           add_test(NAME dynamo.agent.${_stem}
                    COMMAND ${_stem} "${_dynamo_examples_root}")
+        elseif(_stem STREQUAL "strict_example_test")
+          add_test(NAME dynamo.agent.${_stem}
+                   COMMAND ${_stem} "${_dynamo_examples_root}/13-strict-pipeline/pipeline.json")
+        elseif(_stem STREQUAL "oracle_crosscheck_test")
+          add_test(NAME dynamo.agent.${_stem} COMMAND ${_stem} --strict)
         elseif(_stem IN_LIST _dynamo_example_stems)
           add_test(NAME dynamo.agent.${_stem}
                    COMMAND ${_stem} "${_dynamo_example_dir}")

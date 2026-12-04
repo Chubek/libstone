@@ -25,11 +25,8 @@
 // (0,0), (1,0) or (0,1), by subtraction in that ring. Unsupported inputs are
 // unknown, not proofs or disproofs.
 //
-// This header is not wired into the strict pipeline. An integrator must pass
-// the actual source and target executable bodies, enforce the above contract,
-// reject all other artifact types and semantics-only fallbacks, and publish
-// exactly the immutable snapshot that was checked (not a mutable buffer,
-// stale hash, relocation, object, different entry point or later compilation).
+// Integrators must pass the actual source and target executable bodies,
+// enforce the above contract, and use the exact checked snapshots.
 
 #include <cstddef>
 #include <cstdint>
@@ -38,6 +35,8 @@
 #include <vector>
 
 namespace dynamo::payload_verification {
+
+inline constexpr std::size_t max_body_bytes = 129;
 
 enum class Verdict { proved, disproved, unknown };
 
@@ -57,7 +56,7 @@ struct Affine {
 inline bool decode(std::span<const std::uint8_t> code, Affine &out,
                    std::string &why) {
     // Bounds limit work and ensure every possible instruction is examined.
-    if (code.empty() || code.size() > 129) {
+    if (code.empty() || code.size() > max_body_bytes) {
         why = "empty or oversized function body";
         return false;
     }
@@ -109,7 +108,7 @@ inline Result verify_x86_64_sysv_u32(
     std::span<const std::uint8_t> target) {
     Result result;
     // Check bounds before copying potentially untrusted buffers.
-    if (source.size() > 129 || target.size() > 129) {
+    if (source.size() > max_body_bytes || target.size() > max_body_bytes) {
         result.reason = "oversized function body";
         return result;
     }

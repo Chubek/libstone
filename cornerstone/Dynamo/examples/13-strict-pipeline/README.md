@@ -37,5 +37,21 @@ C++; the JSON specifies the pipeline and obligation, not a general executable
 rewrite language or proof generator. Replay is bounded, not an SMT proof over
 arbitrary widths. This example does not run CCAMR Lua, an optimizer, or
 `dynamo execute`: the latter does not route strict documents through this API.
-The test is standalone and is not yet registered with CTest; integration must
-add it to the explicit host test allowlist and supply the document path.
+The host build also registers this example as `dynamo.agent.strict_example_test`.
+
+### Checking native bodies
+
+The same strict C++ executor supports `x86-64-sysv-u32-equivalence` for source
+and target artifacts both typed `x86-64-sysv-u32-body`. Each payload is a JSON
+string of lowercase hex encoding the complete body, with no whitespace or
+metadata. The obligation uses `width: 32` and `variables: ["x", "y"]`, and the
+stage produces only its named target. Omit the `certificate` field: the
+executor decodes the bytes and proves equality of the resulting affine
+functions modulo \(2^{32}\). It refuses unsupported bodies and publishes the
+exact hex payload it checked.
+
+The proof covers the return value for two `uint32_t` arguments under SysV
+AMD64. It assumes a valid return address and immutable, executable code. It
+does not cover arithmetic flags, timing, relocations, or surrounding object
+files. Consumers must use the exact checked bytes. See
+`dynamo.agent.pipeline_authorization_test` for acceptance and refusal cases.

@@ -1,11 +1,8 @@
 # Implementation completeness matrix (FINAL — signed off by A00, 2026-12-03)
 
-> **Reading note (W12, corrective round).** The table below is the **first**
-> round's record (A01–A12, W1–W3) and its counts are historical. The current
-> state — including what is demonstrated, merely documented and still open — is
-> the **corrective-round matrix** at the end of this file. Do not read a
-> `complete (verified)` row below as covering a defect listed in the corrective
-> round's **Open register**.
+> **Reading note.** The tables record the original and corrective rounds,
+> including their test counts and open items. See [STATUS.md](STATUS.md) for
+> the current state after the W13–W18 and embedding ABI merges.
 
 See `docs/STATUS.md` for the full supported scope, `docs/DECISION_LOG.md` for
 governing decisions, and `docs/FINAL_REPORT.md` for the evidence-backed release

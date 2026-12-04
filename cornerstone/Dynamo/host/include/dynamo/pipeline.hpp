@@ -1,23 +1,15 @@
 #ifndef DYNAMO_PIPELINE_HPP
 #define DYNAMO_PIPELINE_HPP
 // A10 -- automatic facet composition + dependency-aware execution pipelines.
-// dynamo.pipeline/v1. Header-only, C++20, stdlib-only, depends ONLY on the
-// frozen <dynamo/semantic.hpp>. Generic (instruction 70): stages run through a
-// std::function runner; facets integrate via VERSIONED CONTRACTS, so this file
-// includes no other agent header. See contracts/A10-interface.md.
+// Header-only C++20. Stages run through a caller-supplied runner and exchange
+// typed artifacts according to versioned pipeline contracts.
 // NOTE: `requires` is a reserved C++20 keyword, so the certificate-requirement
 // member is named `requires_cert` (populated from the JSON key 'requires').
 
+#include <dynamo/payload_verification.hpp>
 #include <dynamo/semantic.hpp>
 
-// W05 COORDINATION (corrective round). The proof authority for this pipeline is
-// W05's replayable certificate architecture (<dynamo/certificate.hpp>). W05 had
-// not landed when the strict executor below was written, so this header ships a
-// LOCAL implementation of *exactly* the agreed interface under
-// `dynamo::sem::a10::strict::auth` (see contracts/W06-interface.md section 5)
-// and a single switch point. When the W05 header is available it is included;
-// defining DYNAMO_A10_USE_W05_REPLAY makes auth::replay delegate to
-// dynamo::cert::replay without touching any caller or any other line here.
+// Retain the optional certificate API include for existing host users.
 #if defined(__has_include)
 #if __has_include(<dynamo/certificate.hpp>)
 #include <dynamo/certificate.hpp>
@@ -282,26 +274,11 @@ inline bool certificate_ok(const Artifact& a, std::string& why) {
 //   * provenance recomputation (producer + sorted input provenance, including
 //     the authorizing certificate) so a tampered/injected artifact is detected
 //     and any changed input deterministically invalidates every descendant;
-//   * proof-required stages authorized ONLY by replaying a certificate that is
-//     bound to the exact obligation (id and kind), the exact finite domain
-//     (width and variable set) and the semantic content of the actual source and
-//     target artifacts. The replay re-executes the witness over the whole
-//     declared domain. `verified`, id prefixes, self-hashed evidence, a
-//     "trust me" scheme, an effectful/undefined witness and a solver timeout
-//     are all insufficient. If replay does not complete, NO artifact of that
-//     stage is published (an unverified transformation is never propagated).
-//
-// Truth condition (docs/17 section 10): the only proof-grade outcome is a
-// completed replay over the whole declared finite domain; that is a universal
-// statement about that domain and nothing wider. Unknown/unsupported never
-// authorize anything.
-//
-// W05 COORDINATION: the proof authority is W05's replayable certificate
-// architecture. <dynamo/certificate.hpp> was not present in this worktree when
-// this was written, so the local `auth::replay` below implements the agreed
-// interface (`ReplayRequest -> ReplayResult`) and is the single switch point:
-// if W05 lands with that interface, `auth::replay` can delegate to
-// `dynamo::cert::replay` without touching a caller or any other line here.
+//   * proof-required stages publish only the target named by the obligation.
+//     Term obligations replay a witness over the entire declared finite domain
+//     and bind it to the artifacts' declared terms. Native body obligations
+//     instead check the decoded bytes algebraically under a fixed ABI.
+//     Producer claims and inconclusive checks cannot authorize publication.
 // ==========================================================================
 namespace strict {
 
@@ -355,7 +332,9 @@ struct Domain {
     return r;
   }
   bool operator==(const Domain &o) const {
-    return width == o.width && canonical() == o.canonical();
+    return width == o.width &&
+           std::is_permutation(variables.begin(), variables.end(),
+                               o.variables.begin(), o.variables.end());
   }
   bool operator!=(const Domain &o) const { return !(*this == o); }
   bool well_formed(std::string &why) const {
@@ -386,6 +365,9 @@ struct Obligation {
   std::string source_artifact, target_artifact;
   Domain domain;
 };
+
+inline constexpr char kNativeBodyType[] = "x86-64-sysv-u32-body";
+inline constexpr char kNativeEquivalence[] = "x86-64-sysv-u32-equivalence";
 
 enum class ReplayStatus { Verified, Rejected, Unsupported };
 
@@ -907,11 +889,6 @@ inline bool validate_strict_pipeline(const StrictPipeline &p,
       bad("stage '" + s.id + "' is proof-required but declares no proof obligation");
       return false;
     }
-    if (!s.obligation.empty() && s.certificate.empty()) {
-      bad("stage '" + s.id + "' declares obligation '" + s.obligation +
-          "' but no certificate artifact");
-      return false;
-    }
     if (!s.certificate.empty()) {
       if (!uniq_needs.count(s.certificate)) {
         bad("stage '" + s.id + "' certificate '" + s.certificate +
@@ -1000,7 +977,12 @@ inline bool validate_strict_pipeline(const StrictPipeline &p,
       return false;
     }
     std::string dwhy;
-    if (!o.domain.well_formed(dwhy)) {
+    if (o.kind == kNativeEquivalence) {
+      if (o.domain.width != 32 || o.domain.variables != std::vector<std::string>{"x", "y"}) {
+        bad("obligation '" + o.id + "' requires the fixed native domain: width 32, variables [x, y]");
+        return false;
+      }
+    } else if (!o.domain.well_formed(dwhy)) {
       bad("obligation '" + o.id + "': " + dwhy);
       return false;
     }
@@ -1032,11 +1014,32 @@ inline bool validate_strict_pipeline(const StrictPipeline &p,
           "' does not consume its source '" + o.source_artifact + "'");
       return false;
     }
-    bool tgt_ok = false;
-    for (const auto &n : s.produces) if (n == o.target_artifact) tgt_ok = true;
-    if (!tgt_ok) {
+    if (!s.output_types.count(o.target_artifact)) {
       bad("mismatched obligation '" + o.id + "': stage '" + s.id +
           "' does not produce its target '" + o.target_artifact + "'");
+      return false;
+    }
+    if (s.produces.size() != 1) {
+      bad("stage '" + s.id + "' must produce only the target named by its proof obligation");
+      return false;
+    }
+    const auto &source_type = s.input_types.at(o.source_artifact);
+    const auto &target_type = s.output_types.at(o.target_artifact);
+    if (o.kind == kNativeEquivalence) {
+      if (source_type != kNativeBodyType || target_type != kNativeBodyType ||
+          !s.certificate.empty()) {
+        bad("native equivalence requires two native body artifacts and no external certificate");
+        return false;
+      }
+      continue;
+    }
+    if (source_type == kNativeBodyType || target_type == kNativeBodyType) {
+      bad("native body artifacts require a native equivalence obligation");
+      return false;
+    }
+    if (s.certificate.empty()) {
+      bad("stage '" + s.id + "' declares obligation '" + s.obligation +
+          "' but no certificate artifact");
       return false;
     }
     auto pc = producer_of.find(s.certificate);
@@ -1045,7 +1048,7 @@ inline bool validate_strict_pipeline(const StrictPipeline &p,
           "' is never produced");
       return false;
     }
-    if (s.input_types.at(o.source_artifact) == "certificate") {
+    if (source_type == "certificate") {
       bad("obligation '" + o.id + "' source '" + o.source_artifact +
           "' cannot be a certificate artifact");
       return false;
@@ -1224,7 +1227,7 @@ struct StrictArtifact {
   std::vector<std::pair<std::string, EntityId>> inputs; // (name, provenance)
   bool verified_flag = false;     // recorded only; NEVER an authorization input
   bool proof_required = false;
-  bool proof_authorized = false;  // true only after a successful replay
+  bool proof_authorized = false;  // true only after the obligation is checked
   EntityId certificate = 0;       // provenance of the authorizing certificate
   bool consistent() const {
     if (producer.empty() || type.empty() || payload_json.empty()) return false;
@@ -1290,7 +1293,7 @@ inline std::string StrictRun::fingerprint() const {
 
 // A proof-bound artifact must DECLARE its formal semantics. The declared term is
 // what the certificate is bound to; a payload without one can never be proof
-// authorized.
+// authorized by the SemExpr replay path.
 inline bool artifact_semantics(const StrictArtifact &a, SemExpr &out,
                                std::string &why) {
   why.clear();
@@ -1320,6 +1323,44 @@ inline bool artifact_semantics(const StrictArtifact &a, SemExpr &out,
   }
   return true;
 }
+
+namespace detail {
+// A native artifact is exactly one JSON string of lowercase hex. The closed
+// encoding admits no second representation, metadata, or relocations.
+inline bool decode_native_body(std::string_view payload,
+                               std::vector<std::uint8_t> &body) {
+  if (payload.size() < 4 || payload.size() % 2 != 0 ||
+      payload.size() > 2 * payload_verification::max_body_bytes + 2 ||
+      payload.front() != '"' || payload.back() != '"')
+    return false;
+  constexpr std::string_view digits = "0123456789abcdef";
+  for (std::size_t i = 1; i < payload.size() - 1; i += 2) {
+    const auto high = digits.find(payload[i]);
+    const auto low = digits.find(payload[i + 1]);
+    if (high == digits.npos || low == digits.npos) return false;
+    body.push_back(static_cast<std::uint8_t>((high << 4) | low));
+  }
+  return true;
+}
+
+inline ReplayResult verify_native_bodies(std::string_view source, std::string_view target) {
+  std::vector<std::uint8_t> source_body, target_body;
+  if (!decode_native_body(source, source_body))
+    return {ReplayStatus::Rejected, "source is not a canonical native body payload"};
+  if (!decode_native_body(target, target_body))
+    return {ReplayStatus::Rejected, "target is not a canonical native body payload"};
+  const auto result = payload_verification::verify_x86_64_sysv_u32(source_body, target_body);
+  switch (result.verdict) {
+  case payload_verification::Verdict::proved:
+    return {ReplayStatus::Verified, result.reason};
+  case payload_verification::Verdict::disproved:
+    return {ReplayStatus::Rejected, result.reason};
+  case payload_verification::Verdict::unknown:
+    return {ReplayStatus::Unsupported, result.reason};
+  }
+  return {ReplayStatus::Unsupported, "unrecognized native verification verdict"};
+}
+} // namespace detail
 
 // Explicit invalidation relation: artifacts whose provenance changed are
 // exactly the descendants of a changed input (deterministic by construction).
@@ -1542,9 +1583,8 @@ inline StrictRun execute_strict(const StrictPipeline &p, StrictRunner runner,
     }
     if (!ok) break;
 
-    // (4) proof gate: replay a certificate bound to THIS obligation and to the
-    // exact artifacts this stage consumed/produced. `out.verified`, id prefixes
-    // and evidence hashes are never consulted here.
+    // (4) proof gate: check the exact source and target named by the obligation
+    // before publishing. Producer-supplied verdicts cannot authorize a stage.
     EntityId cert_prov = 0;
     if (s.proof_required) {
       const auto oit = p.obligations.find(s.obligation);
@@ -1565,67 +1605,78 @@ inline StrictRun execute_strict(const StrictPipeline &p, StrictRunner runner,
              " was not produced; refused");
         break;
       }
-      const auto cit = avail.find(s.certificate);
-      if (cit == avail.end()) {
-        fail("stage " + id + " requires certificate artifact " + s.certificate +
-             " but none is present; refused");
-        break;
-      }
-      if (cit->second.type != "certificate") {
-        fail("stage " + id + " artifact " + s.certificate + " has type '" +
-             cit->second.type + "', not 'certificate'; refused");
-        break;
-      }
+      if (ob.kind == kNativeEquivalence) {
+        const auto result = detail::verify_native_bodies(src->second.payload_json,
+                                                         tgt->second.payload_json);
+        if (!result.verified()) {
+          fail("stage " + id + " native transformation NOT authorized: " + result.reason);
+          break;
+        }
+        run.diagnostics.push_back("stage " + id + " authorized by native body verification: " +
+                                  result.reason);
+      } else {
+        const auto cit = avail.find(s.certificate);
+        if (cit == avail.end()) {
+          fail("stage " + id + " requires certificate artifact " + s.certificate +
+               " but none is present; refused");
+          break;
+        }
+        if (cit->second.type != "certificate") {
+          fail("stage " + id + " artifact " + s.certificate + " has type '" +
+               cit->second.type + "', not 'certificate'; refused");
+          break;
+        }
 
-      SemExpr src_expr, tgt_expr;
-      std::string why;
-      if (!artifact_semantics(src->second, src_expr, why)) {
-        fail("stage " + id + " source artifact " + ob.source_artifact +
-             " cannot be bound to a proof: " + why + "; refused");
-        break;
-      }
-      StrictArtifact tgt_view;
-      tgt_view.id = ob.target_artifact;
-      tgt_view.type = s.output_types.at(ob.target_artifact);
-      tgt_view.payload_json = tgt->second.payload_json;
-      if (!artifact_semantics(tgt_view, tgt_expr, why)) {
-        fail("stage " + id + " target artifact " + ob.target_artifact +
-             " cannot be bound to a proof: " + why + "; refused");
-        break;
-      }
-      if (src_expr.width != ob.domain.width || tgt_expr.width != ob.domain.width) {
-        fail("stage " + id + " artifact semantics width (" +
-             std::to_string(src_expr.width) + "->" + std::to_string(tgt_expr.width) +
-             ") does not match obligation " + ob.id + " domain width " +
-             std::to_string(ob.domain.width) + "; refused");
-        break;
-      }
+        SemExpr src_expr, tgt_expr;
+        std::string why;
+        if (!artifact_semantics(src->second, src_expr, why)) {
+          fail("stage " + id + " source artifact " + ob.source_artifact +
+               " cannot be bound to a proof: " + why + "; refused");
+          break;
+        }
+        StrictArtifact tgt_view;
+        tgt_view.id = ob.target_artifact;
+        tgt_view.type = s.output_types.at(ob.target_artifact);
+        tgt_view.payload_json = tgt->second.payload_json;
+        if (!artifact_semantics(tgt_view, tgt_expr, why)) {
+          fail("stage " + id + " target artifact " + ob.target_artifact +
+               " cannot be bound to a proof: " + why + "; refused");
+          break;
+        }
+        if (src_expr.width != ob.domain.width || tgt_expr.width != ob.domain.width) {
+          fail("stage " + id + " artifact semantics width (" +
+               std::to_string(src_expr.width) + "->" + std::to_string(tgt_expr.width) +
+               ") does not match obligation " + ob.id + " domain width " +
+               std::to_string(ob.domain.width) + "; refused");
+          break;
+        }
 
-      ReplayRequest rq;
-      rq.certificate_json = cit->second.payload_json;
-      rq.obligation_id = ob.id;
-      rq.kind = ob.kind;
-      rq.source_semantics = expr_to_sexp(src_expr);
-      rq.target_semantics = expr_to_sexp(tgt_expr);
-      rq.source_hash = semantics_hash(rq.source_semantics);
-      rq.target_hash = semantics_hash(rq.target_semantics);
-      rq.domain = ob.domain;
-      const ReplayResult rr = auth::replay(rq);
-      if (!rr.verified()) {
-        fail("stage " + id + " transformation NOT authorized: certificate " +
-             s.certificate + " rejected (" + rr.reason +
-             "); unverified transformation not propagated");
-        break;
+        ReplayRequest rq;
+        rq.certificate_json = cit->second.payload_json;
+        rq.obligation_id = ob.id;
+        rq.kind = ob.kind;
+        rq.source_semantics = expr_to_sexp(src_expr);
+        rq.target_semantics = expr_to_sexp(tgt_expr);
+        rq.source_hash = semantics_hash(rq.source_semantics);
+        rq.target_hash = semantics_hash(rq.target_semantics);
+        rq.domain = ob.domain;
+        const ReplayResult rr = auth::replay(rq);
+        if (!rr.verified()) {
+          fail("stage " + id + " transformation NOT authorized: certificate " +
+               s.certificate + " rejected (" + rr.reason +
+               "); unverified transformation not propagated");
+          break;
+        }
+        cert_prov = cit->second.provenance;
+        run.replayed[s.id] = ob.domain;
+        run.diagnostics.push_back("stage " + id + " authorized: " + rr.reason);
       }
-      cert_prov = cit->second.provenance;
-      run.replayed[s.id] = ob.domain;
-      run.diagnostics.push_back("stage " + id + " authorized: " + rr.reason);
     }
 
     // (5) publish with executor-recomputed content hash + provenance.
     std::vector<std::pair<std::string, EntityId>> ins;
     for (const auto &n : s.needs) ins.emplace_back(n, avail.at(n).provenance);
-    if (s.proof_required) ins.emplace_back("@certificate", cert_prov);
+    if (!s.certificate.empty() && s.proof_required) ins.emplace_back("@certificate", cert_prov);
     std::sort(ins.begin(), ins.end());
     for (const auto &name : s.produces) {
       const Artifact &a = out.by_name.at(name);
@@ -1639,7 +1690,7 @@ inline StrictRun execute_strict(const StrictPipeline &p, StrictRunner runner,
       sa.provenance = provenance_seal(sa.producer, sa.type, sa.payload_json, ins);
       sa.verified_flag = a.verified; // recorded, never consulted
       sa.proof_required = s.proof_required;
-      sa.proof_authorized = s.proof_required; // reachable only after Verified
+      sa.proof_authorized = s.proof_required; // proof stages publish only the checked target
       sa.certificate = s.proof_required ? cert_prov : 0;
       avail[name] = std::move(sa);
     }

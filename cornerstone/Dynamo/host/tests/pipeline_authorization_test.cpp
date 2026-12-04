@@ -228,6 +228,73 @@ int main() {
   ok.tgt_payload = payload(f.tgt);
   ok.cert_payload = f.cert(f.src, f.tgt);
 
+  check(strict::Domain{8, {"x,y"}} != strict::Domain{8, {"x", "y"}},
+        "different variable sets cannot match through a delimiter in a variable name");
+  {
+    auto doc = base_doc();
+    auto &transform = *find_stage(doc, "transform");
+    set_arr(transform, "produces", {"program", "unproved"});
+    sub(transform, "output_types").obj.emplace_back("unproved", S("program"));
+    const auto run = run_doc(doc, ok);
+    check(!run.ok && run.artifacts.empty() && has_diag(run, "only the target"),
+          "one obligation cannot authorize an additional output");
+  }
+  {
+    auto doc = base_doc();
+    auto &stages = sub(doc, "stages").arr;
+    stages.erase(stages.begin() + 1); // Native verification needs no certificate producer.
+    set_str(sub(stages.front(), "output_types"), "model", strict::kNativeBodyType);
+    auto &transform = stages.back();
+    set_arr(transform, "needs", {"model"});
+    del_key(sub(transform, "input_types"), "cert");
+    set_str(sub(transform, "input_types"), "model", strict::kNativeBodyType);
+    set_str(sub(transform, "output_types"), "program", strict::kNativeBodyType);
+    del_key(transform, "certificate");
+    auto &ob = *find_obligation(doc, f.ob.id);
+    set_str(ob, "kind", strict::kNativeEquivalence);
+    set_int(ob, "width", 32);
+    set_arr(ob, "variables", {"x", "y"});
+
+    Params native;
+    native.ingest_type = native.tgt_type = strict::kNativeBodyType;
+    native.src_payload = R"("89f801f0c3")"; // mov eax, edi; add eax, esi; ret
+    native.tgt_payload = R"("89f001f8c3")"; // mov eax, esi; add eax, edi; ret
+    native.verified = false;
+    const auto valid = run_doc(doc, native);
+    const auto target = valid.artifacts.find("program");
+    check(valid.ok && target != valid.artifacts.end() && target->second.proof_authorized &&
+              target->second.payload_json == native.tgt_payload &&
+              valid.replayed.empty() && target->second.certificate == 0,
+          "native proof checks and publishes the exact bytes without a producer verdict");
+
+    native.verified = true;
+    native.tgt_payload = R"("89f829f0c3")"; // subtract instead of add
+    const auto different = run_doc(doc, native);
+    check(!different.ok && !different.artifacts.count("program") &&
+              has_diag(different, "different affine functions"),
+          "different native body is refused even when the producer calls it verified");
+
+    native.tgt_payload = R"("90c3")";
+    const auto unsupported = run_doc(doc, native);
+    check(!unsupported.ok && !unsupported.artifacts.count("program") &&
+              has_diag(unsupported, "unsupported instruction encoding"),
+          "unsupported native body fails closed");
+
+    native.tgt_payload = payload(f.src, "body", "89f801f0c3");
+    const auto declared = run_doc(doc, native);
+    check(!declared.ok && !declared.artifacts.count("program") &&
+              has_diag(declared, "canonical native body"),
+          "declared semantics cannot stand in for native body bytes");
+
+    set_str(ob, "kind", "equivalence");
+    set_int(ob, "width", 8);
+    set_arr(ob, "variables", {"x"});
+    const auto wrong_kind = run_doc(doc, native);
+    check(!wrong_kind.ok && wrong_kind.artifacts.empty() &&
+              has_diag(wrong_kind, "require a native equivalence obligation"),
+          "native body types cannot be authorized by SemExpr replay");
+  }
+
   // =====================================================================
   // A. Baseline: a replay-bound certificate authorizes the transformation.
   // =====================================================================

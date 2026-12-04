@@ -56,7 +56,7 @@ model** layer. The two layers are additive and the existing verbs are unchanged
 header-only C++ library, a standalone CTest suite, the `wave` example, and an
 additive `dynamo semantic <FILE.sem.json>` driver verb that reaches the canonical
 model (W1). They are **compiled and executed** in this checkout: the
-corrective-round tree has **71** CTest targets, all passing, and the public
+merged tree has **75** CTest targets, all passing, and the public
 `dynamo execute` verb runs the Forge facet project end to end. See
 [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md) for the full evidence-backed
 release report and §10 for the corrective round.
@@ -162,20 +162,21 @@ counts recorded.
   structure, provenance, declared verdict and **replay**, and only replay can
   return `Proved` (rewrite-chain re-application or a complete finite-domain
   enumeration). Evidence:
-  `host/tests/certificate_replay_test.cpp` — `54/54` checks; a forged verdict,
+  `host/tests/certificate_replay_test.cpp` — `63/63` checks; a forged verdict,
   a recomputed-hash forgery, a certificate for another obligation, a tampered
   rule, an out-of-domain 64-bit use (`domain_too_large`) and the v1 self-hash
   document are all refused; 128 rule/width points are re-derived sound.
 - **Fail-closed strict pipelines.** `dynamo.pipeline-strict/v1` +
   `dynamo.pipeline-replay/v1` refuse untyped dependencies, producer/consumer
   type disagreement, multi-producer ambiguity, self-issued certificates,
-  stale provenance, and any domain wider than the exhaustive-replay bound.
-  Evidence: the 67 checks above (`A1`–`I4` in the test output).
+  stale provenance, and bit-vector domains wider than the exhaustive-replay
+  bound. Each proof authorizes just the obligation's named target. A separate
+  native obligation checks the actual bytes of a restricted x86-64 subset;
+  see the [strict pipeline example](examples/13-strict-pipeline/README.md).
 - **Independent normative oracle.** `host/include/dynamo/oracle.hpp` re-derives
-  docs/17 without calling `sem::eval`: **35 254 cross-check cases, 0
-  mismatches**, 7 of 9 spec probes agree, and 10 finite identities are
-  discharged by real z3. The two remaining divergences are documented under
-  **OPEN**.
+  docs/17 without calling `sem::eval`: **35,311 cross-check cases, 0
+  mismatches**, all nine spec probes agree, and 10 finite identities are
+  discharged by Z3. CTest runs the oracle in strict mode.
 - **Normative tables and reference implementation.** docs/17 now carries
   exhaustive width-1..4 tables, 8/16/32/64 boundary tables, a mixed-width
   tie-break and an executable transcription; `semantic_vectors_test` reports
@@ -195,6 +196,10 @@ counts recorded.
   Forge → Mirth → StackVM programs with structural obligations and bounded
   concrete correspondence evidence (8/8 inputs per hop, and a corrupted
   lowering is refuted). Evidence: `program_lowering_test` (75 checks).
+- **Straight-line lifting and C embedding.** `program_lifting.hpp` lifts
+  validated slot-stack programs to linear programs in the same model.
+  The [C embedding ABI](docs/20-embedding-c-abi.md) exposes model construction,
+  inspection and structural SSA verification through `ldynamo`.
 - **Adversarial audit (W11).** `adversarial_test` holds 167 guards with an
   empty hole registry: SMT encoding vs evaluator (1600/1600 definedness,
   1457/1457 value agreement, z3-confirmed), 16 write-log conflict shapes,
@@ -205,7 +210,7 @@ counts recorded.
 **DOCUMENTED only** — scope, design or binding statements with no executable
 evidence in this tree.
 
-- **No native/machine-code/object decoding.** Archon, Sandstone, yellowstone,
+- **No general native lifting or object decoding.** Archon, Sandstone, yellowstone,
   limestone and flintstone are documented Pebble bindings
   ([docs/16-binary-lifting-and-lowering-scope.md](docs/16-binary-lifting-and-lowering-scope.md)).
   The DRVM v1 / DSVM v1 readers are toy wire formats, not native decoders.
@@ -220,29 +225,16 @@ evidence in this tree.
 
 **OPEN** — known, not fixed in this tree. None of these is claimed as done.
 
-- **Two oracle divergences on hand-built ill-formed nodes.** The independent
-  oracle and the canonical engine agree on every well-formed case (35 254
-  cases) but read a shift node whose result width differs from its operand
-  widths differently. Such nodes are outside the documented well-formedness
-  domain; docs/17 §5 fixes the operation-width rule for well-formed nodes.
 - **Replay domains are bounded.** Certificate replay enumerates a finite domain
   (metavariable product ≤ 2^16; `kMaxDomainBits = 20`, `kMaxDomainVars = 4` in
-  the strict pipeline). A 64-bit rule use is `Proved` only against its
-  documented identity with `machine_checked == false`, or refused under
-  `require_machine_checked_rules`.
-- **Strict pipeline format only.** Authorization requires a
-  `dynamo.pipeline-strict/v1` document. Both shipped example pipelines
-  (`examples/09-wave-dialect/contracts/pipeline.json`,
-  `examples/11-forge-facets/contracts/pipeline.json`) use the legacy
-  `dynamo.pipeline/v1` and declare `requires`, so the legacy executor now
-  refuses them by design; no example yet ships a strict document.
+  the strict pipeline's term replay). Wide rule uses that exceed the replay
+  budget return `Unknown` by default. Hosts may opt into trusted SMT results,
+  which are not independently checked certificates.
+- **Strict pipelines require a C++ host.** The Wave and Forge schedules still
+  use the legacy format. Example 13 uses the strict C++ executor; `dynamo execute`
+  does not accept strict pipeline documents.
 - **No width-9..63 exhaustive coverage.** Widths 1–8 are exhaustive; 8/16/32/64
   have boundary sets plus fixed-seed sweeps; 9–63 are boundary-tested only.
-- **Two oracle divergences remain**, both on hand-built *ill-formed* nodes where
-  the node width is narrower than an operand width (`Shl`/`AShr`): the
-  canonical engine follows docs/17's node-width rule, the oracle uses the
-  operand width. `e_bin` never constructs such nodes, so they are outside the
-  well-formed corpus.
 - **Bounded evidence is not proof.** 8 sampled inputs per lowering hop, the
   35 254 oracle cases, the ~2.29 M reference cross-checks and every z3 identity
   are evidence (or a finite-identity proof) — never universal equivalence.
