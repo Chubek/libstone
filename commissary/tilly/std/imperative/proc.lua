@@ -1,4 +1,4 @@
-local forms={Define=true,Param=true,Returns=true,Let=true,If=true,Condition=true,Then=true,Raise=true,Return=true}
+local forms={Call=true,Define=true,Param=true,Returns=true,Let=true,If=true,Condition=true,Then=true,Raise=true,Return=true}
 local function lookup(env,path)
   local base,field=path:match("^([%w_]+)%.([%w_]+)$")
   if base then
@@ -13,6 +13,7 @@ local function plan(def, peg, file, markup)
   assert(not def.a.inherit,"procedure inheritance is outside the first pass")
   local names, steps={},{}
   local parameter
+  local parameters={}
   local returned=false
   local resulttype
   local function require_name(name)
@@ -30,10 +31,11 @@ local function plan(def, peg, file, markup)
       steps[#steps+1]=function(env) f.evaluate(env) end
     elseif f.module~=def.module then error("invalid procedure form "..f.head)
     elseif f.op=="Param" then
-      assert(not parameter and f.a.type=="String","expected one String parameter")
+      assert(f.a.type=="String" or f.a.type=="Number" or f.a.type=="Boolean","expected one String parameter")
       require_name(f.a.name)
-      parameter=f.a.name
-      names[parameter]="string"
+      parameter=parameter or f.a.name
+      parameters[#parameters+1]=f.a.name
+      names[f.a.name]=f.a.type:lower()
     elseif f.op=="Returns" then
       local types={String=true,Number=true,Boolean=true}
       assert(not resulttype and (types[f.a.type] or (markup and f.a.type==markup..".Document")),
@@ -90,14 +92,21 @@ local function plan(def, peg, file, markup)
     else error("unexpected statement "..f.op) end
   end
   assert(resulttype and returned,"incomplete procedure signature or body")
-  return {parameter=parameter,resulttype=resulttype,document=markup and resulttype==markup..".Document",call=function(input,globals)
+  return {parameters=parameters,parameter=parameter,resulttype=resulttype,document=markup and resulttype==markup..".Document",call=function(input,globals,values)
     local env={}
     for name,value in pairs(globals) do env[name]=value end
+    env.__tilly_frames={}
     if parameter then env[parameter]=input end
-    for _,step in ipairs(steps) do
-      local result=step(env)
-      if result~=nil then return result end
-    end
+    if values then for i,name in ipairs(parameters) do env[name]=values[i] end end
+    local ok,result=pcall(function()
+      for _,step in ipairs(steps) do
+        local value=step(env)
+        if value~=nil then return value end
+      end
+    end)
+    for _,frame in pairs(env.__tilly_frames) do modules["std.system.env"].release(frame) end
+    if not ok then error(result) end
+    return result
   end}
 end
 return {forms=forms,plan=plan,

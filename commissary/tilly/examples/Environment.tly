@@ -1,0 +1,18 @@
+G:Import(Proc){std.imperative.proc};
+G:Symbol(name: Dimension, pattern: "%d+em");
+Env:Create(name: scratch, onstack: true, size: 8) {
+  Env:Let(name: width){12em};
+};
+Env:Get(env: scratch){width};
+Env:Let(name: counter, mut: true){1};
+Env:GetPointer(source: counter, dest: address);
+Env:DerefPointer(ptr: address);
+Env:Register(alias: accumulator, register: %EAX);
+Env:Copy(dest: accumulator){42};
+Env:Get{accumulator};
+Proc:Define(name: identity) {
+  Proc:Param(name: x, type: Number);
+  Proc:Returns(type: Number);
+  Proc:Return{x};
+};
+Proc:Call(identity){Expr:Eval{3 * 7};};

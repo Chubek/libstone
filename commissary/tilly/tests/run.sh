@@ -90,3 +90,6 @@ printf 'G:System{touch %s};\n' "$tmp/touched" >"$tmp/effects"
 test ! -e "$tmp/touched"
 "$tilly" run "$tmp/effects" >/dev/null
 test -f "$tmp/touched"
+"$tilly" run "$root/examples/Environment.tly" >"$tmp/got"
+printf '12em\n1\n42\n21\n' >"$tmp/want"
+cmp "$tmp/want" "$tmp/got"

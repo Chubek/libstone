@@ -170,3 +170,33 @@ Changes to in-memory state are local to the request. The implementation
 supports request bodies up to 1 MiB and static files up to 16 MiB. The
 listener uses plain HTTP, with TLS available through a reverse proxy.
 `make test` runs the web integration tests with Python 3.
+
+## Calls, environments and symbols
+
+`Proc:Call(identity){42}` invokes a named procedure. Comma-separated literal
+or caller binding arguments and sequences of nested expression forms are
+accepted. A procedure can declare multiple ordered parameters. See
+`examples/Environment.tly` for executable examples.
+
+The prelude's Env library manages named slot tables. Create selects the global
+parent by default. Use `inherit: system` for process environment lookup.
+Isolation copies a managed parent. A stack environment belongs to the current
+call frame and requires a positive size measured in slots. The optional
+`name` names the environment (default `local`). Constructor forms run with
+the new environment selected. An optional nested `Env:OnError` handles
+constructor failure after the new environment is removed.
+
+Let defaults to an immutable slot. With `eval: false`, its initializer runs
+on first read and the result is cached. Copy writes to a mutable destination
+or creates one. Boxify and cell slots use managed storage; shallow copies
+share this storage, deep copies clone it. Borrow creates shared or exclusive
+aliases. Stack-environment borrows are released on procedure exit. GetPointer
+accepts an optional `source`; omitting it takes the address of the previous
+destination binding. DerefPointer reads the referent. Nested forms in either
+pointer operation run on failure. Pointers are managed slot references.
+
+Register aliases address a virtual x86 general-purpose register bank. Explicit
+word sizes are 8, 16, 32 and 64 bits, with 32 as the default. Writes replace
+the selected low bits. Architectural AL is 8 bits and AX is 16. Use
+`G:Symbol(name: Dimension, pattern: "%d+em")` to register a full-token Lua
+pattern. Matching symbols retain their spelling.

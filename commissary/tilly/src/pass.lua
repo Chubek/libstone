@@ -1,4 +1,5 @@
 local aliases = {
+  Env=modules["std.system.env"],
   G=modules["std.system.core"],
   Expr=modules["std.expr.arithmetic"],
   SExpr=modules["std.data.sexpr"]
@@ -9,6 +10,7 @@ local procedures, reverse, statements = {}, {}, {}
 local site
 local function trim(s) return (s:gsub("^%s+",""):gsub("%s+$","")) end
 local function decode(s)
+  if modules["std.system.env"].registers[s] then return s end
   for _,pack in ipairs(packs) do
     local v=pack.decode(s)
     if v~=nil then return v end
@@ -38,7 +40,10 @@ local function resolve(f)
   f.module=assert(aliases[ns],"unimported namespace "..ns.." at byte "..f.offset)
   assert(f.module.forms[op],"unknown form "..f.head.." at byte "..f.offset)
   f.op=op
-  f.a=arguments(f.args)
+  local call=f.module==modules["std.imperative.proc"] and op=="Call"
+  f.a=call and {} or arguments(f.args)
+  f.decode=decode
+  for _,child in ipairs(f.kids) do resolve(child) end
   local allowed=(f.module.options or {})[op] or {}
   for key,val in pairs(f.a) do
     local expected=assert(allowed[key],"unknown argument "..key.." on "..f.head.." at byte "..f.offset)
@@ -47,25 +52,47 @@ local function resolve(f)
   if f.module.bodies and f.module.bodies[op] then
     assert(f.raw=="","expected nested forms in "..f.head)
   end
-  if f.module.lower then
-    assert(#f.kids==0,"expected raw payload in "..f.head)
+  if call then
+    local name=trim(f.args)
+    f.evaluate=function(env)
+      local procedure=assert(procedures[name],"unknown procedure "..name)
+      local values={}
+      for _,child in ipairs(f.kids) do values[#values+1]=child.evaluate(env) end
+      if #f.kids==0 and trim(f.raw)~="" then
+        for word in f.raw:gmatch("[^,]+") do
+          local key=trim(word)
+          local v=env[key]
+          if v==nil then v=decode(key) end
+          values[#values+1]=v
+        end
+      end
+      assert(#values==#procedure.parameters,"procedure argument count mismatch")
+      return procedure.call(values[1],env,values)
+    end
+  elseif f.module.lower then
+    assert(f.module.children or #f.kids==0,"expected raw payload in "..f.head)
     f.system_core=aliases.G
     f.prelude_expr=aliases.Expr
     f.evaluate=f.module.lower(f)
   elseif not (f.module.raw and f.module.raw[op]) and op~="Literal" and op~="Regex" and op~="Until" then
     f.raw=trim(f.raw):gsub(";%s*$","")
   end
-  for _,child in ipairs(f.kids) do resolve(child) end
 end
 for _,f in ipairs(forms) do
   if f.head=="G:Import" then
     local name=trim(f.args)
     local path=trim(f.raw)
-    assert(name:match("^[%a_][%w_]*$") and name~="G" and not aliases[name],"invalid or duplicate import "..name)
+    assert(name:match("^[%a_][%w_]*$") and name~="G" and (not aliases[name] or aliases[name]==modules[path]),"invalid or duplicate import "..name)
     local m=assert(modules[path],"unknown module "..path)
     assert(m.forms,"expected a form library")
     aliases[name]=m
     reverse[path]=name
+  elseif f.head=="G:Symbol" then
+    local spec=arguments(f.args)
+    local pattern="^"..assert(spec.pattern,"symbol pattern required").."$"
+    assert(spec.name,"symbol name required")
+    string.match("",pattern)
+    packs[#packs+1]={decode=function(value) if value:match(pattern) then return value end end}
   elseif f.head=="G:SymbolPack" then
     assert(f.args:match("^%s*scope%s*:%s*global%s*$"),"expected global symbol pack")
     local m=assert(modules[trim(f.raw)],"unknown symbol pack "..f.raw)
