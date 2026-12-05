@@ -320,3 +320,10 @@ PASS=34 FAIL=0
   collision rather than relying on improbability.
 * `export --run` (importing an externally recorded run transcript) is not
   implemented; see §22.7.
+* A bundle is **not signed**. It establishes internal consistency and
+  re-derivability, not authorship: anyone can build a bundle whose witnesses
+  replay. Authenticity needs a signature or a trusted transport, neither of
+  which this module provides.
+* The native-body export path (`x86-64-sysv-u32-equivalence`, no certificate)
+  is implemented and replays through `payload_verification`, but no fixture in
+  this round produces native artifacts, so that path is compiled, not tested.
