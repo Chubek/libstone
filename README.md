@@ -111,33 +111,52 @@ never downloads dependencies; populate `libstone/third_party/` or pass explicit
 For object inspection, native loading, foreign calls and Lua bindings, see
 [Libstone native interoperability](tourchstone/xbind/INTEROPERABILITY.md).
 
-```sh
-cmake -S libstone -B build-stone
-cmake --build build-stone --parallel
-ctest --test-dir build-stone --output-on-failure
-```
-
-From inside this repository:
+From inside this repository, the `default` and `release` presets configure
+Debug and Release builds with tests and the full Limestone backend disabled.
+Enable `LIBSTONE_BUILD_LIMESTONE` with compatible dependency snapshots to
+include it (see [Limestone dependency revisions](#limestone-dependency-revisions)).
 
 ```sh
-cmake -S . -B build
-cmake --build build --parallel
-ctest --test-dir build --output-on-failure
+cmake --preset default
+cmake --build --preset default --parallel
 ```
 
-The aggregate and individual components can be configured independently:
+For Millstone (MuLIB) alone, run `cmake --preset millstone` and
+`cmake --build --preset millstone --parallel`. The focused test preset builds
+and runs a subset of the existing suite from the root:
+
+```sh
+cmake --preset millstone-smoke
+cmake --build --preset millstone-smoke --parallel
+ctest --preset millstone-smoke
+```
+
+The full MuLIB suite can be enabled with `MULIB_BUILD_TESTS`. Some legacy
+OCI compatibility headers currently refer to archived sources absent from this
+checkout, which prevents the full suite from building.
+
+The aggregate and individual components can also be configured directly.
+Without a preset, the aggregate configuration enables tests and Limestone
+by default:
 
 ```sh
 cmake -S libstone -B build-stone
 cmake -S libstone/sandstone -B build-sandstone
 cmake -S libstone/flintstone -B build-flintstone
+cmake -S libstone/millstone -B build-millstone -DMULIB_BUILD_TESTS=OFF
 ```
 
 ## Options
 
-- `LIBSTONE_BUILD_<COMPONENT>` selects Blackstone, Firestone, Limestone,
-  Sandstone, Yellowstone, Tourchstone, Novostone, Wetstone, Weighstone,
-  Moonstone, and Flintstone in the aggregate build.
+- `LIBSTONE_BUILD_<COMPONENT>` selects Headstone, Blackstone, Firestone,
+  Limestone, Sandstone, Yellowstone, Tourchstone, Novostone, Wetstone,
+  Weighstone, Moonstone, Flintstone, and Millstone in the aggregate build.
+  In a fresh build directory, set `LIBSTONE_BUILD_COMPONENTS=OFF` to opt in
+  to individual components. Enabled components can still add required dependencies.
+- Optional Cornerstone projects are enabled individually with
+  `LIBSTONE_BUILD_ASDL`, `LIBSTONE_BUILD_AMALGAM8`, `LIBSTONE_BUILD_ARCHON`,
+  `LIBSTONE_BUILD_ARCHVIRT`, `LIBSTONE_BUILD_AUROCKS`, `LIBSTONE_BUILD_CEPHYR`,
+  `LIBSTONE_BUILD_DYNAMO`, `LIBSTONE_BUILD_LLSYNTH`, and `LIBSTONE_BUILD_METAVECT`.
 - `LIBSTONE_BUILD_YELLOWSTONE=ON` enables the active Yellowstone linker and
   object tools. The full suite is off by default; Tourchstone can still use
   the standalone qBFD reader when its native facilities are enabled.
@@ -160,8 +179,13 @@ cmake -S libstone/flintstone -B build-flintstone
   `tourchstone/xbind`. The committed `.xbind` specs target D, Go, Java, Lua,
   NodeJS, OCaml, Python, Ruby, and Rust; see `tourchstone/xbind/MANUAL.md`.
 - `LIBSTONE_BUILD_TESTS`, `LIBSTONE_BUILD_TOOLS`, and
-  `LIBSTONE_ENABLE_WARNINGS` are the top-level defaults. Standalone tests
-  default to `BUILD_TESTING`.
+  `LIBSTONE_ENABLE_WARNINGS` are the top-level defaults. Most standalone
+  projects use `BUILD_TESTING` as the default for tests.
+- Millstone provides the `libstone::millstone` build-tree target (`mulib`) for its
+  C11 headers. `MULIB_BUILD_TESTS`, `MULIB_BUILD_TOOLS`, and
+  `MULIB_ENABLE_WARNINGS` inherit the top-level defaults in an aggregate
+  build. Use `MULIB_BUILD_MUW3`, `MULIB_BUILD_VIRTIO`, and `MULIB_BUILD_SHIRAZ`
+  to select the compiled components.
 - Each component has its own `*_BUILD_TESTS` option. Components with tools also
   have `*_BUILD_TOOLS`. Tests may build CLI executables as test helpers even
   when tool installation is disabled.

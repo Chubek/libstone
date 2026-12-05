@@ -732,6 +732,49 @@ subsystems:
   - mahak
   - nerotypical
   - integrations
+- id: millstone
+  path: millstone/
+  summary: 'MuLIB, a C11 collection of composable kernels for data structures, parsing, media, networking,
+    and systems programming, with optional compiled runtimes and tools.'
+  tags:
+    scope: root
+    status: functional
+    principle: stable-boundaries
+    kind: library
+    domain: [runtime, parsing, interoperability]
+  entrypoint: millstone/CMakeLists.txt
+  completion:
+    assessment: Header modules expose either static helpers or caller-owned implementation switches.
+      The root and standalone builds share the same CMake targets for the compiled libraries.
+    evidence:
+    - millstone/MANIFEST.yaml
+    - millstone/tests/
+    gaps:
+    - Some legacy OCI compatibility headers refer to archived sources absent from this checkout.
+    - Shiraz targets Linux; other optional integrations can require external tools or libraries.
+  features:
+  - C11 kernel headers and per-module API manuals
+  - MuW3 Weblet runtime and MicroChan publish/subscribe runtime and tools
+  - Separately compiled Virtio protocol, host, and guest libraries
+  - Linux Shiraz runtime libraries and CLI
+  usages:
+  - name: Build Millstone from Libstone
+    description: Configure and build the Millstone libraries and tools from the root presets.
+    example: cmake --preset millstone && cmake --build --preset millstone
+  - name: Run focused Millstone tests
+    description: Build and run the smoke, compiled Virtio, and disabled MiniMPEG checks.
+    example: cmake --preset millstone-smoke && cmake --build --preset millstone-smoke && ctest --preset millstone-smoke
+  docs:
+  - millstone/MANIFEST.yaml
+  - millstone/manual/README.md
+  - millstone/manual/integration.md
+  components:
+  - kernels
+  - library/lmuw3
+  - library/microchan
+  - library/shiraz
+  - library/virtio-os
+  - library/virtio-guest
 - id: sandstone
   path: sandstone/
   summary: 'A retargetable assembler framework and architecture-tooling suite: SandAS with DSymspec profiles

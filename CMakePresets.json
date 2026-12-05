@@ -1,0 +1,71 @@
+{
+  "version": 2,
+  "cmakeMinimumRequired": { "major": 3, "minor": 20, "patch": 0 },
+  "configurePresets": [
+    {
+      "name": "base",
+      "hidden": true,
+      "generator": "Unix Makefiles",
+      "binaryDir": "${sourceDir}/build/presets/${presetName}",
+      "cacheVariables": {
+        "LIBSTONE_BUILD_TESTS": "OFF"
+      }
+    },
+    {
+      "name": "default",
+      "displayName": "Libstone Debug",
+      "inherits": "base",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug",
+        "LIBSTONE_BUILD_LIMESTONE": "OFF"
+      }
+    },
+    {
+      "name": "release",
+      "displayName": "Libstone Release",
+      "inherits": "default",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "millstone",
+      "displayName": "Millstone libraries and tools",
+      "inherits": "default",
+      "cacheVariables": {
+        "LIBSTONE_BUILD_COMPONENTS": "OFF",
+        "LIBSTONE_BUILD_MILLSTONE": "ON"
+      }
+    },
+    {
+      "name": "millstone-smoke",
+      "displayName": "Millstone focused tests",
+      "inherits": "millstone",
+      "cacheVariables": {
+        "LIBSTONE_BUILD_TOOLS": "OFF",
+        "MULIB_BUILD_TESTS": "ON"
+      }
+    }
+  ],
+  "buildPresets": [
+    { "name": "default", "configurePreset": "default" },
+    { "name": "release", "configurePreset": "release" },
+    { "name": "millstone", "configurePreset": "millstone" },
+    {
+      "name": "millstone-smoke",
+      "configurePreset": "millstone-smoke",
+      "targets": ["mulib_smoke", "mulib_virtio_link", "mulib_virtio_devices_link", "mulib_test_minimpeg_disabled"]
+    }
+  ],
+  "testPresets": [
+    {
+      "name": "millstone-smoke",
+      "configurePreset": "millstone-smoke",
+      "filter": {
+        "include": { "name": "^mulib_(smoke|virtio_link|virtio_devices_link|test_minimpeg_disabled)$" }
+      },
+      "output": { "outputOnFailure": true },
+      "execution": { "noTestsAction": "error" }
+    }
+  ]
+}

@@ -5,7 +5,9 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_CURRENT_BINARY_DIR)
   message(FATAL_ERROR "Configure Dynamo in a separate build directory with cmake -B")
 endif()
 
-include(CTest)
+include(../../../cmake/LibstoneBuild.cmake)
+option(DYNAMO_BUILD_TESTS "Build Dynamo tests" "${LIBSTONE_BUILD_TESTS}")
+option(DYNAMO_BUILD_TOOLS "Build Dynamo command-line tools" "${LIBSTONE_BUILD_TOOLS}")
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(JsonCpp REQUIRED IMPORTED_TARGET jsoncpp)
 
@@ -22,8 +24,8 @@ if(NOT TARGET blackstone)
   function(add_dynamo_blackstone)
     # EXCLUDE_FROM_ALL skips Blackstone's tools/tests; the rewrite adapter only
     # needs the library target and its vendored Lua.
-    set(BLACKSTONE_BUILD_TESTS OFF CACHE BOOL "" FORCE)
-    set(BLACKSTONE_BUILD_TOOLS OFF CACHE BOOL "" FORCE)
+    set(BLACKSTONE_BUILD_TESTS OFF)
+    set(BLACKSTONE_BUILD_TOOLS OFF)
     add_subdirectory(../../../blackstone blackstone EXCLUDE_FROM_ALL)
   endfunction()
   add_dynamo_blackstone()
@@ -73,41 +75,44 @@ target_include_directories(ldynamo PRIVATE
 )
 target_link_libraries(ldynamo PRIVATE Headstone::CCAMR PkgConfig::JsonCpp blackstone)
 
-add_executable(dynamo-host src/main.cpp)
-target_link_libraries(dynamo-host PRIVATE ldynamo PkgConfig::JsonCpp)
+if(DYNAMO_BUILD_TOOLS OR DYNAMO_BUILD_TESTS)
+  add_executable(dynamo-host src/main.cpp)
+  target_link_libraries(dynamo-host PRIVATE ldynamo PkgConfig::JsonCpp)
 
-# W1: standalone `dynamo semantic <FILE.sem.json>` tool reaching the canonical
-# semantic model. Header-only deps (semantic.hpp + semantic_ext.hpp); no link libs.
-add_executable(dynamo-semantic src/semantic_tool.cpp)
-target_include_directories(dynamo-semantic PRIVATE include)
-target_compile_features(dynamo-semantic PRIVATE cxx_std_20)
+  # W1: standalone `dynamo semantic <FILE.sem.json>` tool reaching the canonical
+  # semantic model. Header-only deps (semantic.hpp + semantic_ext.hpp); no link libs.
+  add_executable(dynamo-semantic src/semantic_tool.cpp)
+  target_include_directories(dynamo-semantic PRIVATE include)
+  target_compile_features(dynamo-semantic PRIVATE cxx_std_20)
 
-# Whole-project facet execution (`dynamo execute`): discovers a project, loads
-# its models/contracts, and runs the real analysis/rewrite/proof/synthesis/
-# lowering stages. Header-only; prints a deterministic dynamo.facet-execution/v1
-# report and exits non-zero unless the execution completes.
-add_executable(dynamo-execute-project src/execute_project_tool.cpp)
-target_include_directories(dynamo-execute-project PRIVATE include)
-target_compile_features(dynamo-execute-project PRIVATE cxx_std_20)
+  # Whole-project facet execution (`dynamo execute`): discovers a project, loads
+  # its models/contracts, and runs the real analysis/rewrite/proof/synthesis/
+  # lowering stages. Header-only; prints a deterministic dynamo.facet-execution/v1
+  # report and exits non-zero unless the execution completes.
+  add_executable(dynamo-execute-project src/execute_project_tool.cpp)
+  target_include_directories(dynamo-execute-project PRIVATE include)
+  target_compile_features(dynamo-execute-project PRIVATE cxx_std_20)
 
-add_executable(dynamo-init ../driver/dynamo-init.c)
-set_target_properties(dynamo-init PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
-target_compile_definitions(dynamo-init PRIVATE _POSIX_C_SOURCE=200809L)
+  add_executable(dynamo-init ../driver/dynamo-init.c)
+  set_target_properties(dynamo-init PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS NO)
+  target_compile_definitions(dynamo-init PRIVATE _POSIX_C_SOURCE=200809L)
 
-add_executable(dynamo-validate ../tools/validator/src/dynamo_validate.cpp)
-target_compile_features(dynamo-validate PRIVATE cxx_std_17)
-target_include_directories(dynamo-validate PRIVATE ../../../third_party/valijson/include)
-target_link_libraries(dynamo-validate PRIVATE PkgConfig::JsonCpp)
+  add_executable(dynamo-validate ../tools/validator/src/dynamo_validate.cpp)
+  target_compile_features(dynamo-validate PRIVATE cxx_std_17)
+  target_include_directories(dynamo-validate PRIVATE ../../../third_party/valijson/include)
+  target_link_libraries(dynamo-validate PRIVATE PkgConfig::JsonCpp)
 
-add_custom_target(dynamo ALL
-  COMMAND "${CMAKE_COMMAND}" -E create_symlink
-          "${CMAKE_CURRENT_SOURCE_DIR}/../driver/dynamo"
-          "$<TARGET_FILE_DIR:dynamo-host>/dynamo"
-  DEPENDS dynamo-host dynamo-semantic dynamo-init dynamo-validate
-  VERBATIM
-)
+  add_custom_target(dynamo ALL
+    COMMAND "${CMAKE_COMMAND}" -E create_symlink
+            "${CMAKE_CURRENT_SOURCE_DIR}/../driver/dynamo"
+            "$<TARGET_FILE_DIR:dynamo-host>/dynamo"
+    DEPENDS dynamo-host dynamo-semantic dynamo-execute-project dynamo-init dynamo-validate
+    VERBATIM
+  )
+endif()
 
-if(BUILD_TESTING)
+if(DYNAMO_BUILD_TESTS)
+  enable_testing()
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   add_executable(dynamo-embed-test tests/embed_test.c)
   target_link_libraries(dynamo-embed-test PRIVATE ldynamo)

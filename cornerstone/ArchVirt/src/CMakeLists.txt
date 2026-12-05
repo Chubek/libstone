@@ -243,11 +243,11 @@ target_compile_definitions(domvirt_cli PRIVATE
 )
 set_target_properties(domvirt_cli PROPERTIES
     OUTPUT_NAME "archvirt"
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
+    RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}"
 )
 add_custom_command(TARGET domvirt_cli POST_BUILD
-    COMMAND ${CMAKE_COMMAND} -E make_directory "${CMAKE_BINARY_DIR}/domvirt"
-    COMMAND ${CMAKE_COMMAND} -E create_symlink ../archvirt "${CMAKE_BINARY_DIR}/domvirt/domvirt")
+    COMMAND ${CMAKE_COMMAND} -E make_directory "${PROJECT_BINARY_DIR}/domvirt"
+    COMMAND ${CMAKE_COMMAND} -E create_symlink ../archvirt "${PROJECT_BINARY_DIR}/domvirt/domvirt")
 add_custom_target(archvirt DEPENDS domvirt_cli)
 domvirt_set_compiler_flags(domvirt_cli)
 domvirt_set_release_flags(domvirt_cli)
@@ -258,7 +258,7 @@ target_include_directories(domvirt_shell PRIVATE ${DOMVIRT_SRC_DIR})
 target_compile_definitions(domvirt_shell PRIVATE DOMVIRT_VERSION="${PROJECT_VERSION}")
 set_target_properties(domvirt_shell PROPERTIES
     OUTPUT_NAME "domvirt-shell"
-    RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/domvirt"
+    RUNTIME_OUTPUT_DIRECTORY "${PROJECT_BINARY_DIR}/domvirt"
 )
 domvirt_set_compiler_flags(domvirt_shell)
 domvirt_set_release_flags(domvirt_shell)

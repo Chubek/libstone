@@ -13,12 +13,14 @@ add_library(mulib_shiraz_win32_shared SHARED $<TARGET_OBJECTS:mulib_shiraz_win32
 set_target_properties(mulib_shiraz_win32 mulib_shiraz_win32_shared PROPERTIES OUTPUT_NAME shiraz-win32)
 target_link_libraries(mulib_shiraz_win32 PUBLIC mulib_shiraz)
 target_link_libraries(mulib_shiraz_win32_shared PUBLIC mulib_shiraz_shared)
-add_executable(shiraz cli.c)
-add_executable(shiraz-reg reg.c)
-foreach(target shiraz shiraz-reg)
-  target_compile_definitions(${target} PRIVATE _POSIX_C_SOURCE=200809L)
-  target_link_libraries(${target} PRIVATE mulib mulib_shiraz_win32)
-endforeach()
-target_compile_definitions(shiraz PRIVATE
-  SHIRAZ_INCLUDE_DIR="${PROJECT_SOURCE_DIR}/kernels"
-  SHIRAZ_LIBRARY_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+if(MULIB_BUILD_TOOLS)
+  add_executable(shiraz cli.c)
+  add_executable(shiraz-reg reg.c)
+  foreach(target shiraz shiraz-reg)
+    target_compile_definitions(${target} PRIVATE _POSIX_C_SOURCE=200809L)
+    target_link_libraries(${target} PRIVATE mulib mulib_shiraz_win32)
+  endforeach()
+  target_compile_definitions(shiraz PRIVATE
+    SHIRAZ_INCLUDE_DIR="${PROJECT_SOURCE_DIR}/kernels"
+    SHIRAZ_LIBRARY_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+endif()
