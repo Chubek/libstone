@@ -23,6 +23,10 @@ class TestEngine(unittest.TestCase):
             with self.subTest(target=tid):
                 t = a.load_target(D, tid)
                 p = a.load_paradigm(D, t.data["paradigm"])
+                if t.data["kind"] == "native-bridge":
+                    with self.assertRaisesRegex(a.AmirError, "not an AMIR renderer"):
+                        a.adapt(amir, t, p)
+                    continue
                 out = a.adapt(amir, t, p)
                 self.assertIsInstance(out, str)
                 self.assertTrue(out.strip())
@@ -79,6 +83,10 @@ class TestEngine(unittest.TestCase):
             with self.subTest(target=tid):
                 t = a.load_target(D, tid)
                 p = a.load_paradigm(D, t.data["paradigm"])
+                if t.data["kind"] == "native-bridge":
+                    with self.assertRaisesRegex(a.AmirError, "not an AMIR renderer"):
+                        a.adapt(amir, t, p)
+                    continue
                 out = a.adapt(amir, t, p)
                 self.assertIsInstance(out, str)
                 self.assertTrue(out.strip())

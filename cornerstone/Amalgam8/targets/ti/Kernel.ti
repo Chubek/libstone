@@ -1,0 +1,28 @@
+{
+  "id": "Kernel",
+  "display": "ISO/IEC 9899 C (header-only kernel profile)",
+  "description": "A C implementation supplied in headers, such as a kernel in millstone/kernels. A reviewed wrapper includes the implementation, compiles with it ahead of time, and exposes a versioned process interface to a Tilly Domainlet.",
+  "evaluation": "native-strict",
+  "state_model": "native-process",
+  "control": {
+    "iteration": "native-c",
+    "conditional": "native-c",
+    "return": "native-c",
+    "assignment": "native-c"
+  },
+  "expressible": ["header-kernel", "curated-wrapper", "process-binding"],
+  "kernel_profile": {
+    "specification": "ISO/IEC 9899",
+    "c_standards": ["c89", "c99", "c11"],
+    "interface_format": "stdin-bytes-stdout-u32-v1",
+    "runtime_form": "Domainlet"
+  },
+  "lowering_notes": [
+    "c89 selects ANSI C89 (equivalent to ISO C90); c99 and c11 select the corresponding ISO revisions. Each supported kernel-wrapper pair selects a mode; the Adler-32 pilot uses C11.",
+    "Define any required implementation selector before including the bundled header in the wrapper translation unit. Evaluation, integer behavior, linkage, and object layout follow the selected C implementation.",
+    "For stdin-bytes-stdout-u32-v1, each helper invocation reads one raw byte sequence through EOF on stdin. The sequence may be empty and may contain NUL bytes.",
+    "Success requires exit status zero and exactly one stdout result: one to ten ASCII decimal digits representing a value from 0 through 4294967295, followed by LF. Diagnostics belong on stderr; malformed output, a nonzero exit, or abnormal termination is a failed call.",
+    "The wrapper defines what the input bytes and result mean. C symbols, pointers, layouts, callbacks, and other native ABI details stay inside the helper."
+  ],
+  "required_hints": []
+}

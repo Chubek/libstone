@@ -17,6 +17,10 @@ DEFAULT_TARGETS_DIR = _ROOT / "targets"
 SCHEMA_NAME = "target.schema.json@v1"
 
 PARADIGMS = frozenset({"imperative", "functional", "dataflow", "category", "comblogic"})
+KERNEL_PARADIGM = "Kernel"
+KERNEL_STANDARDS = frozenset({"c89", "c99", "c11"})
+KERNEL_INTERFACE = "stdin-bytes-stdout-u32-v1"
+KERNEL_RUNTIME_FORM = "Domainlet"
 
 DECL_TEMPLATE_KEYS = frozenset({
     "constant", "alias", "record", "enum", "function", "variable",
@@ -32,11 +36,13 @@ FORMAT_KEYS = frozenset({
 IDENTIFIER_KEYS = frozenset({"style", "reserved", "escape", "prefix"})
 TYPES_KEYS = frozenset({"named", "pointer", "array", "function", "opaque", "default", "qualifiers"})
 LITERALS_KEYS = frozenset({"true", "false", "null"})
-TOP_KEYS = frozenset({
-    "id", "schema", "display", "paradigm", "extension", "kind", "identifier",
-    "operators", "literals", "types", "format", "declarations", "statements",
-    "expressions", "preamble", "postamble", "entry",
+TOP_KEYS = frozenset({"id", "schema", "display", "paradigm", "extension", "kind"})
+RENDERER_KEYS = frozenset({
+    "identifier", "operators", "literals", "types", "format", "declarations",
+    "statements", "expressions", "preamble", "postamble", "entry",
 })
+NATIVE_PIPELINE_KEYS = frozenset({"id", "source_standard", "interface_format", "runtime_form"})
+KERNEL_PROFILE_KEYS = frozenset({"specification", "c_standards", "interface_format", "runtime_form"})
 
 _PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
 
@@ -107,27 +113,79 @@ def _template_placeholders(value, where, problems):
             problems.append(f"{where}: unknown placeholder {{{key}}}")
 
 
+def _validate_kernel_interface(obj, where, key, problems):
+    values = obj.get(key)
+    if (not isinstance(values, list) or not values
+            or any(not isinstance(value, str) or value not in KERNEL_STANDARDS for value in values)
+            or len(values) != len(set(values))):
+        problems.append(f"{where}: {key} must list unique c89, c99 or c11 modes")
+    if obj.get("interface_format") != KERNEL_INTERFACE:
+        problems.append(f"{where}: unsupported native interface_format")
+    if obj.get("runtime_form") != KERNEL_RUNTIME_FORM:
+        problems.append(f"{where}: unsupported native runtime_form")
+
+
+def _schema_problems(obj, schema, problems):
+    if schema is not None:
+        try:
+            import jsonschema  # type: ignore
+            validator = jsonschema.Draft7Validator(schema)
+            for err in sorted(validator.iter_errors(obj), key=lambda e: list(e.path)):
+                loc = "/".join(str(p) for p in err.path) or "(root)"
+                problems.append(f"schema:{loc}: {err.message}")
+        except ImportError:
+            pass
+
+
 def validate_target(obj, schema=None, stem=None):
     """Return a list of problems (empty means valid)."""
     problems = []
     if not isinstance(obj, dict):
         return ["target: must be an object"]
     _missing(TOP_KEYS, obj, "target", problems)
-    if "schema" in obj and obj["schema"] != 1:
+    if "schema" in obj and (type(obj["schema"]) is not int or obj["schema"] != 1):
         problems.append("target: 'schema' must be 1")
     if stem is not None and obj.get("id") != stem:
         problems.append(f"target: id {obj.get('id')!r} does not match file stem {stem!r}")
-    if obj.get("paradigm") not in PARADIGMS:
-        problems.append(f"target: invalid paradigm {obj.get('paradigm')!r}")
-    for hint in obj.get("hints", []):
-        if hint not in PARADIGMS:
-            problems.append(f"target: invalid hint paradigm {hint!r}")
+    hints = obj.get("hints", [])
+    if not isinstance(hints, list):
+        problems.append("target: hints must be a list")
+    else:
+        for hint in hints:
+            if not isinstance(hint, str) or hint not in PARADIGMS:
+                problems.append(f"target: invalid hint paradigm {hint!r}")
     profiles = obj.get("semantic_profiles", [])
     if (not isinstance(profiles, list)
             or any(not isinstance(p, str) or re.fullmatch(r"[a-z][a-z0-9-]*", p) is None
                    for p in profiles)
             or len(profiles) != len(set(profiles))):
         problems.append("target: semantic_profiles must be a list of unique profile ids")
+    if obj.get("kind") == "native-bridge":
+        if obj.get("paradigm") != KERNEL_PARADIGM or obj.get("extension") != ".tly":
+            problems.append("target: native-bridge requires the Kernel paradigm and .tly bindings")
+        if profiles != ["kernel-aot"]:
+            problems.append("target: native-bridge requires exactly the kernel-aot profile")
+        for key in sorted(set(obj) - TOP_KEYS - {"hints", "notes", "semantic_profiles", "native_pipeline"}):
+            problems.append(f"target: {key!r} is not valid for a native bridge")
+        pipeline = obj.get("native_pipeline")
+        if not isinstance(pipeline, dict):
+            problems.append("target: native-bridge requires a native_pipeline object")
+        else:
+            _missing(NATIVE_PIPELINE_KEYS, pipeline, "native_pipeline", problems)
+            for key in sorted(set(pipeline) - NATIVE_PIPELINE_KEYS):
+                problems.append(f"native_pipeline: unknown key {key!r}")
+            if pipeline.get("id") != "kernel-aot":
+                problems.append("native_pipeline: id must be kernel-aot")
+            _validate_kernel_interface(pipeline, "native_pipeline", "source_standard", problems)
+        _schema_problems(obj, schema, problems)
+        return problems
+
+    _missing(RENDERER_KEYS, obj, "target", problems)
+    paradigm = obj.get("paradigm")
+    if not isinstance(paradigm, str) or paradigm not in PARADIGMS:
+        problems.append(f"target: invalid renderer paradigm {paradigm!r}")
+    if "native_pipeline" in obj:
+        problems.append("target: native_pipeline is only valid for a native bridge")
     if obj.get("kind") not in ("compiled", "interpreted"):
         problems.append("target: invalid kind")
     if not str(obj.get("extension", "")).startswith("."):
@@ -166,15 +224,7 @@ def validate_target(obj, schema=None, stem=None):
             _template_placeholders(obj[key], key, problems)
 
     # Optional full JSON Schema validation.
-    if schema is not None:
-        try:
-            import jsonschema  # type: ignore
-            validator = jsonschema.Draft7Validator(schema)
-            for err in sorted(validator.iter_errors(obj), key=lambda e: list(e.path)):
-                loc = "/".join(str(p) for p in err.path) or "(root)"
-                problems.append(f"schema:{loc}: {err.message}")
-        except ImportError:
-            pass
+    _schema_problems(obj, schema, problems)
     return problems
 
 
@@ -192,6 +242,19 @@ def validate_paradigm(obj, stem=None):
         _missing({"iteration", "conditional", "return", "assignment"}, control, "control", problems)
     if "expressible" in obj and not isinstance(obj["expressible"], list):
         problems.append("paradigm: 'expressible' must be a list")
+    if obj.get("id") == KERNEL_PARADIGM:
+        profile = obj.get("kernel_profile")
+        if not isinstance(profile, dict):
+            problems.append("paradigm: Kernel requires a kernel_profile object")
+        else:
+            _missing(KERNEL_PROFILE_KEYS, profile, "kernel_profile", problems)
+            for key in sorted(set(profile) - KERNEL_PROFILE_KEYS):
+                problems.append(f"kernel_profile: unknown key {key!r}")
+            if profile.get("specification") != "ISO/IEC 9899":
+                problems.append("kernel_profile: specification must be ISO/IEC 9899")
+            _validate_kernel_interface(profile, "kernel_profile", "c_standards", problems)
+    elif "kernel_profile" in obj:
+        problems.append("paradigm: kernel_profile is reserved for Kernel")
     return problems
 
 
@@ -228,6 +291,7 @@ def validate_all(targets_dir=None, schema_path=None):
 
     problems = []
     targets, paradigms = [], []
+    paradigm_data = {}
     paradigm_ids = set(list_paradigms(d))
     for pid in list_paradigms(d):
         try:
@@ -237,6 +301,7 @@ def validate_all(targets_dir=None, schema_path=None):
             continue
         problems.extend(f"ti/{pid}.ti: {p}" for p in validate_paradigm(obj, stem=pid))
         paradigms.append(pid)
+        paradigm_data[pid] = obj
     for tid in list_targets(d):
         try:
             obj = _load_json(d / f"{tid}.t")
@@ -244,10 +309,26 @@ def validate_all(targets_dir=None, schema_path=None):
             problems.append(f"{tid}.t: {exc}")
             continue
         problems.extend(f"{tid}.t: {p}" for p in validate_target(obj, schema=schema, stem=tid))
-        if obj.get("paradigm") not in paradigm_ids:
-            problems.append(f"{tid}.t: paradigm {obj.get('paradigm')!r} has no ti/*.ti file")
-        for hint in obj.get("hints", []):
-            if hint not in paradigm_ids:
+        if not isinstance(obj, dict):
+            continue
+        paradigm = obj.get("paradigm")
+        if not isinstance(paradigm, str) or paradigm not in paradigm_ids:
+            problems.append(f"{tid}.t: paradigm {paradigm!r} has no ti/*.ti file")
+        hints = obj.get("hints", [])
+        for hint in hints if isinstance(hints, list) else ():
+            if not isinstance(hint, str) or hint not in paradigm_ids:
                 problems.append(f"{tid}.t: hint {hint!r} has no ti/*.ti file")
+        native = obj.get("native_pipeline")
+        kernel = paradigm_data.get(KERNEL_PARADIGM, {})
+        profile = kernel.get("kernel_profile") if isinstance(kernel, dict) else None
+        if obj.get("kind") == "native-bridge" and isinstance(native, dict) and isinstance(profile, dict):
+            for target_key, profile_key in (
+                ("source_standard", "c_standards"),
+                ("interface_format", "interface_format"),
+                ("runtime_form", "runtime_form"),
+            ):
+                if native.get(target_key) != profile.get(profile_key):
+                    problems.append(f"{tid}.t: native_pipeline.{target_key} must match "
+                                    f"Kernel.ti kernel_profile.{profile_key}")
         targets.append(tid)
     return {"targets": sorted(targets), "paradigms": sorted(paradigms), "problems": problems}

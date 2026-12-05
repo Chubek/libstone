@@ -54,6 +54,9 @@ def sanitize(name, identifier):
 
 class Renderer:
     def __init__(self, amir, target, paradigm=None):
+        if target.data.get("kind") == "native-bridge":
+            raise AmirError(f"{target.id} is a native kernel AOT target, not an AMIR renderer; "
+                            "use the Amalgam8 kernel precompiler")
         problems = validate_amir(amir)
         if problems:
             raise AmirError("invalid AMIR:\n  " + "\n  ".join(problems))

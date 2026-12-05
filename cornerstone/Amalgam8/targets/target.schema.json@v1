@@ -2,14 +2,40 @@
   "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "https://libstone.dev/amalgam8/target.schema.json@v1",
   "title": "Amalgam8 target description (v1)",
-  "description": "Declarative syntax table describing how the Amalgam8 adapter lowers AMIR into one target language. See docs/adapter.md for the normative template contract.",
+  "description": "A declarative syntax renderer or an explicitly separate native bridge profile. See docs/adapter.md for the template contract.",
   "type": "object",
   "additionalProperties": false,
-  "required": [
-    "id", "schema", "display", "paradigm", "extension", "kind",
-    "identifier", "operators", "literals", "types", "format",
-    "declarations", "statements", "expressions",
-    "preamble", "postamble", "entry"
+  "required": ["id", "schema", "display", "paradigm", "extension", "kind"],
+  "allOf": [
+    {
+      "if": { "properties": { "kind": { "const": "native-bridge" } }, "required": ["kind"] },
+      "then": {
+        "required": ["native_pipeline", "semantic_profiles"],
+        "properties": {
+          "paradigm": { "const": "Kernel" },
+          "extension": { "const": ".tly" },
+          "semantic_profiles": { "const": ["kernel-aot"] }
+        },
+        "not": {
+          "anyOf": [
+            {"required": ["identifier"]}, {"required": ["operators"]},
+            {"required": ["literals"]}, {"required": ["types"]}, {"required": ["format"]},
+            {"required": ["declarations"]}, {"required": ["statements"]}, {"required": ["expressions"]},
+            {"required": ["preamble"]}, {"required": ["postamble"]}, {"required": ["entry"]}
+          ]
+        }
+      },
+      "else": {
+        "required": [
+          "identifier", "operators", "literals", "types", "format", "declarations",
+          "statements", "expressions", "preamble", "postamble", "entry"
+        ],
+        "not": { "anyOf": [
+          { "required": ["native_pipeline"] },
+          { "properties": { "paradigm": { "const": "Kernel" } }, "required": ["paradigm"] }
+        ] }
+      }
+    }
   ],
   "properties": {
     "id": {
@@ -21,7 +47,7 @@
     "display": { "type": "string", "minLength": 1 },
     "paradigm": {
       "type": "string",
-      "enum": ["imperative", "functional", "dataflow", "category", "comblogic"],
+      "enum": ["imperative", "functional", "dataflow", "category", "comblogic", "Kernel"],
       "description": "Id of a ti/<paradigm>.ti paradigm interface."
     },
     "hints": {
@@ -34,7 +60,21 @@
       "description": "Optional extra paradigm ids consulted for lowering guidance."
     },
     "extension": { "type": "string", "pattern": "^\\.[A-Za-z0-9+]+$" },
-    "kind": { "type": "string", "enum": ["compiled", "interpreted"] },
+    "kind": { "type": "string", "enum": ["compiled", "interpreted", "native-bridge"] },
+    "native_pipeline": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "source_standard", "interface_format", "runtime_form"],
+      "properties": {
+        "id": { "const": "kernel-aot" },
+        "source_standard": {
+          "type": "array", "minItems": 1, "uniqueItems": true,
+          "items": { "enum": ["c89", "c99", "c11"] }
+        },
+        "interface_format": { "const": "stdin-bytes-stdout-u32-v1" },
+        "runtime_form": { "const": "Domainlet" }
+      }
+    },
     "semantic_profiles": {
       "type": "array",
       "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
