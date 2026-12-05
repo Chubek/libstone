@@ -1,0 +1,31 @@
+STONE = ../..
+BUILD = build
+CC = cc
+CXX = c++
+INC = -I$(BUILD) -I$(STONE)/headstone/CCAMR/include -I$(STONE)/millstone/kernels
+ASDL = $(STONE)/cornerstone/ASDL/scripts/asdl.pl
+AUROCKS = $(STONE)/cornerstone/Aurocks/scripts/aurocks.pl
+MODULES = symbols/booleans.lua symbols/integer.lua symbols/string.lua std/parsers/peg.lua std/ir/markup.lua std/io/file.lua std/imperative/proc.lua src/pass.lua
+
+all: $(BUILD)/tilly
+	$(BUILD)/tilly check examples/MD2HTML.tly
+$(BUILD)/TillyAST.h: Tilly.asdl $(ASDL)
+	mkdir -p $(BUILD)
+	perl $(ASDL) --header $@ --source $(BUILD)/TillyAST.c Tilly.asdl
+$(BUILD)/ast.o: $(BUILD)/TillyAST.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(INC) -std=c11 -c $(BUILD)/TillyAST.c -o $@
+$(BUILD)/parser.o: Tilly.g $(AUROCKS) $(BUILD)/TillyAST.h
+	perl $(AUROCKS) --no-strpool Tilly.g > $(BUILD)/TillyParser.c
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(INC) -std=c11 -c $(BUILD)/TillyParser.c -o $@
+$(BUILD)/kernels.o: src/kernels.c $(BUILD)/TillyAST.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(INC) -std=c11 -c src/kernels.c -o $@
+$(BUILD)/main.o: src/main.cpp $(BUILD)/TillyAST.h
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 -c src/main.cpp -o $@
+$(BUILD)/bundle.o: $(MODULES) src/bundle.pl
+	mkdir -p $(BUILD)
+	perl src/bundle.pl --output $(BUILD)/bundle.cpp $(MODULES)
+	$(CXX) $(CXXFLAGS) -c $(BUILD)/bundle.cpp -o $@
+$(BUILD)/tilly: $(BUILD)/main.o $(BUILD)/parser.o $(BUILD)/ast.o $(BUILD)/kernels.o $(BUILD)/bundle.o
+	$(CXX) $(LDFLAGS) -o $@ $(BUILD)/main.o $(BUILD)/parser.o $(BUILD)/ast.o $(BUILD)/kernels.o $(BUILD)/bundle.o $(LDLIBS)
+test: all
+	sh tests/run.sh $(BUILD)/tilly .

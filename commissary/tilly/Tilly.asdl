@@ -1,0 +1,5 @@
+%prefix tilly
+%option no-builtins
+%%
+program = (form+ forms)
+form = Form(identifier head, string arguments, string payload, form* children, usize offset)

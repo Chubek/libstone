@@ -1,0 +1,35 @@
+G:Import(Grammar){std.parsers.peg};
+G:Import(MarkupIR){std.ir.markup};
+G:Import(File){std.io.file};
+G:Import(Proc){std.imperative.proc};
+G:SymbolPack(scope: global){symbols.literals.string};
+G:SymbolPack(scope: global){symbols.literals.integer};
+
+Proc:Define(name: "heading") {
+  Proc:Param(name: "path", type: "String");
+  Proc:Returns(type: "MarkupIR.Document");
+  Grammar:Define(name: "HeadingGrammar", start: "Heading") {
+    Grammar:Rule(name: "Heading") {
+      Grammar:Sequence {
+        Grammar:Repeat(bind: "prefix", min: 1, max: 6) { Grammar:Literal{#}; };
+        Grammar:Literal{ };
+        Grammar:Capture(bind: "text") { Grammar:Until{\n}; };
+        Grammar:Literal{\n};
+        Grammar:End;
+      };
+      Grammar:Action {
+        MarkupIR:Document {
+          MarkupIR:Heading(level: Length(prefix)) { MarkupIR:Text{text}; };
+        };
+      };
+    };
+  };
+  Proc:Let(name: "source") { File:ReadText(encoding: "UTF-8"){path}; };
+  Proc:Let(name: "parser") { Grammar:Compile{HeadingGrammar}; };
+  Proc:Let(name: "result") { Grammar:Parse(parser: parser){source}; };
+  Proc:If {
+    Proc:Condition{result.failed};
+    Proc:Then { Proc:Raise(type: "ParseError"){result.error}; };
+  };
+  Proc:Return{result.value};
+};
