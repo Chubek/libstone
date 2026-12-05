@@ -110,6 +110,9 @@ REWRITE_PASSES = ("rooted-dce", "const-fold", "copy-prop", "const-prop", "algebr
 # Toy wire bounds; keep aligned with the host headers and docs/13 and docs/14.
 MAX_REGISTER_BYTECODE_BYTES = 16 + 4096 * 24
 MAX_STACK_BYTECODE_BYTES = 16 + 4096 * 12
+# Keep in sync with host/src/json_integer.hpp and host/src/main.cpp.
+MAX_CONTRACT_BYTES = 1 << 20
+MAX_HOST_REQUEST_BYTES = 16 << 20
 
 
 def rewrite_pipeline(text):
@@ -482,6 +485,14 @@ def project_json_contract(project_dir, path, option):
     return contract
 
 
+def read_contract_snapshot(path, option):
+    with path.open("rb") as source:
+        snapshot = source.read(MAX_CONTRACT_BYTES + 1)
+    if len(snapshot) > MAX_CONTRACT_BYTES:
+        raise ValueError("%s exceeds the limit of %d bytes" % (option, MAX_CONTRACT_BYTES))
+    return snapshot
+
+
 def read_validated_snapshot(project_dir, declared, path, option, selected, snapshot,
                             *, label_errors=False):
     if selected not in declared:
@@ -489,15 +500,15 @@ def read_validated_snapshot(project_dir, declared, path, option, selected, snaps
     # Send the snapshot only if the selected path and its contents are
     # unchanged across the validator invocation.
     if (project_json_contract(project_dir, path, option) != selected
-            or selected.read_bytes() != snapshot):
+            or read_contract_snapshot(selected, option) != snapshot):
         raise ValueError("%s changed during project validation" % option)
     try:
         text = snapshot.decode("utf-8")
         return text, json.loads(text)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         if label_errors:
             raise ValueError("%s: %s" % (option, exc)) from exc
-        raise
+        raise ValueError(str(exc)) from exc
 
 
 def require_ssa_program(document, option):
@@ -626,7 +637,7 @@ def verb_host(verb, args):
             inputs = [("--contract", options.contract)]
         for option, path in inputs:
             selected = project_json_contract(project_dir, path, option)
-            snapshots.append((path, option, selected, selected.read_bytes()))
+            snapshots.append((path, option, selected, read_contract_snapshot(selected, option)))
         doc, diags = validate_project(project_dir, for_host=True)
         for diagnostic in diags:
             if diagnostic.severity == "error":
@@ -680,12 +691,12 @@ def verb_host(verb, args):
             else:
                 if not isinstance(document, dict) or document.get("protocol") != "dynamo.obligation.v1":
                     raise ValueError("--contract must be a dynamo.obligation.v1 proof obligation")
-                request["contract"] = document
+                request["contract_json"] = text
                 command = [binary, "verify"]
                 if options.name is not None:
                     command.append(options.name)
         elif run_facet:
-            request["contract"] = document
+            request["contract_json"] = text
             if callback is not None:
                 command = [binary, "callback", options.kind, options.name, callback]
                 if options.allow_callback_imports:
@@ -704,7 +715,9 @@ def verb_host(verb, args):
                 if options.name is not None:
                     command.append(options.name)
 
-        data = json.dumps(request).encode("utf-8")
+        data = json.dumps(request, ensure_ascii=False).encode("utf-8")
+        if len(data) > MAX_HOST_REQUEST_BYTES:
+            raise ValueError("host request exceeds the limit of %d bytes" % MAX_HOST_REQUEST_BYTES)
         proc = subprocess.run(command, input=data, stdout=subprocess.PIPE if extension else None)
         if proc.returncode == 0 and extension:
             filename = doc["name"] + "_generated" + extension

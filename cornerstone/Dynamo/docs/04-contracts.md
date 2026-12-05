@@ -36,6 +36,14 @@ validator's schema-strictness audit refuses a schema whose object levels omit
 `"additionalProperties": false`, so a permissive schema fails loudly instead
 of weakening a contract.
 
+The standalone validator and legacy host accept JSON contracts up to 1 MiB,
+64 nested containers, and 65,536 containers plus member or element separators.
+They reject duplicate keys, trailing input, malformed UTF-8 and unpaired
+Unicode escapes. The driver sends the validated snapshot's original text to
+the host so checks on integer spelling do not depend on reserialization. The
+host request envelope has a separate 16 MiB limit to account for source text
+and JSON escaping. Individual readers also limit records and solver budgets.
+
 Documents pair with schemas by name: a contract `X.<format>` is governed by
 `X.schema.json`, or by the schema whose stem is a unique dotted prefix of
 `X` (so `program.before.json` and `program.after.json` are both governed by

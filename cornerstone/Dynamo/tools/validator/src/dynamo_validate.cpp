@@ -40,6 +40,8 @@
 #include <valijson/validation_results.hpp>
 #include <valijson/validator.hpp>
 
+#include "../../../host/src/json_integer.hpp"
+
 namespace {
 
 constexpr int kExitValid = 0;
@@ -57,26 +59,17 @@ constexpr int kExitError = 2;
 bool loadJsonFile(const std::filesystem::path &path, Json::Value &out,
                   std::string &error)
 {
-    std::ifstream stream(path);
+    std::ifstream stream(path, std::ios::binary);
     if (!stream.good()) {
         error = "cannot open '" + path.string() + "'";
         return false;
     }
 
-    Json::CharReaderBuilder builder;
-    builder["failIfExtra"] = true;      // reject trailing content
-    builder["rejectDupKeys"] = true;    // reject duplicate object keys
-    builder["allowComments"] = false;   // JSON, not JSON5
-    builder["strictRoot"] = true;
-
-    std::string raw((std::istreambuf_iterator<char>(stream)),
-                    std::istreambuf_iterator<char>());
-    Json::CharReader *reader = builder.newCharReader();
-    const bool ok =
-        reader->parse(raw.data(), raw.data() + raw.size(), &out, &error);
-    delete reader;
-    if (!ok) {
-        error = "malformed JSON in '" + path.string() + "': " + error;
+    try {
+        const auto text = dynamo::detail::read_input(stream, "JSON file", dynamo::detail::input_limit::bytes);
+        out = dynamo::detail::json_container(text, "JSON file");
+    } catch (const std::exception &exception) {
+        error = "malformed JSON in '" + path.string() + "': " + exception.what();
         return false;
     }
     return true;

@@ -24,6 +24,7 @@
 //     profile and the engine declare them; the adapter never claims a
 //     preservation effect the kernel did not state.
 #include "adapter.hpp"
+#include "contract_json.hpp"
 
 #include <blackstone.h>
 extern "C" {
@@ -42,7 +43,6 @@ extern "C" {
 #include <map>
 #include <optional>
 #include <set>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -159,17 +159,6 @@ DeclaredProfile declared_profile(const FacetDescriptor &facet) {
 // JSON serialisation helpers (jsoncpp).
 // ---------------------------------------------------------------------------
 
-Json::Value parse_json(const std::string &text) {
-    Json::CharReaderBuilder reader;
-    reader["rejectDupKeys"] = true;
-    Json::Value root;
-    std::string errors;
-    std::istringstream stream(text);
-    if (!Json::parseFromStream(reader, stream, &root, &errors))
-        throw std::runtime_error("invalid rewrite contract JSON: " + errors);
-    return root;
-}
-
 std::string write_json(const Json::Value &value) {
     Json::StreamWriterBuilder writer;
     writer["indentation"] = "";
@@ -210,13 +199,16 @@ struct Contract {
     std::optional<std::string> kernels_path;
 };
 
-std::int64_t as_int(const Json::Value &value, std::string_view where) {
-    if (!value.isIntegral())
+std::int64_t as_int(const Json::Value &value, std::string_view source, std::string_view where) {
+    const auto integer = dynamo::detail::json_integer(value, source);
+    if (!integer)
         throw std::runtime_error("rewrite contract: expected integer at " + std::string(where));
-    return value.asInt64();
+    return *integer;
 }
 
-Instr lift_instruction(const Json::Value &item) {
+Instr lift_instruction(const Json::Value &item, std::string_view source) {
+    if (!item.isObject() || !item["op"].isString())
+        throw std::runtime_error("rewrite contract: instruction requires an operation name");
     const std::string op = item["op"].asString();
     const auto ssa = lift_op(op);
     if (!ssa)
@@ -226,20 +218,26 @@ Instr lift_instruction(const Json::Value &item) {
     instr.op = *ssa;
     if (item.isMember("result")) {
         instr.has_result = true;
-        instr.result_id = as_int(item["result"], "instruction.result");
+        instr.result_id = as_int(item["result"], source, "instruction.result");
     }
     if (!item.isMember("operands") || !item["operands"].isArray())
         throw std::runtime_error("rewrite contract: instruction '" + op + "' requires an operands array");
-    for (const auto &operand : item["operands"]) {
+    const auto &operands = item["operands"];
+    const Json::ArrayIndex arity = (op == "add" || op == "mul") ? 2 : 1;
+    if (operands.size() != arity)
+        throw std::runtime_error("rewrite contract: instruction '" + op + "' has wrong operand count");
+    for (const auto &operand : operands) {
         if (!operand.isObject())
             throw std::runtime_error("rewrite contract: operand must be an object");
+        if (operand.isMember("value") && operand.isMember("imm"))
+            throw std::runtime_error("rewrite contract: operand cannot contain both 'value' and 'imm'");
         Operand o;
         if (operand.isMember("value")) {
             o.kind = Operand::Kind::Value;
-            o.value = as_int(operand["value"], "operand.value");
+            o.value = as_int(operand["value"], source, "operand.value");
         } else if (operand.isMember("imm")) {
             o.kind = Operand::Kind::Integer;
-            o.integer = as_int(operand["imm"], "operand.imm");
+            o.integer = as_int(operand["imm"], source, "operand.imm");
             o.bits = kWidth;
         } else {
             throw std::runtime_error("rewrite contract: operand requires 'value' or 'imm'");
@@ -254,16 +252,24 @@ Contract read_contract(const FacetRun &run) {
     if (run.contract_json.empty())
         throw std::runtime_error("rewrite facet requires a data-plane contract with a program");
 
-    const Json::Value root = parse_json(run.contract_json);
-    if (!root.isMember("program") || !root["program"].isArray())
+    const auto root = read_contract_json(run.contract_json, "invalid rewrite contract JSON: ");
+    const auto &program = root["program"];
+    if (!program.isArray())
         throw std::runtime_error("rewrite contract requires a 'program' array");
-    for (const auto &item : root["program"])
-        contract.program.push_back(lift_instruction(item));
-    if (contract.program.empty())
+    if (program.empty())
         throw std::runtime_error("rewrite contract: empty program");
+    if (program.size() > dynamo::detail::input_limit::nodes)
+        throw std::runtime_error("rewrite contract: too many instructions [too-large]");
+    contract.program.reserve(program.size());
+    for (const auto &item : program)
+        contract.program.push_back(lift_instruction(item, run.contract_json));
 
-    if (root.isMember("kernels"))
-        contract.kernels_path = root["kernels"].asString();
+    if (root.isMember("kernels")) {
+        const auto &kernels = root["kernels"];
+        if (!kernels.isString() || kernels.asString().find('\0') != std::string::npos)
+            throw std::runtime_error("rewrite contract: 'kernels' must be a path string without NUL");
+        contract.kernels_path = kernels.asString();
+    }
     return contract;
 }
 

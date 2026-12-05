@@ -1,12 +1,16 @@
 #pragma once
 
-#include <dynamo/vm_program.hpp>
+// Also used by the standalone validator, outside the host CMake target.
+#include "../include/dynamo/vm_program.hpp"
 
 #include <json/json.h>
 
+#include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstddef>
 #include <cstdint>
+#include <istream>
 #include <memory>
 #include <optional>
 #include <string>
@@ -46,6 +50,7 @@ inline constexpr std::string_view reserved_field = "reserved-field";
 namespace input_limit {
 inline constexpr std::size_t bytes = 1u << 20;      // Raw JSON text, 1 MiB.
 inline constexpr std::size_t nesting = 64;          // Container depth.
+inline constexpr std::size_t slots = 65536;          // JSON containers plus commas.
 inline constexpr std::size_t variables = 4096;      // SSA values or VM registers.
 inline constexpr std::size_t nodes = 4096;          // Blocks, instructions or cells.
 inline constexpr std::size_t blocks = 256;          // SSA blocks.
@@ -60,44 +65,120 @@ inline constexpr std::size_t arity = 8;             // Operands per operation.
 
 inline std::string describe_limit(std::size_t value) { return std::to_string(value); }
 
-// Depth-first scan of the raw bytes. It runs before JsonCpp sees the document so
-// a too-deep input is refused with a stable code rather than depending on the
-// reader's own limit. Braces and brackets inside strings are ignored.
-inline std::size_t json_container_depth(std::string_view text) {
-    std::size_t depth = 0, deepest = 0;
-    bool in_string = false, escaped = false;
-    for (const char c : text) {
-        if (in_string) {
-            if (escaped) escaped = false;
-            else if (c == '\\') escaped = true;
-            else if (c == '"') in_string = false;
-            continue;
-        }
-        if (c == '"') in_string = true;
-        else if (c == '{' || c == '[') {
-            ++depth;
-            if (depth > deepest) deepest = depth;
-        } else if (c == '}' || c == ']') {
-            if (depth > 0) --depth;
-        }
+// JsonCpp preserves raw string bytes without checking UTF-8. Require Unicode
+// scalar values before those bytes can enter identifiers or serialized output.
+inline bool json_utf8(std::string_view text) {
+    for (std::size_t i = 0; i < text.size();) {
+        const auto lead = static_cast<unsigned char>(text[i++]);
+        if (lead < 0x80) continue;
+        if (lead < 0xc2 || lead > 0xf4) return false;
+        const std::size_t continuation = lead < 0xe0 ? 1 : (lead < 0xf0 ? 2 : 3);
+        if (text.size() - i < continuation) return false;
+        const auto first = static_cast<unsigned char>(text[i]);
+        if ((lead == 0xe0 && first < 0xa0) || (lead == 0xed && first > 0x9f) ||
+            (lead == 0xf0 && first < 0x90) || (lead == 0xf4 && first > 0x8f))
+            return false;
+        for (std::size_t j = 0; j < continuation; ++j)
+            if ((static_cast<unsigned char>(text[i++]) & 0xc0) != 0x80) return false;
     }
-    return deepest;
+    return true;
 }
 
-// Byte-level gates shared by every JSON entry point: nonempty, no raw NUL, at
-// most `input_limit::bytes` and no deeper than `input_limit::nesting`.
-inline void check_json_bytes(std::string_view text, std::string_view what) {
+inline bool json_digit(char c) { return c >= '0' && c <= '9'; }
+
+// JsonCpp accepts spellings such as 01, 1. and even a bare minus. The JSON
+// grammar requires digits on each side of the decimal point and in exponents.
+inline std::string_view json_number_error(std::string_view text) {
+    std::size_t i = text.front() == '-' ? 1 : 0;
+    if (i == text.size() || !json_digit(text[i])) return input_code::malformed_json;
+    if (text[i++] == '0' && i < text.size() && json_digit(text[i]))
+        return input_code::lossy_round_trip;
+    while (i < text.size() && json_digit(text[i])) ++i;
+    if (i < text.size() && text[i] == '.') {
+        ++i;
+        if (i == text.size() || !json_digit(text[i])) return input_code::malformed_json;
+        while (i < text.size() && json_digit(text[i])) ++i;
+    }
+    if (i < text.size() && (text[i] == 'e' || text[i] == 'E')) {
+        ++i;
+        if (i < text.size() && (text[i] == '-' || text[i] == '+')) ++i;
+        if (i == text.size() || !json_digit(text[i])) return input_code::malformed_json;
+        while (i < text.size() && json_digit(text[i])) ++i;
+    }
+    if (i != text.size()) return input_code::malformed_json;
+    return {};
+}
+
+inline unsigned json_hex_quad(std::string_view text) {
+    if (text.size() < 4) return 0;
+    unsigned value = 0;
+    const auto end = text.data() + 4;
+    const auto result = std::from_chars(text.data(), end, value, 16);
+    return result.ec == std::errc{} && result.ptr == end ? value : 0;
+}
+
+// Linear preflight before JsonCpp; it also closes the reader's lossy parsing
+// of lone UTF-16 surrogate escapes and mismatched surrogate pairs. JsonCpp
+// still diagnoses ordinary syntax errors, including malformed hex escapes.
+inline void check_json_structure(std::string_view text, std::string_view what) {
+    std::size_t depth = 0, slots = 0;
+    bool in_string = false;
+    for (std::size_t i = 0; i < text.size(); ++i) {
+        const char c = text[i];
+        if (in_string) {
+            if (c == '\\') {
+                ++i;
+                if (i == text.size() || text[i] != 'u') continue;
+                const auto quad = json_hex_quad(text.substr(i + 1));
+                if (quad < 0xd800 || quad > 0xdfff) continue;
+                const auto tail = text.substr(i + 5);
+                const auto low = tail.substr(0, 2) == "\\u" ? json_hex_quad(tail.substr(2)) : 0;
+                if (quad >= 0xdc00 || low < 0xdc00 || low > 0xdfff)
+                    reject_input(input_code::malformed_json,
+                                 std::string(what) + " contains an unpaired Unicode surrogate");
+                i += 10;
+            } else if (c == '"') {
+                in_string = false;
+            }
+            continue;
+        }
+        // Each nonempty container accounts for its first value; commas
+        // account for the rest. Count empty containers as well.
+        if ((c == '{' || c == '[' || c == ',') && ++slots > input_limit::slots)
+            reject_input(input_code::too_large,
+                         std::string(what) + " exceeds the JSON record budget of " +
+                             describe_limit(input_limit::slots));
+        if (c == '"') in_string = true;
+        else if (c == '{' || c == '[') {
+            if (++depth > input_limit::nesting)
+                reject_input(input_code::too_deep,
+                             std::string(what) + " nests deeper than " +
+                                 describe_limit(input_limit::nesting) + " containers");
+        } else if (c == '}' || c == ']') {
+            if (depth > 0) --depth;
+        } else if (c == '-' || json_digit(c)) {
+            const auto start = i;
+            while (i + 1 < text.size() && std::string_view(" \t\r\n,]}").find(text[i + 1]) ==
+                                               std::string_view::npos)
+                ++i;
+            if (const auto code = json_number_error(text.substr(start, i - start + 1)); !code.empty())
+                reject_input(code, std::string(what) + " contains an invalid JSON number");
+        }
+    }
+}
+
+// Shared lexical and resource gates before JsonCpp allocates a document tree.
+inline void check_json_bytes(std::string_view text, std::string_view what,
+                             std::size_t max_bytes = input_limit::bytes) {
+    if (text.size() > max_bytes)
+        reject_input(input_code::too_large,
+                     std::string(what) + " exceeds " + describe_limit(max_bytes) + " bytes");
     if (text.empty() || text.find('\0') != std::string_view::npos)
         reject_input(input_code::malformed_json,
                      std::string(what) + " must be nonempty JSON without raw NUL");
-    if (text.size() > input_limit::bytes)
-        reject_input(input_code::too_large,
-                     std::string(what) + " exceeds " + describe_limit(input_limit::bytes) +
-                         " bytes");
-    if (json_container_depth(text) > input_limit::nesting)
-        reject_input(input_code::too_deep,
-                     std::string(what) + " nests deeper than " +
-                         describe_limit(input_limit::nesting) + " containers");
+    if (!json_utf8(text))
+        reject_input(input_code::malformed_json, std::string(what) + " contains invalid UTF-8");
+    check_json_structure(text, what);
 }
 
 inline std::string_view classify_json_error(std::string_view error) {
@@ -113,11 +194,11 @@ inline std::string_view classify_json_error(std::string_view error) {
     return input_code::malformed_json;
 }
 
-// Parse one closed JSON object document under every structural bound. Duplicate
-// object keys, trailing bytes after the value and non-container roots are
-// refused here; nothing further in the library can see such a document.
-inline Json::Value json_document(std::string_view text, std::string_view what) {
-    check_json_bytes(text, what);
+// Parse one object or array under every structural bound. Duplicate keys,
+// trailing bytes and scalar roots are refused before schema inspection.
+inline Json::Value json_container(std::string_view text, std::string_view what,
+                                  std::size_t max_bytes = input_limit::bytes) {
+    check_json_bytes(text, what, max_bytes);
     Json::CharReaderBuilder builder;
     Json::CharReaderBuilder::strictMode(&builder.settings_);
     builder["collectComments"] = false;
@@ -135,9 +216,35 @@ inline Json::Value json_document(std::string_view text, std::string_view what) {
     } catch (const Json::Exception &exception) {
         reject_input(classify_json_error(exception.what()), "invalid JSON: " + std::string(exception.what()));
     }
+    return root;
+}
+
+inline Json::Value json_document(std::string_view text, std::string_view what,
+                                 std::size_t max_bytes = input_limit::bytes) {
+    auto root = json_container(text, what, max_bytes);
     if (!root.isObject())
         reject_input(input_code::invalid_root, std::string(what) + " must be a JSON object");
     return root;
+}
+
+// Read at most one byte past the limit. In particular this works on pipes,
+// where seeking, sizing the file, and waiting for EOF on excess data are unsafe.
+inline std::string read_input(std::istream &input, std::string_view what,
+                              std::size_t max_bytes) {
+    std::array<char, 8192> chunk;
+    std::string text;
+    do {
+        const auto count = std::min(chunk.size(), max_bytes - text.size() + 1);
+        input.read(chunk.data(), static_cast<std::streamsize>(count));
+        const auto read = static_cast<std::size_t>(input.gcount());
+        if (read > max_bytes - text.size())
+            reject_input(input_code::too_large,
+                         std::string(what) + " exceeds " + describe_limit(max_bytes) + " bytes");
+        text.append(chunk.data(), read);
+    } while (input);
+    if (input.bad() || !input.eof())
+        throw std::runtime_error("could not read " + std::string(what));
+    return text;
 }
 
 enum class IntegerStatus { ok, not_integer, out_of_range, not_canonical };
@@ -160,7 +267,7 @@ inline IntegerResult parse_json_integer(const Json::Value &value, std::string_vi
         return {IntegerStatus::not_integer, 0};
     const auto token = source.substr(start, limit - start);
     auto digits = token;
-    if (digits.starts_with('-'))
+    if (!digits.empty() && digits.front() == '-')
         digits.remove_prefix(1);
     if (digits.empty())
         return {IntegerStatus::not_integer, 0};

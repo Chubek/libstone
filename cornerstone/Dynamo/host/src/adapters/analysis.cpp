@@ -8,12 +8,12 @@
 // exhausted budget, an unsupported domain, or an operation outside the
 // translated subset yields "unknown" with no guessed facts.
 #include "adapter.hpp"
+#include "contract_json.hpp"
 
 #include <Wetstone.hpp>
 #include <json/json.h>
 
 #include <optional>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -92,28 +92,30 @@ AnalysisResult run_analysis(const FacetRun &run)
     if (run.contract_json.empty())
         throw std::runtime_error("analysis requires a facts contract");
 
-    Json::CharReaderBuilder reader;
-    Json::CharReaderBuilder::strictMode(&reader.settings_);
-    Json::Value contract;
-    std::string error;
-    std::istringstream stream(run.contract_json);
-    if (!Json::parseFromStream(reader, stream, &contract, &error))
-        throw std::runtime_error("invalid facts contract: " + error);
-    if (!contract.isObject() || !contract.isMember("facts") || !contract["facts"].isArray())
+    const auto contract = read_contract_json(run.contract_json, "invalid facts contract: ");
+    const auto &input_facts = contract["facts"];
+    if (!input_facts.isArray())
         throw std::runtime_error("facts contract is missing a 'facts' array");
+    if (input_facts.size() > dynamo::detail::input_limit::variables)
+        throw std::runtime_error("invalid facts contract: too many fact entries [too-large]");
 
     std::vector<SeedFact> seeds;
-    for (const auto &fact : contract["facts"]) {
+    seeds.reserve(input_facts.size());
+    for (const auto &fact : input_facts) {
         SeedFact seed;
         if (!fact.isObject() || !fact.isMember("value") || !fact["value"].isString() ||
             !fact.isMember("kind") || !fact["kind"].isString())
             throw std::runtime_error("facts contract contains an invalid fact entry");
         seed.value = fact["value"].asString();
+        if (seed.value.empty() || seed.value.size() > dynamo::detail::input_limit::name_bytes ||
+            seed.value.find('\0') != std::string::npos)
+            throw std::runtime_error("facts contract contains an invalid fact entry");
         seed.kind = fact["kind"].asString();
         if (seed.kind == "constant") {
-            if (!fact.isMember("constant") || !fact["constant"].isNumeric())
+            const auto value = dynamo::detail::json_integer(fact["constant"], run.contract_json);
+            if (!value)
                 throw std::runtime_error("constant fact '" + seed.value + "' is missing an integer value");
-            seed.constant = fact["constant"].asInt64();
+            seed.constant = *value;
         } else if (seed.kind != "top" && seed.kind != "bottom") {
             return AnalysisResult{"unknown", empty_document(run, contract), ""};
         }

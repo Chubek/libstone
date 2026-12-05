@@ -48,12 +48,17 @@ struct Request {
 
 Request read_request(bool require_program)
 {
-    Json::CharReaderBuilder reader;
-    Json::CharReaderBuilder::strictMode(&reader.settings_);
+    // The envelope can carry several raw documents as escaped JSON strings,
+    // as well as a project's control and facet sources.
+    constexpr std::size_t max_request_bytes = 16u << 20;
+    std::string text;
     Json::Value request;
-    std::string error;
-    if (!Json::parseFromStream(reader, std::cin, &request, &error))
-        throw std::runtime_error("invalid driver request: " + error);
+    try {
+        text = dynamo::detail::read_input(std::cin, "host request", max_request_bytes);
+        request = dynamo::detail::json_document(text, "host request", max_request_bytes);
+    } catch (const std::exception &error) {
+        throw std::runtime_error("invalid driver request: " + std::string(error.what()));
+    }
     if (request["protocol"] != "dynamo.host/v1" || !request["facets"].isArray())
         throw std::runtime_error("invalid driver request: expected dynamo.host/v1");
 
@@ -63,20 +68,30 @@ Request read_request(bool require_program)
         read_source(request["control"]),
         {},
     };
+    if (request["facets"].size() > dynamo::detail::input_limit::nodes)
+        throw std::runtime_error("invalid driver request: too many facet sources [too-large]");
     for (const auto &facet : request["facets"])
         project.facets.push_back({facet["kind"].asString(), read_source(facet["source"])});
 
     std::string contract;
-    if (request.isMember("contract") && !request["contract"].isNull()) {
-        Json::StreamWriterBuilder writer;
-        contract = Json::writeString(writer, request["contract"]);
+    if (request.isMember("contract_json")) {
+        if (request.isMember("contract") || !request["contract_json"].isString())
+            throw std::runtime_error("invalid driver request: contract_json must be JSON text and cannot accompany contract");
+        contract = request["contract_json"].asString();
+    } else if (request.isMember("contract") && !request["contract"].isNull()) {
+        // Legacy inline contract: retain the exact token spelling and avoid a
+        // second serialization before the adapter checks its own boundary.
+        const auto &value = request["contract"];
+        contract = text.substr(value.getOffsetStart(), value.getOffsetLimit() - value.getOffsetStart());
     }
     std::string project_root;
     if (request.isMember("project_root")) {
         const auto &root = request["project_root"];
-        if (!root.isString() || !std::filesystem::path(root.asString()).is_absolute())
+        if (root.isString())
+            project_root = root.asString();
+        if (project_root.find('\0') != std::string::npos ||
+            !std::filesystem::path(project_root).is_absolute())
             throw std::runtime_error("invalid driver request: project_root must be an absolute path");
-        project_root = root.asString();
     }
     std::string program;
     std::optional<std::string> candidate;

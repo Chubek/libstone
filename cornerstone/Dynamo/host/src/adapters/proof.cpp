@@ -16,6 +16,7 @@
 //   - `trusted assumption` is reported only when the obligation actually
 //     declares `assumptions` and the goal discharges conditional on them.
 #include "adapter.hpp"
+#include "contract_json.hpp"
 
 #include <smtlib2/smtlib2.hpp>
 #include <json/json.h>
@@ -27,7 +28,6 @@
 #include <cctype>
 #include <cstddef>
 #include <optional>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -135,21 +135,18 @@ ProofResult discharge_obligation(const std::string &contract_json)
         throw std::runtime_error("proof facet requires a contract "
                                  "(dynamo.obligation.v1), but none was provided");
 
-    Json::Value obligation;
-    Json::CharReaderBuilder reader;
-    std::string parse_errors;
-    std::istringstream stream(contract_json);
-    if (!Json::parseFromStream(reader, stream, &obligation, &parse_errors))
-        throw std::runtime_error("proof contract is not valid JSON: " + parse_errors);
-    if (!obligation.isObject() ||
-        obligation["protocol"].asString() != kProtocol)
+    const auto obligation = read_contract_json(contract_json, "proof contract is not valid JSON: ");
+    if (!obligation["protocol"].isString() || obligation["protocol"].asString() != kProtocol)
         throw std::runtime_error("proof contract must declare \"protocol\": \""
                                  + std::string(kProtocol) + "\"");
 
-    const std::string smt = obligation["smt"].asString();
-    if (smt.empty())
+    const auto &script_text = obligation["smt"];
+    if (!script_text.isString() || script_text.asString().empty())
         throw std::runtime_error("proof obligation requires a nonempty \"smt\" "
                                  "SMT-LIB2 script");
+    const std::string smt = script_text.asString();
+    if (smt.find('\0') != std::string::npos)
+        throw std::runtime_error("proof obligation \"smt\" must not contain NUL");
 
     std::string expect = "unsat";
     if (obligation.isMember("expect"))
@@ -159,21 +156,30 @@ ProofResult discharge_obligation(const std::string &contract_json)
                                  "or \"sat\"");
 
     std::vector<std::string> assumptions;
-    if (obligation.isMember("assumptions") && obligation["assumptions"].isArray()) {
+    if (obligation.isMember("assumptions")) {
+        if (!obligation["assumptions"].isArray())
+            throw std::runtime_error("proof obligation \"assumptions\" must be an array");
+        if (obligation["assumptions"].size() > dynamo::detail::input_limit::nodes)
+            throw std::runtime_error("proof obligation has too many assumptions [too-large]");
         for (const auto &entry : obligation["assumptions"]) {
-            if (entry.isString())
-                assumptions.push_back(entry.asString());
+            if (!entry.isString())
+                throw std::runtime_error("proof obligation assumptions must be strings");
+            assumptions.push_back(entry.asString());
         }
     }
 
     std::size_t max_variables = kDefaultMaxVariables;
     std::size_t max_work = kDefaultMaxWork;
-    if (obligation.isMember("bounds") && obligation["bounds"].isObject()) {
+    if (obligation.isMember("bounds")) {
         const auto &bounds = obligation["bounds"];
+        if (!bounds.isObject())
+            throw std::runtime_error("proof obligation \"bounds\" must be an object");
         if (bounds.isMember("max_variables"))
-            max_variables = bounds["max_variables"].asUInt64();
+            max_variables = contract_number(bounds["max_variables"], contract_json,
+                                            kDefaultMaxVariables, "proof obligation bounds.max_variables");
         if (bounds.isMember("max_work"))
-            max_work = bounds["max_work"].asUInt64();
+            max_work = contract_number(bounds["max_work"], contract_json, kDefaultMaxWork,
+                                       "proof obligation bounds.max_work");
     }
 
     std::string logic = "Bool";

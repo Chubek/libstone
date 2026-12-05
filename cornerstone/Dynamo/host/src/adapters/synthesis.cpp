@@ -28,6 +28,7 @@
 // `unknown` is the solver being incomplete, not evidence against equivalence;
 // the reflexivity of `=` is an independent, sound proof.
 #include "adapter.hpp"
+#include "contract_json.hpp"
 
 #include <smtlib2/smtlib2.hpp>
 
@@ -57,6 +58,8 @@ constexpr std::size_t kDefaultMaxWork = 10000000;
 // Hard ceiling on the number of work units shared by generation + verification.
 // Bounds the whole search so enumeration can never be unbounded.
 constexpr std::size_t kDefaultGlobalBudget = 200000;
+constexpr int kMaxInstructions = 32;
+constexpr int kMaxExpressionDepth = kMaxInstructions + 1;
 
 struct Semantics {
     std::string smt_op;      // bvadd, bvsub, bvand, bvor, bvxor, bvshl, bvlshr
@@ -77,30 +80,12 @@ struct Contract {
     std::size_t global_budget = kDefaultGlobalBudget;
 };
 
-// Collapse runs of whitespace to single spaces so two spellings of the same
-// SMT-LIB2 term compare equal. Structural identity is a sufficient (not
-// necessary) condition for equivalence, so this is sound.
-std::string normalize_term(std::string text)
-{
-    std::string out;
-    out.reserve(text.size());
-    bool in_space = false;
-    for (const char c : text) {
-        if (std::isspace(static_cast<unsigned char>(c))) {
-            in_space = true;
-        } else {
-            if (in_space && !out.empty())
-                out.push_back(' ');
-            out.push_back(c);
-            in_space = false;
-        }
-    }
-    return out;
-}
-
 std::string bv_literal(std::int64_t value, int width)
 {
-    return "(_ bv" + std::to_string(value) + " " + std::to_string(width) + ")";
+    const auto magnitude = value < 0 ? 0 - static_cast<std::uint64_t>(value)
+                                     : static_cast<std::uint64_t>(value);
+    auto literal = "(_ bv" + std::to_string(magnitude) + " " + std::to_string(width) + ")";
+    return value < 0 ? "(bvneg " + literal + ")" : literal;
 }
 
 [[noreturn]] void fail(const std::string &message)
@@ -120,33 +105,64 @@ Contract parse_contract(const std::string &json)
     if (json.empty())
         fail("contract is empty");
 
-    Json::CharReaderBuilder reader;
-    Json::Value root;
-    std::string errors;
-    std::istringstream input(json);
-    if (!Json::parseFromStream(reader, input, &root, &errors))
-        fail("malformed JSON: " + errors);
-    if (!root.isObject())
-        fail("contract root must be an object");
+    const auto root = read_contract_json(json, "synthesis contract: malformed JSON: ");
 
     Contract contract;
 
     const Json::Value &equivalence = require(root, "equivalence");
-    contract.bit_width = require(equivalence, "bit_width").asInt();
+    contract.bit_width = static_cast<int>(contract_number(
+        require(equivalence, "bit_width"), json, smtlib2::bv_solver::wide_default_limits.max_width,
+        "synthesis contract: equivalence.bit_width"));
     if (contract.bit_width < 1)
         fail("'equivalence.bit_width' must be positive");
-    contract.source_term = normalize_term(require(equivalence, "source").asString());
-    if (contract.source_term.empty())
+    const auto &source = require(equivalence, "source");
+    if (!source.isString() || source.asString().empty())
         fail("'equivalence.source' must be a nonempty SMT-LIB2 term");
+    try {
+        const auto terms = smtlib2::parse(source.asString());
+        if (terms.size() != 1)
+            fail("'equivalence.source' must contain exactly one SMT-LIB2 term");
+        contract.source_term = smtlib2::print(terms.front());
+    } catch (const smtlib2::Error &error) {
+        fail("'equivalence.source' has invalid SMT-LIB2: " + std::string(error.what()));
+    }
     const Json::Value &inputs = require(equivalence, "inputs");
     if (!inputs.isArray() || inputs.empty())
         fail("'equivalence.inputs' must be a nonempty array");
-    for (const auto &input : inputs)
-        contract.inputs.push_back(input.asString());
+    if (inputs.size() > dynamo::detail::input_limit::variables ||
+        inputs.size() > kDefaultMaxVariables / static_cast<std::size_t>(contract.bit_width))
+        fail("'equivalence.inputs' exceeds the variable limit [too-large]");
+    std::unordered_set<std::string> names;
+    for (const auto &input : inputs) {
+        if (!input.isString())
+            fail("'equivalence.inputs' requires SMT-LIB2 symbols");
+        const auto name = input.asString();
+        if (name.empty() || name.size() > dynamo::detail::input_limit::name_bytes ||
+            name.find('\0') != std::string::npos)
+            fail("'equivalence.inputs' requires nonempty, bounded SMT-LIB2 symbols");
+        try {
+            const auto tokens = smtlib2::lex(name);
+            if (tokens.size() != 1 || tokens.front().text != name ||
+                (tokens.front().kind != smtlib2::TokenKind::atom &&
+                 tokens.front().kind != smtlib2::TokenKind::quoted_symbol))
+                fail("'equivalence.inputs' requires SMT-LIB2 symbols");
+        } catch (const smtlib2::Error &error) {
+            fail("'equivalence.inputs' has an invalid SMT-LIB2 symbol: " + std::string(error.what()));
+        }
+        // SMT-LIB treats x and |x| as the same symbol.
+        const auto key = name.front() == '|' ? name.substr(1, name.size() - 2) : name;
+        if (smtlib2::bv_solver::builtin(key))
+            fail("'equivalence.inputs' cannot redeclare an SMT-LIB2 builtin");
+        if (!names.insert(key).second)
+            fail("'equivalence.inputs' has a duplicate symbol");
+        contract.inputs.push_back(name);
+    }
 
     const Json::Value &instructions = require(root, "instructions");
     if (!instructions.isArray() || instructions.empty())
         fail("'instructions' must be a nonempty array");
+    if (instructions.size() > dynamo::detail::input_limit::nodes)
+        fail("'instructions' has too many entries [too-large]");
     const Json::Value &semantics = require(root, "semantics");
     if (!semantics.isObject() || semantics.empty())
         fail("'semantics' must be a nonempty object");
@@ -156,7 +172,11 @@ Contract parse_contract(const std::string &json)
         {"xor", "bvxor"}, {"shl", "bvshl"}, {"lshr", "bvlshr"},
     };
     for (const auto &mnemonic : instructions) {
+        if (!mnemonic.isString())
+            fail("'instructions' requires instruction names");
         const std::string name = mnemonic.asString();
+        if (name.size() > dynamo::detail::input_limit::name_bytes || name.find('\0') != std::string::npos)
+            fail("'instructions' requires bounded instruction names");
         if (name.empty() || !semantics.isMember(name))
             fail("'semantics' has no entry for instruction '" + name + "'");
         const Json::Value &entry = semantics[name];
@@ -173,31 +193,44 @@ Contract parse_contract(const std::string &json)
             parsed.immediate = true;
         else
             fail("'semantics." + name + ".kind' must be 'reg_reg' or 'reg_imm'");
-        contract.semantics.emplace(name, parsed);
+        if (!contract.semantics.emplace(name, parsed).second)
+            fail("'instructions' has a duplicate instruction");
         contract.instructions.push_back(name);
     }
 
     const Json::Value &bounds = require(root, "bounds");
-    contract.max_instructions = require(bounds, "max_instructions").asInt();
+    contract.max_instructions = static_cast<int>(contract_number(
+        require(bounds, "max_instructions"), json, kMaxInstructions,
+        "synthesis contract: bounds.max_instructions"));
     if (contract.max_instructions < 1)
         fail("'bounds.max_instructions' must be positive");
-    contract.max_expression_depth = bounds.isMember("max_expression_depth")
-                                        ? bounds["max_expression_depth"].asInt()
-                                        : contract.max_instructions + 1;
+    contract.max_expression_depth = contract.max_instructions + 1;
+    if (bounds.isMember("max_expression_depth"))
+        contract.max_expression_depth = static_cast<int>(contract_number(
+            bounds["max_expression_depth"], json, kMaxExpressionDepth,
+            "synthesis contract: bounds.max_expression_depth"));
     if (contract.max_expression_depth < 1)
         fail("'bounds.max_expression_depth' must be positive");
     if (bounds.isMember("max_work"))
-        contract.max_work = bounds["max_work"].asUInt64();
+        contract.max_work = contract_number(bounds["max_work"], json, kDefaultMaxWork,
+                                            "synthesis contract: bounds.max_work");
     if (bounds.isMember("max_candidates")) {
-        const auto cap = bounds["max_candidates"].asUInt64();
+        const auto cap = contract_number(bounds["max_candidates"], json, kDefaultGlobalBudget,
+                                         "synthesis contract: bounds.max_candidates");
         if (cap > 0) contract.global_budget = cap;
     }
 
     if (root.isMember("immediates")) {
         if (!root["immediates"].isArray())
             fail("'immediates' must be an array");
-        for (const auto &immediate : root["immediates"])
-            contract.immediates.push_back(immediate.asInt64());
+        if (root["immediates"].size() > dynamo::detail::input_limit::nodes)
+            fail("'immediates' has too many entries [too-large]");
+        for (const auto &immediate : root["immediates"]) {
+            const auto value = dynamo::detail::json_integer(immediate, json);
+            if (!value)
+                fail("'immediates' requires signed 64-bit JSON integers");
+            contract.immediates.push_back(*value);
+        }
     }
     if (contract.immediates.empty())
         contract.immediates.push_back(0);
@@ -233,6 +266,10 @@ struct Expr {
 // --------------------------------------------------------------------------
 struct SharedBudget {
     std::size_t remaining;
+    // Bound generation even for duplicate or unreachable expressions, which
+    // need not consume a candidate slot, and bound the retained memo/queue.
+    std::size_t visits = 16 * kDefaultGlobalBudget;
+    std::size_t retained_bytes = 16u << 20;
     std::size_t generated = 0;
     std::size_t verified = 0;
     explicit SharedBudget(std::size_t r) : remaining(r) {}
@@ -241,7 +278,7 @@ struct SharedBudget {
         remaining -= n;
         return true;
     }
-    bool exhausted() const { return remaining == 0; }
+    bool exhausted() const { return remaining == 0 || visits == 0 || retained_bytes == 0; }
 };
 
 // Sink returns false to STOP generation (propagated through the recursion).
@@ -250,8 +287,12 @@ using ExprSink = std::function<bool(Expr)>;
 // Yield-based recursive enumeration of register-valued expressions of exactly
 // `cost` instructions and depth <= max_depth. reg_reg combines two register-
 // valued subexpressions; reg_imm combines one subexpression with an immediate.
-bool enumerate(const Contract &contract, int cost, int max_depth, const ExprSink &sink)
+bool enumerate(const Contract &contract, int cost, int max_depth, SharedBudget &budget,
+               const ExprSink &sink)
 {
+    if (budget.exhausted())
+        return false;
+    --budget.visits;
     if (max_depth < 1)
         return true;
     if (cost == 0) {
@@ -267,9 +308,9 @@ bool enumerate(const Contract &contract, int cost, int max_depth, const ExprSink
         if (!entry.immediate) {
             for (int left_cost = 0; left_cost <= cost - 1; ++left_cost) {
                 const int right_cost = cost - 1 - left_cost;
-                if (!enumerate(contract, left_cost, child_depth,
+                if (!enumerate(contract, left_cost, child_depth, budget,
                                [&](const Expr &left) {
-                                   return enumerate(contract, right_cost, child_depth,
+                                   return enumerate(contract, right_cost, child_depth, budget,
                                                     [&](const Expr &right) {
                                                         Expr expr;
                                                         expr.smt = "(" + entry.smt_op + " " +
@@ -287,7 +328,7 @@ bool enumerate(const Contract &contract, int cost, int max_depth, const ExprSink
                     return false;
             }
         } else {
-            if (!enumerate(contract, cost - 1, child_depth,
+            if (!enumerate(contract, cost - 1, child_depth, budget,
                            [&](const Expr &left) {
                                for (const auto immediate : contract.immediates) {
                                    Expr expr;
@@ -323,13 +364,22 @@ public:
                 return std::nullopt;
             // Build exactly ONE cost level on demand, bounded by the shared
             // budget (generation decrements the SAME counter as verification).
-            enumerate(contract_, cost_, contract_.max_expression_depth,
+            enumerate(contract_, cost_, contract_.max_expression_depth, budget_,
                       [this](Expr expr) -> bool {
-                          const std::string key = normalize_term(expr.smt);
-                          if (!seen_.insert(key).second)
+                          if (budget_.exhausted())
+                              return false;
+                          --budget_.visits;
+                          if (seen_.contains(expr.smt))
                               return true; // memoized canonical dedup
+                          const auto bytes = 2 * expr.smt.size() + expr.program.size();
+                          if (bytes > budget_.retained_bytes) {
+                              budget_.retained_bytes = 0;
+                              return false;
+                          }
                           if (!budget_.take())
                               return false; // shared budget exhausted
+                          budget_.retained_bytes -= bytes;
+                          seen_.insert(expr.smt);
                           ++budget_.generated;
                           pending_.push_back(std::move(expr));
                           return !budget_.exhausted();
@@ -447,7 +497,7 @@ SynthesisResult run_synthesis(const FacetRun &run)
         // Structural identity: a term identical to the source denotes the
         // same function, so equivalence holds by reflexivity of `=`. This
         // sound fast path needs no solver and no extra budget.
-        if (normalize_term(candidate->smt) == contract.source_term)
+        if (candidate->smt == contract.source_term)
             return proved(*candidate, checked,
                           "syntactic identity with the source term "
                           "(reflexivity of '=')");

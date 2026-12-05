@@ -56,8 +56,16 @@ std::string read_text(const Json::Value &value, const std::string &path) {
     return result;
 }
 
+void check_entry_count(std::size_t count) {
+    if (count > detail::input_limit::nodes)
+        detail::reject_input(detail::input_code::too_large,
+                             "invariants: invariants exceeds the limit of " +
+                                 detail::describe_limit(detail::input_limit::nodes) + " entries");
+}
+
 void contract_shape(const InvariantsContract &contract) {
     text(contract.ir, "ir");
+    check_entry_count(contract.invariants.size());
     std::set<std::string> labels;
     for (const auto &entry : contract.invariants) {
         text(entry.name, "name");
@@ -183,25 +191,22 @@ std::pair<bool, std::string> predicate(const SsaProgram &program, const Facts &f
 } // namespace
 
 InvariantsContract parse_invariants_contract(std::string_view json) {
-    if (json.empty() || json.find('\0') != std::string_view::npos) malformed("invalid JSON input");
-    Json::CharReaderBuilder builder;
-    Json::CharReaderBuilder::strictMode(&builder.settings_);
-    builder["collectComments"] = false;
-    builder["skipBom"] = false;
     Json::Value root;
-    std::string error;
     try {
-        const std::unique_ptr<Json::CharReader> reader(builder.newCharReader());
-        if (!reader->parse(json.data(), json.data() + json.size(), &root, &error))
-            malformed("invalid JSON: " + error);
-    } catch (const Json::Exception &exception) {
-        malformed("invalid JSON: " + std::string(exception.what()));
+        root = detail::json_document(json, "invariants contract");
+    } catch (const InputRejected &error) {
+        if (error.code() == detail::input_code::malformed_json &&
+            (json.empty() || json.find('\0') != std::string_view::npos))
+            detail::reject_input(error.code(), "invariants: invalid JSON input");
+        detail::reject_input(error.code(), "invariants: " + error.message());
     }
     members(root, "$", {"protocol", "ir", "invariants"});
     if (read_text(root["protocol"], "protocol") != "dynamo.invariants.v1")
         malformed("expected dynamo.invariants.v1");
     InvariantsContract contract{read_text(root["ir"], "ir"), {}};
     if (!root["invariants"].isArray()) malformed("invariants must be an array");
+    check_entry_count(root["invariants"].size());
+    contract.invariants.reserve(root["invariants"].size());
     for (Json::ArrayIndex i = 0; i < root["invariants"].size(); ++i) {
         const auto path = "invariants[" + std::to_string(i) + "]";
         const auto &item = root["invariants"][i];
