@@ -495,7 +495,12 @@ inline std::optional<SemExpr> apply_rule(Rule r, const SemExpr &e,
         const SemExpr &kept = use_right ? e.args[0] : e.args[1];
         unsigned j = 0;
         for (std::uint64_t x = k; x > 1; x >>= 1) ++j;
-        SemExpr sh = e_bin(Op::Shl, kept, e_const(static_cast<long long>(j), e.width));
+        // The shift amount is built at the operation width through the shared
+        // width rule (docs/17 §15). `check()` already guarantees 1 <= j <= w-1,
+        // so the conversion is value-preserving here.
+        const std::uint64_t amount = sem::shift_amount(j, e.width);
+        SemExpr sh = e_bin(Op::Shl, kept,
+                           e_const(static_cast<long long>(amount), e.width));
         sh.width = e.width;
         out = std::move(sh);
         break;
@@ -600,6 +605,13 @@ inline SemExpr go(const SemExpr &e, Ctx &c, unsigned depth) {
     if (c.exceeded) return e;
     if (depth > c.opt.max_depth) { c.exceeded = true; return e; }
     if (!c.tick()) return e;
+
+    // WIDTH BARRIER (docs/17 §15.3): a node outside the 1..64 value domain has
+    // no semantics, so no rewrite is applied to it or inside it. The normalizer
+    // therefore reports the same "no value" as every other backend instead of
+    // normalizing a tree that no engine can give a defined answer for.
+    if (sem::produces_declared_value(e.op) && !sem::is_value_width(e.width))
+        return e;
 
     SemExpr cur = e;
     for (auto &a : cur.args) a = go(a, c, depth + 1);

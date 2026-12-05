@@ -385,6 +385,121 @@ inline std::string expr_to_sexp(const SemExpr &e) {
 }
 
 // --------------------------------------------------------------------------
+// 6b. Width discipline (NORMATIVE — docs/17-bitvector-semantics.md §15)
+//
+// O-9's residue was not "the evaluator and the oracle disagree about shifts"
+// (they agree); it was that the *width rule* was re-derived independently in
+// every backend, so an ill-formed node (one whose declared width is outside the
+// value domain) produced a defined answer in one engine and no answer in
+// another. This section is the SINGLE SOURCE for the three width decisions:
+//
+//   1. `operation_width(e)`        — §1/§5: a value node's declared width.
+//   2. `compare_operand_width(e)`  — §3: comparisons use max(operand widths).
+//   3. `shift_amount(raw, w)`      — §5/§15: the shift/rotate amount is the
+//      operand converted to the operation width, i.e. `raw mod 2^w`.
+//
+// `convert_to_width` is the one conversion rule behind (1) and (3): reduce a
+// bit pattern modulo 2^w (zero-extension when narrower, low bits when wider).
+// EVERY backend (sem::eval, the independent oracle, the normalizer, the SMT
+// encoder) calls these helpers instead of re-deriving the rule, so the four
+// cannot drift apart again.
+//
+// A value node must declare `1 <= width <= 64` (§1). Outside that domain there
+// is no value: `check_value_widths` reports it, `sexp_to_expr` refuses it at
+// ingestion, and every backend fails closed (§15.3).
+// --------------------------------------------------------------------------
+
+inline constexpr unsigned kValueWidthMax = 64;
+
+// mask(w) = 2^w - 1 for 1 <= w <= 64. mask(0) == 0 and mask(w > 64) == 2^64-1
+// are defensive extensions for malformed nodes, outside the value domain.
+inline std::uint64_t mask_of(unsigned w) {
+    if (w >= kValueWidthMax) return ~std::uint64_t{0};
+    if (w == 0) return 0;
+    return (std::uint64_t{1} << w) - 1;
+}
+
+// §1: the value domain is 1 <= width <= 64.
+inline bool is_value_width(unsigned w) { return w >= 1 && w <= kValueWidthMax; }
+
+// §1/§13/§15: the one operand conversion. Zero-extends a narrower operand and
+// keeps the low bits of a wider one — both are `x mod 2^w`.
+inline std::uint64_t convert_to_width(std::uint64_t bits, unsigned w) {
+    return bits & mask_of(w);
+}
+
+// §5/§15: the shift/rotate amount at operation width w. The amount is an
+// unsigned number `raw mod 2^w`; it is NOT taken modulo w, and it is not read at
+// the amount operand's own width. Callers then test `shift_saturates`.
+inline std::uint64_t shift_amount(std::uint64_t raw, unsigned w) {
+    return convert_to_width(raw, w);
+}
+inline bool shift_saturates(std::uint64_t s, unsigned w) { return s >= w; }
+
+// §6b.1: does this op produce a value of its own declared `width`? False for
+// statements (no value), aggregates (the value is the last child), calls (the
+// value is the callee's), and the undefinedness markers / freeze (their value
+// width comes from the operand). Everything else must declare 1..64.
+inline bool produces_declared_value(Op o) {
+    switch (o) {
+    case Op::Undef: case Op::Poison: case Op::Freeze:
+    case Op::Store: case Op::StateWrite: case Op::Trap:
+    case Op::Seq: case Op::Parallel: case Op::Call:
+        return false;
+    default:
+        return true;
+    }
+}
+
+// §5: the width-dependent shift/rotate family. `Rotl`/`Rotr` do not exist in
+// `dynamo.semantic-model/v1`; when added they MUST use shift_amount() too.
+inline bool is_shift_op(Op o) {
+    return o == Op::Shl || o == Op::LShr || o == Op::AShr;
+}
+
+// §1/§5: the operation width of a value node — the node's declared width.
+inline unsigned operation_width(const SemExpr &e) { return e.width; }
+
+// §3: comparisons compare at the wider operand's width, never at the result
+// (predicate) width.
+inline unsigned compare_operand_width(const SemExpr &e) {
+    unsigned ow = 0;
+    for (const auto &a : e.args) ow = std::max(ow, a.width);
+    return ow;
+}
+
+// §1/§15.3: a first-failure width-domain check over a whole tree.
+struct WidthIssue {
+    std::string where;
+    std::string message;
+};
+inline std::optional<WidthIssue> check_value_widths(const SemExpr &e,
+                                                    const std::string &where = "$") {
+    if (produces_declared_value(e.op) && !is_value_width(e.width))
+        return WidthIssue{where,
+                          std::string("node '") + std::string(op_name(e.op)) +
+                              "' declares width " + std::to_string(e.width) +
+                              "; the value domain is 1.." +
+                              std::to_string(kValueWidthMax) +
+                              " (docs/17-bitvector-semantics.md §1, §15)"};
+    for (std::size_t i = 0; i < e.args.size(); ++i) {
+        const std::string sub = where + "/" + std::string(op_name(e.op)) + "[" +
+                                std::to_string(i) + "]";
+        if (auto issue = check_value_widths(e.args[i], sub)) return issue;
+    }
+    return std::nullopt;
+}
+
+// Throws `std::runtime_error` naming the offending node. This is the ingestion
+// gate (see SexpParser::parse below): a node outside the value domain is not a
+// program, so it is REFUSED rather than silently reinterpreted.
+inline void require_value_widths(const SemExpr &e) {
+    if (auto issue = check_value_widths(e))
+        throw std::runtime_error("width discipline: " + issue->where + ": " +
+                                 issue->message);
+}
+
+// --------------------------------------------------------------------------
 // 7. Traits
 // --------------------------------------------------------------------------
 enum class Trait { Commutative, Associative, Idempotent, Pure, Terminating, Vectorizable };
@@ -661,6 +776,12 @@ public:
         ws();
         if (pos_ != s_.size())
             throw std::runtime_error("trailing sexp content");
+        // INGESTION GATE (docs/17 §15.2): every text path into SemExpr —
+        // `sexp_to_expr`, `SemanticModel::from_json`, certificates, pipelines —
+        // passes through here. A value node outside the 1..64 value domain is
+        // refused with a diagnostic; it is never silently reinterpreted at a
+        // width some later backend happens to invent.
+        require_value_widths(e);
         return e;
     }
 private:
@@ -924,17 +1045,18 @@ struct MachineState {
     bool budget_exhausted = false;
     std::size_t call_depth = 0;
     std::size_t max_call_depth = 32;
+    // docs/17 §15.3: set when a node outside the 1..64 value domain was
+    // refused. It is NOT a trap (`trapped` stays false, no trap reason is
+    // invented) and it is NOT undefinedness: it marks a malformed node. It is
+    // sticky for the state's lifetime and `freeze` must not launder it into a
+    // value, exactly as it must not launder a trap.
+    bool width_refused = false;
 };
 struct EvalResult {
     bool defined = false;
     Value value;
 };
 
-inline std::uint64_t mask_of(unsigned w) {
-    if (w >= 64) return ~std::uint64_t{0};
-    if (w == 0) return 0;
-    return (std::uint64_t{1} << w) - 1;
-}
 inline std::int64_t sext_i64(std::uint64_t bits, unsigned w) {
     if (w == 0) return 0;
     if (w >= 64) return static_cast<std::int64_t>(bits);
@@ -957,54 +1079,71 @@ inline EvalResult eval_impl(const SemExpr &e,
                             MachineState &st,
                             const SemanticModel *model,
                             std::size_t depth) {
-    if (st.trapped || st.budget_exhausted) return {false, {}};
+    if (st.trapped || st.budget_exhausted || st.width_refused) return {false, {}};
     if (++st.steps > st.max_steps) { st.budget_exhausted = true; return {false, {}}; }
+    // WIDTH GATE (docs/17 §15.3). A node that produces a value of its own
+    // declared width must declare 1..64. Outside that domain there is no value,
+    // so the evaluator fails closed instead of inventing a width from the
+    // operands (the historical O-9 behaviour: `(Shl 0 ...)` used to evaluate at
+    // max(operand widths) here while the oracle returned undefined and the SMT
+    // encoder refused the node). Ingestion already refuses such a node; this is
+    // the defensive half for hand-built or stale-serialized trees.
+    if (produces_declared_value(e.op) && !is_value_width(e.width)) {
+        st.width_refused = true;
+        return {false, {}};
+    }
     auto defined = [&](std::uint64_t bits, unsigned w) -> EvalResult {
         return {true, Value{bits & mask_of(w), w}};
     };
-    // Normative binary primitives. `width` is the operand/result width of the
-    // operation (for shifts it is the shifted value's width). Semantics:
+    // Normative binary primitives. `width` is the OPERATION width (§1/§5/§15):
+    // the node's declared width for arithmetic, bitwise, shift and division,
+    // and max(operand widths) for comparisons. Semantics:
     //   * add/sub/mul/and/or/xor: modular (masked to width), no UB.
-    //   * shl/lshr/ashr: SATURATING shift amount. s = unsigned b; if s >= width
-    //     the logical results are 0 and the arithmetic result is the sign-fill
-    //     (all ones for a negative value, 0 otherwise). Otherwise s is used
-    //     directly (s < width <= 64 => no C++ shift UB).
+    //   * shl/lshr/ashr: SATURATING shift amount. The amount is
+    //     `shift_amount(raw, width)` == `raw mod 2^width` — the SAME conversion
+    //     every other operand gets (§13), never `raw mod width` and never the
+    //     amount operand's own width. If s >= width the logical results are 0
+    //     and the arithmetic result is the sign-fill (all ones for a negative
+    //     value, 0 otherwise). Otherwise s is used directly (s < width <= 64 =>
+    //     no C++ shift UB).
     //   * udiv/urem: divisor 0 traps; otherwise unsigned.
     //   * sdiv/srem: divisor 0 traps. Signed overflow (min/-1) is DEFINED:
     //     sdiv wraps to min, srem yields 0 (two's-complement modular; no UB,
     //     no trap) -- documented in docs/17-bitvector-semantics.md.
-    auto bin = [&](std::uint64_t a, std::uint64_t b, unsigned width) -> EvalResult {
-        if (width == 0) width = 64;
+    auto bin = [&](std::uint64_t a, std::uint64_t raw_b, unsigned width) -> EvalResult {
+        // `width` is 1..64 for every non-comparison caller (gated above). The
+        // shift amount is converted here, once, through the shared helper.
+        const std::uint64_t s = is_shift_op(e.op) ? shift_amount(raw_b, width) : raw_b;
         std::uint64_t r = 0;
         switch (e.op) {
-        case Op::Add: r = a + b; break;           // unsigned wrap, then mask
-        case Op::Sub: r = a - b; break;
-        case Op::Mul: r = a * b; break;
-        case Op::And: r = a & b; break;
-        case Op::Or: r = a | b; break;
-        case Op::Xor: r = a ^ b; break;
+        case Op::Add: r = a + raw_b; break;       // unsigned wrap, then mask
+        case Op::Sub: r = a - raw_b; break;
+        case Op::Mul: r = a * raw_b; break;
+        case Op::And: r = a & raw_b; break;
+        case Op::Or: r = a | raw_b; break;
+        case Op::Xor: r = a ^ raw_b; break;
         case Op::Shl:
-            r = (b >= width) ? 0 : (a << static_cast<unsigned>(b));
+            r = shift_saturates(s, width) ? 0 : (a << static_cast<unsigned>(s));
             break;
         case Op::LShr:
-            r = (b >= width) ? 0 : (a >> static_cast<unsigned>(b));
+            r = shift_saturates(s, width) ? 0 : (a >> static_cast<unsigned>(s));
             break;
         case Op::AShr: {
             const std::int64_t sx = sext_i64(a, width);
-            if (b >= width)
+            if (shift_saturates(s, width))
                 r = (sx < 0) ? mask_of(width) : 0;
             else
-                r = static_cast<std::uint64_t>(sx >> static_cast<unsigned>(b));
+                r = static_cast<std::uint64_t>(sx >> static_cast<unsigned>(s));
             break;
         }
         case Op::UDiv:
-            if (b == 0) { st.trapped = true; st.trap_reason = "division by zero"; return {false, {}}; }
-            r = a / b; break;
+            if (raw_b == 0) { st.trapped = true; st.trap_reason = "division by zero"; return {false, {}}; }
+            r = a / raw_b; break;
         case Op::URem:
-            if (b == 0) { st.trapped = true; st.trap_reason = "division by zero"; return {false, {}}; }
-            r = a % b; break;
+            if (raw_b == 0) { st.trapped = true; st.trap_reason = "division by zero"; return {false, {}}; }
+            r = a % raw_b; break;
         case Op::SDiv: {
-            std::int64_t sa = sext_i64(a, width), sb = sext_i64(b, width);
+            std::int64_t sa = sext_i64(a, width), sb = sext_i64(raw_b, width);
             if (sb == 0) { st.trapped = true; st.trap_reason = "division by zero"; return {false, {}}; }
             const std::int64_t minw =
                 (width >= 64) ? std::numeric_limits<std::int64_t>::min()
@@ -1013,7 +1152,7 @@ inline EvalResult eval_impl(const SemExpr &e,
             r = static_cast<std::uint64_t>(sa / sb); break;
         }
         case Op::SRem: {
-            std::int64_t sa = sext_i64(a, width), sb = sext_i64(b, width);
+            std::int64_t sa = sext_i64(a, width), sb = sext_i64(raw_b, width);
             if (sb == 0) { st.trapped = true; st.trap_reason = "division by zero"; return {false, {}}; }
             const std::int64_t minw =
                 (width >= 64) ? std::numeric_limits<std::int64_t>::min()
@@ -1051,7 +1190,7 @@ inline EvalResult eval_impl(const SemExpr &e,
         // Freeze is the definition point for UNDEFINED/POISON, but it must not
         // launder a trap or budget exhaustion into a defined value: those are
         // execution failures, not nondeterministic values.
-        if (st.trapped || st.budget_exhausted) return {false, {}};
+        if (st.trapped || st.budget_exhausted || st.width_refused) return {false, {}};
         // A statement has no value to define. Evaluating it may have committed
         // effects, but freeze must not manufacture a width-0 pseudo-value (it
         // would otherwise bypass the "value-less child" rule of Parallel).
@@ -1158,6 +1297,7 @@ inline EvalResult eval_impl(const SemExpr &e,
             if (sub.steps > before) st.steps += (sub.steps - before); // shared budget
             if (sub.trapped) { st.trapped = true; st.trap_reason = sub.trap_reason; }
             if (sub.budget_exhausted) st.budget_exhausted = true;
+            if (sub.width_refused) st.width_refused = true;
             results.push_back(r);
             if (!r.defined && !sub.trapped) any_undef = true;
             // Capture exactly the writes this child committed. The explicit log
@@ -1173,7 +1313,7 @@ inline EvalResult eval_impl(const SemExpr &e,
             writes.push_back(std::move(w));
             if (st.trapped || st.budget_exhausted) break;
         }
-        if (st.trapped || st.budget_exhausted) return {false, {}};
+        if (st.trapped || st.budget_exhausted || st.width_refused) return {false, {}};
         std::map<std::uint64_t, std::uint64_t> mem_commit;
         std::map<std::string, std::uint64_t> slot_commit;
         for (const auto &w : writes) {
@@ -1228,28 +1368,30 @@ inline EvalResult eval_impl(const SemExpr &e,
 
     // Binary arithmetic / bitwise / comparisons.
     if (e.args.size() >= 2) {
-        // Operate at the OPERAND width, NOT the result width. For a comparison
-        // the result width is typically 1 (a predicate); masking operands to it
-        // would compare only the low bit(s) (the W01 defect, e.g. eq_i32(2,4)).
+        // Operate at the OPERATION width, NOT the result width (§1/§3/§15).
+        // For a comparison the result width is typically 1 (a predicate);
+        // masking operands to it would compare only the low bit(s) (the W01
+        // defect, e.g. eq_i32(2,4)). `operation_width` and
+        // `compare_operand_width` are the shared helpers every backend uses.
         const bool is_cmp = (e.op >= Op::Eq && e.op <= Op::SGE);
-        unsigned ow = is_cmp ? std::max(e.args[0].width, e.args[1].width) : e.width;
+        unsigned ow = is_cmp ? compare_operand_width(e) : operation_width(e);
         auto a = eval_impl(e.args.at(0), env, st, model, depth + 1);
         if (!a.defined) return {false, {}};
         auto b = eval_impl(e.args.at(1), env, st, model, depth + 1);
         if (!b.defined) return {false, {}};
+        // Only a comparison can still reach 0 here (degenerate width-0
+        // operands); non-comparison nodes were gated on 1..64 above.
         if (ow == 0) ow = std::max(a.value.width, b.value.width);
         if (ow == 0) ow = 64;
-        const std::uint64_t av = a.value.bits & mask_of(ow);
-        const std::uint64_t bv = b.value.bits & mask_of(ow);
+        const std::uint64_t av = convert_to_width(a.value.bits, ow);
+        const std::uint64_t bv = convert_to_width(b.value.bits, ow);
         const unsigned rw = (e.width == 0) ? 1u : e.width; // result/predicate width
         switch (e.op) {
         case Op::Add: case Op::Sub: case Op::Mul: case Op::And: case Op::Or:
         case Op::Xor: case Op::Shl: case Op::LShr: case Op::AShr:
         case Op::UDiv: case Op::URem: case Op::SDiv: case Op::SRem:
-            // Shifts use the operation width (`ow`, the node width for a
-            // well-formed node) as the saturation threshold; a narrower
-            // operand is zero-extended to it like every other binary op
-            // (docs/17 §13). This makes shl(1:i8, 8:i16) == 0x100 at width 16.
+            // `ow` is the node width for a non-comparison node; `bin()` applies
+            // `shift_amount` to the shift family (docs/17 §13, §15).
             return bin(av, bv, ow);
         case Op::Eq: return defined(av == bv ? 1 : 0, rw);
         case Op::Ne: return defined(av != bv ? 1 : 0, rw);

@@ -44,13 +44,17 @@
 //       manufacture a value after a trapped child; the node is undefined and
 //       the machine stays trapped.
 //   G3. [§1, §5] define shift operation width as the node width, whereas
-//       [§13] says max operand widths. These agree for e_bin nodes but not
-//       necessarily hand-built ones. ORACLE-CHOICE: follow the explicit
-//       node-width rules of §1 and §5; do not treat that choice as a resolution
-//       of the textual inconsistency.
-//   G4. Widths outside 1..64 are outside the value domain [§1]. Shift nodes
-//       with such widths fail closed here, rather than inventing semantics or
-//       allowing host-language shifts by 64 or more.
+//       [§13] says max operand widths. RESOLVED normatively by §15: the
+//       operation width IS the node's declared width; operands (including the
+//       shift amount) are converted to it by `x mod 2^w`. This oracle follows
+//       the resolution through the shared helpers sem::operation_width() and
+//       sem::shift_amount(), so it cannot drift from the canonical evaluator,
+//       the normalizer or the SMT encoder on the WIDTH RULE. Its shift
+//       ARITHMETIC remains an independent re-derivation.
+//   G4. Widths outside 1..64 are outside the value domain [§1]. Every node that
+//       produces a value of its declared width fails closed here (and in
+//       sem::eval), rather than inventing semantics or allowing host-language
+//       shifts by 64 or more.
 // ===========================================================================
 
 #include <algorithm>
@@ -152,7 +156,16 @@ public:
                  const std::map<std::string, sem::Value> &env,
                  sem::MachineState &st) {
         // [§7] Trap and budget are sticky: nothing is evaluated afterwards.
-        if (st.trapped || st.budget_exhausted) return {};
+        // [§15.3] A width refusal is sticky too (and is not a trap).
+        if (st.trapped || st.budget_exhausted || st.width_refused) return {};
+        // [§1/§15.3] Width gate: a node that produces a value of its own
+        // declared width must declare 1..64. Outside that domain there is no
+        // value, so this independent implementation also fails closed instead
+        // of inventing a width (that divergence is what O-9 was about).
+        if (sem::produces_declared_value(e.op) && !sem::is_value_width(e.width)) {
+            st.width_refused = true;
+            return {};
+        }
         // [§7] One shared step counter across nested expressions.
         ++st.steps;
         if (st.steps > st.max_steps) {
@@ -289,7 +302,9 @@ private:
         // Freeze is the only operation allowed to map undefined -> defined,
         // and only undefinedness (G2: not a trap, not budget exhaustion).
         if (e.op == sem::Op::Freeze) {
-            if (st.trapped || st.budget_exhausted) return {};
+            // G2/§15.3: freeze defines UNDEFINEDNESS, never a trap, never budget
+            // exhaustion, and never a refused (malformed) node.
+            if (st.trapped || st.budget_exhausted || st.width_refused) return {};
             const unsigned w = e.args[0].width;
             return make(a.defined ? a.value.bits : 0, w);
         }
@@ -312,7 +327,7 @@ private:
         Outcome b = eval(e.args[1], env, st);
         if (!b.defined) return {};
         // [§2] operands masked to the node's width; result masked likewise.
-        const unsigned w = e.width;
+        const unsigned w = sem::operation_width(e);
         const std::uint64_t x = detail::trim(a.value.bits, w);
         const std::uint64_t y = detail::trim(b.value.bits, w);
         std::uint64_t r = 0;
@@ -334,17 +349,29 @@ private:
                        sem::MachineState &st) {
         if (e.args.size() < 2) return {};
         // No normative shift behavior is specified outside the value domain.
-        if (e.width == 0 || e.width > 64 ||
-            e.args[0].width == 0 || e.args[0].width > 64 ||
-            e.args[1].width == 0 || e.args[1].width > 64) return {};
+        // (The node-width half is already refused by the gate at the top of
+        // eval(); these operand checks are belt-and-braces and mark the same
+        // sticky refusal so the flag matches the canonical evaluator.)
+        if (!sem::is_value_width(e.width) ||
+            !sem::is_value_width(e.args[0].width) ||
+            !sem::is_value_width(e.args[1].width)) {
+            st.width_refused = true;
+            return {};
+        }
         Outcome a = eval(e.args[0], env, st);
         if (!a.defined) return {};
         Outcome b = eval(e.args[1], env, st);
         if (!b.defined) return {};
-        // [§1, §5]/G3: both operands and the result use the node width.
-        const unsigned w = e.width;
+        // [§1, §5, §13, §15] The operation width is the NODE width (shared
+        // helper `sem::operation_width`), not the shifted operand's width and
+        // not max(operand widths). The amount is converted to that width by the
+        // SINGLE shared rule `sem::shift_amount` (== raw mod 2^w). Only the
+        // shift ARITHMETIC below is re-derived here; the width policy is
+        // deliberately not duplicated (O-9: four backends, one rule).
+        const unsigned w = sem::operation_width(e);
         const std::uint64_t x = detail::trim(a.value.bits, w);
-        const std::uint64_t s = detail::trim(b.value.bits, w);
+        const std::uint64_t s =
+            sem::shift_amount(detail::trim(b.value.bits, b.value.width), w);
         std::uint64_t r = 0;
         switch (e.op) {
         case sem::Op::Shl: r = detail::shift_left(x, s, w); break;
@@ -366,7 +393,7 @@ private:
         if (!b.defined) return {};
         // Division is a modular operation on the node width ([§2] width rule;
         // [§6] fixes trap and overflow behaviour).
-        const unsigned w = e.width;
+        const unsigned w = sem::operation_width(e);
         const std::uint64_t x = detail::trim(a.value.bits, w);
         const std::uint64_t y = detail::trim(b.value.bits, w);
         const bool sign = (e.op == sem::Op::SDiv || e.op == sem::Op::SRem);
@@ -407,7 +434,7 @@ private:
         Outcome b = eval(e.args[1], env, st);
         if (!b.defined) return {};
         // [§3] compare at the OPERAND width, never at the predicate width.
-        const unsigned ow = std::max(e.args[0].width, e.args[1].width);
+        const unsigned ow = sem::compare_operand_width(e);
         const std::uint64_t x = detail::trim(a.value.bits, ow);
         const std::uint64_t y = detail::trim(b.value.bits, ow);
         bool truth = false;
@@ -540,6 +567,7 @@ private:
                 if (st.trap_reason.empty()) st.trap_reason = sub.trap_reason;
             }
             if (sub.budget_exhausted) st.budget_exhausted = true;
+            if (sub.width_refused) st.width_refused = true;
             results.push_back(r);
             if (!r.defined && !sub.trapped) any_undefined_result = true;
             Writes w; // write set = delta from the snapshot, never eager
@@ -555,7 +583,7 @@ private:
             // [§9.4] a trapped (or exhausted) child aborts: no writes commit.
             if (st.trapped || st.budget_exhausted) { aborted = true; break; }
         }
-        if (aborted) return {};
+        if (aborted || st.width_refused) return {};
 
         // [§9.3] conflicting writes to the same location trap, fail-closed.
         std::map<std::uint64_t, std::uint64_t> mem_commit;

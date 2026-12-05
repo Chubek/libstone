@@ -113,28 +113,41 @@ inline std::uint64_t select(std::uint64_t cond, std::uint64_t t, std::uint64_t f
 // ---------------------------------------------------------------------------
 // §5 Shifts (SATURATING shift amount)
 //
-// `b` is the unsigned shift amount at the operand width; `w` is the shifted
-// value's width. On the non-saturating branch s < w <= 64, so the C++ shift is
-// always defined. Arithmetic right shift is expressed with unsigned ops only:
+// `b` is the shift amount as an unsigned number at the OPERATION width `w`;
+// `w` is the node's declared width (docs/17 §13, §15), never the shifted
+// operand's own width. `shift_amount` below is this file's independent
+// transcription of the normative conversion `raw mod 2^w` (semantic.hpp's
+// `sem::shift_amount` is the canonical source; host/tests/width_discipline_test
+// .cpp pins that the two agree for every amount in 0..2^16-1 at widths
+// 1..16 and for boundary amounts at 32/64 bits).
+//
+// On the non-saturating branch s < w <= 64, so the C++ shift is always
+// defined. Arithmetic right shift is expressed with unsigned ops only:
 //   fill = mask(w) ^ (mask(w) >> s)   (the top s bits of width w)
 //   ashr = (a >> s) | fill            when the sign bit is set, else a >> s.
 // ---------------------------------------------------------------------------
 
+// The one conversion: the amount is reduced modulo 2^w, exactly like every
+// other operand (docs/17 §13). It is NOT taken modulo w.
+inline std::uint64_t shift_amount(std::uint64_t raw, unsigned w) {
+    return raw & mask(w);
+}
+
 inline std::uint64_t shl(std::uint64_t a, std::uint64_t b, unsigned w) {
     const std::uint64_t m = mask(w);
-    const std::uint64_t s = b & m;
+    const std::uint64_t s = shift_amount(b, w);
     if (s >= w) return 0;
     return ((a & m) << static_cast<unsigned>(s)) & m;
 }
 inline std::uint64_t lshr(std::uint64_t a, std::uint64_t b, unsigned w) {
     const std::uint64_t m = mask(w);
-    const std::uint64_t s = b & m;
+    const std::uint64_t s = shift_amount(b, w);
     if (s >= w) return 0;
     return (a & m) >> static_cast<unsigned>(s);
 }
 inline std::uint64_t ashr(std::uint64_t a, std::uint64_t b, unsigned w) {
     const std::uint64_t m = mask(w);
-    const std::uint64_t s = b & m;
+    const std::uint64_t s = shift_amount(b, w);
     const bool neg = is_negative(a, w);
     if (s >= w) return neg ? m : 0;
     const std::uint64_t v = a & m;

@@ -321,10 +321,12 @@ inline Encoded encode_expr(const SemExpr &e, bool guarded) {
         break;
     }
 
-    // Every remaining op yields a bitvector, so the node width must be inside
-    // the canonical model range (docs/17 §1: 1 <= width <= 64).
-    require_bv_width(e.width);
-    const unsigned W = e.width;
+    // Every remaining op yields a bitvector, so the OPERATION width must be
+    // inside the canonical model range (docs/17 §1/§15: 1 <= width <= 64). For
+    // a value node the operation width is the node's declared width; this is
+    // the same shared helper the evaluators call, so the encoder cannot drift.
+    require_bv_width(sem::operation_width(e));
+    const unsigned W = sem::operation_width(e);
 
     auto enc = [&](std::size_t i) -> Encoded {
         if (i >= e.args.size())
@@ -367,14 +369,20 @@ inline Encoded encode_expr(const SemExpr &e, bool guarded) {
         return r;
     }
 
-    // Shifts with the NORMATIVE saturating shift amount (docs/17 §5): the
-    // amount is an unsigned number at the operation width, and s >= width
-    // saturates (0 for shl/lshr, sign-fill for ashr). The saturation is an
-    // explicit `ite` so the encoding states the rule instead of relying on a
-    // reader knowing that SMT-LIB shifts happen to saturate too.
+    // Shifts with the NORMATIVE saturating shift amount (docs/17 §5, §15): the
+    // amount is the second operand CONVERTED to the operation width `W` by the
+    // same modular rule as every other operand (`sem::convert_to_width`, i.e.
+    // `raw mod 2^W`); `sem::shift_amount` is that rule's value-level form and
+    // `coerce` below is its SMT image. `s >= W` saturates (0 for shl/lshr,
+    // sign-fill for ashr). The saturation is an explicit `ite` so the encoding
+    // states the rule instead of relying on a reader knowing that SMT-LIB
+    // shifts happen to saturate too.
     case Op::Shl: case Op::LShr: case Op::AShr: {
         const Encoded a = enc(0);
         const Encoded b = enc(1);
+        // W is `operation_width(e)` (the node's declared width); the amount
+        // operand is converted to it below, never read at its own width and
+        // never taken modulo W (`coerce` == sem::convert_to_width in SMT).
         const std::string av = coerce(a.value, a.width, W);
         const std::string bv = coerce(b.value, b.width, W);
         const std::string saturated = "(bvuge " + bv + " " + bv_lit(W, W) + ")";
@@ -444,7 +452,9 @@ inline Encoded encode_expr(const SemExpr &e, bool guarded) {
     case Op::UGE: case Op::SLT: case Op::SLE: case Op::SGT: case Op::SGE: {
         const Encoded a = enc(0);
         const Encoded b = enc(1);
-        const unsigned ow = mask_width(a.width, b.width);
+        // Shared §3 rule (same helper the evaluators call); `a.width`/`b.width`
+        // are the encoded operand widths and must agree with the AST.
+        const unsigned ow = sem::compare_operand_width(e);
         require_bv_width(ow);
         const std::string as = coerce(a.value, a.width, ow);
         const std::string bs = coerce(b.value, b.width, ow);
