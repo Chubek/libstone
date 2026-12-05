@@ -13,7 +13,7 @@ def reviewed(path, digest):
 
 def generate(root):
     source = reviewed(root / "firestone/libdsl/LibDSL.hpp",
-                      "8cafa81d9a2177afe27d95769e234dc668fe2d7e83c1be3544b59f9abea910e2")
+                      "8b0bb81a67496a80c811e5306c97e04bbfdd72fbfdc5005f3f551b6673f963e8")
     license_text = reviewed(root / "LICENSE",
                             "b6b3e1c6797e1952a82ab917ed111bcb5f1e51e36bd1eeb1ca8f35780dcaf972")
     lines = source.split("\n")
@@ -23,15 +23,15 @@ def generate(root):
 
     # Native command schemas, argument parsing, validation, directive tokenization
     # and dispatch. Exclude styled terminal help, schema readers and scripts.
-    profile = (take(17634, 17796) + take(17813, 18012) + """
+    profile = (take(18004, 18166) + take(18183, 18382) + """
 public:
   std::string help (const std::vector<std::string> &path = {}) const
   {
     return resolve (path).back ()->description;
   }
-""" + take(18274, 18290) + take(18328, 18782) + "};\n}\nnamespace repl {\n"
-               + take(19649, 19653) + take(22732, 22811) + take(22823, 22845)
-               + take(22873, 22916) + "};\n}\n")
+""" + take(18644, 18660) + take(18698, 19152) + "};\n}\nnamespace repl {\n"
+               + take(20019, 20023) + take(23102, 23181) + take(23193, 23215)
+               + take(23243, 23286) + "};\n}\n")
     for old, new in [
         ("options.contains (std::string (name))", "options.count (std::string (name)) != 0"),
         ("canonical.contains (name)", "canonical.count (name)"),

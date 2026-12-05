@@ -321,7 +321,7 @@ def generate(root):
     # Pinned digests are the *current* LibDSL.hpp / LICENSE SHA256 values and
     # are identical to those pinned by extract_frontend.py.  Abort on drift.
     source = reviewed(root / "firestone/libdsl/LibDSL.hpp",
-                      "8cafa81d9a2177afe27d95769e234dc668fe2d7e83c1be3544b59f9abea910e2")
+                      "8b0bb81a67496a80c811e5306c97e04bbfdd72fbfdc5005f3f551b6673f963e8")
     license_text = reviewed(root / "LICENSE",
                             "b6b3e1c6797e1952a82ab917ed111bcb5f1e51e36bd1eeb1ca8f35780dcaf972")
     lines = source.split("\n")
@@ -330,50 +330,51 @@ def generate(root):
         return "\n".join(lines[first - 1:last]) + "\n"
 
     # Each take() names one reviewed, self-contained source range.  Ranges
-    # replaced by injected C++17 front-ends are skipped and noted.
+    # replaced by injected C++17 front-ends are skipped and noted. Comments
+    # inside the emitted snippets retain the original review's line numbers.
     profile = (
         PREAMBLE
         + SHIM
-        + take(5964, 5974)   # FixedString helper
-        + take(5980, 5992)   # feature forward declarations
-        + take(6011, 6025)   # DSL<Derived, Features...> CRTP base
-        + take(6046, 6082)   # Predicate (composable &, |, !)
-        + take(6090, 6095)   # predicate() factory
-        + take(6110, 6114)   # PipeStage
-        + take(6123, 6128)   # pipe() factory
-        + take(6131, 6136)   # operator| (value | stage)
-        + take(6155, 6171)   # Feature: Pipeline
-        + take(6189, 6204)   # Feature: Operators
-        + take(6221, 6345)   # pattern static regex matcher (adapted)
-        + take(6359, 6404)   # WhenClause (value-based dispatch, adapted)
-        + take(6406, 6420)   # when<Key>() factory
-        # 6422-6429 OMITTED: type-based when<pattern<...>> (C++20 NTTP/requires).
-        + take(6431, 6454)   # OtherwiseClause
-        + take(6456, 6464)   # otherwise() factory
-        + take(6466, 6552)   # MatchTable (dispatch table)
-        + take(6554, 6573)   # deduction guide + match() factory
-        + take(6593, 6600)   # Feature: PatternMatch (presence marker)
-        + take(6602, 6739)   # ASTNode value type (leaf/node/dump/child)
-        # 6741-6797 REPLACED by LEAF_NODE (NTTP tags -> function args).
-        # 6799-6838 REPLACED by AST_MIXIN.
+        + take(5967, 5977)   # FixedString helper
+        + take(5983, 5995)   # feature forward declarations
+        + take(6014, 6028)   # DSL<Derived, Features...> CRTP base
+        + take(6049, 6085)   # Predicate (composable &, |, !)
+        + take(6093, 6098)   # predicate() factory
+        + take(6113, 6117)   # PipeStage
+        + take(6126, 6131)   # pipe() factory
+        + take(6134, 6139)   # operator| (value | stage)
+        + take(6158, 6174)   # Feature: Pipeline
+        + take(6192, 6207)   # Feature: Operators
+        + take(6224, 6348)   # pattern static regex matcher (adapted)
+        + take(6362, 6407)   # WhenClause (value-based dispatch, adapted)
+        + take(6409, 6423)   # when<Key>() factory
+        # 6425-6432 OMITTED: type-based when<pattern<...>> (C++20 NTTP/requires).
+        + take(6434, 6457)   # OtherwiseClause
+        + take(6459, 6467)   # otherwise() factory
+        + take(6469, 6555)   # MatchTable (dispatch table)
+        + take(6557, 6576)   # deduction guide + match() factory
+        + take(6596, 6603)   # Feature: PatternMatch (presence marker)
+        + take(6605, 6742)   # ASTNode value type (leaf/node/dump/child)
+        # 6744-6800 REPLACED by LEAF_NODE (NTTP tags -> function args).
+        # 6802-6841 REPLACED by AST_MIXIN.
         + LEAF_NODE
         + AST_MIXIN
-        # 6840-6897 REPLACED by REWRITE_RULE.
+        # 6843-6900 REPLACED by REWRITE_RULE.
         + REWRITE_RULE
-        + take(6899, 6980)   # RewriteSet (bottom-up fixpoint apply)
-        + take(6982, 6994)   # rewrite_set() factory
-        # 6996-7031 REPLACED by REWRITE_MIXIN.
+        + take(6902, 6983)   # RewriteSet (bottom-up fixpoint apply)
+        + take(6985, 6997)   # rewrite_set() factory
+        # 6999-7034 REPLACED by REWRITE_MIXIN.
         + REWRITE_MIXIN
-        + take(7033, 7042)   # ExprTemplates section + ExprTerminal tag
-        + take(7044, 7092)   # BinExpr (lazy fused eval, adapted)
-        + take(7094, 7122)   # UnaryExpr (adapted)
-        + take(7124, 7189)   # Feature: ExprTemplates (friend operators)
-        + take(7191, 7261)   # BinExpr/UnaryExpr left-side operators
-        # 7263-7295 REPLACED by LITERAL_ENTRY (section header included).
+        + take(7036, 7045)   # ExprTemplates section + ExprTerminal tag
+        + take(7047, 7095)   # BinExpr (lazy fused eval, adapted)
+        + take(7097, 7125)   # UnaryExpr (adapted)
+        + take(7127, 7192)   # Feature: ExprTemplates (friend operators)
+        + take(7194, 7264)   # BinExpr/UnaryExpr left-side operators
+        # 7266-7298 REPLACED by LITERAL_ENTRY (section header included).
         + LITERAL_ENTRY
-        + take(7297, 7361)   # LiteralSet (runtime suffix parse)
-        + take(7363, 7377)   # literal_set() factory
-        # 7379-7413 REPLACED by CUSTOM_LITERALS_MIXIN.
+        + take(7300, 7364)   # LiteralSet (runtime suffix parse)
+        + take(7366, 7380)   # literal_set() factory
+        # 7382-7416 REPLACED by CUSTOM_LITERALS_MIXIN.
         + CUSTOM_LITERALS_MIXIN
     )
 
