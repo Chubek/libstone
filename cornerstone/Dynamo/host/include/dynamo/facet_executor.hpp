@@ -869,8 +869,9 @@ inline ContractCatalog scan_contracts(const std::vector<Discovery> &projects) {
                     set.pipeline.error = std::string("malformed pipeline: ") + ex.what();
                 }
             } else if (protocol_is(proto, "dynamo.pipeline-strict")) {
-                set.other_documents.push_back(proto + " (strict authorization schedules are "
-                                                     "owned by W06 and are not executed here)");
+                set.other_documents.push_back(proto + " (a strict authorization schedule is "
+                                                     "executed by `dynamo execute --schedule`, "
+                                                     "not by the legacy facet executor)");
             } else if (protocol_is(proto, "dynamo.program")) {
                 set.program.present = true;
                 set.program.source_path = path;

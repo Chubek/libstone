@@ -286,4 +286,5 @@ if(BUILD_TESTING)
             "${dynamo_driver}" "${register_example}"
   )
   include(cmake/dynamo_agents.cmake)
+  include(cmake/dynamo_completion.cmake)
 endif()

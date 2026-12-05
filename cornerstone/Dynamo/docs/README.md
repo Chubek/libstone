@@ -28,6 +28,13 @@ and what remains planned.
 | 19 | [19-corrective-round.md](19-corrective-round.md) | What this corrective round fixed, and the evidence for it. |
 | — | [Dynamo embedding C ABI v1](20-embedding-c-abi.md) | How can a C host build and inspect a model and verify SSA structure? |
 | — | [Mahak benchmark evidence](20-benchmark-evidence.md) | What did the opt-in stack-VM measurement exercise? |
+| 21 | [21-strict-project-schedules.md](21-strict-project-schedules.md) | How does a user-authored strict schedule run through the public driver, and what does replay re-check? |
+| 22 | [22-certificate-bundles.md](22-certificate-bundles.md) | How is a multi-artifact certificate bundle exported, replayed offline, invalidated and classified? |
+| 23 | [23-randomized-testing.md](23-randomized-testing.md) | How is the evaluator cross-checked by seeded randomized differentials, and what is sampled versus exhaustive? |
+| — | [BASELINE_EVIDENCE.md](BASELINE_EVIDENCE.md) | What is the measured baseline suite, on which toolchain, with which skips? |
+| — | [RELEASE_EVIDENCE.md](RELEASE_EVIDENCE.md) | What was proved, sampled or deferred at a given revision and platform? |
+| — | [DECISION_LOG.md](DECISION_LOG.md) | Which architectural decisions were accepted, when, and why? |
+| — | [IMPLEMENTATION_MATRIX.md](IMPLEMENTATION_MATRIX.md) | Which capability is demonstrated, documented or open? |
 | — | [STATUS.md](STATUS.md) | What exists, what is planned, what is open? |
 | — | [GLOSSARY.md](GLOSSARY.md) | What do the shared terms mean? |
 

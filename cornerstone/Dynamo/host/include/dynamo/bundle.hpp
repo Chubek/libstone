@@ -220,6 +220,10 @@ inline Outcome from_strict_replay(strict::ReplayStatus s) {
   case strict::ReplayStatus::Verified: return Outcome::Proved;
   case strict::ReplayStatus::Rejected: return Outcome::Disproved;
   case strict::ReplayStatus::Unsupported: return Outcome::Unsupported;
+  // Appended by the replay-scheme cross-check (W04): budget exhaustion and an
+  // over-large domain are 'unknown', never a malformed certificate. Mapping
+  // them to Malformed would accuse a well-formed certificate of corruption.
+  case strict::ReplayStatus::Unknown: return Outcome::BudgetExhausted;
   }
   return Outcome::Malformed;
 }

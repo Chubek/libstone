@@ -696,9 +696,9 @@ static void test_outcome_mapping() {
             b::from_replay(sem::cert::ReplayStatus::Error) == b::Outcome::Malformed,
         "a certificate 'unknown' is budget-exhausted, never proved");
 
-  const std::array<strict::ReplayStatus, 3> strict_status = {
+  const std::array<strict::ReplayStatus, 4> strict_status = {
       strict::ReplayStatus::Verified, strict::ReplayStatus::Rejected,
-      strict::ReplayStatus::Unsupported};
+      strict::ReplayStatus::Unsupported, strict::ReplayStatus::Unknown};
   bool strict_ok = true;
   for (auto s : strict_status) strict_ok = strict_ok && b::from_strict_replay(s) != b::Outcome::Malformed;
   check(strict_ok, "every strict ReplayStatus maps");
@@ -706,7 +706,9 @@ static void test_outcome_mapping() {
             b::from_strict_replay(strict::ReplayStatus::Rejected) ==
                 b::Outcome::Disproved &&
             b::from_strict_replay(strict::ReplayStatus::Unsupported) ==
-                b::Outcome::Unsupported,
+                b::Outcome::Unsupported &&
+            b::from_strict_replay(strict::ReplayStatus::Unknown) ==
+                b::Outcome::BudgetExhausted,
         "strict replay mapping is the documented one");
 
   const std::array<dynamo::payload_verification::Verdict, 3> native = {

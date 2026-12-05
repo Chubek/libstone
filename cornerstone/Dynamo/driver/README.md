@@ -37,6 +37,9 @@ runs the Phase 2 regression tests.
 | `dynamo verify --register-program PATH --lift [--steps COUNT] [PROJECT_DIR]` | Implemented | Emits verified SSA for bounded acyclic decoded register programs after a concrete VM/SSA return check. Optional execution reports go to stderr. |
 | `dynamo verify --register-bytecode PATH [--lift] [--steps COUNT] [PROJECT_DIR]` | Implemented | Decodes bounded DRVM v1 toy bytes, then uses the existing register checker, execution and optional SSA lift. |
 | `dynamo doc [--output-dir DIR] [PROJECT_DIR]` | Implemented | Emits a Markdown reference generated from the normalized IR. |
+| `dynamo execute [--strict] [--certificate FILE] [DIR] [--aux DIR]... [--primary NAME]` | Implemented | Runs the project's analysis, rewrite, proof, synthesis and lowering stages through the real engines and prints a `dynamo.facet-execution/v1` report. |
+| `dynamo execute --schedule FILE [DIR]` | Implemented | Runs a user-authored `dynamo.pipeline-strict/v1` schedule through the real engines and prints a `dynamo.facet-execution/v2` report in which every stage is bound to the artifacts it consumed and published. An explicit `--schedule` wins over a schedule the project declares; several declared schedules are ambiguous and refused; none keeps the legacy path. |
+| `dynamo execute --replay REPORT` | Implemented | Re-checks a `dynamo.facet-execution/v2` report in a fresh process without re-running the engines, re-deriving each obligation from the recorded payloads. |
 | `dynamo bench [--plan] [--mahak PATH] [--benchmark ID] [--store DIR] [--work-root DIR] [--format FMT]` | Implemented | Plans or explicitly runs the opt-in Mahak suite. |
 
 ## `dynamo semantic`
