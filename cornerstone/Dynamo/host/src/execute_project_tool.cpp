@@ -13,7 +13,10 @@
 
 #include <dynamo/facet_executor.hpp>
 
+#include <dynamo/bundle.hpp>
 #include <dynamo/pipeline.hpp>
+#include <dynamo/strict_operation.hpp>
+#include <array>
 #include <filesystem>
 #include <fstream>
 #include <cstdlib>
@@ -177,6 +180,7 @@ namespace strictrun {
 using namespace dynamo::sem;
 using namespace dynamo::sem::a14;
 namespace strict = dynamo::sem::a10::strict;
+namespace bundle = dynamo::sem::a10::bundle;
 
 static const char *kReportProtocol = "dynamo.facet-execution/v2";
 static const char *kReplayProtocol = "dynamo.facet-execution-replay/v1";
@@ -201,12 +205,34 @@ static std::string join(const std::vector<std::string> &v) {
     return r;
 }
 
-enum class Adapter { IngestModel, TransformRewrite, CertifyClaim, AuthorizeReplay };
+static constexpr std::size_t kMaxScheduleBytes = 1u << 20;
+static constexpr std::size_t kMaxReportBytes = 16u << 20;
+
+static std::string read_bounded(std::istream &file, std::size_t limit) {
+    std::array<char, 8192> block;
+    std::string text;
+    while (file.read(block.data(), block.size()) || file.gcount()) {
+        const auto count = static_cast<std::size_t>(file.gcount());
+        if (count > limit - text.size()) throw std::runtime_error("file exceeds its byte limit");
+        text.append(block.data(), count);
+    }
+    if (!file.eof()) throw std::runtime_error("file read failed");
+    return text;
+}
+
+enum class Adapter {
+    IngestModel, IngestOperation, AnalyzeAbstract, TransformRewrite, TransformSynthesis,
+    TransformLowering, CertifyClaim, AuthorizeReplay
+};
 
 static const char *adapter_id(Adapter a) {
     switch (a) {
     case Adapter::IngestModel: return "ingest.model";
+    case Adapter::IngestOperation: return "ingest.operation";
+    case Adapter::AnalyzeAbstract: return "analyze.abstract";
     case Adapter::TransformRewrite: return "transform.rewrite";
+    case Adapter::TransformSynthesis: return "transform.synthesis";
+    case Adapter::TransformLowering: return "transform.lowering";
     case Adapter::CertifyClaim: return "certify.equivalence-claim";
     case Adapter::AuthorizeReplay: return "authorize.replay";
     }
@@ -214,7 +240,11 @@ static const char *adapter_id(Adapter a) {
 }
 static bool adapter_of(const std::string &s, Adapter &out) {
     if (s == "ingest.model") { out = Adapter::IngestModel; return true; }
+    if (s == "ingest.operation") { out = Adapter::IngestOperation; return true; }
+    if (s == "analyze.abstract") { out = Adapter::AnalyzeAbstract; return true; }
     if (s == "transform.rewrite") { out = Adapter::TransformRewrite; return true; }
+    if (s == "transform.synthesis") { out = Adapter::TransformSynthesis; return true; }
+    if (s == "transform.lowering") { out = Adapter::TransformLowering; return true; }
     if (s == "certify.equivalence-claim") { out = Adapter::CertifyClaim; return true; }
     if (s == "authorize.replay") { out = Adapter::AuthorizeReplay; return true; }
     return false;
@@ -225,8 +255,16 @@ static const char *engine_id(Adapter a) {
     switch (a) {
     case Adapter::IngestModel:
         return "a02::ingest_semantic_model + a14::program_from_semantics";
+    case Adapter::IngestOperation:
+        return "a02::ingest_semantic_model + strict::derive_operation_semantics";
+    case Adapter::AnalyzeAbstract:
+        return "a04::analyze";
     case Adapter::TransformRewrite:
         return "a05::apply over the project's dynamo.rewrites/v1 rules";
+    case Adapter::TransformSynthesis:
+        return "a07::synthesize_ext (verifier-gated search)";
+    case Adapter::TransformLowering:
+        return "a09::verify_lowering + a14::program_from_semantics";
     case Adapter::CertifyClaim:
         return "a10::strict::ReplayCertificate (claim construction, not a discharge)";
     case Adapter::AuthorizeReplay:
@@ -242,14 +280,115 @@ struct Binding {
     std::string from;                                       // transform/authorize
     std::string obligation;                                 // certify
     std::string proposal;                                   // certify
+    std::string lattice;                                    // analysis
+    std::string target_model;                               // lowering
     std::size_t max_steps = 0;                              // transform
 };
+
+static bool proposes(Adapter a) {
+    return a == Adapter::TransformRewrite || a == Adapter::TransformSynthesis ||
+           a == Adapter::TransformLowering;
+}
+
+static const char *transformation_facet(Adapter a) {
+    switch (a) {
+    case Adapter::TransformRewrite: return "rewrite";
+    case Adapter::TransformSynthesis: return "synthesis";
+    case Adapter::TransformLowering: return "lowering";
+    default: return "";
+    }
+}
 
 struct Document {
     std::string path, text;
     strict::StrictPipeline pipeline;
     std::map<std::string, Binding> bindings;
 };
+
+// A proposal remains quarantined even when a legacy schedule calls its type
+// "program". Derive the role from its producer, never from a type label chosen
+// by the consumer.
+static bool validate_adapter_edges(Document &doc, std::vector<std::string> &errors) {
+    std::map<std::string, const strict::StrictStage *> producers;
+    for (const auto &stage : doc.pipeline.stages)
+        for (const auto &name : stage.produces) producers.emplace(name, &stage);
+
+    for (const auto &stage : doc.pipeline.stages) {
+        Binding &b = doc.bindings.at(stage.id);
+        const auto fail = [&](const std::string &message) {
+            errors.push_back("stage '" + stage.id + "' (" + adapter_id(b.adapter) +
+                             "): " + message);
+        };
+        const auto input_is = [&](const std::string &name, const char *type) {
+            const auto it = stage.input_types.find(name);
+            return it != stage.input_types.end() && it->second == type;
+        };
+        const auto proposal_stage = [&](const std::string &name) -> const strict::StrictStage * {
+            const auto it = producers.find(name);
+            return it != producers.end() && proposes(doc.bindings.at(it->second->id).adapter)
+                ? it->second : nullptr;
+        };
+        for (const auto &name : stage.needs) {
+            if (proposal_stage(name) &&
+                !(b.adapter == Adapter::CertifyClaim && name == b.proposal) &&
+                !(b.adapter == Adapter::AuthorizeReplay && name == b.from))
+                fail("input '" + name + "' is an unauthorized transformation proposal");
+        }
+
+        if (stage.produces.size() != 1) {
+            fail("adapter requires exactly one output");
+            continue;
+        }
+        const std::string &type = stage.output_types.at(stage.produces.front());
+        const bool authorize = b.adapter == Adapter::AuthorizeReplay;
+        if (stage.proof_required != authorize)
+            fail("only authorize.replay may publish a proof-required stage output");
+
+        if (b.adapter == Adapter::IngestModel || b.adapter == Adapter::IngestOperation) {
+            if (!stage.needs.empty() || type != "program")
+                fail("ingest requires no input and one program output");
+        } else if (proposes(b.adapter) || b.adapter == Adapter::AnalyzeAbstract) {
+            if (b.from.empty() && stage.needs.size() == 1) b.from = stage.needs.front();
+            if (stage.needs.size() != 1 || !input_is(b.from, "program"))
+                fail("requires exactly one program input named by params.from");
+            if (b.adapter == Adapter::AnalyzeAbstract ? type != "facts" :
+                type != "proposal" && !(b.adapter == Adapter::TransformRewrite && type == "program"))
+                fail("incompatible artifact output type '" + type + "'");
+        } else {
+            const auto ob = doc.pipeline.obligations.find(authorize ? stage.obligation : b.obligation);
+            if (ob == doc.pipeline.obligations.end()) {
+                fail("unknown obligation");
+                continue;
+            }
+            const auto &source = ob->second.source_artifact;
+            if (!input_is(source, "program")) fail("obligation source must be a program input");
+            const std::string &proposal = authorize ? b.from : b.proposal;
+            const auto *maker = proposal_stage(proposal);
+            if ((!input_is(proposal, "proposal") && !input_is(proposal, "program")) ||
+                !maker || maker->needs != std::vector<std::string>{source})
+                fail("must consume a transformation proposal made from the obligation source");
+            if (authorize) {
+                if (type != "program" || stage.needs.size() != 3 ||
+                    !input_is(stage.certificate, "certificate"))
+                    fail("requires the source, proposal and certificate, and a program output");
+                if (maker && stage.facet != transformation_facet(doc.bindings.at(maker->id).adapter))
+                    fail("authorization facet does not match the proposal's transformation");
+                if (maker && (doc.bindings.at(maker->id).adapter == Adapter::TransformLowering) !=
+                             (ob->second.kind == strict::kScalarLowering))
+                    fail("scalar-operation-equivalence authorizes only a lowering proposal");
+                const auto cert_maker = producers.find(stage.certificate);
+                if (cert_maker == producers.end() ||
+                    doc.bindings.at(cert_maker->second->id).adapter != Adapter::CertifyClaim ||
+                    doc.bindings.at(cert_maker->second->id).obligation != stage.obligation ||
+                    doc.bindings.at(cert_maker->second->id).proposal != proposal)
+                    fail("certificate is not a claim for this proposal and obligation");
+            } else if (type != "certificate" || stage.needs.size() != 2) {
+                fail("requires exactly the source and proposal, and a certificate output");
+            }
+        }
+    }
+    return errors.empty();
+}
 
 static bool keys_allowed(const json::J &o, std::initializer_list<const char *> allowed,
                          const std::string &where, std::vector<std::string> &errors) {
@@ -273,33 +412,40 @@ static void read_adapter(const json::J &js, const std::string &where, Binding &b
                          std::vector<std::string> &errors) {
     const std::string name = js.str("adapter");
     if (name.empty()) {
-        errors.push_back(where + ": no 'adapter'; the driver executes only adapters "
-                                 "it can name (ingest.model, transform.rewrite, "
-                                 "certify.equivalence-claim, authorize.replay)");
+        errors.push_back(where + ": no 'adapter'");
         return;
     }
     if (!adapter_of(name, b.adapter)) {
-        errors.push_back(where + ": unknown adapter '" + name +
-                         "' (known: ingest.model, transform.rewrite, "
-                         "certify.equivalence-claim, authorize.replay)");
+        errors.push_back(where + ": unknown adapter '" + name + "'");
         return;
     }
-    bool has_from = false, has_ob = false, has_target = false, has_op = false;
     if (const json::J *params = js.get("params")) {
         if (params->k != json::J::K::Obj) {
             errors.push_back(where + ": 'params' must be an object");
             return;
         }
-        keys_allowed(*params, {"operation", "bind", "from", "obligation", "target",
-                               "max_steps"}, where + " params", errors);
+        const auto location = where + " params";
+        switch (b.adapter) {
+        case Adapter::IngestModel:
+        case Adapter::IngestOperation: keys_allowed(*params, {"operation", "bind"}, location, errors); break;
+        case Adapter::AnalyzeAbstract: keys_allowed(*params, {"from", "lattice"}, location, errors); break;
+        case Adapter::TransformRewrite: keys_allowed(*params, {"from", "max_steps"}, location, errors); break;
+        case Adapter::TransformLowering: keys_allowed(*params, {"from", "to"}, location, errors); break;
+        case Adapter::TransformSynthesis:
+        case Adapter::AuthorizeReplay: keys_allowed(*params, {"from"}, location, errors); break;
+        case Adapter::CertifyClaim: keys_allowed(*params, {"obligation", "target"}, location, errors); break;
+        }
+        for (const auto *key : {"operation", "from", "obligation", "target", "lattice", "to"}) {
+            const auto *value = params->get(key);
+            if (value && (value->k != json::J::K::Str || value->s.empty()))
+                errors.push_back(location + ": '" + key + "' must be a non-empty string");
+        }
         b.operation = params->str("operation");
         b.from = params->str("from");
         b.obligation = params->str("obligation");
         b.proposal = params->str("target");
-        has_op = !b.operation.empty();
-        has_from = !b.from.empty();
-        has_ob = !b.obligation.empty();
-        has_target = !b.proposal.empty();
+        b.lattice = params->str("lattice");
+        b.target_model = params->str("to");
         if (const json::J *bind = params->get("bind")) {
             if (bind->k != json::J::K::Obj) {
                 errors.push_back(where + ": 'params.bind' must be an object");
@@ -321,43 +467,34 @@ static void read_adapter(const json::J &js, const std::string &where, Binding &b
                 b.max_steps = static_cast<std::size_t>(ms->i);
         }
     }
-    if (b.adapter == Adapter::IngestModel && !has_op)
-        errors.push_back(where + ": adapter ingest.model requires 'params.operation'");
-    if (b.adapter == Adapter::TransformRewrite && (has_op || has_ob || has_target))
-        errors.push_back(where + ": adapter transform.rewrite accepts only "
-                                 "'params.from' and 'params.max_steps'");
+    if ((b.adapter == Adapter::IngestModel || b.adapter == Adapter::IngestOperation) &&
+        b.operation.empty())
+        errors.push_back(where + ": ingest adapter requires 'params.operation'");
+    if (b.adapter == Adapter::AnalyzeAbstract && b.lattice != "Constant" &&
+        b.lattice != "Interval" && b.lattice != "KnownBits")
+        errors.push_back(where + ": params.lattice must be Constant, Interval or KnownBits");
+    if (b.adapter == Adapter::TransformLowering && b.target_model.empty())
+        errors.push_back(where + ": adapter transform.lowering requires 'params.to'");
     if (b.adapter == Adapter::CertifyClaim) {
-        if (!has_ob)
+        if (b.obligation.empty())
             errors.push_back(where + ": adapter certify.equivalence-claim requires "
                                      "'params.obligation'");
-        if (!has_target)
+        if (b.proposal.empty())
             errors.push_back(where + ": adapter certify.equivalence-claim requires "
                                      "'params.target' (the proposal artifact it binds)");
-        if (has_op || has_from)
-            errors.push_back(where + ": adapter certify.equivalence-claim accepts only "
-                                     "'params.obligation' and 'params.target'");
     }
-    if (b.adapter == Adapter::AuthorizeReplay) {
-        if (!has_from)
-            errors.push_back(where + ": adapter authorize.replay requires 'params.from' "
-                                     "(the proposal artifact it republishes)");
-        if (has_op || has_ob || has_target)
-            errors.push_back(where + ": adapter authorize.replay accepts only 'params.from'");
-    }
+    if (b.adapter == Adapter::AuthorizeReplay && b.from.empty())
+        errors.push_back(where + ": adapter authorize.replay requires 'params.from' "
+                                 "(the proposal artifact it republishes)");
 }
 
 // Reads and validates the schedule document. Returns false when the document
 // must be refused; `errors` names every reason.
-static bool read_document(const std::string &path, Document &doc,
-                          std::vector<std::string> &errors) {
-    std::ifstream file(path);
-    if (!file) {
-        errors.push_back("cannot read schedule '" + path + "'");
+static bool parse_document(Document &doc, std::vector<std::string> &errors) {
+    if (doc.text.size() > kMaxScheduleBytes) {
+        errors.push_back("schedule exceeds its byte limit");
         return false;
     }
-    doc.path = path;
-    doc.text.assign(std::istreambuf_iterator<char>(file), {});
-
     json::J root;
     try {
         root = json::parse(doc.text);
@@ -426,7 +563,24 @@ static bool read_document(const std::string &path, Document &doc,
                 errors.push_back("adapter bound to undeclared stage '" + kv.first + "'");
         }
     }
-    return errors.empty();
+    return errors.empty() && validate_adapter_edges(doc, errors);
+}
+
+static bool read_document(const std::string &path, Document &doc,
+                          std::vector<std::string> &errors) {
+    std::ifstream file(path);
+    if (!file) {
+        errors.push_back("cannot read schedule '" + path + "'");
+        return false;
+    }
+    doc.path = path;
+    try {
+        doc.text = read_bounded(file, kMaxScheduleBytes);
+    } catch (const std::exception &error) {
+        errors.push_back("cannot read schedule '" + path + "': " + error.what());
+        return false;
+    }
+    return parse_document(doc, errors);
 }
 
 // Everything the runner needs, resolved once before execution.
@@ -494,7 +648,8 @@ static bool preflight(const Environment &env, std::vector<std::string> &errors) 
         const Binding &b = env.doc->bindings.at(stage.id);
         const std::string where = "stage '" + stage.id + "' (" + adapter_id(b.adapter) + ")";
         switch (b.adapter) {
-        case Adapter::IngestModel: {
+        case Adapter::IngestModel:
+        case Adapter::IngestOperation: {
             const ModelEntry *entry = env.models->find(env.model_name);
             if (!entry) {
                 errors.push_back(where + ": no canonical semantic model resolves to this "
@@ -541,6 +696,34 @@ static bool preflight(const Environment &env, std::vector<std::string> &errors) 
                 errors.push_back(where + ": " + why);
             break;
         }
+        case Adapter::AnalyzeAbstract:
+            break;
+        case Adapter::TransformSynthesis: {
+            const auto *contract = env.contracts->find_synthesis(root);
+            if (!contract) {
+                errors.push_back(where + ": no usable dynamo.synthesis/v1 contract is declared");
+                break;
+            }
+            SemExpr expr;
+            std::string why;
+            if (!parse_contract_expr(contract->source, expr, why))
+                errors.push_back(where + ": malformed synthesis source: " + why);
+            for (const auto &name : contract->instructions) {
+                Op op;
+                if (!synthesis_op_from_name(name, op))
+                    errors.push_back(where + ": unsupported synthesis grammar instruction '" + name + "'");
+            }
+            if (!contract->max_candidates || !contract->max_instructions ||
+                contract->max_instructions > env.opt.budget.max_depth)
+                errors.push_back(where + ": synthesis bounds exceed the permitted search depth or are zero");
+            break;
+        }
+        case Adapter::TransformLowering: {
+            const auto *model = env.models->find(b.target_model);
+            if (!model || !model->validation_ok)
+                errors.push_back(where + ": no validated target model '" + b.target_model + "'");
+            break;
+        }
         case Adapter::CertifyClaim:
         case Adapter::AuthorizeReplay: {
             const std::string ob_id = b.adapter == Adapter::CertifyClaim
@@ -556,7 +739,8 @@ static bool preflight(const Environment &env, std::vector<std::string> &errors) 
                 errors.push_back(where + ": obligation '" + ob_id + "': " + why);
                 break;
             }
-            if (it->second.kind != "equivalence" && it->second.kind != "rewrite") {
+            if (it->second.kind != "equivalence" && it->second.kind != "rewrite" &&
+                it->second.kind != strict::kScalarLowering) {
                 errors.push_back(where + ": obligation '" + ob_id + "' kind '" +
                                  it->second.kind +
                                  "' is not replayable (only bit-vector equivalence is)");
@@ -606,6 +790,8 @@ static bool semantics_of(const std::string &payload, SemExpr &out, std::string &
         why = "payload is not a JSON object";
         return false;
     }
+    if (j.str("protocol") == strict::kStrictOperationProtocol)
+        return strict::derive_operation_semantics(payload, out, why);
     const std::string term = j.str("semantics");
     if (term.empty()) {
         why = "payload declares no 'semantics' term";
@@ -636,6 +822,165 @@ static json::J program_json(const std::string &semantics, unsigned width,
     return j;
 }
 
+static json::J operation_application(const ModelEntry &model, const std::string &operation,
+                                     const std::map<std::string, SemExpr> &bindings) {
+    json::J arguments = O();
+    for (const auto &[name, value] : bindings)
+        arguments.obj.emplace_back(name, S(expr_to_sexp(value)));
+    return jobject({{"protocol", S(strict::kStrictOperationProtocol)},
+                    {"model", json::parse(model.model.to_json())},
+                    {"operation", S(operation)}, {"bindings", std::move(arguments)}});
+}
+
+static const ModelEntry &program_model(const Environment &env, const json::J &program) {
+    const auto *model = program.get("model");
+    const bool application = program.str("protocol") == strict::kStrictOperationProtocol;
+    const ModelEntry *entry = env.models->find(application && model ? model->str("name") :
+                                              program.str("model"));
+    if (!entry || !entry->validation_ok)
+        throw std::runtime_error("program does not name a validated model");
+    if (application && (!model || json::write(*model) != entry->model.to_json()))
+        throw std::runtime_error("operation model does not match the catalog declaration");
+    return *entry;
+}
+
+static SemExpr input_expression(const strict::StrictArtifact &input) {
+    SemExpr expression;
+    std::string why;
+    if (!semantics_of(input.payload_json, expression, why))
+        throw std::runtime_error("input artifact '" + input.id + "': " + why);
+    if (!evidence_safe(expression))
+        throw std::runtime_error("input artifact '" + input.id + "' is outside pure scalar scope");
+    return expression;
+}
+
+static json::J analyze_program(const SemExpr &expression, const Binding &binding,
+                               const Budget &budget) {
+    // Analyze the actual bound term, rather than a sample of the declaration
+    // that originated it. Free inputs are Top in the abstract environment.
+    SemanticModel model("strict-analysis");
+    OperationDecl operation;
+    operation.name = "program";
+    operation.semantics = expression;
+    model.add_operation(std::move(operation));
+    const auto kind = binding.lattice == "Constant" ? a04::LatticeKind::Constant :
+                      binding.lattice == "Interval" ? a04::LatticeKind::Interval :
+                                                      a04::LatticeKind::KnownBits;
+    const auto result = a04::analyze(model, "program", {}, kind, budget);
+    auto facts = O();
+    for (const auto &[name, value] : result.facts) put(facts, name.c_str(), S(value));
+    const char *status = "unknown";
+    switch (result.status) {
+    case AnalysisStatus::Complete: status = "complete"; break;
+    case AnalysisStatus::Partial: status = "partial"; break;
+    case AnalysisStatus::Unknown: break;
+    case AnalysisStatus::Error: throw std::runtime_error("abstract analysis failed");
+    }
+    return jobject({{"protocol", S("dynamo.strict-facts/v1")},
+                    {"lattice", S(binding.lattice)}, {"status", S(status)},
+                    {"iterations", I(result.iterations)}, {"facts", std::move(facts)}});
+}
+
+static json::J synthesize_program(const Environment &env, const strict::StrictArtifact &input) {
+    const SemExpr expression = input_expression(input);
+    const auto program = json::parse(input.payload_json);
+    const auto &model = program_model(env, program);
+    const auto &contract = *env.contracts->find_synthesis(env.primary->project.root);
+    SemExpr target;
+    std::string why;
+    std::vector<std::string> declared_inputs = contract.inputs;
+    std::sort(declared_inputs.begin(), declared_inputs.end());
+    if (!parse_contract_expr(contract.source, target, why) ||
+        expr_to_sexp(target) != expr_to_sexp(expression) || contract.width != expression.width ||
+        declared_inputs != free_variables(expression))
+        throw std::runtime_error("synthesis contract does not match the consumed program's term and domain");
+
+    ModelArtifact model_input;
+    model_input.primary = model.name;
+    a14::Artifact model_artifact;
+    model_artifact.payload_json = json::write(model_input.to_j());
+    ProgramArtifact program_input;
+    program_input.expr = program_input.seed = expression;
+    program_input.width = expression.width;
+    program_input.variables = declared_inputs;
+    a14::Artifact program_artifact;
+    program_artifact.payload_json = json::write(program_input.to_j());
+    // Producer-side candidate validation is useful, but independent strict
+    // replay still has to authorize the exact proposal before it can be used.
+    const auto result = run_synthesis(*env.primary, model_artifact, program_artifact, nullptr,
+                                      *env.models, contract, env.opt);
+    if (result.artifacts.empty() || !result.artifacts.front().candidate.independently_verified)
+        throw std::runtime_error("synthesis produced no verified candidate: " + result.detail);
+    const auto &candidate = result.artifacts.front().candidate;
+    auto payload = program_json(expr_to_sexp(candidate.candidate), expression.width,
+                                free_variables(candidate.candidate), "synthesis:" + contract.source_path,
+                                engine_id(Adapter::TransformSynthesis));
+    put(payload, "model", S(model.name));
+    put(payload, "search", candidate.to_j());
+    return payload;
+}
+
+static json::J lower_program(const Environment &env, const strict::StrictArtifact &input,
+                             const Binding &binding) {
+    input_expression(input);
+    const auto program = json::parse(input.payload_json);
+    if (program.str("protocol") != strict::kStrictOperationProtocol)
+        throw std::runtime_error("lowering requires a concrete operation application");
+    const auto &source = program_model(env, program);
+    const auto &target = *env.models->find(binding.target_model);
+    const auto *operation = source.model.find(program.str("operation"));
+    const auto *bindings = program.get("bindings");
+    if (!operation || !bindings || bindings->k != json::J::K::Obj)
+        throw std::runtime_error("lowering requires a concrete operation application");
+    const LoweringContractDecl *hop = nullptr;
+    for (const auto &set : env.contracts->sets)
+        for (const auto &lowering : set.lowerings)
+            if (lowering.ok && lowering.contract.source == source.name &&
+                lowering.contract.target == target.name) {
+                if (hop) throw std::runtime_error("ambiguous lowering contracts for the selected hop");
+                hop = &lowering;
+            }
+    if (!hop) throw std::runtime_error("no lowering contract for the consumed model and requested target");
+
+    a09::LoweringContract pair = hop->contract;
+    pair.mapping.clear();
+    for (const auto &entry : hop->contract.mapping)
+        if (std::get<0>(entry) == operation->name) pair.mapping.push_back(entry);
+    if (pair.mapping.size() != 1)
+        throw std::runtime_error("lowering contract must map the consumed operation exactly once");
+    const auto *mapped = target.model.find(std::get<1>(pair.mapping.front()));
+    if (!mapped || operation->operands.size() != mapped->operands.size() ||
+        operation->results.size() != 1 || mapped->results.size() != 1 ||
+        operation->results.front().type != mapped->results.front().type ||
+        !operation->effects.pure() || !mapped->effects.pure())
+        throw std::runtime_error("lowering requires compatible pure single-result signatures");
+
+    std::map<std::string, SemExpr> target_args;
+    for (const auto &operand : operation->operands) {
+        const auto other = std::find_if(mapped->operands.begin(), mapped->operands.end(),
+            [&](const Operand &candidate) { return candidate.name == operand.name; });
+        if (other == mapped->operands.end() || operand.type != other->type)
+            throw std::runtime_error("lowering operand correspondence must preserve name and type");
+        target_args.emplace(other->name, sexp_to_expr(bindings->str(operand.name)));
+    }
+
+    ProgramArtifact target_program;
+    std::string why;
+    if (!program_from_semantics(target.model, mapped->name, target_args, target_program, why))
+        throw std::runtime_error(why);
+
+    const auto verified = a09::verify_lowering(source.model, target.model, pair, env.opt.budget);
+    if (!verified.ok || !is_proof_grade(verified.verdict) || verified.certificates.size() != 1 ||
+        !a09::recheck_certificate(verified.certificates.front()))
+        throw std::runtime_error("lowering correspondence did not verify: " + verified.detail);
+    auto payload = operation_application(target, mapped->name, target_args);
+    SemExpr derived;
+    if (!strict::derive_operation_semantics(json::write(payload), derived, why) ||
+        expr_to_sexp(derived) != expr_to_sexp(target_program.expr))
+        throw std::runtime_error("target operation application cannot be re-derived: " + why);
+    return payload;
+}
+
 // The stage runner. Every adapter is a real engine call over the artifacts the
 // stage declared it consumes; nothing is keyed on a stage id.
 static strict::StrictOutputs run_adapter(
@@ -653,7 +998,8 @@ static strict::StrictOutputs run_adapter(
     artifact.type = ot->second;
 
     switch (b.adapter) {
-    case Adapter::IngestModel: {
+    case Adapter::IngestModel:
+    case Adapter::IngestOperation: {
         const ModelEntry *entry = env.models->find(env.model_name);
         if (!entry)
             throw std::runtime_error("no canonical semantic model resolves to this project");
@@ -676,21 +1022,38 @@ static strict::StrictOutputs run_adapter(
         std::string why;
         if (!program_from_semantics(entry->model, b.operation, subst, prog, why))
             throw std::runtime_error(why);
-        json::J payload = program_json(expr_to_sexp(prog.expr), prog.width, prog.variables,
-                                       prog.origin, engine_id(b.adapter));
-        put(payload, "model", S(entry->name));
-        put(payload, "operation", S(b.operation));
-        artifact.payload_json = json::write(payload);
+        if (b.adapter == Adapter::IngestOperation) {
+            artifact.payload_json = json::write(operation_application(*entry, b.operation, subst));
+            SemExpr derived;
+            if (!strict::derive_operation_semantics(artifact.payload_json, derived, why))
+                throw std::runtime_error(why);
+        } else {
+            auto payload = program_json(expr_to_sexp(prog.expr), prog.width, prog.variables,
+                                        prog.origin, engine_id(b.adapter));
+            put(payload, "model", S(entry->name));
+            artifact.payload_json = json::write(payload);
+        }
+        break;
+    }
+    case Adapter::AnalyzeAbstract: {
+        artifact.payload_json = json::write(
+            analyze_program(input_expression(avail.at(b.from)), b, env.opt.budget));
+        break;
+    }
+    case Adapter::TransformSynthesis: {
+        artifact.payload_json = json::write(synthesize_program(env, avail.at(b.from)));
+        break;
+    }
+    case Adapter::TransformLowering: {
+        artifact.payload_json = json::write(lower_program(env, avail.at(b.from), b));
         break;
     }
     case Adapter::TransformRewrite: {
         const auto seed = avail.find(b.from);
         if (seed == avail.end())
             throw std::runtime_error("input artifact '" + b.from + "' is not available");
-        SemExpr current;
+        const SemExpr current = input_expression(seed->second);
         std::string why;
-        if (!semantics_of(seed->second.payload_json, current, why))
-            throw std::runtime_error("input artifact '" + b.from + "': " + why);
         const RewriteContract *contract =
             env.contracts->find_rewrites(env.primary->project.root);
         if (!contract)
@@ -698,9 +1061,8 @@ static strict::StrictOutputs run_adapter(
         std::vector<a05::RewriteRule> rules;
         if (!load_rules(*contract, rules, why))
             throw std::runtime_error(why);
-        const ModelEntry *entry = env.models->find(env.model_name);
-        if (!entry)
-            throw std::runtime_error("no canonical semantic model resolves to this project");
+        const auto program = json::parse(seed->second.payload_json);
+        const auto &entry = program_model(env, program);
 
         const std::size_t limit = b.max_steps ? b.max_steps : env.opt.budget.max_steps;
         SemExpr cursor = current;
@@ -712,7 +1074,7 @@ static strict::StrictOutputs run_adapter(
             for (const auto &rule : rules) {
                 if (applied >= limit) break;
                 const a05::RewriteOutcome outcome =
-                    a05::apply(entry->model, cursor, rule, env.opt.budget);
+                    a05::apply(entry.model, cursor, rule, env.opt.budget);
                 if (outcome.status != RewriteStatus::Applied) continue;
                 json::J step = O();
                 put(step, "rule", S(rule.name));
@@ -732,6 +1094,7 @@ static strict::StrictOutputs run_adapter(
         json::J payload = program_json(expr_to_sexp(cursor), cursor.width,
                                        free_variables(cursor), "rewrite:" + contract->source_path,
                                        engine_id(b.adapter));
+        put(payload, "model", S(entry.name));
         put(payload, "source_semantics", S(expr_to_sexp(current)));
         put(payload, "rules_source", S(contract->source_path));
         put(payload, "steps", std::move(steps));
@@ -769,6 +1132,15 @@ static strict::StrictOutputs run_adapter(
         cert.rhs = expr_to_sexp(rhs);
         cert.source_hash = strict::semantics_hash(cert.lhs);
         cert.target_hash = strict::semantics_hash(cert.rhs);
+        const auto publisher = std::find_if(env.doc->pipeline.stages.begin(),
+                                            env.doc->pipeline.stages.end(),
+            [&](const auto &consumer) { return consumer.obligation == ob->second.id; });
+        if (publisher == env.doc->pipeline.stages.end())
+            throw std::runtime_error("obligation has no publishing stage");
+        cert.binding = strict::proof_binding(env.doc->pipeline.binding_model, ob->second,
+                                             publisher->id, src->second,
+                                             publisher->output_types.at(ob->second.target_artifact),
+                                             proposal->second.payload_json);
         cert.solver = "constructed-claim";
         // A producer claim. auth::replay re-executes the witness and never reads
         // this field, so it cannot discharge anything by itself.
@@ -781,7 +1153,7 @@ static strict::StrictOutputs run_adapter(
         const auto proposal = avail.find(b.from);
         if (proposal == avail.end())
             throw std::runtime_error("proposal artifact '" + b.from + "' is not available");
-        if (proposal->second.type != artifact.type)
+        if (proposal->second.type != "proposal" && proposal->second.type != artifact.type)
             throw std::runtime_error("proposal artifact '" + b.from + "' has type '" +
                                      proposal->second.type + "' but the stage publishes '" +
                                      artifact.type + "'");
@@ -838,9 +1210,19 @@ static std::string build_report(const Environment &env, const strict::StrictRun 
     json::J report = O();
     put(report, "protocol", S(kReportProtocol));
     put(report, "mode", S("strict-schedule"));
-    put(report, "ok", B(run.ok));
+    bundle::ExportResult exported;
+    if (run.ok) {
+        bundle::ExportOptions options;
+        options.pipeline = doc.pipeline.name;
+        options.inputs.push_back({doc.path, "pipeline-document", doc.text});
+        options.inputs.push_back({env.model_name, "canonical-model", doc.pipeline.binding_model});
+        exported = bundle::try_export_bundle(run, options);
+    }
+    put(report, "ok", B(run.ok && exported.ok));
     put(report, "project", S(env.primary->project.name));
     put(report, "root", S(env.primary->project.root));
+    put(report, "binding_model", S(doc.pipeline.binding_model));
+    if (exported.ok) put(report, "bundle", S(exported.text));
 
     json::J schedule = O();
     put(schedule, "path", S(doc.path));
@@ -849,6 +1231,7 @@ static std::string build_report(const Environment &env, const strict::StrictRun 
     put(schedule, "name", S(doc.pipeline.name));
     put(schedule, "stable_id",
         I((long long)stable_id(std::string("dynamo.schedule/v1|") + doc.text)));
+    put(schedule, "document", S(doc.text));
     put(schedule, "order", strings(run.order));
     put(report, "schedule", std::move(schedule));
 
@@ -978,7 +1361,9 @@ static std::string build_report(const Environment &env, const strict::StrictRun 
         put(e, "provenance", I((long long)a.provenance));
         put(e, "proof_required", B(a.proof_required));
         put(e, "proof_authorized", B(a.proof_authorized));
+        put(e, "quarantined", B(proposes(doc.bindings.at(a.producer).adapter)));
         put(e, "verified_flag", B(a.verified_flag));
+        put(e, "certificate", I((long long)a.certificate));
         json::J ins = A();
         for (const auto &in : a.inputs) {
             json::J x = O();
@@ -990,7 +1375,7 @@ static std::string build_report(const Environment &env, const strict::StrictRun 
         put(e, "payload", S(a.payload_json));
         SemExpr expr;
         std::string why;
-        if (strict::artifact_semantics(a, expr, why))
+        if (semantics_of(a.payload_json, expr, why))
             put(e, "semantics", S(expr_to_sexp(expr)));
         else
             put(e, "semantics", json::J());
@@ -1011,7 +1396,10 @@ static std::string build_report(const Environment &env, const strict::StrictRun 
         obligations.arr.push_back(std::move(o));
     }
     put(report, "obligations", std::move(obligations));
-    put(report, "diagnostics", strings(run.diagnostics));
+    auto diagnostics = run.diagnostics;
+    if (run.ok && !exported.ok)
+        diagnostics.push_back(exported.refusal.code + ": " + exported.refusal.detail);
+    put(report, "diagnostics", strings(diagnostics));
 
     const std::string digest = std::to_string(stable_id(json::write(report)));
     put(report, "digest", S(digest));
@@ -1064,6 +1452,7 @@ static bool artifact_record(const json::J &e, strict::StrictArtifact &a, std::st
     a.proof_required = e.boolean("proof_required");
     a.proof_authorized = e.boolean("proof_authorized");
     a.verified_flag = e.boolean("verified_flag");
+    a.certificate = static_cast<EntityId>(e.num("certificate", 0));
     if (a.id.empty()) {
         why = "artifact record without an id";
         return false;
@@ -1134,9 +1523,8 @@ static ReplaySummary replay_recorded(const std::string &path) {
             put(summary.report, "diagnostics", strings(errors));
             return summary;
         }
-        const std::string text((std::istreambuf_iterator<char>(file)), {});
         try {
-            root = json::parse(text);
+            root = json::parse(read_bounded(file, kMaxReportBytes));
         } catch (const std::exception &e) {
             errors.push_back(std::string("malformed report JSON: ") + e.what());
         } catch (...) {
@@ -1209,9 +1597,37 @@ static ReplaySummary replay_recorded(const std::string &path) {
 
     std::map<std::string, strict::Obligation> obligations;
     report_obligations(root, obligations, errors);
+    const std::string model = root.str("binding_model");
 
     // Stage graph and order.
     const auto *stage_arr = root.array("stages");
+    const auto *recorded_schedule = root.get("schedule");
+    Document replay_document;
+    if (recorded_schedule) replay_document.text = recorded_schedule->str("document");
+    if ((!model.empty() || !root.str("bundle").empty()) && replay_document.text.empty())
+        errors.push_back("bound report records no schedule document");
+    if (!replay_document.text.empty()) {
+        if (!parse_document(replay_document, errors))
+            errors.push_back("recorded schedule is not executable");
+        else {
+            const auto &planned = replay_document.pipeline.obligations;
+            if (planned.size() != obligations.size())
+                errors.push_back("recorded obligation set does not match the schedule document");
+            for (const auto &[id, obligation] : planned) {
+                const auto it = obligations.find(id);
+                if (it == obligations.end() || it->second.kind != obligation.kind ||
+                    it->second.source_artifact != obligation.source_artifact ||
+                    it->second.target_artifact != obligation.target_artifact ||
+                    it->second.domain.canonical() != obligation.domain.canonical())
+                    errors.push_back("recorded obligation '" + id + "' differs from the schedule document");
+            }
+        }
+        const auto id = stable_id(std::string("dynamo.schedule/v1|") + replay_document.text);
+        if (static_cast<EntityId>(recorded_schedule->num("stable_id", 0)) != id)
+            errors.push_back("recorded schedule fingerprint does not match its document");
+        if (!stage_arr || stage_arr->size() != replay_document.pipeline.stages.size())
+            errors.push_back("recorded stage set does not match the schedule document");
+    }
     if (!stage_arr) {
         errors.push_back("report records no stage list");
     } else {
@@ -1275,6 +1691,26 @@ static ReplaySummary replay_recorded(const std::string &path) {
             const std::string id = js.str("id");
             const std::string verdict = js.str("verdict");
             std::string checked = "re-read";
+            if (replay_document.text.empty() &&
+                (js.str("adapter") == "analyze.abstract" || js.str("adapter") == "transform.synthesis" ||
+                 js.str("adapter") == "transform.lowering" || js.str("adapter") == "ingest.operation" ||
+                 js.str("facet") == "lowering"))
+                errors.push_back("stage '" + id + "' requires a recorded schedule document");
+            const auto planned = std::find_if(replay_document.pipeline.stages.begin(),
+                                              replay_document.pipeline.stages.end(),
+                [&](const auto &stage) { return stage.id == id; });
+            const auto binding = replay_document.bindings.find(id);
+            if (!replay_document.text.empty()) {
+                const auto *needs = js.get("needs");
+                const auto *produces = js.get("produces");
+                if (planned == replay_document.pipeline.stages.end() ||
+                    binding == replay_document.bindings.end() || !needs || !produces ||
+                    json::write(strings(planned->needs)) != json::write(*needs) ||
+                    json::write(strings(planned->produces)) != json::write(*produces) ||
+                    planned->facet != js.str("facet") ||
+                    adapter_id(binding->second.adapter) != js.str("adapter"))
+                    errors.push_back("stage '" + id + "' does not match the recorded schedule");
+            }
 
             // The artifact this stage published (at most one for a proof stage;
             // several for a fan-out stage, all bound to this producer).
@@ -1292,6 +1728,12 @@ static ReplaySummary replay_recorded(const std::string &path) {
                         errors.push_back("artifact '" + aid + "' is recorded as produced by '" +
                                          it->second.producer + "' but stage '" + id +
                                          "' claims to publish it (producer binding broken)");
+                    if (planned != replay_document.pipeline.stages.end() &&
+                        (!planned->output_types.count(aid) ||
+                         it->second.type != planned->output_types.at(aid) ||
+                         it->second.proof_required != planned->proof_required ||
+                         it->second.proof_authorized != planned->proof_required))
+                        errors.push_back("stage '" + id + "' publishes an artifact outside its declared output types");
                     if (static_cast<EntityId>(o.num("content_hash", 0)) != it->second.content_hash)
                         errors.push_back("stage '" + id + "' records content hash " +
                                          std::to_string(o.num("content_hash", 0)) +
@@ -1305,13 +1747,30 @@ static ReplaySummary replay_recorded(const std::string &path) {
                     published.push_back(aid);
                 }
             }
+            if (verdict == "refused" || verdict == "not-run") {
+                if (!published.empty() || execution_ok)
+                    errors.push_back("stage '" + id + "' cannot publish after refusal");
+                json::J o = O();
+                put(o, "id", S(id));
+                put(o, "verdict", S(verdict));
+                put(o, "checked", S("not-published"));
+                stage_out.arr.push_back(std::move(o));
+                continue;
+            }
+            if (planned != replay_document.pipeline.stages.end() &&
+                published != planned->produces)
+                errors.push_back("stage '" + id + "' output set does not match its declaration");
 
             // Exact dependency edges: every consumed artifact must appear in the
             // published artifact's provenance under the same name and seal.
+            std::vector<std::string> input_names;
             if (const auto *ins = js.array("inputs")) {
                 for (const auto &i : *ins) {
                     const std::string name = i.str("name");
                     const std::string aid = i.str("artifact");
+                    input_names.push_back(name);
+                    if (name != aid)
+                        errors.push_back("stage '" + id + "' input alias changes the dependency name");
                     const auto it = artifacts.find(aid);
                     if (it == artifacts.end()) {
                         errors.push_back("stage '" + id + "' input '" + name +
@@ -1319,6 +1778,10 @@ static ReplaySummary replay_recorded(const std::string &path) {
                                          "' which the artifact list does not record");
                         continue;
                     }
+                    if (planned != replay_document.pipeline.stages.end() &&
+                        (!planned->input_types.count(name) ||
+                         planned->input_types.at(name) != it->second.type))
+                        errors.push_back("stage '" + id + "' consumes an artifact outside its declared input types");
                     const auto prov = static_cast<EntityId>(i.num("provenance", 0));
                     if (prov != it->second.provenance)
                         errors.push_back("stage '" + id + "' input '" + name +
@@ -1339,11 +1802,17 @@ static ReplaySummary replay_recorded(const std::string &path) {
                     }
                 }
             }
+            if (planned != replay_document.pipeline.stages.end() && input_names != planned->needs)
+                errors.push_back("stage '" + id + "' inputs do not match its declared dependencies");
 
             // The obligation, re-derived from the recorded payloads.
             const json::J *ob_json = js.get("obligation");
             const bool has_obligation =
                 ob_json && ob_json->k == json::J::K::Obj && !ob_json->str("id").empty();
+            if (planned != replay_document.pipeline.stages.end() &&
+                ((has_obligation ? ob_json->str("id") : "") != planned->obligation ||
+                 planned->proof_required != (verdict == "proved")))
+                errors.push_back("stage '" + id + "' proof status does not match its declaration");
             if (has_obligation) {
                 const std::string ob_id = ob_json->str("id");
                 const auto ob = obligations.find(ob_id);
@@ -1379,6 +1848,9 @@ static ReplaySummary replay_recorded(const std::string &path) {
                                 cert_why = "the stage records no certificate artifact";
                             } else {
                                 cert_id = cert_json->str("artifact");
+                                if (planned != replay_document.pipeline.stages.end() &&
+                                    cert_id != planned->certificate)
+                                    errors.push_back("stage '" + id + "' uses a different certificate than declared");
                                 const auto it = artifacts.find(cert_id);
                                 if (it == artifacts.end()) {
                                     cert_why = "certificate artifact '" + cert_id +
@@ -1406,16 +1878,15 @@ static ReplaySummary replay_recorded(const std::string &path) {
                                 errors.push_back("stage '" + id + "' obligation '" + ob_id +
                                                  "' cannot be re-derived: " + cert_why);
                             } else {
-                                strict::ReplayRequest rq;
-                                rq.certificate_json = cert->payload_json;
-                                rq.obligation_id = ob->second.id;
-                                rq.kind = ob->second.kind;
-                                rq.source_semantics = expr_to_sexp(lhs);
-                                rq.target_semantics = expr_to_sexp(rhs);
-                                rq.source_hash = strict::semantics_hash(rq.source_semantics);
-                                rq.target_hash = strict::semantics_hash(rq.target_semantics);
-                                rq.domain = ob->second.domain;
-                                const strict::ReplayResult rr = strict::auth::replay(rq);
+                                const auto rr = strict::replay_artifact_terms(
+                                    ob->second, id, model, src->second, tgt->second, *cert);
+                                if (binding != replay_document.bindings.end()) {
+                                    const auto proposal = artifacts.find(binding->second.from);
+                                    if (proposal == artifacts.end() || published !=
+                                        std::vector<std::string>{tgt->first} ||
+                                        proposal->second.payload_json != tgt->second.payload_json)
+                                        errors.push_back("stage '" + id + "' did not publish its exact proposal");
+                                }
                                 checked = "re-derived";
                                 json::J o = O();
                                 put(o, "id", S(ob_id));
@@ -1429,11 +1900,7 @@ static ReplaySummary replay_recorded(const std::string &path) {
                                 put(o, "assignments", I((long long)rr.assignments));
                                 put(o, "detail", S(rr.reason));
                                 put(o, "verdict",
-                                    S(rr.status == strict::ReplayStatus::Verified
-                                          ? "proved"
-                                          : (rr.status == strict::ReplayStatus::Unsupported
-                                                 ? "unsupported"
-                                                 : "disproved")));
+                                    S(std::string(bundle::to_string(bundle::from_strict_result(rr)))));
                                 obligation_out.arr.push_back(std::move(o));
                                 if (!rr.verified())
                                     errors.push_back("obligation '" + ob_id + "' did not "
@@ -1455,6 +1922,32 @@ static ReplaySummary replay_recorded(const std::string &path) {
             put(o, "verdict", S(verdict));
             put(o, "checked", S(checked));
             stage_out.arr.push_back(std::move(o));
+        }
+    }
+
+    if (execution_ok && !model.empty()) {
+        const auto text = root.str("bundle");
+        const auto imported = bundle::import_bundle(text);
+        if (!imported.ok) {
+            errors.push_back("embedded proof bundle refused: " + imported.refusal.code +
+                             ": " + imported.refusal.detail);
+        } else {
+            const auto &proof_bundle = imported.bundle;
+            if (proof_bundle.binding_model != model || proof_bundle.artifacts.size() != artifacts.size())
+                errors.push_back("embedded proof bundle covers a different run");
+            for (const auto &artifact : proof_bundle.artifacts) {
+                const auto it = artifacts.find(artifact.name);
+                if (it == artifacts.end() || artifact.payload != it->second.payload_json ||
+                    artifact.type != it->second.type || artifact.producer != it->second.producer ||
+                    artifact.provenance != it->second.provenance)
+                    errors.push_back("embedded proof bundle differs for artifact '" + artifact.name + "'");
+            }
+            const auto checked = bundle::replay_bundle(proof_bundle);
+            if (!checked.ok)
+                errors.push_back("embedded proof bundle did not replay: " + checked.refusal.code +
+                                 ": " + checked.refusal.detail);
+            else if (checked.obligations != checked.proved_obligations)
+                errors.push_back("embedded proof bundle did not prove every obligation");
         }
     }
 
@@ -1668,6 +2161,8 @@ int main(int argc, char **argv) {
             env.opt = opt;
             env.doc = &doc;
             env.model_name = models.primary_for(primary.project, opt.primary_model);
+            if (const auto *model = models.find(env.model_name); model && model->validation_ok)
+                doc.pipeline.binding_model = model->model.to_json();
             std::vector<std::string> preflight_errors;
             if (!strictrun::preflight(env, preflight_errors)) {
                 std::cout << strictrun::refusal_report(primary, absolute, preflight_errors)

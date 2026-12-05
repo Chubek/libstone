@@ -21,3 +21,15 @@ stays opt-in.
 Pebbles bound (documented, not reimplemented): wetstone + weighstone (analysis),
 blackstone + firestone/librewrite + libeqsat (rewrite), headstone/SMTLIB2 + novostone/PCC
 (proof), moonstone/supersonic (synthesis), novostone (artifact exchange).
+
+From the Dynamo root, the explicit [strict schedule](strict-schedule.json)
+uses Forge's `add(x, 0)` operation in both its rewrite and synthesis engines.
+Replay authorizes the two published programs over every 32-bit `x` using
+modular-affine equivalence. Known-bits analysis consumes the authorized
+synthesis result.
+
+```sh
+python3 driver/dynamo execute examples/11-forge-facets --aux examples/10-forge-ir \
+  --schedule examples/11-forge-facets/strict-schedule.json > forge-report.json
+python3 driver/dynamo execute --replay forge-report.json
+```

@@ -1,8 +1,8 @@
 # 21 — Strict project schedules through the public driver
 
 Protocols: `dynamo.pipeline-strict/v1` (schedule), `dynamo.strict-program/v1`
-(the program artifact the adapters publish), `dynamo.pipeline-replay/v1`
-(certificates, unchanged) and `dynamo.facet-execution/v2` (the execution
+(scalar programs), `dynamo.pipeline-replay/v2`
+(model-bound certificates) and `dynamo.facet-execution/v2` (the execution
 report). Status: **implemented** by `driver/dynamo` and
 `host/src/execute_project_tool.cpp`; worked example in
 [`examples/14-strict-schedule`](../examples/14-strict-schedule); regression in
@@ -78,16 +78,35 @@ declared semantic model and the project's declared contracts.
 | Adapter | Required params | Engine | Publishes |
 | --- | --- | --- | --- |
 | `ingest.model` | `operation`; `bind` | `a02::ingest_semantic_model` + `a14::program_from_semantics` (the operation's **declared** semantics with the bound operands) | `dynamo.strict-program/v1` |
+| `ingest.operation` | `operation`; `bind` | same model ingestion, with the exact canonical operation application validated by `strict::derive_operation_semantics` | `program` containing `dynamo.strict-operation/v1` |
+| `analyze.abstract` | `lattice` (`Constant`, `Interval` or `KnownBits`); optional `from` | `a04::analyze` on the consumed scalar term, with free inputs initialized to Top | `facts` containing `dynamo.strict-facts/v1` |
 | `transform.rewrite` | `from` (default: the single program input) | `a05::apply` over the project's `dynamo.rewrites/v1` rules, to a bounded fixpoint; only an equivalence the engine itself re-checks is adopted | `dynamo.strict-program/v1` with `steps` |
-| `certify.equivalence-claim` | `obligation`, `target` | builds a `dynamo.pipeline-replay/v1` certificate whose two terms are read from the **actual** payloads of the obligation source and the named proposal | `certificate` |
-| `authorize.replay` | `from` | republishes the proposal verbatim under the obligation target name; the **executor** then replays the obligation over the declared domain | the proposal's payload |
+| `transform.synthesis` | optional `from` | `a07::synthesize_ext` with the project's `dynamo.synthesis/v1` grammar and candidate verifier; the contract's term, width and free variables must match the input | `proposal` containing the candidate term and search evidence |
+| `transform.lowering` | `to` (target model name); optional `from` | `a09::verify_lowering` on the selected correspondence, then `a14::program_from_semantics` to instantiate the actual target application | `proposal` containing `dynamo.strict-operation/v1` |
+| `certify.equivalence-claim` | `obligation`, `target` | builds a `dynamo.pipeline-replay/v2` certificate whose terms come from the actual source and proposal payloads | `certificate` |
+| `authorize.replay` | `from` | republishes the proposal verbatim as `program` only after executor-side replay over the declared domain | the authorized program's payload |
 
 `certify.equivalence-claim` proves nothing. Its `verdict` field is a producer
 claim; `a10::strict::auth::replay` re-executes the witness and never reads it.
 The only discharge is `authorize.replay`'s executor-side replay.
 
-Param surface (closed): `operation`, `bind`, `from`, `obligation`, `target`,
-`max_steps`. A key the adapter does not accept is an error, not a hint.
+The driver validates exact typed adapter edges before dispatch. Only the claim
+and authorization adapters can consume a `proposal`; this also applies to the
+legacy example 14 rewrite edge labeled `program`. The proposal must name the
+same source that the obligation checks, and authorization must consume the
+certificate constructed for that proposal. Proposals are visible in the report
+with `quarantined: true` and no proof authority.
+
+Lowering proposes one pure application with a matching operand and result
+signature under a declared mapping. It requires the
+`scalar-operation-equivalence` obligation on a `lowering` authorization stage.
+Replay derives both terms from the canonical model declarations and typed
+operand bindings in the exact source and target payloads. Application payloads
+carry no separately claimed semantics. The C++ executor's native-body replay
+is a separate surface.
+
+Parameters are closed per adapter. `from` defaults to the sole declared input
+on the analysis and transform adapters. Rewrite also accepts `max_steps`.
 
 ## 2. Precedence and discovery
 
@@ -111,7 +130,8 @@ Nothing runs until **all** of the following pass. Every failure is a structured
 diagnostic in the report and on stderr; the exit status is non-zero.
 
 1. **Readable and well-formed.** Missing or unreadable file, malformed JSON,
-   duplicate `--schedule`.
+   duplicate `--schedule`; direct reads are bounded to 1 MiB for schedules and
+   16 MiB for reports, with at most 64 nested JSON containers.
 2. **Schema surface.** The driver rejects unknown keys at the document, stage
    and obligation level, so it cannot silently accept a key that the closed
    JSON Schema rejects. `dynamo check` additionally validates the document with
@@ -219,6 +239,14 @@ prints `stages: []`, `artifacts: []` and every reason.
 `verified_flag` is the producer's own claim, recorded for completeness and never
 consulted for authorization.
 
+New reports record the exact schedule document and the canonical model used
+for bound replay. Certificates bind the source's exact identity, producer and
+payload and the target's exact publishing stage, type and payload under the
+pure, total bit-vector scope with no assumptions. A successful report embeds a
+`dynamo.certificate-bundle/v2` in its `bundle` string for standalone replay.
+The bundle includes the schedule and resolved canonical model; it does not
+snapshot every project contract or rerun the project.
+
 ## 5. Replay: `dynamo execute --replay REPORT`
 
 `dynamo.facet-execution-replay/v1` on stdout; exit 0 only when the report is
@@ -240,6 +268,9 @@ faithful.
 - the certificate edge: the certificate artifact exists, is typed
   `certificate`, and appears in the published artifact's provenance as
   `@certificate`;
+- for newly recorded schedules: the adapter topology and artifact types,
+  including the quarantine edges; for successful bound runs, the embedded
+  bundle and its agreement with the recorded artifacts;
 - for every stage with an obligation: the obligation is re-read from the
   report, both sides are re-read from the **recorded payloads' declared
   semantics**, and `a10::strict::auth::replay` is re-executed over the declared
@@ -315,10 +346,9 @@ is the same surface at the tool level; `--replay FILE` needs no `--root`.
 - Replay is the bounded bit-vector replay of `pipeline.hpp`: 20 bits and 4
   variables for exhaustive replay, plus the affine/polynomial schemes for wider
   terms. It is not an SMT proof and says nothing about effectful operations.
-- The adapter catalogue is closed and small: ingest, rewrite, certificate
-  construction and replay. Analysis, synthesis and lowering stages are legal in
-  the document but have no adapter here, so they are refused with
-  `unknown adapter` rather than emulated.
+- Synthesis and analysis accept pure scalar terms. Lowering handles pure scalar
+  operation applications only; effectful operations, general programs and
+  arbitrary representation changes are outside this adapter's scope.
 - A transformation is only adopted when `a05` can re-check its equivalence
   itself; a rule the engine cannot prove is refused, not recorded as `unknown`.
 - The schedule's `stable_id` and the report's `digest` are deterministic 64-bit

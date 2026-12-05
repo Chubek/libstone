@@ -35,9 +35,18 @@ validation alone is not authorization.
 The runner constructs these two particular expressions and the certificate in
 C++; the JSON specifies the pipeline and obligation, not a general executable
 rewrite language or proof generator. Replay is bounded, not an SMT proof over
-arbitrary widths. This example does not run CCAMR Lua, an optimizer, or
-`dynamo execute`: the latter does not route strict documents through this API.
-The host build also registers this example as `dynamo.agent.strict_example_test`.
+arbitrary widths. The host build also registers the C++ fixture as
+`dynamo.agent.strict_example_test`.
+
+The separate [`driver-schedule.json`](driver-schedule.json) exercises the same
+commutation through the public driver with the model and rewrite contract
+declared by example 14. From the Dynamo root:
+
+```sh
+python3 driver/dynamo execute examples/14-strict-schedule \
+  --schedule examples/13-strict-pipeline/driver-schedule.json > commute-report.json
+python3 driver/dynamo execute --replay commute-report.json
+```
 
 ### Checking native bodies
 

@@ -38,3 +38,15 @@ not an illustrative adapter: the declarations are real inputs to real engines.
 Backwards compatibility: `Dynamo.toml` pins `dynamo.ir/v1` and uses the standard
 manifest keys; no existing driver verb or public interface was changed.
 Benchmarking (`benchmark.enabled = false`) remains opt-in.
+
+From the Dynamo root, the explicit [strict schedule](strict-schedule.json)
+analyzes the bound `wneg(4)` and lowers it to `threeaddr.neg(4)`. Replay
+derives the `Neg` and `Sub` terms from the two concrete operation payloads and
+authorizes the target before the last analysis reads it. This proof covers the
+ground application; it does not generalize to every Wave program.
+
+```sh
+python3 driver/dynamo execute examples/09-wave-dialect \
+  --schedule examples/09-wave-dialect/strict-schedule.json > wave-report.json
+python3 driver/dynamo execute --replay wave-report.json
+```

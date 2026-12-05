@@ -1,0 +1,53 @@
+{
+  "protocol": "dynamo.pipeline-strict/v1",
+  "version": "1.0.0",
+  "name": "commute-add",
+  "stages": [
+    {
+      "id": "ingest",
+      "facet": "ingest",
+      "adapter": "ingest.model",
+      "needs": [],
+      "produces": ["source"],
+      "input_types": {},
+      "output_types": {"source": "program"},
+      "params": {"operation": "add", "bind": {"a": "x", "b": "1"}}
+    },
+    {
+      "id": "commute-proposal",
+      "facet": "transform",
+      "adapter": "transform.rewrite",
+      "needs": ["source"],
+      "produces": ["commuted"],
+      "input_types": {"source": "program"},
+      "output_types": {"commuted": "proposal"},
+      "params": {"max_steps": 1}
+    },
+    {
+      "id": "certify",
+      "facet": "proof",
+      "adapter": "certify.equivalence-claim",
+      "needs": ["source", "commuted"],
+      "produces": ["certificate"],
+      "input_types": {"source": "program", "commuted": "proposal"},
+      "output_types": {"certificate": "certificate"},
+      "params": {"obligation": "commute", "target": "commuted"}
+    },
+    {
+      "id": "rewrite",
+      "facet": "rewrite",
+      "adapter": "authorize.replay",
+      "needs": ["source", "commuted", "certificate"],
+      "produces": ["target"],
+      "input_types": {"source": "program", "commuted": "proposal", "certificate": "certificate"},
+      "output_types": {"target": "program"},
+      "certificate": "certificate",
+      "obligation": "commute",
+      "params": {"from": "commuted"}
+    }
+  ],
+  "obligations": [
+    {"id": "commute", "kind": "equivalence", "source": "source", "target": "target",
+     "width": 8, "variables": ["x"]}
+  ]
+}

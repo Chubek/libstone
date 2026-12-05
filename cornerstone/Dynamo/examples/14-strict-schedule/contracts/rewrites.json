@@ -12,6 +12,12 @@
       "pattern": "(Xor 8 $x (Const 8 0))",
       "replacement": "$x",
       "guard": "true"
+    },
+    {
+      "name": "commute_add_one",
+      "pattern": "(Add 8 $x (Const 8 1))",
+      "replacement": "(Add 8 (Const 8 1) $x)",
+      "guard": "true"
     }
   ]
 }

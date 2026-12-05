@@ -1,0 +1,95 @@
+{
+  "protocol": "dynamo.pipeline-strict/v1",
+  "version": "1.0.0",
+  "name": "forge-add-zero",
+  "stages": [
+    {
+      "id": "ingest",
+      "facet": "ingest",
+      "adapter": "ingest.model",
+      "needs": [],
+      "produces": ["source"],
+      "input_types": {},
+      "output_types": {"source": "program"},
+      "params": {"operation": "add", "bind": {"a": "x", "b": "0"}}
+    },
+    {
+      "id": "rewrite-proposal",
+      "facet": "transform",
+      "adapter": "transform.rewrite",
+      "needs": ["source"],
+      "produces": ["rewritten"],
+      "input_types": {"source": "program"},
+      "output_types": {"rewritten": "proposal"}
+    },
+    {
+      "id": "rewrite-claim",
+      "facet": "proof",
+      "adapter": "certify.equivalence-claim",
+      "needs": ["source", "rewritten"],
+      "produces": ["rewrite-certificate"],
+      "input_types": {"source": "program", "rewritten": "proposal"},
+      "output_types": {"rewrite-certificate": "certificate"},
+      "params": {"obligation": "rewrite-equivalence", "target": "rewritten"}
+    },
+    {
+      "id": "rewrite",
+      "facet": "rewrite",
+      "adapter": "authorize.replay",
+      "needs": ["source", "rewritten", "rewrite-certificate"],
+      "produces": ["rewrite-program"],
+      "input_types": {"source": "program", "rewritten": "proposal", "rewrite-certificate": "certificate"},
+      "output_types": {"rewrite-program": "program"},
+      "certificate": "rewrite-certificate",
+      "obligation": "rewrite-equivalence",
+      "params": {"from": "rewritten"}
+    },
+    {
+      "id": "synthesis-proposal",
+      "facet": "transform",
+      "adapter": "transform.synthesis",
+      "needs": ["source"],
+      "produces": ["candidate"],
+      "input_types": {"source": "program"},
+      "output_types": {"candidate": "proposal"}
+    },
+    {
+      "id": "synthesis-claim",
+      "facet": "proof",
+      "adapter": "certify.equivalence-claim",
+      "needs": ["source", "candidate"],
+      "produces": ["synthesis-certificate"],
+      "input_types": {"source": "program", "candidate": "proposal"},
+      "output_types": {"synthesis-certificate": "certificate"},
+      "params": {"obligation": "synthesis-equivalence", "target": "candidate"}
+    },
+    {
+      "id": "synthesis",
+      "facet": "synthesis",
+      "adapter": "authorize.replay",
+      "needs": ["source", "candidate", "synthesis-certificate"],
+      "produces": ["synthesized"],
+      "input_types": {"source": "program", "candidate": "proposal", "synthesis-certificate": "certificate"},
+      "output_types": {"synthesized": "program"},
+      "certificate": "synthesis-certificate",
+      "obligation": "synthesis-equivalence",
+      "params": {"from": "candidate"}
+    },
+    {
+      "id": "analyze-synthesized",
+      "facet": "analysis",
+      "adapter": "analyze.abstract",
+      "needs": ["synthesized"],
+      "produces": ["known-bits"],
+      "input_types": {"synthesized": "program"},
+      "output_types": {"known-bits": "facts"},
+      "params": {"lattice": "KnownBits"}
+    }
+  ],
+  "obligations": [
+    {"id": "rewrite-equivalence", "kind": "equivalence", "source": "source",
+     "target": "rewrite-program", "width": 32, "variables": ["x"]},
+    {"id": "synthesis-equivalence", "kind": "equivalence", "source": "source",
+     "target": "synthesized", "width": 32, "variables": ["x"]}
+  ]
+}

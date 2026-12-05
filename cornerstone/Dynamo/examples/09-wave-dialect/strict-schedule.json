@@ -1,0 +1,73 @@
+{
+  "protocol": "dynamo.pipeline-strict/v1",
+  "version": "1.0.0",
+  "name": "wave-ground-neg",
+  "stages": [
+    {
+      "id": "ingest",
+      "facet": "ingest",
+      "adapter": "ingest.operation",
+      "needs": [],
+      "produces": ["source"],
+      "input_types": {},
+      "output_types": {"source": "program"},
+      "params": {"operation": "wneg", "bind": {"x": "4"}}
+    },
+    {
+      "id": "analyze-source",
+      "facet": "analysis",
+      "adapter": "analyze.abstract",
+      "needs": ["source"],
+      "produces": ["facts"],
+      "input_types": {"source": "program"},
+      "output_types": {"facts": "facts"},
+      "params": {"lattice": "Constant"}
+    },
+    {
+      "id": "lowering-proposal",
+      "facet": "transform",
+      "adapter": "transform.lowering",
+      "needs": ["source"],
+      "produces": ["linear-neg"],
+      "input_types": {"source": "program"},
+      "output_types": {"linear-neg": "proposal"},
+      "params": {"to": "threeaddr"}
+    },
+    {
+      "id": "lowering-claim",
+      "facet": "proof",
+      "adapter": "certify.equivalence-claim",
+      "needs": ["source", "linear-neg"],
+      "produces": ["lowering-certificate"],
+      "input_types": {"source": "program", "linear-neg": "proposal"},
+      "output_types": {"lowering-certificate": "certificate"},
+      "params": {"obligation": "lower-neg", "target": "linear-neg"}
+    },
+    {
+      "id": "lower",
+      "facet": "lowering",
+      "adapter": "authorize.replay",
+      "needs": ["source", "linear-neg", "lowering-certificate"],
+      "produces": ["linear-program"],
+      "input_types": {"source": "program", "linear-neg": "proposal", "lowering-certificate": "certificate"},
+      "output_types": {"linear-program": "program"},
+      "obligation": "lower-neg",
+      "certificate": "lowering-certificate",
+      "params": {"from": "linear-neg"}
+    },
+    {
+      "id": "analyze-lowered",
+      "facet": "analysis",
+      "adapter": "analyze.abstract",
+      "needs": ["linear-program"],
+      "produces": ["linear-facts"],
+      "input_types": {"linear-program": "program"},
+      "output_types": {"linear-facts": "facts"},
+      "params": {"lattice": "Constant"}
+    }
+  ],
+  "obligations": [
+    {"id": "lower-neg", "kind": "scalar-operation-equivalence", "source": "source",
+     "target": "linear-program", "width": 32, "variables": []}
+  ]
+}

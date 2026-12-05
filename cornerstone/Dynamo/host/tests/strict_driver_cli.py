@@ -186,9 +186,7 @@ def main(argv):
               "replay re-derives the proof stage and re-reads the others")
 
     # ---- 3. mutations, one at a time ----------------------------------
-    # (a) an intermediate payload: the certificate is bound to the source as its
-    #     target, so it authorizes the wrong pair. The proof stage must refuse
-    #     the payload it is actually asked to publish.
+    # (a) A claim for the source instead of the proposal is a mismatched edge.
     mutated = copy_example("mutated-payload")
     doc = json.loads((mutated / "contracts" / "schedule.json").read_text())
     for stage in doc["stages"]:
@@ -202,18 +200,12 @@ def main(argv):
           "(rc=%d)" % proc.returncode)
     if rep:
         ids = {a["id"] for a in rep.get("artifacts", [])}
-        st = {s["id"]: s for s in rep.get("stages", [])}
         check("accepted" not in ids,
               "nothing is published for the refused proof stage")
-        check(st.get("authorize", {}).get("verdict") == "refused" and
-              st.get("authorize", {}).get("outputs") == [],
-              "the proof stage is refused with no outputs")
-        check(st.get("certify", {}).get("verdict") == "not-required" and
-              "certificate" in ids,
-              "the certificate was still produced (for the wrong pair, which is "
-              "why the proof stage refuses)")
-        check("rejected" in " ".join(rep.get("diagnostics", [])),
-              "the diagnostic records the rejected certificate")
+        check(rep.get("stages") == [] and not ids,
+              "mismatched claim and authorization wiring is refused before execution")
+        check("transformation proposal" in " ".join(rep.get("diagnostics", [])),
+              "the diagnostic records the mismatched proposal edge")
 
     # (a') a rewrite rule the engine cannot prove sound is refused at the
     #     transformation stage, so nothing downstream is published at all.
@@ -358,6 +350,19 @@ def main(argv):
     check("cannot read schedule" in " ".join(rep.get("diagnostics", [])) if rep else False,
           "the diagnostic names the unreadable schedule")
 
+    overlarge = scratch / "overlarge-schedule.json"
+    overlarge.write_text(" " * ((1 << 20) + 1))
+    result = run("execute", str(example), "--schedule", str(overlarge))
+    check(result.returncode != 0 and
+          "byte limit" in " ".join((report_of(result) or {}).get("diagnostics", [])),
+          "oversized schedule is refused during bounded read")
+    nested = scratch / "overdeep-report.json"
+    nested.write_text('{"extra":' + "[" * 64 + "0" + "]" * 64 + "}")
+    result = run("execute", "--replay", str(nested))
+    check(result.returncode != 0 and
+          "nesting exceeds 64" in " ".join((report_of(result) or {}).get("diagnostics", [])),
+          "report replay refuses excess nesting before recursive decoding")
+
     for label, mutate, needle in (
             ("version", lambda d: d.update({"version": "2.0.0"}),
              "unsupported pipeline version"),
@@ -408,7 +413,133 @@ def main(argv):
           "refusing to choose one" in diags,
           "two declared schedules are refused as ambiguous before execution")
 
-    # ---- 5. the legacy path still runs -----------------------------------
+    # ---- 5. real typed stages and quarantined transformation output -------
+    def run_schedule(project, path, *extra):
+        return run("execute", str(project), "--schedule", str(path), *extra)
+
+    def replay_run(label, result):
+        path = scratch / f"{label}-report.json"
+        path.write_text(result.stdout)
+        replayed = run("execute", "--replay", str(path))
+        check(replayed.returncode == 0, f"{label} replays in a separate process: {replayed.stderr}")
+        return report_of(replayed) or {}
+
+    forge = examples_root / "11-forge-facets"
+    forge_ir = examples_root / "10-forge-ir"
+    forge_schedule = forge / "strict-schedule.json"
+    forge_run = run_schedule(forge, forge_schedule, "--aux", str(forge_ir))
+    forge_report = report_of(forge_run) or {}
+    check(forge_run.returncode == 0 and forge_report.get("ok"),
+          f"strict Forge rewrite, synthesis and analysis complete: {forge_run.stderr}")
+    forge_artifacts = {item["id"]: item for item in forge_report.get("artifacts", [])}
+    candidate = forge_artifacts.get("candidate", {})
+    accepted = forge_artifacts.get("synthesized", {})
+    check(candidate.get("type") == "proposal" and candidate.get("quarantined") is True
+          and candidate.get("proof_authorized") is False
+          and accepted.get("proof_authorized") is True
+          and candidate.get("payload") == accepted.get("payload"),
+          "strict synthesis publishes exactly the independently authorized proposal")
+    facts = forge_artifacts.get("known-bits", {})
+    check(facts.get("type") == "facts"
+          and json.loads(facts.get("payload", "{}")).get("status") == "complete"
+          and [edge["name"] for edge in facts.get("inputs", [])] == ["synthesized"],
+          "strict analysis consumes the authorized synthesized program")
+    forge_replay = replay_run("forge", forge_run)
+    check({ob["verdict"] for ob in forge_replay.get("obligations", [])} == {"proved"}
+          and len(forge_replay.get("obligations", [])) == 2,
+          "strict Forge replay independently proves two obligations")
+    check(json.loads(forge_report.get("bundle", "{}")).get("protocol")
+          == "dynamo.certificate-bundle/v2",
+          "the driver exports a model-bound offline proof bundle")
+
+    def unsafe_analyst(schedule_path, stage_id, proposal, proposal_type, project, *extra):
+        doc = json.loads(schedule_path.read_text())
+        stage = next(s for s in doc["stages"] if s["id"] == stage_id)
+        stage["needs"] = [proposal]
+        stage["input_types"] = {proposal: proposal_type}
+        path = scratch / f"consume-{proposal}.json"
+        path.write_text(json.dumps(doc))
+        result = run_schedule(project, path, *extra)
+        refused = report_of(result) or {}
+        check(result.returncode != 0 and refused.get("stages") == [] and
+              "unauthorized transformation proposal" in " ".join(refused.get("diagnostics", [])),
+              f"general stage cannot read an unauthorized {proposal} proposal")
+
+    unsafe_analyst(forge_schedule, "analyze-synthesized", "candidate", "proposal",
+                   forge, "--aux", str(forge_ir))
+    unsafe_analyst(forge_schedule, "analyze-synthesized", "rewritten", "proposal",
+                   forge, "--aux", str(forge_ir))
+    mismatched_project = scratch / "synthesis-source-mismatch"
+    shutil.copytree(forge, mismatched_project)
+    synthesis_contract = mismatched_project / "contracts" / "synthesis.json"
+    mismatched_contract = json.loads(synthesis_contract.read_text())
+    mismatched_contract["source"] = '(Add 32 (Var 32 "x") (Const 32 1))'
+    synthesis_contract.write_text(json.dumps(mismatched_contract))
+    mismatch = run_schedule(mismatched_project, forge_schedule, "--aux", str(forge_ir))
+    mismatch_report = report_of(mismatch) or {}
+    check(mismatch.returncode != 0 and
+          "synthesis contract does not match" in " ".join(mismatch_report.get("diagnostics", []))
+          and "candidate" not in {item["id"] for item in mismatch_report.get("artifacts", [])},
+          "synthesis refuses a contract for a different consumed term")
+
+    wave = examples_root / "09-wave-dialect"
+    wave_schedule = wave / "strict-schedule.json"
+    wave_run = run_schedule(wave, wave_schedule)
+    wave_report = report_of(wave_run) or {}
+    wave_artifacts = {item["id"]: item for item in wave_report.get("artifacts", [])}
+    wave_facts = json.loads(wave_artifacts.get("facts", {}).get("payload", "{}"))
+    linear = wave_artifacts.get("linear-neg", {})
+    linear_program = wave_artifacts.get("linear-program", {})
+    lowering = json.loads(linear.get("payload", "{}"))
+    check(wave_run.returncode == 0 and wave_facts.get("facts", {}).get("r") == "4294967292",
+          "strict Wave analysis evaluates the consumed ground negation")
+    check(linear.get("quarantined") is True and not linear.get("proof_authorized")
+          and lowering.get("operation") == "neg"
+          and lowering.get("model", {}).get("name") == "threeaddr"
+          and linear.get("semantics") == "(Sub 32 (Const 32 0) (Const 32 4))",
+          "strict Wave lowering produces a concrete typed operation proposal in the target IR")
+    check(linear_program.get("proof_authorized") is True
+          and linear_program.get("payload") == linear.get("payload")
+          and json.loads(wave_artifacts.get("linear-facts", {}).get("payload", "{}"))
+          .get("facts", {}).get("r") == "4294967292",
+          "the lowered operation is authorized before analysis consumes it")
+    wave_replay = replay_run("wave", wave_run)
+    check([ob.get("kind") for ob in wave_replay.get("obligations", [])]
+          == ["scalar-operation-equivalence"],
+          "Wave report replay derives equivalence from operation payloads")
+    unsafe_analyst(wave_schedule, "analyze-source", "linear-neg", "proposal", wave)
+    unsafe_doc = json.loads(wave_schedule.read_text())
+    publication = next(s for s in unsafe_doc["stages"] if s["id"] == "lower")
+    unsafe_doc["obligations"][0]["kind"] = "equivalence"
+    unsafe_path = scratch / "authorize-term-only-lowering.json"
+    for facet in ("lowering", "rewrite"):
+        publication["facet"] = facet
+        unsafe_path.write_text(json.dumps(unsafe_doc))
+        refused = run_schedule(wave, unsafe_path)
+        refused_report = report_of(refused) or {}
+        check(refused.returncode != 0 and refused_report.get("artifacts") == []
+              and "lowering" in " ".join(refused_report.get("diagnostics", [])),
+              f"term-only authorization of a lowering proposal is refused with facet {facet}")
+    next(a for a in wave_report["artifacts"] if a["id"] == "linear-program")["payload"] = json.dumps(
+        {**lowering, "bindings": {**lowering["bindings"], "x": "(Const 32 5)"}})
+    tampered_path = scratch / "lowering-payload-tampered.json"
+    tampered_path.write_text(json.dumps(wave_report))
+    tampered = run("execute", "--replay", str(tampered_path))
+    check(tampered.returncode != 0 and
+          "linear-program" in " ".join((report_of(tampered) or {}).get("diagnostics", [])),
+          "offline replay refuses a changed binding in the concrete lowered payload")
+
+    commute = examples_root / "13-strict-pipeline" / "driver-schedule.json"
+    commute_run = run_schedule(example, commute)
+    commute_report = report_of(commute_run) or {}
+    commute_artifacts = {item["id"]: item for item in commute_report.get("artifacts", [])}
+    check(commute_run.returncode == 0
+          and commute_artifacts.get("source", {}).get("semantics") == '(Add 8 (Var 8 "x") (Const 8 1))'
+          and commute_artifacts.get("target", {}).get("semantics") == '(Add 8 (Const 8 1) (Var 8 "x"))',
+          f"example 13 commutes the same terms through the public driver: {commute_run.stderr}")
+    replay_run("commute", commute_run)
+
+    # ---- 6. the legacy path still runs -----------------------------------
     forge = examples_root / "11-forge-facets"
     if forge.is_dir():
         legacy = run("execute", str(forge),
