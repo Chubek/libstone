@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Amir.hpp"
 #include "Catalog.hpp"
 #include "Emitter.hpp"
 #include "Expansion.hpp"
@@ -92,7 +93,7 @@ inline std::vector<OpaqueFragment> describe_opaque(const Unit& unit) {
 }
 } // namespace detail
 
-inline Result compile(Program program, const Options& options = {}) {
+inline Unit lower_checked(Program program, const Options& options = {}) {
     if (program.modules.empty() || program.root >= program.modules.size())
         throw Error("invalid Amalgam8 program: missing root module");
     for (std::size_t i = 0; i < program.modules.size(); ++i)
@@ -100,7 +101,11 @@ inline Result compile(Program program, const Options& options = {}) {
             if (dependency.target >= i)
                 fail(dependency.span, "invalid program: modules must be in dependency-first order");
     expand(program, options.native, options.limits);
-    auto unit = lower(program, detail::Dependencies(options).collect(program));
+    return lower(program, detail::Dependencies(options).collect(program));
+}
+
+inline Result compile(Program program, const Options& options = {}) {
+    auto unit = lower_checked(std::move(program), options);
     return {emit(unit, options.mode), std::move(unit.dependencies), detail::describe_opaque(unit)};
 }
 
@@ -115,6 +120,10 @@ inline Result compile_source(std::string_view source, std::string filename = "<i
 
 inline Result compile_file(const fs::path& input, const Options& options = {}) {
     return compile(load(input, options.limits), options);
+}
+
+inline std::string export_amir_file(const fs::path& input, const Options& options = {}) {
+    return amir::serialize(lower_checked(load(input, options.limits), options), options.mode);
 }
 
 } // namespace am8

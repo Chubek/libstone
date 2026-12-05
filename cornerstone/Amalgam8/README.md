@@ -185,3 +185,59 @@ Use `--include-root DIR` to point at the Libstone source root
 when not running from it. See the [dependency catalog](docs/catalog.md) for
 facility spellings, targets, and packaging limits, and
 [verification](docs/verification.md) for tested platforms and gaps.
+
+## Amalgamating an existing header tree
+
+Use the include engine when the input is C or C++ source, not an Amalgam8
+DSL file:
+
+```sh
+amalgam8 amalgamate -I include --external platform.h -o dist/library.h include/library.h
+```
+
+Local includes are expanded at the directive, preserving source and macro
+order and the surrounding conditional. Quoted includes search the including
+file's directory first, then the explicit roots in order. Angle includes
+search the explicit roots; those not found are left to the consumer's compiler.
+Use `--external HEADER` to leave a literal include untouched. Follow the
+generated file's remaining include paths when building a consumer.
+
+This is a source bundler, not a C preprocessor: it does not evaluate conditions
+or expand macros. It can therefore diagnose a missing quoted include even
+inside a disabled branch; list it as external if appropriate. Macro-computed
+includes and unsupported include directives fail instead of producing partial
+output. Repeated, unguarded includes are not deduplicated. Traditional guards
+remain in the output. A leading, unconditional `#pragma once` is lowered to
+a per-header guard; other placements are rejected. Cycles without a recognized
+leading once guard are diagnosed rather than assumed safe. The entry
+directory and declared roots bound the input paths; symlinked include paths
+are unsupported. The tool rejects source-sensitive directives and builtins
+such as `#line`, `__FILE__`, and `__has_include` rather than silently changing
+what they observe. Generated guards reserve the `AMALGAM8_ONCE_`
+prefix. Do not mix the original once-only headers with the amalgamated
+copy in one translation unit. Source locations are not remapped.
+
+## Checked AMIR export and semantic transpilation
+
+```sh
+amalgam8 --emit-amir Library.am8
+PYTHONPATH=cornerstone/Amalgam8/SDK python3 -m am8sdk adapt -t Node \
+  --from-ml Example.ml -o Example.mjs
+```
+
+`--emit-amir` serializes the native compiler's checked unit to
+`Library.amir.json`. It reuses the full import, macro, stage, native-form,
+and name/type checking pipeline instead of the SDK's subset parser. The JSON
+includes source spans and preserves opaque fragments; a successful export
+does not make opaque code portable. Use `--cli` to set the exported mode for
+a unit with an entry point. The existing `--api` and `--cli` source-output
+paths are unchanged when used without `--emit-amir`.
+
+The Node semantic path starts with an explicitly supported ML subset. It
+checks source operations before rendering; integer operations use signed
+BigInt, rather than silently using JavaScript Number. In particular,
+`(-7) / 3` evaluates to `-2n`. This is not a full OCaml/SML frontend or
+an implementation of fixed-width C arithmetic. The legacy SDK renderer
+remains available as a syntax adapter; passing native C-oriented AMIR to it
+does not establish equivalence to the original C program. See the [SDK
+README](SDK/README.md) for the subset and its contract.

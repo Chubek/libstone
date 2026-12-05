@@ -6,6 +6,7 @@
   "hints": [],
   "extension": ".mjs",
   "kind": "interpreted",
+  "semantic_profiles": ["exact-int"],
   "identifier": {
     "style": "verbatim",
     "reserved": [
@@ -161,7 +162,7 @@
   "entry": "process.exitCode = {text}(process.argv.length - 1, process.argv.slice(1));",
   "notes": [
     "Emit API declarations as named ES module exports. Supply JavaScript-safe names consistently at bindings and use sites.",
-    "Arithmetic uses JavaScript Number semantics. Lower integer-specific operations and pointer arithmetic before rendering.",
+    "Legacy adaptation uses JavaScript Number semantics. The exact-int semantic pass instead supplies checked BigInt literals before rendering.",
     "Type aliases, native declarations, and raw C/C++ have no emitted JavaScript implementation. Resolve native dependencies before rendering."
   ]
 }

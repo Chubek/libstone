@@ -7,6 +7,7 @@ Public API (see docs/adapter.md section 5):
     load_target, load_paradigm, validate_target, validate_paradigm, validate_all
     Target, Paradigm, TargetError
     adapt, adapt_file, Renderer
+    parse_miniml, lower_exact_int
 """
 
 from .amir import (
@@ -20,6 +21,8 @@ from .targets import (
     validate_target, validate_paradigm, validate_all,
 )
 from .engine import adapt, adapt_file, Renderer
+from .exact import lower_exact_int
+from .miniml import parse_miniml
 
 __version__ = "1.0.0"
 __all__ = [
@@ -30,4 +33,5 @@ __all__ = [
     "list_targets", "list_paradigms", "load_target", "load_paradigm",
     "validate_target", "validate_paradigm", "validate_all",
     "adapt", "adapt_file", "Renderer",
+    "parse_miniml", "lower_exact_int",
 ]

@@ -30,7 +30,7 @@ endif()
 
 install(TARGETS amalgam8_compiler EXPORT Amalgam8Targets)
 install(FILES
-  Amalgam8Base.hpp Catalog.hpp Contracts.hpp Emitter.hpp Expansion.hpp Frontend.hpp
+  Amalgam8Base.hpp Amalgamate.hpp Amir.hpp Catalog.hpp Contracts.hpp Emitter.hpp Expansion.hpp Frontend.hpp
   IR.hpp Native.hpp NativeLibraries.hpp Packaging.hpp Semantic.hpp
   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/amalgam8)
 install(DIRECTORY catalog/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/amalgam8/catalog

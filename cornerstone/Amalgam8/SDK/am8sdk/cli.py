@@ -5,6 +5,9 @@ import json
 import pathlib
 import sys
 
+from .exact import lower_exact_int
+from .miniml import parse_miniml
+
 from . import (
     __version__, adapt, adapt_file, default_schema_path, default_targets_dir,
     load_paradigm, load_target, list_paradigms, list_targets, parse_am8,
@@ -57,13 +60,21 @@ def cmd_validate(args):
 
 def cmd_adapt(args):
     d = _targets_dir(args)
+    if args.semantics == "exact-int" and args.from_am8:
+        raise ValueError("--from-am8 has C semantics; provide MiniML or exact-int AMIR")
+    if args.semantics == "syntax" and args.from_ml:
+        raise ValueError("--from-ml requires exact-int semantics")
     text = pathlib.Path(args.input).read_text(encoding="utf-8")
     if args.from_am8:
         amir = parse_am8(text)
+    elif args.from_ml:
+        amir = parse_miniml(text, args.input)
     else:
         amir = json.loads(text)
     target = load_target(d, args.target, schema=None)
     paradigm = load_paradigm(d, target.data["paradigm"])
+    if args.from_ml or args.semantics == "exact-int":
+        amir = lower_exact_int(amir, target)
     source = adapt(amir, target, paradigm)
     if args.output:
         pathlib.Path(args.output).write_text(source, encoding="utf-8")
@@ -92,8 +103,13 @@ def build_parser():
 
     a = sub.add_parser("adapt", help="render AMIR (or .am8) into a target language")
     a.add_argument("--target", "-t", required=True, help="target id, e.g. python")
-    a.add_argument("--from-am8", action="store_true",
-                   help="treat INPUT as .am8 source instead of AMIR JSON")
+    modes = a.add_mutually_exclusive_group()
+    modes.add_argument("--from-am8", action="store_true",
+                       help="treat INPUT as .am8 source instead of AMIR JSON")
+    modes.add_argument("--from-ml", action="store_true",
+                       help="parse the MiniML exact-Int/Bool profile (Node only)")
+    a.add_argument("--semantics", choices=("syntax", "exact-int"), default=None,
+                   help="select syntax adaptation or the Node BigInt/Bool profile")
     a.add_argument("input", metavar="INPUT", help="AMIR .json or .am8 file")
     a.add_argument("-o", "--output", metavar="OUT", help="write to OUT instead of stdout")
     a.set_defaults(func=cmd_adapt)

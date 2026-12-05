@@ -124,3 +124,45 @@ python3 -m am8sdk validate
 - [CLI.md](docs/CLI.md) — `python -m am8sdk` subcommands.
 - [Docs index](docs/README.md).
 - [Normative contract — `../docs/adapter.md`](../docs/adapter.md) — the source of truth for AMIR, target format, template contract, API and CLI.
+
+## Semantic compilation to Node: the exact-int profile
+
+This is an opt-in compiler path, not the SDK's default syntax adapter. It checks
+a narrow, ML-shaped language before it passes lowered AMIR to `Node.t`:
+
+```sh
+cd cornerstone/Amalgam8/SDK
+python3 -m am8sdk adapt -t Node --from-ml examples/exact-int.ml -o /tmp/exact-int.mjs
+node --input-type=module -e 'import { quotient } from "file:///tmp/exact-int.mjs"; console.log(String(quotient))'
+# -2
+```
+
+The MiniML subset admits sequential top-level `let name [: type] = expression`
+declarations and `type name = type` aliases, with optional `;;` separators and
+nested `(* ... *)` comments. Scalar types are `int` and `bool`. Expressions
+include decimal integers, booleans, earlier values, parentheses, unary `+`/
+`-`/`not`, arithmetic `+ - * / mod`, comparisons `= <> < <= > >=`, and
+short-circuit `&& ||`. The output is an ES module whose values are named
+exports. Duplicate definitions, forward references, and names reserved by
+the Node target are diagnosed.
+
+This profile uses **unbounded mathematical Int**, emitted as JavaScript
+`bigint`, not C or OCaml's machine integers. Division truncates toward zero;
+the remainder has the dividend's sign (or is zero). Division or remainder by
+zero raises `RangeError`; short-circuiting skips unreachable traps. Bool
+operands are checked instead of coerced. Resolved scalar aliases are explicitly
+erased; unsupported constructs are rejected instead of quietly dropped.
+Functions, closures, variants, modules/imports, mutation, FFI and machine-width
+arithmetic are outside this first profile.
+
+To supply AMIR v1 instead, run `python3 -m am8sdk adapt -t Node --semantics
+exact-int input.amir.json`. This is a promise from the AMIR producer that the
+program has this profile's arithmetic semantics. Only API units with ordered
+exported constants and named scalar aliases are accepted. Do not select this
+profile for native C/C++ AMIR where fixed-width behavior matters. There is no
+mandatory AMIR schema change: the MiniML frontend adds a
+`source_semantics: "exact-int"` marker; native C AMIR marked `"am8-c"` is
+rejected by this path. The lowering rewrites checked integer tokens into
+BigInt literals for rendering. The `Node.t` descriptor advertises this
+profile through its optional `semantic_profiles` list. Plain `adapt` and `adapt --from-am8` continue to use legacy
+syntax-only adaptation.

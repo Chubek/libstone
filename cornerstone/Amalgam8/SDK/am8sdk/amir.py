@@ -84,7 +84,7 @@ def validate_decl(decl, where, problems):
         return
     _check(decl.get("kind") in DECL_KINDS,
            f"{where}: unknown decl kind {decl.get('kind')!r}", problems)
-    _check(bool(decl.get("name")),
+    _check(decl.get("kind") in ("raw_c", "raw_cpp") or bool(decl.get("name")),
            f"{where}: declaration is missing a name", problems)
     validate_type(decl.get("type"), f"{where}.type", problems)
     for i, p in enumerate(decl.get("parameters", [])):

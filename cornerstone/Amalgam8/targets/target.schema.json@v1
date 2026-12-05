@@ -35,6 +35,12 @@
     },
     "extension": { "type": "string", "pattern": "^\\.[A-Za-z0-9+]+$" },
     "kind": { "type": "string", "enum": ["compiled", "interpreted"] },
+    "semantic_profiles": {
+      "type": "array",
+      "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+      "uniqueItems": true,
+      "description": "Optional semantic profiles for which this renderer is prepared to consume lowered IR."
+    },
     "identifier": {
       "type": "object",
       "additionalProperties": false,

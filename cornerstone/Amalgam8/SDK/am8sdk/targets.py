@@ -122,6 +122,12 @@ def validate_target(obj, schema=None, stem=None):
     for hint in obj.get("hints", []):
         if hint not in PARADIGMS:
             problems.append(f"target: invalid hint paradigm {hint!r}")
+    profiles = obj.get("semantic_profiles", [])
+    if (not isinstance(profiles, list)
+            or any(not isinstance(p, str) or re.fullmatch(r"[a-z][a-z0-9-]*", p) is None
+                   for p in profiles)
+            or len(profiles) != len(set(profiles))):
+        problems.append("target: semantic_profiles must be a list of unique profile ids")
     if obj.get("kind") not in ("compiled", "interpreted"):
         problems.append("target: invalid kind")
     if not str(obj.get("extension", "")).startswith("."):
