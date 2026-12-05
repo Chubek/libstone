@@ -601,6 +601,12 @@ struct ValidationReport {
 // --------------------------------------------------------------------------
 namespace json {
 struct J {
+    J() noexcept;
+    J(const J &);
+    J(J &&) noexcept;
+    J &operator=(const J &);
+    J &operator=(J &&) noexcept;
+    ~J() noexcept;
     enum class K { Null, Bool, Int, Str, Arr, Obj } k = K::Null;
     bool b = false;
     long long i = 0;
@@ -633,6 +639,14 @@ struct J {
     static J A() { J j; j.k = K::Arr; return j; }
     static J O() { J j; j.k = K::Obj; return j; }
 };
+
+// Instantiate the recursive object member only after J is complete.
+inline J::J() noexcept = default;
+inline J::J(const J &) = default;
+inline J::J(J &&) noexcept = default;
+inline J &J::operator=(const J &) = default;
+inline J &J::operator=(J &&) noexcept = default;
+inline J::~J() noexcept = default;
 
 inline std::string escape(std::string_view s) {
     std::string r;
