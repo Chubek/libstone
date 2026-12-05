@@ -1,0 +1,4 @@
+{
+  "inputs": [{"name": "a", "type": "int:8"}, {"name": "flag", "type": "bool"}],
+  "ops": [{"name": "braid", "args": ["a", "flag"], "result": "r"}]
+}

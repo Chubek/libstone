@@ -22,10 +22,11 @@
 // model; it does not copy those Pebbles' algorithms.
 // ===========================================================================
 
-#include <dynamo/semantic.hpp>
+#include <dynamo/detail/c11_scalar.hpp>
 
 #include <algorithm>
 #include <cstdint>
+#include <cstdio>
 #include <map>
 #include <set>
 #include <sstream>
@@ -56,7 +57,11 @@ inline std::string c_escape(std::string_view s) {
         case '\r': r += "\\r"; break;
         case '\t': r += "\\t"; break;
         default:
-            if (c < 0x20) { char buf[8]; std::snprintf(buf, sizeof(buf), "\\x%02x", c); r += buf; }
+            if (c < 0x20 || c >= 0x7f || c == '?') {
+                char buf[8];
+                std::snprintf(buf, sizeof(buf), "\\%03o", static_cast<unsigned>(c));
+                r += buf;
+            }
             else r += static_cast<char>(c);
         }
     }
@@ -127,9 +132,13 @@ inline GenResult generate_c11(const SemanticModel &m) {
         result.errors.push_back("model declares no operations; refusing to emit an empty C11 descriptor table");
         return result;
     }
+    std::set<std::uint64_t> ids;
     for (const auto &o : ops) {
-        if (o.name.empty()) {
-            result.errors.push_back("operation with empty name; cannot emit a descriptor");
+        if (o.name.empty() || o.name.find('\0') != std::string::npos ||
+            o.representation.find('\0') != std::string::npos ||
+            !o.id() || !ids.insert(o.id()).second ||
+            o.operands.size() > 4096 || o.results.size() > 4096) {
+            result.errors.push_back("unrepresentable operation name, ID, or arity: " + o.name);
             return result;
         }
     }
@@ -142,35 +151,115 @@ inline GenResult generate_c11(const SemanticModel &m) {
     }
 
     const std::uint64_t hash = m.canonical_hash();
+    // semantic-model/v1's semantic hash omits type constraints. The wire
+    // format also binds the concrete schema, including in-memory width sets.
+    std::string wire_schema = m.to_json();
+    for (const auto &op : ops) {
+        for (const auto &constraint : op.constraints) {
+            wire_schema += '|';
+            for (const auto width : constraint.widths)
+                wire_schema += std::to_string(width) + ',';
+        }
+    }
+    const std::uint64_t wire_hash = stable_id(wire_schema);
     const std::string h8 = hex_of(hash).substr(0, 8);
     const std::string pfx = "dyn_a03_" + sanitize_lower(m.name()) + "_" + h8 + "_";
     const std::string upfx = to_upper(pfx);
     const std::string guard = "DYNAMO_A03_GEN_" + to_upper(sanitize_lower(m.name())) + "_" +
                              to_upper(h8) + "_H";
 
+    std::map<std::string, std::size_t> types;
+    for (const auto &op : ops) {
+        for (const auto &arg : op.operands) types.emplace(arg.type.to_string(), 0);
+        for (const auto &res : op.results) types.emplace(res.type.to_string(), 0);
+    }
+    std::ostringstream type_defs;
+    std::ostringstream typed_inputs;
+    std::size_t type_id = 0;
+    for (auto &[name, index] : types) {
+        index = ++type_id;
+        const auto wrapper = pfx + "type_" + sanitize_lower(name) + "_" + std::to_string(index);
+        type_defs << "typedef struct { uint32_t handle; } " << wrapper << ";\n";
+        typed_inputs << "static inline " << wrapper << ' ' << wrapper << "_input("
+                     << pfx << "program *p) {\n    " << wrapper << " value = { "
+                     << pfx << "declare_typed_input(p, " << index << ") };\n    return value;\n}\n";
+    }
+    auto c_type = [&](const Type &t) {
+        const auto name = t.to_string();
+        return pfx + "type_" + sanitize_lower(name) + "_" + std::to_string(types.at(name));
+    };
+
     // Descriptor comment block: one countable "A03-DESC" line per operation.
     std::string descs;
     {
         std::ostringstream b;
         auto lines = operation_descriptors(m);
-        for (std::size_t i = 0; i < lines.size(); ++i)
-            b << "/* A03-DESC " << i << ": " << lines[i] << " */\n";
+        for (std::size_t i = 0; i < lines.size(); ++i) {
+            auto text = c_escape(lines[i]);
+            str_replace(text, "*/", "* /");
+            b << "/* A03-DESC " << i << ": " << text << " */\n";
+        }
         descs = b.str();
         if (!descs.empty() && descs.back() == '\n') descs.pop_back();
     }
 
     // Descriptor table: one row PER declared operation, names from declarations.
     std::string table;
+    std::ostringstream evaluators, builders;
+    builders << typed_inputs.str();
     {
         std::ostringstream b;
         for (std::size_t i = 0; i < ops.size(); ++i) {
             const auto &o = ops[i];
+            const auto expr = detail::scalar_body(o, pfx);
+            const std::string index = std::to_string(i);
+            const std::string eval = pfx + "evaluate_" + index;
+            if (!expr.empty())
+                evaluators << "static inline uint64_t " << eval << "(const uint64_t *args) {\n"
+                           << "    (void)args;\n    return " << expr << ";\n}\n";
             b << "    { \"" << c_escape(o.name) << "\", "
               << o.id() << "ULL, "
               << o.operands.size() << ", "
               << o.results.size() << ", \""
-              << c_escape(o.representation) << "\" }"
+              << c_escape(o.representation) << "\", ";
+            auto emit_types = [&](const std::vector<Operand> &slots) {
+                b << "{";
+                if (slots.empty()) b << "0";
+                for (std::size_t k = 0; k < slots.size(); ++k) {
+                    if (k) b << ", ";
+                    b << types.at(slots[k].type.to_string());
+                }
+                b << "}, ";
+            };
+            emit_types(o.operands);
+            emit_types(o.results);
+            b << (detail::constraints_hold(o) ? 1 : 0) << ", "
+              << (expr.empty() ? "NULL" : eval) << " }"
               << (i + 1 < ops.size() ? ",\n" : "\n");
+
+            builders << "static inline int " << pfx << "build_" << sanitize_lower(o.name)
+                     << '_' << index << '(' << pfx << "program *p";
+            for (std::size_t k = 0; k < o.operands.size(); ++k)
+                builders << ", " << c_type(o.operands[k].type) << " a" << k;
+            for (std::size_t k = 0; k < o.results.size(); ++k)
+                builders << ", " << c_type(o.results[k].type) << " *r" << k;
+            builders << ") {\n";
+            if (!o.operands.empty()) {
+                builders << "    const uint32_t args[] = {";
+                for (std::size_t k = 0; k < o.operands.size(); ++k)
+                    builders << (k ? ", " : "") << "a" << k << ".handle";
+                builders << "};\n";
+            }
+            if (!o.results.empty())
+                builders << "    uint32_t results[" << o.results.size() << "];\n";
+            builders << "    int status = " << pfx << "emit_checked(p, &" << pfx
+                     << "op_desc_table[" << i << "], "
+                     << (o.operands.empty() ? "NULL" : "args") << ", "
+                     << (o.results.empty() ? "NULL" : "results") << ");\n";
+            for (std::size_t k = 0; k < o.results.size(); ++k)
+                builders << "    if (!status && r" << k << ") r" << k
+                         << "->handle = results[" << k << "];\n";
+            builders << "    return status;\n}\n";
         }
         table = b.str();
         if (!table.empty() && table.back() == '\n') table.pop_back();
@@ -209,6 +298,27 @@ extern "C" {
 /* One descriptor line per declared operation (generated from declarations). */
 @DESCS@
 
+#define @U@MAX_SLOTS @MAXSLOTS@
+#define @U@TYPE_COUNT @TYPECOUNT@
+@TYPEDEFS@
+
+static inline uint64_t @P@sign_extend(uint64_t a, unsigned width) {
+    uint64_t sign = UINT64_C(1) << (width - 1);
+    return (a ^ sign) - sign;
+}
+
+static inline uint64_t @P@shift(uint64_t a, uint64_t b, unsigned width, unsigned kind) {
+    uint64_t mask = UINT64_MAX >> (64 - width);
+    a &= mask;
+    b &= mask;
+    uint64_t fill = kind == 2 && (a >> (width - 1)) ? mask : 0;
+    if (b >= width) return fill;
+    if (kind == 0) return (a << b) & mask;
+    return (a >> b) | (fill ^ (fill >> b));
+}
+
+@EVALUATORS@
+
 /* ---- operation descriptor table: one row PER declared operation ---- */
 typedef struct {
     const char *name;           /* OperationDecl::name (the opcode key) */
@@ -216,6 +326,10 @@ typedef struct {
     uint16_t    operand_count;
     uint16_t    result_count;
     const char *representation;/* carried generically; never switched on */
+    uint32_t operand_types[@U@MAX_SLOTS];
+    uint32_t result_types[@U@MAX_SLOTS];
+    int constraints_hold;
+    uint64_t (*evaluate)(const uint64_t *);
 } @P@op_desc;
 
 static const @P@op_desc @P@op_desc_table[] = {
@@ -223,7 +337,6 @@ static const @P@op_desc @P@op_desc_table[] = {
 };
 
 #define @U@OP_COUNT (sizeof(@P@op_desc_table) / sizeof((@P@op_desc_table)[0]))
-#define @U@MAX_SLOTS @MAXSLOTS@
 #define @U@MAX_OPS 1024
 #define @U@MAX_VALUES 4096
 
@@ -255,7 +368,10 @@ typedef struct {
     uint32_t results[@U@MAX_SLOTS];
 } @P@inst;
 
-typedef struct { uint64_t producer; } @P@value;      /* producer==0 => external input */
+typedef struct {
+    uint64_t producer; /* producer==0 => external input */
+    uint32_t type;     /* 0 is an untyped legacy input */
+} @P@value;
 
 typedef struct {
     size_t op_count;
@@ -272,14 +388,19 @@ static inline @P@program *@P@program_create(void) {
 static inline void @P@program_destroy(@P@program *p) { free(p); }
 
 /* Declare an external typed input value; returns its handle or UINT32_MAX. */
-static inline uint32_t @P@declare_input(@P@program *p) {
-    if (p == NULL) return UINT32_MAX;
+static inline uint32_t @P@declare_typed_input(@P@program *p, uint32_t type) {
+    if (p == NULL || p->op_count || p->input_count != p->value_count ||
+        type > @U@TYPE_COUNT) return UINT32_MAX;
     if (p->value_count >= (size_t)@U@MAX_VALUES) return UINT32_MAX;
     uint32_t h = (uint32_t)p->value_count;
     p->values[p->value_count].producer = 0;
+    p->values[p->value_count].type = type;
     ++p->value_count;
     ++p->input_count;
     return h;
+}
+static inline uint32_t @P@declare_input(@P@program *p) {
+    return @P@declare_typed_input(p, 0);
 }
 
 /* Constructor: append one op by its declaration name.
@@ -297,7 +418,7 @@ static inline int @P@emit(@P@program *p, const char *name,
     }
     if ((size_t)d->result_count > nres_cap) { p->error = 3; return -3; }/* caller buffer bounds */
     if (p->op_count >= (size_t)@U@MAX_OPS) { p->error = 4; return -4; }
-    if (p->value_count + d->result_count > (size_t)@U@MAX_VALUES) { p->error = 4; return -4; }
+    if (p->value_count > (size_t)@U@MAX_VALUES - d->result_count) { p->error = 4; return -4; }
     if (nops > 0 && operand_handles == NULL) { p->error = 5; return -5; }
     for (size_t k = 0; k < nops; ++k)
         if (operand_handles[k] >= p->value_count) { p->error = 5; return -5; } /* missing handle */
@@ -309,6 +430,7 @@ static inline int @P@emit(@P@program *p, const char *name,
     for (size_t k = 0; k < d->result_count; ++k) {
         uint32_t h = (uint32_t)p->value_count;
         p->values[p->value_count].producer = d->opcode;
+        p->values[p->value_count].type = d->result_types[k];
         ++p->value_count;
         in->results[k] = h;
         if (result_handles_out != NULL) result_handles_out[k] = h;
@@ -317,11 +439,30 @@ static inline int @P@emit(@P@program *p, const char *name,
     return 0;
 }
 
+static inline int @P@emit_checked(@P@program *p, const @P@op_desc *d,
+                                  const uint32_t *args, uint32_t *results) {
+    if (!p || !d || @P@lookup_opcode(d->opcode) != d) return -1;
+    if (!d->constraints_hold || (d->operand_count && !args)) {
+        p->error = 6;
+        return -6;
+    }
+    for (size_t k = 0; k < d->operand_count; ++k) {
+        if (args[k] >= p->value_count || args[k] >= @U@MAX_VALUES ||
+            p->values[args[k]].type != d->operand_types[k]) {
+            p->error = 6;
+            return -6;
+        }
+    }
+    return @P@emit(p, d->name, args, d->operand_count, results, d->result_count);
+}
+
+@BUILDERS@
+
 /* ---- accessors (all bounds-checked) ---- */
 static inline size_t @P@op_count(const @P@program *p) { return p ? p->op_count : 0; }
 static inline size_t @P@value_count(const @P@program *p) { return p ? p->value_count : 0; }
 static inline const @P@inst *@P@op_at(const @P@program *p, size_t i) {
-    if (p == NULL || i >= p->op_count) return NULL;
+    if (p == NULL || i >= p->op_count || i >= @U@MAX_OPS) return NULL;
     return &p->ops[i];
 }
 static inline const @P@op_desc *@P@desc_at(const @P@program *p, size_t i) {
@@ -338,24 +479,27 @@ static inline uint16_t @P@operand_count_at(const @P@program *p, size_t i) {
 }
 static inline uint32_t @P@operand_at(const @P@program *p, size_t i, size_t k) {
     const @P@inst *in = @P@op_at(p, i);
-    if (in == NULL || k >= in->operand_count) return UINT32_MAX;
+    if (in == NULL || k >= in->operand_count || k >= @U@MAX_SLOTS) return UINT32_MAX;
     return in->operands[k];
 }
 static inline uint32_t @P@result_at(const @P@program *p, size_t i, size_t k) {
     const @P@inst *in = @P@op_at(p, i);
-    if (in == NULL || k >= in->result_count) return UINT32_MAX;
+    if (in == NULL || k >= in->result_count || k >= @U@MAX_SLOTS) return UINT32_MAX;
     return in->results[k];
 }
 static inline uint64_t @P@value_producer(const @P@program *p, uint32_t h) {
-    if (p == NULL || h >= p->value_count) return 0;
+    if (p == NULL || h >= p->value_count || h >= @U@MAX_VALUES) return 0;
     return p->values[h].producer;
 }
 static inline int @P@last_error(const @P@program *p) { return p ? p->error : -1; }
 
 /* ---- structural verifier: bounds / arity / opcode-presence / operand handles ---- */
 static inline int @P@verify(const @P@program *p) {
-    if (p == NULL) return 0;
+    if (p == NULL || p->op_count > @U@MAX_OPS || p->value_count > @U@MAX_VALUES ||
+        p->input_count > p->value_count) return 0;
     size_t defined = p->input_count;
+    for (size_t k = 0; k < defined; ++k)
+        if (p->values[k].producer || p->values[k].type > @U@TYPE_COUNT) return 0;
     for (size_t i = 0; i < p->op_count; ++i) {
         const @P@inst *in = &p->ops[i];
         const @P@op_desc *d = @P@lookup_opcode(in->opcode);
@@ -366,13 +510,110 @@ static inline int @P@verify(const @P@program *p) {
             in->result_count  > @U@MAX_SLOTS) return 0;             /* bounds */
         for (size_t k = 0; k < in->operand_count; ++k)
             if (in->operands[k] >= defined) return 0;               /* operand handle bounds */
+        if (in->result_count > p->value_count - defined) return 0;
         for (size_t k = 0; k < in->result_count; ++k)
-            if (in->results[k] != defined + k) return 0;            /* fresh consecutive handles */
+            if (in->results[k] != defined + k ||
+                p->values[defined + k].producer != in->opcode) return 0;
         defined += in->result_count;
         if (defined > (size_t)@U@MAX_VALUES) return 0;               /* bounds */
     }
-    if (defined > p->value_count) return 0;                          /* bounds */
+    return defined == p->value_count;
+}
+
+static inline int @P@verify_types(const @P@program *p) {
+    if (!@P@verify(p)) return 0;
+    for (size_t k = 0; k < p->input_count; ++k)
+        if (!p->values[k].type) return 0;
+    for (size_t i = 0; i < p->op_count; ++i) {
+        const @P@inst *in = &p->ops[i];
+        const @P@op_desc *d = @P@lookup_opcode(in->opcode);
+        if (!d->constraints_hold) return 0;
+        for (size_t k = 0; k < d->operand_count; ++k)
+            if (p->values[in->operands[k]].type != d->operand_types[k]) return 0;
+        for (size_t k = 0; k < d->result_count; ++k)
+            if (p->values[in->results[k]].type != d->result_types[k]) return 0;
+    }
     return 1;
+}
+
+/* Execute the total scalar subset. Scratch is private; only the selected
+ * result is published, and only on success. */
+static inline int @P@execute(const @P@program *p, const uint64_t *inputs,
+                            size_t count, uint32_t result, uint64_t *out) {
+    if (!@P@verify_types(p) || count != p->input_count || (count && !inputs) ||
+        !out || result < count || result >= p->value_count) return -1;
+    for (size_t i = 0; i < p->op_count; ++i)
+        if (!@P@desc_at(p, i)->evaluate) return -2;
+    uint64_t values[@U@MAX_VALUES], args[@U@MAX_SLOTS];
+    for (size_t k = 0; k < count; ++k) values[k] = inputs[k];
+    for (size_t i = 0; i < p->op_count; ++i) {
+        const @P@inst *in = &p->ops[i];
+        for (size_t k = 0; k < in->operand_count; ++k) args[k] = values[in->operands[k]];
+        values[in->results[0]] = @P@desc_at(p, i)->evaluate(args);
+    }
+    *out = values[result];
+    return 0;
+}
+
+typedef int (*@P@visitor)(void *, size_t, const @P@op_desc *, const @P@inst *);
+static inline int @P@visit(const @P@program *p, @P@visitor visitor, void *ctx) {
+    if (!visitor || !@P@verify(p)) return -1;
+    for (size_t i = 0; i < p->op_count; ++i) {
+        int status = visitor(ctx, i, @P@desc_at(p, i), &p->ops[i]);
+        if (status) return status;
+    }
+    return 0;
+}
+
+/* Versioned word format: version, model ID, input count, operation count,
+ * input type IDs, then [opcode, operand handles...] in program order.
+ * The declaration determines every arity and result handle. Passing NULL or
+ * insufficient capacity returns the required word count without writing. */
+static inline size_t @P@serialize(const @P@program *p, uint64_t *out, size_t capacity) {
+    if (!@P@verify_types(p)) return 0;
+    size_t size = 4 + p->input_count;
+    for (size_t i = 0; i < p->op_count; ++i) size += 1 + p->ops[i].operand_count;
+    if (!out || capacity < size) return size;
+    size_t n = 0;
+    out[n++] = 1;
+    out[n++] = UINT64_C(0x@WIREHASH@);
+    out[n++] = p->input_count;
+    out[n++] = p->op_count;
+    for (size_t i = 0; i < p->input_count; ++i) out[n++] = p->values[i].type;
+    for (size_t i = 0; i < p->op_count; ++i) {
+        const @P@inst *in = &p->ops[i];
+        out[n++] = in->opcode;
+        for (size_t k = 0; k < in->operand_count; ++k) out[n++] = in->operands[k];
+    }
+    return size;
+}
+
+/* Decode privately; malformed input and allocation failure both return NULL. */
+static inline @P@program *@P@deserialize(const uint64_t *in, size_t size) {
+    if (!in || size < 4 || in[0] != 1 || in[1] != UINT64_C(0x@WIREHASH@) ||
+        in[2] > @U@MAX_VALUES || in[3] > @U@MAX_OPS || in[2] > size - 4) return NULL;
+    @P@program *p = @P@program_create();
+    if (!p) return NULL;
+    size_t n = 4;
+    uint32_t args[@U@MAX_SLOTS];
+    for (size_t i = 0; i < in[2]; ++i) {
+        if (!in[n] || in[n] > @U@TYPE_COUNT) goto invalid;
+        if (@P@declare_typed_input(p, (uint32_t)in[n++]) == UINT32_MAX) goto invalid;
+    }
+    for (size_t i = 0; i < in[3]; ++i) {
+        if (n == size) goto invalid;
+        const @P@op_desc *d = @P@lookup_opcode(in[n++]);
+        if (!d || d->operand_count > size - n) goto invalid;
+        for (size_t k = 0; k < d->operand_count; ++k) {
+            if (in[n] >= p->value_count) goto invalid;
+            args[k] = (uint32_t)in[n++];
+        }
+        if (@P@emit_checked(p, d, args, NULL)) goto invalid;
+    }
+    if (n == size) return p;
+invalid:
+    @P@program_destroy(p);
+    return NULL;
 }
 
 #ifdef __cplusplus
@@ -383,16 +624,33 @@ static inline int @P@verify(const @P@program *p) {
 )C11";
 
     str_replace(body, "@GUARD@", guard);
-    str_replace(body, "@NAME@", m.name());
     str_replace(body, "@HASH@", hex_of(hash));
+    str_replace(body, "@WIREHASH@", hex_of(wire_hash));
     str_replace(body, "@MAXSLOTS@", std::to_string(max_slots));
-    str_replace(body, "@DESCS@", descs);
-    str_replace(body, "@TABLE@", table);
+    str_replace(body, "@TYPECOUNT@", std::to_string(type_id));
     str_replace(body, "@U@", upfx);
     str_replace(body, "@P@", pfx);
+    // Expand template substitutions only; user strings can contain '@...@'.
+    const std::map<std::string, std::string> content = {
+        {"@NAME@", sanitize_lower(m.name())}, {"@DESCS@", descs}, {"@TABLE@", table},
+        {"@TYPEDEFS@", type_defs.str()}, {"@EVALUATORS@", evaluators.str()},
+        {"@BUILDERS@", builders.str()}};
+    std::string expanded;
+    std::size_t start = 0;
+    while (true) {
+        const auto open = body.find('@', start);
+        if (open == std::string::npos) break;
+        const auto close = body.find('@', open + 1);
+        if (close == std::string::npos) break;
+        expanded.append(body, start, open - start);
+        const auto key = body.substr(open, close - open + 1);
+        expanded += content.at(key);
+        start = close + 1;
+    }
+    expanded.append(body, start, std::string::npos);
 
     result.ok = true;
-    result.c11_header = std::move(body);
+    result.c11_header = std::move(expanded);
     return result;
 }
 
@@ -419,19 +677,32 @@ inline Analysis analyze(const SemanticModel &m, const json::J &program) {
     std::map<std::string, Type> defs; // defined handle -> type
 
     // Optional typed external inputs: {"name": "...", "type": "int:32"}.
+    if (program.get("inputs") && !program.array("inputs")) {
+        a.valid = false;
+        a.structural_errors.push_back("$.inputs: expected array");
+    }
     if (const auto *inputs = program.array("inputs")) {
         for (std::size_t i = 0; i < inputs->size(); ++i) {
             const json::J &in = (*inputs)[i];
             const std::string name = in.str("name");
-            const std::string tstr = in.str("type", "int:32");
-            Type t;
-            try { t = type_from_string(tstr); }
-            catch (...) { t = t_custom("<unknown>"); }
+            const std::string where = "$.inputs[" + std::to_string(i) + "]";
             if (name.empty()) {
                 a.valid = false;
-                a.structural_errors.push_back("$.inputs[" + std::to_string(i) + "]: missing handle name");
-            } else {
-                defs[name] = t;
+                a.structural_errors.push_back(where + ": missing handle name");
+                continue;
+            }
+            const std::string tstr = in.get("type") ? in.str("type") : "int:32";
+            try {
+                Type type = type_from_string(tstr);
+                if (type.to_string() != tstr)
+                    throw std::runtime_error("noncanonical type");
+                if (!defs.emplace(name, std::move(type)).second) {
+                    a.valid = false;
+                    a.structural_errors.push_back(where + ": duplicate handle '" + name + "'");
+                }
+            } catch (const std::runtime_error &) {
+                a.valid = false;
+                a.structural_errors.push_back(where + ": invalid input type '" + tstr + "'");
             }
         }
     }
@@ -512,7 +783,10 @@ inline Analysis analyze(const SemanticModel &m, const json::J &program) {
         const json::J *resj = op.get("result");
         std::vector<std::string> handles;
         if (nres == 0) {
-            // No results expected; a present non-empty result is tolerated but ignored.
+            if (resj && (resj->k != json::J::K::Arr || !resj->arr.empty())) {
+                a.valid = false;
+                a.structural_errors.push_back(where + ": operation has no results");
+            }
         } else if (!resj) {
             a.valid = false;
             a.structural_errors.push_back(where + ": missing result handle");
@@ -542,7 +816,10 @@ inline Analysis analyze(const SemanticModel &m, const json::J &program) {
                 a.structural_errors.push_back(where + ": empty result handle");
                 continue;
             }
-            defs[handles[k]] = d->results[k].type;
+            if (!defs.emplace(handles[k], d->results[k].type).second) {
+                a.valid = false;
+                a.structural_errors.push_back(where + ": duplicate result handle '" + handles[k] + "'");
+            }
         }
 
         a.ops.push_back(std::move(u));
@@ -575,13 +852,15 @@ inline ValidationReport type_check(const SemanticModel &m, const json::J &progra
     for (const auto &u : a.ops) {
         const OperationDecl *d = u.decl;
 
-        // Per-operand type consistency: a handle's type must equal the type
-        // declared for that operand.  Immediates are consistent by construction.
+        // Per-operand type consistency. Immediate literals are bit patterns,
+        // so only a scalar integral slot can accept them.
         for (std::size_t k = 0; k < u.arg_types.size(); ++k) {
-            if (u.arg_is_imm[k]) continue;
             const Type &got = u.arg_types[k];
             const Type &exp = d->operands[k].type;
-            if (got != exp) {
+            if (u.arg_is_imm[k] && !detail::scalar_width(exp)) {
+                rep.issues.push_back({u.where + ".args[" + std::to_string(k) + "]",
+                                      "integer immediate requires a scalar integral operand", true});
+            } else if (got != exp) {
                 rep.issues.push_back({
                     u.where + ".args[" + std::to_string(k) + "]",
                     "type-inconsistent use: operand '" + d->operands[k].name +
