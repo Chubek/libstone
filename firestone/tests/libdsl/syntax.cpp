@@ -63,7 +63,7 @@ int main()
       (production number Expr ((category Number)))
       (production group Expr ("(" Expr ")")))
   )grammar");
-  std::vector<Token> input{
+  std::vector<dsl::live::Token> input{
     {{0, 1}, "1", "Number", "value", false, false, false, false, {"digit"}},
     {{1, 2}, "+", "Plus", "op"},
     {{2, 3}, "2", "Number", "value"},

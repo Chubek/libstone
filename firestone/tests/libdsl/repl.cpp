@@ -4,6 +4,7 @@
 #include <cassert>
 #include <cctype>
 #include <cstdio>
+#include <sstream>
 #include "LibDSL.hpp"
 
 namespace
@@ -222,6 +223,44 @@ void streams_test ()
   assert (bounded.run_lines (limited) == RunStatus::rejected && calls.size () == count);
 }
 
+struct EchoLanguage
+{
+  using Program = std::string;
+  using Value = std::string;
+
+  ParseResult<Program> parse (std::string_view source)
+  {
+    if (source != "(\n)\n")
+      return ParseResult<Program>::incomplete ();
+    return ParseResult<Program>::ok (std::string (source));
+  }
+
+  dsl::Result<Value, std::vector<dsl::Diagnostic>> eval (Program &program)
+  {
+    return program;
+  }
+
+  std::string format (const Value &value) { return value; }
+  std::string format_error (const dsl::Diagnostic &diagnostic)
+  {
+    return diagnostic.message;
+  }
+};
+
+void policy_session_test ()
+{
+  EchoLanguage language;
+  std::ostringstream output;
+  libdsl::repl::PolicySession session (language, output);
+  session.feed ("(");
+  assert (session.pending () && session.result () == Outcome::Incomplete);
+  session.feed (")");
+  assert (!session.pending () && session.result () == Outcome::Ok);
+  assert (output.str () == "(\n)\n");
+  session.feed ("#quit");
+  assert (session.quit_requested ());
+}
+
 #if LIBDSL_LIVE_POSIX
 struct Fd
 {
@@ -311,6 +350,7 @@ int main ()
   editor_test ();
   session_test ();
   streams_test ();
+  policy_session_test ();
 #if LIBDSL_LIVE_POSIX
   pseudo_terminal_test ();
 #endif

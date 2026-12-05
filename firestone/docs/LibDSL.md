@@ -30,8 +30,13 @@ to `dsl::DSL<Derived, ...>`; direct users need not inherit from the CRTP base.
 | Escape and style | `terminal::escape::Sequence` and `terminal::StyledText`; native builders and `parse`; `terminal::RenderMode` controls rendering |
 | Command line | `cli::OptParser` over native `cli::Command` or `from_text`; `parse`, `dispatch`, `help`, `complete` |
 | Interactive tools | `repl::Session` with `dsl::IO` (`run_lines` / `run`), or `run_terminal`; `repl::Analysis` with an `AnalysisConfig`; `repl::Directives` shares OptParser schemas |
+| Policy-based REPL | `dsl::repl::PolicySession<Language>` for a host-supplied parser, evaluator and formatter; uses `dsl::Span`, `dsl::SourceMap` and `dsl::Diagnostic` |
 | Language synthesis | `synth::Specification` / `SpecBuilder` / `MetaLanguage`; `MetaEvaluator` for lexical closures; `AttributeEngine` for dependency-checked analysis; `Executable` and `ExecutionContract` for native state and executable semantics |
 | Reviewed optimization | `synth::GuardedTermOptimizer`, `reviewed_ast_candidate`, `reviewed_graph_reduce`, and `reviewed_equality_saturate`; the reviewed adapters require an explicit domain and certification and candidate-check callbacks |
+| MuLL and ISA catalogs | The [`mull` runtime](../libdsl/mull/README.md) and [`dsl::isa` catalog reader and selector](../libdsl/instr/README.md) |
+
+Use `PolicySession<Language>` in code that used the policy-based
+`Session<Language>`; `repl::Session` names the editor-based session.
 
 For example, these produce the same plain text, but the textual style can also
 be rendered as ANSI, 256-color, true color, grayscale, monochrome, or debug:
