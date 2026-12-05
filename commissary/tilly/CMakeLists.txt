@@ -80,3 +80,11 @@ endif()
 add_custom_target(tilly_check_stdlib ALL
   COMMAND $<TARGET_FILE:tilly> check "${CMAKE_CURRENT_SOURCE_DIR}/examples/MD2HTML.tly"
   DEPENDS tilly VERBATIM)
+
+# Built explicitly, because not every toolchain provides static system libraries.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  add_executable(tilly-domainlet-worker EXCLUDE_FROM_ALL src/domainlet_worker.cpp)
+  target_compile_features(tilly-domainlet-worker PRIVATE cxx_std_20)
+  target_include_directories(tilly-domainlet-worker PRIVATE "${stone}/headstone/CCAMR/include")
+  target_link_options(tilly-domainlet-worker PRIVATE -static)
+endif()

@@ -91,3 +91,10 @@ test: test-closures
 test-closures: $(BUILD)/tilly $(BUILD)/closure_cells
 	sh tests/closures.sh $(BUILD)/tilly .
 	$(BUILD)/closure_cells std/imperative/closure.lua tests/closure_cells.lua
+
+# Optional, Linux-only isolated runtime. A static C++ toolchain is required.
+.PHONY: domainlet-worker
+domainlet-worker: $(BUILD)/tilly-domainlet-worker
+$(BUILD)/tilly-domainlet-worker: src/domainlet_worker.cpp
+	mkdir -p $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 -static $< -o $@

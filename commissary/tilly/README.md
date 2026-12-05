@@ -440,3 +440,6 @@ them as a filesystem confinement check.
 
 Run `build/tilly run examples/TextAndPaths.tly label guides/intro.md` for the
 examples and a procedure that uppercases the basename of its input.
+
+Native header-only kernels can also be precompiled for the isolated
+[Domainlet pilot](DOMAINLETS.md).
