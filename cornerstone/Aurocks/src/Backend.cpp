@@ -1,7 +1,8 @@
 #include "aurocks/Compiler.hpp"
 
+#include "../SDK/Pipeline.hpp"
 #include "EmitterRegex.hpp"
-#include "firestone/liblr/ParserGenerator.hpp"
+#include "LRGrammar.hpp"
 
 #include <chomsky3/chomsky3.h>
 #include <chomsky3/regex.h>
@@ -57,13 +58,16 @@ std::optional<Integer> parseInteger(std::string_view text) {
 
 struct Settings {
     Analysis analysis;
+    const sdk::Algorithm* sdkAlgorithm = nullptr;
     std::optional<std::size_t> expected;
+    Location algorithmLocation;
     Location expectLocation;
     Location startLocation;
     Location skipLocation;
 };
 
-Settings readSettings(const Grammar& grammar, const Options& options, Diagnostics& diagnostics) {
+Settings readSettings(const Grammar& grammar, const Options& options, Diagnostics& diagnostics,
+                      const sdk::Registry* registry) {
     Settings settings;
     std::map<std::string, const Directive*> directives;
     for (const auto& directive : grammar.directives) {
@@ -110,15 +114,19 @@ Settings readSettings(const Grammar& grammar, const Options& options, Diagnostic
               "unknown backend '" + analysis.backend + "' (expected portable, liblr, or libglr)");
     }
     analysis.algorithm = canonicalName(choose("algorithm", options.algorithm, portable ? "earley" : "lr1"));
+    settings.algorithmLocation = options.algorithm.empty() ? location("algorithm") : Location{};
+    if (registry) settings.sdkAlgorithm = registry->algorithm(analysis.algorithm);
     const auto rejectAlgorithm = [&](const char* supported) {
-        error(diagnostics, options.algorithm.empty() ? location("algorithm") : Location{}, "invalid-algorithm",
+        error(diagnostics, settings.algorithmLocation, "invalid-algorithm",
               "algorithm '" + analysis.algorithm + "' is not supported by " + analysis.backend +
                   " (expected " + supported + ")");
     };
-    if (portable && analysis.algorithm != "earley") rejectAlgorithm("earley");
-    if (liblr && analysis.algorithm != "lr1" && analysis.algorithm != "lalr1" && analysis.algorithm != "slr1")
-        rejectAlgorithm("lr1, lalr1, or slr1");
-    if (libglr && analysis.algorithm != "lr1") rejectAlgorithm("lr1");
+    if (!settings.sdkAlgorithm) {
+        if (portable && analysis.algorithm != "earley") rejectAlgorithm("earley");
+        if (liblr && analysis.algorithm != "lr1" && analysis.algorithm != "lalr1" && analysis.algorithm != "slr1")
+            rejectAlgorithm("lr1, lalr1, or slr1");
+        if (libglr && analysis.algorithm != "lr1") rejectAlgorithm("lr1");
+    }
 
     analysis.disambiguator = choose("disambiguator", options.disambiguator, "first");
     if (analysis.disambiguator != "first" && analysis.disambiguator != "error" &&
@@ -248,36 +256,9 @@ void validateGrammar(const Grammar& grammar, const Settings& settings, Diagnosti
     }
 }
 
-// Terminal identity includes its kind: a regex and a literal with equal
-// spelling are still distinct lexer tokens. Internal names also cannot
-// accidentally collide with the LR libraries' reserved end marker.
-std::string terminalName(const Symbol& symbol) {
-    return (symbol.kind == SymbolKind::regex ? "regex:" : "literal:") + symbol.text;
-}
-
-firestone::lr::Grammar toLiblr(const Grammar& grammar) {
-    firestone::lr::Grammar adapted;
-    for (const auto& rule : grammar.rules) adapted.nonterminal("nonterminal:" + rule.lhs);
-    adapted.setStart(adapted.nonterminal("nonterminal:" + grammar.start));
-    for (const auto& rule : grammar.rules) {
-        std::vector<firestone::lr::Symbol> rhs;
-        for (const auto& symbol : rule.rhs) {
-            if (symbol.kind == SymbolKind::nonterminal)
-                rhs.push_back(adapted.nonterminal("nonterminal:" + symbol.text));
-            else if (symbol.kind != SymbolKind::empty)
-                rhs.push_back(adapted.terminal(terminalName(symbol)));
-        }
-        adapted.addProduction(adapted.nonterminal("nonterminal:" + rule.lhs), std::move(rhs));
-    }
-    return adapted;
-}
-
 void analyzeLiblr(const Grammar& grammar, Analysis& analysis) {
-    using firestone::lr::LRMode;
-    const auto mode = analysis.algorithm == "slr1" ? LRMode::slr1
-        : analysis.algorithm == "lalr1" ? LRMode::lalr1 : LRMode::canonicalLR1;
     const auto adapted = toLiblr(grammar);
-    const auto table = firestone::lr::generateLRTable(adapted, mode);
+    const auto table = lr::generateLRTable(adapted, lrMode(analysis.algorithm));
     analysis.conflicts = table.conflicts().size();
     if (analysis.backend == "portable") {
         // Earley does not have a fixed automaton. Count the distinct dotted
@@ -319,6 +300,27 @@ std::size_t countGlrConflicts(const glr_parse_table_t& table) {
     return conflicts;
 }
 
+void validateGlrTerminal(glr_grammar_t* grammar, int id, const Symbol& symbol, Diagnostics& diagnostics) {
+    char message[256]{};
+    if (glr_scannerless_set_pattern(grammar, id, symbol.text.c_str(), message, sizeof(message)) != 0) {
+        error(diagnostics, symbol.location, "invalid-regex",
+              std::string("invalid libglr terminal regex: ") + message + chomskyRegexDetails(symbol.text));
+    }
+}
+
+void validateGlrTerminals(const Grammar& grammar, Diagnostics& diagnostics) {
+    const std::unique_ptr<glr_grammar_t, decltype(&glr_grammar_destroy)> scanner(
+        glr_grammar_create(), glr_grammar_destroy);
+    if (!scanner) throw std::runtime_error("cannot allocate libglr grammar");
+    const int terminal = glr_grammar_add_symbol(scanner.get(), GLR_SYMBOL_TERMINAL, "terminal");
+    if (terminal < 0) throw std::runtime_error("cannot add symbol to libglr grammar");
+    std::set<std::string_view> checked;
+    for (const auto& rule : grammar.rules)
+        for (const auto& symbol : rule.rhs)
+            if (symbol.kind == SymbolKind::regex && checked.insert(symbol.text).second)
+                validateGlrTerminal(scanner.get(), terminal, symbol, diagnostics);
+}
+
 void analyzeLibglr(const Grammar& grammar, Analysis& analysis, Diagnostics& diagnostics) {
     const std::unique_ptr<glr_grammar_t, decltype(&glr_grammar_destroy)> adapted(
         glr_grammar_create(), glr_grammar_destroy);
@@ -344,16 +346,11 @@ void analyzeLibglr(const Grammar& grammar, Analysis& analysis, Diagnostics& diag
                 rhs.push_back(glr_grammar_get_symbol(adapted.get(), nonterminals.at("nonterminal:" + symbol.text)));
                 continue;
             }
-            const auto name = terminalName(symbol);
+            const auto name = lrTerminalName(symbol);
             const bool newTerminal = terminals.find(name) == terminals.end();
             const int id = intern(terminals, name, GLR_SYMBOL_TERMINAL);
-            if (newTerminal && symbol.kind == SymbolKind::regex) {
-                char message[256]{};
-                if (glr_scannerless_set_pattern(adapted.get(), id, symbol.text.c_str(), message, sizeof(message)) != 0) {
-                    error(diagnostics, symbol.location, "invalid-regex",
-                          std::string("invalid libglr terminal regex: ") + message + chomskyRegexDetails(symbol.text));
-                }
-            }
+            if (newTerminal && symbol.kind == SymbolKind::regex)
+                validateGlrTerminal(adapted.get(), id, symbol, diagnostics);
             rhs.push_back(glr_grammar_get_symbol(adapted.get(), id));
         }
         if (glr_grammar_add_production(adapted.get(), nonterminals.at("nonterminal:" + rule.lhs),
@@ -375,21 +372,38 @@ void analyzeLibglr(const Grammar& grammar, Analysis& analysis, Diagnostics& diag
 } // namespace
 
 Analysis analyze(const Grammar& grammar, const Options& options, std::vector<Diagnostic>& diagnostics) {
-    auto settings = readSettings(grammar, options, diagnostics);
+    sdk::AlgorithmAnalysis sdkAnalysis;
+    return analyze(grammar, options, diagnostics, nullptr, sdkAnalysis);
+}
+
+Analysis analyze(const Grammar& grammar, const Options& options, std::vector<Diagnostic>& diagnostics,
+                 const sdk::Registry* registry, sdk::AlgorithmAnalysis& sdkAnalysis) {
+    auto settings = readSettings(grammar, options, diagnostics, registry);
     validateGrammar(grammar, settings, diagnostics);
     auto& analysis = settings.analysis;
     if (hasErrors(diagnostics)) return std::move(analysis);
 
     try {
-        if (analysis.backend == "libglr") analyzeLibglr(grammar, analysis, diagnostics);
-        else analyzeLiblr(grammar, analysis);
+        if (settings.sdkAlgorithm) {
+            if (analysis.backend == "libglr") validateGlrTerminals(grammar, diagnostics);
+            if (hasErrors(diagnostics)) return std::move(analysis);
+            if (!sdk::detail::invoke("algorithm", {analysis.algorithm, settings.algorithmLocation}, diagnostics, [&] {
+                    sdkAnalysis = settings.sdkAlgorithm->analyze(grammar, analysis, diagnostics);
+                })) return std::move(analysis);
+            analysis.states = sdkAnalysis.states;
+            analysis.conflicts = sdkAnalysis.conflicts;
+        } else if (analysis.backend == "libglr") {
+            analyzeLibglr(grammar, analysis, diagnostics);
+        } else {
+            analyzeLiblr(grammar, analysis);
+        }
     } catch (const std::exception& exception) {
         error(diagnostics, settings.startLocation, "backend-analysis",
               "cannot analyze grammar for " + analysis.backend + ": " + exception.what());
         return std::move(analysis);
     }
     if (!hasErrors(diagnostics) && settings.expected && *settings.expected != analysis.conflicts) {
-        const auto algorithm = analysis.backend == "portable" ? "lr1" : analysis.algorithm;
+        const auto algorithm = analysis.backend == "portable" && !settings.sdkAlgorithm ? "lr1" : analysis.algorithm;
         error(diagnostics, settings.expectLocation, "conflict-count",
               "%expect " + std::to_string(*settings.expected) + ", but " + algorithm + " analysis found " +
                   std::to_string(analysis.conflicts) + " conflicting action cells");

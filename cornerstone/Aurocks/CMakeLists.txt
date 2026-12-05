@@ -40,8 +40,9 @@ set_target_properties(aurocks_lua PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 add_library(aurocks_compiler STATIC
   src/Compiler.cpp src/Frontend.cpp src/Backend.cpp src/Emitter.cpp
-  src/LinkedEmitter.cpp src/Extensions.cpp)
+  src/LinkedEmitter.cpp src/Extensions.cpp src/Retarget.cpp SDK/Extensions.cpp)
 add_library(Aurocks::Compiler ALIAS aurocks_compiler)
+add_library(Aurocks::SDK ALIAS aurocks_compiler)
 target_compile_features(aurocks_compiler PUBLIC cxx_std_20)
 target_include_directories(aurocks_compiler PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include")
 target_include_directories(aurocks_compiler SYSTEM PRIVATE
@@ -64,13 +65,24 @@ target_include_directories(aurocks_fault_runtime SYSTEM PRIVATE "${AUROCKS_ROOT}
 libstone_warnings(aurocks_fault_runtime)
 
 if(LIBSTONE_BUILD_TOOLS)
-  add_executable(aurocks CLI/main.cpp)
+  add_executable(aurocks CLI/main.cpp CLI/Profiles.cpp)
+  target_compile_definitions(aurocks PRIVATE
+    AUROCKS_PROFILE_DIRECTORY="${CMAKE_CURRENT_SOURCE_DIR}/profiles")
   target_link_libraries(aurocks PRIVATE aurocks_compiler)
   libstone_warnings(aurocks)
+
+  add_executable(laurocks-ccamr lua/run.cpp)
+  target_compile_features(laurocks-ccamr PRIVATE cxx_std_17)
+  target_include_directories(laurocks-ccamr SYSTEM PRIVATE "${AUROCKS_ROOT}/headstone/CCAMR/include")
+  libstone_warnings(laurocks-ccamr)
 endif()
 
 if(LIBSTONE_BUILD_TESTS)
   enable_testing()
+  add_executable(aurocks_sdk_example SDK/example.cpp)
+  target_link_libraries(aurocks_sdk_example PRIVATE Aurocks::SDK)
+  libstone_warnings(aurocks_sdk_example)
+  add_test(NAME aurocks.sdk COMMAND aurocks_sdk_example)
   add_executable(aurocks_c_api_test tests/c_api.c)
   target_link_libraries(aurocks_c_api_test PRIVATE aurocks_compiler)
   add_test(NAME aurocks.c_api COMMAND aurocks_c_api_test)
@@ -82,6 +94,22 @@ if(LIBSTONE_BUILD_TESTS)
     add_test(NAME aurocks.integration COMMAND "${Python3_EXECUTABLE}"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/integration.py" "$<TARGET_FILE:aurocks>"
       "${CMAKE_C_COMPILER}")
+    add_test(NAME aurocks.ccamr_lua COMMAND "${Python3_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/examples/ccamr/test.py" "$<TARGET_FILE:laurocks-ccamr>"
+      "$<TARGET_FILE:aurocks>" "${CMAKE_C_COMPILER}")
+    if(UNIX)
+      find_program(AUROCKS_M4 NAMES m4)
+      if(AUROCKS_M4)
+        execute_process(COMMAND "${AUROCKS_M4}" --version OUTPUT_VARIABLE m4_version
+                        ERROR_QUIET)
+        if(m4_version MATCHES "GNU M4")
+          add_test(NAME aurocks.retarget COMMAND "${Python3_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/retarget.py" "$<TARGET_FILE:aurocks>"
+            "${AUROCKS_M4}" "${CMAKE_CURRENT_SOURCE_DIR}/profiles"
+            "${CMAKE_C_COMPILER}" "${CMAKE_CXX_COMPILER}")
+        endif()
+      endif()
+    endif()
     set(fault_parsers)
     foreach(backend portable liblr libglr)
       set(fault_case "${CMAKE_CURRENT_BINARY_DIR}/faults_${backend}.c")

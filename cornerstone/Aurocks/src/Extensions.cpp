@@ -1,5 +1,6 @@
 #include "aurocks/Compiler.hpp"
 
+#include "../SDK/Pipeline.hpp"
 #include "DiagnosticsEngine.hpp"
 
 extern "C" {
@@ -484,6 +485,11 @@ bool executeLua(LuaInvocation& call, Location location, std::vector<Diagnostic>&
 } // namespace
 
 void applyExtensions(Grammar& grammar, Options& options, std::vector<Diagnostic>& diagnostics) {
+    applyExtensions(grammar, options, diagnostics, {});
+}
+
+void applyExtensions(Grammar& grammar, Options& options, std::vector<Diagnostic>& diagnostics,
+                     std::string_view nativeRewriter) {
     const Directive* rewriter = nullptr;
     const Directive* disambiguator = nullptr;
     bool valid = true;
@@ -495,7 +501,8 @@ void applyExtensions(Grammar& grammar, Options& options, std::vector<Diagnostic>
                 continue;
             }
             rewriter = &directive;
-            if (directive.value != "lua" && directive.value != "none") {
+            if (directive.value != "lua" && directive.value != "none" &&
+                (nativeRewriter.empty() || nativeRewriter != directive.value)) {
                 report(diagnostics, directive.location, "unsupported-rewriter", "expected %rewriter lua or %rewriter none; other rewriters are unsupported");
                 valid = false;
             } else if (directive.value == "lua" && !options.lua_source) {

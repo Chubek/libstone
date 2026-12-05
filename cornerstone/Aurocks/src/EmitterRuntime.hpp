@@ -212,12 +212,37 @@ static void aurocks_predict(aurocks_parser *p, size_t end, size_t nt) {
         aurocks_record(p, end, aurocks_production_ids[i], 0, end, 0, 0);
 }
 
-static size_t aurocks_scan(aurocks_parser *p, const aurocks_symbol *s, size_t at) {
+struct aurocks_scan_match {
+    size_t state, start, end, work;
+};
+
+struct aurocks_scan_cache {
+    struct aurocks_scan_match slots[64];
+};
+
+static size_t aurocks_scan(aurocks_parser *p, const aurocks_symbol *s, size_t at,
+                           struct aurocks_scan_cache *cache) {
     if (s->kind == 3) return at; /* Explicit %empty, if present. */
     at = aurocks_skip(p, at);
     if (at > p->furthest) p->furthest = at;
     if (s->kind == 2) {
-        const size_t end = aurocks_rx_match(p, s->id, at);
+        const size_t count = sizeof cache->slots / sizeof cache->slots[0];
+        struct aurocks_scan_match *match = &cache->slots[((s->id * 97u) ^ at) % count];
+        const size_t work = p->work;
+        size_t end;
+        /* Charge exactly what the original match took. If the remaining
+         * budget cannot cover it, let the matcher stop at the usual limit. */
+        if (match->work && match->state == s->id && match->start == at &&
+            work <= AUROCKS_WORK_LIMIT && match->work <= AUROCKS_WORK_LIMIT - work) {
+            end = match->end;
+            p->work += match->work;
+        } else {
+            end = aurocks_rx_match(p, s->id, at);
+            if (!p->failed) {
+                const struct aurocks_scan_match cached = {s->id, at, end, p->work - work};
+                *match = cached;
+            }
+        }
         return end == at ? (size_t)-1 : end;
     }
     if (s->length <= p->length - at && !memcmp(p->input + at, s->literal, s->length))
@@ -226,6 +251,7 @@ static size_t aurocks_scan(aurocks_parser *p, const aurocks_symbol *s, size_t at
 }
 
 static void aurocks_recognize(aurocks_parser *p) {
+    struct aurocks_scan_cache cache = {0};
     size_t at, id;
     aurocks_predict(p, 0, aurocks_start);
     for (at = 0; at <= p->length && !p->failed; ++at) {
@@ -264,7 +290,7 @@ static void aurocks_recognize(aurocks_parser *p) {
                             id > p->items[nullable].waited_through && !p->failed)
                             aurocks_record(p, at, x.rule, x.dot + 1, x.origin, id, nullable);
                     } else {
-                        const size_t end = aurocks_scan(p, s, at);
+                        const size_t end = aurocks_scan(p, s, at, &cache);
                         if (end != (size_t)-1)
                             aurocks_record(p, end, x.rule, x.dot + 1, x.origin, id, 0);
                     }

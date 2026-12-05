@@ -35,8 +35,11 @@ To build in-tree, enable `LIBSTONE_BUILD_AUROCKS` in the root CMake project.
 | `-h`, `--help` | Print usage. |
 | `-V`, `--version` | Print the native generator version. |
 | `-e NAME`, `--entrypoint NAME` | Add a public parser entry point with the given name. |
-| `-o FILE`, `--output FILE` | Write generated C to a file instead of stdout. Use `-` for stdout. |
+| `-o FILE`, `--output FILE` | Write output to a file instead of stdout. Use `-` for stdout. |
 | `--check` | Report the selected backend, algorithm, disambiguator, state count, and conflict count instead of writing C. |
+| `--emit-m4` | Write an m4 document for expansion with a target profile. |
+| `-P NAME`, `--profile NAME` | Expand the document through `NAME.m4` with GNU m4 and write the target source. |
+| `-I DIR`, `--profile-dir DIR` | Look for the selected profile in `DIR`. |
 | `--backend NAME` | Select a backend. |
 | `--algorithm NAME` | Select the parser analysis algorithm. |
 | `--disambiguator NAME` | Select the ambiguity resolution policy. |
@@ -91,6 +94,56 @@ the pointer. The generated source also includes the 35 legacy
 See [`tests/expression.g`](tests/expression.g)
 and [`tests/json.g`](tests/json.g) for executable examples.
 
+## m4 target profiles
+
+The optional m4 path reads the same `.g` syntax. For example:
+
+```text
+%start sum
+%skip /[[:space:]]+/
+sum: sum '+' /[0-9]+/ | /[0-9]+/ ;
+```
+
+```sh
+aurocks -P Python sum.g -o parser.py
+aurocks --emit-m4 sum.g -o sum.m4
+m4 -P cornerstone/Aurocks/profiles/Go.m4 sum.m4 > parser.go
+```
+
+| Profile | Generated API |
+| --- | --- |
+| `C` | The same C99 source and parser entry points as a direct `aurocks` invocation. |
+| `GLR-C` | `aurock_parse`, with optional rule and leaf function pointers. |
+| `C++` | `aurocks::Parser` with `std::function` callbacks. |
+| `Go` | `Parser.Parse([]byte)`, with optional `RuleAction` and `LeafAction` function fields. |
+| `Pascal` | `AurockParse`, with optional `AurockRule` and `AurockLeaf` functions. Save as `AurockParser.pas`. |
+| `Python` | `Parser(rule_action=None, leaf_action=None).parse(text)`. |
+
+`C` supports inline C, `%fault`, custom entry points, and the same backends
+and policies as direct C generation. The callback profiles take semantics
+from callbacks and report whether the input was accepted, its tree count
+(saturating at one billion), and the value of one selected tree. Rule
+callbacks receive a one-based production alternative number and its child
+values. Leaf callbacks receive a zero-based terminal number and the
+matched bytes. Terminals are numbered in first-use order, with literals
+and regexes having separate identities.
+
+The callback profiles explore all positive matching prefixes, and use
+greedy `%skip` between terminals and at the input boundaries. They support
+the portable byte regex syntax except anchors, word boundaries, and
+terminals that can match empty input; use `%empty` for empty productions.
+They require `portable` or `liblr` analysis and the default ambiguity
+policy, with no production ranking, inline C, `%fault`, or custom C entry
+point. `portable` produces LR(1) tables for callback profiles. An
+unsupported feature fails expansion before the CLI writes its destination.
+
+Custom profiles use GNU `m4 -P`, set `@@` as the quote delimiter, and
+define `AUROCK_EMIT` to consume the document. Set `AUROCK_CALLBACK_PROFILE`
+if your profile needs the numeric LR and DFA data. The versioned table
+format uses decimal numbers and byte lists; see
+[`profiles/README.md`](profiles/README.md). `aurocks/Retarget.hpp` exposes
+`aurocks::compile_m4` for in-process document generation.
+
 ## Backends and embedding
 
 | Backend | Algorithms | Generated runtime |
@@ -137,6 +190,12 @@ and diagnostics; pointers returned by its accessors are borrowed until
 
 ## Extensions
 
+Use the [native C++ SDK](SDK/README.md) to register directives, grammar
+rewriters, processors, lexers, parsing algorithms, and disambiguators.
+To author a `.g` grammar in CCAMR Lua, write diagnostic companions, or
+synthesize code with `laurocks.gprintf`, see the
+[CCAMR Lua workflow](examples/ccamr/README.md).
+
 Supply Lua source at generation time with `--lua FILE` (or as source text
 through the embedding API). Grammar text cannot load a script. The
 `laurocks` API provides:
@@ -177,6 +236,11 @@ module loading.
 The sandbox applies only to Lua. C prologues, actions, and epilogues are
 emitted as native code; only compile and run generated parsers from
 grammars you trust.
+
+For grammars authored in CCAMR Lua, see the
+[CCAMR authoring example](examples/ccamr/README.md). It uses `laurocks` grammar
+writers and `laurocks.gprintf` to generate `.g` text and an optional C99
+diagnostic companion.
 
 ## Runtime fault rules
 

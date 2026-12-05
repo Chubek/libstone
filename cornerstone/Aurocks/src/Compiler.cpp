@@ -1,9 +1,14 @@
 #include "aurocks/API.h"
 #include "aurocks/Compiler.hpp"
+#include "aurocks/Retarget.hpp"
+
+#include "../SDK/Pipeline.hpp"
 #include "Emitter.hpp"
+#include "Retarget.hpp"
 
 #include <algorithm>
 #include <memory>
+#include <utility>
 
 namespace aurocks {
 namespace {
@@ -99,7 +104,12 @@ bool Result::ok() const {
                         [](const auto& diagnostic) { return diagnostic.severity == Severity::error; });
 }
 
-Result compile(std::string_view source, const Options& options) {
+namespace {
+
+using Emitter = decltype(&detail::emit);
+
+Result compileImpl(std::string_view source, const Options& options, Emitter emitter,
+                   const sdk::Registry* registry = nullptr) {
     Result result;
     if (const auto nul = source.find('\0'); nul != std::string_view::npos) {
         Location location;
@@ -117,12 +127,34 @@ Result compile(std::string_view source, const Options& options) {
         return result;
     }
     auto grammar = detail::parse(source, result.diagnostics);
+    sdk::detail::Selection nativeRewriter;
+    std::string lexerSource;
+    if (registry) {
+        if (result.ok()) sdk::detail::applyDirectives(grammar, *registry, result.diagnostics);
+        if (result.ok()) nativeRewriter = sdk::detail::applyRewriter(grammar, *registry, result.diagnostics);
+        if (result.ok()) sdk::detail::applyProcessors(grammar, *registry, result.diagnostics);
+        if (result.ok()) lexerSource = sdk::detail::applyLexer(grammar, *registry, result.diagnostics);
+        if (result.ok()) sdk::detail::validateGrammarEdits(grammar, result.diagnostics);
+        // Fault descriptors are derived from the declarations by the compiler.
+        grammar.faults.clear();
+    }
     if (result.ok())
         detail::compileFaultRules(grammar, result.diagnostics);
 
     auto effective = options;
     if (result.ok())
-        detail::applyExtensions(grammar, effective, result.diagnostics);
+        detail::applyExtensions(grammar, effective, result.diagnostics, nativeRewriter.name);
+
+    sdk::detail::Selection nativeDisambiguator;
+    std::string disambiguatorSource;
+    if (registry && result.ok()) {
+        auto selection = sdk::detail::selectDisambiguator(grammar, effective);
+        if (const auto* callback = registry->disambiguator(selection.name)) {
+            nativeDisambiguator = std::move(selection);
+            disambiguatorSource = sdk::detail::applyDisambiguator(grammar, *callback, nativeDisambiguator,
+                                                                   effective, result.diagnostics);
+        }
+    }
     if (result.ok()) {
         const auto canonical = "parse_" + grammar.start;
         if (effective.entrypoint == "main" ||
@@ -137,17 +169,38 @@ Result compile(std::string_view source, const Options& options) {
             (effective.backend.empty() && profile != grammar.directives.end() && profile->value == "libglr"))
             preparePatterns(grammar, result.diagnostics);
     }
+    sdk::AlgorithmAnalysis sdkAnalysis;
     if (result.ok())
-        result.analysis = detail::analyze(grammar, effective, result.diagnostics);
+        result.analysis = detail::analyze(grammar, effective, result.diagnostics, registry, sdkAnalysis);
     if (result.ok()) {
-        if (effective.check_only)
+        if (registry) {
+            sdk::detail::generate(grammar, effective, *registry, sdkAnalysis, lexerSource,
+                                  disambiguatorSource, result);
+        } else if (effective.check_only) {
             detail::validateEmission(grammar, result.analysis, effective.entrypoint, result.diagnostics);
-        else
-            result.source = detail::emit(grammar, result.analysis, effective.entrypoint, result.diagnostics);
+        } else {
+            result.source = emitter(grammar, result.analysis, effective.entrypoint, result.diagnostics);
+        }
     }
+    if (!nativeDisambiguator.name.empty() && !result.analysis.disambiguator.empty())
+        result.analysis.disambiguator = std::move(nativeDisambiguator.name);
     if (!result.ok())
         result.source.clear();
     return result;
+}
+
+} // namespace
+
+Result compile(std::string_view source, const Options& options) {
+    return compileImpl(source, options, detail::emit);
+}
+
+Result compile_m4(std::string_view source, const Options& options) {
+    return compileImpl(source, options, detail::emitM4);
+}
+
+Result sdk::compile(std::string_view source, const Registry& registry, const Options& options) {
+    return compileImpl(source, options, aurocks::detail::emit, &registry);
 }
 
 } // namespace aurocks

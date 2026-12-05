@@ -86,6 +86,94 @@ def test(binary, cc, cwd):
             cli("--backend", "libglr", "--check", offsets, status=1).stderr,
             "linked backend accepted an action depending on an unavailable offset")
 
+    scannerless = cwd / "scannerless.g"
+    scannerless.write_text(
+        "%{\nstatic int keyword, identifier, actions;\n%}\n"
+        "%start entry\n%skip /[ ]+/\n"
+        "entry: /[0-9]+/ '2' { ++actions; }\n"
+        "     | 'if' { ++actions; $$ = &keyword; }\n"
+        "     | /[a-z]+/ { ++actions; $$ = &identifier; };\n"
+        "%%\n"
+        "int main(int argc, char **argv) {\n"
+        "    const char *split = \" 12\";\n"
+        "    const char *tie = \" if\";\n"
+        "    (void)argv;\n"
+        "    if (yyparse(split) || yyparse_error() != split + 3 || actions) return 1;\n"
+        "    if (yyparse(\" ifx\") != &identifier || yyparse_error() || actions != 1) return 2;\n"
+        "    actions = 0;\n"
+        "    void *result = yyparse(tie);\n"
+        "    if (argc > 1) return result || yyparse_error() != tie + 3 || actions;\n"
+        "    return result != &keyword || yyparse_error() || actions != 1;\n"
+        "}\n",
+        encoding="ascii",
+    )
+    for backend in ("portable", "liblr"):
+        scannerless_c = cwd / f"scannerless-{backend}.c"
+        scannerless_c.write_bytes(cli("--backend", backend, scannerless).stdout)
+        compile_and_run(scannerless_c)
+        scannerless_c.write_bytes(
+            cli("--backend", backend, "--disambiguator", "error", scannerless).stdout
+        )
+        compile_and_run(scannerless_c, "reject")
+
+    scan_cache = cwd / "scan-cache.g"
+    scan_cache.write_text(
+        r"""%{
+static int accepted;
+%}
+%start entry
+%skip /[ ]+/
+entry: /[a-z]+/ '!' {
+          if ($OFFSET == 2 && strcmp($1, "abc") == 0) $$ = &accepted;
+          aurocks_free($1);
+      }
+     | /[a-z]+/ '?'
+     | /[0-9]+/ '!';
+%%
+static int check_scan(size_t rhs, size_t expected) {
+    aurocks_parser parser = {0};
+    struct aurocks_scan_cache cache = {0};
+    size_t layout[7] = {0};
+    const aurocks_symbol *symbol = &aurocks_rhs[rhs];
+    parser.input = "  abc!";
+    parser.length = 6;
+    parser.layout = layout;
+
+    size_t start = aurocks_skip(&parser, 0), before = parser.work;
+    if (start != 2 || aurocks_rx_match(&parser, symbol->id, start) != expected) return 1;
+    size_t cost = parser.work - before;
+    before = parser.work;
+    if (aurocks_scan(&parser, symbol, 0, &cache) != expected || parser.work != before + cost)
+        return 2;
+
+    size_t epoch = parser.rx_epoch;
+    parser.work = AUROCKS_WORK_LIMIT - cost;
+    if (aurocks_scan(&parser, symbol, 0, &cache) != expected ||
+        parser.failed || parser.work != AUROCKS_WORK_LIMIT || parser.rx_epoch != epoch)
+        return 3;
+
+    parser.work = AUROCKS_WORK_LIMIT - cost + 1;
+    if (aurocks_scan(&parser, symbol, 0, &cache) != (size_t)-1 ||
+        !parser.failed || parser.work != AUROCKS_WORK_LIMIT + 1 || parser.rx_epoch == epoch)
+        return 4;
+    return 0;
+}
+
+int main(void) {
+    if (yyparse("  abc!") != &accepted || yyparse_error()) return 1;
+    int status = check_scan(aurocks_rules[0].offset, 5);
+    if (status) return 10 + status;
+    status = check_scan(aurocks_rules[2].offset, (size_t)-1);
+    if (status) return 20 + status;
+    return 0;
+}
+""",
+        encoding="ascii",
+    )
+    scan_cache_c = cwd / "scan-cache.c"
+    scan_cache_c.write_bytes(cli(scan_cache).stdout)
+    compile_and_run(scan_cache_c)
+
     invalid_regex = cwd / "invalid-regex.g"
     for body in ("entry: /a{1025}/;\n", "%skip /a{1025}/\nentry: 'a';\n"):
         invalid_regex.write_text("%start entry\n" + body, encoding="ascii")

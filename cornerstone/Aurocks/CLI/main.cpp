@@ -1,5 +1,7 @@
-#include "aurocks/Compiler.hpp"
+#include "Profiles.hpp"
+#include "aurocks/Retarget.hpp"
 
+#include <algorithm>
 #include <fstream>
 #include <iostream>
 #include <sstream>
@@ -10,10 +12,13 @@ namespace {
 
 void usage(std::ostream& out, const char* program) {
     out << "Usage: " << program << " [options] grammar.g\n"
-        << "Generate a scannerless C99 parser (standard output by default).\n\n"
+        << "Generate a scannerless parser (C99 to standard output by default).\n\n"
         << "  -e, --entrypoint NAME   Add a named parser entry point\n"
-        << "  -o, --output FILE       Write C source to FILE ('-' for standard output)\n"
-        << "      --check             Check and report analysis without writing C source\n"
+        << "  -o, --output FILE       Write output to FILE ('-' for standard output)\n"
+        << "      --check             Check and report analysis without generating output\n"
+        << "      --emit-m4           Write a document for separate GNU m4 expansion\n"
+        << "  -P, --profile NAME      Expand through NAME.m4 using GNU m4\n"
+        << "  -I, --profile-dir DIR   Look for the selected m4 profile in DIR\n"
         << "      --backend NAME      Select the backend\n"
         << "      --algorithm NAME    Select the parser analysis algorithm\n"
         << "      --disambiguator NAME  Select the disambiguation policy\n"
@@ -47,7 +52,7 @@ bool writeSource(const std::string& path, const std::string& text) {
         std::cout << text << std::flush;
         if (std::cout)
             return true;
-        std::cerr << "stdout: error: cannot write C source\n";
+        std::cerr << "stdout: error: cannot write output\n";
         return false;
     }
     std::ofstream output(path, std::ios::binary);
@@ -58,7 +63,7 @@ bool writeSource(const std::string& path, const std::string& text) {
     output << text;
     output.close();
     if (!output) {
-        std::cerr << path << ": error: cannot write C source\n";
+        std::cerr << path << ": error: cannot write output\n";
         return false;
     }
     return true;
@@ -71,7 +76,8 @@ int main(int argc, char** argv) {
     std::string grammarPath;
     std::string outputPath;
     std::string luaPath;
-    bool positionalOnly = false;
+    std::string m4Profile, profileDirectory;
+    bool positionalOnly = false, emitM4 = false;
     auto usageError = [&](std::string_view message) {
         std::cerr << argv[0] << ": " << message << "\n"
                   << "Use --help for usage.\n";
@@ -99,6 +105,10 @@ int main(int argc, char** argv) {
                 options.check_only = true;
                 continue;
             }
+            if (arg == "--emit-m4") {
+                emitM4 = true;
+                continue;
+            }
             if (arg == "--no-strpool")
                 continue;
             if (name == "--strpool" || name == "--poolfile")
@@ -121,6 +131,10 @@ int main(int argc, char** argv) {
                 value = &options.disambiguator;
             else if (name == "--lua")
                 value = &luaPath;
+            else if (name == "-P" || name == "--profile")
+                value = &m4Profile;
+            else if (name == "-I" || name == "--profile-dir")
+                value = &profileDirectory;
             else
                 return usageError("unknown option '" + std::string(arg) + "'");
 
@@ -142,6 +156,17 @@ int main(int argc, char** argv) {
     }
     if (grammarPath.empty())
         return usageError("expected a grammar input file");
+    if (!m4Profile.empty() && !std::all_of(m4Profile.begin(), m4Profile.end(), [](char c) {
+            return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+                   (c >= '0' && c <= '9') || c == '_' || c == '-' || c == '+';
+        }))
+        return usageError("profile name must contain only letters, digits, '_', '-', or '+'");
+    if (!profileDirectory.empty() && m4Profile.empty())
+        return usageError("--profile-dir requires --profile");
+    if (emitM4 && !m4Profile.empty())
+        return usageError("--emit-m4 and --profile are mutually exclusive");
+    if (options.check_only && (emitM4 || !m4Profile.empty()))
+        return usageError("--check cannot be combined with --emit-m4 or --profile");
 
     std::string grammar;
     if (!readFile(grammarPath, grammar))
@@ -149,7 +174,8 @@ int main(int argc, char** argv) {
     if (!luaPath.empty() && !readFile(luaPath, options.lua_source.emplace()))
         return 1;
 
-    const auto result = aurocks::compile(grammar, options);
+    const auto result = emitM4 || !m4Profile.empty() ? aurocks::compile_m4(grammar, options)
+                                                    : aurocks::compile(grammar, options);
     for (const auto& diagnostic : result.diagnostics) {
         std::cerr << grammarPath << ':' << diagnostic.location.line << ':'
                   << diagnostic.location.column << ": "
@@ -167,5 +193,11 @@ int main(int argc, char** argv) {
                   << " conflicts=" << analysis.conflicts << '\n' << std::flush;
         return std::cout ? 0 : 1;
     }
-    return writeSource(outputPath, result.source) ? 0 : 1;
+    if (m4Profile.empty())
+        return writeSource(outputPath, result.source) ? 0 : 1;
+    if (profileDirectory.empty())
+        profileDirectory = AUROCKS_PROFILE_DIRECTORY;
+    std::string expanded;
+    return aurocks::cli::expandProfile(m4Profile, profileDirectory, result.source, expanded) &&
+           writeSource(outputPath, expanded) ? 0 : 1;
 }
