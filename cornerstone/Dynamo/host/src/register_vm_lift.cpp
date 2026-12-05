@@ -13,6 +13,8 @@ namespace {
 
 namespace ir = firestone::ir;
 using Registers = std::set<std::size_t>;
+using RegisterKinds = std::map<std::size_t, unsigned>;
+constexpr unsigned integer_kind = 1, boolean_kind = 2;
 
 struct Binding {
     std::string name, type;
@@ -33,9 +35,14 @@ RegisterVmLiftResult refuse(std::string code, std::string message,
 class Lifter {
 public:
     Lifter(const RegisterVmProgram &program, const RegisterVmProfile &profile)
-        : source_(program) {
+        : source_(program), instructions_(program.instructions), first_cell_(profile.register_count) {
         for (const auto &[name, semantics] : profile.semantics)
             semantics_.emplace(name, semantics);
+        for (auto &inst : instructions_) {
+            const auto &semantics = semantics_.at(inst.op);
+            if (semantics == "i64.cell.load") inst.arguments = {first_cell_ + *inst.cell};
+            if (semantics == "i64.cell.store") inst.destination = first_cell_ + *inst.cell;
+        }
     }
 
     RegisterVmLiftResult run(const Model &register_model, const Model &ssa_model) {
@@ -43,10 +50,12 @@ public:
             return refuse("lift.model", "lifting requires a graphical SSA target model");
         build_cfg();
         std::vector<ir::BlockId> order;
+        bool cyclic = false;
         try {
             order = cfg_.graph().topological_order();
         } catch (const std::logic_error &) {
-            return refuse("lift.cycle", "reachable loops are not supported by bounded register lifting");
+            cyclic = true;
+            order = cfg_.blocks();
         }
         if (ranges_.size() > 256)
             return refuse("lift.limit", "lifted SSA exceeds the limit of 256 blocks");
@@ -61,7 +70,7 @@ public:
             [&](ir::BlockId block, Registers state) {
                 const auto range = ranges_[block];
                 for (auto pc = range.end; pc-- > range.begin;) {
-                    const auto &inst = source_.instructions[pc];
+                    const auto &inst = instructions_[pc];
                     if (inst.destination) state.erase(*inst.destination);
                     state.insert(inst.arguments.begin(), inst.arguments.end());
                 }
@@ -70,9 +79,28 @@ public:
         if (!live.converged)
             return refuse("lift.limit", "live-register analysis exceeded its evaluation budget");
 
+        const auto vm_budget = cyclic ? ssa_evaluation_step_cap : source_.instructions.size();
+        const auto vm = check_register_vm_program(register_model, source_, vm_budget);
+        if (vm.status != VmProgramStatus::returned && cyclic) {
+            RegisterVmLiftResult result;
+            result.diagnostics = vm.diagnostics;
+            result.diagnostics.push_back({"lift.cycle", "cyclic VM did not return within the execution budget",
+                                          std::nullopt});
+            return result;
+        }
+        ir::DataflowResult<RegisterKinds> kinds;
+        if (cyclic) {
+            if (!cfg_.predecessors(cfg_.entry()).empty())
+                return refuse("lift.cycle", "a cyclic lift cannot branch to the SSA entry", 0);
+            kinds = infer_kinds();
+            if (!kinds.converged)
+                return refuse("lift.limit", "register-kind analysis exceeded its evaluation budget");
+        }
+
         SsaProgram output{ssa_model.name(), label(cfg_.entry()), {}, {}};
         for (auto block : cfg_.blocks()) output.blocks.push_back({label(block), {}});
         std::vector<Bindings> outgoing(ranges_.size());
+        std::vector<std::vector<std::size_t>> pending_phis(ranges_.size());
         std::size_t records = 0;
         for (auto block : order) {
             auto &instructions = output.blocks[block].instructions;
@@ -80,8 +108,31 @@ public:
             Bindings current;
             const auto predecessors = cfg_.predecessors(block);
             for (auto reg : live.in.at(block)) {
-                if (predecessors.empty())
-                    return refuse("lift.assignment", "live entry register is unassigned", range.begin);
+                if (predecessors.empty()) {
+                    if (reg < first_cell_)
+                        return refuse("lift.assignment", "live entry register is unassigned", range.begin);
+                    const auto cell = reg - first_cell_;
+                    const auto name = "cell" + std::to_string(cell);
+                    current.emplace(reg, Binding{name, "i64"});
+                    instructions.push_back({"const", name, "i64", {{source_.memory.at(cell), "i64"}}, {}, {}});
+                    continue;
+                }
+                auto phi_name = "p" + std::to_string(range.begin) + "r" + std::to_string(reg);
+                if (cyclic) {
+                    // Loop predecessors may be emitted later. Their value
+                    // kinds are known from the forward dataflow fixed point.
+                    const auto &entry_kinds = kinds.in.at(block);
+                    const auto found = entry_kinds.find(reg);
+                    if (found == entry_kinds.end() ||
+                        (found->second != integer_kind && found->second != boolean_kind))
+                        return refuse("lift.type", "live register " + std::to_string(reg) +
+                                      " has incompatible kinds at a join", range.begin);
+                    const std::string type = found->second == boolean_kind ? "i1" : "i64";
+                    current.emplace(reg, Binding{phi_name, type});
+                    instructions.push_back({"phi", std::move(phi_name), type, {}, {}, {}});
+                    pending_phis[block].push_back(reg);
+                    continue;
+                }
                 std::vector<SsaIncoming> incoming;
                 std::optional<Binding> first;
                 bool differs = false;
@@ -100,7 +151,7 @@ public:
                 if (differs) {
                     SsaInstruction phi;
                     phi.op = "phi";
-                    phi.result = "p" + std::to_string(range.begin) + "r" + std::to_string(reg);
+                    phi.result = std::move(phi_name);
                     phi.type = first->type;
                     phi.incoming = std::move(incoming);
                     current.emplace(reg, Binding{*phi.result, *phi.type});
@@ -110,7 +161,7 @@ public:
                 }
             }
             for (auto pc = range.begin; pc < range.end; ++pc) {
-                const auto &source = source_.instructions[pc];
+                const auto &source = instructions_[pc];
                 const auto &semantics = bound(pc);
                 SsaInstruction inst;
                 std::vector<std::string> types;
@@ -134,6 +185,7 @@ public:
                     inst.args.push_back({*source.immediate, "i64"});
                 } else if (semantics == "i64.add.checked") inst.op = "add";
                 else if (semantics == "i64.sub.checked") inst.op = "sub";
+                else if (semantics == "i64.cell.load" || semantics == "i64.cell.store") inst.op = "copy";
                 else if (equality) inst.op = "eq";
                 else if (semantics == "i64.return") inst.op = "ret";
                 else {
@@ -163,6 +215,20 @@ public:
                 return refuse("lift.limit", "lifted SSA exceeds the limit of 4096 instructions");
             outgoing[block] = std::move(current);
         }
+        for (auto block : order) {
+            const auto &registers = pending_phis[block];
+            if (registers.empty()) continue;
+            const auto predecessors = cfg_.predecessors(block);
+            for (std::size_t i = 0; i < registers.size(); ++i) {
+                auto &phi = output.blocks[block].instructions[i];
+                for (auto predecessor : predecessors) {
+                    const auto found = outgoing[predecessor].find(registers[i]);
+                    if (found == outgoing[predecessor].end() || found->second.type != *phi.type)
+                        return refuse("lift.assignment", "invalid loop phi input", ranges_[block].begin);
+                    phi.incoming.push_back({label(predecessor), {found->second.name, {}}});
+                }
+            }
+        }
 
         RegisterVmLiftResult result;
         result.ssa_diagnostics = verify_ssa_program(ssa_model, output);
@@ -170,13 +236,12 @@ public:
             result.diagnostics.push_back({"lift.ssa", "lifted program failed SSA verification", std::nullopt});
             return result;
         }
-        const auto vm = check_register_vm_program(register_model, source_, source_.instructions.size());
         if (vm.status != VmProgramStatus::returned) {
             result.diagnostics = vm.diagnostics;
             result.diagnostics.push_back({"lift.execution", "checked VM did not return; no lift is emitted", std::nullopt});
             return result;
         }
-        const auto ssa = evaluate_ssa_program(ssa_model, output, {}, records);
+        const auto ssa = evaluate_ssa_program(ssa_model, output, {}, cyclic ? ssa_evaluation_step_cap : records);
         if (ssa.status != SsaEvaluationStatus::returned || !ssa.result || ssa.result->width != 64 ||
             ssa.result->bits != static_cast<std::uint64_t>(*vm.value))
             return refuse("lift.differential", "VM and lifted SSA did not return the same concrete i64 value");
@@ -188,6 +253,27 @@ public:
     }
 
 private:
+    ir::DataflowResult<RegisterKinds> infer_kinds() const {
+        RegisterKinds initial;
+        for (std::size_t cell = 0; cell < source_.memory.size(); ++cell)
+            initial.emplace(first_cell_ + cell, integer_kind);
+        return ir::solve_dataflow<RegisterKinds>(cfg_, {},
+            [](const std::vector<RegisterKinds> &states) {
+                RegisterKinds joined;
+                for (const auto &state : states)
+                    for (const auto &[reg, bits] : state) joined[reg] |= bits;
+                return joined;
+            },
+            [&](ir::BlockId block, RegisterKinds state) {
+                const auto range = ranges_[block];
+                for (auto pc = range.begin; pc < range.end; ++pc) {
+                    const auto destination = instructions_[pc].destination;
+                    if (destination) state[*destination] = bound(pc) == "eq" ? boolean_kind : integer_kind;
+                }
+                return state;
+            }, {{cfg_.entry(), std::move(initial)}});
+    }
+
     const std::string &bound(std::size_t pc) const { return semantics_.at(source_.instructions[pc].op); }
     bool control(std::size_t pc) const {
         const auto &semantics = bound(pc);
@@ -233,6 +319,8 @@ private:
     }
 
     const RegisterVmProgram &source_;
+    std::vector<RegisterVmOperation> instructions_;
+    const std::size_t first_cell_;
     std::map<std::string, std::string> semantics_;
     ir::ControlFlowGraph cfg_;
     std::vector<Range> ranges_;
@@ -250,17 +338,19 @@ RegisterVmLiftResult lift_register_vm_program(const Model &register_model, const
         result.diagnostics = checked.diagnostics;
         return result;
     }
-    // The existing scalar lift has no memory or interprocedural model. Refuse
-    // these extensions before constructing its CFG, even if they are unused.
-    if (!program.memory.empty() || !program.functions.empty())
-        return refuse("lift.unsupported", "VM memory and functions are outside bounded scalar lifting");
-    for (const auto &inst : program.instructions) {
-        for (const auto &[name, semantics] : register_model.register_vm_profile()->semantics)
-            if (name == inst.op && (semantics == "i64.cell.load" || semantics == "i64.cell.store" ||
-                                    semantics == "i64.call"))
-                return refuse("lift.unsupported", "VM memory and calls are outside bounded scalar lifting");
+    // Closed cells have no escaping handles or external observers. Treat
+    // them as additional virtual registers only when there are no callees
+    // sharing their state.
+    const auto &profile = *register_model.register_vm_profile();
+    for (std::size_t pc = 0; pc < program.instructions.size(); ++pc) {
+        const auto bound = std::ranges::find(profile.semantics, program.instructions[pc].op,
+                                             &std::pair<std::string, std::string>::first);
+        if (bound != profile.semantics.end() && bound->second == "i64.call")
+            return refuse("lift.unsupported", "calls are outside register-to-SSA lifting", pc);
     }
-    return Lifter(program, *register_model.register_vm_profile()).run(register_model, ssa_model);
+    if (!program.functions.empty())
+        return refuse("lift.unsupported", "function declarations are outside register-to-SSA lifting");
+    return Lifter(program, profile).run(register_model, ssa_model);
 }
 
 } // namespace dynamo

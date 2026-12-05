@@ -213,8 +213,28 @@ void run(const fs::path &example) {
         check(!result.program && !result.checked_return, "memory/calls were lifted to SSA");
     }
     auto lift = lift_register_vm_program(model, source, ssa);
-    check(lift.status == RegisterVmLiftStatus::refused && lift.diagnostics[0].code == "lift.unsupported",
-          "memory/call lift must be explicitly refused");
+    check(lift.status == RegisterVmLiftStatus::refused && lift.diagnostics[0].code == "lift.unsupported" &&
+          lift.diagnostics[0].instruction == 1, "call lift must be refused at the source offset");
+    program = parse_register_vm_program(R"({"protocol":"dynamo.register-program.v1","ir":"cellvm",
+      "memory":[9],"instructions":[
+        {"op":"load","cell":0,"dst":0},
+        {"op":"const","imm":9,"dst":1},
+        {"op":"eq","args":[0,1],"dst":2},
+        {"op":"branch","args":[2],"targets":[4,6]},
+        {"op":"store","cell":0,"args":[1]},
+        {"op":"jump","targets":[6]},
+        {"op":"load","cell":0,"dst":3},
+        {"op":"ret","args":[3]}]})");
+    // Both arms are reachable in the CFG. Only one writes the private cell.
+    program.instructions[1].immediate = 11;
+    lift = lift_register_vm_program(model, program, ssa);
+    check(lift.status == RegisterVmLiftStatus::lifted && lift.checked_return == 9 &&
+          lift.program->blocks.back().instructions[0].op == "phi",
+          "unmodified private cell must flow through the join");
+    program.instructions[2].arguments = {0, 0};
+    lift = lift_register_vm_program(model, program, ssa);
+    check(lift.status == RegisterVmLiftStatus::lifted && lift.checked_return == 11,
+          "written private cell must flow through the join");
     program = parse_register_vm_program(R"({"protocol":"dynamo.register-program.v1","ir":"cellvm",
       "instructions":[{"op":"call","dst":0,"callee":"cellvm"},{"op":"ret","args":[0]}]})");
     lift = lift_register_vm_program(model, program, ssa);

@@ -6,16 +6,16 @@ input follows the existing project contract rules: it must be a JSON document
 in `contracts/`, declared by `data_plane.documents` and validated against its
 JSON Schema. The register-VM checker runs before lifting.
 
-This is a bounded transformation of the seven explicitly bound register-VM
+This is a bounded transformation of the explicitly bound register-VM
 semantics in [Register VM programs](10-register-vm-programs.md).
 Alternatively, `--register-bytecode PATH` decodes the bounded
 [DRVM v1 toy format](13-register-bytecode.md) into the same instructions before
-checking and lifting. There is no memory, call, native instruction, object,
-symbol, relocation or indirect-control-flow ingestion, nor recovery of source structure or types.
+checking and lifting. This CLI does not ingest native code or object files,
+resolve indirect control flow, or recover source structure or types.
 `contracts/lifted-facts.json` remains an illustrative, authored fact table.
-The register execution extension for fixed cells and internal calls is explicitly
-refused with `lift.unsupported`, including nonempty memory or function declarations
-that are unused. No memory or interprocedural SSA semantics are inferred.
+Fixed initialized cells are lowered to SSA values; calls and function
+declarations are refused with `lift.unsupported`. Call instructions are reported
+at their original source index.
 
 ## Transformation contract
 
@@ -24,7 +24,10 @@ introduced. Only structurally reachable instructions are emitted. Reachability,
 topological ordering, backward live-register analysis and final SSA verification
 bind to Firestone; Dynamo supplies the register-to-value translation.
 
-Reachable loops, including entry backedges, are refused with `lift.cycle`.
+A loop header can take values from a backedge. Cyclic graphs use Firestone's
+forward kind and backward liveness solvers before assigning phis. Entry
+backedges and cyclic programs that do not return within the execution budget
+are refused with `lift.cycle`.
 Acyclic control flow may have multiple returns and may visit instructions in
 an order different from their numeric indices. Blocks start at the entry,
 branch destinations and reachable instructions following control transfers.
@@ -39,6 +42,11 @@ are shared. Dead registers require no phi. Phi inputs are ordered by ascending
 predecessor source index, independently of topological processing order.
 `i64.const`, `i64.add.checked`, `i64.sub.checked`, `eq`, `jump`, `branch` and
 `i64.return` map to SSA `const`, `add`, `sub`, `eq`, `jump`, `branch` and `ret`.
+Fixed cells (`i64.cell.load`, `i64.cell.store`) are private to the checked
+program. A live initial cell gets an entry `const`; each load and store becomes
+a `copy`. Values for the same cell merge at joins just as registers do.
+The lift preserves the effect of writes on later reads; it exposes no final
+memory or external address space.
 Integer values have type `i64`, Boolean values `i1`. A branch with identical
 targets becomes a jump after its Boolean source has been checked.
 
@@ -55,8 +63,9 @@ produce a refusal, never a partial program.
 VM arithmetic is checked signed i64 arithmetic, while SSA arithmetic wraps.
 Consequently every lift also runs the checked VM with an instruction allowance
 of the input length, then evaluates the verified SSA with no inputs and an
-allowance of its total instruction count. An acyclic execution cannot exceed
-those allowances. A VM trap (including signed overflow), failure to return,
+allowance of its total instruction count when the graph is acyclic. A cyclic
+graph uses a separate allowance of 100,000 instructions per interpreter.
+A VM trap (including signed overflow), failure to return,
 SSA evaluation failure or unequal i64 return prevents emission. There is no
 replacement of a trapping VM execution with a wrapping SSA return.
 
@@ -64,8 +73,7 @@ Success means structural SSA verification and one matching concrete return
 from each interpreter. This is a differential check at the single empty input,
 not an SMT proof, a theorem about the lifter, or a claim about traps on untaken
 paths. Branch outcomes and joins are additionally differentially tested on
-fixtures. No solver is invoked and no `proved` verdict is emitted. Loops are
-never claimed equivalent.
+fixtures. No solver is invoked and no `proved` verdict is emitted.
 
 ## CLI output
 
@@ -108,3 +116,36 @@ optional `SsaProgram`, VM/source diagnostics, SSA diagnostics and the concrete
 The API checks the source, verifies the output against the supplied target,
 and performs the same concrete differential check as the CLI. It reuses
 `SsaProgram` and the existing VM and SSA evaluators.
+
+## Linux x86-64 SysV object round trip (C++)
+
+`<dynamo/native_x86_64.hpp>` provides `emit_assembly`, `lift_elf`, and
+`validate_elf` for target profile `dynamo.linux-x86-64-sysv-register-vm/v1`.
+It compiles a checked register VM with a closed `int64_t entry(void)`
+signature. The supported instructions are constants, checked add/subtract,
+equality, branches/jumps, direct calls to declared zero-argument functions,
+and returns. VM registers use disjoint 8-byte stack slots, with a 16-byte
+aligned frame at calls. RBP is saved, RAX and RCX are scratch, and stack
+control is limited to the fixed prologue, `leave`, and `ret`. Arithmetic
+overflow edges use `ud2`; emission requires the VM to return under its
+declared call-depth limit and a 100,000-instruction budget. Fixed cells,
+external calls, and general SysV signatures are outside this backend.
+
+Assemble the returned AT&T text with a GNU-compatible assembler and link the
+object with the system compiler driver (`cc -no-pie` for an executable this
+profile can reopen). Yellowstone qBFD supplies ELF parsing; the independent
+instruction reader accepts only the versioned profile's exact x86 instruction
+forms. It locates non-overlapping sized function symbols and resolves direct
+edges; local branches must land at decoded instruction boundaries. Supported
+object relocations are direct `R_X86_64_PC32` and `R_X86_64_PLT32` calls with
+RELA addend −4 to a defined function in the selected module. Linked functions
+must map to executable, non-writable load segments. The reader accepts
+little-endian ELF64 x86-64 `ET_REL` and `ET_EXEC`, up to 16 MiB, and rejects
+unknown encodings, unused relocations inside selected bodies, and malformed
+or ambiguous selected symbols. It does not load or execute arbitrary inputs.
+
+`validate_elf` checks the decoded operations, register slots, edges, and
+callee names against the original VM, then checks the corresponding bounded
+execution with Firestone. The profile's test additionally calls the actual
+linked symbol on the CPU. These checks do not authorize a strict pipeline
+stage or imply full-machine, whole-program, or general ELF equivalence.

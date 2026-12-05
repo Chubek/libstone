@@ -16,9 +16,10 @@ struct RegisterVmLiftResult {
     std::optional<std::int64_t> checked_return;
 };
 
-// First check the source using its register model. Lift reachable acyclic CFGs
-// to the supplied graphical model, with no parameters and live-register phis.
-// Refuse cycles, inconsistent value kinds, SSA resource limits and VM traps.
+// First check the source using its register model. Lift reachable CFGs and
+// private fixed cells to the supplied graphical model, with no parameters and
+// live value phis (including loop-carried phis). Refuse calls, inconsistent value
+// kinds, SSA resource limits and cycles that do not return within the budget.
 // Success requires verify_ssa_program and matching concrete i64 returns from
 // the checked VM and SSA evaluator at the single empty input. This is not an
 // SMT equivalence proof; see docs/11-binary-lifting.md for the precise scope.

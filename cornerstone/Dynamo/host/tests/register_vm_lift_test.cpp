@@ -38,7 +38,7 @@ SsaProgram lift(const Model &vm, const Model &ssa, const RegisterVmProgram &sour
     const auto evaluated = evaluate_ssa_program(ssa, program, {}, 4096);
     check(evaluated.status == SsaEvaluationStatus::returned && evaluated.result &&
           evaluated.result->bits == static_cast<std::uint64_t>(expected), "wrong SSA return");
-    const auto executed = check_register_vm_program(vm, source, source.instructions.size());
+    const auto executed = check_register_vm_program(vm, source, 4096);
     check(executed.status == VmProgramStatus::returned && executed.value == expected, "wrong VM return");
     return program;
 }
@@ -134,7 +134,26 @@ void run(const fs::path &example) {
     rejected(vm, ssa, fixture("register-program.loop.json"), RegisterVmLiftStatus::refused, "lift.cycle");
     source = fixture("register-program.json");
     source.instructions[5].targets[0] = 4;
+    lift(vm, ssa, source, 42); // The loop is reachable in the CFG, but this input skips it.
+    source.instructions[0].immediate = 3;
     rejected(vm, ssa, source, RegisterVmLiftStatus::refused, "lift.cycle");
+
+    source = {"regvm", {
+        {"const", 0, {}, 3, {}},
+        {"const", 1, {}, 1, {}},
+        {"const", 2, {}, 0, {}},
+        {"eq", 3, {0, 2}, {}, {}},
+        {"branch", {}, {3}, {}, {7, 5}},
+        {"sub", 0, {0, 1}, {}, {}},
+        {"jump", {}, {}, {}, {3}},
+        {"ret", {}, {0}, {}, {}},
+    }};
+    const auto countdown = lift(vm, ssa, source, 0);
+    const auto &counter_phi = block(countdown, "b3").instructions[0];
+    check(counter_phi.result == "p3r0" && counter_phi.incoming.size() == 2 &&
+          counter_phi.incoming[0].value.value == SsaOperand{"v0", {}}.value &&
+          counter_phi.incoming[1].value.value == SsaOperand{"v5", {}}.value,
+          "loop-header phi must select the initial or backedge definition");
 
     source = fixture("register-program.overflow.json");
     rejected(vm, ssa, source, RegisterVmLiftStatus::refused, "vm.overflow", 2);
