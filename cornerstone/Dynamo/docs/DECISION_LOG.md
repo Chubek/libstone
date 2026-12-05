@@ -2,9 +2,11 @@
 
 Decisions are made in the transient coordination memory
 (`/dev/shm/dynamo/<run-id>/decisions/`) and mirrored here because shared memory
-is transient (instruction 16). Maintained by A12; seeded by A00. All five ADRs
-were accepted by A00 (principal architect) on **2026-12-03**. This log is the
-persistent record; new decisions are appended here by A12 with status and date.
+is transient (instruction 16). Maintained by A12; seeded by A00. ADR-001…ADR-005
+were accepted by A00 (principal architect) on **2026-12-03**; ADR-006 records the
+**scope of completion round 1** (2026-12-05) and is a round decision, not an
+architectural change from A00. This log is the persistent record; new decisions
+are appended here with status and date.
 
 ## ADRs
 
@@ -15,6 +17,7 @@ persistent record; new decisions are appended here by A12 with status and date.
 | ADR-003 | Strongly typed verdicts + versioned, independently checkable certificates; fix `expect:sat` | Accepted | 2026-12-03 |
 | ADR-004 | Resource budgets across generation and verification; lazy bounded synthesis; UB-free modular arithmetic | Accepted | 2026-12-03 |
 | ADR-005 | Backwards compatibility with `dynamo.ir/v1`; new IR via public declarations; verified lowering; opt-in benchmarking | Accepted | 2026-12-03 |
+| ADR-006 | Completion round 1 scope: eight parallel workers target P0 plus the P1 next milestone; P2–P6 remain open | Recorded | 2026-12-05 |
 
 ### One-line details (mirrored from `$ROOT/decisions/ADR-00N.md`)
 
@@ -59,6 +62,23 @@ persistent record; new decisions are appended here by A12 with status and date.
   stays opt-in. Final completeness is recorded in
   [IMPLEMENTATION_MATRIX.md](IMPLEMENTATION_MATRIX.md); decisions are mirrored
   into repo docs because shared memory is transient.
+- **ADR-006.** Round 1 of the completion plan runs **eight parallel workers**
+  against two targets only: **P0** ("Establish a reproducible correctness
+  baseline") and the **P1 next milestone** ("run a user-authored strict
+  schedule through the public driver, bind every transformation to its actual
+  inputs and outputs, and independently replay the resulting report in a fresh
+  process"). **P2–P6 remain open** and are not claimed as started. Reasoning:
+  P0's exit gate is measurable inside one round (suite results plus a regression
+  per reproduced discrepancy), and P1 is the milestone `COMPLETION.md` already
+  names next; P2 (facet callback ABI), P3 (quantified and wide proofs), P4
+  (native code generation), P5 (a practical superoptimizer) and P6 (release
+  integration) each need a new subsystem, not a bounded repair, and a
+  documentation round cannot discharge them. Within this round P6 item 4 is
+  treated as a **synchronization obligation** on the documents rather than a
+  milestone: the CLI help, feature matrix and worked examples are corrected in
+  place, and P6 item 5's release-evidence table is owned by the baseline worker.
+  Consequence: a document that mentions P2–P6 work must say "open" or "not
+  claimed", and no round-1 change may tick a P2–P6 box.
 
 ## Decisions and clarifications recorded during integration (A12)
 
@@ -161,3 +181,30 @@ Post-merge verification: fresh build **59/59 CTest PASS** (57 + 2 new targets),
 `dynamo.ir/v1` and all existing interfaces unchanged. Persistent evidence:
 [FINAL_REPORT.md](FINAL_REPORT.md) §9, [IMPLEMENTATION_MATRIX.md](IMPLEMENTATION_MATRIX.md),
 [examples/README.md](../examples/README.md).
+
+## Completion round 1 — scope decision (2026-12-05)
+
+Decision (**ADR-006**): the eight-worker completion round targets **P0** of the
+completion plan (`COMPLETION.md`, an untracked planning file in this directory)
+plus the **P1 next milestone**; **P2–P6 stay
+open**. The reasoning is recorded with the ADR above. Two consequences are worth
+repeating because they govern how this round's documents read:
+
+1. **Documentation is a synchronization obligation, not a milestone.** P6 item 4
+   ("keep CLI help, generated documentation, feature matrix and worked examples
+   synchronized") is executed inside this round, but ticking P6 item 4 does not
+   advance P6 as a phase. P6 item 5's release-evidence table belongs to the
+   baseline worker and is likewise recorded per revision, not as a phase
+   completion.
+2. **A stale claim is a defect.** Where a document statement was falsified by the
+   code at revision `4928da1e` — for example "no example ships a strict
+   document", an outdated CTest total, or a driver verb list missing `semantic`
+   and `execute` — the statement was corrected and the correction cites its
+   evidence. Where a claim could not be re-measured in this round it is labelled
+   with the revision or date at which it *was* measured instead of being silently
+   kept or deleted.
+
+Open items keep their stable IDs (O-6 … O-12). This round corrected the *text* of
+O-6, O-7 and O-10; it closed none of them. Verification of this round's documents
+is at revision `4928da1e`, with commands and outputs recorded in
+[STATUS.md](STATUS.md#verified-at-this-revision).

@@ -1,5 +1,14 @@
 # Implementation completeness matrix (FINAL — signed off by A00, 2026-12-03)
 
+> **Verified at revision `4928da1ecca1a380e35afebb341e1c63a3ca69e4` on branch
+> `completion/w06`, 2026-12-05.** The exact W06 commit that produced these
+> tables is recorded in `06-handoff.md` in the round's coordination directory
+> and repeated in the commit message. The *status* column describes each round's
+> own tree; only the "Current suite" counts, the open-register text for
+> O-6/O-7/O-10 and the per-test numbers marked below were re-measured at this
+> revision. Where a row quotes an older count it is that row's round, not this
+> one.
+
 > **Reading note.** The tables record the original and corrective rounds,
 > including their test counts and open items. See [STATUS.md](STATUS.md) for
 > the current state after the W13–W18 and embedding ABI merges.
@@ -123,10 +132,10 @@ worktree**; where a number could not be reproduced it is marked as reported.
 | --- | --- | --- | --- | --- |
 | Normative bit-vector semantics | W01 | `docs/17` §11–§14 + Appendix A; `host/include/dynamo/bitvec_ref.hpp`; extended `semantic_vectors_test.cpp` | `demonstrated` | `dynamo.agent.semantic_vectors_test` `PASS=99 FAIL=0`; ~2.29 M `eval`-vs-reference cross-checks; exhaustive widths 1–8 |
 | Execution contract (parallel / undefinedness / budget / traps) | W02 | `docs/18`; `exec_contract.hpp`; `exec_contract_test.cpp` | `demonstrated` | `PASS=136`; **59 obligations** (54 normative, 5 interpretation) `conform=59 known_defect=0`; empty pinned-defect registry; 3 waivers asserted conforming; 3 mutant evaluators rejected |
-| Independent normative oracle | W03 | `oracle.hpp`; `oracle_crosscheck_test.cpp` | `demonstrated` (2 probes `open`) | 35 254 cases, **0 mismatches**; 7/9 probes agree; 10 z3 `unsat` discharges + 1 `sat` control; divergences G3a/G3b recorded in the Open register |
+| Independent normative oracle | W03 | `oracle.hpp`; `oracle_crosscheck_test.cpp` | `demonstrated` (2 probes were `open` in that round; all 9 agree at `4928da1e`) | 35 254 cases in that round's tree; **35 311 cases, 0 mismatches** when re-run at `4928da1e` (10 z3 `unsat` discharges + 1 `sat` control, 9/9 probes agree); divergences G3a/G3b recorded in the Open register |
 | SMT encoder fidelity + gated real backend | W04 | `proof_engine.hpp` (additive); `proof_backend_test.cpp` | `demonstrated` / `proved (finite)` | `141/141`; **17 real z3 runs** (16 `unsat`: 12 proved-validity, 4 conditional-validity; 1 `sat` refutation) |
 | Replayable certificates | W05 | `certificate.hpp`; `certificate_replay_test.cpp` | `demonstrated` / `proved (finite)` | `54/54`; forged/recomputed-hash/wrong-obligation/tampered-rule/`domain_too_large`/v1-self-hash all refused; 128 rule/width points re-derived sound |
-| Fail-closed pipeline authorization | W06 | `pipeline.hpp` `a10::strict`; `pipeline_authorization_test.cpp`; legacy path fails closed (F-1) | `demonstrated` | `PASS=67`; untyped dependency, type disagreement, multi-producer ambiguity, stale provenance, self-issued/under-domained certificates refused |
+| Fail-closed pipeline authorization | W06 | `pipeline.hpp` `a10::strict`; `pipeline_authorization_test.cpp`; legacy path fails closed (F-1) | `demonstrated` | `PASS=112` when re-run at `4928da1e` (the round's own tree printed `PASS=67`); untyped dependency, type disagreement, multi-producer ambiguity, stale provenance, self-issued/under-domained certificates refused |
 | Shared normalization library | W07 | `normalize.hpp`; delegation in `rewrite_engine.hpp`/`synthesis_engine.hpp`/`lowering.hpp`; `normalize_test.cpp` | `demonstrated` | 86 checks; effectful subtrees never reordered; width changes insert `Zext` or decline; global synthesis budget; unsound mutant rejected |
 | Canonical consolidation bridge | W08 | `canonical_bridge.hpp`; `bridge_test.cpp` | `demonstrated` | 119 checks; unbound/renamed/mistyped/unknown-semantics declarations rejected, never approximated |
 | Executable facet orchestration | W09 | `facet_executor.hpp`; `orchestration_test.cpp`; `dynamo execute` + `dynamo-execute-project` tool | `demonstrated` | 65 checks over six Forge stages; `dynamo.execute-cli` runs the project through the public driver and fails closed on a missing project |
@@ -162,21 +171,35 @@ are stable for follow-up.
 | O-3 | closed | W07 `normalize.hpp` + `normalize_test.cpp` merged. | fixed | A00 |
 | O-4 | closed | W09 `facet_executor.hpp`/`orchestration_test.cpp` merged; public `dynamo execute` wired. | fixed | A00 |
 | O-5 | closed | W11 `adversarial_test.cpp` merged; its D1–D3 findings fixed. | fixed | A00 |
-| O-6 | medium | Replay domain is bounded: metavariable product ≤ 2^16; strict pipelines cap at `kMaxDomainBits = 20` / `kMaxDomainVars = 4`. 64-bit rule soundness is `machine_checked == false` or refused (`domain_too_large`). | yes | W05/W06 |
-| O-7 | medium | Strict pipeline format only (`dynamo.pipeline-strict/v1`). Both example pipelines use legacy `dynamo.pipeline/v1` with `requires`, so the legacy executor refuses them by design; no example ships a strict document. | yes | W06/A00 |
+| O-6 | medium | **Text corrected at 4928da1e; still open.** Enumerative replay is bounded: certificate rule soundness defaults to `max_assignments = 1 << 16` and refuses any metavariable of width ≥ 32 (`domain_too_large`); strict term replay enumerates at most 20 *total* input bits (`kMaxDomainBits`, width × variables) and at most `kMaxDomainVars = 4` variables. Beyond 20 bits, `modular-affine-v1` / `modular-polynomial-v1` coefficient comparison covers same-width domains up to 64 bits (limits: degree 16, depth 128, 512 monomials, 65,536 work units); a term in neither fragment is refused. Verified by probe: 8-bit → 256 assignments, 20-bit → 1,048,576, 4×5-bit → 1,048,576, 5 vars → `domain may declare at most 4 variables`, 64-bit `(x+1)*(x+1)` → polynomial verified, 24-bit `and` → `unsupported polynomial operation`. There is no 64-bit exhaustive replay, and 64-bit rule soundness is `machine_checked == false` (`trusted-smt`) or `Unknown/domain_too_large`. | yes | W05/W06 |
+| O-7 | medium | **Text corrected at 4928da1e; still open.** "No example ships a strict document" was already false: `examples/13-strict-pipeline/pipeline.json` is `dynamo.pipeline-strict/v1` and is executed by `host/tests/strict_example_test.cpp` through `a10::strict::execute_strict_text`. The Wave and Forge example pipelines (`examples/09-wave-dialect`, `examples/11-forge-facets`) do use legacy `dynamo.pipeline/v1` and the legacy executor refuses proof-required stages by design. The remaining gap is the driver: `dynamo execute --strict` *synthesizes* a `project-replay` strict schedule for final term pairs (`host/src/execute_project_tool.cpp`); it does not parse a user-authored strict document. | yes | W06/A00 |
 | O-8 | low | Widths 9–63 are boundary-tested, not exhaustive; 8/16/32/64 add boundary sets and fixed-seed sweeps only. | yes | W01/W03 |
 | O-9 | low | Two oracle divergences on hand-built ill-formed nodes (`Shl 8` with a 16-bit amount: 1 vs 0; `AShr 16` of an 8-bit `0x80`: 0x40 vs 0xc0). `e_bin` never builds them, but oracle and encoder should agree. | yes, W12 | W03 |
-| O-10 | low | `dynamo.bench-cli` cannot pass in a sparse checkout (`moonstone/mahak/suites/dynamo-ir.json` absent). Reported blocked, never passing. | yes (environment) | A00 |
+| O-10 | low | **Mechanism recorded at 4928da1e; still open in a sparse checkout.** `dynamo.bench-cli` needs `moonstone/mahak/suites/dynamo-ir.json` *and* the example projects its fixtures point back into. `host/tests/bench_cli.py` resolves it as `Path(argv[1]).resolve().parents[3] / "moonstone/mahak/suites/dynamo-ir.json"`; CTest passes the `<build>/dynamo` symlink, which resolves into the source tree. `check_cases()` reads the file, so absence raises `FileNotFoundError` and the test **fails** (exit 1) — there is no skip. Reproduced; the present case passes here (`35/75 dynamo.bench-cli ... Passed`). | yes (environment) | A00 |
 | O-11 | — | No native/machine-code/object decoding (by design; `docs/16`). The DRVM v1 / DSVM v1 readers are toy wire formats. | documented | — |
-| O-12 | — | Bounded evidence is not proof: 8 sampled inputs/hop, 35 254 oracle cases, ~2.29 M reference cross-checks, finite z3 identities. | documented | — |
+| O-12 | — | Bounded evidence is not proof: 8 sampled inputs/hop, 35 311 oracle cases (35 254 in the corrective round), ~2.29 M reference cross-checks, finite z3 identities. | documented | — |
 
 ### Current suite
 
-**71 CTest targets: 71 pass, 0 fail** in the full checkout (the sparse-worktree
-`dynamo.bench-cli` block is environmental and does not occur here; it validates
-the opt-in Mahak profile and performs no measurement). The corrective round
-added ten registered targets to the 60-target baseline:
-`exec_contract_test`, `oracle_crosscheck_test`, `proof_backend_test`,
-`certificate_replay_test`, `pipeline_authorization_test`, `normalize_test`,
-`bridge_test`, `orchestration_test`, `program_lowering_test`,
-`adversarial_test`, plus the `dynamo.execute-cli` public-driver gate.
+**75 CTest targets: 75 pass, 0 fail** — measured at revision `4928da1e` on
+2026-12-05 with `ctest -N` (`Total Tests: 75`) and
+`ctest --output-on-failure` (`100% tests passed out of 75`, 65.10 s). W01
+independently measured the same 75/75 in its own worktree (three runs, 64.18 s /
+77.54 s / 63.17 s, with z3 on `PATH` so no solver section was skipped); see
+`docs/BASELINE_EVIDENCE.md`. That run includes `dynamo.bench-cli`, which
+validates the opt-in Mahak profile and performs no measurement; it passes only
+because `moonstone/mahak/suites/dynamo-ir.json` is present (see O-10).
+
+Enumerated from `ctest -N` at this revision, the 75 targets are:
+
+| Group | Count | Examples |
+| --- | --- | --- |
+| `dynamo.agent.*` standalone agent/host tests | 33 | `dynamo.agent.pipeline_test`, `dynamo.agent.proof_backend_test`, `dynamo.agent.strict_example_test` |
+| Legacy library, adapter, verifier and CLI targets | 39 | `dynamo.embed`, `dynamo.e2e`, `dynamo.bench-cli`, `dynamo.ssa-rewrite`, `dynamo.register-lift-cli` |
+| Post-corrective CLI gates | 3 | `dynamo.execute-cli`, `dynamo.semantic-cli`, `dynamo.forge-examples-cli` |
+
+The corrective round's own prose counted ten new agent targets plus the
+`dynamo.execute-cli` gate over a 60-target baseline, which gives 71, not 75.
+The difference is real and its provenance was not reconstructed; this table
+records the measured groups instead of re-deriving the delta. Only the total is
+asserted.
