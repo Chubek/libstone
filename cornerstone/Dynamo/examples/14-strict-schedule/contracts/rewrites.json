@@ -1,0 +1,17 @@
+{
+  "protocol": "dynamo.rewrites/v1",
+  "rules": [
+    {
+      "name": "add_zero",
+      "pattern": "(Add 8 $x (Const 8 0))",
+      "replacement": "$x",
+      "guard": "true"
+    },
+    {
+      "name": "xor_zero",
+      "pattern": "(Xor 8 $x (Const 8 0))",
+      "replacement": "$x",
+      "guard": "true"
+    }
+  ]
+}

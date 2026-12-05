@@ -1,0 +1,39 @@
+{
+  "protocol": "dynamo.semantic-model/v1",
+  "version": "1.0.0",
+  "name": "addzero",
+  "operations": [
+    {
+      "name": "add",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        { "name": "a", "type": "int:8" },
+        { "name": "b", "type": "int:8" }
+      ],
+      "results": [
+        { "name": "r", "type": "int:8" }
+      ],
+      "traits": ["Commutative", "Associative", "Pure"],
+      "effects": ["Pure"],
+      "constraints": ["Equal(0,1)"],
+      "semantics": "(Add 8 (Var 8 \"a\") (Var 8 \"b\"))"
+    },
+    {
+      "name": "xor",
+      "introduced": "1.0.0",
+      "representation": "linear",
+      "operands": [
+        { "name": "a", "type": "int:8" },
+        { "name": "b", "type": "int:8" }
+      ],
+      "results": [
+        { "name": "r", "type": "int:8" }
+      ],
+      "traits": ["Commutative", "Associative", "Pure"],
+      "effects": ["Pure"],
+      "constraints": ["Equal(0,1)"],
+      "semantics": "(Xor 8 (Var 8 \"a\") (Var 8 \"b\"))"
+    }
+  ]
+}

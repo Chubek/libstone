@@ -50,6 +50,18 @@ Verbs:
       Run the project's analysis, rewrite, proof, synthesis and lowering stages
       through the real engines and print a dynamo.facet-execution/v1 report.
       Exits non-zero unless every selected stage completes. Implemented.
+  execute --schedule FILE [PROJECT_DIR] [--aux DIR]... [--primary NAME]
+      Run a user-authored dynamo.pipeline-strict/v1 schedule through the real
+      engines; print a dynamo.facet-execution/v2 report in which every stage is
+      bound to the artifacts it consumed and published. An explicit --schedule
+      wins over a schedule the project declares; several declared schedules are
+      ambiguous and refused; none keeps the legacy path above. Implemented.
+  execute --replay REPORT
+      Re-check a dynamo.facet-execution/v2 report in a fresh process without
+      re-running any engine: recompute every content hash and provenance seal,
+      re-derive the dependency edges and re-execute every recorded proof
+      obligation over its declared domain. Exits non-zero if the report was
+      altered, is incomplete or is inconsistent. Implemented.
   build [--output-dir DIR] [PROJECT_DIR]
       Generate a C11 descriptor and operation-builder header for a linear IR.
   doc [--output-dir DIR] [PROJECT_DIR]
@@ -357,14 +369,18 @@ def cmd_execute(args):
     while i < len(args):
         a = args[i]
         if a in ("-h", "--help"):
-            print("usage: dynamo execute [--strict] [--certificate FILE] [PROJECT_DIR] [--aux DIR]... "
-                  "[--primary NAME] [--seed-op OP --bind NAME=VALUE]...")
+            print("usage: dynamo execute [--strict] [--certificate FILE] [PROJECT_DIR] "
+                  "[--aux DIR]... [--primary NAME] [--seed-op OP --bind NAME=VALUE]...\n"
+                  "       dynamo execute --schedule FILE [PROJECT_DIR] [--aux DIR]... "
+                  "[--primary NAME]\n"
+                  "       dynamo execute --replay REPORT")
             return 0
         if a == "--strict":
             tool_args.append(a)
             i += 1
             continue
-        if a in ("--certificate", "--aux", "--primary", "--seed-op", "--bind", "--width", "--cases"):
+        if a in ("--certificate", "--aux", "--primary", "--seed-op", "--bind", "--width",
+                 "--cases", "--schedule", "--replay"):
             if i + 1 >= len(args):
                 print("dynamo execute: error: %s requires a value" % a, file=sys.stderr)
                 return 2
