@@ -515,12 +515,7 @@ inline bool build_operation(const BridgeDecl &d, const Budget &budget,
     // unknown op tag to Op::Undef (the A02 guard, reused rather than copied).
     try {
         a02::detail::Sexp tree =
-            a02::detail::SexpReader(d.semantics, budget.max_depth).parse();
-        if (a02::detail::count_nodes(tree) > budget.max_nodes) {
-            why.code = "decl.semantics-budget";
-            why.detail = "semantics node count exceeds budget.max_nodes";
-            return false;
-        }
+            a02::detail::SexpReader(d.semantics, budget.max_depth, budget.max_nodes).parse();
         a02::detail::SemBuild b = a02::detail::build_semexpr(tree);
         if (b.status == a02::ProfileStatus::Unsupported) {
             why.code = "decl.unsupported-semantics";
@@ -533,9 +528,9 @@ inline bool build_operation(const BridgeDecl &d, const Budget &budget,
             return false;
         }
         op.semantics = std::move(b.expr);
-    } catch (const a02::detail::sexp_depth_error &e) {
+    } catch (const a02::detail::sexp_limit_error &e) {
         why.code = "decl.semantics-budget";
-        why.detail = std::string("semantics nesting: ") + e.what();
+        why.detail = e.what();
         return false;
     } catch (const a02::detail::sexp_syntax_error &e) {
         why.code = "decl.malformed-semantics";
