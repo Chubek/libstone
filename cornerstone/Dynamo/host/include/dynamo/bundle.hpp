@@ -84,6 +84,7 @@ namespace bundle {
 // 0. Protocol identity
 // ---------------------------------------------------------------------------
 inline constexpr const char *kProtocol = "dynamo.certificate-bundle/v1";
+inline constexpr const char *kBoundProtocol = "dynamo.certificate-bundle/v2";
 inline constexpr const char *kReportProtocol = "dynamo.certificate-bundle-report/v1";
 inline constexpr long long kVersion = 1;
 inline constexpr const char *kProducerName = "dynamo-bundle";
@@ -97,8 +98,8 @@ inline constexpr std::size_t kMaxStages = 4096;
 inline constexpr unsigned kMaxJsonDepth = 64;
 // Exhaustive offline replay bound, identical to strict::kMaxDomainBits so a
 // bundle cannot widen (or narrow) the domain the executor used.
-inline constexpr unsigned kMaxOfflineBits = 20;
-inline constexpr unsigned long long kMaxOfflineAssignments = 1ULL << 20;
+inline constexpr unsigned kMaxOfflineBits = strict::kMaxDomainBits;
+inline constexpr unsigned long long kMaxOfflineAssignments = 1ULL << kMaxOfflineBits;
 
 // ---------------------------------------------------------------------------
 // 1. The seven outcome classes
@@ -218,7 +219,7 @@ inline Outcome from_replay(sem::cert::ReplayStatus s) {
 inline Outcome from_strict_replay(strict::ReplayStatus s) {
   switch (s) {
   case strict::ReplayStatus::Verified: return Outcome::Proved;
-  case strict::ReplayStatus::Rejected: return Outcome::Disproved;
+  case strict::ReplayStatus::Rejected: return Outcome::Malformed; // needs a classified reason
   case strict::ReplayStatus::Unsupported: return Outcome::Unsupported;
   // Appended by the replay-scheme cross-check (W04): budget exhaustion and an
   // over-large domain are 'unknown', never a malformed certificate. Mapping
@@ -226,6 +227,16 @@ inline Outcome from_strict_replay(strict::ReplayStatus s) {
   case strict::ReplayStatus::Unknown: return Outcome::BudgetExhausted;
   }
   return Outcome::Malformed;
+}
+
+inline Outcome from_strict_result(const strict::ReplayResult &r) {
+  if (r.status == strict::ReplayStatus::Rejected) {
+    if (r.code == "counterexample" || r.code == "disproved" || r.code == "trapped")
+      return Outcome::Disproved;
+    if (r.code == "effectful" || r.code == "undefined") return Outcome::Unsupported;
+    return Outcome::Malformed;
+  }
+  return from_strict_replay(r.status);
 }
 
 inline Outcome from_payload_verdict(payload_verification::Verdict v) {
@@ -511,6 +522,7 @@ struct Bundle {
   std::vector<StageRecord> stages;
   std::vector<ArtifactRecord> artifacts;
   std::vector<TrustDecision> trust;
+  std::string binding_model; // nonempty for v2
 
   json::J to_json() const;
   std::string canonical() const { return detail::canonical(to_json()); }
@@ -556,8 +568,11 @@ inline json::J Bundle::summary_json() const {
 
 inline json::J Bundle::to_json() const {
   json::J root = json::J::O();
-  root.obj.emplace_back("protocol", json::J::S(kProtocol));
-  root.obj.emplace_back("version", json::J::I(kVersion));
+  root.obj.emplace_back("protocol", json::J::S(binding_model.empty() ? kProtocol
+                                                                    : kBoundProtocol));
+  root.obj.emplace_back("version", json::J::I(binding_model.empty() ? kVersion : 2));
+  if (!binding_model.empty())
+    root.obj.emplace_back("binding_model", json::J::S(binding_model));
   json::J prod = json::J::O();
   prod.obj.emplace_back("name", json::J::S(producer_name));
   prod.obj.emplace_back("version", json::J::S(producer_version));
@@ -651,39 +666,6 @@ inline json::J Bundle::to_json() const {
 // 5. Export from a strict run
 // ---------------------------------------------------------------------------
 namespace detail {
-
-// The declared formal semantics of an artifact payload. A bundle binds proof
-// obligations to THIS term, never to a producer-supplied hash.
-inline bool payload_semantics(const std::string &payload, SemExpr &out,
-                              std::string &why) {
-  why.clear();
-  json::J j;
-  try {
-    j = json::parse(payload);
-  } catch (...) {
-    why = "payload is not JSON";
-    return false;
-  }
-  if (j.k != json::J::K::Obj) {
-    why = "payload is not a JSON object";
-    return false;
-  }
-  const json::J *sm = j.get("semantics");
-  if (!sm || sm->k != json::J::K::Str || sm->s.empty()) {
-    why = "payload declares no formal 'semantics' term";
-    return false;
-  }
-  try {
-    out = sexp_to_expr(sm->s);
-  } catch (const std::exception &e) {
-    why = std::string("payload 'semantics' is not a valid term: ") + e.what();
-    return false;
-  } catch (...) {
-    why = "payload 'semantics' is not a valid term";
-    return false;
-  }
-  return true;
-}
 
 // A read-only view of a recorded replay certificate. Parsing is strict: every
 // field the replay reads must be present with its declared type.
@@ -830,6 +812,13 @@ struct ExportResult {
   std::string text;
 };
 
+struct ImportResult {
+  bool ok = false;
+  Refusal refusal;
+  Bundle bundle;
+};
+inline ImportResult import_bundle(std::string_view text);
+
 // Builds a bundle from a completed strict run. Every artifact is re-audited:
 // its id, content hash and provenance seal must recompute, every dependency
 // must resolve, a proof-required artifact must have actually been authorized,
@@ -959,6 +948,7 @@ inline ExportResult try_export_bundle(const strict::StrictRun &run,
   b.producer_name = opts.producer_name;
   b.producer_version = opts.producer_version;
   b.pipeline = opts.pipeline;
+  b.binding_model = run.binding_model;
   b.order = order;
   b.inputs = opts.inputs;
   std::sort(b.inputs.begin(), b.inputs.end(),
@@ -993,11 +983,33 @@ inline ExportResult try_export_bundle(const strict::StrictRun &run,
     st.detail = "stage ran; no proof obligation recorded";
 
     if (proof_art) {
+      const auto binding = run.discharged.find(id);
+      if (binding == run.discharged.end() || st.produces.size() != 1)
+        return refuse("bundle.obligation-mismatch",
+                      "stage '" + id + "' has no exact discharged obligation");
+      const strict::Obligation &ob = binding->second;
+      if (!std::binary_search(st.needs.begin(), st.needs.end(), ob.source_artifact) ||
+          proof_art->id != ob.target_artifact)
+        return refuse("bundle.obligation-mismatch",
+                      "stage '" + id + "' obligation disagrees with its inputs/outputs");
+      st.obligation = ob.id;
+      st.kind = ob.kind;
+      st.source = ob.source_artifact;
+      st.target = ob.target_artifact;
+      st.width = ob.domain.width;
+      st.variables = ob.domain.variables;
+      std::sort(st.variables.begin(), st.variables.end());
+      const auto &src = run.artifacts.at(st.source);
       const strict::StrictArtifact *cert = nullptr;
       for (const auto &kv : run.artifacts)
         if (kv.second.type == "certificate" &&
-            kv.second.provenance == proof_art->certificate)
+            kv.second.provenance == proof_art->certificate &&
+            std::binary_search(st.needs.begin(), st.needs.end(), kv.first)) {
+          if (cert)
+            return refuse("bundle.evidence-format",
+                          "stage '" + id + "' cites an ambiguous certificate provenance");
           cert = &kv.second;
+        }
       if (proof_art->certificate != 0 && !cert)
         return refuse("bundle.evidence-format",
                       "stage '" + id +
@@ -1008,10 +1020,10 @@ inline ExportResult try_export_bundle(const strict::StrictRun &run,
         std::string why;
         if (!detail::parse_cert_view(cert->payload_json, v, why))
           return refuse("bundle.evidence-format", "stage '" + id + "': " + why);
-        if (v.protocol != strict::kCertificateProtocol)
+        if (v.protocol != (b.binding_model.empty() ? strict::kCertificateProtocol
+                                                   : strict::kBoundCertificateProtocol))
           return refuse("bundle.evidence-format",
-                        "stage '" + id + "' certificate protocol '" + v.protocol +
-                            "' is not " + std::string(strict::kCertificateProtocol));
+                        "stage '" + id + "' certificate protocol does not match the run");
         Version ver;
         if (!strict::detail::parse_version_strict(v.version, ver))
           return refuse("bundle.evidence-format",
@@ -1026,93 +1038,30 @@ inline ExportResult try_export_bundle(const strict::StrictRun &run,
           return refuse("bundle.unauthorized-artifact",
                         "stage '" + id + "' published under a non-proof-grade verdict '" +
                             v.verdict + "'");
-        st.obligation = v.obligation;
-        st.kind = v.kind;
         st.scheme = v.solver;
         st.rules = v.rules;
         std::sort(st.rules.begin(), st.rules.end());
         st.evidence = v.evidence;
-        st.width = v.width;
-        st.variables = v.variables;
-        std::sort(st.variables.begin(), st.variables.end());
-        st.recorded = from_verdict(*verdict);
-        st.detail = "recorded " + std::string(to_string(st.recorded)) +
-                    " under scheme " + st.scheme;
-
-        std::string dwhy;
-        if (!st.domain().well_formed(dwhy))
-          return refuse("bundle.evidence-format",
-                        "stage '" + id + "' certificate domain: " + dwhy);
-        // The digest is a corruption detector only; a forger recomputes it.
-        const std::string want = strict::evidence_digest(
-            v.obligation, v.kind, v.source_hash, v.target_hash, v.verdict, v.rules,
-            st.domain());
-        if (want != v.evidence)
-          return refuse("bundle.evidence-mismatch",
-                        "stage '" + id +
-                            "' certificate evidence digest does not match its own fields");
-
-        // Bind the certificate to the artifacts it is filed against: the
-        // source must be one of the stage's inputs, the target one of its
-        // outputs, and each hash must be the hash of that artifact's declared
-        // semantics. Nothing here trusts a producer string.
-        bool source_found = false, target_found = false;
-        for (const auto &name : st.needs) {
-          SemExpr e;
-          std::string why2;
-          if (!detail::payload_semantics(run.artifacts.at(name).payload_json, e, why2))
-            continue;
-          if (strict::semantics_hash(expr_to_sexp(e)) == v.source_hash) {
-            st.source = name;
-            source_found = true;
-          }
-        }
-        for (const auto &name : st.produces) {
-          SemExpr e;
-          std::string why2;
-          if (!detail::payload_semantics(run.artifacts.at(name).payload_json, e, why2))
-            continue;
-          if (strict::semantics_hash(expr_to_sexp(e)) == v.target_hash) {
-            st.target = name;
-            target_found = true;
-          }
-        }
-        if (!source_found || !target_found)
-          return refuse("bundle.obligation-mismatch",
-                        "stage '" + id +
-                            "' certificate does not bind a declared input and a "
-                            "declared output of the stage");
+        const auto rr = strict::replay_artifact_terms(ob, id, b.binding_model,
+                                                       src, *proof_art, *cert);
+        if (!rr.verified())
+          return refuse("bundle.unauthorized-artifact",
+                        "stage '" + id + "' cannot re-derive its proof: " + rr.reason);
+        st.recorded = Outcome::Proved;
+        st.detail = rr.reason;
       } else {
-        // No certificate: the only self-contained obligation form is a native
-        // body equivalence, re-derived here from the two payloads.
-        const strict::StrictArtifact &tgt = run.artifacts.at(st.produces.front());
-        const strict::StrictArtifact *src = nullptr;
-        for (const auto &name : st.needs) {
-          const auto &cand = run.artifacts.at(name);
-          if (cand.type == strict::kNativeBodyType && tgt.type == strict::kNativeBodyType)
-            src = &cand;
-        }
-        if (!src) {
-          st.recorded = Outcome::Unsupported;
-          st.scheme = "none";
-          st.detail = "no recorded evidence: neither a certificate nor a native body pair";
-        } else {
-          st.obligation = "native:" + tgt.id;
-          st.kind = strict::kNativeEquivalence;
-          st.scheme = "native-body-v1";
-          st.source = src->id;
-          st.target = tgt.id;
-          st.width = 32;
-          st.variables = {"x", "y"};
-          const auto vr = strict::detail::verify_native_bodies(src->payload_json,
-                                                              tgt.payload_json);
-          st.recorded = from_strict_replay(vr.status);
-          st.detail = "native body verification: " + vr.reason;
-          if (!may_authorize(st.recorded))
-            return refuse("bundle.unauthorized-artifact",
-                          "stage '" + id + "' native equivalence did not re-derive as "
-                          "proved: " + vr.reason);
-        }
+        if (ob.kind != strict::kNativeEquivalence ||
+            src.type != strict::kNativeBodyType || proof_art->type != strict::kNativeBodyType ||
+            st.domain() != strict::Domain{32, {"x", "y"}})
+          return refuse("bundle.unauthorized-artifact",
+                        "stage '" + id + "' has no replayable payload obligation");
+        st.scheme = "native-body-v1";
+        const auto vr = strict::detail::verify_native_bodies(src.payload_json,
+                                                             proof_art->payload_json);
+        st.recorded = from_strict_result(vr);
+        st.detail = "native body verification: " + vr.reason;
+        if (!may_authorize(st.recorded))
+          return refuse("bundle.unauthorized-artifact", st.detail);
       }
     }
     b.stages.push_back(std::move(st));
@@ -1163,6 +1112,8 @@ inline ExportResult try_export_bundle(const strict::StrictRun &run,
   if (res.text.size() > kMaxBundleBytes)
     return refuse("bundle.too-large", "the encoded bundle exceeds " +
                                           std::to_string(kMaxBundleBytes) + " bytes");
+  const auto audit = import_bundle(res.text);
+  if (!audit.ok) return refuse(audit.refusal.code, audit.refusal.detail);
   res.ok = true;
   return res;
 }
@@ -1189,12 +1140,6 @@ inline std::string export_bundle(const strict::StrictRun &run,
 // ---------------------------------------------------------------------------
 // 6. Import and audit
 // ---------------------------------------------------------------------------
-struct ImportResult {
-  bool ok = false;
-  Refusal refusal;
-  Bundle bundle;
-};
-
 namespace detail {
 
 inline bool string_list(const std::vector<json::J> &j,
@@ -1255,21 +1200,26 @@ inline ImportResult import_bundle(std::string_view text) {
   std::string missing, proto;
   if (!detail::get_string(root, "protocol", proto, true, missing))
     return refuse("bundle.missing-field", "field '" + missing + "'");
-  if (proto != kProtocol)
+  const bool bound = proto == kBoundProtocol;
+  if (!bound && proto != kProtocol)
     return refuse("bundle.unknown-protocol",
                   "protocol '" + proto + "' is not " + std::string(kProtocol));
   const json::J *ver = root.get("version");
   if (!ver || ver->k != json::J::K::Int)
     return refuse("bundle.missing-field", "field 'version'");
-  if (ver->i != kVersion)
+  if (ver->i != (bound ? 2 : kVersion))
     return refuse("bundle.unsupported-version",
                   "bundle version " + std::to_string(ver->i) + " is not " +
-                      std::to_string(kVersion));
+                      std::to_string(bound ? 2 : kVersion));
 
   const json::J *prod = root.get("producer");
   if (!prod || prod->k != json::J::K::Obj)
     return refuse("bundle.missing-producer", "field 'producer'");
   Bundle b;
+  if (bound &&
+      (!detail::get_string(root, "binding_model", b.binding_model, true, missing) ||
+       b.binding_model.empty()))
+    return refuse("bundle.missing-field", "bound bundle has no model document");
   if (!detail::get_string(*prod, "name", b.producer_name, true, missing) ||
       b.producer_name.empty())
     return refuse("bundle.missing-producer",
@@ -1691,6 +1641,77 @@ inline ImportResult import_bundle(std::string_view text) {
                     "trust decision names '" + t.subject +
                         "' which is neither a stage nor an artifact");
 
+  // The obligation and dependency graph are checked against the exact
+  // original schedule carried by v2; a certificate cannot pick its inputs.
+  if (bound) {
+    const InputDoc *schedule = nullptr;
+    const InputDoc *model = nullptr;
+    for (const auto &input : b.inputs) {
+      if (input.type == "canonical-model") {
+        if (model || input.payload != b.binding_model)
+          return refuse("bundle.obligation-mismatch", "original model does not match the proof context");
+        model = &input;
+      }
+      if (input.type != "pipeline-document") continue;
+      if (schedule)
+        return refuse("bundle.stage-graph", "multiple original pipeline documents");
+      schedule = &input;
+    }
+    if (!schedule) return refuse("bundle.stage-graph", "missing original pipeline document");
+    auto parsed = strict::parse_strict_pipeline(schedule->payload);
+    parsed.pipeline.binding_model = b.binding_model;
+    if (!parsed.ok || !strict::validate_strict_pipeline(parsed.pipeline, parsed.errors))
+      return refuse("bundle.stage-graph", "invalid original pipeline: " + parsed.errors.front());
+    if (parsed.pipeline.name != b.pipeline || parsed.pipeline.stages.size() != b.stages.size())
+      return refuse("bundle.stage-graph", "recorded pipeline does not match the original");
+    std::vector<std::string> order;
+    strict::detail::topo(parsed.pipeline.stages, order);
+    if (order != b.order)
+      return refuse("bundle.stage-graph", "recorded order does not match the original");
+    for (const auto &s : parsed.pipeline.stages) {
+      const auto &record = *stage_by.at(s.id);
+      auto needs = s.needs, outputs = s.produces;
+      std::sort(needs.begin(), needs.end());
+      std::sort(outputs.begin(), outputs.end());
+      if (record.needs != needs || record.produces != outputs ||
+          record.has_obligation() != s.proof_required)
+        return refuse("bundle.stage-graph", "stage '" + s.id + "' differs from the original");
+      for (const auto &name : outputs) {
+        const auto &artifact = *by_name.at(name);
+        std::vector<std::string> actual;
+        for (const auto &d : artifact.derived_from)
+          if (d.name != "@certificate") actual.push_back(d.name);
+        if (artifact.type != s.output_types.at(name) || actual != needs || !artifact.authorized ||
+            artifact.proof_required != s.proof_required)
+          return refuse("bundle.stage-graph", "artifact '" + name + "' differs from the original");
+      }
+      if (!s.proof_required) continue;
+      const auto &ob = parsed.pipeline.obligations.at(s.obligation);
+      if (record.obligation != ob.id || record.kind != ob.kind ||
+          record.source != ob.source_artifact || record.target != ob.target_artifact ||
+          record.certificate != s.certificate || record.domain() != ob.domain ||
+          record.recorded != Outcome::Proved)
+        return refuse("bundle.obligation-mismatch",
+                      "stage '" + s.id + "' obligation differs from the original");
+    }
+  }
+
+  for (const auto &a : b.artifacts) {
+    const auto &stage = *stage_by.at(a.producer);
+    if (a.proof_required != (stage.has_obligation() && stage.target == a.name))
+      return refuse("bundle.obligation-mismatch",
+                    "artifact '" + a.name + "' does not match its stage's proof obligation");
+    const auto link = std::find_if(a.derived_from.begin(), a.derived_from.end(),
+                                  [](const auto &d) { return d.name == "@certificate"; });
+    const bool must_link = a.proof_required && !stage.certificate.empty();
+    if (must_link != (link != a.derived_from.end()) ||
+        (must_link && (link->id != by_name.at(stage.certificate)->id ||
+                       !std::binary_search(stage.needs.begin(), stage.needs.end(),
+                                           stage.certificate))))
+      return refuse("bundle.obligation-mismatch",
+                    "artifact '" + a.name + "' is not linked to its named certificate");
+  }
+
   // (e) the summary must describe the artifacts the bundle carries.
   {
     const auto counts = b.summary();
@@ -1777,165 +1798,6 @@ struct ReplayReport {
 
 namespace detail {
 
-inline std::string assignment_text(const std::vector<std::string> &names,
-                                   const std::map<std::string, Value> &env) {
-  std::string r;
-  for (std::size_t i = 0; i < names.size(); ++i)
-    r += std::string(i ? ", " : "") + names[i] + "=" +
-         std::to_string(env.at(names[i]).bits);
-  return r;
-}
-
-// The decision procedure. Deterministic and self-contained.
-inline Outcome term_outcome(const SemExpr &lhs, const SemExpr &rhs,
-                            const strict::Domain &dom, const std::string &scheme,
-                            std::string &reason) {
-  reason.clear();
-  if (scheme != strict::kReplayScheme && scheme != strict::kAffineScheme &&
-      scheme != strict::kPolynomialScheme) {
-    reason = "unsupported evidence scheme '" + scheme +
-             "' (no offline decision procedure exists)";
-    return Outcome::Unsupported;
-  }
-  std::string why;
-  if (!strict::auth::pure_term(lhs, why) || !strict::auth::pure_term(rhs, why)) {
-    reason = why;
-    return Outcome::Unsupported;
-  }
-  if (lhs.width != dom.width || rhs.width != dom.width) {
-    reason = "witness term width does not match the obligation domain width";
-    return Outcome::Malformed;
-  }
-  // Every occurrence of a variable must be at the declared width, not just the
-  // first (a wider nested occurrence would be enumerated on a narrower domain).
-  {
-    std::string wwhy;
-    auto widths_ok = [&](const SemExpr &e, auto &&self) -> bool {
-      if (e.op == Op::Var) {
-        if (e.width != dom.width) {
-          wwhy = "variable '" + e.name + "' occurs at width " +
-                 std::to_string(e.width) + ", domain is " +
-                 std::to_string(dom.width);
-          return false;
-        }
-        return true;
-      }
-      for (const auto &a : e.args)
-        if (!self(a, self)) return false;
-      return true;
-    };
-    if (!widths_ok(lhs, widths_ok) || !widths_ok(rhs, widths_ok)) {
-      reason = wwhy;
-      return Outcome::Malformed;
-    }
-  }
-  std::set<std::string> used;
-  strict::auth::collect_vars(lhs, used);
-  strict::auth::collect_vars(rhs, used);
-  const std::set<std::string> declared(dom.variables.begin(), dom.variables.end());
-  for (const auto &u : used)
-    if (!declared.count(u)) {
-      reason = "witness free variable '" + u + "' is not declared in the domain";
-      return Outcome::Malformed;
-    }
-
-  std::vector<std::string> names = dom.variables;
-  std::sort(names.begin(), names.end());
-  const unsigned k = static_cast<unsigned>(names.size());
-  const std::uint64_t bits =
-      static_cast<std::uint64_t>(dom.width) * static_cast<std::uint64_t>(k);
-
-  if (bits <= kMaxOfflineBits) {
-    const std::uint64_t total = k == 0 ? 1ULL : (1ULL << bits);
-    if (total > kMaxOfflineAssignments) {
-      reason = "offline replay would enumerate " + std::to_string(total) +
-               " inputs, above the budget of " +
-               std::to_string(kMaxOfflineAssignments);
-      return Outcome::BudgetExhausted;
-    }
-    const std::uint64_t mask = mask_of(dom.width);
-    for (std::uint64_t n = 0; n < total; ++n) {
-      std::map<std::string, Value> env;
-      std::uint64_t rest = n;
-      for (unsigned i = 0; i < k; ++i) {
-        env[names[i]] = Value{rest & mask, dom.width};
-        if (dom.width) rest >>= dom.width;
-      }
-      MachineState s1, s2;
-      s1.max_steps = 4096;
-      s2.max_steps = 4096;
-      const EvalResult r1 = eval(lhs, env, s1, nullptr, 0);
-      const EvalResult r2 = eval(rhs, env, s2, nullptr, 0);
-      if (s1.trapped || s2.trapped) {
-        reason = "witness traps at (" + assignment_text(names, env) +
-                 "); a trapping term is not a total equivalence";
-        return Outcome::Disproved;
-      }
-      if (s1.budget_exhausted || s2.budget_exhausted) {
-        reason = "witness exceeded the evaluation budget; unknown is not a proof";
-        return Outcome::BudgetExhausted;
-      }
-      if (!r1.defined && !r2.defined) {
-        reason = "witness is undefined on both sides at (" +
-                 assignment_text(names, env) +
-                 "); not a total equivalence, not a refutation";
-        return Outcome::Unsupported;
-      }
-      if (!r1.defined || !r2.defined) {
-        reason = "witness is undefined on one side at (" +
-                 assignment_text(names, env) + ")";
-        return Outcome::Disproved;
-      }
-      const std::uint64_t b1 = r1.value.bits & mask_of(r1.value.width);
-      const std::uint64_t b2 = r2.value.bits & mask_of(r2.value.width);
-      if (b1 != b2) {
-        reason = "counterexample (" + assignment_text(names, env) + "): lhs=" +
-                 std::to_string(b1) + " rhs=" + std::to_string(b2);
-        return Outcome::Disproved;
-      }
-    }
-    reason = "replayed over all " + std::to_string(total) + " inputs of " +
-             dom.canonical();
-    return Outcome::Proved;
-  }
-
-  if (scheme == strict::kAffineScheme) {
-    strict::auth::Coefficients difference;
-    if (!strict::auth::accumulate_affine(lhs, dom.width, 1, difference) ||
-        !strict::auth::accumulate_affine(rhs, dom.width, std::uint64_t(-1),
-                                         difference)) {
-      reason = "witness is outside the modular affine fragment";
-      return Outcome::Unsupported;
-    }
-    if (!difference.empty()) {
-      reason = "modular affine coefficients differ over " + dom.canonical();
-      return Outcome::Disproved;
-    }
-    reason = "equal modular affine coefficients over " + dom.canonical();
-    return Outcome::Proved;
-  }
-
-  if (scheme == strict::kPolynomialScheme) {
-    strict::auth::PolynomialReplay rp{dom};
-    strict::auth::Polynomial source, target;
-    if (!rp.expand(lhs, source) || !rp.expand(rhs, target)) {
-      const bool limit = rp.error.find("limit") != std::string::npos;
-      reason = "polynomial replay: " + rp.error;
-      return limit ? Outcome::BudgetExhausted : Outcome::Unsupported;
-    }
-    if (source != target) {
-      reason = "modular polynomial coefficients differ over " + dom.canonical();
-      return Outcome::Disproved;
-    }
-    reason = "equal modular polynomial coefficients over " + dom.canonical();
-    return Outcome::Proved;
-  }
-
-  reason = "domain " + dom.canonical() +
-           " exceeds the exhaustive offline bound and no symbolic scheme was recorded";
-  return Outcome::BudgetExhausted;
-}
-
 // One proof-required stage, re-derived from the bundle alone.
 inline Outcome replay_stage(const Bundle &b, const StageRecord &s,
                             const ReplayOptions &opts, std::string &reason) {
@@ -1956,19 +1818,22 @@ inline Outcome replay_stage(const Bundle &b, const StageRecord &s,
     return Outcome::Unsupported;
   }
   const ArtifactRecord *target = b.artifact(s.target);
-  if (!target) {
-    reason = "stage names target '" + s.target + "' which the bundle does not contain";
+  const ArtifactRecord *source = b.artifact(s.source);
+  if (!target || !source) {
+    reason = "stage obligation source or target is absent";
     return Outcome::Malformed;
   }
-  if (s.scheme == "native-body-v1") {
-    const ArtifactRecord *source = b.artifact(s.source);
-    if (!source) {
-      reason = "native stage names source '" + s.source + "' which is absent";
+  if (s.kind == strict::kNativeEquivalence || s.scheme == "native-body-v1") {
+    if (s.kind != strict::kNativeEquivalence || s.scheme != "native-body-v1" ||
+        !s.certificate.empty() || source->type != strict::kNativeBodyType ||
+        target->type != strict::kNativeBodyType ||
+        s.domain() != strict::Domain{32, {"x", "y"}}) {
+      reason = "native obligation kind, scheme, type or domain mismatch";
       return Outcome::Malformed;
     }
     const auto vr = strict::detail::verify_native_bodies(source->payload, target->payload);
     reason = "native body verification: " + vr.reason;
-    return from_strict_replay(vr.status);
+    return from_strict_result(vr);
   }
 
   const ArtifactRecord *cert = b.artifact(s.certificate);
@@ -1982,120 +1847,40 @@ inline Outcome replay_stage(const Bundle &b, const StageRecord &s,
     reason = why;
     return Outcome::Malformed;
   }
-  if (v.protocol != strict::kCertificateProtocol) {
-    reason = "certificate protocol '" + v.protocol + "' is not " +
-             std::string(strict::kCertificateProtocol);
-    return Outcome::Malformed;
-  }
-  Version ver;
-  if (!strict::detail::parse_version_strict(v.version, ver)) {
-    reason = "certificate version '" + v.version + "' is malformed";
-    return Outcome::Malformed;
-  }
-  if (ver.major != strict::kPipelineVersion.major ||
-      ver.minor != strict::kPipelineVersion.minor) {
-    reason = "certificate version '" + v.version + "' is not supported by this checker";
-    return Outcome::Unsupported;
-  }
-  if (v.obligation != s.obligation) {
-    reason = "certificate authorizes '" + v.obligation + "' but the stage records '" +
-             s.obligation + "'";
-    return Outcome::Malformed;
-  }
-  if (v.kind != s.kind) {
-    reason = "certificate kind '" + v.kind + "' disagrees with the stage's '" + s.kind + "'";
-    return Outcome::Malformed;
-  }
   const auto verdict = verdict_from_string(v.verdict);
-  if (!verdict) {
-    reason = "certificate verdict '" + v.verdict + "' is not a known verdict";
+  std::sort(v.rules.begin(), v.rules.end());
+  if (s.scheme != v.solver || s.rules != v.rules || s.evidence != v.evidence ||
+      !verdict || from_verdict(*verdict) != s.recorded) {
+    reason = "recorded evidence scheme, digest, rules or verdict disagrees with certificate";
     return Outcome::Malformed;
   }
-  if (from_verdict(*verdict) != s.recorded) {
-    reason = "stage records outcome '" + std::string(to_string(s.recorded)) +
-             "' but its certificate declares '" + v.verdict + "'";
+  if (source->type == strict::kNativeBodyType || target->type == strict::kNativeBodyType ||
+      source->type == "certificate" || target->type == "certificate") {
+    reason = "term certificate cannot discharge this artifact type";
     return Outcome::Malformed;
   }
-  const strict::Domain dom = s.domain();
-  std::string dwhy;
-  if (!dom.well_formed(dwhy)) {
-    reason = "recorded domain: " + dwhy;
-    return Outcome::Malformed;
-  }
-  {
-    strict::Domain cd;
-    cd.width = v.width;
-    cd.variables = v.variables;
-    if (cd != dom) {
-      reason = "certificate domain '" + cd.canonical() +
-               "' does not cover the obligation domain '" + dom.canonical() + "'";
-      return Outcome::Malformed;
-    }
-  }
-  {
-    const std::string want = strict::evidence_digest(
-        v.obligation, v.kind, v.source_hash, v.target_hash, v.verdict, v.rules, dom);
-    if (want != v.evidence) {
-      reason = "certificate evidence digest does not match its own fields";
-      return Outcome::Malformed;
-    }
-  }
-  const ArtifactRecord *source = b.artifact(s.source);
-  if (!source) {
-    reason = "stage names source '" + s.source + "' which the bundle does not contain";
-    return Outcome::Malformed;
-  }
-  SemExpr src_expr, tgt_expr;
-  if (!payload_semantics(source->payload, src_expr, why)) {
-    reason = "source artifact: " + why;
-    return Outcome::Malformed;
-  }
-  if (!payload_semantics(target->payload, tgt_expr, why)) {
-    reason = "target artifact: " + why;
-    return Outcome::Malformed;
-  }
-  const std::string src_term = expr_to_sexp(src_expr);
-  const std::string tgt_term = expr_to_sexp(tgt_expr);
-  if (strict::semantics_hash(src_term) != v.source_hash ||
-      strict::semantics_hash(tgt_term) != v.target_hash) {
-    reason = "certificate does not bind the artifacts this stage names "
-             "(stale, tampered or unrelated certificate)";
-    return Outcome::Malformed;
-  }
-  if (src_expr.width != dom.width || tgt_expr.width != dom.width) {
-    reason = "artifact semantics width does not match the obligation domain";
-    return Outcome::Malformed;
-  }
-  SemExpr lhs, rhs;
-  try {
-    lhs = sexp_to_expr(v.lhs);
-    rhs = sexp_to_expr(v.rhs);
-  } catch (const std::exception &e) {
-    reason = std::string("certificate witness is not a valid term: ") + e.what();
-    return Outcome::Malformed;
-  } catch (...) {
-    reason = "certificate witness is not a valid term";
-    return Outcome::Malformed;
-  }
-  if (expr_to_sexp(lhs) != src_term) {
-    reason = "certificate lhs is not the source artifact's declared semantics";
-    return Outcome::Malformed;
-  }
-  if (expr_to_sexp(rhs) != tgt_term) {
-    reason = "certificate rhs is not the target artifact's declared semantics";
-    return Outcome::Malformed;
-  }
-  return term_outcome(lhs, rhs, dom, s.scheme, reason);
+  auto artifact_view = [](const ArtifactRecord &record) {
+    strict::StrictArtifact a;
+    a.id = record.name;
+    a.type = record.type;
+    a.producer = record.producer;
+    a.payload_json = record.payload;
+    a.provenance = record.provenance;
+    return a;
+  };
+  const strict::Obligation ob{s.obligation, s.kind, s.source, s.target, s.domain()};
+  const auto rr = strict::replay_artifact_terms(ob, s.id, b.binding_model,
+                                               artifact_view(*source), artifact_view(*target),
+                                               artifact_view(*cert));
+  reason = rr.reason;
+  return from_strict_result(rr);
 }
 
-} // namespace detail
-
-inline ReplayReport replay_bundle(const Bundle &b, const ReplayOptions &opts = {}) {
+inline ReplayReport replay_checked_bundle(const Bundle &b, const ReplayOptions &opts) {
   ReplayReport rep;
   rep.pipeline = b.pipeline;
   rep.producer = b.producer_name;
-  std::map<std::string, Outcome> offline;   // artifact name -> offline outcome
-  std::map<std::string, std::string> why_of;
+  std::map<std::string, StageVerdict> decisions;
   for (const auto &id : b.order) {
     const StageRecord *s = b.stage(id);
     if (!s) continue; // import already refused this
@@ -2103,40 +1888,34 @@ inline ReplayReport replay_bundle(const Bundle &b, const ReplayOptions &opts = {
     sv.id = id;
     sv.recorded = s->recorded;
     std::string reason;
-    sv.offline = detail::replay_stage(b, *s, opts, reason);
-    // An obligation may only be satisfied by artifacts that are themselves
-    // proved: a dependent obligation is downgraded by its worst input.
+    bool blocked = false;
+    sv.offline = Outcome::Sampled;
+    // Check inputs before replay. A trusted or refused artifact cannot become
+    // usable by passing through an obligation-free stage.
     for (const auto &n : s->needs) {
       const ArtifactRecord *in = b.artifact(n);
-      if (!in || !in->proof_required) continue;
-      auto it = offline.find(n);
-      if (it == offline.end()) {
-        reason = "input '" + n +
-                 "' has no verdict yet: the recorded order is not topological";
-        sv.offline = Outcome::Malformed;
-        continue;
+      const auto &prior = decisions.at(in->producer);
+      if (prior.authorized && prior.offline != Outcome::Trusted) continue;
+      const auto outcome = prior.offline == Outcome::Trusted ? Outcome::Unsupported
+                                                            : prior.offline;
+      if (!blocked || severity(outcome) > severity(sv.offline)) {
+        sv.offline = outcome;
+        // A downstream statement about different payloads was never checked;
+        // only its upstream obligation can have a concrete refutation.
+        reason = "input '" + n + "' is '" +
+                 std::string(to_string(prior.offline)) + "'; stage replay was blocked";
       }
-      if (!may_authorize(it->second)) {
-        const Outcome meet = severity(it->second) > severity(sv.offline)
-                                 ? it->second
-                                 : sv.offline;
-        if (may_authorize(sv.offline) || severity(meet) > severity(sv.offline)) {
-          reason = "input '" + n + "' is '" +
-                   std::string(to_string(it->second)) +
-                   "', which cannot satisfy a dependent obligation";
-          sv.offline = may_authorize(meet) ? Outcome::Unsupported : meet;
-        }
-      }
+      blocked = true;
     }
-    sv.authorized = !s->has_obligation() ||
+    if (blocked && sv.offline == Outcome::Disproved)
+      sv.offline = Outcome::Unsupported;
+    if (!blocked) sv.offline = replay_stage(b, *s, opts, reason);
+    sv.authorized = !blocked && (!s->has_obligation() ||
                     may_authorize(sv.offline) ||
                     (sv.offline == Outcome::Trusted && opts.accept_trust &&
-                     (b.trusted_subject(s->id) || b.trusted_subject(s->target)));
+                     (b.trusted_subject(s->id) || b.trusted_subject(s->target))));
     sv.reason = reason;
-    for (const auto &name : s->produces) {
-      offline[name] = sv.offline;
-      why_of[name] = reason;
-    }
+    decisions.emplace(id, sv);
     if (s->has_obligation()) {
       ++rep.obligations;
       if (may_authorize(sv.offline)) ++rep.proved_obligations;
@@ -2149,23 +1928,19 @@ inline ReplayReport replay_bundle(const Bundle &b, const ReplayOptions &opts = {
     av.name = a.name;
     av.recorded = a.recorded;
     av.proof_required = a.proof_required;
-    const auto it = offline.find(a.name);
-    av.offline = it == offline.end() ? Outcome::Malformed : it->second;
-    if (it == offline.end())
-      av.reason = "artifact has no producing stage in the replay order";
-    else
-      av.reason = why_of[a.name];
-    av.authorized = !a.proof_required ||
-                    may_authorize(av.offline) ||
-                    (av.offline == Outcome::Trusted && opts.accept_trust &&
-                     b.trusted_subject(a.name));
-    if (!a.proof_required) av.offline = Outcome::Sampled;
+    const auto &decision = decisions.at(a.producer);
+    av.offline = decision.offline;
+    av.reason = decision.reason;
+    av.authorized = decision.authorized &&
+                    (av.offline != Outcome::Trusted || b.trusted_subject(a.name));
     rep.artifacts.push_back(std::move(av));
   }
-  rep.fully_proved = rep.obligations == rep.proved_obligations;
+  rep.fully_proved = rep.obligations != 0 && rep.obligations == rep.proved_obligations;
   rep.ok = true;
   return rep;
 }
+
+} // namespace detail
 
 inline ReplayReport replay_bundle(std::string_view text,
                                   const ReplayOptions &opts = {}) {
@@ -2176,7 +1951,11 @@ inline ReplayReport replay_bundle(std::string_view text,
     rep.refusal = ir.refusal;
     return rep;
   }
-  return replay_bundle(ir.bundle, opts);
+  return detail::replay_checked_bundle(ir.bundle, opts);
+}
+
+inline ReplayReport replay_bundle(const Bundle &b, const ReplayOptions &opts = {}) {
+  return replay_bundle(b.canonical(), opts);
 }
 
 // ---------------------------------------------------------------------------
@@ -2229,6 +2008,11 @@ inline InvalidationReport invalidate_bundle(const Bundle &b,
     rep.refusal.detail = std::move(detail);
     return rep;
   };
+
+  const ReplayReport replay = replay_bundle(b, ReplayOptions{true, accept_trust});
+  if (!replay.ok) return refuse(replay.refusal.code, replay.refusal.detail);
+  std::map<std::string, const ArtifactVerdict *> verdicts;
+  for (const auto &a : replay.artifacts) verdicts.emplace(a.name, &a);
 
   std::map<std::string, const ArtifactRecord *> index;
   for (const auto &a : b.artifacts) index.emplace(a.name, &a);
@@ -2311,19 +2095,18 @@ inline InvalidationReport invalidate_bundle(const Bundle &b,
 
   for (const auto &a : b.artifacts) {
     InvalidationEntry en;
+    const auto &verdict = *verdicts.at(a.name);
     en.name = a.name;
-    en.before = a.recorded;
+    en.before = verdict.offline;
     en.proof_required = a.proof_required;
-    en.authorized_before =
-        !a.proof_required || may_authorize(a.recorded) ||
-        (a.recorded == Outcome::Trusted && accept_trust && b.trusted_subject(a.name));
+    en.authorized_before = verdict.authorized;
     if (invalidated.count(a.name)) {
       en.after = Outcome::Unsupported;
       en.authorized_after = false;
       en.reason = "invalidated: its payload, or the provenance of an input, changed";
       rep.invalidated.push_back(a.name);
     } else {
-      en.after = a.recorded;
+      en.after = verdict.offline;
       en.authorized_after = en.authorized_before;
       en.reason = "unchanged: payload and every input provenance are identical";
       rep.unchanged.push_back(a.name);

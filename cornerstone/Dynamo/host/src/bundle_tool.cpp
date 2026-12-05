@@ -1,7 +1,6 @@
 // dynamo-bundle -- offline certificate-bundle tool.
 //
 //   dynamo-bundle export      --fixture PATH [--producer NAME] [--pipeline NAME]
-//   dynamo-bundle export      --run PATH --out PATH [--producer NAME]
 //   dynamo-bundle verify      BUNDLE [--json]
 //   dynamo-bundle replay      BUNDLE [--json] [--no-reexec] [--no-trust]
 //   dynamo-bundle invalidate  BUNDLE --edit NAME=PATH [--edit NAME=PATH ...] [--json]
@@ -16,13 +15,12 @@
 // Exit codes: 0 success/authorized, 1 refusal or usage error, 2 artifacts were
 // invalidated, 3 the bundle is valid but not every obligation re-derived as
 // proved (replay only).
+#include <dynamo/atomic_publish.hpp>
 #include <dynamo/bundle.hpp>
 
-#include <cstdio>
-#include <filesystem>
+#include <array>
 #include <fstream>
 #include <iostream>
-#include <iterator>
 #include <map>
 #include <string>
 #include <vector>
@@ -31,7 +29,6 @@ namespace sem = dynamo::sem;
 namespace strict = dynamo::sem::a10::strict;
 namespace b = dynamo::sem::a10::bundle;
 namespace json = dynamo::sem::json;
-namespace fs = std::filesystem;
 
 namespace {
 
@@ -45,7 +42,6 @@ void usage() {
       << "dynamo-bundle -- versioned multi-artifact certificate bundles\n"
       << "\n"
       << "  export --fixture PATH [--producer NAME] [--pipeline NAME]\n"
-      << "  export --run PATH --out PATH [--producer NAME] [--pipeline NAME]\n"
       << "  verify BUNDLE [--json]\n"
       << "  replay BUNDLE [--json] [--no-reexec] [--no-trust]\n"
       << "  invalidate BUNDLE --edit NAME=PATH [--edit ...] [--json]\n"
@@ -64,40 +60,19 @@ bool read_file(const std::string &path, std::string &out, std::string &why) {
     why = "cannot open '" + path + "'";
     return false;
   }
-  out.assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-  if (!in.eof() && in.fail()) {
+  out.clear();
+  std::array<char, 8192> buffer;
+  while (in) {
+    in.read(buffer.data(), buffer.size());
+    const auto count = static_cast<std::size_t>(in.gcount());
+    if (count > b::kMaxBundleBytes - out.size()) {
+      why = "'" + path + "' exceeds the bundle input size limit";
+      return false;
+    }
+    out.append(buffer.data(), count);
+  }
+  if (in.bad() || !in.eof()) {
     why = "cannot read '" + path + "'";
-    return false;
-  }
-  return true;
-}
-
-// Publish privately, then rename: a reader never observes a half-written
-// bundle, and a failed write leaves the destination untouched.
-bool write_private_then_rename(const std::string &path, const std::string &text,
-                               std::string &why) {
-  const fs::path dst(path);
-  const fs::path tmp = dst.string() + ".tmp";
-  {
-    std::ofstream out(tmp, std::ios::binary | std::ios::trunc);
-    if (!out) {
-      why = "cannot open '" + tmp.string() + "'";
-      return false;
-    }
-    out.write(text.data(), static_cast<std::streamsize>(text.size()));
-    out.flush();
-    if (!out) {
-      why = "cannot write '" + tmp.string() + "'";
-      std::error_code ec;
-      fs::remove(tmp, ec);
-      return false;
-    }
-  }
-  std::error_code ec;
-  fs::rename(tmp, dst, ec);
-  if (ec) {
-    why = "cannot rename '" + tmp.string() + "' to '" + path + "': " + ec.message();
-    fs::remove(tmp, ec);
     return false;
   }
   return true;
@@ -235,8 +210,8 @@ void print_outcomes(const std::array<std::size_t, 7> &n) {
 }
 
 int cmd_export(int argc, char **argv) {
-  std::string out_path, run_path, producer = b::kProducerName, pipeline = "bundle-demo";
-  bool fixture = false, as_json = false;
+  std::string out_path, producer = b::kProducerName, pipeline = "bundle-demo";
+  bool as_json = false;
   for (int i = 0; i < argc; ++i) {
     const std::string arg = argv[i];
     auto next = [&](const char *what) -> std::string {
@@ -248,11 +223,6 @@ int cmd_export(int argc, char **argv) {
     };
     if (arg == "--fixture") {
       out_path = next("--fixture");
-      fixture = true;
-    } else if (arg == "--run") {
-      run_path = next("--run");
-    } else if (arg == "--out") {
-      out_path = next("--out");
     } else if (arg == "--producer") {
       producer = next("--producer");
     } else if (arg == "--pipeline") {
@@ -263,11 +233,8 @@ int cmd_export(int argc, char **argv) {
       return fail("bundle.usage", "unknown option '" + arg + "'");
     }
   }
-  (void)run_path;
-  if (out_path.empty() || !fixture)
-    return fail("bundle.usage",
-                "export needs --fixture PATH (a recorded-run importer is not "
-                "implemented; see docs/22-certificate-bundles.md)");
+  if (out_path.empty())
+    return fail("bundle.usage", "export needs --fixture PATH");
 
   b::ExportOptions opts;
   opts.producer_name = producer;
@@ -284,7 +251,7 @@ int cmd_export(int argc, char **argv) {
                     audit.refusal.detail);
 
   std::string why;
-  if (!write_private_then_rename(out_path, r.text, why))
+  if (!dynamo::io::atomic_publish(out_path, r.text, why))
     return fail("bundle.write", why);
   if (as_json) {
     std::cout << b::detail::canonical(export_report(audit.bundle, out_path, r.text.size()))

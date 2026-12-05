@@ -10,9 +10,12 @@ refused. Prints PASS=<n>.
 
 import json
 import os
+import resource
+import signal
 import subprocess
 import sys
 import tempfile
+import threading
 
 PASS = 0
 FAIL = 0
@@ -38,6 +41,74 @@ def run(tool, *args):
 def load(path):
     with open(path, "rb") as handle:
         return handle.read()
+
+
+def test_publication(tool, directory, bundle, original):
+    stale = os.path.join(directory, ".dynamo-publish-STALE1")
+    with open(stale, "wb") as handle:
+        handle.write(b"abandoned partial bytes")
+
+    def limit_file_size(ignore_signal):
+        if ignore_signal:
+            signal.signal(signal.SIGXFSZ, signal.SIG_IGN)
+        resource.setrlimit(resource.RLIMIT_FSIZE, (64, 64))
+
+    args = [tool, "export", "--fixture", bundle]
+    failed = subprocess.run(args, capture_output=True, preexec_fn=lambda: limit_file_size(True),
+                            timeout=120)
+    check(failed.returncode == 1 and b"bundle.write" in failed.stderr and
+          load(bundle) == original,
+          "a partial write error leaves the published bundle byte-exact")
+    check(sorted(x for x in os.listdir(directory) if x.startswith(".dynamo-publish-")) ==
+          [os.path.basename(stale)], "a handled failure removes only its private file")
+
+    killed = subprocess.run(args, capture_output=True,
+                            preexec_fn=lambda: limit_file_size(False), timeout=120)
+    check(killed.returncode == -signal.SIGXFSZ and load(bundle) == original,
+          "an interrupted writer cannot alter the published bundle")
+    check(run(tool, "export", "--fixture", bundle)[0] == 0 and load(bundle) == original,
+          "retry after interruption publishes normally despite abandoned files")
+
+    blocked = os.path.join(directory, "blocked-destination")
+    os.mkdir(blocked)
+    private_before = {n for n in os.listdir(directory) if n.startswith(".dynamo-publish-")}
+    code, _, err = run(tool, "export", "--fixture", blocked)
+    check(code == 1 and "cannot publish" in err and os.path.isdir(blocked) and
+          private_before == {n for n in os.listdir(directory) if n.startswith(".dynamo-publish-")},
+          "a failed rename preserves the destination and cleans the writer's file")
+    os.rmdir(blocked)
+    check(run(tool, "export", "--fixture", blocked)[0] == 0 and load(blocked) == original,
+          "retry after a rename failure works")
+
+    competitors = ["concurrent-" + str(i) for i in range(8)]
+    expected = {original, *(original.replace(b'"name":"dynamo-bundle"',
+                                             ('"name":"' + n + '"').encode())
+                             for n in competitors)}
+    done = threading.Event()
+    observed = []
+
+    def reader():
+        while not done.is_set():
+            contents = load(bundle)
+            if contents not in expected:
+                observed.append(contents)
+                return
+
+    thread = threading.Thread(target=reader)
+    thread.start()
+    try:
+        writers = [subprocess.Popen([*args, "--producer", n], stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.PIPE) for n in competitors]
+        results = [p.communicate(timeout=120)[1] for p in writers]
+    finally:
+        done.set()
+        thread.join()
+    check(not any(results) and all(p.returncode == 0 for p in writers),
+          "all concurrent writers commit or complete independently")
+    check(not observed and load(bundle) in expected - {original},
+          "readers see only complete committed versions")
+    check(run(tool, "replay", bundle)[0] == 0 and load(stale) == b"abandoned partial bytes",
+          "the winning bundle replays and stale private files were left alone")
 
 
 def main():
@@ -175,6 +246,8 @@ def main():
 
         code, out, err = run(tool, "bogus")
         check(code == 1 and "usage" in err.lower(), "an unknown subcommand is refused")
+
+        test_publication(tool, work, bundle, text)
 
     print("PASS=%d FAIL=%d" % (PASS, FAIL))
     return 0 if FAIL == 0 else 1

@@ -104,10 +104,9 @@ The decision rule, in full (`auth::select_scheme`):
 | `ReplayStatus` | `ReplayResult::code` | Meaning |
 | --- | --- | --- |
 | `Verified` | (empty) | the obligation was discharged; the only value that authorizes |
-| `Rejected` | `counterexample` | enumerated refutation (includes the witness assignment) |
-| `Rejected` | `disproved` | the symbolic coefficient maps differ |
+| `Rejected` | `counterexample` | concrete refutation (includes the witness assignment) |
 | `Rejected` | `malformed`, `mismatch`, `effectful`, `trapped`, `undefined` | the document, binding, effect or definedness is not admissible |
-| `Unsupported` | `unsupported`, `unsupported_scheme` | outside the replayable fragment; no verdict |
+| `Unsupported` | `unsupported`, `unsupported_scheme` | outside the replayable fragment, or symbolic mismatch without a counterexample; no verdict |
 | `Unknown` | `budget_exhausted` | a symbolic budget ran out; decides nothing |
 | `Unknown` | `domain_too_large` | the declared domain exceeds the bound and the term is not the one symbolic identity exhaustive replay knows |
 
@@ -115,6 +114,13 @@ Nothing except `Verified` authorizes a stage, and `Unknown` is never promoted
 to `Verified`. An exhausted budget or an over-large domain is a *resource*
 limitation, not a refutation: reporting it as `Rejected` invited reading it as
 "disproved", which is why the additive `Unknown` enumerator exists.
+
+Different coefficient maps trigger concrete replay. Small domains are
+enumerated completely; wider domains get at most 256 probes using `0`, `1`,
+`2` and the maximum value per variable. Probes can refute an identity, but
+agreement on those probes leaves it undecided. For example, at width 32 the
+polynomial `2^31 * x * (x - 1)` has nonzero coefficients and denotes zero
+on every input.
 
 ### Quantified rewrite-chain rule checks
 

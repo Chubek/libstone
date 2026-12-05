@@ -6,8 +6,10 @@
 // NOTE: `requires` is a reserved C++20 keyword, so the certificate-requirement
 // member is named `requires_cert` (populated from the JSON key 'requires').
 
+#include <dynamo/modular_replay.hpp>
 #include <dynamo/payload_verification.hpp>
 #include <dynamo/semantic.hpp>
+#include <dynamo/strict_operation.hpp>
 
 // Retain the optional certificate API include for existing host users.
 #if defined(__has_include)
@@ -286,12 +288,14 @@ namespace strict {
 
 inline constexpr const char *kPipelineProtocol = "dynamo.pipeline-strict/v1";
 inline constexpr const char *kCertificateProtocol = "dynamo.pipeline-replay/v1";
+inline constexpr const char *kBoundCertificateProtocol = "dynamo.pipeline-replay/v2";
+inline constexpr const char *kBoundProgramProtocol = "dynamo.strict-program/v1";
 inline constexpr const char *kReplayScheme = "exhaustive-bitvector";
 inline constexpr Version kPipelineVersion{1, 0, 0};
 inline constexpr const char *kAffineScheme = "modular-affine-v1";
 inline constexpr const char *kPolynomialScheme = "modular-polynomial-v1";
 inline constexpr unsigned kMaxDomainBits = 20;  // exhaustive-replay bound
-inline constexpr unsigned kMaxDomainVars = 4;
+inline constexpr unsigned kMaxDomainVars = modular::kMaxDomainVars;
 
 // --------------------------------------------------------------------------
 // W04 ADDITIVE -- replay-scheme selection and the symbolic budgets.
@@ -316,10 +320,10 @@ inline constexpr unsigned kMaxDomainVars = 4;
 // --------------------------------------------------------------------------
 enum class Scheme { Auto, Exhaustive, Affine, Polynomial };
 
-inline constexpr unsigned kMaxPolynomialWork = 65536;   // add+expand steps
-inline constexpr unsigned kMaxPolynomialTerms = 512;    // monomials per side
-inline constexpr unsigned kMaxPolynomialDegree = 16;    // total degree
-inline constexpr unsigned kMaxPolynomialDepth = 128;    // expansion recursion
+using modular::kMaxPolynomialWork;
+using modular::kMaxPolynomialTerms;
+using modular::kMaxPolynomialDegree;
+using modular::kMaxPolynomialDepth;
 
 inline const char *scheme_name(Scheme s) {
   switch (s) {
@@ -410,6 +414,7 @@ struct Obligation {
 
 inline constexpr char kNativeBodyType[] = "x86-64-sysv-u32-body";
 inline constexpr char kNativeEquivalence[] = "x86-64-sysv-u32-equivalence";
+inline constexpr char kScalarLowering[] = "scalar-operation-equivalence";
 
 // W04 ADDITIVE: `Unknown` is appended (existing enumerator values and every
 // `verified()` call are unchanged). It exists because budget exhaustion and an
@@ -441,6 +446,7 @@ struct ReplayRequest {
   EntityId source_hash = 0, target_hash = 0;  // = semantics_hash(term)
   std::string source_semantics, target_semantics;
   Domain domain;
+  std::string binding; // nonempty requires the byte-exact v2 binding
 };
 
 inline EntityId semantics_hash(std::string_view canonical_term) {
@@ -529,81 +535,11 @@ inline Scheme select_scheme(const Domain &domain, const SemExpr &lhs,
   return Scheme::Polynomial;
 }
 
-// Each exponent occupies the slot of its variable in the checked domain.
-using Powers = std::array<unsigned, kMaxDomainVars>;
-using Polynomial = std::map<Powers, std::uint64_t>;
-
-struct PolynomialReplay {
-  const Domain &domain;
-  unsigned remaining = kMaxPolynomialWork;
-  std::string error{};
-  // W04 ADDITIVE: "unsupported" | "budget_exhausted". Lets `replay()` report an
-  // exhausted budget as Unknown (never Verified) instead of mislabelling it a
-  // refutation.
-  std::string error_code{};
-
-  bool refuse(const char *reason, const char *code = "unsupported") {
-    error = reason;
-    error_code = code;
-    return false;
-  }
-
-  bool add(Polynomial &out, const Powers &key, std::uint64_t value) {
-    if (!remaining) return refuse("polynomial work limit exceeded", "budget_exhausted");
-    --remaining;
-    auto &coefficient = out[key];
-    coefficient = (coefficient + value) & mask_of(domain.width);
-    if (!coefficient) out.erase(key);
-    return out.size() <= kMaxPolynomialTerms ||
-           refuse("polynomial term limit exceeded", "budget_exhausted");
-  }
-
-  bool expand(const SemExpr &e, Polynomial &out, unsigned depth = 0) {
-    // Two different budgets: a too-deep term and an exhausted work counter.
-    // They must not be confused in the reported class (W04).
-    if (depth > kMaxPolynomialDepth)
-      return refuse("polynomial expansion limit exceeded", "budget_exhausted");
-    if (!remaining)
-      return refuse("polynomial work limit exceeded", "budget_exhausted");
-    --remaining;
-    if (e.width != domain.width) return refuse("mixed polynomial widths");
-    if (e.op == Op::Const && e.args.empty())
-      return add(out, {}, static_cast<std::uint64_t>(e.imm));
-    if (e.op == Op::Var && e.args.empty()) {
-      const auto &vars = domain.variables;
-      auto it = std::find(vars.begin(), vars.end(), e.name);
-      if (it == vars.end()) return refuse("undeclared polynomial variable");
-      Powers key{};
-      key.at(it - vars.begin()) = 1;
-      return add(out, key, 1);
-    }
-    if (e.args.size() != 2 || (e.op != Op::Add && e.op != Op::Sub && e.op != Op::Mul))
-      return refuse("unsupported polynomial operation");
-
-    Polynomial left, right;
-    if (!expand(e.args[0], left, depth + 1) || !expand(e.args[1], right, depth + 1))
-      return false;
-    if (e.op != Op::Mul) {
-      out = std::move(left);
-      for (const auto &[key, value] : right)
-        if (!add(out, key, e.op == Op::Sub ? -value : value)) return false;
-      return true;
-    }
-    for (const auto &[a, x] : left) {
-      for (const auto &[b, y] : right) {
-        Powers product{};
-        unsigned degree = 0;
-        for (unsigned i = 0; i < kMaxDomainVars; ++i) {
-          product[i] = a[i] + b[i];
-          degree += product[i];
-        }
-        if (degree > kMaxPolynomialDegree)
-          return refuse("polynomial degree limit exceeded", "budget_exhausted");
-        if (!add(out, product, x * y)) return false;
-      }
-    }
-    return true;
-  }
+using modular::Powers;
+using modular::Polynomial;
+struct PolynomialReplay : modular::PolynomialReplay {
+  explicit PolynomialReplay(const Domain &domain, unsigned budget = kMaxPolynomialWork)
+      : modular::PolynomialReplay{domain.width, domain.variables, budget} {}
 };
 
 inline void collect_vars(const SemExpr &e, std::set<std::string> &out) {
@@ -657,11 +593,10 @@ inline ReplayResult replay(const ReplayRequest &req) {
   };
 
   if (req.obligation_id.empty()) return reject("replay request names no obligation");
-  // The replay is only sound for propositional bit-vector EQUIVALENCE over a
-  // declared finite domain. Refinement/lowering between distinct
-  // representations needs a different obligation form: unsupported, not
-  // silently accepted as equivalence.
-  if (req.kind != "equivalence" && req.kind != "rewrite")
+  // Scalar lowering reaches this term checker only after deriving both
+  // operation payloads independently of the certificate.
+  if (req.kind != "equivalence" && req.kind != "rewrite" &&
+      !(req.kind == kScalarLowering && !req.binding.empty()))
     return unsupported("unsupported obligation kind '" + req.kind +
                        "' (only bit-vector equivalence is replayable)");
   if (req.source_semantics.empty() || req.target_semantics.empty())
@@ -690,15 +625,25 @@ inline ReplayResult replay(const ReplayRequest &req) {
 
   std::string why, proto;
   if (!field_str(doc, "protocol", proto, why)) return reject(why);
-  if (proto != kCertificateProtocol)
+  const bool bound = !req.binding.empty();
+  const char *expected_protocol = bound ? kBoundCertificateProtocol : kCertificateProtocol;
+  if (proto != expected_protocol)
     return unsupported("unsupported certificate protocol '" + proto + "' (expected " +
-                       std::string(kCertificateProtocol) + ")");
+                       expected_protocol + ")");
+  if (bound) {
+    std::string binding;
+    if (!field_str(doc, "binding", binding, why)) return reject(why);
+    if (binding != req.binding)
+      return refuse_as("certificate binding does not match the exact payloads, "
+                       "producers or proof context", "mismatch", ReplayStatus::Rejected);
+  }
   std::string vs;
   if (!field_str(doc, "version", vs, why)) return reject(why);
   Version ver;
   if (!detail::parse_version_strict(vs, ver))
     return reject("malformed certificate version '" + vs + "'");
-  if (ver.major != kPipelineVersion.major || ver.minor != kPipelineVersion.minor)
+  if (ver.major != (bound ? 2 : kPipelineVersion.major) ||
+      ver.minor != kPipelineVersion.minor)
     return unsupported("unsupported certificate version '" + vs + "'");
 
   std::string ob, kind, verdict;
@@ -827,12 +772,20 @@ inline ReplayResult replay(const ReplayRequest &req) {
     return reject("certificate hashes are inconsistent with its own witness terms");
   if (lhs.width != cd.width || rhs.width != cd.width)
     return reject("witness term width does not match the obligation domain width");
+  if (bound && scheme != scheme_name(select_scheme(cd, lhs, rhs)))
+    return refuse_as("certificate scheme disagrees with the obligation's replay policy",
+                     "mismatch", ReplayStatus::Rejected);
 
   // rules/evidence: corruption detector only.
   std::vector<std::string> rules;
-  if (const auto *ra = doc.array("rules"))
-    for (const auto &x : *ra)
-      if (x.k == json::J::K::Str) rules.push_back(x.s);
+  if (const auto *ra = doc.array("rules")) {
+    for (const auto &x : *ra) {
+      if (x.k != json::J::K::Str) return reject("certificate rule is not a string");
+      rules.push_back(x.s);
+    }
+  } else if (doc.get("rules")) {
+    return reject("certificate rules are not an array");
+  }
   std::string ev;
   if (!field_str(doc, "evidence", ev, why)) return reject(why);
   if (ev != evidence_digest(ob, kind, req.source_hash, req.target_hash, verdict,
@@ -852,13 +805,14 @@ inline ReplayResult replay(const ReplayRequest &req) {
                                                  : replay.error_code.c_str(),
                        budget ? ReplayStatus::Unknown : ReplayStatus::Unsupported);
     }
-    if (source != target)
-      return refuse_as("modular polynomial coefficients differ", "disproved",
-                       ReplayStatus::Rejected);
-    rr.status = ReplayStatus::Verified;
-    rr.reason = "equal modular polynomial coefficients over " + cd.canonical();
-    rr.replay_hash = stable_id(rr.reason + "|" + lhs_c + "|" + rhs_c);
-    return rr;
+    if (source == target) {
+      rr.status = ReplayStatus::Verified;
+      rr.reason = "equal modular polynomial coefficients over " + cd.canonical();
+      rr.replay_hash = stable_id(rr.reason + "|" + lhs_c + "|" + rhs_c);
+      return rr;
+    }
+    // Distinct polynomials over Z/(2^w) can denote the same function.
+    // Fall through to concrete evaluation; coefficient mismatch is not proof.
   }
 
   if (scheme == kAffineScheme) {
@@ -867,19 +821,19 @@ inline ReplayResult replay(const ReplayRequest &req) {
         !accumulate_affine(rhs, cd.width, std::uint64_t(-1), difference))
       return refuse_as("unsupported modular affine witness", "unsupported_scheme",
                        ReplayStatus::Unsupported);
-    if (!difference.empty())
-      return refuse_as("modular affine coefficients differ", "disproved",
-                       ReplayStatus::Rejected);
-    rr.status = ReplayStatus::Verified;
-    rr.reason = "equal modular affine coefficients over " + cd.canonical();
-    rr.replay_hash = stable_id(rr.reason + "|" + lhs_c + "|" + rhs_c);
-    return rr;
+    if (difference.empty()) {
+      rr.status = ReplayStatus::Verified;
+      rr.reason = "equal modular affine coefficients over " + cd.canonical();
+      rr.replay_hash = stable_id(rr.reason + "|" + lhs_c + "|" + rhs_c);
+      return rr;
+    }
   }
 
   // Legacy exhaustive certificates retain their original add-zero exception.
   const unsigned k = (unsigned)cd.variables.size();
   const unsigned wbits = cd.width;
-  if (k > 0 && (unsigned long long)wbits * k > (unsigned long long)kMaxDomainBits)
+  const bool wide = wbits * k > kMaxDomainBits;
+  if (wide && scheme == kReplayScheme)
   {
     // A single full-width variable plus zero is identical modulo 2^width.
     // Match complete canonical terms after checking the certificate binding.
@@ -909,14 +863,18 @@ inline ReplayResult replay(const ReplayRequest &req) {
   }
   std::vector<std::string> names = cd.variables;
   std::sort(names.begin(), names.end());
-  const std::uint64_t total = k == 0 ? 1ULL : (1ULL << (wbits * k));
   const std::uint64_t mask = mask_of(wbits);
+  // At most 4^4 deterministic probes after a symbolic mismatch. Only an
+  // observed difference decides anything when the domain cannot be enumerated.
+  const std::array<std::uint64_t, 4> probes{0, 1, 2, mask};
+  const std::uint64_t total = 1ULL << (wide ? 2 * k : wbits * k);
   for (std::uint64_t n = 0; n < total; ++n) {
     std::map<std::string, Value> env;
     std::uint64_t rest = n;
     for (unsigned i = 0; i < k; ++i) {
-      env[names[i]] = Value{rest & mask, wbits};
-      if (wbits > 0) rest >>= wbits;
+      const auto bits = wide ? probes[rest & 3] : rest & mask;
+      env[names[i]] = Value{bits, wbits};
+      rest >>= wide ? 2 : wbits;
     }
     MachineState s1, s2;
     s1.max_steps = 4096; s2.max_steps = 4096;
@@ -946,6 +904,9 @@ inline ReplayResult replay(const ReplayRequest &req) {
                        "counterexample", ReplayStatus::Rejected);
     }
   }
+  if (wide)
+    return unsupported("modular coefficients differ; no counterexample in " +
+                       std::to_string(total) + " probes, equivalence is undecided");
   rr.status = ReplayStatus::Verified;
   rr.assignments = (std::size_t)total;
   rr.reason = "replayed over all " + std::to_string(total) + " inputs of " +
@@ -973,6 +934,7 @@ struct StrictPipeline {
   Version version{1, 0, 0};
   std::vector<StrictStage> stages;
   std::map<std::string, Obligation> obligations;
+  std::string binding_model; // canonical model document supplied by the host
 };
 
 struct StrictParse {
@@ -1081,6 +1043,17 @@ inline bool validate_strict_pipeline(const StrictPipeline &p,
   }
   if (p.name.empty()) { bad("pipeline 'name' is empty"); return false; }
   if (p.stages.empty()) { bad("pipeline has no stages"); return false; }
+  if (!p.binding_model.empty()) {
+    try {
+      if (SemanticModel::from_json(p.binding_model).to_json() != p.binding_model) {
+        bad("proof binding model is not a canonical semantic model document");
+        return false;
+      }
+    } catch (const std::exception &e) {
+      bad(std::string("invalid proof binding model: ") + e.what());
+      return false;
+    }
+  }
 
   std::set<std::string> stage_ids, produced_all;
   std::map<std::string, std::vector<std::string>> producers;
@@ -1091,12 +1064,12 @@ inline bool validate_strict_pipeline(const StrictPipeline &p,
 
     std::set<std::string> uniq_needs, uniq_out;
     for (const auto &n : s.needs)
-      if (!uniq_needs.insert(n).second) {
+      if (n.empty() || n == "@certificate" || !uniq_needs.insert(n).second) {
         bad("stage '" + s.id + "' lists input '" + n + "' twice");
         return false;
       }
     for (const auto &n : s.produces) {
-      if (!uniq_out.insert(n).second) {
+      if (n.empty() || n == "@certificate" || !uniq_out.insert(n).second) {
         bad("stage '" + s.id + "' lists output '" + n + "' twice");
         return false;
       }
@@ -1302,6 +1275,16 @@ inline bool validate_strict_pipeline(const StrictPipeline &p,
       }
       continue;
     }
+    if (s.facet == "lowering" && o.kind != kScalarLowering) {
+      bad("stage '" + s.id + "' lowering has no payload replay checker for obligation '" +
+          o.kind + "'; refusing term-only authorization");
+      return false;
+    }
+    if (o.kind == kScalarLowering &&
+        (s.facet != "lowering" || source_type != "program" || target_type != "program")) {
+      bad("scalar operation equivalence requires a lowering stage and two program artifacts");
+      return false;
+    }
     if (source_type == kNativeBodyType || target_type == kNativeBodyType) {
       bad("native body artifacts require a native equivalence obligation");
       return false;
@@ -1317,9 +1300,13 @@ inline bool validate_strict_pipeline(const StrictPipeline &p,
           "' is never produced");
       return false;
     }
-    if (source_type == "certificate") {
-      bad("obligation '" + o.id + "' source '" + o.source_artifact +
-          "' cannot be a certificate artifact");
+    if (source_type == "certificate" || target_type == "certificate") {
+      bad("obligation '" + o.id + "' cannot transform certificate artifacts");
+      return false;
+    }
+    if (!p.binding_model.empty() &&
+        (source_type != "program" || target_type != "program")) {
+      bad("bound scalar equivalence requires two strict program artifacts");
       return false;
     }
   }
@@ -1375,6 +1362,12 @@ inline StrictParse parse_strict_pipeline(std::string_view text) {
     bad("pipeline document is not a JSON object");
     return pr;
   }
+  for (const auto &kv : root.obj)
+    if (kv.first != "protocol" && kv.first != "version" && kv.first != "name" &&
+        kv.first != "stages" && kv.first != "obligations" && kv.first != "description") {
+      bad("unsupported pipeline field '" + kv.first + "'");
+      return pr;
+    }
 
   const json::J *proto = root.get("protocol");
   if (!proto || proto->k != json::J::K::Str) {
@@ -1431,6 +1424,12 @@ inline StrictParse parse_strict_pipeline(std::string_view text) {
   if (const std::vector<json::J> *obs = root.array("obligations")) {
     for (const auto &jo : *obs) {
       if (jo.k != json::J::K::Obj) { bad("obligation entry is not a JSON object"); return pr; }
+      for (const auto &kv : jo.obj)
+        if (kv.first != "id" && kv.first != "kind" && kv.first != "source" &&
+            kv.first != "target" && kv.first != "width" && kv.first != "variables") {
+          bad("unsupported obligation field '" + kv.first + "'");
+          return pr;
+        }
       Obligation o;
       o.id = jo.str("id");
       o.kind = jo.str("kind");
@@ -1527,6 +1526,8 @@ struct StrictRun {
   std::map<std::string, StrictArtifact> artifacts;
   std::vector<std::string> diagnostics;
   std::map<std::string, Domain> replayed; // stage -> domain actually discharged
+  std::map<std::string, Obligation> discharged; // exact obligation, keyed by stage
+  std::string binding_model;
   std::string fingerprint() const;
 };
 
@@ -1564,7 +1565,7 @@ inline std::string StrictRun::fingerprint() const {
 // what the certificate is bound to; a payload without one can never be proof
 // authorized by the SemExpr replay path.
 inline bool artifact_semantics(const StrictArtifact &a, SemExpr &out,
-                               std::string &why) {
+                               std::string &why, bool bound = false) {
   why.clear();
   json::J j;
   try { j = json::parse(a.payload_json); }
@@ -1590,7 +1591,56 @@ inline bool artifact_semantics(const StrictArtifact &a, SemExpr &out,
     why = "artifact '" + a.id + "' semantics is not a valid semantic term";
     return false;
   }
+  if (!bound) return true;
+  if (a.type != "program" || j.str("protocol") != kBoundProgramProtocol ||
+      expr_to_sexp(out) != sm->s) {
+    why = "artifact '" + a.id + "' is not a canonical strict scalar program";
+    return false;
+  }
+  for (const auto &kv : j.obj)
+    if (kv.first != "protocol" && kv.first != "semantics" && kv.first != "width" &&
+        kv.first != "variables" && kv.first != "origin" && kv.first != "generator" &&
+        kv.first != "model" && kv.first != "operation" && kv.first != "bindings" &&
+        kv.first != "source_semantics" && kv.first != "rules_source" &&
+        kv.first != "steps" && kv.first != "search") {
+      why = "strict scalar program contains unsupported field '" + kv.first + "'";
+      return false;
+    }
+  const auto *width = j.get("width");
+  const auto *variables = j.array("variables");
+  std::set<std::string> used, declared;
+  auth::collect_vars(out, used);
+  if (variables)
+    for (const auto &v : *variables)
+      if (v.k != json::J::K::Str || !declared.insert(v.s).second) {
+        why = "strict scalar program has a malformed variable list";
+        return false;
+      }
+  if (!width || width->k != json::J::K::Int || width->i != out.width ||
+      !variables || used != declared) {
+    why = "strict scalar program signature disagrees with its term";
+    return false;
+  }
   return true;
+}
+
+// Exact equality of these fields, not equality of their hashes, binds a claim.
+// The evaluator is fixed and quantifies the whole domain with no assumptions.
+inline std::string proof_binding(std::string_view model, const Obligation &ob,
+                                 std::string_view publishing_stage,
+                                 const StrictArtifact &source,
+                                 std::string_view target_type,
+                                 std::string_view target_payload) {
+  json::J binding = json::J::A();
+  for (std::string_view field : {
+           std::string_view("pure-total-bitvector/v1"), model,
+           std::string_view(ob.source_artifact), std::string_view(source.type),
+           std::string_view(source.producer), std::string_view(source.payload_json),
+           std::string_view(ob.target_artifact), target_type, publishing_stage,
+           target_payload})
+    binding.arr.push_back(json::J::S(std::string(field)));
+  binding.arr.push_back(json::J::S(std::to_string(source.provenance)));
+  return json::write(binding);
 }
 
 namespace detail {
@@ -1643,6 +1693,50 @@ inline ReplayResult verify_native_bodies(std::string_view source, std::string_vi
 }
 } // namespace detail
 
+inline ReplayResult replay_artifact_terms(const Obligation &ob,
+                                          std::string_view publishing_stage,
+                                          std::string_view model,
+                                          const StrictArtifact &source,
+                                          const StrictArtifact &target,
+                                          const StrictArtifact &certificate) {
+  SemExpr lhs, rhs;
+  std::string why;
+  if (ob.kind == kScalarLowering) {
+    if (model.empty() || source.type != "program" || target.type != "program")
+      return detail::replay_outcome(ReplayStatus::Unsupported,
+                                    "scalar lowering requires a bound model and two program payloads",
+                                    "unsupported");
+    if (!derive_operation_semantics(source.payload_json, lhs, why) ||
+        !derive_operation_semantics(target.payload_json, rhs, why))
+      return detail::replay_outcome(ReplayStatus::Rejected,
+                                    "cannot re-derive scalar lowering from actual payloads: " + why,
+                                    "malformed");
+  } else if (!artifact_semantics(source, lhs, why, !model.empty()) ||
+             !artifact_semantics(target, rhs, why, !model.empty())) {
+    return detail::replay_outcome(ReplayStatus::Rejected,
+                                  "cannot be bound to a proof: " + why, "malformed");
+  }
+  if (lhs.width != ob.domain.width || rhs.width != ob.domain.width)
+    return detail::replay_outcome(
+        ReplayStatus::Rejected, "artifact semantics width (" +
+        std::to_string(lhs.width) + "->" + std::to_string(rhs.width) +
+        ") does not match obligation " + ob.id + " domain width " +
+        std::to_string(ob.domain.width), "mismatch");
+  ReplayRequest rq;
+  rq.certificate_json = certificate.payload_json;
+  rq.obligation_id = ob.id;
+  rq.kind = ob.kind;
+  rq.source_semantics = expr_to_sexp(lhs);
+  rq.target_semantics = expr_to_sexp(rhs);
+  rq.source_hash = semantics_hash(rq.source_semantics);
+  rq.target_hash = semantics_hash(rq.target_semantics);
+  rq.domain = ob.domain;
+  if (!model.empty())
+    rq.binding = proof_binding(model, ob, publishing_stage, source, target.type,
+                               target.payload_json);
+  return auth::replay(rq);
+}
+
 // Explicit invalidation relation: artifacts whose provenance changed are
 // exactly the descendants of a changed input (deterministic by construction).
 struct Invalidation {
@@ -1681,14 +1775,17 @@ struct ReplayCertificate {
   // each scheme on identical terms. It cannot make a replay more permissive:
   // an inapplicable scheme refuses, and replay() still decides the verdict.
   Scheme scheme = Scheme::Auto;
+  std::string binding;
   std::string evidence() const {
     return evidence_digest(obligation, kind, source_hash, target_hash,
                            std::string(to_string(verdict)), rules, domain);
   }
   std::string to_json() const {
     json::J j = json::J::O();
-    j.obj.emplace_back("protocol", json::J::S(protocol));
-    j.obj.emplace_back("version", json::J::S(version.to_string()));
+    j.obj.emplace_back("protocol", json::J::S(binding.empty() ? protocol
+                                                               : kBoundCertificateProtocol));
+    j.obj.emplace_back("version", json::J::S(binding.empty() ? version.to_string() : "2.0.0"));
+    if (!binding.empty()) j.obj.emplace_back("binding", json::J::S(binding));
     j.obj.emplace_back("obligation", json::J::S(obligation));
     j.obj.emplace_back("kind", json::J::S(kind));
     j.obj.emplace_back("source_hash", json::J::I((long long)source_hash));
@@ -1734,6 +1831,7 @@ struct ReplayCertificate {
 inline StrictRun execute_strict(const StrictPipeline &p, StrictRunner runner,
                                 StrictResolver resolver) {
   StrictRun run;
+  run.binding_model = p.binding_model;
   std::vector<std::string> errs;
   if (!validate_strict_pipeline(p, errs)) {
     for (const auto &e : errs) run.diagnostics.push_back("pipeline refused: " + e);
@@ -1800,10 +1898,13 @@ inline StrictRun execute_strict(const StrictPipeline &p, StrictRunner runner,
     }
     if (!ok) break;
 
+    std::map<std::string, StrictArtifact> inputs;
+    for (const auto &n : s.needs) inputs.emplace(n, avail.at(n));
+
     // (2) explicit dependency resolution: the ACK set must be EXACTLY the
     // declared needs, each bound to the provenance actually available.
     StrictAcks acks;
-    try { acks = resolver(s, avail); }
+    try { acks = resolver(s, inputs); }
     catch (const std::exception &e) {
       fail("stage " + id + " resolution hook threw: " + e.what());
       break;
@@ -1843,9 +1944,9 @@ inline StrictRun execute_strict(const StrictPipeline &p, StrictRunner runner,
       if (ack_bad) break;
     }
 
-    // (3) run the stage.
+    // (3) run the stage with only its acknowledged inputs.
     StrictOutputs out;
-    try { out = runner(s, avail); }
+    try { out = runner(s, inputs); }
     catch (const std::exception &e) {
       fail("stage " + id + " runner threw: " + e.what());
       break;
@@ -1924,40 +2025,12 @@ inline StrictRun execute_strict(const StrictPipeline &p, StrictRunner runner,
           break;
         }
 
-        SemExpr src_expr, tgt_expr;
-        std::string why;
-        if (!artifact_semantics(src->second, src_expr, why)) {
-          fail("stage " + id + " source artifact " + ob.source_artifact +
-               " cannot be bound to a proof: " + why + "; refused");
-          break;
-        }
         StrictArtifact tgt_view;
         tgt_view.id = ob.target_artifact;
         tgt_view.type = s.output_types.at(ob.target_artifact);
         tgt_view.payload_json = tgt->second.payload_json;
-        if (!artifact_semantics(tgt_view, tgt_expr, why)) {
-          fail("stage " + id + " target artifact " + ob.target_artifact +
-               " cannot be bound to a proof: " + why + "; refused");
-          break;
-        }
-        if (src_expr.width != ob.domain.width || tgt_expr.width != ob.domain.width) {
-          fail("stage " + id + " artifact semantics width (" +
-               std::to_string(src_expr.width) + "->" + std::to_string(tgt_expr.width) +
-               ") does not match obligation " + ob.id + " domain width " +
-               std::to_string(ob.domain.width) + "; refused");
-          break;
-        }
-
-        ReplayRequest rq;
-        rq.certificate_json = cit->second.payload_json;
-        rq.obligation_id = ob.id;
-        rq.kind = ob.kind;
-        rq.source_semantics = expr_to_sexp(src_expr);
-        rq.target_semantics = expr_to_sexp(tgt_expr);
-        rq.source_hash = semantics_hash(rq.source_semantics);
-        rq.target_hash = semantics_hash(rq.target_semantics);
-        rq.domain = ob.domain;
-        const ReplayResult rr = auth::replay(rq);
+        const ReplayResult rr = replay_artifact_terms(
+            ob, s.id, p.binding_model, src->second, tgt_view, cit->second);
         if (!rr.verified()) {
           fail("stage " + id + " transformation NOT authorized: certificate " +
                s.certificate + " rejected (" + rr.reason +
@@ -1968,6 +2041,7 @@ inline StrictRun execute_strict(const StrictPipeline &p, StrictRunner runner,
         run.replayed[s.id] = ob.domain;
         run.diagnostics.push_back("stage " + id + " authorized: " + rr.reason);
       }
+      run.discharged.emplace(s.id, ob);
     }
 
     // (5) publish with executor-recomputed content hash + provenance.

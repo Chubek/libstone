@@ -212,6 +212,222 @@ static bool replace_once(std::string &text, const std::string &from,
   return true;
 }
 
+static void test_exact_binding() {
+  const auto model = sem::SemanticModel("proof-fixture").to_json();
+  auto execute = [&](std::string target_suffix, std::string claim_model,
+                     strict::Scheme claim_scheme = strict::Scheme::Auto,
+                     bool add_assumptions = false) {
+    auto parsed = strict::parse_strict_pipeline(kPipelineDocument);
+    parsed.pipeline.binding_model = model;
+    auto payloads = fixture_payloads();
+    const auto types = fixture_types();
+    for (auto &[name, payload] : payloads) {
+      if (types.at(name) != "program") continue;
+      auto j = json::parse(payload);
+      j.obj.emplace_back("protocol", json::J::S(strict::kBoundProgramProtocol));
+      j.obj.emplace_back("width", json::J::I(8));
+      j.obj.emplace_back("variables", json::J::A());
+      field(j, "variables")->arr.push_back(json::J::S("x"));
+      if (add_assumptions && name == "target")
+        j.obj.emplace_back("assumptions", json::J::A());
+      payload = json::write(j);
+    }
+    return strict::execute_strict(
+        parsed.pipeline, [&](const auto &stage, const auto &inputs) {
+          if (inputs.size() != stage.needs.size())
+            throw std::runtime_error("runner saw undeclared input");
+          strict::StrictOutputs out;
+          for (const auto &name : stage.produces) {
+            std::string payload = payloads.at(name);
+            if (types.at(name) == "certificate") {
+              const std::string ob_id = name == "certificate" ? "ob1" : "ob2";
+              const auto &ob = parsed.pipeline.obligations.at(ob_id);
+              const auto &source = inputs.at(ob.source_artifact);
+              strict::ReplayCertificate cert;
+              cert.obligation = ob_id;
+              cert.kind = ob.kind;
+              cert.domain = ob.domain;
+              cert.lhs = json::parse(source.payload_json).str("semantics");
+              cert.rhs = json::parse(payloads.at(ob.target_artifact)).str("semantics");
+              cert.source_hash = strict::semantics_hash(cert.lhs);
+              cert.target_hash = strict::semantics_hash(cert.rhs);
+              cert.scheme = claim_scheme;
+              cert.binding = strict::proof_binding(
+                  claim_model, ob, name == "certificate" ? "rewrite" : "rewrite2",
+                  source, "program", payloads.at(ob.target_artifact));
+              payload = cert.to_json();
+            }
+            if (name == "target") payload += target_suffix;
+            sem::Artifact artifact;
+            artifact.id = name;
+            artifact.type = types.at(name);
+            artifact.payload_json = std::move(payload);
+            artifact.verified = true;
+            out.by_name.emplace(name, std::move(artifact));
+          }
+          return out;
+        }, [](const auto &stage, const auto &available) {
+          strict::StrictAcks acks;
+          for (const auto &n : stage.needs) acks.emplace_back(n, available.at(n).provenance);
+          return acks;
+        });
+  };
+  const auto good = execute("", model);
+  check(good.ok && good.artifacts.at("target").proof_authorized,
+        "v2 exact payload certificates authorize their targets");
+  for (const auto &run : {
+           execute(" ", model), execute("", model + " "),
+           execute("", model, strict::Scheme::Affine),
+           execute("", model, strict::Scheme::Auto, true)}) {
+    check(!run.ok && !run.artifacts.count("target") && !run.artifacts.count("certificate2"),
+          "changed payload, model, evidence scheme or assumptions block the target and consumer");
+  }
+  std::string lowering = kPipelineDocument;
+  replace_once(lowering, R"("facet": "rewrite")", R"("facet": "lowering")");
+  const auto invalid_lowering = strict::parse_strict_pipeline(lowering);
+  check(!invalid_lowering.ok && invalid_lowering.errors.front().find("payload replay checker") !=
+                                    std::string::npos,
+        "lowering cannot substitute a generic scalar term obligation");
+  b::ExportOptions opts;
+  opts.pipeline = "bundle-chain";
+  opts.inputs.push_back({"pipeline.json", "pipeline-document", kPipelineDocument});
+  const auto exported = b::try_export_bundle(good, opts);
+  check(exported.ok && exported.text.find(b::kBoundProtocol) != std::string::npos,
+        "a successful strict run exports the v2 bundle: " + exported.refusal.detail);
+  if (!exported.ok) return;
+  check(b::replay_bundle(exported.text).fully_proved, "v2 proof is re-derived offline");
+  const auto wrong_model = reserialise(exported.text, [](json::J &root) {
+    field(root, "binding_model")->s = sem::SemanticModel("different-model").to_json();
+  });
+  const auto rejected = b::replay_bundle(wrong_model);
+  check(rejected.ok && !rejected.fully_proved && rejected.proved_obligations == 0,
+        "offline binding refuses the altered model and blocks dependent approval");
+  const auto wrong_domain = reserialise(exported.text, [](json::J &root) {
+    for (auto &stage : field(root, "stages")->arr)
+      if (stage.str("id") == "rewrite") ++field(*field(stage, "domain"), "width")->i;
+  });
+  check_code(b::import_bundle(wrong_domain), "bundle.obligation-mismatch",
+             "v2 bundle domain must match the original schedule");
+  const auto altered_payload = reserialise(exported.text, [](json::J &root) {
+    for (auto &artifact : field(root, "artifacts")->arr) {
+      if (artifact.str("name") != "final") continue;
+      const auto name = artifact.str("name");
+      const auto type = artifact.str("type");
+      auto &payload = field(artifact, "payload")->s;
+      payload += " ";
+      field(artifact, "id")->s = b::artifact_id_text(name, type, payload);
+      field(artifact, "content_hash")->s = std::to_string(b::content_hash_of(type, payload));
+      std::vector<std::pair<std::string, sem::EntityId>> inputs;
+      for (const auto &dep : *artifact.array("derived_from"))
+        inputs.emplace_back(dep.str("name"), std::stoull(dep.str("provenance")));
+      field(artifact, "provenance")->s = std::to_string(
+          strict::provenance_seal(artifact.str("producer"), type, payload, inputs));
+    }
+  });
+  const auto tampered = b::replay_bundle(altered_payload);
+  check(tampered.ok && tampered.proved_obligations == 1 && !tampered.fully_proved,
+        "recomputed IDs do not authorize a byte-distinct final payload");
+  auto no_schedule = opts;
+  no_schedule.inputs.clear();
+  check(!b::try_export_bundle(good, no_schedule).ok,
+        "bound export requires the original schedule");
+}
+
+static void test_scalar_lowering() {
+  auto schedule = json::parse(kPipelineDocument);
+  auto &stages = field(schedule, "stages")->arr;
+  stages.resize(3);
+  field(stages.back(), "facet")->s = "lowering";
+  auto &obligations = field(schedule, "obligations")->arr;
+  obligations.resize(1);
+  field(obligations.front(), "kind")->s = strict::kScalarLowering;
+  const std::string document = json::write(schedule);
+
+  const auto x = sem::e_var("x", 8);
+  const auto a = sem::e_var("a", 8);
+  auto operation_model = [](const char *name, const sem::SemExpr &body) {
+    sem::OperationDecl decl;
+    decl.name = "step";
+    decl.operands = {{"a", sem::t_int(8)}};
+    decl.results = {{"r", sem::t_int(8)}};
+    decl.effects = sem::Effect::Pure;
+    decl.semantics = body;
+    sem::SemanticModel model(name);
+    model.add_operation(std::move(decl));
+    return model;
+  };
+  const auto source_model = operation_model("lower-source", a);
+  auto payload = [&](const sem::SemanticModel &model) {
+    auto j = json::J::O();
+    j.obj.emplace_back("protocol", json::J::S(strict::kStrictOperationProtocol));
+    j.obj.emplace_back("model", json::parse(model.to_json()));
+    j.obj.emplace_back("operation", json::J::S("step"));
+    auto bindings = json::J::O();
+    bindings.obj.emplace_back("a", json::J::S(sem::expr_to_sexp(x)));
+    j.obj.emplace_back("bindings", std::move(bindings));
+    return json::write(j);
+  };
+  auto parsed = strict::parse_strict_pipeline(document);
+  parsed.pipeline.binding_model = source_model.to_json();
+  const auto types = fixture_types();
+  auto execute = [&](const std::string &target_payload, const sem::SemExpr &claimed_rhs) {
+    return strict::execute_strict(
+        parsed.pipeline, [&](const auto &stage, const auto &inputs) {
+          std::map<std::string, std::string> bytes{
+              {"source", payload(source_model)}, {"target", target_payload},
+              {"note", facts_payload()}};
+          if (stage.id == "certify") {
+            const auto &ob = parsed.pipeline.obligations.at("ob1");
+            strict::ReplayCertificate cert;
+            cert.obligation = ob.id;
+            cert.kind = ob.kind;
+            cert.domain = ob.domain;
+            cert.lhs = sem::expr_to_sexp(x);
+            cert.rhs = sem::expr_to_sexp(claimed_rhs);
+            cert.source_hash = strict::semantics_hash(cert.lhs);
+            cert.target_hash = strict::semantics_hash(cert.rhs);
+            cert.binding = strict::proof_binding(parsed.pipeline.binding_model, ob, "rewrite",
+                                                 inputs.at("source"), "program", target_payload);
+            bytes["certificate"] = cert.to_json();
+          }
+          strict::StrictOutputs out;
+          for (const auto &name : stage.produces) {
+            sem::Artifact artifact;
+            artifact.id = name;
+            artifact.type = types.at(name);
+            artifact.payload_json = bytes.at(name);
+            out.by_name.emplace(name, std::move(artifact));
+          }
+          return out;
+        }, [](const auto &stage, const auto &available) {
+          strict::StrictAcks acks;
+          for (const auto &n : stage.needs) acks.emplace_back(n, available.at(n).provenance);
+          return acks;
+        });
+  };
+  const auto zero = sem::e_const(0, 8);
+  const auto target = operation_model("lower-target", sem::e_bin(sem::Op::Add, a, zero));
+  const auto good = execute(payload(target), sem::e_bin(sem::Op::Add, x, zero));
+  check(good.ok, "lowering re-derives the actual operation applications");
+  b::ExportOptions opts;
+  opts.pipeline = "bundle-chain";
+  opts.inputs.push_back({"pipeline.json", "pipeline-document", document});
+  const auto exported = b::try_export_bundle(good, opts);
+  check(exported.ok && b::replay_bundle(exported.text).fully_proved,
+        "operation lowering replays offline from the v2 bundle: " + exported.refusal.detail);
+
+  const auto bad_target = operation_model("lower-target",
+      sem::e_bin(sem::Op::Add, a, sem::e_const(1, 8)));
+  const auto forged = execute(payload(bad_target), x);
+  check(!forged.ok && !forged.artifacts.count("target"),
+        "a certificate with exact bytes and a forged identity term cannot release changed lowering");
+  const auto false_claim = execute(payload(bad_target),
+                                  sem::e_bin(sem::Op::Add, x, sem::e_const(1, 8)));
+  check(!false_claim.ok && !false_claim.artifacts.count("target") &&
+            false_claim.diagnostics.back().find("counterexample") != std::string::npos,
+        "a faithful but invalid lowering witness is concretely refuted");
+}
+
 // ---------------------------------------------------------------------------
 // A. canonical round-trip
 // ---------------------------------------------------------------------------
@@ -700,16 +916,25 @@ static void test_outcome_mapping() {
       strict::ReplayStatus::Verified, strict::ReplayStatus::Rejected,
       strict::ReplayStatus::Unsupported, strict::ReplayStatus::Unknown};
   bool strict_ok = true;
-  for (auto s : strict_status) strict_ok = strict_ok && b::from_strict_replay(s) != b::Outcome::Malformed;
+  for (auto s : strict_status)
+    if (s != strict::ReplayStatus::Rejected)
+      strict_ok = strict_ok && b::from_strict_replay(s) != b::Outcome::Malformed;
   check(strict_ok, "every strict ReplayStatus maps");
   check(b::from_strict_replay(strict::ReplayStatus::Verified) == b::Outcome::Proved &&
             b::from_strict_replay(strict::ReplayStatus::Rejected) ==
-                b::Outcome::Disproved &&
+                b::Outcome::Malformed &&
             b::from_strict_replay(strict::ReplayStatus::Unsupported) ==
                 b::Outcome::Unsupported &&
             b::from_strict_replay(strict::ReplayStatus::Unknown) ==
                 b::Outcome::BudgetExhausted,
         "strict replay mapping is the documented one");
+  auto refusal = strict::detail::replay_outcome(strict::ReplayStatus::Rejected,
+                                                "witness changed", "mismatch");
+  check(b::from_strict_result(refusal) == b::Outcome::Malformed,
+        "a mismatched witness is a malformed claim, never a disproof");
+  refusal.code = "counterexample";
+  check(b::from_strict_result(refusal) == b::Outcome::Disproved,
+        "a concretely refuted obligation is disproved");
 
   const std::array<dynamo::payload_verification::Verdict, 3> native = {
       dynamo::payload_verification::Verdict::proved,
@@ -789,6 +1014,8 @@ static void test_interrupted_write() {
 }
 
 int main() {
+  test_exact_binding();
+  test_scalar_lowering();
   test_round_trip();
   test_offline_replay();
   test_invalidation();

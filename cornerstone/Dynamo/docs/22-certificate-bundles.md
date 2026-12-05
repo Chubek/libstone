@@ -1,6 +1,7 @@
 # 22 — Certificate bundles: versioned multi-artifact records, offline replay and the seven outcomes
 
-Protocol: `dynamo.certificate-bundle/v1` (`version: 1`).
+Protocols: `dynamo.certificate-bundle/v1` (`version: 1`) and
+`dynamo.certificate-bundle/v2` (`version: 2`).
 Report protocol: `dynamo.certificate-bundle-report/v1`.
 Implementation: `host/include/dynamo/bundle.hpp` (header-only), tool
 `host/src/bundle_tool.cpp` (`dynamo-bundle`), tests
@@ -16,7 +17,8 @@ a record that `import_bundle` would refuse.
 
 | Field | Meaning |
 | --- | --- |
-| `protocol`, `version` | `dynamo.certificate-bundle/v1`, integer `1`. A different protocol or version is refused, never silently upgraded. |
+| `protocol`, `version` | The matching protocol string and version integer (1 or 2). Other pairs are refused. |
+| `binding_model` | V2 only: the exact canonical semantic model document from the host. |
 | `producer` | `{name, version}` of the tool that exported the bundle. No timestamp: bundles are reproducible byte-for-byte. |
 | `pipeline` | the pipeline name, recorded verbatim (may be empty). |
 | `order` | the stages that actually ran, in execution order. This is the only array whose order is semantic. |
@@ -29,6 +31,21 @@ a record that `import_bundle` would refuse.
 `derived_from` names the synthetic `@certificate` dependency exactly as
 `strict::execute_strict` records it, so the authorizing certificate is part of
 the artifact's provenance, not an unrecorded side channel.
+
+V2 exports require the original `pipeline-document` input. Import checks the
+recorded stage order, dependencies, artifact types and obligation against that
+schedule. A `dynamo.pipeline-replay/v2` term certificate binds byte-exact
+source and target payloads and producer identities, the model document and the
+fixed pure total bit-vector scope. Replay checks the exact domain and derives
+the permitted evidence scheme from the terms. The scope admits no assumptions.
+V1 remains readable for legacy term-only replay; it does not carry this
+additional binding. Neither format authenticates the publisher.
+
+`scalar-operation-equivalence` is a lowering obligation over two closed
+`dynamo.strict-operation/v1` payloads. Replay validates both embedded models
+and re-derives each operation's result term from its exact operand bindings.
+It covers pure scalar operation applications; other lowering representations
+require a separate payload checker, such as the restricted native body checker.
 
 ## 22.2 Canonical encoding
 
@@ -95,7 +112,7 @@ is refused (`bundle.hash-collision`).
 | `Proved` | `proved` | the obligation was re-derived here; **the only authorizing outcome** |
 | `Trusted` | `trusted` | accepted under an explicit, recorded trust decision (native hook, declared assumption); never proof |
 | `Sampled` | `sampled` | evidence from one execution, a completed analysis, or a discovered candidate |
-| `Disproved` | `disproved` | a counterexample, a trap where the obligation required totality, or differing coefficients |
+| `Disproved` | `disproved` | a counterexample or a trap where the obligation required totality |
 | `Unsupported` | `unsupported` | outside the fragment this checker can decide (effectful witness, unknown scheme, missing solver) |
 | `BudgetExhausted` | `budget-exhausted` | solver timeout, exceeded work/domain budget, partially completed analysis |
 | `Malformed` | `malformed` | the record itself is corrupt: bad JSON, wrong protocol/version, dangling reference, id/hash mismatch, truncated certificate |
@@ -122,8 +139,9 @@ trusted artifact.
 | `cert::ReplayStatus::Unknown` | `BudgetExhausted` |
 | `cert::ReplayStatus::Error` | `Malformed` |
 | `strict::ReplayStatus::Verified` | `Proved` |
-| `strict::ReplayStatus::Rejected` | `Disproved` |
+| `strict::ReplayStatus::Rejected` | `Malformed` without a reason; the classified result distinguishes concrete refutation, unsupported semantics and malformed evidence |
 | `strict::ReplayStatus::Unsupported` | `Unsupported` |
+| `strict::ReplayStatus::Unknown` | `BudgetExhausted` |
 | `payload_verification::Verdict::proved` | `Proved` |
 | `payload_verification::Verdict::disproved` | `Disproved` |
 | `payload_verification::Verdict::unknown` | `Unsupported` |
@@ -167,14 +185,15 @@ variable widths and declared variables, and finally re-executes the witness:
 * a domain within 20 bits over at most 4 variables is enumerated exhaustively
   (identical bound to `strict::kMaxDomainBits`, so a bundle cannot narrow the
   domain the executor used);
-* a wider domain uses the recorded modular affine or polynomial decision
-  procedure;
+* a wider domain uses the recorded modular affine or polynomial checker.
+  Equal coefficients suffice for a proof. A mismatch requires a concrete
+  counterexample; agreeing probes leave the claim unsupported;
 * anything else is `budget-exhausted` or `unsupported`.
 
 **Guarantees.** For a term obligation whose witness replays as equal on every
-input of the declared domain, replay reports `Proved`; a differing value, a
-trap, or a one-sided undefined result is a refutation (`Disproved`); a
-structural defect is `Malformed`.
+input of the declared domain, replay reports `Proved`; a differing value or
+a trap under a totality obligation is a refutation (`Disproved`). An undefined
+witness does not authorize the stage. A structural defect is `Malformed`.
 
 **Non-guarantees.**
 
@@ -233,13 +252,15 @@ go to stderr with their stable code. Exit codes:
 | 2 | artifacts were invalidated (re-run required) |
 | 3 | the bundle is valid but not every obligation re-derived as `proved` |
 
-`export` publishes through a temporary file and renames on success, so a reader
-never observes a half-written bundle; the test asserts that a truncated file is
-refused with `bundle.malformed-json`. `export --fixture` runs the built-in
+`export` writes and syncs a unique private file in the destination directory
+before renaming it. Readers see complete versions, and concurrent writers
+commit in rename order. A handled failure removes its own private file; a
+terminated process can leave a private file, and it does not prevent retry.
+`export --fixture` runs the built-in
 demonstration pipeline (ingest → certify → rewrite → certify2 → rewrite2) so the
 tool is exercisable without a project; it is a **demo run**, clearly labelled,
-not an engine. Importing an arbitrary recorded run (`export --run`) is **not
-implemented**: the tool refuses it rather than pretending.
+not an engine. The project driver exports real strict-run bundles through the
+library API.
 
 ## 22.8 Refusal catalogue
 
@@ -256,8 +277,8 @@ Generated from `bundle::refusal_catalog()`; the function is the authority.
 | `bundle.missing-field` | a required field is absent or mistyped |
 | `bundle.field-type` | a field has the wrong JSON type |
 | `bundle.missing-producer` | no non-empty producer name |
-| `bundle.unknown-protocol` | protocol is not `dynamo.certificate-bundle/v1` |
-| `bundle.unsupported-version` | bundle version is not 1 |
+| `bundle.unknown-protocol` | unrecognized bundle protocol |
+| `bundle.unsupported-version` | bundle version does not match the protocol |
 | `bundle.not-canonical` | bytes differ from the canonical encoding (key order, array order, whitespace or number formatting) |
 | `bundle.duplicate-artifact` | two artifacts share a name |
 | `bundle.duplicate-artifact-id` | two artifacts share an id |

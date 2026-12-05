@@ -85,9 +85,7 @@ enum class Cls { Proved, Counterexample, Refused };
 
 static Cls cls(const sp::ReplayResult &r) {
   if (r.verified()) return Cls::Proved;
-  // "counterexample" is a concrete refutation; "disproved" is the symbolic
-  // equivalent (the coefficient maps differ). Both are disproofs.
-  if (r.code == "counterexample" || r.code == "disproved") return Cls::Counterexample;
+  if (r.code == "counterexample") return Cls::Counterexample;
   return Cls::Refused;
 }
 static const char *cls_name(Cls c) {
@@ -574,6 +572,19 @@ static void section_zero_factors() {
     check(cls(g.ex) == Cls::Counterexample && cls(g.af) == Cls::Counterexample &&
               cls(g.po) == Cls::Counterexample,
           "256*x == x is a counterexample for all three schemes");
+  }
+  {  // x(x-1) is always even, though the formal polynomial is nonzero.
+    for (const unsigned width : {8u, 32u}) {
+      const auto x = V("x", width);
+      const auto even = B(Op::Mul, x, B(Op::Sub, x, C(1, width)));
+      const auto lhs = B(Op::Mul, C(std::uint64_t{1} << (width - 1), width), even);
+      const Four f = replay_four({width, {"x"}}, lhs, C(0, width));
+      check(width == 8 ? f.po.verified() && f.po.assignments == 256
+                       : f.po.status == sp::ReplayStatus::Unsupported &&
+                         f.po.reason.find("equivalence is undecided") != std::string::npos,
+            "coefficient mismatch for equivalent functions is never a disproof at w" +
+                std::to_string(width));
+    }
   }
   {  // Bitwise terms are outside the symbolic fragment: no scheme may guess.
     const sp::Domain d{8, {"x", "y"}};
