@@ -1,0 +1,304 @@
+G:Import(Grammar){std.parsers.peg};
+G:Import(MarkupIR){std.ir.markup};
+G:Import(File){std.io.file};
+G:Import(Proc){std.imperative.proc};
+
+-- imports booleans
+G:SymbolPack(scope: global){symbols.literals.booleans};
+G:SymbolPack(scope: global){symbols.literals.string};
+G:SymbolPack(scope: global){symbols.literals.integer}
+
+Proc:Define(name: "parseMarkdown", inherit: false)
+{
+  Proc:Param(name: "path", type: "String");
+  Proc:Returns(type: "MarkupIR.Document");
+
+  Grammar:Define(name: "Markdown", start: "Document")
+  {
+    Grammar:Rule(name: "Document")
+    {
+      Grammar:Sequence
+      {
+        Grammar:Repeat(bind: "blocks", min: 0)
+        {
+          Grammar:Ref{Block};
+        };
+        Grammar:End;
+      };
+      Grammar:Action
+      {
+        MarkupIR:Document{blocks};
+      };
+    };
+
+    Grammar:Rule(name: "Block")
+    {
+      Grammar:Choice
+      {
+        Grammar:Ref{Heading};
+        Grammar:Ref{CodeBlock};
+        Grammar:Ref{List};
+        Grammar:Ref{Paragraph};
+        Grammar:Ref{BlankLine};
+      };
+    };
+
+    Grammar:Rule(name: "Heading")
+    {
+      Grammar:Sequence
+      {
+        Grammar:Repeat(bind: "prefix", min: 1, max: 6)
+        {
+          Grammar:Literal{#};
+        };
+        Grammar:Ref{Whitespace};
+        Grammar:Ref(bind: "content"){InlineSequence};
+        Grammar:Ref{LineEnd};
+      };
+      Grammar:Action
+      {
+        MarkupIR:Heading(level: Length(prefix))
+        {
+          content;
+        };
+      };
+    };
+
+    Grammar:Rule(name: "CodeBlock")
+    {
+      Grammar:Sequence
+      {
+        Grammar:Literal{```};
+        Grammar:Capture(bind: "language")
+        {
+          Grammar:Until{\n};
+        };
+        Grammar:Literal{\n};
+        Grammar:Capture(bind: "body")
+        {
+          Grammar:Until{\n```};
+        };
+        Grammar:Literal{\n```};
+        Grammar:Ref{LineEnd};
+      };
+      Grammar:Action
+      {
+        MarkupIR:CodeBlock(language: language){body};
+      };
+    };
+
+    Grammar:Rule(name: "List")
+    {
+      Grammar:Repeat(bind: "items", min: 1)
+      {
+        Grammar:Ref{ListItem};
+      };
+      Grammar:Action
+      {
+        MarkupIR:List(ordered: false){items};
+      };
+    };
+
+    Grammar:Rule(name: "ListItem")
+    {
+      Grammar:Sequence
+      {
+        Grammar:Choice
+        {
+          Grammar:Literal{-};
+          Grammar:Literal{+};
+          Grammar:Literal{*};
+        };
+        Grammar:Ref{Whitespace};
+        Grammar:Ref(bind: "content"){InlineSequence};
+        Grammar:Ref{LineEnd};
+      };
+      Grammar:Action
+      {
+        MarkupIR:ListItem{content};
+      };
+    };
+
+    Grammar:Rule(name: "Paragraph")
+    {
+      Grammar:Sequence
+      {
+        Grammar:Ref(bind: "content"){InlineSequence};
+        Grammar:Ref{LineEnd};
+      };
+      Grammar:Action
+      {
+        MarkupIR:Paragraph{content};
+      };
+    };
+
+    # Inline productions
+
+    Grammar:Rule(name: "InlineSequence")
+    {
+      Grammar:Repeat(min: 1)
+      {
+        Grammar:Choice
+        {
+          Grammar:Ref{Strong};
+          Grammar:Ref{Emphasis};
+          Grammar:Ref{InlineCode};
+          Grammar:Ref{Link};
+          Grammar:Ref{Text};
+        };
+      };
+    };
+
+    Grammar:Rule(name: "Strong")
+    {
+      Grammar:Sequence
+      {
+        Grammar:Literal{**};
+        Grammar:Capture(bind: "content")
+        {
+          Grammar:Until{**};
+        };
+        Grammar:Literal{**};
+      };
+      Grammar:Action
+      {
+        MarkupIR:Strong{MarkupIR:Text{content}};
+      };
+    };
+
+    Grammar:Rule(name: "Emphasis")
+    {
+      Grammar:Sequence
+      {
+        Grammar:Literal{*};
+        Grammar:Capture(bind: "content")
+        {
+          Grammar:Until{*};
+        };
+        Grammar:Literal{*};
+      };
+      Grammar:Action
+      {
+        MarkupIR:Emphasis{MarkupIR:Text{content}};
+      };
+    };
+
+    Grammar:Rule(name: "InlineCode")
+    {
+      Grammar:Sequence
+      {
+        Grammar:Literal{`};
+        Grammar:Capture(bind: "content")
+        {
+          Grammar:Until{`};
+        };
+        Grammar:Literal{`};
+      };
+      Grammar:Action
+      {
+        MarkupIR:InlineCode{content};
+      };
+    };
+
+    Grammar:Rule(name: "Link")
+    {
+      Grammar:Sequence
+      {
+        Grammar:Literal{[};
+        Grammar:Capture(bind: "label")
+        {
+          Grammar:Until{]};
+        };
+        Grammar:Literal{](};
+        Grammar:Capture(bind: "target")
+        {
+          Grammar:Until{)};
+        };
+        Grammar:Literal{)};
+      };
+      Grammar:Action
+      {
+        MarkupIR:Link(href: target)
+        {
+          MarkupIR:Text{label};
+        };
+      };
+    };
+
+    Grammar:Rule(name: "Text")
+    {
+      Grammar:Capture(bind: "content")
+      {
+        Grammar:Sequence
+        {
+          Grammar:Not
+          {
+            Grammar:Choice
+            {
+              Grammar:Literal{\n};
+              Grammar:Literal{\r};
+            };
+          };
+          Grammar:Any;
+        };
+      };
+      Grammar:Action
+      {
+        MarkupIR:Text{content};
+      };
+    };
+
+    # Lexical productions
+
+    Grammar:Rule(name: "Whitespace")
+    {
+      Grammar:Regex{[ \t]+};
+    };
+
+    Grammar:Rule(name: "BlankLine", discard: true)
+    {
+      Grammar:Regex{[ \t]*\r?\n};
+    };
+
+    Grammar:Rule(name: "LineEnd")
+    {
+      Grammar:Choice
+      {
+        Grammar:Literal{\r\n};
+        Grammar:Literal{\n};
+        Grammar:End;
+      };
+    };
+  };
+
+  # Procedure body
+
+  Proc:Let(name: "source")
+  {
+    File:ReadText(encoding: "UTF-8"){path};
+  };
+
+  Proc:Let(name: "parser")
+  {
+    Grammar:Compile{Markdown};
+  };
+
+  Proc:Let(name: "result")
+  {
+    Grammar:Parse(parser: parser){source};
+  };
+
+  Proc:If
+  {
+    Proc:Condition{result.failed};
+    Proc:Then
+    {
+      Proc:Raise(type: "ParseError")
+      {
+        result.error;
+      };
+    };
+  };
+
+  Proc:Return{result.value};
+};
