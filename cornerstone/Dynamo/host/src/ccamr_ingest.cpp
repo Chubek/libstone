@@ -1,5 +1,7 @@
 #include "ccamr_ingest.hpp"
 
+#include <dynamo/ldynamo.hpp>
+
 #include <ccamr/ast_sexpr.hpp>
 #include <ccamr/parser.hpp>
 
@@ -248,7 +250,15 @@ ParsedCcamr ingest_ccamr(std::string_view source, std::string_view source_name)
 {
     ParsedCcamr parsed;
     try {
-        parsed.ast = ccamr::parse(source);
+        ccamr::Limits limits;
+        limits.source_bytes = ccamr_max_source_bytes;
+        limits.tokens = 8192;
+        limits.nesting = 64;
+        limits.locals = 256;
+        limits.string_bytes = 16384;
+        limits.comment_bytes = ccamr_max_source_bytes;
+        limits.long_bracket_level = 16;
+        parsed.ast = ccamr::parse(source, limits);
     } catch (const ccamr::Error& error) {
         fail(source_name, error.where(), std::string(ccamr::to_string(error.category()))
                                         + ": " + error.what());

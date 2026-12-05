@@ -30,6 +30,27 @@ struct Project {
     std::vector<FacetSource> facets;
 };
 
+// Frontend limits apply to the original CCAMR bytes, before parsing.
+inline constexpr std::size_t ccamr_max_source_bytes = 256 * 1024;
+inline constexpr std::size_t ccamr_max_project_source_bytes = 1024 * 1024;
+inline constexpr std::size_t ccamr_max_facet_sources = 64;
+
+struct SourcePosition {
+    std::size_t offset, line, column;
+};
+
+struct SourceRange {
+    SourcePosition begin, end;
+};
+
+struct ProfileDirective {
+    std::string name;
+    std::optional<std::string> target; // Absent for a chunk-wide directive.
+    std::vector<std::string> params;
+    SourceRange location;
+    std::optional<SourceRange> statement;
+};
+
 struct Operation {
     std::string name; // Stable operation identifier; indices are for enumeration.
     std::vector<std::string> operands;
@@ -75,6 +96,8 @@ struct ProfileField {
     ProfileValue value;             // monostate represents an explicit nil.
 };
 
+namespace detail { struct FacetCallback; }
+
 struct FacetDescriptor {
     std::string kind;
     std::string name; // Stable within its facet kind.
@@ -83,6 +106,8 @@ struct FacetDescriptor {
     std::string source_path;
     std::vector<ProfileField> payload;
     std::string serialized_ast; // CCAMR S-expression AST, including directives.
+    std::vector<ProfileDirective> directives;
+    std::shared_ptr<const detail::FacetCallback> callback;
 };
 
 struct StackVmProfile;
@@ -106,6 +131,7 @@ public:
     const StackVmProfile *stack_vm_profile() const noexcept;
     const RegisterVmProfile *register_vm_profile() const noexcept;
     const std::string &control_ast() const noexcept;
+    const std::vector<ProfileDirective> &control_directives() const noexcept;
     const std::vector<FacetDescriptor> &facets() const noexcept;
 
     // Resolves a declared profile by exact kind and name. No backend runs.

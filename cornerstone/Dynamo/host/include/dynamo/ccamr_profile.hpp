@@ -14,9 +14,8 @@
 // Lua -> immutable sexp AST step is the job of the headstone/CCAMR Pebble
 // (adapter interop/adapters/ccamr-ast.lua, contract dynamo.ast.v1, trust
 // "checked"); A02 consumes a normalized projection of that AST. Bounded
-// evaluation follows the headstone/CCAMR lua_invariant.cpp discipline
-// (dynamo.invariants.v1): no Lua VM, no host capabilities, no callbacks,
-// unsupported source / errors / resource exhaustion are reported explicitly.
+// evaluation has no Lua VM or host capabilities. The separate public Lua
+// callback ABI is in <dynamo/facet_callback.hpp>.
 //
 // Design rules honored here:
 //   * consumes ONLY the frozen <dynamo/semantic.hpp> canonical model; no
@@ -35,6 +34,7 @@
 
 #include <dynamo/semantic.hpp>
 
+#include <algorithm>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
@@ -118,7 +118,7 @@ struct Sexp {
 struct sexp_syntax_error : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
-struct sexp_depth_error : std::runtime_error {
+struct sexp_limit_error : std::runtime_error {
     using std::runtime_error::runtime_error;
 };
 
@@ -126,10 +126,12 @@ struct sexp_depth_error : std::runtime_error {
 // Budget), so a malicious deep input cannot exhaust the host stack.
 class SexpReader {
 public:
-    SexpReader(std::string_view s, std::size_t max_depth)
-        : s_(s), max_depth_(max_depth) {}
+    SexpReader(std::string_view s, std::size_t max_depth, std::size_t max_nodes = 100000)
+        : s_(s), max_depth_(std::min(max_depth, std::size_t{128})), remaining_nodes_(max_nodes) {}
 
     Sexp parse() {
+        if (s_.size() > 1024 * 1024)
+            throw sexp_limit_error("sexp source exceeds 1 MiB");
         Sexp top = node(0);
         ws();
         if (pos_ != s_.size())
@@ -141,6 +143,7 @@ private:
     std::string_view s_;
     std::size_t pos_ = 0;
     std::size_t max_depth_;
+    std::size_t remaining_nodes_;
 
     void ws() {
         while (pos_ < s_.size() &&
@@ -149,7 +152,10 @@ private:
 
     Sexp node(std::size_t depth) {
         if (depth > max_depth_)
-            throw sexp_depth_error("sexp nesting exceeds budget.max_depth");
+            throw sexp_limit_error("sexp nesting exceeds depth limit");
+        if (remaining_nodes_ == 0)
+            throw sexp_limit_error("sexp node count exceeds budget.max_nodes");
+        --remaining_nodes_;
         ws();
         if (pos_ >= s_.size())
             throw sexp_syntax_error("unexpected end of input");
@@ -210,13 +216,6 @@ inline std::string sexp_string(const Sexp& n) {
         r += sexp_string(n.list[i]);
     }
     return r + ")";
-}
-
-inline std::size_t count_nodes(const Sexp& n) {
-    std::size_t c = 1;
-    if (!n.is_atom)
-        for (const auto& ch : n.list) c += count_nodes(ch);
-    return c;
 }
 
 // Canonical widths are non-negative decimal atoms. Rejecting '-'/'+' here
@@ -392,20 +391,14 @@ inline IngestResult ingest(std::string_view ccamr_sexp, const Budget& budget) {
 
     detail::Sexp tree;
     try {
-        tree = detail::SexpReader(ccamr_sexp, budget.max_depth).parse();
-    } catch (const detail::sexp_depth_error& e) {
+        tree = detail::SexpReader(ccamr_sexp, budget.max_depth, budget.max_nodes).parse();
+    } catch (const detail::sexp_limit_error& e) {
         res.status = ProfileStatus::BudgetExceeded;
         res.detail = std::string("ingest: ") + e.what();
         return res;
     } catch (const detail::sexp_syntax_error& e) {
         res.status = ProfileStatus::Malformed;
         res.detail = std::string("ingest malformed sexp: ") + e.what();
-        return res;
-    }
-
-    if (detail::count_nodes(tree) > budget.max_nodes) {
-        res.status = ProfileStatus::BudgetExceeded;
-        res.detail = "ingest: declaration node count exceeds budget.max_nodes";
         return res;
     }
 
@@ -618,20 +611,14 @@ inline CallbackResult eval_callback(std::string_view expr_sexp,
 
     detail::Sexp tree;
     try {
-        tree = detail::SexpReader(expr_sexp, budget.max_depth).parse();
-    } catch (const detail::sexp_depth_error& e) {
+        tree = detail::SexpReader(expr_sexp, budget.max_depth, budget.max_nodes).parse();
+    } catch (const detail::sexp_limit_error& e) {
         res.status = ProfileStatus::BudgetExceeded;
         res.reason = std::string("parse: ") + e.what();
         return res;
     } catch (const detail::sexp_syntax_error& e) {
         res.status = ProfileStatus::Malformed;
         res.reason = std::string("malformed sexp: ") + e.what();
-        return res;
-    }
-
-    if (detail::count_nodes(tree) > budget.max_nodes) {
-        res.status = ProfileStatus::BudgetExceeded;
-        res.reason = "expression node count exceeds budget.max_nodes";
         return res;
     }
 

@@ -68,6 +68,7 @@ Verbs:
       Generate Markdown reference documentation for the IR.
    facet <analysis|rewrite|proof|synthesis> [--name NAME] [--run --contract PATH] [PROJECT_DIR]
        Report facet descriptors or run a facet against a JSON contract.
+       Use --name NAME --callback ENTRY --contract PATH for a typed CCAMR callback.
   verify --contract PATH [--name NAME] [PROJECT_DIR]
       Discharge a schema-validated project proof obligation; succeed only if proved.
    verify --program PATH [--against CANDIDATE | --rewrite PASS[,PASS...] | --invariants CONTRACT] [PROJECT_DIR]
@@ -414,13 +415,25 @@ def cmd_execute(args):
 
 
 def host_request(project_dir, doc):
+    source_limit = 256 * 1024
+    remaining = 1024 * 1024
+
     def source(rel):
+        nonlocal remaining
         # Read bytes so the parser sees the CCAMR source with original line endings.
-        return {"path": rel, "text": (project_dir / rel).read_bytes().decode("utf-8")}
+        limit = min(source_limit, remaining)
+        with (project_dir / rel).open("rb") as stream:
+            data = stream.read(limit + 1)
+        if len(data) > limit:
+            raise ValueError(f"{rel}: CCAMR source byte limit exceeded")
+        remaining -= len(data)
+        return {"path": rel, "text": data.decode("utf-8")}
 
     profile, entry = doc["ir"]["profile"], doc["control_plane"]["entry"]
     if not (project_dir / profile).samefile(project_dir / entry):
         raise ValueError("Phase 3 requires ir.profile and control_plane.entry to name the same file")
+    if sum(len(doc["facets"][kind]) for kind in FACET_KEYS) > 64:
+        raise ValueError("CCAMR facet source count limit exceeded")
     return {
         "protocol": "dynamo.host/v1",
         "name": doc["name"],
@@ -531,8 +544,13 @@ def verb_host(verb, args):
     else:
         parser.add_argument("kind", choices=FACET_KEYS)
         parser.add_argument("--name", metavar="NAME")
-        parser.add_argument("--run", action="store_true",
-                            help="execute the facet against its bound Pebble adapter")
+        modes = parser.add_mutually_exclusive_group()
+        modes.add_argument("--run", action="store_true",
+                           help="execute the facet against its bound Pebble adapter")
+        modes.add_argument("--callback", metavar="ENTRY",
+                           help="invoke the exact named typed CCAMR callback")
+        parser.add_argument("--allow-callback-imports", action="store_true",
+                            help="grant access to callback imports from the contract")
         parser.add_argument("--contract", type=Path, metavar="PATH",
                             help="project JSON document (path relative to the working directory)")
     parser.add_argument("project_dir", nargs="?", type=Path, default=Path("."))
@@ -567,9 +585,14 @@ def verb_host(verb, args):
                          "--register-program or --register-bytecode")
         if options.steps < 0:
             parser.error("--steps must be nonnegative")
-    run_facet = verb == "facet" and options.run
+    callback = options.callback if verb == "facet" else None
+    run_facet = verb == "facet" and (options.run or callback is not None)
     if verb == "facet" and run_facet != (options.contract is not None):
-        parser.error("--run and --contract must be used together")
+        parser.error("--run or --callback requires --contract, and vice versa")
+    if callback is not None and (not callback or not options.name):
+        parser.error("--callback requires nonempty ENTRY and --name NAME")
+    if verb == "facet" and options.allow_callback_imports and callback is None:
+        parser.error("--allow-callback-imports requires --callback")
 
     try:
         project_dir = options.project_dir.resolve()
@@ -662,14 +685,18 @@ def verb_host(verb, args):
                 if options.name is not None:
                     command.append(options.name)
         elif run_facet:
-            command = [binary, "run", options.kind]
-            if options.name is not None:
-                command.append(options.name)
             request["contract"] = document
-            if options.kind == "rewrite":
-                # Give the adapter a lookup root without changing source paths
-                # used in descriptors and diagnostics.
-                request["project_root"] = str(project_dir)
+            if callback is not None:
+                command = [binary, "callback", options.kind, options.name, callback]
+                if options.allow_callback_imports:
+                    command.append("--allow-imports")
+            else:
+                command = [binary, "run", options.kind]
+                if options.name is not None:
+                    command.append(options.name)
+                if options.kind == "rewrite":
+                    # Preserve diagnostic paths while giving kernels a lookup root.
+                    request["project_root"] = str(project_dir)
         else:
             command = [binary, verb]
             if verb == "facet":

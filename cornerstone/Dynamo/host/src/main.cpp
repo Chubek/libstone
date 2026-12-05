@@ -1,5 +1,6 @@
 #include <dynamo/documentation.hpp>
 #include <dynamo/facet.hpp>
+#include <dynamo/facet_callback.hpp>
 #include <dynamo/ldynamo.hpp>
 #include <dynamo/invariants.hpp>
 #include <dynamo/register_vm.hpp>
@@ -11,6 +12,7 @@
 #include <dynamo/stack_vm.hpp>
 #include <dynamo/stack_vm_bytecode.hpp>
 
+#include "json_integer.hpp"
 #include "ssa_json.hpp"
 
 #include <charconv>
@@ -109,6 +111,29 @@ Request read_request(bool require_program)
             std::move(program), std::move(candidate), std::move(invariants), allow_lua};
 }
 
+Json::Value callback_schema(const dynamo::FacetCallbackSchema &schema)
+{
+    Json::Value fields(Json::objectValue);
+    for (const auto &[name, type] : schema)
+        fields[name] = std::string(dynamo::to_string(type));
+    return fields;
+}
+
+Json::Value source_range(const dynamo::SourceRange &range)
+{
+    const auto position = [](const dynamo::SourcePosition &p) {
+        Json::Value result(Json::objectValue);
+        result["offset"] = Json::UInt64(p.offset);
+        result["line"] = Json::UInt64(p.line);
+        result["column"] = Json::UInt64(p.column);
+        return result;
+    };
+    Json::Value result(Json::objectValue);
+    result["begin"] = position(range.begin);
+    result["end"] = position(range.end);
+    return result;
+}
+
 Json::Value describe(const dynamo::FacetDescriptor &facet)
 {
     Json::Value result(Json::objectValue);
@@ -117,6 +142,29 @@ Json::Value describe(const dynamo::FacetDescriptor &facet)
     result["ir"] = facet.ir;
     result["form"] = facet.form;
     result["source"] = facet.source_path;
+    if (const auto *signature = dynamo::facet_callback_signature(facet)) {
+        auto &callback = result["callback"];
+        callback["protocol"] = std::string(dynamo::facet_callback_protocol);
+        callback["name"] = signature->name;
+        callback["inputs"] = callback_schema(signature->inputs);
+        callback["imports"] = callback_schema(signature->imports);
+        callback["output"] = std::string(dynamo::to_string(signature->output));
+        callback["location"] = source_range(signature->location);
+        result["directives"] = Json::Value(Json::arrayValue);
+        for (const auto &directive : facet.directives) {
+            Json::Value metadata(Json::objectValue);
+            metadata["name"] = directive.name;
+            if (directive.target)
+                metadata["target"] = *directive.target;
+            metadata["params"] = Json::Value(Json::arrayValue);
+            for (const auto &param : directive.params)
+                metadata["params"].append(param);
+            metadata["location"] = source_range(directive.location);
+            if (directive.statement)
+                metadata["statement"] = source_range(*directive.statement);
+            result["directives"].append(std::move(metadata));
+        }
+    }
     return result;
 }
 
@@ -134,6 +182,61 @@ Json::Value decode(const std::string &json)
     if (Json::parseFromStream(reader, stream, &value, &error))
         return value;
     return Json::Value(json);
+}
+
+dynamo::FacetCallbackFields read_callback_fields(const Json::Value &value, std::string_view text,
+                                                 std::string_view label)
+{
+    if (!value.isObject() || value.size() > dynamo::facet_callback_max_fields)
+        throw std::runtime_error(std::string(label) + " must be a callback record of at most 32 fields");
+    dynamo::FacetCallbackFields fields;
+    for (auto it = value.begin(); it != value.end(); ++it) {
+        const auto key = it.name();
+        if (key.empty() || key.size() > 64 || key.find('\0') != std::string::npos)
+            throw std::runtime_error("invalid callback field name");
+        if (it->isBool()) fields.emplace(key, it->asBool());
+        else if (it->isString()) fields.emplace(key, it->asString());
+        else fields.emplace(key, dynamo::detail::require_json_integer(*it, text, std::string(label) + "." + key));
+    }
+    return fields;
+}
+
+int callback(const dynamo::Model &model, std::string_view kind, std::string_view facet,
+             std::string_view entry, std::string_view contract, bool allow_imports)
+{
+    const auto document = dynamo::detail::json_document(contract, "callback contract");
+    for (const auto &name : document.getMemberNames()) {
+        if (name != "protocol" && name != "inputs" && name != "imports")
+            throw std::runtime_error("unknown callback contract field '" + name + "'");
+    }
+    if (!document["protocol"].isString())
+        throw std::runtime_error("callback contract requires a protocol string");
+    const auto protocol = document["protocol"].asString();
+    const auto result = dynamo::invoke_facet_callback(model, kind, facet,
+        {protocol, entry, read_callback_fields(document["inputs"], contract, "inputs"),
+         document.isMember("imports") ? read_callback_fields(document["imports"], contract, "imports")
+                                      : dynamo::FacetCallbackFields{}},
+        {.allow_imports = allow_imports});
+    Json::Value response(Json::objectValue);
+    response["protocol"] = std::string(dynamo::facet_callback_protocol);
+    response["status"] = std::string(dynamo::to_string(result.status));
+    if (result.value) {
+        response["value"] = std::visit([](const auto &value) -> Json::Value {
+            if constexpr (std::is_same_v<std::decay_t<decltype(value)>, std::int64_t>)
+                return Json::Int64(value);
+            else return value;
+        }, *result.value);
+    } else {
+        response["detail"] = result.detail;
+    }
+    Json::StreamWriterBuilder writer;
+    writer["indentation"] = "";
+    const auto encoded = Json::writeString(writer, response);
+    // The C++ ABI permits string bytes; JSON cannot silently replace invalid UTF-8.
+    if (result.value && response["value"].isString() && decode(encoded)["value"] != response["value"])
+        throw std::runtime_error("callback result string is not representable as UTF-8 JSON");
+    std::cout << encoded << '\n';
+    return std::cout && result.status == dynamo::FacetCallbackStatus::ok ? 0 : 1;
 }
 
 void dispatch(const dynamo::Model &model, std::string_view kind, const char *name)
@@ -491,8 +594,11 @@ int main(int argc, char **argv)
     const bool is_verify_vm = is_verify_stack || is_verify_register || is_lift_register;
     const bool is_facet  = verb == "facet"  && (argc == 3 || argc == 4);
     const bool is_run    = verb == "run"    && (argc == 3 || argc == 4);
-    if (!is_build && !is_doc && !is_verify && !is_verify_program && !is_verify_vm && !is_facet && !is_run) {
-        std::cerr << "dynamo-host: expected build, doc, facet KIND [NAME], run KIND [NAME], "
+    const bool is_callback = verb == "callback" && (argc == 5 ||
+        (argc == 6 && std::string_view(argv[5]) == "--allow-imports"));
+    if (!is_build && !is_doc && !is_verify && !is_verify_program && !is_verify_vm &&
+        !is_facet && !is_run && !is_callback) {
+        std::cerr << "dynamo-host: expected build, doc, facet KIND [NAME], run KIND [NAME], callback KIND NAME ENTRY, "
                      "verify [NAME], verify-program [PASS ...], verify-stack-program [STEPS], "
                      "verify-stack-bytecode [STEPS], verify-register-program [STEPS], "
                      "lift-register-program [STEPS], verify-register-bytecode [STEPS], "
@@ -564,6 +670,8 @@ int main(int argc, char **argv)
             }
         } else if (is_facet)
             dispatch(model, argv[2], argc == 4 ? argv[3] : nullptr);
+        else if (is_callback)
+            return callback(model, argv[2], argv[3], argv[4], request.contract_json, argc == 6);
         else if (is_run)
             std::cout << run(model, argv[2], argc == 4 ? argv[3] : nullptr,
                              request) << '\n';

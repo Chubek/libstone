@@ -25,6 +25,7 @@ const RegisterVmProfile *Model::register_vm_profile() const noexcept {
     return ir_->register_vm ? &*ir_->register_vm : nullptr;
 }
 const std::string &Model::control_ast() const noexcept { return ir_->serialized_ast; }
+const std::vector<ProfileDirective> &Model::control_directives() const noexcept { return ir_->directives; }
 const std::vector<FacetDescriptor> &Model::facets() const noexcept { return ir_->facets; }
 
 const FacetDescriptor *Model::find_facet(std::string_view kind,

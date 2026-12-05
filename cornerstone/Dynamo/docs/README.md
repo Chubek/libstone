@@ -31,6 +31,7 @@ and what remains planned.
 | 21 | [21-strict-project-schedules.md](21-strict-project-schedules.md) | How does a user-authored strict schedule run through the public driver, and what does replay re-check? |
 | 22 | [22-certificate-bundles.md](22-certificate-bundles.md) | How is a multi-artifact certificate bundle exported, replayed offline, invalidated and classified? |
 | 23 | [23-randomized-testing.md](23-randomized-testing.md) | How is the evaluator cross-checked by seeded randomized differentials, and what is sampled versus exhaustive? |
+| 24 | [24-facet-callbacks.md](24-facet-callbacks.md) | How do hosts discover and invoke a bounded typed CCAMR facet callback? |
 | — | [BASELINE_EVIDENCE.md](BASELINE_EVIDENCE.md) | What is the measured baseline suite, on which toolchain, with which skips? |
 | — | [RELEASE_EVIDENCE.md](RELEASE_EVIDENCE.md) | What was proved, sampled or deferred at a given revision and platform? |
 | — | [DECISION_LOG.md](DECISION_LOG.md) | Which architectural decisions were accepted, when, and why? |

@@ -25,6 +25,7 @@ struct IrModel {
     std::optional<std::string> evaluation;
     std::optional<std::string> next;
     std::string serialized_ast;
+    std::vector<ProfileDirective> directives;
     std::vector<FacetDescriptor> facets;
 };
 

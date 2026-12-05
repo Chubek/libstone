@@ -1,5 +1,6 @@
 #include "model.hpp"
 #include "model_fields.hpp"
+#include "facet_callback.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -124,6 +125,45 @@ void validate_terms(Location loc, const ParsedCcamr &parsed) {
     }
 }
 
+SourceRange source_range(ccamr::Span span) {
+    return {{span.begin.offset, span.begin.line, span.begin.column},
+            {span.end.offset, span.end.line, span.end.column}};
+}
+
+// Check spelling collisions without rewriting the preserved directive data.
+std::string directive_key(std::string_view text) {
+    std::string key;
+    for (char c : text) {
+        if (c != '_')
+            key += c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c;
+    }
+    return key;
+}
+
+std::vector<ProfileDirective> directives(Location loc, const ParsedCcamr &parsed) {
+    using Identity = std::pair<std::string, std::string>;
+    std::map<Identity, Identity> identities;
+    std::vector<ProfileDirective> result;
+    for (const auto &raw : parsed.ast.directives) {
+        const auto key = directive_key(raw.name);
+        const Identity exact{raw.name, raw.target};
+        const auto [it, inserted] = identities.emplace(
+            Identity{key, raw.target.empty() ? "" : "#" + directive_key(raw.target)}, exact);
+        if (!inserted && it->second != exact)
+            loc.error(raw.span, "directive normalization collision: '" + raw.name +
+                                "#" + raw.target + "' conflicts with '" + it->second.first +
+                                "#" + it->second.second + "'");
+        if (key == "dynamocallback" && raw.name != "dynamo_callback")
+            loc.error(raw.span, "reserved directive spelling is 'dynamo_callback'");
+        result.push_back({raw.name, raw.target.empty() ? std::nullopt
+                                                       : std::optional{raw.target},
+                          raw.params, source_range(raw.span),
+                          raw.has_statement ? std::optional{source_range(raw.statement_span)}
+                                            : std::nullopt});
+    }
+    return result;
+}
+
 TreeProfile normalize_tree(const Record &control) {
     const auto loc = control.loc;
     control.allow({"name", "kind", "expr", "width", "operators", "invariants"});
@@ -163,6 +203,11 @@ IrModel normalize_control(const Project &project) {
     validate_terms(loc, parsed);
     const Record control(loc, parsed.profile, "control profile");
     IrModel model;
+    model.directives = directives(loc, parsed);
+    for (const auto &directive : parsed.ast.directives) {
+        if (directive.name == "dynamo_callback")
+            loc.error(directive.span, "dynamo_callback belongs to a facet profile");
+    }
     model.name = control.text("name");
     model.kind = control.text("kind");
     if (model.name != project.name)
@@ -390,6 +435,67 @@ void validate_synthesis(const Record &profile) {
     optional_texts(profile, {"equivalence", "counterexample"});
 }
 
+FacetCallbackType callback_type(Location loc, const Value &value) {
+    const auto type = loc.text(value, "callback type");
+    if (type == "boolean") return FacetCallbackType::boolean;
+    if (type == "integer") return FacetCallbackType::integer;
+    if (type == "string") return FacetCallbackType::string;
+    loc.error(value.span, "unknown callback type '" + type + "'");
+}
+
+FacetCallbackSchema callback_schema(Location loc, const Value &value) {
+    const Record schema(loc, value, "callback schema");
+    if (value.fields.size() > facet_callback_max_fields)
+        loc.error(value.span, "callback schema has too many fields");
+    FacetCallbackSchema types;
+    for (const auto &field : schema.value.fields) {
+        if (field.name.empty() || field.name.size() > 64 || field.name.find('\0') != std::string::npos)
+            loc.error(field.span, "invalid callback field name");
+        types.emplace(field.name, callback_type(loc, field.value));
+    }
+    return types;
+}
+
+std::shared_ptr<const detail::FacetCallback> normalize_callback(const Record &profile,
+                                                                ParsedCcamr &parsed) {
+    const auto loc = profile.loc;
+    const auto *declaration = profile.find("callback");
+    const ccamr::Directive *binding = nullptr;
+    for (const auto &directive : parsed.ast.directives) {
+        if (directive.name != "dynamo_callback") continue;
+        if (binding)
+            loc.error(directive.span, "duplicate dynamo_callback binding");
+        binding = &directive;
+    }
+    if (!binding && !declaration) return {};
+    if (!binding || !declaration)
+        loc.error(profile.value.span, "callback field and dynamo_callback directive must be declared together");
+    if (binding->target.empty() || binding->target.size() > 64 ||
+        binding->params.size() != 1 || binding->params.front() != "v1")
+        loc.error(binding->span, "expected '{!dynamo_callback#Name:(v1)}'");
+    if (binding->span.end.offset > profile.value.span.begin.offset)
+        loc.error(binding->span, "dynamo_callback directive must precede the facet table");
+    profile.allow({"facet", "name", "ir", "form", "callback"});
+    const Record callback(loc, *declaration, "callback");
+    callback.allow({"inputs", "imports", "output", "entry"});
+    const auto &entry = loc.expect(callback.require("entry"), Kind::function, "entry");
+    const auto *expression = entry.expression;
+    while (const auto *paren = expression->get<ccamr::ParenExpr>())
+        expression = paren->inner.get();
+    FacetCallbackSignature signature{binding->target, callback_schema(loc, callback.require("inputs")), {},
+                                     callback_type(loc, callback.require("output")), source_range(entry.span)};
+    if (const auto *imports = callback.find("imports"))
+        signature.imports = callback_schema(loc, *imports);
+    const auto &function = *expression->get<ccamr::FunctionExpr>()->function;
+    if (function.vararg || function.return_type_hint ||
+        function.params.size() != (signature.imports.empty() ? 1u : 2u) ||
+        function.params[0].name != "input" || function.params[0].type_hint ||
+        (function.params.size() == 2 && (function.params[1].name != "imports" || function.params[1].type_hint)))
+        loc.error(function.params_span, "expected untyped parameters 'input' or 'input, imports' as declared");
+    return std::make_shared<detail::FacetCallback>(
+        detail::FacetCallback{std::move(signature), std::move(parsed.ast), expression});
+}
+
 FacetDescriptor normalize_facet(const IrModel &model, const FacetSource &input) {
     const Location loc{input.source.path};
     auto parsed = ingest_ccamr(input.source.text, input.source.path);
@@ -419,6 +525,15 @@ FacetDescriptor normalize_facet(const IrModel &model, const FacetSource &input) 
         descriptor.name = std::string(base);
     }
 
+    descriptor.directives = directives(loc, parsed);
+    if (descriptor.kind != "analysis" && descriptor.kind != "rewrite" &&
+        descriptor.kind != "proof" && descriptor.kind != "synthesis")
+        loc.error(profile.require("facet").span, "unsupported facet kind '" + descriptor.kind + "'");
+    descriptor.callback = normalize_callback(profile, parsed);
+    descriptor.serialized_ast = std::move(parsed.serialized_ast);
+    if (descriptor.callback)
+        return descriptor;
+
     if (descriptor.kind == "analysis")
         validate_analysis(profile);
     else if (descriptor.kind == "rewrite")
@@ -427,8 +542,6 @@ FacetDescriptor normalize_facet(const IrModel &model, const FacetSource &input) 
         validate_proof(profile);
     else if (descriptor.kind == "synthesis")
         validate_synthesis(profile);
-    else
-        loc.error(profile.require("facet").span, "unsupported facet kind '" + descriptor.kind + "'");
 
     for (const auto &field : profile.value.fields) {
         if (field.name == "name" || field.name == "facet" || field.name == "ir" || field.name == "form")
@@ -442,13 +555,24 @@ FacetDescriptor normalize_facet(const IrModel &model, const FacetSource &input) 
             descriptor.payload.push_back({field.name, literal(loc, value)});
         }
     }
-    descriptor.serialized_ast = std::move(parsed.serialized_ast);
     return descriptor;
 }
 
 } // namespace
 
 IrModel normalize(const Project &project) {
+    const Location loc{project.control.path};
+    if (project.facets.size() > ccamr_max_facet_sources)
+        loc.error({}, "CCAMR facet source count limit exceeded");
+    std::size_t remaining = ccamr_max_project_source_bytes;
+    const auto check_source = [&](const Source &source) {
+        if (source.text.size() > ccamr_max_source_bytes || source.text.size() > remaining)
+            Location{source.path}.error({}, "CCAMR source byte limit exceeded");
+        remaining -= source.text.size();
+    };
+    check_source(project.control);
+    for (const auto &facet : project.facets)
+        check_source(facet.source);
     auto model = normalize_control(project);
     std::set<std::pair<std::string, std::string>> names;
     for (const auto &facet : project.facets) {
