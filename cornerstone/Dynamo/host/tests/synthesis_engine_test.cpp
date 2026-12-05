@@ -151,18 +151,33 @@ int main() {
         a07::EquivalenceVerifier ver(target, ledger, nullptr);
         std::string why;
         const auto c1 = ver.check(e_bin(Op::Add, e_var("x", 32), e_const(7, 32)), why);
-        const auto c2 = ver.check(e_bin(Op::Add, e_var("x", 32), e_const(9, 32)), why);
+        const auto c2 = ver.check(e_bin(Op::Sub, e_var("x", 32), e_const(9, 32)), why);
         const auto ci = ver.check(target, why); // identity
         check(c1 == a07::EquivalenceVerifier::Check::Disproved,
               "Verifier: x+7 refuted by concrete eval (not adopted)");
         check(c2 == a07::EquivalenceVerifier::Check::Disproved,
-              "Verifier: structurally-similar x+9 refuted too");
-        check(ver.reuse_skips() > 0,
-              "Verifier: x+9 was refuted via counterexample REUSE");
+              "Verifier: a different opcode signature is refuted too");
+        check(ver.reuse_skips() == 1 && ver.counterexamples_cached() == 1,
+              "Verifier: cross-signature reuse does not duplicate cached samples");
         check(ci == a07::EquivalenceVerifier::Check::SoundIdentity,
               "Verifier: the target itself is a SOUND identity (reflexivity)");
         check(why.find("reflexivity") != std::string::npos,
               "Verifier: identity reason is reflexivity");
+    }
+
+    // The triangular production loop avoids materializing the mirror at all.
+    {
+        const auto target = e_bin(Op::Sub, e_var("x", 32), e_var("y", 32));
+        a07::SynthRequest req{target, {Op::Add}, {}, 32, Budget{1000, 100, 100, 1}};
+        a07::BudgetLedger ledger(req.budget);
+        a07::CandidateStream stream(req, ledger);
+        while (stream.next()) {}
+        check(ledger.emitted == 5 && stream.stats().generated == 5 && !stream.budget_limited(),
+              "Production pruning: two atoms and three unordered sums");
+        req.budget.max_nodes = 4;
+        const auto bounded = a07::synthesize_ex(req, nullptr);
+        check(bounded.stats.budget_exhausted && bounded.outcome.status == SynthesisStatus::Exhausted,
+              "Generation storage cap reports budget exhaustion");
     }
 
     std::cout << "==== " << g_pass << " passed, " << g_fail << " failed ====\n";

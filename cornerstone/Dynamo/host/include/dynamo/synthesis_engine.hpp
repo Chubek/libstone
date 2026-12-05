@@ -10,14 +10,14 @@
 //   * Eager recursive candidate materialization is REPLACED by a lazy,
 //     cost-ordered, on-demand `CandidateStream` (next()). Cost levels are built
 //     one at a time, only when the previous level is drained.
-//   * Enumeration is MEMOIZED by semantic_hash (canonical commutation-sorted
-//     expr_to_sexp), so commutative duplicates are collapsed (memoized dedup),
+//   * Enumeration is MEMOIZED by exact canonical commutation-sorted terms,
+//     so commutative duplicates are collapsed (memoized dedup),
 //     and pruned by canonicalization / node / depth budgets.
 //   * ONE BudgetLedger (a single shared work counter) is decremented by BOTH
 //     candidate generation AND candidate verification, so generation and
 //     verification share one global resource budget.
-//   * Counterexamples are cached and REUSED: an input that refuted one candidate
-//     is replayed to skip structurally-similar candidates cheaply.
+//   * Counterexamples are cached and REUSED: bounded, distinct refuting inputs
+//     are moved ahead of the other samples for all subsequent candidates.
 //   * EVERY adopted candidate is independently verified. Adoption requires a
 //     SOUND proof: structural reflexivity / canonical-form identity with the
 //     target, backed by a proof-grade, independently-checkable Certificate
@@ -39,6 +39,7 @@
 #include <dynamo/semantic.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <functional>
@@ -210,12 +211,12 @@ struct BudgetLedger {
     // `eval` is never free, so one global budget really bounds the whole search
     // (generation + verification + evaluation).
     bool spend_eval(std::size_t n) {
-        eval_work += n;
+        eval_work += std::min(n, steps);
         return spend(n);
     }
     bool can_emit(std::size_t nc) const {
         return steps > 0 && emitted < limits.max_candidates &&
-               nodes + nc <= limits.max_nodes;
+               nc <= limits.max_nodes - nodes;
     }
     void did_emit(std::size_t nc) {
         ++emitted;
@@ -269,8 +270,14 @@ public:
         : req_(req), ledger_(ledger) {
         classify_grammar();
         collect_atoms();
-        std::size_t mc = std::min<std::size_t>(req_.budget.max_depth, 64);
-        max_cost_ = mc == 0 ? 1 : mc;
+        unordered_arithmetic_pairs_ = unary_ops_.empty() &&
+            std::ranges::all_of(binary_ops_, [](Op op) {
+                return op == Op::Add || op == Op::Sub || op == Op::Mul;
+            }) &&
+            std::ranges::all_of(atoms_, [](const SemExpr &e) {
+                return e.width >= 1 && e.width <= 64 && e.args.empty();
+            });
+        max_cost_ = std::min<std::size_t>(req_.budget.max_depth, 64);
         build_level(0); // level 0 (atoms) built here; higher levels on demand
     }
 
@@ -281,12 +288,16 @@ public:
             if (ledger_.exhausted()) return std::nullopt;
             if (cost_ > max_cost_) return std::nullopt;
             if (cost_ >= by_cost_.size()) {
+                if (generation_limited_) return std::nullopt;
                 if (!build_level(cost_)) return std::nullopt;
             }
             if (emit_pos_ < by_cost_[cost_].size()) {
                 const SemExpr &cand = by_cost_[cost_][emit_pos_++];
                 const std::size_t nc = node_count(cand);
-                if (!ledger_.can_emit(nc)) return std::nullopt;
+                if (!ledger_.can_emit(nc)) {
+                    generation_limited_ = true;
+                    return std::nullopt;
+                }
                 if (!ledger_.spend(kPullCost)) return std::nullopt;
                 ledger_.did_emit(nc);
                 return cand;
@@ -299,6 +310,7 @@ public:
     }
 
     const Stats &stats() const { return stats_; }
+    bool budget_limited() const { return generation_limited_ || ledger_.exhausted(); }
 
 private:
     static constexpr std::size_t kPullCost = 1;
@@ -308,11 +320,14 @@ private:
     std::vector<Op> unary_ops_;
     std::vector<Op> binary_ops_;
     std::vector<std::vector<SemExpr>> by_cost_; // deduped canonical exprs per cost
-    std::unordered_set<std::size_t> seen_;      // memoization by semantic_hash
+    std::unordered_set<std::string> seen_;     // exact keys, including on hash collisions
     std::vector<SemExpr> atoms_;
     std::size_t cost_ = 0;
     std::size_t emit_pos_ = 0;
     std::size_t max_cost_ = 1;
+    std::size_t stored_nodes_ = 0;
+    bool generation_limited_ = false;
+    bool unordered_arithmetic_pairs_ = false;
     Stats stats_;
 
     static void add_unique(std::vector<Op> &v, Op o) {
@@ -338,20 +353,25 @@ private:
     // out and level building must stop.
     bool consider(const SemExpr &cand, std::size_t c, std::vector<SemExpr> &level) {
         ++stats_.generated;
-        if (!ledger_.spend(1)) return false;
+        const std::size_t nc = node_count(cand);
+        if (!ledger_.spend(nc)) return false;
+        if (c > max_cost_ || nc > ledger_.limits.max_nodes) {
+            ++stats_.pruned;
+            return true;
+        }
         SemExpr canon = canonical_expr(cand);
-        const std::size_t h = semantic_hash(canon);
-        if (seen_.find(h) != seen_.end()) {
+        std::string key = expr_to_sexp(canon);
+        if (seen_.contains(key)) {
             ++stats_.memo_hits; // memoized dedup (incl. commutative variants)
             return true;
         }
-        const std::size_t nc = node_count(canon);
-        if (c > max_cost_ || nc > ledger_.limits.max_nodes) {
-            ++stats_.pruned; // canonicalization / node / depth prune
-            return true;
+        if (seen_.size() >= ledger_.limits.max_candidates ||
+            nc > ledger_.limits.max_nodes - stored_nodes_) {
+            generation_limited_ = true;
+            return false;
         }
-        if (seen_.size() >= ledger_.limits.max_candidates) return false;
-        seen_.insert(h);
+        seen_.insert(std::move(key));
+        stored_nodes_ += nc;
         level.push_back(std::move(canon));
         ++stats_.distinct;
         return true;
@@ -376,11 +396,19 @@ private:
                 }
             }
             for (std::size_t bi = 0; bi < binary_ops_.size() && !stop && !ledger_.exhausted(); ++bi) {
+                const Op op = binary_ops_[bi];
+                // In the pure modular arithmetic grammar the mirrored
+                // production is guaranteed equal. Visit it only once.
+                const bool unordered = unordered_arithmetic_pairs_ && is_commutative(op);
                 for (std::size_t l = 0; l < c && !stop && !ledger_.exhausted(); ++l) {
                     const std::size_t r = c - 1 - l;
-                    for (const auto &left : by_cost_[l]) {
-                        for (const auto &right : by_cost_[r]) {
-                            if (!consider(make_binary(binary_ops_[bi], left, right), c, level)) {
+                    if (unordered && l > r) break;
+                    const auto &left = by_cost_[l];
+                    const auto &right = by_cost_[r];
+                    for (std::size_t li = 0; li < left.size(); ++li) {
+                        const auto first = unordered && l == r ? li : 0;
+                        for (std::size_t ri = first; ri < right.size(); ++ri) {
+                            if (!consider(make_binary(op, left[li], right[ri]), c, level)) {
                                 stop = true;
                                 break;
                             }
@@ -424,14 +452,11 @@ public:
             why = "structural reflexivity (canonical-form identity with target)";
             return Check::SoundIdentity;
         }
-        const std::size_t sig = structural_signature(candidate);
-
-        // Counterexample REUSE: replay cached refuting inputs that belong to a
-        // structurally-similar candidate signature, skipping a fresh full eval.
-        for (const auto &cex : counterexamples_) {
-            if (cex.sig != sig) continue;
+        // Every cached input belongs to the bounded, deterministic sample
+        // catalogue. Reuse it even across unrelated opcode signatures.
+        for (const auto index : counterexamples_) {
             std::string rwhy;
-            const EvalMatch m = matches(candidate, cex.env, rwhy);
+            const EvalMatch m = matches(candidate, inputs_[index], rwhy);
             if (m == EvalMatch::BudgetOut) {
                 why = rwhy + " - INCONCLUSIVE (no refutation is claimed)";
                 return Check::Inconclusive;
@@ -446,15 +471,17 @@ public:
         // Full bounded concrete evaluation. A mismatch DISPROVES (and is cached);
         // matching on ALL sampled inputs is INCONCLUSIVE, never a proof.
         ++full_evals_;
-        for (const auto &env : inputs_) {
+        for (std::size_t index = 0; index < inputs_.size(); ++index) {
+            if (refuting_inputs_[index]) continue; // already checked above
             std::string ewhy;
-            const EvalMatch m = matches(candidate, env, ewhy);
+            const EvalMatch m = matches(candidate, inputs_[index], ewhy);
             if (m == EvalMatch::BudgetOut) {
                 why = ewhy + " - INCONCLUSIVE (no refutation is claimed)";
                 return Check::Inconclusive;
             }
             if (m == EvalMatch::Mismatch) {
-                counterexamples_.push_back(Cex{env, sig});
+                refuting_inputs_[index] = true;
+                counterexamples_.push_back(index);
                 why = "disproved by a concrete counterexample - evidence only, not a proof";
                 return Check::Disproved;
             }
@@ -470,7 +497,6 @@ public:
 
 private:
     using Env = std::map<std::string, Value>;
-    struct Cex { Env env; std::size_t sig; };
     static constexpr std::size_t kVerifyCost = 2;
     static constexpr std::size_t kTrials = 12;
 
@@ -481,7 +507,8 @@ private:
     std::vector<std::string> var_names_;
     std::vector<unsigned> var_widths_;
     std::vector<Env> inputs_;
-    std::vector<Cex> counterexamples_;
+    std::array<bool, kTrials> refuting_inputs_{};
+    std::vector<std::size_t> counterexamples_;
     std::size_t reuse_skips_ = 0;
     std::size_t full_evals_ = 0;
 
@@ -536,12 +563,14 @@ private:
         MachineState st;
         st.max_steps = afford;
         const EvalResult t = eval(target_, env, st, model_, 0);
+        if (!ledger_.spend_eval(st.steps) || st.budget_exhausted || ledger_.steps == 0) {
+            why = "global or per-evaluation budget exhausted on target";
+            return EvalMatch::BudgetOut;
+        }
         MachineState st2;
-        st2.max_steps = afford;
-        st2.memory = st.memory;
-        st2.slots = st.slots;
+        st2.max_steps = std::min<std::size_t>(ledger_.steps, kMaxEval);
         const EvalResult c = eval(candidate, env, st2, model_, 0);
-        if (!ledger_.spend_eval(st.steps + st2.steps)) {
+        if (!ledger_.spend_eval(st2.steps) || st2.budget_exhausted) {
             why = "global budget exhausted during concrete evaluation";
             return EvalMatch::BudgetOut;
         }
@@ -648,7 +677,7 @@ inline SynthOutcomeEx synthesize_ex(const SynthRequest &req, const SemanticModel
             st.pruned = stream.stats().pruned;
             st.counterexamples_cached = verifier.counterexamples_cached();
             st.counterexample_reuses = verifier.reuse_skips();
-            st.budget_exhausted = ledger.exhausted();
+            st.budget_exhausted = stream.budget_limited();
             st.work_units = ledger.spent;
             st.eval_work = ledger.eval_work;
             return ex;
@@ -663,7 +692,7 @@ inline SynthOutcomeEx synthesize_ex(const SynthRequest &req, const SemanticModel
     st.pruned = stream.stats().pruned;
     st.counterexamples_cached = verifier.counterexamples_cached();
     st.counterexample_reuses = verifier.reuse_skips();
-    st.budget_exhausted = ledger.exhausted();
+    st.budget_exhausted = stream.budget_limited();
     st.work_units = ledger.spent;
     st.eval_work = ledger.eval_work;
 
@@ -820,8 +849,8 @@ inline SynthOutcome synthesize_ext(const SynthRequest &req,
         return out;
     }
 
-    out.status = ledger.exhausted() ? SynthesisStatus::Exhausted
-                                    : SynthesisStatus::Unknown;
+    out.status = stream.budget_limited() ? SynthesisStatus::Exhausted
+                                         : SynthesisStatus::Unknown;
     out.candidate = null_candidate();
     out.explored = examined;
     out.certificate = Certificate{}; // Unknown verdict -> NOT a proof

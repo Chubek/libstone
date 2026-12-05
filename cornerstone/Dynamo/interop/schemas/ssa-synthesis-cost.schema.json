@@ -1,0 +1,38 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Dynamo SSA synthesis cost table v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["protocol", "target", "objective", "operations"],
+  "properties": {
+    "protocol": {"const": "dynamo.ssa-synthesis-cost/v1"},
+    "target": {"type": "string", "minLength": 1, "maxLength": 256, "pattern": "^[^\\u0000]+$"},
+    "objective": {"enum": ["size", "latency", "throughput", "register_pressure"]},
+    "operations": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["const", "copy", "add", "sub", "mul"],
+      "properties": {
+        "const": {"$ref": "#/definitions/weights"},
+        "copy": {"$ref": "#/definitions/weights"},
+        "add": {"$ref": "#/definitions/weights"},
+        "sub": {"$ref": "#/definitions/weights"},
+        "mul": {"$ref": "#/definitions/weights"}
+      }
+    }
+  },
+  "definitions": {
+    "weight": {"type": "integer", "minimum": 0, "maximum": 1000000000},
+    "weights": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["size", "latency", "throughput", "register_pressure"],
+      "properties": {
+        "size": {"$ref": "#/definitions/weight"},
+        "latency": {"$ref": "#/definitions/weight"},
+        "throughput": {"$ref": "#/definitions/weight"},
+        "register_pressure": {"$ref": "#/definitions/weight"}
+      }
+    }
+  }
+}
