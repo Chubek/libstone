@@ -744,15 +744,17 @@ int main(int argc, char **argv) {
                      [] { return e_bin(Op::AShr, e_const(0x80, 8), e_const(1, 16)); },
                      {}, false, false, {}, false, {}, true, 0x40, 16});
 
-    // Genuine divergences observed on this revision (reported, NOT fixed here;
-    // oracle.hpp is W02's path).
+    // Divergences found on this revision and since FIXED (W02 §15 and the
+    // oracle follow-up). They are kept as `expected-agree` regression guards:
+    // if the two engines drift apart again, these entries FAIL instead of
+    // silently reporting a reproduced divergence.
     {
         Obs canon, orac;
         SemExpr e = e_parallel({e_state_write("s", e_const(5, 8)),
                                 e_state_write("s", e_const(7, 8))});
         canon = canonical_run_seeded(e, {}, true);
         orac = oracle_run_seeded(e, {}, true);
-        table.push_back({"divergence-parallel-same-value-write", Verdict::KnownDivergence,
+        table.push_back({"divergence-parallel-same-value-write", Verdict::ExpectedAgree,
                          "docs/17 §9.2 requires the append-only write log precisely because a "
                          "state diff cannot see a write whose value equals the snapshot value. "
                          "The evaluator logs the same-value write and traps on the conflict; the "
@@ -764,7 +766,7 @@ int main(int argc, char **argv) {
         SemExpr e = e_freeze(e_store(e_const(3, 8), e_const(9, 8)));
         canon = canonical_run_seeded(e, {}, false);
         orac = oracle_run_seeded(e, {}, false);
-        table.push_back({"divergence-freeze-void-statement", Verdict::KnownDivergence,
+        table.push_back({"divergence-freeze-void-statement", Verdict::ExpectedAgree,
                          "docs/17 §7: a statement (Store/StateWrite, width 0) has no value to "
                          "define; freeze of a void node is undefined. The evaluator returns "
                          "undefined; the oracle invents a defined width-0 value. Finding: "
@@ -779,7 +781,7 @@ int main(int argc, char **argv) {
         e.args = {e_const(6, 8), e_const(2, 8)};
         canon = canonical_run_seeded(e, {}, false);
         orac = oracle_run_seeded(e, {}, false);
-        table.push_back({"divergence-width0-division", Verdict::KnownDivergence,
+        table.push_back({"divergence-width0-division", Verdict::ExpectedAgree,
                          "Width 0 is outside the value domain (docs/17 §1: 1 <= width <= 64). "
                          "The evaluator falls back to max(operand widths) and yields 0x3; the "
                          "oracle reduces to width 0, sees a zero divisor and traps. Ill-formed "

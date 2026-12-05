@@ -1233,7 +1233,13 @@ inline ImportResult import_bundle(std::string_view text) {
   try {
     root = json::parse(text);
   } catch (const std::exception &e) {
-    return refuse("bundle.malformed-json", e.what());
+    // The shared JSON reader now refuses a repeated key before this function's
+    // own duplicate audit can run. Keep the documented stable code rather than
+    // reclassifying a well-identified refusal as generic malformed JSON.
+    std::string what = e.what();
+    if (what.rfind("duplicate JSON key", 0) == 0)
+      return refuse("bundle.duplicate-key", what);
+    return refuse("bundle.malformed-json", what);
   } catch (...) {
     return refuse("bundle.malformed-json", "unparseable JSON");
   }

@@ -51,6 +51,16 @@ if(EXISTS "${_dc_src}/tests/randomized_differential_test.cpp")
   set_tests_properties(dynamo.randomized-differential PROPERTIES TIMEOUT 120)
 endif()
 
+# P0 item 2 follow-up — strict JSON/version ingestion for the semantic model.
+if(EXISTS "${_dc_src}/tests/semantic_json_strict_test.cpp")
+  add_executable(dynamo-semantic-json-strict-test tests/semantic_json_strict_test.cpp)
+  target_include_directories(dynamo-semantic-json-strict-test PRIVATE "${_dc_src}/include")
+  target_compile_features(dynamo-semantic-json-strict-test PRIVATE cxx_std_20)
+  add_test(NAME dynamo.semantic-json-strict
+           COMMAND dynamo-semantic-json-strict-test "${_dc_src}/../examples")
+  set_tests_properties(dynamo.semantic-json-strict PROPERTIES TIMEOUT 120)
+endif()
+
 # P1 item 1 — strict schedule through the public driver.
 if(TARGET dynamo-execute-project AND EXISTS "${_dc_src}/tests/strict_driver_cli.py")
   add_test(NAME dynamo.strict-driver-cli
