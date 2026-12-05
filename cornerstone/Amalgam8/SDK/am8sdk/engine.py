@@ -190,6 +190,9 @@ class Renderer:
             cond=e0,
         )
 
+        if kind == "local" and rexpr:
+            base["init"] = self.fmt["init_prefix"] + e0
+
         if kind == "block":
             items = self.fmt["stmt_sep"].join(self.stmt(c, level + 1) for c in children)
             base.update(items=items, statements=items)

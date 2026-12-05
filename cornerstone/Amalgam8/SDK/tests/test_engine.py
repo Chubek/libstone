@@ -1,4 +1,6 @@
 """Tests for the template renderer / adapter engine."""
+import shutil
+import subprocess
 import sys
 import pathlib
 import tempfile
@@ -24,6 +26,21 @@ class TestEngine(unittest.TestCase):
                 out = a.adapt(amir, t, p)
                 self.assertIsInstance(out, str)
                 self.assertTrue(out.strip())
+
+    @unittest.skipUnless(shutil.which("node"), "requires Node.js")
+    def test_node_arithmetic_module(self):
+        with tempfile.TemporaryDirectory() as td:
+            out = pathlib.Path(td) / "arithmetic.mjs"
+            a.adapt_file(str(FIX / "arithmetic.amir.json"), D, "Node", out_path=str(out))
+            subprocess.run([
+                "node", "--input-type=module", "-e",
+                "import assert from 'node:assert/strict';"
+                "import {Pair, square, accumulate} from './arithmetic.mjs';"
+                "assert.equal(new Pair(3, 5).second, 5);"
+                "assert.equal(square(7), 49);"
+                "assert.equal(accumulate(4), 6);"
+                "assert.equal(accumulate(5), 8);",
+            ], cwd=td, check=True)
 
     def test_c_output_contains_expected_fragments(self):
         t = a.load_target(D, "C")
