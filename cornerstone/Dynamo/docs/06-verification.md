@@ -116,6 +116,31 @@ to `Verified`. An exhausted budget or an over-large domain is a *resource*
 limitation, not a refutation: reporting it as `Rejected` invited reading it as
 "disproved", which is why the additive `Unknown` enumerator exists.
 
+### Quantified rewrite-chain rule checks
+
+`sem::cert::replay` checks versioned registry rules in
+`dynamo.certificate/v2` rewrite chains. It binds the exact expected
+obligation (including declarations and assumptions), checks every endpoint
+variable occurrence against its declaration, and re-matches each rule
+against the current term. It recomputes the substitution and result, checks
+width and operator premises, and verifies actual purity and totality for
+rules that drop or reorder evaluations.
+
+For a rule whose value domain exceeds the enumeration budget, the checker
+replaces each distinct term metavariable with its own fresh bit-vector
+variable at the matched width. Equal modular polynomial coefficients prove
+the registry rule for **all** assignments of these metavariables at this
+width and operator, including equal uses of repeated metavariables. The
+checker requires pure-total substitutions for this wide path. Proving one
+instantiated polynomial pair in strict pipeline replay does not establish
+any reusable rule. A coefficient mismatch alone is inconclusive; a
+refutation requires a concrete, re-executed witness. Term-level polynomial
+limits also apply to rule checks, and `ReplayOptions::max_polynomial_work`
+can reduce the budget shared across the whole rewrite chain. Without a
+checked proof, fallback to an engine-generated SMT query requires an explicit
+trust option and returns a result labeled `trusted-smt`, with
+`machine_checked == false`.
+
 ### The cross-check corpus
 
 `host/tests/replay_crosscheck_test.cpp` forces each scheme on identical terms

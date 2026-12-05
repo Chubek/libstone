@@ -35,17 +35,19 @@
 //     matching content hash is NEVER proof;
 //   * complete enumeration of a declared FINITE domain is a genuine universal
 //     statement about exactly that domain and nothing wider;
-//   * non-enumerable rule instances require an explicitly trusted host solver
-//     on an engine-generated query; otherwise replay returns unknown;
+//   * non-enumerable rule instances may be proved by checked modular
+//     coefficients; unsupported instances need explicitly opted-in solver trust;
 //   * solver timeout / unknown / unsupported / malformed input fails closed.
 //
 // Header-only, stdlib-only, depends only on the frozen semantic.hpp.
 // ===========================================================================
 
 #include <dynamo/semantic.hpp>
+#include <dynamo/modular_replay.hpp>
 #include <dynamo/proof_engine.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
@@ -731,22 +733,34 @@ inline SemExpr instantiate_pattern(const Pattern &p, const Bindings &b) {
 // documented domain of the evaluation-dropping rules (AndSelf, OrSelf,
 // XorSelf, SubSelfZero) and of CommutativeSort's operand reordering.
 inline bool is_pure_total(const SemExpr &e) {
+    if (e.width == 0 || e.width > 64) return false;
     switch (e.op) {
     case Op::Const:
     case Op::Var:
+        return e.args.empty();
     case Op::Add: case Op::Sub: case Op::Mul:
     case Op::And: case Op::Or: case Op::Xor:
     case Op::Shl: case Op::LShr: case Op::AShr:
-    case Op::Not: case Op::Neg:
     case Op::Eq: case Op::Ne: case Op::ULT: case Op::ULE:
     case Op::UGT: case Op::UGE: case Op::SLT: case Op::SLE:
     case Op::SGT: case Op::SGE:
-    case Op::Select:
+        if (e.args.size() != 2) return false;
+        break;
+    case Op::Not: case Op::Neg:
     case Op::Zext: case Op::Sext: case Op::Trunc: case Op::Bitcast:
+        if (e.args.size() != 1) return false;
+        break;
+    case Op::Select:
+        if (e.args.size() != 3 || e.args[1].width != e.width ||
+            e.args[2].width != e.width)
+            return false;
         break;
     case Op::UDiv: case Op::URem: case Op::SDiv: case Op::SRem:
         if (e.args.size() != 2) return false;
-        if (e.args[1].op != Op::Const || e.args[1].imm == 0) return false;
+        if (e.args[1].op != Op::Const ||
+            !(static_cast<std::uint64_t>(e.args[1].imm) &
+              mask_of(e.args[1].width) & mask_of(e.width)))
+            return false;
         break;
     default:
         return false; // Load/Store/state/Seq/Parallel/Trap/Undef/Poison/
@@ -766,8 +780,8 @@ inline bool is_pure_total(const SemExpr &e) {
 // (`justification`).  Replay additionally re-derives each *use* by complete
 // enumeration of the metavariable values at the width actually used, when
 // that finite domain fits the budget; beyond the budget the result is
-// left unknown unless a host explicitly trusts a solver on an engine-generated
-// query; such a result is marked trusted rather than independently checked.
+// left unknown unless checked modular replay succeeds or a host explicitly
+// trusts a solver on an engine-generated query.
 // ---------------------------------------------------------------------------
 struct Rule {
     std::string id;
@@ -827,6 +841,10 @@ inline const std::vector<Rule> &rule_registry() {
                          "pure-total evaluations into canonical order"));
         v.push_back(make("Reflexivity", "$x", "$x", false,
                          "reflexivity of the canonical form"));
+        v.push_back(make("FactorCommonLeft",
+                         "(Add $w (Mul $w $a $a) (Mul $w $a $b))",
+                         "(Mul $w $a (Add $w $a $b))", true,
+                         "distributivity modulo 2^w; drops a repeated evaluation"));
         return v;
     }();
     return table;
@@ -856,6 +874,12 @@ inline std::string rule_catalogue() {
 }
 
 namespace detail {
+
+inline unsigned parse_rule_version(std::string_view text) {
+    unsigned version = 0;
+    const auto [end, error] = std::from_chars(text.data(), text.data() + text.size(), version);
+    return error == std::errc{} && end == text.data() + text.size() ? version : 0;
+}
 
 // Premises that are part of a rule's documented domain, evaluated against the
 // values the engine matched (never against producer claims).
@@ -1155,8 +1179,8 @@ inline StructuralReport check_structure(const Certificate &c,
         const std::string where = "step " + std::to_string(i + 1) + " ";
         if (s.rule.empty())
             issue("unknown_rule", where + "has an empty rule id");
-        unsigned version = 0;
-        if (std::sscanf(s.rule_version.c_str(), "%u", &version) != 1 || version == 0)
+        const unsigned version = detail::parse_rule_version(s.rule_version);
+        if (version == 0)
             issue("rule_version_mismatch",
                   where + "has unparseable rule version '" + s.rule_version + "'");
         else if (!s.rule.empty() && !find_rule(s.rule, version))
@@ -1193,13 +1217,15 @@ struct ReplayOptions {
     // Upper bound on the number of assignments of a *complete* finite-domain
     // enumeration (obligation replay and per-use rule soundness).
     std::size_t max_assignments = 1u << 16;
-    // Require independently checked enumeration, even when solver trust is
+    // Require independently checked reasoning, even when solver trust is
     // enabled. Unchecked documented identities are always rejected.
     bool require_machine_checked_rules = false;
     // Opt in to trusting the host-bound solver and the A06 SMT encoder. The
     // checker must execute the exact engine-generated script, not a producer
     // script. An unsat response is trusted, not a checked proof certificate.
     bool trust_smt_checker_for_rules = false;
+    // Replay-wide budget shared by the coefficient proofs of all rule uses.
+    unsigned max_polynomial_work = modular::kMaxPolynomialWork;
 };
 
 struct ReplayResult {
@@ -1209,8 +1235,8 @@ struct ReplayResult {
     std::vector<std::string> trace;
     StructuralReport structure;
     bool declared_agrees = false; // diagnostics only, never consulted
-    bool machine_checked = false; // independently re-derived by enumeration
-    std::string soundness;        // "exhaustive" | "trusted-smt" | ""
+    bool machine_checked = false; // independently re-derived
+    std::string soundness;        // "exhaustive" | "modular-polynomial-v1" | "trusted-smt" | ""
     bool proof() const { return status == ReplayStatus::Proved; }
     bool refutation() const { return status == ReplayStatus::Disproved; }
     bool accepted() const { return proof() || refutation(); }
@@ -1410,14 +1436,30 @@ inline ReplayResult replay_chain(const Certificate &c, const Obligation &ob,
     if (!canonical_sexp(ob.source_sexp, cur, &why))
         return finish(res, c, ReplayStatus::Error, "malformed_sexp",
                       "obligation source: " + why);
+    SemExpr target;
+    if (!canonical_sexp(ob.target_sexp, target, &why))
+        return finish(res, c, ReplayStatus::Error, "malformed_sexp",
+                      "obligation target: " + why);
+    std::vector<VarDecl> occurrences;
+    collect_free_vars(cur, occurrences);
+    collect_free_vars(target, occurrences);
+    if (has_assumption(ob, "closed-terms") && !occurrences.empty())
+        return finish(res, c, ReplayStatus::Error, "assumption_violated",
+                      "closed-terms requires endpoints without free variables");
+    std::map<std::string, unsigned> declared;
+    for (const auto &v : ob.variables) declared.emplace(v.name, v.width);
+    for (const auto &v : occurrences) {
+        const auto it = declared.find(v.name);
+        if (it == declared.end() || it->second != v.width)
+            return finish(res, c, ReplayStatus::Error, "structural_invalid",
+                          "variable '" + v.name + "' is undeclared or differs in width");
+    }
 
     // A rule that may drop or reorder evaluation needs the pure-total domain
     // declared explicitly on the obligation.
     bool needs_pure_total = false;
     for (const auto &s : steps) {
-        unsigned v = 0;
-        std::sscanf(s.rule_version.c_str(), "%u", &v);
-        const Rule *r = find_rule(s.rule, v);
+        const Rule *r = find_rule(s.rule, parse_rule_version(s.rule_version));
         if (r && r->requires_pure_total) needs_pure_total = true;
     }
     if (needs_pure_total && !has_assumption(ob, "pure-total"))
@@ -1425,14 +1467,16 @@ inline ReplayResult replay_chain(const Certificate &c, const Obligation &ob,
                       "a rule that drops/reorders evaluation is used but the "
                       "obligation does not declare the 'pure-total' assumption");
 
-    std::map<std::string, std::pair<bool, std::string>> soundness_cache;
+    std::map<std::string, std::string> soundness_cache;
     bool used_trusted_smt = false;
+    bool used_polynomial = false;
+    unsigned polynomial_work = std::min(opts.max_polynomial_work, modular::kMaxPolynomialWork);
 
     for (std::size_t i = 0; i < steps.size(); ++i) {
         const ProofStep &s = steps[i];
         const std::string where = "step " + std::to_string(i + 1) + " (" + s.rule + ")";
-        unsigned version = 0;
-        if (std::sscanf(s.rule_version.c_str(), "%u", &version) != 1 || version == 0)
+        const unsigned version = parse_rule_version(s.rule_version);
+        if (version == 0)
             return finish(res, c, ReplayStatus::Error, "rule_version_mismatch",
                           where + ": unparseable rule version '" + s.rule_version + "'");
         const Rule *r = find_rule(s.rule, version);
@@ -1474,8 +1518,12 @@ inline ReplayResult replay_chain(const Certificate &c, const Obligation &ob,
 
         // Re-derive the rule's soundness at the widths actually matched.
         std::string key = r->id + "@" + std::to_string(version) + "[";
+        for (const auto &[name, value] : b.width)
+            key += name + ":" + std::to_string(value) + ";";
         for (const auto &kv : b.op)
-            key += std::string(op_name(kv.second)) + ";";
+            key += kv.first + ":" + std::string(op_name(kv.second)) + ";";
+        for (const auto &[name, value] : b.imm)
+            key += name + ":" + std::to_string(value) + ";";
         key += "](";
         for (const auto &kv : b.term)
             key += kv.first + ":" + std::to_string(kv.second.width) + ",";
@@ -1488,26 +1536,20 @@ inline ReplayResult replay_chain(const Certificate &c, const Obligation &ob,
                               where + ": rule is UNSOUND at the used width: " +
                                   rs.detail);
             if (!rs.checked) {
-                if (opts.require_machine_checked_rules ||
-                    !opts.trust_smt_checker_for_rules || !opts.smt_checker)
-                    return finish(res, c, ReplayStatus::Unknown,
-                                  "domain_too_large",
-                                  where + ": soundness re-derivation: " + rs.detail);
                 // Abstract the matched terms as fresh variables: the generated
-                // query checks the rule itself for all values, never a
+                // terms check the rule itself for all values, never a
                 // certificate-supplied script. Restrict substitution to pure,
-                // total terms; the solver models values, not effects.
+                // total terms; these backends model values, not effects.
                 Bindings abstract = b;
-                unsigned n = 0;
+                std::vector<std::string> variables;
                 for (auto &kv : abstract.term) {
                     if (!is_pure_total(kv.second))
                         return finish(res, c, ReplayStatus::Unknown,
                                       "unsupported_rule_semantics",
-                                      where + ": SMT rule replay requires pure-total subterms");
-                    kv.second = e_var("dynamo_meta_" + std::to_string(n++),
-                                      kv.second.width);
+                                      where + ": wide rule replay requires pure-total subterms");
+                    variables.push_back("dynamo_meta_" + std::to_string(variables.size()));
+                    kv.second = e_var(variables.back(), kv.second.width);
                 }
-                std::string reply;
                 try {
                     a06::Obligation goal;
                     goal.name = "rule";
@@ -1516,28 +1558,41 @@ inline ReplayResult replay_chain(const Certificate &c, const Obligation &ob,
                     if (goal.lhs.width != goal.rhs.width)
                         return finish(res, c, ReplayStatus::Unknown,
                                       "unsupported_rule_semantics", where + ": width mismatch");
-                    reply = opts.smt_checker->check(a06::obligation_to_smtlib2(goal));
+                    modular::Polynomial lhs, rhs;
+                    modular::PolynomialReplay checker{goal.lhs.width, variables, polynomial_work};
+                    const bool expanded = checker.expand(goal.lhs, lhs) && checker.expand(goal.rhs, rhs);
+                    polynomial_work = checker.remaining;
+                    if (expanded && lhs == rhs) {
+                        used_polynomial = true;
+                        it = soundness_cache.emplace(key, "modular-polynomial-v1").first;
+                    } else if (checker.error_code == "budget_exhausted") {
+                        return finish(res, c, ReplayStatus::Unknown, checker.error_code,
+                                      where + ": " + checker.error);
+                    } else if (opts.require_machine_checked_rules ||
+                               !opts.trust_smt_checker_for_rules || !opts.smt_checker) {
+                        const std::string detail = expanded ? "modular coefficients differ"
+                                                            : checker.error;
+                        return finish(res, c, ReplayStatus::Unknown,
+                                      expanded ? "coefficient_mismatch" : "domain_too_large",
+                                      where + ": " + detail + "; " + rs.detail);
+                    } else {
+                        const auto reply = opts.smt_checker->check(a06::obligation_to_smtlib2(goal));
+                        if (reply != "unsat")
+                            return finish(res, c, ReplayStatus::Unknown, "solver_inconclusive",
+                                          where + ": solver returned '" + reply + "'");
+                        used_trusted_smt = true;
+                        it = soundness_cache.emplace(key, "trusted-smt").first;
+                    }
                 } catch (const std::exception &e) {
                     return finish(res, c, ReplayStatus::Unknown, "solver_error",
                                   where + ": " + e.what());
                 }
-                if (reply != "unsat")
-                    return finish(res, c, ReplayStatus::Unknown, "solver_inconclusive",
-                                  where + ": solver returned '" + reply + "'");
-                used_trusted_smt = true;
-                it = soundness_cache
-                          .emplace(key, std::make_pair(
-                                            false, "trusted-smt"))
-                          .first;
             } else {
-                it = soundness_cache
-                         .emplace(key, std::make_pair(
-                                           true, "exhaustive(" +
-                                                     std::to_string(rs.domain) + ")"))
-                         .first;
+                it = soundness_cache.emplace(key, "exhaustive(" +
+                                                     std::to_string(rs.domain) + ")").first;
             }
         }
-        res.trace.push_back(where + " [" + it->second.second + "] " +
+        res.trace.push_back(where + " [" + it->second + "] " +
                             s.from_sexp + " -> " + applied_sexp);
         cur = std::move(applied);
     }
@@ -1548,7 +1603,8 @@ inline ReplayResult replay_chain(const Certificate &c, const Obligation &ob,
                           ", not at the obligation target");
 
     res.machine_checked = !used_trusted_smt;
-    res.soundness = used_trusted_smt ? "trusted-smt" : "exhaustive";
+    res.soundness = used_trusted_smt ? "trusted-smt" :
+                    used_polynomial ? "modular-polynomial-v1" : "exhaustive";
     res.trace.push_back("final: " + ob.target_sexp);
     return finish(res, c, ReplayStatus::Proved, "ok",
                   "chain re-applied by the engine and reaches the target");
@@ -1768,23 +1824,12 @@ inline ReplayResult replay(const Certificate &c, const Obligation &expected,
         return detail::finish(res, c, ReplayStatus::Error, code, detail);
     }
 
-    // Bind the certificate to the EXACT obligation: id (content hash over
-    // kind/model/source/target/variables/assumptions/detail) and both forms.
-    if (c.obligation.id() != expected.id())
+    // Bind exact canonical data, including assumptions and variable widths.
+    // The short content hash is an identifier, not that equality check.
+    if (c.obligation.canonical_body() != expected.canonical_body())
         return detail::finish(
             res, c, ReplayStatus::Error, "different_obligation",
-            "certificate obligation id " + std::to_string(c.obligation.id()) +
-                " != the obligation being authorized " +
-                std::to_string(expected.id()));
-    if (c.obligation.source_sexp != expected.source_sexp ||
-        c.obligation.target_sexp != expected.target_sexp)
-        return detail::finish(res, c, ReplayStatus::Error, "different_obligation",
-                              "certificate source/target forms differ from the "
-                              "obligation being authorized");
-    if (c.obligation.kind != expected.kind)
-        return detail::finish(res, c, ReplayStatus::Error, "different_obligation",
-                              "certificate kind '" + c.obligation.kind +
-                                  "' != obligation kind '" + expected.kind + "'");
+            "certificate obligation differs from the obligation being authorized");
     if (opts.expected_model_version) {
         try {
             const Version v = Version::parse(c.obligation.model_version);

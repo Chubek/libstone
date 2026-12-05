@@ -363,31 +363,93 @@ struct UnknownChecker : SmtChecker {
     std::string check(std::string_view) const override { return "unknown"; }
 };
 
-static void test_wide_width_is_not_machine_checked() {
-    std::cout << "== honesty: width beyond the enumeration bound ==\n";
+static void test_wide_rule_replay() {
+    std::cout << "== checked quantified rules beyond the enumeration bound ==\n";
     SemExpr src = e_bin(Op::Add, e_var("x", 64), e_const(0, 64));
     Obligation ob = make_obligation(kKindRewrite, src, e_var("x", 64), {}, {{"x", 64}},
                                     "add-zero/64");
     Cert c = issue_chain(ob, derive(ob.source_sexp, {"AddZeroR"}).steps, "wide",
                                 "unit-test");
-    ReplayResult r = replay(c, ob);
-    check_rejected(r, ReplayStatus::Unknown, "domain_too_large",
-                   "64-bit chain is not proved by an unchecked identity");
     ReplayOptions strict;
     strict.require_machine_checked_rules = true;
-    check_rejected(replay(c, ob, strict), ReplayStatus::Unknown, "domain_too_large",
-                   "a strict policy refuses un-machine-checked rule soundness");
+    auto r = replay(c, ob, strict);
+    check(r.proof() && r.machine_checked && r.soundness == "modular-polynomial-v1",
+          "64-bit add-zero independently replays under strict policy");
+    auto exhausted = strict;
+    exhausted.max_polynomial_work = 1;
+    check_rejected(replay(c, ob, exhausted), ReplayStatus::Unknown, "budget_exhausted",
+                   "wide rule replay observes the polynomial work budget");
+
+    const auto x = e_var("x", 64);
+    const auto y = e_var("y", 64);
+    const auto sum = e_bin(Op::Add, e_bin(Op::Mul, x, x), e_bin(Op::Mul, x, y));
+    const auto factored = e_bin(Op::Mul, x, e_bin(Op::Add, x, y));
+    const auto factor_ob = make_obligation(kKindRewrite, sum, factored,
+        {{"pure-total", ""}}, {{"x", 64}, {"y", 64}}, "factor/64");
+    const auto factor_chain = issue_chain(factor_ob,
+        {make_step("FactorCommonLeft", sum, factored)}, "factor", "test");
+    r = replay(factor_chain, factor_ob, strict);
+    check(r.proof() && r.machine_checked && r.soundness == "modular-polynomial-v1",
+          "factoring checks a nonlinear rule for both independent 64-bit metavariables");
+    auto mismatch = factor_chain;
+    mismatch.obligation.variables[0].width = 32;
+    mismatch.seal();
+    check_rejected(replay(mismatch, mismatch.obligation, strict), ReplayStatus::Error,
+                   "structural_invalid", "the obligation cannot narrow a term variable");
+    mismatch = factor_chain;
+    mismatch.obligation.assumptions.clear();
+    mismatch.seal();
+    check_rejected(replay(mismatch, mismatch.obligation, strict), ReplayStatus::Error,
+                   "assumption_missing", "a dropping rule requires its explicit premise");
+    const auto narrow_y = e_var("y", 32);
+    const auto mixed_sum = e_bin(Op::Add, e_bin(Op::Mul, x, x), e_bin(Op::Mul, x, narrow_y));
+    const auto mixed_target = e_bin(Op::Mul, x, e_bin(Op::Add, x, narrow_y));
+    const auto mixed = make_obligation(kKindRewrite, mixed_sum, mixed_target,
+        {{"pure-total", ""}}, {{"x", 64}, {"y", 32}}, "factor/mixed");
+    check_rejected(replay(issue_chain(mixed, {make_step("FactorCommonLeft", mixed_sum, mixed_target)},
+                                      "mixed", "test"), mixed, strict), ReplayStatus::Error,
+                   "premise_not_met", "declarations alone do not satisfy the rule width premise");
+    mismatch = factor_chain;
+    mismatch.evidence.steps[0].rule_version = "1-other";
+    mismatch.seal();
+    check_rejected(replay(mismatch, factor_ob, strict), ReplayStatus::Error,
+                   "rule_version_mismatch", "rule version must match exactly");
+
+    const auto div = e_bin(Op::UDiv, e_const(1, 8), e_const(256, 8));
+    const auto sub = e_bin(Op::Sub, div, div);
+    const auto zero = e_const(0, 8);
+    const auto trapping = make_obligation(kKindRewrite, sub, zero, {{"pure-total", ""}}, {},
+                                         "masked-divisor");
+    check_rejected(replay(issue_chain(trapping, {make_step("SubSelfZero", sub, zero)}, "div", "test"),
+                          trapping, strict), ReplayStatus::Error, "assumption_violated",
+                   "a nonzero literal that masks to zero is a trapping substitution");
+    const auto malformed = sexp_to_expr("(Not 64)");
+    const auto malformed_src = e_bin(Op::Add, malformed, e_const(0, 64));
+    const auto malformed_ob = make_obligation(kKindRewrite, malformed_src, malformed, {}, {},
+                                              "malformed-substitution");
+    check_rejected(replay(issue_chain(malformed_ob, {make_step("AddZeroR", malformed_src, malformed)},
+                                      "malformed", "test"), malformed_ob, strict),
+                   ReplayStatus::Unknown, "unsupported_rule_semantics",
+                   "wide replay does not generalize a malformed substitution");
+
+    const auto notnot = e_unary(Op::Not, e_unary(Op::Not, x));
+    const auto bitwise = make_obligation(kKindRewrite, notnot, x, {}, {{"x", 64}}, "not-not/64");
+    const auto bc = issue_chain(bitwise, {make_step("NotNotElim", notnot, x)}, "bitwise", "test");
+    check_rejected(replay(bc, bitwise, strict), ReplayStatus::Unknown, "domain_too_large",
+                   "unsupported bitwise rule fails closed under strict replay");
     Z3Checker z3;
     strict.smt_checker = &z3;
-    check(!replay(c, ob, strict).proof(), "binding a solver alone does not grant trust");
+    strict.require_machine_checked_rules = false;
+    check(!replay(bc, bitwise, strict).proof(), "binding a solver alone does not grant trust");
     strict.trust_smt_checker_for_rules = true;
-    check(!replay(c, ob, strict).proof(), "strict mode rejects trusted solver results");
+    strict.require_machine_checked_rules = true;
+    check(!replay(bc, bitwise, strict).proof(), "strict mode rejects trusted solver results");
     strict.require_machine_checked_rules = false;
     const bool have_z3 = std::system("command -v z3 >/dev/null 2>&1") == 0;
     if (have_z3) {
-        r = replay(c, ob, strict);
+        r = replay(bc, bitwise, strict);
         check(r.proof() && !r.machine_checked && r.soundness == "trusted-smt",
-              "64-bit add-zero checked by explicitly trusted Z3 [" + r.detail + "]");
+              "64-bit bitwise identity checked by explicitly trusted Z3 [" + r.detail + "]");
     } else {
         std::cout << "SKIP: Z3 not found; wide solver integration checks\n";
     }
@@ -398,14 +460,12 @@ static void test_wide_width_is_not_machine_checked() {
                                       {{"pure-total", ""}}, {{"z", 64}, {"a", 64}},
                                       "commute/64");
     Cert cc = issue_chain(comm, {make_step("CommutativeSort", ab, ba)}, "commute", "test");
-    if (have_z3) {
-        auto cr = replay(cc, comm, strict);
-        check(cr.proof() && cr.soundness == "trusted-smt",
-              "64-bit two-variable commutativity checked by Z3 [" + cr.detail + "]");
-    }
+    const auto cr = replay(cc, comm, strict);
+    check(cr.proof() && cr.machine_checked && cr.soundness == "modular-polynomial-v1",
+          "64-bit two-variable commutativity checks without consulting Z3");
     UnknownChecker unknown;
     strict.smt_checker = &unknown;
-    check_rejected(replay(c, ob, strict), ReplayStatus::Unknown, "solver_inconclusive",
+    check_rejected(replay(bc, bitwise, strict), ReplayStatus::Unknown, "solver_inconclusive",
                    "solver unknown never proves a wide identity");
 
     SemExpr wide = e_var("x", 64);
@@ -415,6 +475,11 @@ static void test_wide_width_is_not_machine_checked() {
     strict.smt_checker = &z3;
     check(!replay(forged, bad, strict).proof(),
           "fabricated wide rule result rejected even with trusted Z3");
+    forged.evidence.kind = EvidenceKind::Counterexample;
+    forged.evidence.steps.clear();
+    forged.evidence.counterexample = {{"x", 0}};
+    forged.seal();
+    check(replay(forged, bad, strict).refutation(), "64-bit false target refuted by x=0");
 
     Obligation eff = make_obligation(kKindEquivalence, e_load(8, e_const(0, 8)),
                                      e_const(0, 8), {}, {}, "effect");
@@ -583,7 +648,7 @@ int main() {
     test_tampered_rule();
     test_integrity_and_malformed();
     test_assumptions_and_versions();
-    test_wide_width_is_not_machine_checked();
+    test_wide_rule_replay();
     test_counterexample_evidence();
     test_v1_metadata_is_not_a_certificate();
     test_pipeline_adapter();
