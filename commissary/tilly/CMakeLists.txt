@@ -37,9 +37,22 @@ foreach(module IN LISTS modules)
 endforeach()
 list(APPEND lua "${CMAKE_CURRENT_SOURCE_DIR}/std/imperative/closure.lua")
 list(APPEND lua "${CMAKE_CURRENT_SOURCE_DIR}/schemas/CLISpecs.schema.json@v1")
+# Domainlets are generated from domainlet-src/*.domain into the checked-ignored
+# domainlets/ directory before the library bundle is assembled.
+file(GLOB domainlet_specs CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/domainlet-src/*.domain")
+set(domainlet_output "${CMAKE_CURRENT_SOURCE_DIR}/domainlets")
+add_custom_command(OUTPUT "${domainlet_output}/index.json"
+  COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/gen_domainlets.pl"
+    --source "${CMAKE_CURRENT_SOURCE_DIR}/domainlet-src"
+    --output "${domainlet_output}"
+  DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/scripts/gen_domainlets.pl"
+    "${CMAKE_CURRENT_SOURCE_DIR}/domainlet-src" ${domainlet_specs}
+  COMMENT "Generating Tilly domainlets" VERBATIM)
+add_custom_target(domainlets DEPENDS "${domainlet_output}/index.json")
 add_custom_command(OUTPUT bundle.cpp
-  COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/src/bundle.pl" --output bundle.cpp ${lua}
-  DEPENDS src/bundle.pl ${lua} VERBATIM)
+  COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/src/bundle.pl" --output bundle.cpp
+    --domainlet-dir "${domainlet_output}" ${lua}
+  DEPENDS src/bundle.pl "${domainlet_output}/index.json" ${lua} VERBATIM)
 target_sources(tilly PRIVATE bundle.cpp)
 
 # millstone/kernels binding: the host linker produces the loadable shim, while
@@ -61,6 +74,7 @@ endif()
 if(BUILD_TESTING)
   add_test(NAME tilly_first_pass COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/run.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME tilly_stdlib COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/stdlib.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
+  add_test(NAME tilly_domainlets COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/domainlets.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME tilly_sync_kernels COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/sync_kernels.sh" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sync_kernels.pl")
   add_test(NAME tilly_kernel_inventory COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sync_kernels.pl" --check)
   add_test(NAME tilly_sdk COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/sdk/run.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")

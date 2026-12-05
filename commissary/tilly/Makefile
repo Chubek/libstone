@@ -7,6 +7,8 @@ INC = -Iinclude -I$(BUILD) -I$(STONE)/headstone/CCAMR/include -I$(STONE)/millsto
 ASDL = $(STONE)/cornerstone/ASDL/scripts/asdl.pl
 AUROCKS = $(STONE)/cornerstone/Aurocks/scripts/aurocks.pl
 CEPHYR ?= $(STONE)/build/cephyr-mir-make/cephyr
+DOMAINLET_SPECS = $(wildcard domainlet-src/*.domain)
+DOMAINLET_FILES = $(patsubst domainlet-src/%.domain,domainlets/%.lua,$(DOMAINLET_SPECS))
 MODULES = symbols/booleans.lua symbols/integer.lua symbols/string.lua std/parsers/peg.lua std/ir/markup.lua std/io/file.lua std/io/path.lua std/text/string.lua std/imperative/proc.lua std/expr/arithmetic.lua std/data/sexpr.lua std/system/core.lua std/system/process.lua std/system/fd.lua std/types/core.lua std/system/env.lua std/system/dynamic.lua std/web/http.lua std/web/html.lua std/web/json.lua schemas/CLISpecs.schema.json@v1
 SDK = src/sdk/value.cpp src/sdk/diagnostics.cpp src/sdk/environ.cpp src/sdk/directive.cpp \
       src/sdk/frontend.cpp src/sdk/loader.cpp src/sdk/intrin.cpp src/sdk/kernel.cpp \
@@ -25,9 +27,13 @@ $(BUILD)/parser.o: Tilly.g $(AUROCKS) $(BUILD)/TillyAST.h
 	perl $(AUROCKS) --no-strpool Tilly.g > $(BUILD)/TillyParser.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(INC) -std=c11 -c $(BUILD)/TillyParser.c -o $@
 CLOSURE_MODULE = std/imperative/closure.lua
-$(BUILD)/bundle.o: $(CLOSURE_MODULE) $(MODULES) src/bundle.pl
+domainlets/index.json: FORCE $(DOMAINLET_SPECS) scripts/gen_domainlets.pl
+	mkdir -p domainlets
+	perl scripts/gen_domainlets.pl --source domainlet-src --output domainlets
+$(DOMAINLET_FILES): domainlets/index.json
+$(BUILD)/bundle.o: $(CLOSURE_MODULE) $(MODULES) src/bundle.pl domainlets/index.json $(DOMAINLET_FILES)
 	mkdir -p $(BUILD)
-	perl src/bundle.pl --output $(BUILD)/bundle.cpp $(CLOSURE_MODULE) $(MODULES)
+	perl src/bundle.pl --output $(BUILD)/bundle.cpp --domainlet-dir domainlets $(CLOSURE_MODULE) $(MODULES)
 	$(CXX) $(CXXFLAGS) -c $(BUILD)/bundle.cpp -o $@
 $(BUILD)/engine_source.o: src/engine.lua src/embed.pl
 	mkdir -p $(BUILD)
@@ -61,6 +67,8 @@ test: test-meta
 test-meta: $(BUILD)/tilly
 	sh tests/meta.sh $(BUILD)/tilly .
 
+domainlets: domainlets/index.json
+
 sync-kernels:
 	perl scripts/sync_kernels.pl --sync --verify
 
@@ -68,6 +76,7 @@ check-kernels:
 	perl scripts/sync_kernels.pl --check
 
 test: all
+	sh tests/domainlets.sh build/tilly .
 	sh tests/sync_kernels.sh scripts/sync_kernels.pl
 	sh tests/sdk/run.sh $(BUILD)/tilly .
 	sh tests/run.sh $(BUILD)/tilly .

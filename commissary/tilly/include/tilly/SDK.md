@@ -180,6 +180,33 @@ inventory is maintained by `scripts/sync_kernels.pl`, which scans
 `src/kernel_inventory.h`; CI runs it so a newly added upstream kernel cannot
 be silently ignored.
 
+## Domainlets
+
+A domainlet is a small form library imported as `domainlets.<name>`. The build
+generates them from `domainlet-src/*.domain` into `domainlets/<name>.lua`
+(`scripts/gen_domainlets.pl`); the generated files are embedded in the library
+bundle, so `G:Import(){domainlets.geometry}` works out of the box and binds the
+alias `geometry`.
+
+External domainlets are loaded on demand. `TillyLoader.h` adds:
+
+```c
+const tilly_string_t paths = TILLY_STRING("/opt/tilly/domainlets");
+const tilly_string_t local = TILLY_STRING("./domainlets");
+const tilly_string_t module = TILLY_STRING("domainlets.geometry");
+tilly_loader_set_domainlet_path(loader, paths);
+tilly_loader_add_domainlet_directory(loader, local);
+tilly_loader_load_domainlet(loader, module);
+```
+
+`tilly_loader_set_domainlet_path` accepts a comma-separated directory list,
+matching `$TILLY_DOMAINLET_PATH`; the SDK reads that variable when
+`tilly_sdk_config_t.domainlet_path` is NULL. `tilly_loader_load_domainlet`
+searches each directory for `<name>.lua`, adds it to the catalogue, and records
+`tilly.loader.domainlet` when nothing matches. The executor preloads every
+top-level `G:Import(){domainlets.*}` before rendering the engine's module
+table, so external domainlets are available exactly like bundled ones.
+
 ## Rewritten engine
 
 `src/engine.lua` is the engine. It owns no language semantics:

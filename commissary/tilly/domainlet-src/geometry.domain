@@ -1,0 +1,35 @@
+{
+  "schema": 1,
+  "name": "geometry",
+  "description": "Plane geometry helpers for Tilly programs",
+  "constants": {
+    "Pi": 3.141592653589793
+  },
+  "forms": {
+    "RectArea": {
+      "doc": "Area of a rectangle: width * height.",
+      "args": {
+        "width": "expression",
+        "height": "expression"
+      },
+      "result": "width * height"
+    },
+    "CircleArea": {
+      "doc": "Area of a circle: Pi * radius^2.",
+      "args": {
+        "radius": "expression"
+      },
+      "result": "Pi * radius * radius"
+    },
+    "Distance": {
+      "doc": "Euclidean distance between two points.",
+      "args": {
+        "x1": "expression",
+        "y1": "expression",
+        "x2": "expression",
+        "y2": "expression"
+      },
+      "result": "math.sqrt((x2 - x1) ^ 2 + (y2 - y1) ^ 2)"
+    }
+  }
+}

@@ -305,12 +305,14 @@ end
 for _, form in ipairs(forms) do
   assert(form.head ~= "G:Declare", "duplicate G:Declare")
   if form.head == "G:Import" then
-    local original, renamed = trim(form.args):match("^([%a_][%w_]*)%s+as%s+([%a_][%w_]*)$")
-    local name = renamed or trim(form.args)
+    _, renamed = trim(form.args):match("^([%a_][%w_]*)%s+as%s+([%a_][%w_]*)$")
     local path = trim(form.raw)
-    assert(name:match("^[%a_][%w_]*$") and name ~= "G" and
+    assert(path ~= "", "import requires a module path")
+    local name = renamed or trim(form.args)
+    if name == "" then name = path:match("([^.]+)$") end
+    assert(name and name:match("^[%a_][%w_]*$") and name ~= "G" and
            (not aliases[name] or aliases[name] == modules[path]),
-           "invalid or duplicate import " .. name)
+           "invalid or duplicate import " .. tostring(name))
     assert(tilly_import(name, path), "unknown module " .. path)
     bind_alias(name, path)
     reverse[path] = name

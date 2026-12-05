@@ -54,6 +54,19 @@ int usage() {
     return 2;
 }
 
+std::string discover_domainlets_beside_executable() {
+    char executable[PATH_MAX];
+    const ssize_t length = ::readlink("/proc/self/exe", executable, sizeof(executable) - 1);
+    if (length <= 0) return {};
+    executable[length] = '\0';
+    std::string path(executable);
+    const size_t slash = path.find_last_of('/');
+    if (slash == std::string::npos) return {};
+    path.resize(slash + 1);
+    path += "domainlets";
+    return ::access(path.c_str(), R_OK) == 0 ? path : std::string();
+}
+
 void discover_kernel_beside_executable(std::string &library, std::string &catalogue) {
     char executable[PATH_MAX];
     const ssize_t length = ::readlink("/proc/self/exe", executable, sizeof(executable) - 1);
@@ -207,6 +220,10 @@ int main(int argc, char **argv) {
             std::cerr << path << ": cannot create Tilly SDK\n";
             return 1;
         }
+        const std::string domainlets = discover_domainlets_beside_executable();
+        if (!domainlets.empty())
+            tilly_loader_add_domainlet_directory(
+                sdk->loader, tilly_string_t{domainlets.data(), domainlets.size()});
 
         tilly_run_options_t options{};
         options.struct_size = sizeof(options);

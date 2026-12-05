@@ -54,6 +54,32 @@ tilly_status_t tilly_loader_add_bundle(tilly_loader_t *loader, const char *bundl
 tilly_status_t tilly_loader_add_symbol_pack(tilly_loader_t *loader,
                                             tilly_string_t name, tilly_string_t source);
 
+/* Domainlets -------------------------------------------------------------
+ *
+ * A domainlet is a small, build-generated module imported as
+ * `domainlets.<name>`.  Generated domainlets are embedded in the library
+ * bundle, so they work without any configuration.  These entry points add
+ * external search directories (the TILLY_DOMAINLET_PATH environment variable
+ * is a comma-separated list) and load a domainlet on demand. */
+
+/* Replaces the search path.  Entries are comma-separated directories; empty
+ * entries are ignored.  Order is preserved. */
+tilly_status_t tilly_loader_set_domainlet_path(tilly_loader_t *loader,
+                                               tilly_string_t paths);
+tilly_status_t tilly_loader_add_domainlet_directory(tilly_loader_t *loader,
+                                                    tilly_string_t directory);
+size_t tilly_loader_domainlet_directory_count(const tilly_loader_t *loader);
+/* Borrowed directory path, or an empty slice when `index` is out of range. */
+tilly_string_t tilly_loader_domainlet_directory_at(const tilly_loader_t *loader,
+                                                   size_t index);
+
+/* Loads `path` (which must start with "domainlets.") from the configured
+ * directories, adds it to the catalogue, and returns TILLY_OK.  A path that is
+ * already present is TILLY_OK.  TILLY_NOT_FOUND means no directory contained
+ * `<name>.lua`; a diagnostic records the searched directories. */
+tilly_status_t tilly_loader_load_domainlet(tilly_loader_t *loader,
+                                           tilly_string_t path);
+
 size_t tilly_loader_module_count(const tilly_loader_t *loader);
 const tilly_module_t *tilly_loader_module_at(const tilly_loader_t *loader, size_t index);
 const tilly_module_t *tilly_loader_find_module(const tilly_loader_t *loader,

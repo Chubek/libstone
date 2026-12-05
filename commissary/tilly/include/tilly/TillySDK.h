@@ -57,6 +57,9 @@ typedef struct tilly_sdk_config {
     const tilly_output_sink_t *output;
     void *host;
     uint32_t flags;
+    /* Comma-separated domainlet directories; NULL reads TILLY_DOMAINLET_PATH.
+     * Appended for ABI stability. */
+    const char *domainlet_path;
 } tilly_sdk_config_t;
 
 typedef enum tilly_sdk_flags {

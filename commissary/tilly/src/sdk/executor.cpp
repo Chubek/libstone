@@ -10,6 +10,7 @@
 #include "tilly/TillySDK.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -49,6 +50,36 @@ void flatten(const tilly_forms_t *forms) {
     for (size_t i = 0; i < tilly_forms_count(forms); ++i) {
         g_roots.push_back(g_flat.size());
         add(tilly_forms_at(forms, i));
+    }
+}
+
+std::string_view trim_view(std::string_view text) {
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.front())))
+        text.remove_prefix(1);
+    while (!text.empty() && std::isspace(static_cast<unsigned char>(text.back())))
+        text.remove_suffix(1);
+    return text;
+}
+
+/* Domainlets are modules, not form libraries discovered by the engine at run
+ * time: the engine's `modules` table is rendered from the loader catalogue
+ * before the chunk executes.  Resolve every `G:Import(){domainlets.*}` here so
+ * external domainlets are in the catalogue before that render. */
+void preload_domainlets(tilly_executor_t *executor, const tilly_forms_t *forms) {
+    if (!executor->loader) return;
+    for (size_t i = 0; i < tilly_forms_count(forms); ++i) {
+        const tilly_form_t *form = tilly_forms_at(forms, i);
+        if (!form) continue;
+        const std::string_view head = tilly_detail::as_view(tilly_form_head(form));
+        if (head != "G:Import") continue;
+        std::string_view payload =
+            trim_view(tilly_detail::as_view(tilly_form_payload(form)));
+        if (payload.size() >= 2 && payload.front() == '"' && payload.back() == '"')
+            payload = payload.substr(1, payload.size() - 2);
+        if (payload.rfind("domainlets.", 0) != 0) continue;
+        tilly_loader_load_domainlet(
+            executor->loader,
+            tilly_string_t{payload.data(), payload.size()});
     }
 }
 
@@ -298,6 +329,7 @@ tilly_status_t tilly_executor_run(tilly_executor_t *executor, const tilly_forms_
                                   TILLY_STRING("form budget exceeded"), TILLY_LIMIT);
     }
     flatten(forms);
+    preload_domainlets(executor, forms);
 
     if (run->input_count && !run->inputs) return TILLY_INVALID_ARGUMENT;
     tilly_meta::State meta(*run, forms->source_name, executor->max_value_bytes);

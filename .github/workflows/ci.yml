@@ -38,6 +38,34 @@ jobs:
           python3 -m pip install PyYAML
           python3 scripts/manifest.py validate --strict-paths
 
+  tilly-domainlets:
+    # Build-time domainlet generation is exercised even when the full Tilly
+    # toolchain is not part of the aggregate CI build.
+    name: Tilly domainlets
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Generate domainlets
+        run: |
+          perl commissary/tilly/scripts/gen_domainlets.pl \
+            --source commissary/tilly/domainlet-src \
+            --output "$RUNNER_TEMP/tilly-domainlets" --quiet
+      - name: Verify the generated modules
+        run: |
+          python3 - "$RUNNER_TEMP/tilly-domainlets" <<'PY'
+          import json, pathlib, sys
+          root = pathlib.Path(sys.argv[1])
+          index = json.loads((root / "index.json").read_text())
+          assert index["schema"] == 1
+          assert index["count"] == len(index["domainlets"])
+          for entry in index["domainlets"]:
+              assert (root / f"{entry['name']}.lua").is_file(), entry
+          print(f"domainlets: {index['count']} generated")
+          PY
+
   tilly-kernels:
     # Keeps commissary/tilly aware of every millstone/kernels header.  When a
     # new kernel is added upstream, --sync adds it to Tilly's registry and the

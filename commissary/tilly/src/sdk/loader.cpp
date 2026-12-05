@@ -19,7 +19,9 @@
 
 #include <cctype>
 #include <cstdlib>
+#include <fstream>
 #include <new>
+#include <sstream>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -532,6 +534,124 @@ tilly_status_t tilly_loader_render_lua(const tilly_loader_t *loader,
     } catch (...) {
         return TILLY_FAIL;
     }
+}
+
+} // extern "C"
+
+/* -------------------------------------------------------------------------
+ * Domainlets
+ * ------------------------------------------------------------------------- */
+
+namespace {
+
+constexpr const char *kCodeDomainlet = "tilly.loader.domainlet";
+
+std::string domainlet_file_name(std::string_view path) {
+    /* "domainlets.geometry" -> "geometry";
+     * "domainlets.shapes.planar" -> "shapes/planar". */
+    std::string name(path.substr(std::string("domainlets.").size()));
+    for (char &c : name) {
+        if (c == '.') c = '/';
+    }
+    return name;
+}
+
+bool safe_domainlet_component(std::string_view name) {
+    if (name.empty()) return false;
+    if (name.find("..") != std::string_view::npos) return false;
+    if (name.front() == '/') return false;
+    for (unsigned char c : name) {
+        if (!(std::isalnum(c) || c == '_' || c == '-' || c == '/' || c == '.')) return false;
+    }
+    return true;
+}
+
+} // namespace
+
+extern "C" {
+
+tilly_status_t tilly_loader_set_domainlet_path(tilly_loader_t *loader,
+                                               tilly_string_t paths) {
+    if (!loader || !span_ok(paths)) return TILLY_INVALID_ARGUMENT;
+    loader->domainlet_dirs.clear();
+    std::string_view text = span_view(paths);
+    size_t start = 0;
+    while (start <= text.size()) {
+        const size_t comma = text.find(',', start);
+        const size_t end = comma == std::string_view::npos ? text.size() : comma;
+        std::string_view piece = trim(text.substr(start, end - start));
+        if (!piece.empty()) loader->domainlet_dirs.emplace_back(piece);
+        if (comma == std::string_view::npos) break;
+        start = comma + 1;
+    }
+    return TILLY_OK;
+}
+
+tilly_status_t tilly_loader_add_domainlet_directory(tilly_loader_t *loader,
+                                                    tilly_string_t directory) {
+    if (!loader || !span_ok(directory)) return TILLY_INVALID_ARGUMENT;
+    std::string_view piece = trim(span_view(directory));
+    if (!piece.empty()) loader->domainlet_dirs.emplace_back(piece);
+    return TILLY_OK;
+}
+
+size_t tilly_loader_domainlet_directory_count(const tilly_loader_t *loader) {
+    return loader ? loader->domainlet_dirs.size() : 0;
+}
+
+tilly_string_t tilly_loader_domainlet_directory_at(const tilly_loader_t *loader,
+                                                   size_t index) {
+    if (!loader || index >= loader->domainlet_dirs.size())
+        return tilly_string_t{nullptr, 0};
+    const std::string &dir = loader->domainlet_dirs[index];
+    return tilly_string_t{dir.data(), dir.size()};
+}
+
+tilly_status_t tilly_loader_load_domainlet(tilly_loader_t *loader,
+                                           tilly_string_t path) {
+    if (!loader || !span_ok(path)) return TILLY_INVALID_ARGUMENT;
+    const std::string_view full = span_view(path);
+    const std::string_view prefix = "domainlets.";
+    if (full.rfind(prefix, 0) != 0 || full.size() == prefix.size())
+        return TILLY_NOT_FOUND;
+    if (find_module(loader, full)) return TILLY_OK;
+
+    const std::string name = domainlet_file_name(full);
+    if (!safe_domainlet_component(name)) {
+        return reject(loader->diagnostics, kCodeDomainlet,
+                      "invalid domainlet name '" + std::string(full) + "'",
+                      TILLY_INVALID_ARGUMENT);
+    }
+
+    std::string searched;
+    for (const std::string &dir : loader->domainlet_dirs) {
+        const std::string candidate = dir + "/" + name + ".lua";
+        std::ifstream input(candidate, std::ios::binary);
+        if (!input) {
+            if (!searched.empty()) searched += ", ";
+            searched += candidate;
+            continue;
+        }
+        std::ostringstream body;
+        body << input.rdbuf();
+        if (input.bad()) {
+            if (!searched.empty()) searched += ", ";
+            searched += candidate;
+            continue;
+        }
+        const std::string source = body.str();
+        const tilly_status_t status =
+            add_entry(loader, loader->modules, view(full),
+                      tilly_string_t{source.data(), source.size()}, TILLY_MODULE_FORMS);
+        if (status != TILLY_OK) return status;
+        return TILLY_OK;
+    }
+
+    std::string message = "domainlet '" + std::string(full) + "' not found";
+    if (!searched.empty()) message += "; searched " + searched;
+    if (loader->domainlet_dirs.empty())
+        message += "; set TILLY_DOMAINLET_PATH to a comma-separated directory list";
+    return reject(loader->diagnostics, kCodeDomainlet, message, TILLY_NOT_FOUND);
 }
 
 } // extern "C"
