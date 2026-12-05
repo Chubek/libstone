@@ -169,8 +169,8 @@ counts recorded.
 - **Fail-closed strict pipelines.** `dynamo.pipeline-strict/v1` +
   `dynamo.pipeline-replay/v1` refuse untyped dependencies, producer/consumer
   type disagreement, multi-producer ambiguity, self-issued certificates,
-  stale provenance, and bit-vector domains wider than the exhaustive-replay
-  bound. Each proof authorizes just the obligation's named target. A separate
+  stale provenance and unsupported wide terms. Each proof authorizes just
+  the obligation’s named target. A separate
   native obligation checks the actual bytes of a restricted x86-64 subset;
   see the [strict pipeline example](examples/13-strict-pipeline/README.md).
 - **Independent normative oracle.** `host/include/dynamo/oracle.hpp` re-derives
@@ -316,8 +316,11 @@ synthesis pair through a generated strict schedule before printing the report.
 Lowering retains its existing local checks. The report includes certificates
 under `strict_replay`. Pass a saved program certificate with
 `--certificate FILE` to require its replay for a single rewrite program.
-Above the enumeration bound, only a single variable and its modular add-zero
-forms are supported, checked symbolically without trusting an external solver.
+Above 20 input bits, new certificates use `modular-affine-v1`. Replay compares
+coefficients modulo 2^width for up to four variables of equal width (1–64 bits).
+Supported terms use constants, addition, subtraction and multiplication by a
+literal constant. Every subtree must qualify, even when multiplied by zero.
+Legacy single-variable add-zero certificates remain replayable.
 
 Run `python3 host/tests/strict_native.py /path/to/dynamo-execute-project`
 on Linux x86-64 with C and C++20 compilers to exercise a Forge-derived

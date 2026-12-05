@@ -286,6 +286,7 @@ inline constexpr const char *kPipelineProtocol = "dynamo.pipeline-strict/v1";
 inline constexpr const char *kCertificateProtocol = "dynamo.pipeline-replay/v1";
 inline constexpr const char *kReplayScheme = "exhaustive-bitvector";
 inline constexpr Version kPipelineVersion{1, 0, 0};
+inline constexpr const char *kAffineScheme = "modular-affine-v1";
 inline constexpr unsigned kMaxDomainBits = 20;  // exhaustive-replay bound
 inline constexpr unsigned kMaxDomainVars = 4;
 
@@ -348,13 +349,6 @@ struct Domain {
     for (const auto &v : variables) {
       if (v.empty()) { why = "empty domain variable name"; return false; }
       if (!seen.insert(v).second) { why = "duplicate domain variable " + v; return false; }
-    }
-    if (variables.size() > 1 &&
-        (unsigned long long)width * variables.size() > (unsigned long long)kMaxDomainBits) {
-      why = "declared domain has " + std::to_string(width * variables.size()) +
-            " bits, above the exhaustive-replay bound of " +
-            std::to_string(kMaxDomainBits);
-      return false;
     }
     return true;
   }
@@ -428,6 +422,37 @@ inline bool pure_term(const SemExpr &e, std::string &why) {
     if (!pure_term(a, why)) return false;
   return true;
 }
+// Accumulate an affine polynomial over Z/(2^width). The empty key is
+// the constant coefficient (domain validation excludes empty names).
+// Unsigned overflow followed by masking implements reduction even at 64 bits.
+using Coefficients = std::map<std::string, std::uint64_t>;
+
+inline bool accumulate_affine(const SemExpr &e, unsigned width,
+                              std::uint64_t scale, Coefficients &out) {
+  if (e.width != width) return false;
+  if (e.op == Op::Var || e.op == Op::Const) {
+    if (!e.args.empty()) return false;
+    const std::string key = e.op == Op::Var ? e.name : "";
+    const auto value = e.op == Op::Var ? 1ULL : static_cast<std::uint64_t>(e.imm);
+    auto &coefficient = out[key];
+    coefficient = (coefficient + scale * value) & mask_of(width);
+    if (!coefficient) out.erase(key);
+    return true;
+  }
+  if (e.args.size() != 2) return false;
+  if (e.op == Op::Add || e.op == Op::Sub)
+    return accumulate_affine(e.args[0], width, scale, out) &&
+           accumulate_affine(e.args[1], width, e.op == Op::Sub ? -scale : scale, out);
+  if (e.op != Op::Mul) return false;
+  const unsigned index = e.args[0].op == Op::Const ? 0 : 1;
+  const auto &factor = e.args[index];
+  if (factor.op != Op::Const || factor.width != width || !factor.args.empty())
+    return false;
+  // Visit even zero-scaled subtrees to exclude partial or unsupported terms.
+  return accumulate_affine(e.args[1-index], width,
+                           scale * static_cast<std::uint64_t>(factor.imm), out);
+}
+
 inline void collect_vars(const SemExpr &e, std::set<std::string> &out) {
   if (e.op == Op::Var) out.insert(e.name);
   for (const auto &a : e.args) collect_vars(a, out);
@@ -564,7 +589,7 @@ inline ReplayResult replay(const ReplayRequest &req) {
                   "is not a proof)");
   std::string scheme;
   if (!field_str(*rep, "scheme", scheme, why)) return reject(why);
-  if (scheme != kReplayScheme) {
+  if (scheme != kReplayScheme && scheme != kAffineScheme) {
     rr.status = ReplayStatus::Unsupported;
     return reject("unsupported replay scheme '" + scheme +
                   "' (no trusted-assumption scheme exists)");
@@ -639,7 +664,19 @@ inline ReplayResult replay(const ReplayRequest &req) {
     return reject("certificate evidence digest does not match its own verifiable "
                   "fields (corrupted)");
 
-  // Complete enumeration of the declared finite domain.
+  if (scheme == kAffineScheme) {
+    Coefficients difference;
+    if (!accumulate_affine(lhs, cd.width, 1, difference) ||
+        !accumulate_affine(rhs, cd.width, std::uint64_t(-1), difference))
+      return reject("unsupported modular affine witness");
+    if (!difference.empty()) return reject("modular affine coefficients differ");
+    rr.status = ReplayStatus::Verified;
+    rr.reason = "equal modular affine coefficients over " + cd.canonical();
+    rr.replay_hash = stable_id(rr.reason + "|" + lhs_c + "|" + rhs_c);
+    return rr;
+  }
+
+  // Legacy exhaustive certificates retain their original add-zero exception.
   const unsigned k = (unsigned)cd.variables.size();
   const unsigned wbits = cd.width;
   if (k > 0 && (unsigned long long)wbits * k > (unsigned long long)kMaxDomainBits)
@@ -1434,7 +1471,8 @@ struct ReplayCertificate {
     d.obj.emplace_back("variables", std::move(v));
     j.obj.emplace_back("domain", std::move(d));
     json::J r = json::J::O();
-    r.obj.emplace_back("scheme", json::J::S(kReplayScheme));
+    r.obj.emplace_back("scheme", json::J::S(domain.width * domain.variables.size() >
+        kMaxDomainBits ? kAffineScheme : kReplayScheme));
     r.obj.emplace_back("lhs", json::J::S(lhs));
     r.obj.emplace_back("rhs", json::J::S(rhs));
     j.obj.emplace_back("replay", std::move(r));

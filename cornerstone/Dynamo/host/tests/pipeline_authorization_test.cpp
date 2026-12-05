@@ -228,6 +228,35 @@ int main() {
   ok.tgt_payload = payload(f.tgt);
   ok.cert_payload = f.cert(f.src, f.tgt);
 
+  for (unsigned width : {16u, 32u, 64u}) {
+    Fixture wide;
+    wide.ob.domain = {width, {"x", "y"}};
+    auto doc = base_doc();
+    auto &ob = *find_obligation(doc, "ob-equiv");
+    set_int(ob, "width", width);
+    set_arr(ob, "variables", {"x", "y"});
+    auto accepts = [&](const SemExpr &lhs, const SemExpr &rhs) {
+      Params request;
+      request.src_payload = payload(lhs);
+      request.tgt_payload = payload(rhs);
+      request.cert_payload = wide.cert(lhs, rhs);
+      return run_doc(doc, request).ok;
+    };
+    auto x = e_var("x", width), y = e_var("y", width);
+    auto sum = e_bin(Op::Add, x, y);
+    auto two = e_const(2, width);
+    auto twice = e_bin(Op::Mul, two, sum);
+    auto negative = e_bin(Op::Mul, x, e_const(-1, width));
+    check(accepts(e_bin(Op::Add, negative, x), e_const(0, width)), "modular wrap");
+    auto hidden = e_bin(Op::Mul, e_const(0, width), e_bin(Op::Mul, x, y));
+    check(!accepts(hidden, e_const(0, width)), "zero cannot hide unsupported subtree");
+    check(accepts(twice, e_bin(Op::Add, sum, sum)), "wide distribution");
+    check(accepts(e_bin(Op::Sub, sum, y), x), "wide cancellation");
+    check(!accepts(twice, sum), "wrong coefficient refused");
+    check(!accepts(e_bin(Op::Mul, x, y), sum), "nonlinear product refused");
+    check(!accepts(e_bin(Op::Add, x, e_const(0, 8)), x), "mixed width refused");
+  }
+
   check(strict::Domain{8, {"x,y"}} != strict::Domain{8, {"x", "y"}},
         "different variable sets cannot match through a delimiter in a variable name");
   {
@@ -452,8 +481,8 @@ int main() {
     set_int(*find_obligation(d, "ob-equiv"), "width", 8);
     set_arr(*find_obligation(d, "ob-equiv"), "variables", {"x", "y", "z"});
     r = run_doc(d, ok);
-    check(!r.ok && has_diag(r, "exhaustive-replay bound"),
-          "D7 obligation domain beyond the replay bound refused");
+    check(!r.ok && has_diag(r, "domain"),
+          "D7 enlarged obligation domain refused");
 
     d = base_doc();
     set_arr(*find_stage(d, "ingest"), "needs", {"program"});

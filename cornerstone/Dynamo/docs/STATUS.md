@@ -52,7 +52,8 @@ principle.
 **OPEN** (known, not fixed here — not claimed as done):
 
 1. **Term replay is bounded.** Metavariable product ≤ 2^16; strict term replay
-   caps at 20 bits and 4 variables. Wide rule use can require an explicitly
+   enumerates up to 20 input bits and supports modular affine replay beyond
+   that limit, with at most four variables. Wide rule use can require an explicitly
    trusted SMT checker, whose result is not machine-checked proof evidence.
 2. **Strict CLI publication.** See the README for the generated replay schedule
    and its limits. Arbitrary strict schedules still require the C++ API.
