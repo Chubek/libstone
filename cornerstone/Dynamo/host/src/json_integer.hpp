@@ -120,7 +120,8 @@ inline unsigned json_hex_quad(std::string_view text) {
 // Linear preflight before JsonCpp; it also closes the reader's lossy parsing
 // of lone UTF-16 surrogate escapes and mismatched surrogate pairs. JsonCpp
 // still diagnoses ordinary syntax errors, including malformed hex escapes.
-inline void check_json_structure(std::string_view text, std::string_view what) {
+inline void check_json_structure(std::string_view text, std::string_view what,
+                                 std::size_t max_depth = input_limit::nesting) {
     std::size_t depth = 0, slots = 0;
     bool in_string = false;
     for (std::size_t i = 0; i < text.size(); ++i) {
@@ -150,10 +151,10 @@ inline void check_json_structure(std::string_view text, std::string_view what) {
                              describe_limit(input_limit::slots));
         if (c == '"') in_string = true;
         else if (c == '{' || c == '[') {
-            if (++depth > input_limit::nesting)
+            if (++depth > max_depth)
                 reject_input(input_code::too_deep,
                              std::string(what) + " nests deeper than " +
-                                 describe_limit(input_limit::nesting) + " containers");
+                                  describe_limit(max_depth) + " containers");
         } else if (c == '}' || c == ']') {
             if (depth > 0) --depth;
         } else if (c == '-' || json_digit(c)) {

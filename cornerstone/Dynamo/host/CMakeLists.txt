@@ -317,6 +317,12 @@ if(DYNAMO_BUILD_TESTS)
             "$<TARGET_FILE:dynamo-host>" "${dynamo_driver}"
             "$<TARGET_FILE:dynamo-validate>" "${CMAKE_CURRENT_SOURCE_DIR}/../examples")
   set_tests_properties(dynamo.legacy-input-boundaries PROPERTIES TIMEOUT 120)
+  add_executable(dynamo-dialect-acceptance-test tests/dialect_acceptance_test.cpp)
+  target_link_libraries(dynamo-dialect-acceptance-test PRIVATE ldynamo)
+  add_test(NAME dynamo.dialect-acceptance
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/dialect_acceptance.py"
+            "$<TARGET_FILE:dynamo-dialect-acceptance-test>"
+            "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_BINARY_DIR}")
   include(cmake/dynamo_agents.cmake)
   include(cmake/dynamo_completion.cmake)
 endif()

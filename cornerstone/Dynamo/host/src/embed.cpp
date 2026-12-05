@@ -168,14 +168,15 @@ dynamo_status_v2 dynamo_model_load_v2(const char *json, size_t size,
                     return DYNAMO_INVALID_SOURCE_V2;
                 }
                 const auto source = op["semantics"].asString();
-                auto tree = sem::a02::detail::SexpReader(source, budget.max_depth).parse();
+                auto tree = sem::a02::detail::SexpReader(source, budget.max_depth,
+                                                        budget.max_nodes).parse();
                 auto checked = sem::a02::detail::build_semexpr(tree);
                 if (checked.status != sem::a02::ProfileStatus::Ok) {
                     message(error, cap, checked.reason.c_str());
                     return DYNAMO_INVALID_SOURCE_V2;
                 }
             }
-        } catch (const sem::a02::detail::sexp_depth_error &e) {
+        } catch (const sem::a02::detail::sexp_limit_error &e) {
             message(error, cap, e.what());
             return DYNAMO_BUDGET_EXHAUSTED_V2;
         } catch (const dynamo::InputRejected &e) {
@@ -304,12 +305,19 @@ dynamo_status_v2 dynamo_bundle_replay_v2(const char *json, size_t size,
         opts.accept_trust = false;
         const auto text = std::string_view(json, size);
         bundle::ReplayReport report;
-        if (size <= bundle::kMaxBundleBytes &&
-            dynamo::detail::json_container_depth(text) > bundle::kMaxJsonDepth) {
-            report.refusal.code = "bundle.too-deep";
-            report.refusal.detail = "bundle JSON container budget exhausted";
-        } else {
+        try {
+            if (size <= bundle::kMaxBundleBytes)
+                dynamo::detail::check_json_structure(text, "certificate bundle",
+                                                     bundle::kMaxJsonDepth);
             report = bundle::replay_bundle(text, opts);
+        } catch (const dynamo::InputRejected &e) {
+            if (e.code() == dynamo::detail::input_code::too_deep)
+                report.refusal.code = "bundle.too-deep";
+            else if (e.code() == dynamo::detail::input_code::too_large)
+                report.refusal.code = "bundle.too-large";
+            else
+                report.refusal.code = "bundle.malformed-json";
+            report.refusal.detail = e.what();
         }
         *out = new dynamo_artifact_v2{report.canonical()};
         if (!report.ok) {
