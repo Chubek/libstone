@@ -173,7 +173,7 @@ are stable for follow-up.
 | O-4 | closed | W09 `facet_executor.hpp`/`orchestration_test.cpp` merged; public `dynamo execute` wired. | fixed | A00 |
 | O-5 | closed | W11 `adversarial_test.cpp` merged; its D1–D3 findings fixed. | fixed | A00 |
 | O-6 | medium | **Text corrected at 4928da1e; still open.** Enumerative replay is bounded: certificate rule soundness defaults to `max_assignments = 1 << 16` and refuses any metavariable of width ≥ 32 (`domain_too_large`); strict term replay enumerates at most 20 *total* input bits (`kMaxDomainBits`, width × variables) and at most `kMaxDomainVars = 4` variables. Beyond 20 bits, `modular-affine-v1` / `modular-polynomial-v1` coefficient comparison covers same-width domains up to 64 bits (limits: degree 16, depth 128, 512 monomials, 65,536 work units); a term in neither fragment is refused. Verified by probe: 8-bit → 256 assignments, 20-bit → 1,048,576, 4×5-bit → 1,048,576, 5 vars → `domain may declare at most 4 variables`, 64-bit `(x+1)*(x+1)` → polynomial verified, 24-bit `and` → `unsupported polynomial operation`. There is no 64-bit exhaustive replay, and 64-bit rule soundness is `machine_checked == false` (`trusted-smt`) or `Unknown/domain_too_large`. | yes | W05/W06 |
-| O-7 | medium | **Text corrected at 4928da1e; still open.** "No example ships a strict document" was already false: `examples/13-strict-pipeline/pipeline.json` is `dynamo.pipeline-strict/v1` and is executed by `host/tests/strict_example_test.cpp` through `a10::strict::execute_strict_text`. The Wave and Forge example pipelines (`examples/09-wave-dialect`, `examples/11-forge-facets`) do use legacy `dynamo.pipeline/v1` and the legacy executor refuses proof-required stages by design. The remaining gap is the driver: `dynamo execute --strict` *synthesizes* a `project-replay` strict schedule for final term pairs (`host/src/execute_project_tool.cpp`); it does not parse a user-authored strict document. | yes | W06/A00 |
+| O-7 | closed | **Closed by the completion round.** `dynamo execute --schedule FILE` parses a user-authored `dynamo.pipeline-strict/v1` document (`examples/14-strict-schedule`), refuses ambiguity, cycles, duplicate producers, undeclared outputs and stages with no backing adapter *before* execution, and `dynamo execute --replay REPORT` re-derives the obligation in a fresh process. Example 13 and the strict C++ API are unchanged; a project with only the legacy `dynamo.pipeline/v1` keeps the legacy path. Evidence: `dynamo.strict-driver-cli` (60 checks, including tampered payload/dependency/domain/certificate refusals) and `dynamo.execute-cli`. | fixed | W07 |
 | O-8 | low | Widths 9–63 are boundary-tested, not exhaustive; 8/16/32/64 add boundary sets and fixed-seed sweeps only. | yes | W01/W03 |
 | O-9 | low | Two oracle divergences on hand-built ill-formed nodes (`Shl 8` with a 16-bit amount: 1 vs 0; `AShr 16` of an 8-bit `0x80`: 0x40 vs 0xc0). `e_bin` never builds them, but oracle and encoder should agree. | yes, W12 | W03 |
 | O-10 | low | **Mechanism recorded at 4928da1e; still open in a sparse checkout.** `dynamo.bench-cli` needs `moonstone/mahak/suites/dynamo-ir.json` *and* the example projects its fixtures point back into. `host/tests/bench_cli.py` resolves it as `Path(argv[1]).resolve().parents[3] / "moonstone/mahak/suites/dynamo-ir.json"`; CTest passes the `<build>/dynamo` symlink, which resolves into the source tree. `check_cases()` reads the file, so absence raises `FileNotFoundError` and the test **fails** (exit 1) — there is no skip. Reproduced; the present case passes here (`35/75 dynamo.bench-cli ... Passed`). | yes (environment) | A00 |
@@ -204,3 +204,22 @@ The corrective round's own prose counted ten new agent targets plus the
 The difference is real and its provenance was not reconstructed; this table
 records the measured groups instead of re-deriving the delta. Only the total is
 asserted.
+
+### Completion round 1 merge
+
+The eight-worker completion round merged on 2026-12-05 at `b0f586630`
+(`master`), adding eight targets to the 75 above:
+
+| Target | Pins |
+| --- | --- |
+| `dynamo.width-discipline` | the single shift/rotate width rule across evaluator, oracle, normalizer and SMT encoder (O-9) |
+| `dynamo.semantic-json-strict` | duplicate JSON keys, lossy versions, NUL/invalid UTF-8 refused at ingestion |
+| `dynamo.input-hardening` | 70-document corpus over the SSA and VM parsers, with stable refusal codes |
+| `dynamo.replay-crosscheck` | the three replay schemes forced onto identical terms, both sides of every budget |
+| `dynamo.randomized-differential` | seeded 100k-case three-way differential, widths 9–63 and 64-bit edges |
+| `dynamo.strict-driver-cli` | user-authored strict schedule, fresh-process replay, mutation refusals |
+| `dynamo.bundle-replay` / `dynamo.bundle-cli` | versioned certificate bundles, offline replay, seven outcome classes |
+
+**83 CTest targets: 83 pass, 0 fail** at `b0f586630`
+(`100% tests passed out of 83`, 75.83 s, GCC 16.2.1, z3 5.0.0 on `PATH`).
+`dynamo.bench-cli` still passes only because `moonstone/mahak` is present (O-10).

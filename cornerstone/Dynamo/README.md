@@ -58,10 +58,16 @@ model** layer. The two layers are additive and the existing verbs are unchanged
 ([docs/STATUS.md](docs/STATUS.md)). The new facet engines are exposed through the
 header-only C++ library, a standalone CTest suite, the `wave` example, and an
 additive `dynamo semantic <FILE.sem.json>` driver verb that reaches the canonical
-model (W1). They are **compiled and executed** in this checkout: at revision
-`4928da1e` the suite reports **75** CTest targets, all passing
-(`ctest -N` → `Total Tests: 75`; `ctest` → `100% tests passed out of 75`), and
-the public `dynamo execute` verb runs the Forge facet project end to end. See
+model (W1). They are **compiled and executed** in this checkout: at the
+`b0f586630` completion-round merge the suite reports **83** CTest targets, all
+passing (`ctest -N` → `Total Tests: 83`; `ctest` → `100% tests passed out of
+83`, 75.83 s), up from the 75-target `4928da1e` baseline. The round added one
+width rule across all four semantic backends, strict JSON ingestion, bounded
+parsers, replay-scheme cross-checks, seeded randomized differentials,
+user-authored strict schedules through the driver (`dynamo execute --schedule`,
+`--replay`) and versioned certificate bundles. See
+[docs/STATUS.md](docs/STATUS.md) §"Completion round 1" and the public `dynamo execute`
+verb, which runs the Forge facet project end to end. See
 [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md) for the full evidence-backed
 release report and §10 for the corrective round.
 

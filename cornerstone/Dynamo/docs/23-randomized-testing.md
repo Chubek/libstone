@@ -107,7 +107,7 @@ $ /tmp/rd --inject-divergence Add --cases 200
 SELF-CHECK  : INJECTED DIVERGENCE in the reference evaluator for op 'Add' — this run MUST fail and must print a minimised reproducer.
 ...
   minimal   : (Bitcast 50 (Not 50 (Add 50 (Const 15 0) (Const 42 0))))   (5 -> 5 nodes)
-RESULT: FAIL (5 unexpected disagreements; 3 known divergences still recorded)
+RESULT: FAIL (5 unexpected disagreements; 0 known divergences recorded)
 $ echo $?
 1
 ```
@@ -160,9 +160,9 @@ Current contents (revision `4928da1e`):
 | `o9-shl8-node-width-8` | expected-agree | hand-built width-8 shift over a 16-bit amount `0x100` → `0x01/w8` |
 | `o9-ashr-8bit-80-by-1` | expected-agree | `ashr(0x80, 1)` at width 8 → `0xc0/w8` (sign fill) |
 | `o9-ashr16-of-i8-80` | expected-agree | node width 16 over an 8-bit `0x80` → `0x0040/w16` (§13 tie-break) |
-| `divergence-parallel-same-value-write` | known-divergence | evaluator traps `parallel write conflict`; oracle commits `s=7` and does not trap |
-| `divergence-freeze-void-statement` | known-divergence | `Freeze(Store …)`: evaluator undefined; oracle returns a defined width-0 value |
-| `divergence-width0-division` | known-divergence | width-0 `UDiv`: evaluator `0x3`, oracle traps (width 0 is outside the value domain) |
+| `divergence-parallel-same-value-write` | expected-agree | **fixed**: both engines log the write and trap on the conflict (§9.2) |
+| `divergence-freeze-void-statement` | expected-agree | **fixed**: `Freeze(Store …)` is undefined in both engines (§7) |
+| `divergence-width0-division` | expected-agree | **fixed**: width 0 is refused by both under the §15 width gate |
 | `undefined-udiv-by-zero`, `undefined-srem-by-zero`, `undefined-undef-operand`, `undefined-poison-operand` | undefined-input | both engines refuse |
 
 **O-9 status.** `COMPLETION.md` records the historical pairs "1 vs 0" for an
@@ -372,4 +372,7 @@ binaries and is not registered as a CTest target.
   fixed set of mutation classes from six seeds.
 * A `known-divergence` entry is a recorded defect, not an accepted behaviour.
   `RESOLVED` is reported when it disappears, so the table cannot quietly rot.
+  After the completion round all three were fixed, and the entries were
+  promoted to `expected-agree` so that a regression now **fails** the run
+  instead of being reported as a reproduced divergence.
 * No solver was used; nothing here is a `proved` verdict.

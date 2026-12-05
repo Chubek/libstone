@@ -61,6 +61,7 @@ Not re-measured here. Recorded so the table is honest about what predates it.
 | Revision | Platform | Command | Result | Proof scope |
 | --- | --- | --- | --- | --- |
 | `38c27fcf4` (Mahak session) | Linux x86-64, i7-11700K | `driver bench --benchmark stack-vm-execution …` | one case completed, `value == 42` oracle passed, five `wall` observations | **sampled** — one session, one case, no repetition controls; see [`20-benchmark-evidence.md`](20-benchmark-evidence.md) |
+| `b0f586630` (completion round 1) | Linux x86-64, GCC 16.2.1, z3 5.0.0 | `cmake -S host -B build -DBUILD_TESTING=ON && cmake --build build --parallel 8 && ctest --test-dir build --output-on-failure` | `100% tests passed out of 83`, 75.83 s, 0 fail, 0 skip | **evidence, not proof** — 7 new targets add refusal cases and differentials; bounded replay and sampled fuzzing remain bounded and sampled |
 | `bc077f6bd` (parent baseline) | — | — | counts in older documents; **not reproduced by W01** | **unverified at this row** |
 
 ## 2. Known limits (open register)
@@ -76,7 +77,7 @@ class that applies if the limit is stated honestly.
 | O-4 | closed | `facet_executor.hpp` merged; public `dynamo execute` wired | — | fixed (A00) |
 | O-5 | closed | `adversarial_test.cpp` merged and its D1–D3 fixed | — | fixed (A00) |
 | O-6 | medium | Replay domain bounded: metavariable product ≤ 2^16; strict pipelines cap at 20 domain bits / 4 vars. 64-bit rule soundness is `machine_checked == false` or refused (`domain_too_large`) | bounded / unknown outside domain | yes |
-| O-7 | medium | Strict pipeline format only (`dynamo.pipeline-strict/v1`); shipped example pipelines are legacy `dynamo.pipeline/v1` and the legacy executor refuses them by design; no example ships a strict document | structural | yes |
+| O-7 | **closed** | `dynamo execute --schedule` runs a user-authored `dynamo.pipeline-strict/v1` document and `--replay` re-derives it in a fresh process; example 14 ships one, example 13 already did; legacy pipelines keep the legacy path | — | fixed (W07) |
 | O-8 | low | Widths 9–63 are boundary-tested, not exhaustive; 8/16/32/64 use boundary sets and fixed-seed sweeps | sampled | yes |
 | O-9 | low | Two oracle divergences on hand-built ill-formed nodes (`Shl 8` by a 16-bit amount: 1 vs 0; `AShr 16` of an 8-bit `0x80`: 0x40 vs 0xc0); `e_bin` never builds them | unknown on that padding | yes |
 | O-10 | low | `dynamo.bench-cli` fails in a sparse checkout without `moonstone/mahak/suites/dynamo-ir.json` | refused / environment | yes — both sides reproduced (see [`BASELINE_EVIDENCE.md`](BASELINE_EVIDENCE.md) §9) |
@@ -100,7 +101,7 @@ cover.
 | Installed-headers / exported-CMake-target consumption outside the source tree | **deferred** | P6 item 3; not exercised. |
 | Offline execution in a network-namespaced sandbox | **deferred** | The build performs no network access (no `FetchContent`/`ExternalProject` in the build graph), but no sandbox-isolated offline run was made. |
 | Native/object ingestion, object emission, native backend | **deferred by design** | O-11 / COMPLETION P4. |
-| Strict-schedule driver path with a shipped strict example | **deferred** | O-7; no example ships a `dynamo.pipeline-strict/v1` document. |
+| Strict-schedule driver path with a shipped strict example | **now provided** (was deferred) | O-7 closed at `b0f586630`: `examples/14-strict-schedule` is a user-authored `dynamo.pipeline-strict/v1` document run through `dynamo execute --schedule`, with `--replay` in a fresh process. Analysis/synthesis/lowering stage adapters remain deferred. |
 | 64-bit / multi-variable rule soundness | **unknown** | Refused or `machine_checked == false` outside the bounded domain (O-6). |
 | GPU / VLIW / tensor / float / vector control planes | **deferred** | Outside the implemented control planes in `docs/STATUS.md`. |
 

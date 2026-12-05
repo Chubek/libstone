@@ -17,6 +17,7 @@ inferred from a skip.
 | --- | --- | --- |
 | Suite size | `ctest -N` | `Total Tests: 75` |
 | Suite result | `ctest --output-on-failure` | `100% tests passed out of 75`, 65.10 s |
+| Suite after the completion round | `ctest -N` / `ctest` | `Total Tests: 83`; `100% tests passed out of 83`, 75.83 s (see §"Completion round 1") |
 | Execution contract | `./exec_contract_test` | `PASS=136 FAIL=0`; `total=59 conform=59 known_defect=0 unregistered=0 CLEAN` |
 | Independent oracle | `./oracle_crosscheck_test --strict` | `cross-check cases: 35311`, `mismatches: 0`, `discharged=10` (z3) |
 | Certificate replay | `./certificate_replay_test` | `63/63 checks passed` |
@@ -31,6 +32,48 @@ The `dynamo.bench-cli` target passes **in this worktree** because
 `moonstone/mahak/suites/dynamo-ir.json` is present (see [O-10](#open-register-reconciled-at-this-revision)).
 In a truly sparse checkout that omits `moonstone/`, that target **fails**; it
 does not skip.
+
+## Completion round 1 (2026-12-05)
+
+An eight-worker round merged at `b0f586630` completed the P0 correctness
+baseline and the P1 strict-schedule milestone. **83 CTest targets, 83 pass, 0
+fail** (`100% tests passed out of 83`, 75.83 s, GCC 16.2.1, z3 5.0.0 on `PATH`);
+the 75-target figures below are the baseline that round started from.
+
+What the round established, each with a new registered target:
+
+- **One width rule** for shift and rotate amounts (`docs/17` §15), called by the
+  evaluator, the independent oracle, the normalizer and the SMT encoder instead
+  of re-derived in each; out-of-domain nodes are refused at ingestion and fail
+  closed everywhere (`dynamo.width-discipline`). The historical O-9 *values* did
+  not reproduce — the four backends already agreed on those two shapes; the
+  defect was the per-backend rule, which is what is now removed.
+- **Strict ingestion** of the semantic model: duplicate JSON keys, lossy version
+  strings and NUL/invalid UTF-8 are refused (`dynamo.semantic-json-strict`).
+- **Bounded raw input** for the SSA and VM parsers, with 20 stable refusal codes
+  over a 70-document corpus (`dynamo.input-hardening`). Four entry points remain
+  unbounded and are named here: the invariants contract, the adapter contract
+  readers, the driver's stdin request and CCAMR ingestion.
+- **The three replay schemes** forced onto identical terms, with both sides of
+  every budget and byte-identical refusal (`dynamo.replay-crosscheck`).
+- **Seeded randomized differential** testing over widths 9–63 and the 64-bit
+  edges, with sanitizer runs and a mutation fuzzer
+  (`dynamo.randomized-differential`, [23-randomized-testing.md](23-randomized-testing.md)).
+  Its six findings — duplicate keys, lossy versions, NUL acceptance, `Parallel`
+  same-value writes, `Freeze` of a void statement and width-0 division — are all
+  fixed and now pinned as regression guards.
+- **User-authored strict schedules through the public driver**
+  (`dynamo execute --schedule`, `--replay`), with 60 refusal assertions and a
+  fresh-process replay that labels each stage `re-derived` or `re-read`
+  (`dynamo.strict-driver-cli`,
+  [21-strict-project-schedules.md](21-strict-project-schedules.md)). O-7 is
+  closed.
+- **Versioned certificate bundles** with offline replay, invalidation and seven
+  outcome classes (`dynamo.bundle-replay`, `dynamo.bundle-cli`, see
+  [22-certificate-bundles.md](22-certificate-bundles.md)).
+
+Still open after the round: adapter coverage for analysis/synthesis/lowering
+stages in a strict schedule; replay fuzzing; native/object ingestion; and P2–P6.
 
 ## Corrective round (historical): demonstrated, documented, open
 
@@ -90,10 +133,13 @@ principle.
    own limits are degree 16, depth 128, 512 nonzero monomials and 65,536 shared
    work units. Wide rule use can require an explicitly trusted SMT checker,
    whose result is not machine-checked proof evidence.
-2. **Strict CLI publication.** `dynamo execute --strict` replays final term pairs
-   through a schedule the tool *generates*; it does not accept a user-authored
-   `dynamo.pipeline-strict/v1` document. Arbitrary strict schedules still require
-   the C++ API. See [O-7](#open-register-reconciled-at-this-revision).
+2. **Strict CLI publication is now met for user-authored schedules.** `dynamo
+   execute --schedule FILE` runs a `dynamo.pipeline-strict/v1` document and
+   `dynamo execute --replay REPORT` re-derives its obligations in a fresh
+   process; see [21-strict-project-schedules.md](21-strict-project-schedules.md)
+   and O-7. The boundary that remains is adapter coverage: analysis, synthesis
+   and lowering stages are refused with `unknown adapter`, and replay re-derives
+   bit-vector equivalence rather than an SMT proof.
 3. **Widths 9–63 are boundary-tested, not exhaustive**; widths 1–8 are
    exhaustive, 8/16/32/64 add fixed-seed sweeps.
 4. **Bounded evidence is never a proof.** Sampled execution, the oracle corpus,
@@ -132,22 +178,26 @@ soundness is `machine_checked == false` or refused. The cap is true only of the
   `trusted-smt` mode, or `Unknown/domain_too_large` without an explicitly
   trusted solver — unchanged and correct.
 
-**O-7 (strict pipeline format) — half of the text was already stale.**
+**O-7 (strict pipeline format) — closed by the completion round.**
 `examples/13-strict-pipeline/pipeline.json` line 2 is
 `"protocol": "dynamo.pipeline-strict/v1"`, and
 `examples/13-strict-pipeline/README.md` states that the document is read by
 `host/tests/strict_example_test.cpp` through
-`a10::strict::execute_strict_text`. So "no example ships a strict document" is
-**false**. What is true: the other two example pipelines
+`a10::strict::execute_strict_text`. So "no example ships a strict document" was
+**false**. The other two example pipelines
 (`examples/09-wave-dialect/contracts/pipeline.json`,
 `examples/11-forge-facets/contracts/pipeline.json`) use the legacy
-`dynamo.pipeline/v1`, and the legacy executor refuses proof-required stages.
-The real remaining gap is the driver: at this revision `dynamo execute` accepts
-`--strict`, but that path *synthesizes* a three-stage `dynamo.pipeline-strict/v1`
-schedule named `project-replay` for the project's final term pairs
-(`host/src/execute_project_tool.cpp`) — it never parses a strict document that a
-user wrote. `dynamo execute --strict projects/foo` therefore cannot run
-`examples/13-strict-pipeline/pipeline.json` as a schedule.
+`dynamo.pipeline/v1`, and the legacy executor refuses proof-required stages by
+design — that is unchanged and remains the correct behaviour for those files.
+
+The gap recorded here earlier was real: at `4928da1e` `dynamo execute --strict`
+*synthesized* a three-stage `project-replay` schedule for the project's final
+term pairs and never parsed a document a user wrote. The completion round closed
+it: `dynamo execute --schedule FILE` parses a user-authored
+`dynamo.pipeline-strict/v1` document (`examples/14-strict-schedule`), validates
+its graph before execution, and `dynamo execute --replay REPORT` re-derives the
+obligation in a fresh process. See
+[21-strict-project-schedules.md](21-strict-project-schedules.md).
 
 **O-10 (Mahak profile in a sparse checkout) — mechanism recorded precisely.**
 The needed file is `moonstone/mahak/suites/dynamo-ir.json`, plus the example
@@ -173,7 +223,7 @@ above. It is exposed through the header-only C++ library, a standalone CTest
 suite, and two additive driver verbs, `dynamo semantic <FILE.sem.json>` (W1) and
 `dynamo execute [--strict] [PROJECT_DIR]`; the legacy driver verbs are
 unchanged. The new engines **are compiled and executed in this checkout**: the
-merged tree has 75 CTest targets, all
+merged tree has 83 CTest targets, all
 passing here, and the
 cross-engine `integration_demo` passes 40/40 checks. A second fix round
 (W1–W3) closed the previously-open
