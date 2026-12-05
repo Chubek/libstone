@@ -86,9 +86,20 @@ jobs:
           retention-days: 14
 
   dynamo:
-    name: Build and test Dynamo
+    name: Build and test Dynamo (${{ matrix.cc }})
     runs-on: ubuntu-24.04
     timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - cc: gcc
+            cxx: g++
+          - cc: clang
+            cxx: clang++
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
@@ -96,24 +107,38 @@ jobs:
       - name: Install build and driver dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends build-essential cmake \
-            libjsoncpp-dev pkg-config python3-venv
+          sudo apt-get install -y --no-install-recommends build-essential clang cmake \
+            libjsoncpp-dev pkg-config python3-venv z3
           python3 -m venv "$RUNNER_TEMP/dynamo-venv"
           "$RUNNER_TEMP/dynamo-venv/bin/python3" -m pip install jsonschema
           echo "$RUNNER_TEMP/dynamo-venv/bin" >> "$GITHUB_PATH"
       - name: Configure
         run: |
           cmake -S cornerstone/Dynamo/host -B build/ci-dynamo \
-            -DCMAKE_BUILD_TYPE=Debug -DBUILD_TESTING=ON
+            -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS_DEBUG=-g1 \
+            -DCMAKE_CXX_FLAGS_DEBUG=-g1 -DBUILD_TESTING=ON
       - name: Build
         run: cmake --build build/ci-dynamo --parallel 2
       - name: Test
         id: test
         run: ctest --test-dir build/ci-dynamo --output-on-failure --no-tests=error --parallel 2
+      - name: Exercise strict replay under sanitizers
+        if: ${{ matrix.cc == 'gcc' }}
+        env:
+          UBSAN_OPTIONS: halt_on_error=1
+        run: |
+          cmake -S cornerstone/Dynamo/host -B build/ci-dynamo-san -DBUILD_TESTING=OFF \
+            '-DCMAKE_CXX_FLAGS=-g1 -fsanitize=address,undefined -fno-omit-frame-pointer -fno-pie' \
+            '-DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined -no-pie'
+          cmake --build build/ci-dynamo-san --target dynamo-execute-project --parallel 2
+          python3 cornerstone/Dynamo/host/tests/fuzz_inputs.py --targets strict-replay \
+            --execute-binary "$PWD/build/ci-dynamo-san/dynamo-execute-project" \
+            --seed 0xd1a4f0225eed0001 --per-class 12 \
+            --corpus "$RUNNER_TEMP/dynamo-replay-corpus"
       - name: Upload failed test log
         if: ${{ failure() && steps.test.outcome == 'failure' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: dynamo-ctest-log
+          name: dynamo-ctest-log-${{ matrix.cc }}
           path: build/ci-dynamo/Testing/Temporary/LastTest.log
           retention-days: 7

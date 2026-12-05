@@ -207,14 +207,29 @@ reported, recorded and left visible:
 | `semantic-model` | `dynamo semantic FILE` | semantic-model JSON report tool |
 | `semantic-model-shim` | compiled shim → `SemanticModel::from_json` | the C++ entry point directly |
 | `sexp` | compiled shim → `sem::sexp_to_expr` | the C++-only S-expression parser |
+| `strict-replay` | `dynamo execute --replay FILE` | strict execution report reader and replay checker |
 
 The driver path is the public surface; the shim exists because
 `sexp_to_expr` has no CLI, and because running `from_json` directly lets the
 sanitizer instrument the parser itself rather than the wrapper process.
 
-The binary needs a build: the harness reads `DYNAMO_HOST_BINARY` /
-`DYNAMO_SEMANTIC_BINARY` (or `--host-binary` / `--semantic-binary`) and reports
-a **skip** — never a pass — when one is missing.
+Use `--host-binary`, `--semantic-binary`, and `--execute-binary` (or their
+`DYNAMO_*_BINARY` environment equivalents) to select the built tools. The replay
+target generates its seed by executing example 14 and requires the unmodified
+report to replay successfully before mutating it. An explicitly requested
+replay target fails if this positive control cannot run.
+
+```sh
+python3 host/tests/fuzz_inputs.py --targets strict-replay \
+  --execute-binary build-completion/dynamo-execute-project \
+  --seed 0xd1a4f0225eed0001 --per-class 12 --corpus build-completion/replay-corpus
+```
+
+With GCC 16.2.1, the unmodified report replayed successfully; all 132 mutations
+were refused, with zero crashes and timeouts, in both the regular and
+ASan/UBSan builds. Mutations included changes to an artifact payload, a stage
+verdict and the report digest. This samples report handling; it does not prove
+the replay checker correct.
 
 ### 3.2 Mutation classes
 

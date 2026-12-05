@@ -108,10 +108,10 @@ def first_error(stderr):
     return "(no diagnostic)"
 
 
-def run(command, cwd, timeout=TIMEOUT):
+def run(command, cwd, timeout=TIMEOUT, env=None):
     try:
         proc = subprocess.run(command, cwd=str(cwd), capture_output=True,
-                              text=True, errors="replace", timeout=timeout)
+                              text=True, errors="replace", timeout=timeout, env=env)
     except subprocess.TimeoutExpired:
         return Result.TIMED_OUT, "no result within %.0f s" % timeout
     except OSError as exc:
@@ -587,6 +587,32 @@ MUTATIONS = [
 ]
 
 
+def mutate_report_field(*path):
+    def mutate(data, rng, family):
+        report = json.loads(data)
+        node = report
+        for key in path[:-1]:
+            node = node[key]
+        node[path[-1]] = "fuzz-" + str(rng.getrandbits(64))
+        return json.dumps(report).encode(), "report-" + path[-1]
+    return mutate
+
+
+REPLAY_MUTATIONS = [
+    ("empty", m_empty, True),
+    ("truncate", m_truncate, True),
+    ("trailing-bytes", m_trailing, True),
+    ("duplicate-key", m_duplicate_key, True),
+    ("deep-nesting", m_deep_nesting, True),
+    ("nul", m_nul, True),
+    ("invalid-utf8", m_invalid_utf8, True),
+    ("bit-flip", m_byte_flip, False),
+    ("report-payload", mutate_report_field("artifacts", 0, "payload"), True),
+    ("report-verdict", mutate_report_field("stages", -1, "verdict"), True),
+    ("report-digest", mutate_report_field("digest"), True),
+]
+
+
 # ---------------------------------------------------------------------------
 # Minimisation (byte-level delta debugging, bounded)
 # ---------------------------------------------------------------------------
@@ -705,6 +731,23 @@ def payload_path(spec, project, scratch, payload):
     return path
 
 
+def replay_target(driver, scratch, env):
+    project = EXAMPLES / "14-strict-schedule"
+    result = subprocess.run([driver, "execute", str(project)], cwd=scratch,
+                            env=env, capture_output=True, timeout=TIMEOUT)
+    if result.returncode:
+        raise ValueError("could not generate replay seed: " +
+                         first_error(result.stderr.decode(errors="replace")))
+    path = scratch / "replay-seed.json"
+    path.write_bytes(result.stdout)
+    outcome, detail = run([driver, "execute", "--replay", str(path)], scratch, env=env)
+    if outcome != Result.ACCEPTED:
+        raise ValueError("unmodified replay seed failed: " + detail)
+    return Target("strict-replay", "json", None, [("14-strict-schedule", result.stdout)],
+                  lambda driver, path, project: [driver, "execute", "--replay", path],
+                  "json")
+
+
 def main(argv):
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--seed", type=lambda v: int(v, 0), default=DEFAULT_SEED,
@@ -713,11 +756,13 @@ def main(argv):
                         help="cases per (target, mutation class) [3]")
     parser.add_argument("--targets", nargs="+", default=None,
                         help="subset of: ssa-json register-bytecode stack-bytecode "
-                             "semantic-model sexp")
+                              "semantic-model semantic-model-shim sexp strict-replay")
     parser.add_argument("--driver", default=str(DRIVER))
     parser.add_argument("--host-binary", default=os.environ.get("DYNAMO_HOST_BINARY"))
     parser.add_argument("--semantic-binary",
-                        default=os.environ.get("DYNAMO_SEMANTIC_BINARY"))
+                         default=os.environ.get("DYNAMO_SEMANTIC_BINARY"))
+    parser.add_argument("--execute-binary",
+                        default=os.environ.get("DYNAMO_EXECUTE_BINARY"))
     parser.add_argument("--corpus", default=str(Path.cwd() / "fuzz-corpus"),
                         help="directory for minimised finding payloads")
     parser.add_argument("--cxx-flags", default="",
@@ -725,6 +770,9 @@ def main(argv):
                              "'-fsanitize=address,undefined'")
     parser.add_argument("--keep-scratch", action="store_true")
     args = parser.parse_args(argv)
+    if args.per_class <= 0:
+        parser.error("--per-class must be positive")
+    args.driver = str(Path(args.driver).resolve())
 
     rng = random.Random(args.seed)
     scratch = Path(tempfile.mkdtemp(prefix="dynamo-fuzz-"))
@@ -742,23 +790,34 @@ def main(argv):
 
     env = os.environ.copy()
     if args.host_binary:
-        env["DYNAMO_HOST_BINARY"] = args.host_binary
+        env["DYNAMO_HOST_BINARY"] = str(Path(args.host_binary).resolve())
     if args.semantic_binary:
-        env["DYNAMO_SEMANTIC_BINARY"] = args.semantic_binary
+        env["DYNAMO_SEMANTIC_BINARY"] = str(Path(args.semantic_binary).resolve())
+    if args.execute_binary:
+        env["DYNAMO_EXECUTE_BINARY"] = str(Path(args.execute_binary).resolve())
 
     findings = 0
     written = set()
     skipped = []
     totals = {}
     try:
-        try:
-            shim = build_shim(scratch, tuple(args.cxx_flags.split()))
-            print("shim        : %s" % shim)
-        except Exception as exc:                       # noqa: BLE001 - reported
-            shim = None
-            skipped.append("sexp: shim unavailable (%s)" % str(exc).splitlines()[0])
+        shim = None
+        if args.targets is None or {"sexp", "semantic-model-shim"}.intersection(args.targets):
+            try:
+                shim = build_shim(scratch, tuple(args.cxx_flags.split()))
+                print("shim        : %s" % shim)
+            except Exception as exc:                       # noqa: BLE001 - reported
+                skipped.append("sexp: shim unavailable (%s)" % str(exc).splitlines()[0])
 
         specs = target_specs(scratch, shim)
+        if args.targets is None or "strict-replay" in args.targets:
+            try:
+                specs.append(replay_target(args.driver, scratch, env))
+            except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+                if args.targets is not None or args.execute_binary:
+                    print("strict-replay: %s" % exc, file=sys.stderr)
+                    return 1
+                skipped.append("strict-replay: %s" % exc)
         selected = args.targets or [s.name for s in specs]
         specs = [s for s in specs if s.name in selected]
         for name in selected:
@@ -781,8 +840,9 @@ def main(argv):
             print("--- target %s ---" % spec.name)
             counts = {Result.ACCEPTED: 0, Result.REFUSED: 0,
                       Result.CRASHED: 0, Result.TIMED_OUT: 0}
+            mutations = REPLAY_MUTATIONS if spec.name == "strict-replay" else MUTATIONS
             for seed_label, seed_payload in spec.seeds:
-                for name, mutate, must_refuse in MUTATIONS:
+                for name, mutate, must_refuse in mutations:
                     for _ in range(args.per_class):
                         mutated = mutate(seed_payload, rng, spec.family)
                         if mutated is None:
@@ -793,7 +853,7 @@ def main(argv):
                             path = payload_path(spec, project, scratch, data)
                             command = spec.command(args.driver, str(path), str(project)
                                                    if project else "")
-                            return run(command, scratch)
+                            return run(command, scratch, env=env)
 
                         result, detail = execute(payload)
                         counts[result] += 1
@@ -821,16 +881,14 @@ def main(argv):
                                         preserve=preserve):
                             if preserve is not None and not preserve(data):
                                 return False
-                            path = payload_path(spec, project, scratch, data)
-                            command = spec.command(args.driver, str(path), str(project)
-                                                   if project else "")
-                            again, _ = run(command, scratch)
+                            again, _ = execute(data)
                             if again in (Result.CRASHED, Result.TIMED_OUT):
                                 return True
                             return finding_class.endswith("must-refuse") and \
                                 again == Result.ACCEPTED
 
-                        if preserve is not None and not preserve(payload):
+                        if name.startswith("report-") or (
+                                preserve is not None and not preserve(payload)):
                             minimal, probes = payload, 0
                         else:
                             minimal, probes = minimise(payload, still_fails)
@@ -885,9 +943,9 @@ def main(argv):
                 print("  - " + line)
         print("\nfindings: %d%s" % (findings, "" if findings else " (no crash, no timeout, "
                                      "no must-refuse input accepted)"))
-        print("note: a clean run is sampled evidence over %d seeds x %d classes, "
+        print("note: a clean run is sampled evidence over %d seeds, "
               "not a proof of parser robustness."
-              % (sum(len(s.seeds) for s in specs), len(MUTATIONS)))
+              % sum(len(s.seeds) for s in specs))
     finally:
         if args.keep_scratch:
             print("\nscratch kept: %s" % scratch)
