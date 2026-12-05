@@ -1,0 +1,5 @@
+{
+  "protocol": "dynamo.ssa-program.v1",
+  "ir": "gssa",
+  "entry": "entry",
+  "parameters": [{"id": "condition", "type"

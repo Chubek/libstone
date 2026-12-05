@@ -37,18 +37,21 @@ std::optional<vm::Opcode> opcode(std::string_view semantics) {
 }
 
 std::size_t read_index(const Json::Value &value, std::string_view json, const std::string &where) {
-    const auto number = detail::json_integer(value, json);
-    if (!number || !std::in_range<std::size_t>(*number) ||
-        static_cast<std::size_t>(*number) == vm::no_index)
-        throw std::invalid_argument(where + ": expected a nonnegative index");
-    return static_cast<std::size_t>(*number);
+    const auto number = detail::require_json_integer(
+        value, json, where, "expected a nonnegative index");
+    if (!std::in_range<std::size_t>(number) ||
+        static_cast<std::size_t>(number) == vm::no_index)
+        detail::reject_input(detail::input_code::out_of_range, where + ": expected a nonnegative index");
+    return static_cast<std::size_t>(number);
 }
 
 std::vector<std::size_t> read_indices(const Json::Value &value, std::string_view json,
                                       const std::string &where) {
-    if (!value.isArray() || value.size() > 2)
-        throw std::invalid_argument(where + ": expected an array of at most two indices");
+    if (!value.isArray() || value.size() > detail::input_limit::arity)
+        detail::reject_input(detail::input_code::malformed_arity,
+                             where + ": expected an array of at most two indices");
     std::vector<std::size_t> indices;
+    indices.reserve(value.size());
     for (const auto &index : value)
         indices.push_back(read_index(index, json, where));
     return indices;
@@ -56,13 +59,15 @@ std::vector<std::size_t> read_indices(const Json::Value &value, std::string_view
 
 std::vector<RegisterVmOperation> read_instructions(const Json::Value &instructions, std::string_view json) {
     if (!instructions.isArray() || instructions.size() > detail::max_vm_instructions)
-        throw std::invalid_argument("expected at most 4096 register VM instructions");
+        detail::reject_input(detail::input_code::too_large,
+                             "expected at most 4096 register VM instructions");
     std::vector<RegisterVmOperation> result;
     result.reserve(instructions.size());
     for (const auto &item : instructions) {
         const auto where = "register VM instruction " + std::to_string(result.size());
         if (!item.isObject() || !detail::vm_name(item["op"]))
-            throw std::invalid_argument(where + ": expected an object with an op name");
+            detail::reject_input(detail::input_code::invalid_name,
+                                 where + ": expected an object with an op name");
         RegisterVmOperation inst;
         inst.op = item["op"].asString();
         for (const auto &field : item.getMemberNames()) {
@@ -73,17 +78,17 @@ std::vector<RegisterVmOperation> read_instructions(const Json::Value &instructio
             } else if (field == "targets") {
                 inst.targets = read_indices(item[field], json, where + ".targets");
             } else if (field == "imm") {
-                inst.immediate = detail::json_integer(item[field], json);
-                if (!inst.immediate)
-                    throw std::invalid_argument(where + ".imm: expected a signed 64-bit JSON integer");
+                inst.immediate = detail::require_json_integer(item[field], json, where + ".imm");
             } else if (field == "cell") {
                 inst.cell = read_index(item[field], json, where + ".cell");
             } else if (field == "callee") {
                 if (!detail::vm_name(item[field]))
-                    throw std::invalid_argument(where + ".callee: expected a nonempty name without NUL");
+                    detail::reject_input(detail::input_code::invalid_name,
+                                         where + ".callee: expected a nonempty name without NUL");
                 inst.callee = item[field].asString();
             } else if (field != "op") {
-                throw std::invalid_argument(where + ": unexpected field " + field);
+                detail::reject_input(detail::input_code::unknown_field,
+                                     where + ": unexpected field " + field);
             }
         }
         result.push_back(std::move(inst));
@@ -167,32 +172,37 @@ RegisterVmProgram parse_register_vm_program(std::string_view json) {
     if (root.isMember("memory")) {
         const auto &memory = root["memory"];
         if (!memory.isArray() || memory.size() > max_cells)
-            throw std::invalid_argument("register VM memory must be an array of at most 1024 initialized i64 cells");
+            detail::reject_input(detail::input_code::too_large,
+                                 "register VM memory must be an array of at most 1024 initialized i64 cells");
         for (const auto &value : memory) {
-            const auto integer = detail::json_integer(value, json);
-            if (!integer)
-                throw std::invalid_argument("register VM memory requires signed 64-bit JSON integers");
-            program.memory.push_back(*integer);
+            const auto integer = detail::require_json_integer(
+                value, json, "register VM memory",
+                "register VM memory requires signed 64-bit JSON integers");
+            program.memory.push_back(integer);
         }
     }
     if (root.isMember("call_depth")) {
         program.call_depth = read_index(root["call_depth"], json, "call_depth");
         if (program.call_depth == 0 || program.call_depth > max_call_depth)
-            throw std::invalid_argument("register VM call_depth must be in [1, 64]");
+            detail::reject_input(detail::input_code::out_of_range,
+                                 "register VM call_depth must be in [1, 64]");
     }
     if (root.isMember("functions")) {
         const auto &functions = root["functions"];
         if (!functions.isArray() || functions.size() >= max_functions)
-            throw std::invalid_argument("register VM supports at most 31 additional functions");
+            detail::reject_input(detail::input_code::too_large,
+                                 "register VM supports at most 31 additional functions");
         std::size_t total = program.instructions.size();
         for (const auto &function : functions) {
             if (!function.isObject() || function.size() != 2 || !detail::vm_name(function["name"]) ||
                 !function.isMember("instructions"))
-                throw std::invalid_argument("register VM function requires only name and instructions");
+                detail::reject_input(detail::input_code::unknown_field,
+                                     "register VM function requires only name and instructions");
             auto instructions = read_instructions(function["instructions"], json);
             total += instructions.size();
             if (total > detail::max_vm_instructions)
-                throw std::invalid_argument("register VM exceeds the cumulative limit of 4096 instructions");
+                detail::reject_input(detail::input_code::too_large,
+                                     "register VM exceeds the cumulative limit of 4096 instructions");
             program.functions.push_back({function["name"].asString(), std::move(instructions)});
         }
     }

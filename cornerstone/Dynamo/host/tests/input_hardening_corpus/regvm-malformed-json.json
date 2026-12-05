@@ -1,0 +1,5 @@
+{
+  "protocol": "dynamo.register-program.v1",
+  "ir": "regvm",
+  "instructions": [
+    {"op": "const

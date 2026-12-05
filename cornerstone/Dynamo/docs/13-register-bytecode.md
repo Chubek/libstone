@@ -95,3 +95,38 @@ deferred rather than replacing that reader. Sandstone's available DSymspec
 surface is an encoder/catalogue, not a decoder for this new wire contract;
 the referenced public SymAS and ArchML decoder directories are also absent.
 Firestone remains the shared execution and verification substrate.
+
+## Input bounds and refusal codes
+
+The decoder reads nothing until it has refused every input that is outside the
+format: the byte bound (`max_register_vm_bytecode_bytes`, 98,320 bytes) is
+checked first, then the 16-byte header, magic, version, header size, record
+size, the reserved field, the 1..4096 instruction count, and finally the exact
+file length. Trailing bytes are refused, never ignored, and every record is
+checked before its fields are read.
+
+Each refusal is a `dynamo::InputRejected` (a `std::invalid_argument` carrying a
+stable `code()`). The byte offset stays in the message text.
+
+| Code | Class |
+| --- | --- |
+| `too-large` | More bytes than the format permits |
+| `truncated` | Fewer bytes than the header or the declared count needs |
+| `trailing-input` | Bytes after the last declared record |
+| `bad-magic` | Magic is not `DRVM` |
+| `bad-version` | Version is not 1 |
+| `invalid-width` | Header/record size or model register count is out of range |
+| `reserved-field` | A reserved or unused field is not its canonical value |
+| `out-of-range` | Instruction count, register index or target index is out of range |
+| `unknown-op` | Opcode has no semantic binding in the model |
+| `duplicate-field` | Two operations bind the same semantic (ambiguous) |
+
+`parse_register_vm_program` applies the same codes to `dynamo.register-program.v1`
+JSON: `duplicate-field`, `trailing-input`, `too-deep` (more than 64 containers),
+`too-large` (more than 1 MiB, 4096 instructions or 1024 cells), `invalid-width`,
+`invalid-integer`, `lossy-round-trip` (a non-canonical decimal literal),
+`malformed-arity`, `unknown-field`, `missing-field`, `invalid-name`,
+`invalid-protocol`, `invalid-root`, `malformed-json` and `out-of-range`.
+Operation names are declared by the project's register-VM profile, so an
+undeclared name is refused by `check_register_vm_program` with `vm.opcode`
+rather than by the parser.
