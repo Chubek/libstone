@@ -253,14 +253,9 @@ evidence in this tree.
   labeled `trusted-smt`, not independently checked certificates.
   Measured at `4928da1e`: 8-bit → 256 assignments, 20-bit → 1,048,576,
   5-variable domain → `domain may declare at most 4 variables`.
-- **Strict pipelines require a C++ host.** The Wave and Forge example schedules
-  still use the legacy format; [example 13](examples/13-strict-pipeline/) is the
-  one example that ships a `dynamo.pipeline-strict/v1` document, and it is run
-  by `host/tests/strict_example_test.cpp`, not by the driver. `dynamo execute`
-  accepts `--strict`, but that flag *synthesizes* a strict schedule for the
-  project's final term pairs; it does not read a strict document that a user
-  wrote. A user-authored strict schedule is reachable only through the C++ API
-  at this revision.
+- **Strict lowering is limited to scalar applications.** The strict driver
+  also supports analysis, rewriting, proof, and synthesis. General SSA,
+  allocation, and native lowering still need their own strict-stage checkers.
 - **No width-9..63 exhaustive coverage.** Widths 1–8 are exhaustive; 8/16/32/64
   have boundary sets plus fixed-seed sweeps; 9–63 are boundary-tested only.
 - **Bounded evidence is not proof.** 8 sampled inputs per lowering hop, the
@@ -358,14 +353,10 @@ Coefficient equality suffices for equivalence. Some equivalent bit-vector
 functions have different coefficients and will be refused.
 Legacy single-variable add-zero certificates remain replayable.
 
-> **Dated note (2026-12-05).** At revision `4928da1e` the schedule above is one
-> the tool **generates** (`project-replay`, three stages, one `ob-equiv`
-> obligation per published program); `dynamo execute` cannot yet run a strict
-> schedule *document* that a user wrote, such as
-> `examples/13-strict-pipeline/pipeline.json`. A change that adds that path is
-> in flight in a parallel worktree. This note records the state at this
-> revision; re-check it before relying on the limitation, rather than assuming
-> either the old or the new behaviour.
+Use `dynamo execute --schedule FILE PROJECT` for a user-authored schedule and
+`dynamo execute --replay REPORT` to verify its report in a separate process.
+See the [strict schedule guide](docs/21-strict-project-schedules.md) for the
+Wave, Forge, and example 13 commands and offline bundle replay.
 
 Run `python3 host/tests/strict_native.py /path/to/dynamo-execute-project`
 on Linux x86-64 with C and C++20 compilers to exercise a Forge-derived

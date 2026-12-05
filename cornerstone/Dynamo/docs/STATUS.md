@@ -1,11 +1,26 @@
 # Status and roadmap
 
-Dynamo builds as a standalone host library and driver. The implementation is
-progressive: it can inspect declarations and execute individual Pebble adapters,
-but it does not yet execute an IR's CCAMR Lua callbacks or compose the adapters
-into an automatic optimization pipeline.
+Dynamo builds as a standalone host library and driver. It executes typed CCAMR
+facet callbacks and composes typed strict stages with independently replayable
+authorization. It also generates executable scalar C11 dialects, certifies
+bounded SSA rewrites, and compiles a register-VM subset to Linux x86-64.
 
-## Verified at this revision
+## Second completion round
+
+| Area | Executable scope and evidence |
+| --- | --- |
+| Input boundaries | Bounded JSON for host stdin, invariants, contract adapters, and validator; bounded canonical JSON and term reads; replay mutation tests under ASan/UBSan. |
+| Strict execution | [Wave, Forge, and example 13](21-strict-project-schedules.md) run through the driver and replay offline. Strict lowering independently reconstructs pure scalar source and target applications. The bundle CLI checks interrupted writes, retries, and concurrent publication. |
+| Dialects | [Typed CCAMR callbacks](24-facet-callbacks.md) enforce input/output schemas, read-only import grants, and resource limits. [Embedding ABI v2](20-embedding-c-abi.md) exposes model artifacts, scalar execution, and replay alongside v1. The Skein fixture tests declaration parity and executable C11 consumers. |
+| Proof and optimization | Registered modular rules replay over wide bit-vectors. The `branch-constants` pass certifies substitutions across joins and loop backedges; the test also checks a concrete counterexample and exhausted analysis budget. |
+| Native code | [Register lifting and x86-64 ELF](11-binary-lifting.md): terminating loops and private cells lift to SSA; closed zero-argument functions compile, link, and execute natively. The object and executable validators reject changed branches, instructions, and call relocations. |
+| Superoptimization | [Bounded SSA synthesis](ssa-synthesis.md) adopts strictly cheaper replacements after independent replay. The offline fixture cuts two SSA instructions to one; incorrect and more expensive proposals are rejected. |
+
+General effectful and interprocedural transformations, wider ABI and native
+code coverage, external proposal transport, native profitability measurements,
+and release packaging remain open.
+
+## Verified baseline (historical)
 
 Revision `4928da1ecca1a380e35afebb341e1c63a3ca69e4`, 2026-12-05, in a sparse
 worktree containing the paths listed in [Prerequisites](#prerequisites-and-what-degrades-without-them).
