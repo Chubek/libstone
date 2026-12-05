@@ -18,7 +18,7 @@ add_custom_command(OUTPUT engine_source.cpp
     tilly_engine_source "${CMAKE_CURRENT_SOURCE_DIR}/src/engine.lua" engine_source.cpp
   DEPENDS src/engine.lua src/embed.pl VERBATIM)
 add_executable(tilly
-  src/main.cpp src/manifest.cpp src/system.cpp src/web.cpp src/kernels.c
+  src/main.cpp src/manifest.cpp src/system.cpp src/web.cpp src/kernels.c src/meta.cpp
   src/sdk/value.cpp src/sdk/diagnostics.cpp src/sdk/environ.cpp
   src/sdk/directive.cpp src/sdk/frontend.cpp src/sdk/loader.cpp
   src/sdk/intrin.cpp src/sdk/kernel.cpp src/sdk/ffi.cpp
@@ -29,12 +29,13 @@ target_compile_definitions(tilly PRIVATE TILLY_PRELUDES="${TILLY_PRELUDES}")
 target_compile_features(tilly PRIVATE cxx_std_20 c_std_11)
 target_link_libraries(tilly PRIVATE ${CMAKE_DL_LIBS})
 target_include_directories(tilly PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/sdk" "${CMAKE_CURRENT_BINARY_DIR}" "${stone}/headstone/CCAMR/include" "${stone}/millstone/kernels" "${stone}/third_party/valijson/include" "${stone}/third_party/libshell/third_party/taskflow/3rd-party")
-set(modules symbols/booleans symbols/integer symbols/string std/parsers/peg std/ir/markup std/io/file std/imperative/proc
+set(modules symbols/booleans symbols/integer symbols/string std/parsers/peg std/ir/markup std/io/file std/io/path std/text/string std/imperative/proc
   std/expr/arithmetic std/data/sexpr std/system/core std/system/process std/system/fd std/types/core std/system/env std/system/dynamic
   std/web/http std/web/html std/web/json)
 foreach(module IN LISTS modules)
   list(APPEND lua "${CMAKE_CURRENT_SOURCE_DIR}/${module}.lua")
 endforeach()
+list(APPEND lua "${CMAKE_CURRENT_SOURCE_DIR}/std/imperative/closure.lua")
 list(APPEND lua "${CMAKE_CURRENT_SOURCE_DIR}/schemas/CLISpecs.schema.json@v1")
 add_custom_command(OUTPUT bundle.cpp
   COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/src/bundle.pl" --output bundle.cpp ${lua}
@@ -59,13 +60,22 @@ endif()
 
 if(BUILD_TESTING)
   add_test(NAME tilly_first_pass COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/run.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
+  add_test(NAME tilly_stdlib COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/stdlib.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME tilly_sync_kernels COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/sync_kernels.sh" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sync_kernels.pl")
   add_test(NAME tilly_kernel_inventory COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sync_kernels.pl" --check)
   add_test(NAME tilly_sdk COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/sdk/run.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)
+    add_test(NAME tilly_meta COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/meta.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME tilly_web COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web.py" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
   endif()
+  add_executable(tilly_closure_cells tests/closure_cells.cpp)
+  target_compile_features(tilly_closure_cells PRIVATE cxx_std_20)
+  target_include_directories(tilly_closure_cells PRIVATE "${stone}/headstone/CCAMR/include")
+  target_link_libraries(tilly_closure_cells PRIVATE ${CMAKE_DL_LIBS})
+  add_test(NAME tilly_closure_cells COMMAND tilly_closure_cells
+    "${CMAKE_CURRENT_SOURCE_DIR}/std/imperative/closure.lua" "${CMAKE_CURRENT_SOURCE_DIR}/tests/closure_cells.lua")
+  add_test(NAME tilly_closures COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/closures.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
 endif()
 add_custom_target(tilly_check_stdlib ALL
   COMMAND $<TARGET_FILE:tilly> check "${CMAKE_CURRENT_SOURCE_DIR}/examples/MD2HTML.tly"

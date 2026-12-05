@@ -152,6 +152,52 @@ itself reports success when evaluation completes. Native calls surface host
 errors as diagnostics. Descriptor reads and writes are single operations and
 may be short. Shared library support covers loading and symbol lookup.
 
+## Closures
+
+Import `std.imperative.closure` explicitly. A closure's final body expression
+is its result. The optional comma-separated `captures` and `params` lists
+declare its lexical bindings; no globals or whole caller environment are
+implicitly captured.
+
+```text
+G:Import(C){std.imperative.closure};
+
+Proc:Define(name: make_reader) {
+  Proc:Param(name: text, type: String);
+  Proc:Returns(type: Closure);
+  Proc:Return {
+    C:Make(captures: "text") { C:Get{text}; };
+  };
+};
+
+Proc:Define(name: read_back) {
+  Proc:Param(name: text, type: String);
+  Proc:Returns(type: String);
+  Proc:Let(name: reader) { Proc:Call(make_reader) { C:Get{text}; }; };
+  Proc:Return { C:Call(name: reader); };
+};
+```
+
+- `C:Get{name}` reads the current value of a visible lexical binding.
+  `C:Set(name: name){expression}` updates a scalar binding with a new value
+  of the same type. A mutation is visible to sibling closures capturing it.
+- `C:Call(name: reader)` invokes a bound closure. Supply positional arguments
+  as nested expressions. Procedures can pass and return `Closure` values
+  internally; the CLI only accepts and prints its usual non-closure values.
+- Captures initially refer to a live procedure or closure activation slot.
+  On normal return, only captures reachable through a returned closure and
+  owned by the closing activation are promoted. Sibling closures share one
+  box per promoted binding; any slot owned by a still-live activation stays
+  borrowed. Discarding a local closure or unwinding a failed call does not box
+  its captures.
+- This version supports scalar and closure captures, nested closures, and
+  escape through a direct return (including closures captured by that
+  return). It does not hand closures to the C ABI, FFI, or arbitrary containers,
+  and does not transfer resource ownership through a capture.
+
+See `examples/Closures.tly` for local calls, returned closures, shared
+mutation, and passing closures as parameters.
+
 ## Web applications
 
 Tilly binds its own HTTP/1.1 TCP socket. The example serves an HTML page,
@@ -270,6 +316,68 @@ does not launch its handlers, sandbox wrapper or cron scripts. A program
 declaring a sandbox requires an external sandbox runner before execution
 support can be enabled. See `examples/Manifest.tly` and `examples/Package.tly`.
 
+## Meta-variable directives
+
+```text
+%{$Foo=bar}
+%{$Output=`printf '%s\n' from-stdout`}
+%{$Other=`printf '%s\n' from-fd >&6`, sink=FD[6]}
+%{$Saved=`printf '%s\n' from-file > report.txt`, sink=Path[report.txt]}
+
+G:Declare(Program, type: CLI, specs: YAML)
+{
+  $schema: "CLISpecs.schema.json@v1"
+  name: "MetaExample"
+};
+Meta:Foo;
+```
+
+`%{$Name=value}` defines a run-local String, read with the expression
+`Meta:Name`. Names are case-sensitive; duplicates and built-in redefinitions
+are errors. Declarations must be top-level. Put them before `G:Declare` for
+readability; declarations placed later still initialize in source order before
+any normal statement runs. Unquoted literal values have their outer
+whitespace trimmed. Quote a literal to preserve it or to include braces. Use
+`Meta:Name` as a form, for example nested in `Proc:Return`, not as textual
+interpolation in a shell fragment or an argument.
+
+Backtick-delimited fragments run under `/bin/sh -c`, with no input, during
+`run` and `daemon` startup only. `check` and `inspect` validate the declarations
+but never launch a fragment. A backslash can protect an embedded backtick from
+the Tilly delimiter. Use foreground fragments in trusted Tilly programs:
+commands run with the launcher's permissions and working directory.
+
+- Default or `sink=STDOUT`: capture child descriptor 1.
+- `sink=FD[n]`: connect the child's descriptor `n` (1–255) to capture.
+  POSIX shell redirection to descriptor 6 is `>&6`. The available descriptor
+  syntax for larger numbers depends on the shell.
+- `sink=Path[p]`: read the named regular file after the fragment runs; the
+  fragment is responsible for writing it. Relative paths resolve from `PWD`.
+  This does not redirect child output or remove the file.
+
+Uncaptured child output keeps its inherited destination. Captured bytes are
+bounded by the SDK value budget, with trailing LF bytes removed. A nonzero
+command exit is recorded rather than treated as a Tilly error; launch or
+capture errors fail the run.
+
+| Built-in | Value |
+| --- | --- |
+| `OS`, `Arch` | `uname` system and machine names |
+| `UID`, `GID` | Real process user and group IDs |
+| `UUID` | One UUID v4 per run, generated on first read |
+| `ExitStat` | Last meta fragment, `G:Exec`, or `G:System` status; initially 0; signals use 128 + signal |
+| `PWD`, `Home`, `Shell` | Working directory, `HOME` (empty if unset), and the meta shell `/bin/sh` |
+| `ARGV`, `ARGC` | JSON array and count of procedure inputs, excluding the launcher, source path, and procedure selector |
+| `ARGV(index: 1)` | One input by 1-based index |
+| `Env`, `Env(name: "HOME")` | Environment as a JSON object, or one value (empty if unset); prefer named reads to avoid printing secrets |
+| `CPUID` | x86 CPUID leaf 1 EAX signature, or -1 if unavailable |
+| `FD` | Tilly CLI output descriptor: 1 for run, 2 for daemon; arbitrary SDK output sinks need not be descriptors |
+| `FileName`, `DirName` | Basename and lexical directory of the Tilly source, not a procedure input |
+| `Time` | Current Unix time in seconds |
+
+All built-ins in the table are under the reserved `Meta` namespace, such as
+`Meta:Time`. See `examples/MetaVariables.tly` for a runnable example.
+
 ## Imports, preludes and types
 
 `G:Import(Storage as Stg){std.system.env}` binds the bundled module to
@@ -294,3 +402,41 @@ Pointer and borrow annotations describe the referent. Register values use
 the runtime's integer representation. Text descriptors retain their declared
 encoding; runtime text uses UTF-8. Callable and code-chunk descriptors carry
 signature and language metadata.
+
+## Text and lexical paths
+
+Import these libraries explicitly; neither adds prelude names:
+
+```text
+G:Import(Text){std.text.string};
+G:Import(Path){std.io.path};
+
+Text:Upper { Text:Trim{  café  }; };
+Text:Contains(needle: "a.b"){literal a.b};
+Path:Join(base: "book/chapters"){../index.md};
+```
+
+| Module | Operations |
+| --- | --- |
+| `std.text.string` | `Trim`, `Upper`, `Lower`, `ByteLength`, `StartsWith(needle: ...)`, `EndsWith(needle: ...)`, `Contains(needle: ...)` |
+| `std.io.path` | `Normalize`, `Basename`, `Dirname`, `Extension`, `IsAbsolute`, `Join(base: ...)` |
+
+Pass the input as literal body text, a single nested expression that returns a
+String, or `from: local_name` with no body. `needle` and `base` are fixed
+strings, not binding lookups. Predicates return booleans; `ByteLength` returns
+the byte count. Case conversion and whitespace trimming are ASCII-only;
+matching is literal, case-sensitive, and byte-oriented. An empty needle
+matches any string.
+
+Paths use POSIX separators. Normalization removes redundant separators and
+`.`, resolves `..` lexically, preserves unresolved relative parents, and
+returns `.` for an empty relative result. `Join` uses the second path as-is
+before normalizing if it is absolute, ignoring the base. `Basename` and
+`Dirname` ignore trailing separators but do not normalize the path first.
+`Extension` returns the last suffix including its dot; a dotfile such as
+`.profile`, a trailing dot, or a name without a suffix yields an empty string.
+These operations do not touch the filesystem or resolve symlinks. Do not use
+them as a filesystem confinement check.
+
+Run `build/tilly run examples/TextAndPaths.tly label guides/intro.md` for the
+examples and a procedure that uppercases the basename of its input.

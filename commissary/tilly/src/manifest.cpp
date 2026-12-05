@@ -1,4 +1,6 @@
 #include "manifest.hpp"
+#include "meta_syntax.hpp"
+#include <cctype>
 #include "mulib-yaml.h"
 #define VALIJSON_USE_EXCEPTIONS 1
 #include <valijson/adapters/nlohmann_json_adapter.hpp>
@@ -12,9 +14,25 @@ using Json=nlohmann::json;
 
 std::string extract_manifest(std::string& source) {
     static const std::regex prefix(R"(^([[:space:]]|--[^\n]*\n|#[^\n]*\n)*G:Declare\s*\(\s*Program\b[^)]*\)\s*\{)");
+    size_t position = 0;
+    for (;;) {
+        while (position < source.size() && std::isspace(static_cast<unsigned char>(source[position])))
+            ++position;
+        if (source.compare(position, 2, "--") == 0 || source.compare(position, 1, "#") == 0) {
+            const auto nl = source.find('\n', position);
+            if (nl == source.npos) return {};
+            position = nl + 1;
+        } else if (source.compare(position, 2, "%{") == 0) {
+            position = tilly_meta::directive_end(source, position);
+            if (position == source.npos) throw std::runtime_error("unterminated meta directive");
+            while (position < source.size() && std::isspace(static_cast<unsigned char>(source[position])))
+                ++position;
+            if (position < source.size() && source[position] == ';') ++position;
+        } else break;
+    }
     std::smatch m;
-    if (!std::regex_search(source,m,prefix)) return {};
-    size_t start=m.length();
+    if (!std::regex_search(source.cbegin() + position, source.cend(), m, prefix)) return {};
+    size_t start=position+m.length();
     unsigned depth=1;
     char quote=0;
     for (size_t i=start;i<source.size();++i) {

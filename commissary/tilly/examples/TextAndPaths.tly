@@ -1,0 +1,31 @@
+G:Declare(Program, type: CLI, specs: YAML)
+{
+  $schema: "CLISpecs.schema.json@v1"
+  name: "TextAndPaths"
+};
+
+G:Import(Text){std.text.string};
+G:Import(Path){std.io.path};
+
+Text:Upper { Text:Trim{  café  }; };
+Text:Lower{HELLO, WORLD!};
+Text:ByteLength{café};
+Text:StartsWith(needle: "caf"){café};
+Text:EndsWith(needle: ".md"){notes.md};
+Text:Contains(needle: "a.b"){aXb};
+Text:Contains(needle: "100%"){Ready: 100%};
+
+Path:Normalize{../drafts//./chapters/../intro.md};
+Path:Join(base: "book/chapters"){../index.md};
+Path:Join(base: "ignored"){/tmp/./index.md};
+Path:Basename{/book/chapters/};
+Path:Dirname{/book/chapters/};
+Path:Extension{archive.tar.gz};
+Path:IsAbsolute{../index.md};
+
+Proc:Define(name: "label") {
+  Proc:Param(name: "path", type: "String");
+  Proc:Returns(type: "String");
+  Proc:Let(name: "leaf") { Path:Basename(from: path); };
+  Proc:Return { Text:Upper(from: leaf); };
+};

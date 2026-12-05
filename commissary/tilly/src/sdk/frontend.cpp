@@ -198,6 +198,7 @@ tilly_status_t parse_impl(tilly_frontend_t *frontend, tilly_string_t source,
     tilly_ast_arena_destroy(&arena);
 
     auto forest = std::make_unique<tilly_forms>();
+    forest->source_name = frontend->source_name;
     forest->items.reserve(owned.size());
     for (const auto &form : owned)
         forest->items.push_back(form.get());

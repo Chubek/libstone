@@ -7,7 +7,7 @@ INC = -Iinclude -I$(BUILD) -I$(STONE)/headstone/CCAMR/include -I$(STONE)/millsto
 ASDL = $(STONE)/cornerstone/ASDL/scripts/asdl.pl
 AUROCKS = $(STONE)/cornerstone/Aurocks/scripts/aurocks.pl
 CEPHYR ?= $(STONE)/build/cephyr-mir-make/cephyr
-MODULES = symbols/booleans.lua symbols/integer.lua symbols/string.lua std/parsers/peg.lua std/ir/markup.lua std/io/file.lua std/imperative/proc.lua std/expr/arithmetic.lua std/data/sexpr.lua std/system/core.lua std/system/process.lua std/system/fd.lua std/types/core.lua std/system/env.lua std/system/dynamic.lua std/web/http.lua std/web/html.lua std/web/json.lua schemas/CLISpecs.schema.json@v1
+MODULES = symbols/booleans.lua symbols/integer.lua symbols/string.lua std/parsers/peg.lua std/ir/markup.lua std/io/file.lua std/io/path.lua std/text/string.lua std/imperative/proc.lua std/expr/arithmetic.lua std/data/sexpr.lua std/system/core.lua std/system/process.lua std/system/fd.lua std/types/core.lua std/system/env.lua std/system/dynamic.lua std/web/http.lua std/web/html.lua std/web/json.lua schemas/CLISpecs.schema.json@v1
 SDK = src/sdk/value.cpp src/sdk/diagnostics.cpp src/sdk/environ.cpp src/sdk/directive.cpp \
       src/sdk/frontend.cpp src/sdk/loader.cpp src/sdk/intrin.cpp src/sdk/kernel.cpp \
       src/sdk/ffi.cpp src/sdk/executor.cpp src/sdk/host.cpp src/sdk/sdk.cpp
@@ -24,22 +24,25 @@ $(BUILD)/kernels.o: src/kernels.c
 $(BUILD)/parser.o: Tilly.g $(AUROCKS) $(BUILD)/TillyAST.h
 	perl $(AUROCKS) --no-strpool Tilly.g > $(BUILD)/TillyParser.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(INC) -std=c11 -c $(BUILD)/TillyParser.c -o $@
-$(BUILD)/bundle.o: $(MODULES) src/bundle.pl
+CLOSURE_MODULE = std/imperative/closure.lua
+$(BUILD)/bundle.o: $(CLOSURE_MODULE) $(MODULES) src/bundle.pl
 	mkdir -p $(BUILD)
-	perl src/bundle.pl --output $(BUILD)/bundle.cpp $(MODULES)
+	perl src/bundle.pl --output $(BUILD)/bundle.cpp $(CLOSURE_MODULE) $(MODULES)
 	$(CXX) $(CXXFLAGS) -c $(BUILD)/bundle.cpp -o $@
 $(BUILD)/engine_source.o: src/engine.lua src/embed.pl
 	mkdir -p $(BUILD)
 	perl src/embed.pl tilly_engine_source src/engine.lua $(BUILD)/engine_source.cpp
 	$(CXX) $(CXXFLAGS) -c $(BUILD)/engine_source.cpp -o $@
-$(BUILD)/sdk-%.o: src/sdk/%.cpp src/sdk/internal.hpp src/sdk/host.hpp $(BUILD)/TillyAST.h
+$(BUILD)/sdk-%.o: src/sdk/%.cpp src/sdk/internal.hpp src/sdk/host.hpp src/meta.hpp $(BUILD)/TillyAST.h
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 -c $< -o $@
 $(BUILD)/main.o: src/main.cpp src/manifest.hpp $(BUILD)/TillyAST.h $(BUILD)/preludes.h
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 -include $(BUILD)/preludes.h -c src/main.cpp -o $@
-$(BUILD)/manifest.o: src/manifest.cpp src/manifest.hpp $(BUILD)/TillyAST.h
+$(BUILD)/manifest.o: src/manifest.cpp src/manifest.hpp src/meta_syntax.hpp $(BUILD)/TillyAST.h
 	$(CXX) $(CXXFLAGS) $(INC) -I$(STONE)/third_party/valijson/include -I$(STONE)/third_party/libshell/third_party/taskflow/3rd-party -std=c++20 -c src/manifest.cpp -o $@
-$(BUILD)/system.o: src/system.cpp src/system.hpp $(BUILD)/TillyAST.h
+$(BUILD)/system.o: src/system.cpp src/system.hpp src/meta.hpp $(BUILD)/TillyAST.h
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 -c src/system.cpp -o $@
+$(BUILD)/meta.o: src/meta.cpp src/meta.hpp $(BUILD)/TillyAST.h
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -I$(STONE)/third_party/libshell/third_party/taskflow/3rd-party -std=c++20 -c $< -o $@
 $(BUILD)/web.o: src/web.cpp src/web.hpp $(BUILD)/TillyAST.h
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 -c src/web.cpp -o $@
 $(BUILD)/tilly-kernels.so: src/kernel_bind.c src/kernel_inventory.h
@@ -51,8 +54,13 @@ $(BUILD)/tilly-kernels.sexp: src/kernel_manifest.c
 	  echo "cephyr not found; skipping kernel catalogue" >&2; \
 	  : > $@; \
 	fi
-$(BUILD)/tilly: $(BUILD)/main.o $(BUILD)/manifest.o $(BUILD)/system.o $(BUILD)/web.o $(BUILD)/parser.o $(BUILD)/ast.o $(BUILD)/bundle.o $(BUILD)/engine_source.o $(BUILD)/kernels.o $(BUILD)/sdk-value.o $(BUILD)/sdk-diagnostics.o $(BUILD)/sdk-environ.o $(BUILD)/sdk-directive.o $(BUILD)/sdk-frontend.o $(BUILD)/sdk-loader.o $(BUILD)/sdk-intrin.o $(BUILD)/sdk-kernel.o $(BUILD)/sdk-ffi.o $(BUILD)/sdk-executor.o $(BUILD)/sdk-host.o $(BUILD)/sdk-sdk.o
-	$(CXX) $(LDFLAGS) -o $@ $(BUILD)/main.o $(BUILD)/manifest.o $(BUILD)/system.o $(BUILD)/web.o $(BUILD)/parser.o $(BUILD)/ast.o $(BUILD)/bundle.o $(BUILD)/engine_source.o $(BUILD)/kernels.o $(BUILD)/sdk-value.o $(BUILD)/sdk-diagnostics.o $(BUILD)/sdk-environ.o $(BUILD)/sdk-directive.o $(BUILD)/sdk-frontend.o $(BUILD)/sdk-loader.o $(BUILD)/sdk-intrin.o $(BUILD)/sdk-kernel.o $(BUILD)/sdk-ffi.o $(BUILD)/sdk-executor.o $(BUILD)/sdk-host.o $(BUILD)/sdk-sdk.o $(LDLIBS) -ldl
+$(BUILD)/tilly: $(BUILD)/main.o $(BUILD)/manifest.o $(BUILD)/system.o $(BUILD)/web.o $(BUILD)/meta.o $(BUILD)/parser.o $(BUILD)/ast.o $(BUILD)/bundle.o $(BUILD)/engine_source.o $(BUILD)/kernels.o $(BUILD)/sdk-value.o $(BUILD)/sdk-diagnostics.o $(BUILD)/sdk-environ.o $(BUILD)/sdk-directive.o $(BUILD)/sdk-frontend.o $(BUILD)/sdk-loader.o $(BUILD)/sdk-intrin.o $(BUILD)/sdk-kernel.o $(BUILD)/sdk-ffi.o $(BUILD)/sdk-executor.o $(BUILD)/sdk-host.o $(BUILD)/sdk-sdk.o
+	$(CXX) $(LDFLAGS) -o $@ $(BUILD)/main.o $(BUILD)/manifest.o $(BUILD)/system.o $(BUILD)/web.o $(BUILD)/meta.o $(BUILD)/parser.o $(BUILD)/ast.o $(BUILD)/bundle.o $(BUILD)/engine_source.o $(BUILD)/kernels.o $(BUILD)/sdk-value.o $(BUILD)/sdk-diagnostics.o $(BUILD)/sdk-environ.o $(BUILD)/sdk-directive.o $(BUILD)/sdk-frontend.o $(BUILD)/sdk-loader.o $(BUILD)/sdk-intrin.o $(BUILD)/sdk-kernel.o $(BUILD)/sdk-ffi.o $(BUILD)/sdk-executor.o $(BUILD)/sdk-host.o $(BUILD)/sdk-sdk.o $(LDLIBS) -ldl
+.PHONY: test-meta
+test: test-meta
+test-meta: $(BUILD)/tilly
+	sh tests/meta.sh $(BUILD)/tilly .
+
 sync-kernels:
 	perl scripts/sync_kernels.pl --sync --verify
 
@@ -63,6 +71,7 @@ test: all
 	sh tests/sync_kernels.sh scripts/sync_kernels.pl
 	sh tests/sdk/run.sh $(BUILD)/tilly .
 	sh tests/run.sh $(BUILD)/tilly .
+	sh tests/stdlib.sh $(BUILD)/tilly .
 	python3 tests/web.py $(BUILD)/tilly .
 
 .PHONY: FORCE
@@ -71,3 +80,14 @@ $(BUILD)/preludes.h: FORCE
 	printf '#define TILLY_PRELUDES "%s"\n' '$(TILLY_PRELUDES)' > $@.tmp
 	cmp -s $@ $@.tmp || cp $@.tmp $@
 	rm -f $@.tmp
+
+
+$(BUILD)/closure_cells: tests/closure_cells.cpp
+	mkdir -p $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 $< -o $@ -ldl
+
+.PHONY: test-closures
+test: test-closures
+test-closures: $(BUILD)/tilly $(BUILD)/closure_cells
+	sh tests/closures.sh $(BUILD)/tilly .
+	$(BUILD)/closure_cells std/imperative/closure.lua tests/closure_cells.lua

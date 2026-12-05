@@ -1,6 +1,7 @@
 #include "internal.hpp"
 
 #include "host.hpp"
+#include "meta.hpp"
 #include "system.hpp"
 #include "web.hpp"
 
@@ -8,6 +9,7 @@
 
 #include "tilly/TillySDK.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -105,6 +107,38 @@ tilly_status_t library_handler(tilly_executor_t *, tilly_call_t *, tilly_value_t
     if (out) *out = tilly_value_nil();
     return TILLY_UNSUPPORTED;
 }
+
+// User-declared Meta names belong to this execution, not to the reusable SDK.
+struct MetaDirectives {
+    tilly_directive_t *registry;
+    std::vector<std::string> registered;
+
+    ~MetaDirectives() {
+        for (const auto &name : registered)
+            tilly_directive_unregister(registry, span("Meta"), span(name));
+    }
+
+    void install(std::string_view names) {
+        while (!names.empty()) {
+            const size_t comma = names.find(',');
+            const std::string name(names.substr(0, comma));
+            if (!tilly_directive_lookup(registry, span("Meta"), span(name))) {
+                registered.push_back(name);
+                tilly_directive_desc_t desc{};
+                desc.struct_size = sizeof(desc);
+                desc.name_space = span("Meta");
+                desc.name = span(name);
+                desc.invoke = library_handler;
+                if (tilly_directive_register(registry, &desc) != TILLY_OK) {
+                    registered.pop_back();
+                    throw std::runtime_error("cannot register Meta:" + name);
+                }
+            }
+            if (comma == std::string_view::npos) break;
+            names.remove_prefix(comma + 1);
+        }
+    }
+};
 
 void register_callback(ccamr::State &state, const char *name, ccamr::NativeFn fn) {
     state.register_function(name, std::move(fn));
@@ -265,6 +299,26 @@ tilly_status_t tilly_executor_run(tilly_executor_t *executor, const tilly_forms_
     }
     flatten(forms);
 
+    if (run->input_count && !run->inputs) return TILLY_INVALID_ARGUMENT;
+    tilly_meta::State meta(*run, forms->source_name, executor->max_value_bytes);
+    size_t root = 0;
+    for (size_t i = 0; i < g_flat.size(); ++i) {
+        const auto *form = g_flat[i];
+        const bool top_level = root < g_roots.size() && g_roots[root] == i;
+        if (top_level) ++root;
+        if (form->head != "%meta") continue;
+        try {
+            if (!top_level) throw std::runtime_error("meta declarations must be top-level");
+            meta.declare(form->payload);
+        } catch (const std::exception &error) {
+            const uint32_t offset = static_cast<uint32_t>(std::min(form->offset, size_t(UINT32_MAX)));
+            tilly_diagnostics_error(executor->diagnostics, "tilly.meta.declaration",
+                                    tilly_span_t{offset, offset}, "%s", error.what());
+            executor->exit_code = 1;
+            return TILLY_REJECT;
+        }
+    }
+
     std::string chunk;
     if (executor->loader) {
         tilly_owned_string_t rendered{};
@@ -308,6 +362,16 @@ tilly_status_t tilly_executor_run(tilly_executor_t *executor, const tilly_forms_
     state_options.heap_budget = 256u * 1024u * 1024u;
     ccamr::State state(state_options);
     register_system(state);
+    register_callback(state, "tilly_meta_names", [](ccamr::State &, Args, ccamr::Span) {
+        return Value(tilly_meta::active().names());
+    });
+    register_callback(state, "tilly_meta_start", [](ccamr::State &, Args, ccamr::Span) {
+        tilly_meta::active().start();
+        return Value();
+    });
+    register_callback(state, "tilly_meta_value", [](ccamr::State &, Args args, ccamr::Span) {
+        return tilly_meta::active().value(text(args, 0), args.size() > 1 ? args[1] : Value());
+    });
     register_web(state, run->mode == TILLY_MODE_DAEMON ? run->daemon_log : nullptr);
     tilly_host::install(state, executor);
     g_executor = executor;
@@ -420,6 +484,9 @@ tilly_status_t tilly_executor_run(tilly_executor_t *executor, const tilly_forms_
                       });
 
     try {
+        tilly_meta::Active activation(meta);
+        MetaDirectives meta_directives{tilly_executor_directives(executor), {}};
+        if (meta_directives.registry) meta_directives.install(meta.names());
         Value result = ccamr::run(state, chunk);
         g_executor = nullptr;
         if (result.as_string()) {

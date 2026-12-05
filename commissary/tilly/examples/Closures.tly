@@ -1,0 +1,71 @@
+G:Declare(Program, type: CLI, specs: YAML)
+{
+  $schema: "CLISpecs.schema.json@v1"
+  name: "Closures"
+};
+G:Import(C){std.imperative.closure};
+
+-- Does not escape. The reader sees an update to the live procedure slot.
+Proc:Define(name: local_read) {
+  Proc:Returns(type: Number);
+  Proc:Let(name: n) { Expr:Eval{1}; };
+  Proc:Let(name: reader) { C:Make(captures: "n") { C:Get{n}; }; };
+  C:Set(name: n) { Expr:Eval{7}; };
+  Proc:Return { C:Call(name: reader); };
+};
+
+-- Both siblings escape transitively through the returned wrapper.
+Proc:Define(name: make_pair) {
+  Proc:Returns(type: Closure);
+  Proc:Let(name: n) { Expr:Eval{11}; };
+  Proc:Let(name: put) {
+    C:Make(captures: "n", params: "next") {
+      C:Set(name: n) { C:Get{next}; };
+      C:Get{n};
+    };
+  };
+  Proc:Let(name: read) { C:Make(captures: "n") { C:Get{n}; }; };
+  Proc:Return {
+    C:Make(captures: "put, read", params: "next") {
+      C:Call(name: put) { C:Get{next}; };
+      C:Call(name: read);
+    };
+  };
+};
+
+Proc:Define(name: shared) {
+  Proc:Returns(type: Number);
+  Proc:Let(name: pair) { Proc:Call(make_pair); };
+  Proc:Return { C:Call(name: pair) { Expr:Eval{42}; }; };
+};
+
+-- A closure invocation can itself create a closure over its parameter.
+Proc:Define(name: nested) {
+  Proc:Returns(type: Number);
+  Proc:Let(name: make_reader) {
+    C:Make(params: "value") {
+      C:Make(captures: "value") { C:Get{value}; };
+    };
+  };
+  Proc:Let(name: reader) { C:Call(name: make_reader) { Expr:Eval{21}; }; };
+  Proc:Return { C:Call(name: reader); };
+};
+
+Proc:Define(name: invoke) {
+  Proc:Param(name: th, type: Closure);
+  Proc:Returns(type: Number);
+  Proc:Return { C:Call(name: th); };
+};
+
+Proc:Define(name: apply) {
+  Proc:Returns(type: Number);
+  Proc:Let(name: n) { Expr:Eval{8}; };
+  Proc:Return {
+    Proc:Call(invoke) { C:Make(captures: "n") { C:Get{n}; }; };
+  };
+};
+
+Proc:Call(local_read);
+Proc:Call(shared);
+Proc:Call(nested);
+Proc:Call(apply);

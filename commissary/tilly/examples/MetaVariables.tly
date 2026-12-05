@@ -1,0 +1,18 @@
+%{$Foo=bar}
+%{$Output=`printf '%s\n' from-stdout`}
+%{$Other=`printf '%s\n' from-fd >&6`, sink=FD[6]}
+
+G:Declare(Program, type: CLI, specs: YAML)
+{
+  $schema: "CLISpecs.schema.json@v1"
+  name: "MetaVariables"
+};
+
+Meta:Foo;
+Meta:Output;
+Meta:Other;
+
+Proc:Define(name: read_os) {
+  Proc:Returns(type: String);
+  Proc:Return { Meta:OS; };
+};

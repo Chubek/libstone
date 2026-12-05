@@ -6,6 +6,7 @@ static Forms *append(Forms *, tilly_ast_form_t);
 static tilly_ast_form_seq items(Forms *);
 static char *keep(char *);
 static tilly_ast_form_t make(char *, char *, char *, Forms *, size_t);
+static tilly_ast_form_t make_meta(char *, size_t);
 %}
 %%
 %start tilly_program
@@ -15,6 +16,7 @@ forms: forms form { $$ = append($1,$2); }
      | form { $$ = append(NULL,$1); };
 form: node ';' { $$ = $1; } | node { $$ = $1; };
 node: /([A-Za-z_][A-Za-z_0-9]*:(Literal|Regex|Until|Eval|System|Exec|SystemCall|LoadLib)|SExpr:(Parse|Render))/ args /\{[^{}]*\}/ { glr_skip(&save); $$ = make(keep($1),$2,$3,NULL,(size_t)(save.s-save.begin)); }
+    | /%\{([^}\`"']|\\.|`([^`\\]|\\.)*`|"([^"\\]|\\.)*"|'([^'\\]|\\.)*')*\}/ { glr_skip(&save); $$ = make_meta($1,(size_t)(save.s-save.begin)); }
     | head args '{' forms '}' { glr_skip(&save); $$ = make($1,$2,NULL,$4,(size_t)(save.s-save.begin)); }
     | head args /\{[^{}]*\}/ { glr_skip(&save); $$ = make($1,$2,$3,NULL,(size_t)(save.s-save.begin)); }
     | head args { glr_skip(&save); $$ = make($1,$2,NULL,NULL,(size_t)(save.s-save.begin)); };
@@ -52,6 +54,12 @@ static tilly_ast_form_t make(char *head,char *args,char *payload,Forms *children
     tilly_ast_form_t form=tilly_ast_Form(arena,tilly_ast_identifier(arena,head),inside(args),
                                       inside(payload),items(children),offset);
     aurocks_free(payload);
+    return form;
+}
+static tilly_ast_form_t make_meta(char *token, size_t offset) {
+    tilly_ast_form_t form = tilly_ast_Form(arena, tilly_ast_identifier(arena,"%meta"),
+      inside(NULL), inside(token+1), items(NULL), offset);
+    aurocks_free(token);
     return form;
 }
 tilly_ast_program_t tilly_parse(const char *text,tilly_ast_arena *owner,size_t *offset) {

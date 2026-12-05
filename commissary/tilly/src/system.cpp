@@ -1,5 +1,6 @@
 #include "ccamr/ccamr.hpp"
 #include "system.hpp"
+#include "meta.hpp"
 #include "mulib-sexpr.h"
 #include "mulib-syscall.h"
 
@@ -66,13 +67,17 @@ Value run_argv(ccamr::State&, Args args, ccamr::Span) {
     while (waitpid(pid, &status, 0) < 0) {
         if (errno != EINTR) fail("waitpid");
     }
-    return Value(exit_status(status));
+    const int code = exit_status(status);
+    tilly_meta::record_exit_status(code);
+    return Value(code);
 }
 
 Value shell(ccamr::State&, Args args, ccamr::Span) {
     int status = std::system(c_string(string_arg(args, 0)));
     if (status < 0) fail("system");
-    return Value(exit_status(status));
+    const int code = exit_status(status);
+    tilly_meta::record_exit_status(code);
+    return Value(code);
 }
 
 struct CloseLibrary {

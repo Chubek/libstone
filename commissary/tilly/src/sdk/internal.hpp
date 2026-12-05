@@ -74,6 +74,7 @@ struct tilly_form {
 };
 
 struct tilly_forms {
+    std::string source_name;  /* populated on the root forest */
     std::vector<const tilly_form *> items;
 };
 

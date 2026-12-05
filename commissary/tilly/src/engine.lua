@@ -39,12 +39,16 @@ end
 
 local forms = {}
 for i = 0, tilly_form_count() - 1 do
-  forms[#forms + 1] = read_form(tilly_form_root(i))
+  local form = read_form(tilly_form_root(i))
+  if form.head ~= "%meta" then forms[#forms + 1] = form end
 end
 
 -- 2. Prelude and alias bindings ------------------------------------------
 local aliases = {}
 local packs = {}
+local meta = {}
+local meta_ops = tilly_meta_names()
+for op in meta_ops:gmatch("[^,]+") do meta[op] = true end
 local defaults = {
   Proc = "std.imperative.proc",
   Env = "std.system.env",
@@ -60,6 +64,7 @@ local function register_module(name, module)
 end
 
 local function bind_alias(name, path)
+  assert(name ~= "Meta", "Meta is a reserved directive namespace")
   local module = modules[path]
   if not module then fail("tilly.engine.module", "unknown module " .. tostring(path)) end
   aliases[name] = module
@@ -113,6 +118,27 @@ end
 
 local function resolve(form)
   local ns, op = form.head:match("^([%w_]+):([%w_]+)$")
+  if ns == "Meta" then
+    assert(meta[op] and tilly_directive_present(ns, op),
+           "unknown meta variable " .. form.head .. " at byte " .. form.offset)
+    assert(#form.kids == 0 and form.raw == "", form.head .. " takes no body")
+    local args = arguments(form.args)
+    local option
+    for name, value in pairs(args) do
+      if op == "Env" and name == "name" then
+        assert(type(value) == "string" and value ~= "", "Meta:Env expects a nonempty name")
+      elseif op == "ARGV" and name == "index" then
+        assert(type(value) == "number" and value >= 1 and value % 1 == 0,
+               "Meta:ARGV expects a positive integer index")
+      else
+        error("unknown argument " .. name .. " on " .. form.head)
+      end
+      option = value
+    end
+    form.module, form.op, form.a = meta, op, args
+    form.evaluate = function() return tilly_meta_value(op, option) end
+    return
+  end
   assert(aliases[ns], "unimported namespace " .. tostring(ns) .. " at byte " .. form.offset)
   assert(tilly_directive_present(ns, op),
          "unknown form " .. form.head .. " at byte " .. form.offset)
@@ -307,6 +333,7 @@ for _, form in ipairs(forms) do
     resolve(form)
     assert(not form.member, "type member requires enclosing declaration")
     if form.evaluate then
+      modules["std.imperative.closure"].check(form, {})
       if not form.typevalue then statements[#statements + 1] = form.evaluate end
     elseif form.module.website then
       assert(not site, "one HTTP website per program")
@@ -342,10 +369,19 @@ local function append(value)
 end
 
 local procedure
-if proc then procedure = assert(procedures[proc], "unknown procedure " .. proc) end
+local closure = modules["std.imperative.closure"]
+if proc then
+  procedure = assert(procedures[proc], "unknown procedure " .. proc)
+  assert(procedure.resulttype ~= "Closure", "CLI procedure cannot return a Closure")
+  for _, kind in ipairs(procedure.parameter_types) do
+    assert(kind ~= "Closure", "CLI procedure cannot take a Closure argument")
+  end
+end
 local globals = {}
+tilly_meta_start()
 for _, statement in ipairs(statements) do
   local value = statement(globals)
+  assert(not closure.is(value), "CLI cannot print a Closure; call it from a procedure")
   if value ~= nil then tilly_print(tostring(value)) end
 end
 if web then web(false, globals) end
