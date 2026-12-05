@@ -301,6 +301,17 @@ if(DYNAMO_BUILD_TESTS)
             "${memory_call_example}/facets/ir.cellvm.lua"
             "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_BINARY_DIR}")
   set_tests_properties(dynamo.native-x86-64 PROPERTIES SKIP_RETURN_CODE 77)
+  add_executable(dynamo-ssa-synthesis-test tests/ssa_synthesis_test.cpp)
+  target_link_libraries(dynamo-ssa-synthesis-test PRIVATE ldynamo)
+  add_test(NAME dynamo.ssa-synthesis COMMAND dynamo-ssa-synthesis-test)
+
+  add_executable(dynamo-facet-callback-test tests/facet_callback_test.cpp)
+  target_link_libraries(dynamo-facet-callback-test PRIVATE ldynamo)
+  add_test(NAME dynamo.facet-callback COMMAND dynamo-facet-callback-test)
+  add_test(NAME dynamo.facet-callback-cli
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/facet_callback_cli.py"
+            "${dynamo_driver}" "$<TARGET_FILE:dynamo-host>"
+            "$<TARGET_FILE:dynamo-validate>" "${linear_example}")
   include(cmake/dynamo_agents.cmake)
   include(cmake/dynamo_completion.cmake)
 endif()
