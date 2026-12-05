@@ -54,7 +54,7 @@ Verbs:
       Run a user-authored dynamo.pipeline-strict/v1 schedule through the real
       engines; print a dynamo.facet-execution/v2 report in which every stage is
       bound to the artifacts it consumed and published. An explicit --schedule
-      wins over a schedule the project declares; several declared scheduies are
+      wins over a schedule the project declares; several declared schedules are
       ambiguous and refused; none keeps the legacy path above. Implemented.
   execute --replay REPORT
       Re-check a dynamo.facet-execution/v2 report in a fresh process without

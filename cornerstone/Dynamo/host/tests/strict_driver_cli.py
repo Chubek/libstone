@@ -375,6 +375,18 @@ def main(argv):
               "a wrong schedule %s is refused before execution" % label)
         check(needle in diags, "the diagnostic names the unsupported %s" % label)
 
+    # A stage with an adapter no engine backs is refused before execution.
+    doc = json.loads(schedule.read_text())
+    doc["stages"][1]["adapter"] = "analysis.facts"
+    path = scratch / "schedule-adapter.json"
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    proc = run("execute", str(example), "--schedule", str(path))
+    rep = report_of(proc)
+    diags = " ".join(rep.get("diagnostics", [])) if rep else ""
+    check(proc.returncode != 0 and rep is not None and rep.get("stages") == [] and
+          "unknown adapter 'analysis.facts'" in diags,
+          "a stage with no backing adapter is refused before execution")
+
     # An explicit --schedule wins over the declared one.
     explicit = run("execute", str(example), "--schedule", str(schedule))
     rep = report_of(explicit)

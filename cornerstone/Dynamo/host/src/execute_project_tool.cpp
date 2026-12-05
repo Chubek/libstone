@@ -1512,7 +1512,6 @@ static std::vector<std::string> declared_schedules(const Discovery &primary) {
     return found;
 }
 
-// [[strictrun-append]]
 } // namespace strictrun
 
 void usage(std::ostream &os) {
