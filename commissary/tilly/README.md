@@ -29,11 +29,16 @@ select Tilly with `-DLIBSTONE_BUILD_TILLY=ON`; set
    `Tilly.asdl` into C. The parser constructs an arena-owned form tree. Each
    form retains its source byte offset, qualified name, argument text, raw
    payload and child forms. Both generators run at build time.
-2. The executable embeds the checked-in Lua modules. CCAMR compiles their
-   source together with the frontend's form data and executes the first pass.
-   A normal build checks the bundled libraries against the Markdown example.
-   The logical prefix `symbols.literals` maps to the `symbols/` directory.
-   Add a new bundled module to both build manifests.
+2. The executable embeds the checked-in Lua modules and the rewritten engine
+   (`src/engine.lua`). The engine is not a language evaluator: it reads the
+   form forest through the Tilly SDK, resolves every `Ns:Op` against the SDK
+   directive registry, and hands resolved forms to the library handlers.
+   The SDK (`include/tilly/`, documented in `include/tilly/SDK.md`) owns the
+   frontend, loader, directives, scopes, intrinsics, kernels, FFI, diagnostics
+   and run budgets. The previous `src/pass.lua` driver is gone. A normal build
+   checks the bundled libraries against the Markdown example. The logical
+   prefix `symbols.literals` maps to the `symbols/` directory. Add a new
+   bundled module to both build manifests.
 3. `check` resolves aliases in declaration order, decodes named arguments
    through the imported symbol packs, checks procedure bindings, and compiles
    each static PEG definition with Millstone. It does not open input documents.
@@ -44,6 +49,42 @@ select Tilly with `-DLIBSTONE_BUILD_TILLY=ON`; set
    tree. The runner writes its HTML representation to standard output.
    Diagnostics go to standard error. Invalid programs and failed runs exit 1;
    invalid CLI usage exits 2.
+
+## SDK, kernels and embedding
+
+The C ABI under `include/tilly/` turns a Tilly program into a sequence of
+library calls. `tilly_sdk_create()` wires the frontend, loader, directive
+registry, environments, intrinsics, kernel registry and executor; embedders can
+also use each subsystem alone. See `include/tilly/SDK.md` for the ownership
+rules, a minimal embedding example, and a directive handler.
+
+`TillyKernel.h` binds `millstone/kernels` through Cephyr. The build produces a
+loadable shim (`build/tilly-kernels.so`) and Cephyr emits its declaration
+interface (`build/tilly-kernels.sexp`). The CLI binds the shim automatically
+when it sits next to the executable, and the runtime prefers the bound
+addresses for PEG and markup work (`TILLY_KERNEL_TRACE=1` traces them):
+
+```sh
+build/tilly kernels --library build/tilly-kernels.so \
+    --catalogue build/tilly-kernels.sexp
+build/tilly kernels --inventory   # list every known millstone kernel
+build/tilly version
+```
+
+`millstone/kernels` keeps growing independently. `scripts/sync_kernels.pl`
+discovers every `mulib-*.h` header and keeps Tilly's kernel inventory
+(`kernels/registry.json`, `kernels/CURATION.md` and
+`src/kernel_inventory.h`) in sync. Run `perl scripts/sync_kernels.pl --sync`
+after adding a kernel and commit the regenerated files; `--check` verifies the
+inventory is current. The generated `kernel_inventory.h` is compiled into the
+shim and exposed through `tilly kernels --inventory`. A `tilly-kernels` job in
+`.github/workflows/ci.yml` runs the sync on every PR/push and fails if the
+generated inventory was not committed. See `kernels/README.md`.
+
+The SDK unit tests are standalone and run with `make test` (or
+`tests/sdk/run.sh build/tilly .`). The coordination record for the eight-worker
+implementation wave lives in `/dev/shm/tilly-expand` and is produced by
+`tools/blotter.py`.
 
 ## First-pass language
 

@@ -1,4 +1,4 @@
-%prefix tilly
+%prefix tilly_ast
 %option no-builtins
 %%
 program = (form+ forms)

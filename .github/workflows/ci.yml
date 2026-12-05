@@ -38,6 +38,48 @@ jobs:
           python3 -m pip install PyYAML
           python3 scripts/manifest.py validate --strict-paths
 
+  tilly-kernels:
+    # Keeps commissary/tilly aware of every millstone/kernels header.  When a
+    # new kernel is added upstream, --sync adds it to Tilly's registry and the
+    # generated inventory; the diff gate then requires that change to be
+    # committed so the inventory can never silently drift.
+    name: Tilly kernel inventory
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - name: Detect and add newly added millstone kernels to Tilly
+        run: perl commissary/tilly/scripts/sync_kernels.pl --sync
+      - name: Verify the generated inventory is committed
+        run: |
+          paths="commissary/tilly/kernels/registry.json \
+            commissary/tilly/kernels/CURATION.md \
+            commissary/tilly/src/kernel_inventory.h"
+          git diff --exit-code -- $paths
+          # Also catches generated files that were deleted (untracked after
+          # --sync recreates them), which git diff alone would miss.
+          test -z "$(git status --porcelain -- $paths)"
+      - name: Check the committed inventory is current
+        run: perl commissary/tilly/scripts/sync_kernels.pl --check
+      - name: Save the required inventory update
+        if: ${{ failure() }}
+        run: |
+          git diff -- \
+            commissary/tilly/kernels/registry.json \
+            commissary/tilly/kernels/CURATION.md \
+            commissary/tilly/src/kernel_inventory.h \
+            > "$RUNNER_TEMP/tilly-kernel-sync.diff" || true
+      - name: Upload the required inventory update
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tilly-kernel-sync
+          path: ${{ runner.temp }}/tilly-kernel-sync.diff
+          if-no-files-found: warn
+          retention-days: 7
+
   sandstone:
     # The standalone build is usable while the aggregate tree has build failures.
     name: Build and test Sandstone

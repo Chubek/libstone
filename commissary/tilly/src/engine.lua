@@ -1,0 +1,366 @@
+-- Tilly engine (rewritten against the Tilly SDK).
+--
+-- Tilly is not an expression language.  A source file is a declaration plus a
+-- sequence of calls into the bundled library.  This engine owns no semantics:
+-- it resolves each `Ns:Op` against the SDK directive registry, decodes named
+-- arguments through the imported symbol packs, and hands resolved forms to the
+-- library's own handlers (`lower`, `plan`, `declare`, `website`).
+--
+-- The SDK supplies the form forest, the module catalogue and alias table, the
+-- directive registry, diagnostics, and the output sink.  The host runtime
+-- supplies the Lua modules that implement the libraries.
+
+local checking = mode == "check"
+local inspecting = mode == "inspect"
+local daemonizing = mode == "daemon"
+
+local function trim(s) return (s:gsub("^%s+", ""):gsub("%s+$", "")) end
+
+local function fail(code, message, offset)
+  tilly_diag(code, message, offset or 0)
+  error(message, 0)
+end
+
+-- 1. Form forest -----------------------------------------------------------
+-- The frontend owns the parsed forms; this engine only borrows indices.
+local function read_form(index)
+  local form = {
+    head = tilly_form_head(index),
+    args = tilly_form_args(index),
+    raw = tilly_form_raw(index),
+    offset = tilly_form_offset(index),
+    kids = {},
+  }
+  for i = 0, tilly_form_child_count(index) - 1 do
+    form.kids[#form.kids + 1] = read_form(tilly_form_child(index, i))
+  end
+  return form
+end
+
+local forms = {}
+for i = 0, tilly_form_count() - 1 do
+  forms[#forms + 1] = read_form(tilly_form_root(i))
+end
+
+-- 2. Prelude and alias bindings ------------------------------------------
+local aliases = {}
+local packs = {}
+local defaults = {
+  Proc = "std.imperative.proc",
+  Env = "std.system.env",
+  Type = "std.types.core",
+  Expr = "std.expr.arithmetic",
+  SExpr = "std.data.sexpr",
+}
+
+local function register_module(name, module)
+  local ops = {}
+  for op in pairs(module.forms or {}) do ops[#ops + 1] = op end
+  if #ops > 0 then tilly_directive_register_ops(name, table.concat(ops, ",")) end
+end
+
+local function bind_alias(name, path)
+  local module = modules[path]
+  if not module then fail("tilly.engine.module", "unknown module " .. tostring(path)) end
+  aliases[name] = module
+  register_module(name, module)
+  return module
+end
+
+bind_alias("G", "std.system.core")
+tilly_directive_register_ops("G", "Declare,Import,Symbol,SymbolPack")
+for name in tostring(preludes or ""):gmatch("[^,]+") do
+  if defaults[name] then
+    local path = tilly_resolve(name)
+    if path == "" then path = defaults[name] end
+    assert(tilly_import(name, path), "unknown module " .. path)
+    bind_alias(name, path)
+  else
+    local pack = assert(modules["symbols.literals." .. name], "unknown prelude " .. name)
+    packs[#packs + 1] = pack
+  end
+end
+
+local procedures, reverse, statements = {}, {}, {}
+local site
+
+-- 3. Argument decoding ----------------------------------------------------
+local function decode(s)
+  if modules["std.system.env"].registers[s] then return s end
+  for _, pack in ipairs(packs) do
+    local value = pack.decode(s)
+    if value ~= nil then return value end
+  end
+  assert(s:match("^[%a_][%w_.]*$") or s:match("^Length%([%w_]+%)$"),
+         "unrecognized argument " .. s)
+  return s
+end
+
+local function arguments(s)
+  local out = {}
+  for _, part in ipairs(modules["std.types.core"].split(s)) do
+    local key, value = part:match("^%s*([%a_][%w_]*)%s*:%s*(.-)%s*$")
+    assert(key and value ~= "" and out[key] == nil,
+           "invalid or duplicate named argument " .. part)
+    if value:match("^[%w_]+:") or (key == "type" and value:find("(", 1, true)) then
+      out[key] = value
+    else
+      out[key] = decode(value)
+    end
+  end
+  return out
+end
+
+local function resolve(form)
+  local ns, op = form.head:match("^([%w_]+):([%w_]+)$")
+  assert(aliases[ns], "unimported namespace " .. tostring(ns) .. " at byte " .. form.offset)
+  assert(tilly_directive_present(ns, op),
+         "unknown form " .. form.head .. " at byte " .. form.offset)
+  form.module = aliases[ns]
+  form.op = op
+  local call = form.module == modules["std.imperative.proc"] and op == "Call"
+  local types = modules["std.types.core"]
+  local istype = form.module == types
+  local member = form.op == "AddField" or form.op == "AddVariant"
+  if istype then
+    if member or op == "New" or op == "NewEnv" then
+      form.a = arguments(form.args)
+    else
+      form.a = {}
+    end
+    for _, child in ipairs(form.kids) do
+      if op == "New" and form.a.kind == "alias" then
+        assert(child.head:match("^([%w_]+):") == ns and #child.kids == 0,
+               "expected aliased type")
+      else
+        resolve(child)
+        assert(child.member, "expected a type member")
+      end
+    end
+    if member then
+      form.member = true
+    else
+      form.evaluate = types.declare(form, ns)
+    end
+    return
+  end
+  form.a = call and {} or arguments(form.args)
+  if form.module == modules["std.system.env"] and form.a.type then
+    local qualifier = form.a.type:match("^([%w_]+):")
+    if qualifier then
+      assert(aliases[qualifier] == types, "unimported type namespace " .. qualifier)
+    end
+    form.type_ns = qualifier or "Type"
+  end
+  form.decode = decode
+  for _, child in ipairs(form.kids) do resolve(child) end
+  local allowed = (form.module.options or {})[op] or {}
+  for key, value in pairs(form.a) do
+    local expected = assert(allowed[key],
+                            "unknown argument " .. key .. " on " .. form.head ..
+                            " at byte " .. form.offset)
+    assert(expected == "expression" or type(value) == expected,
+           "invalid " .. key .. " on " .. form.head)
+  end
+  if form.module.bodies and form.module.bodies[op] then
+    assert(form.raw == "", "expected nested forms in " .. form.head)
+  end
+  if call then
+    local name = trim(form.args)
+    form.evaluate = function(env)
+      local procedure = assert(procedures[name], "unknown procedure " .. name)
+      local values = {}
+      for _, child in ipairs(form.kids) do values[#values + 1] = child.evaluate(env) end
+      if #form.kids == 0 and trim(form.raw) ~= "" then
+        for word in form.raw:gmatch("[^,]+") do
+          local key = trim(word)
+          local value = env[key]
+          if value == nil then value = decode(key) end
+          values[#values + 1] = value
+        end
+      end
+      assert(#values == #procedure.parameters, "procedure argument count mismatch")
+      return procedure.call(values[1], env, values)
+    end
+  elseif form.module.lower then
+    assert(form.module.children or #form.kids == 0, "expected raw payload in " .. form.head)
+    form.system_core = aliases.G
+    form.prelude_expr = modules["std.expr.arithmetic"]
+    form.evaluate = form.module.lower(form)
+  elseif not (form.module.raw and form.module.raw[op]) and op ~= "Literal" and
+         op ~= "Regex" and op ~= "Until" then
+    form.raw = trim(form.raw):gsub(";%s*$", "")
+  end
+end
+
+-- 4. File declaration and interfaces --------------------------------------
+local declaration = table.remove(forms, 1)
+assert(declaration and declaration.head == "G:Declare",
+       "first expression must be G:Declare")
+local header = trim(declaration.args)
+local kind, alias = header:match("^([%a]+)%s+as%s+([%a_][%w_]*)$")
+kind = kind or header:match("^([%a]+)")
+
+local function identifier(s)
+  assert(type(s) == "string" and s:match("^[%a_][%w_]*$"), "invalid identifier " .. tostring(s))
+  return s
+end
+
+local function qualified(s)
+  assert(s ~= "" and not s:match("^%.") and not s:match("%.$") and not s:find("..", 1, true),
+         "invalid qualified name " .. s)
+  for part in s:gmatch("[^.]+") do identifier(part) end
+  return s
+end
+
+local exports = {}
+local function export(name, what)
+  assert(not exports[name], "duplicate interface declaration " .. name)
+  exports[name] = what
+end
+
+local function interface(form, parent, prefix)
+  local ns, op = form.head:match("^([%w_]+):([%w_]+)$")
+  assert(ns == alias and trim(form.raw) == "", "invalid interface form " .. form.head)
+  local name, role
+  if not parent and op == "DeclareEnv" then
+    name = arguments(form.args).name
+    role = "environment"
+  elseif not parent and op == "DeclarePackage" then
+    local root, dir = form.args:match("^%s*root%s*:%s*([%w_]+)%s*,%s*dir%s*:%s*(.-)%s*$")
+    assert(root and dir ~= "", "expected package root and directory")
+    name = root
+    role = "package " .. dir
+  elseif parent == "DeclarePackage" and (op == "DeclarePackage" or op == "DeclareModule") then
+    name = trim(form.args)
+    role = op == "DeclareModule" and "module" or "package"
+  elseif parent == "DeclareEnv" and (op == "AddSymbol" or op == "AddType") then
+    name = trim(form.args)
+    role = op == "AddType" and "type" or "symbol"
+  else
+    error("invalid interface nesting for " .. form.head)
+  end
+  local path = prefix .. "." .. identifier(name)
+  export(path, role)
+  for _, child in ipairs(form.kids) do interface(child, op, path) end
+end
+
+if kind == "Interface" or kind == "Module" then
+  assert(alias or header == kind, "malformed file declaration")
+  assert(#declaration.kids == 0, "expected qualified file name")
+  local name = qualified(trim(declaration.raw))
+  if kind == "Interface" then
+    alias = alias or "Intf"
+    for _, form in ipairs(forms) do interface(form, nil, name) end
+    forms = {}
+  else
+    assert(not alias, "Module takes a qualified name")
+  end
+  if inspecting then
+    local lines = {}
+    for path, role in pairs(exports) do lines[#lines + 1] = role .. " " .. path end
+    table.sort(lines)
+    table.insert(lines, 1, kind .. " " .. name)
+    if kind == "Interface" then return table.concat(lines, "\n") .. "\n" end
+  end
+  assert(checking or inspecting, "only Program files can run")
+else
+  assert(kind == "Program", "unknown file kind " .. tostring(kind))
+  assert(manifest_json ~= "", "Program requires a YAML manifest")
+  local options = arguments(assert(header:match("^Program%s*,%s*(.+)$"),
+                                   "expected Program type and specs"))
+  assert(options.type == "CLI" and options.specs == "YAML", "expected type: CLI, specs: YAML")
+  for key in pairs(options) do
+    assert(key == "type" or key == "specs", "unknown Program option " .. key)
+  end
+end
+
+-- 5. Import and symbol declarations --------------------------------------
+for _, form in ipairs(forms) do
+  assert(form.head ~= "G:Declare", "duplicate G:Declare")
+  if form.head == "G:Import" then
+    local original, renamed = trim(form.args):match("^([%a_][%w_]*)%s+as%s+([%a_][%w_]*)$")
+    local name = renamed or trim(form.args)
+    local path = trim(form.raw)
+    assert(name:match("^[%a_][%w_]*$") and name ~= "G" and
+           (not aliases[name] or aliases[name] == modules[path]),
+           "invalid or duplicate import " .. name)
+    assert(tilly_import(name, path), "unknown module " .. path)
+    bind_alias(name, path)
+    reverse[path] = name
+  elseif form.head == "G:Symbol" then
+    local spec = arguments(form.args)
+    local pattern = "^" .. assert(spec.pattern, "symbol pattern required") .. "$"
+    assert(spec.name, "symbol name required")
+    string.match("", pattern)
+    packs[#packs + 1] = {
+      decode = function(value)
+        if value:match(pattern) then return value end
+      end,
+    }
+  elseif form.head == "G:SymbolPack" then
+    assert(form.args:match("^%s*scope%s*:%s*global%s*$"), "expected global symbol pack")
+    local module = assert(modules[trim(form.raw)], "unknown symbol pack " .. form.raw)
+    assert(module.decode, "expected a symbol pack")
+    packs[#packs + 1] = module
+  else
+    resolve(form)
+    assert(not form.member, "type member requires enclosing declaration")
+    if form.evaluate then
+      if not form.typevalue then statements[#statements + 1] = form.evaluate end
+    elseif form.module.website then
+      assert(not site, "one HTTP website per program")
+      site = form
+    else
+      assert(form.module.plan and form.op == "Define", "expected a procedure definition (" .. form.head .. " op=" .. tostring(form.op) .. " plan=" .. tostring(form.module.plan) .. ")")
+      local name = assert(form.a.name, "procedure name required")
+      assert(not procedures[name], "duplicate procedure " .. name)
+      procedures[name] = form.module.plan(form, modules["std.parsers.peg"],
+                                          modules["std.io.file"],
+                                          reverse["std.ir.markup"])
+    end
+  end
+end
+modules["std.types.core"].finish()
+
+-- 6. Run ------------------------------------------------------------------
+local web
+if site then web = site.module.website(site, procedures) end
+if inspecting then
+  return (kind == "Program" and manifest_json or kind .. " " .. trim(declaration.raw)) .. "\n"
+end
+if checking then
+  if web then web(true, {}) end
+  return "OK\n"
+end
+
+assert(not daemonizing or web, "daemon requires an HTTP Serve form")
+assert(not proc or not web, "a website runs without a CLI procedure argument")
+local outputs = {}
+local function append(value)
+  if value ~= nil then outputs[#outputs + 1] = tostring(value) end
+end
+
+local procedure
+if proc then procedure = assert(procedures[proc], "unknown procedure " .. proc) end
+local globals = {}
+for _, statement in ipairs(statements) do
+  local value = statement(globals)
+  if value ~= nil then tilly_print(tostring(value)) end
+end
+if web then web(false, globals) end
+if procedure then
+  if procedure.parameter then
+    assert(#inputs > 0, "procedure requires at least one argument")
+  else
+    assert(#inputs == 0, "procedure takes no arguments")
+    inputs = { false }
+  end
+  for _, input in ipairs(inputs) do
+    local result = procedure.call(input, globals)
+    if procedure.document then result = markup_html(result) end
+    append(result)
+  end
+end
+if #outputs == 0 then return "" end
+return table.concat(outputs, "\n") .. "\n"

@@ -13,25 +13,55 @@ add_custom_command(OUTPUT TillyParser.c
     "-DGRAMMAR=${CMAKE_CURRENT_SOURCE_DIR}/Tilly.g" "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/TillyParser.c"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/generate.cmake"
   DEPENDS Tilly.g generate.cmake "${aurocks}" VERBATIM)
-add_executable(tilly src/main.cpp src/manifest.cpp src/system.cpp src/web.cpp src/kernels.c TillyAST.c TillyParser.c)
+add_custom_command(OUTPUT engine_source.cpp
+  COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/src/embed.pl"
+    tilly_engine_source "${CMAKE_CURRENT_SOURCE_DIR}/src/engine.lua" engine_source.cpp
+  DEPENDS src/engine.lua src/embed.pl VERBATIM)
+add_executable(tilly
+  src/main.cpp src/manifest.cpp src/system.cpp src/web.cpp src/kernels.c
+  src/sdk/value.cpp src/sdk/diagnostics.cpp src/sdk/environ.cpp
+  src/sdk/directive.cpp src/sdk/frontend.cpp src/sdk/loader.cpp
+  src/sdk/intrin.cpp src/sdk/kernel.cpp src/sdk/ffi.cpp
+  src/sdk/executor.cpp src/sdk/host.cpp src/sdk/sdk.cpp
+  TillyAST.c TillyParser.c engine_source.cpp)
 set(TILLY_PRELUDES "Proc,Env,Type,Expr,SExpr,booleans,string,integer" CACHE STRING "Comma-separated Tilly preludes")
 target_compile_definitions(tilly PRIVATE TILLY_PRELUDES="${TILLY_PRELUDES}")
 target_compile_features(tilly PRIVATE cxx_std_20 c_std_11)
 target_link_libraries(tilly PRIVATE ${CMAKE_DL_LIBS})
-target_include_directories(tilly PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${stone}/headstone/CCAMR/include" "${stone}/millstone/kernels" "${stone}/third_party/valijson/include" "${stone}/third_party/libshell/third_party/taskflow/3rd-party")
+target_include_directories(tilly PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/sdk" "${CMAKE_CURRENT_BINARY_DIR}" "${stone}/headstone/CCAMR/include" "${stone}/millstone/kernels" "${stone}/third_party/valijson/include" "${stone}/third_party/libshell/third_party/taskflow/3rd-party")
 set(modules symbols/booleans symbols/integer symbols/string std/parsers/peg std/ir/markup std/io/file std/imperative/proc
   std/expr/arithmetic std/data/sexpr std/system/core std/system/process std/system/fd std/types/core std/system/env std/system/dynamic
   std/web/http std/web/html std/web/json)
 foreach(module IN LISTS modules)
   list(APPEND lua "${CMAKE_CURRENT_SOURCE_DIR}/${module}.lua")
 endforeach()
-list(APPEND lua "${CMAKE_CURRENT_SOURCE_DIR}/src/pass.lua" "${CMAKE_CURRENT_SOURCE_DIR}/schemas/CLISpecs.schema.json@v1")
+list(APPEND lua "${CMAKE_CURRENT_SOURCE_DIR}/schemas/CLISpecs.schema.json@v1")
 add_custom_command(OUTPUT bundle.cpp
   COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/src/bundle.pl" --output bundle.cpp ${lua}
   DEPENDS src/bundle.pl ${lua} VERBATIM)
 target_sources(tilly PRIVATE bundle.cpp)
+
+# millstone/kernels binding: the host linker produces the loadable shim, while
+# Cephyr emits the declaration interface used to validate and bind it.
+add_library(tilly_millstone_kernels MODULE src/kernel_bind.c)
+target_compile_features(tilly_millstone_kernels PRIVATE c_std_11)
+target_include_directories(tilly_millstone_kernels PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include" "${stone}/millstone/kernels")
+set_target_properties(tilly_millstone_kernels PROPERTIES PREFIX "" OUTPUT_NAME "tilly-kernels" C_VISIBILITY_PRESET default)
+set(TILLY_CEPHYR "" CACHE FILEPATH "Cephyr driver used to emit the kernel catalogue")
+if(TILLY_CEPHYR AND EXISTS "${TILLY_CEPHYR}")
+  add_custom_command(OUTPUT tilly-kernels.sexp
+    COMMAND "${TILLY_CEPHYR}" --emit-interface=sexp
+      -I "${CMAKE_CURRENT_SOURCE_DIR}/include" -I "${stone}/millstone/kernels"
+      "${CMAKE_CURRENT_SOURCE_DIR}/src/kernel_manifest.c" -o tilly-kernels.sexp
+    DEPENDS src/kernel_manifest.c VERBATIM)
+  add_custom_target(tilly_kernel_catalogue ALL DEPENDS tilly-kernels.sexp)
+endif()
+
 if(BUILD_TESTING)
   add_test(NAME tilly_first_pass COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/run.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
+  add_test(NAME tilly_sync_kernels COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/sync_kernels.sh" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sync_kernels.pl")
+  add_test(NAME tilly_kernel_inventory COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sync_kernels.pl" --check)
+  add_test(NAME tilly_sdk COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/sdk/run.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)
     add_test(NAME tilly_web COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web.py" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
