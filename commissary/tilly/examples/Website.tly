@@ -1,0 +1,23 @@
+G:Import(Http){std.web.http};
+G:Import(Proc){std.imperative.proc};
+G:Import(Html){std.web.html};
+G:Import(Json){std.web.json};
+
+Proc:Define(name: echo) {
+  Proc:Param(name: body, type: String);
+  Proc:Returns(type: String);
+  Proc:Return{ Json:String(from: body); };
+};
+
+Proc:Define(name: inspect) {
+  Proc:Param(name: target, type: String);
+  Proc:Returns(type: String);
+  Proc:Return{ Html:Escape(from: target); };
+};
+
+Http:Serve(host: "127.0.0.1", port: 8080) {
+  Http:Static{examples/website};
+  Http:Route(path: "/health", type: "text/plain"){ok};
+  Http:Route(method: POST, path: "/api/echo", type: "application/json", handler: echo);
+  Http:Route(path: "/inspect", input: target, handler: inspect);
+};

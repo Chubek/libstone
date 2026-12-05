@@ -5,7 +5,7 @@ CXX = c++
 INC = -I$(BUILD) -I$(STONE)/headstone/CCAMR/include -I$(STONE)/millstone/kernels
 ASDL = $(STONE)/cornerstone/ASDL/scripts/asdl.pl
 AUROCKS = $(STONE)/cornerstone/Aurocks/scripts/aurocks.pl
-MODULES = symbols/booleans.lua symbols/integer.lua symbols/string.lua std/parsers/peg.lua std/ir/markup.lua std/io/file.lua std/imperative/proc.lua std/expr/arithmetic.lua std/data/sexpr.lua std/system/core.lua std/system/process.lua std/system/fd.lua std/system/env.lua std/system/dynamic.lua src/pass.lua
+MODULES = symbols/booleans.lua symbols/integer.lua symbols/string.lua std/parsers/peg.lua std/ir/markup.lua std/io/file.lua std/imperative/proc.lua std/expr/arithmetic.lua std/data/sexpr.lua std/system/core.lua std/system/process.lua std/system/fd.lua std/system/env.lua std/system/dynamic.lua std/web/http.lua std/web/html.lua std/web/json.lua src/pass.lua
 
 all: $(BUILD)/tilly
 	$(BUILD)/tilly check examples/MD2HTML.tly
@@ -19,7 +19,7 @@ $(BUILD)/parser.o: Tilly.g $(AUROCKS) $(BUILD)/TillyAST.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(INC) -std=c11 -c $(BUILD)/TillyParser.c -o $@
 $(BUILD)/kernels.o: src/kernels.c $(BUILD)/TillyAST.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(INC) -std=c11 -c src/kernels.c -o $@
-$(BUILD)/main.o: src/main.cpp src/system.hpp $(BUILD)/TillyAST.h
+$(BUILD)/main.o: src/main.cpp src/system.hpp src/web.hpp $(BUILD)/TillyAST.h
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 -c src/main.cpp -o $@
 $(BUILD)/bundle.o: $(MODULES) src/bundle.pl
 	mkdir -p $(BUILD)
@@ -27,7 +27,10 @@ $(BUILD)/bundle.o: $(MODULES) src/bundle.pl
 	$(CXX) $(CXXFLAGS) -c $(BUILD)/bundle.cpp -o $@
 $(BUILD)/system.o: src/system.cpp src/system.hpp $(BUILD)/TillyAST.h
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 -c src/system.cpp -o $@
-$(BUILD)/tilly: $(BUILD)/main.o $(BUILD)/system.o $(BUILD)/parser.o $(BUILD)/ast.o $(BUILD)/kernels.o $(BUILD)/bundle.o
-	$(CXX) $(LDFLAGS) -o $@ $(BUILD)/main.o $(BUILD)/system.o $(BUILD)/parser.o $(BUILD)/ast.o $(BUILD)/kernels.o $(BUILD)/bundle.o $(LDLIBS) -ldl
+$(BUILD)/web.o: src/web.cpp src/web.hpp $(BUILD)/TillyAST.h
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 -c src/web.cpp -o $@
+$(BUILD)/tilly: $(BUILD)/main.o $(BUILD)/system.o $(BUILD)/web.o $(BUILD)/parser.o $(BUILD)/ast.o $(BUILD)/kernels.o $(BUILD)/bundle.o
+	$(CXX) $(LDFLAGS) -o $@ $(BUILD)/main.o $(BUILD)/system.o $(BUILD)/web.o $(BUILD)/parser.o $(BUILD)/ast.o $(BUILD)/kernels.o $(BUILD)/bundle.o $(LDLIBS) -ldl
 test: all
 	sh tests/run.sh $(BUILD)/tilly .
+	python3 tests/web.py $(BUILD)/tilly .

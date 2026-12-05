@@ -1,5 +1,6 @@
 #include "ccamr/ccamr.hpp"
 #include "system.hpp"
+#include "web.hpp"
 extern const char libraries[], driver[];
 extern "C" {
 #include "TillyAST.h"
@@ -13,6 +14,7 @@ tilly_program_t tilly_parse(const char *, tilly_arena *, size_t *);
 #include <sstream>
 
 namespace {
+bool daemon_mode = false;
 using Args = std::span<const ccamr::Value>;
 using Value = ccamr::Value;
 using Peg = std::unique_ptr<mulib_peg_t, decltype(&mulib_peg_destroy)>;
@@ -130,8 +132,9 @@ void emit(std::ostream& out,tilly_form_seq forms) {
 }
 int main(int argc,char** argv) {
     bool check=argc==3 && std::string_view(argv[1])=="check";
-    if(!check && !(argc>=3 && std::string_view(argv[1])=="run")) {
-        std::cerr<<"usage: tilly check PROGRAM | tilly run PROGRAM [PROCEDURE [ARG...]]\n"; return 2;
+    bool daemon=argc==4 && std::string_view(argv[1])=="daemon";
+    if(!check && !daemon && !(argc>=3 && std::string_view(argv[1])=="run")) {
+        std::cerr<<"usage: tilly check PROGRAM | tilly run PROGRAM [PROCEDURE [ARG...]] | tilly daemon PROGRAM LOGFILE\n"; return 2;
     }
     tilly_arena arena;
     tilly_arena_init(&arena);
@@ -144,8 +147,11 @@ int main(int argc,char** argv) {
         if(!program) throw std::runtime_error("syntax error at byte "+std::to_string(offset));
         ccamr::State state;
         register_system(state);
+        daemon_mode=daemon;
+        register_web(state,daemon ? argv[3] : nullptr);
         state.register_function("tilly_print", [](ccamr::State&, Args args, ccamr::Span) -> Value {
-            if (!(std::cout << str(args, 0) << '\n' << std::flush))
+            auto& out=daemon_mode ? std::cerr : std::cout;
+            if (!(out << str(args, 0) << '\n' << std::flush))
                 throw std::runtime_error("cannot write output");
             return {};
         });
@@ -159,7 +165,7 @@ int main(int argc,char** argv) {
         std::ostringstream chunk;
         chunk<<libraries<<"\nlocal forms=";
         emit(chunk,program->forms);
-        chunk<<"\nlocal proc="<< (argc<4 ? "nil" : quote(argv[3])) <<"\nlocal checking="<<(check ? "true" : "false")<<"\nlocal inputs={";
+        chunk<<"\nlocal proc="<< (argc<4 || daemon ? "nil" : quote(argv[3])) <<"\nlocal checking="<<(check ? "true" : "false")<<"\nlocal daemonizing="<<(daemon ? "true" : "false")<<"\nlocal inputs={";
         for(int i=4;i<argc;++i) chunk<<quote(argv[i])<<',';
         chunk<<"}\n"<<driver;
         Value result=ccamr::run(state,chunk.str());

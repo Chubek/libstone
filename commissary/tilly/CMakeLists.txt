@@ -13,12 +13,13 @@ add_custom_command(OUTPUT TillyParser.c
     "-DGRAMMAR=${CMAKE_CURRENT_SOURCE_DIR}/Tilly.g" "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/TillyParser.c"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/generate.cmake"
   DEPENDS Tilly.g generate.cmake "${aurocks}" VERBATIM)
-add_executable(tilly src/main.cpp src/system.cpp src/kernels.c TillyAST.c TillyParser.c)
+add_executable(tilly src/main.cpp src/system.cpp src/web.cpp src/kernels.c TillyAST.c TillyParser.c)
 target_compile_features(tilly PRIVATE cxx_std_20 c_std_11)
 target_link_libraries(tilly PRIVATE ${CMAKE_DL_LIBS})
 target_include_directories(tilly PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${stone}/headstone/CCAMR/include" "${stone}/millstone/kernels")
 set(modules symbols/booleans symbols/integer symbols/string std/parsers/peg std/ir/markup std/io/file std/imperative/proc
-  std/expr/arithmetic std/data/sexpr std/system/core std/system/process std/system/fd std/system/env std/system/dynamic)
+  std/expr/arithmetic std/data/sexpr std/system/core std/system/process std/system/fd std/system/env std/system/dynamic
+  std/web/http std/web/html std/web/json)
 foreach(module IN LISTS modules)
   list(APPEND lua "${CMAKE_CURRENT_SOURCE_DIR}/${module}.lua")
 endforeach()
@@ -29,6 +30,10 @@ add_custom_command(OUTPUT bundle.cpp
 target_sources(tilly PRIVATE bundle.cpp)
 if(BUILD_TESTING)
   add_test(NAME tilly_first_pass COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/run.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
+  find_package(Python3 COMPONENTS Interpreter QUIET)
+  if(Python3_Interpreter_FOUND)
+    add_test(NAME tilly_web COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web.py" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
+  endif()
 endif()
 add_custom_target(tilly_check_stdlib ALL
   COMMAND $<TARGET_FILE:tilly> check "${CMAKE_CURRENT_SOURCE_DIR}/examples/MD2HTML.tly"

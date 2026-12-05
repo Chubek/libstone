@@ -6,6 +6,7 @@ local aliases = {
 local packs={modules["symbols.literals.booleans"],modules["symbols.literals.string"],
              modules["symbols.literals.integer"]}
 local procedures, reverse, statements = {}, {}, {}
+local site
 local function trim(s) return (s:gsub("^%s+",""):gsub("%s+$","")) end
 local function decode(s)
   for _,pack in ipairs(packs) do
@@ -51,7 +52,7 @@ local function resolve(f)
     f.system_core=aliases.G
     f.prelude_expr=aliases.Expr
     f.evaluate=f.module.lower(f)
-  elseif op~="Literal" and op~="Regex" and op~="Until" then
+  elseif not (f.module.raw and f.module.raw[op]) and op~="Literal" and op~="Regex" and op~="Until" then
     f.raw=trim(f.raw):gsub(";%s*$","")
   end
   for _,child in ipairs(f.kids) do resolve(child) end
@@ -74,6 +75,9 @@ for _,f in ipairs(forms) do
     resolve(f)
     if f.evaluate then
       statements[#statements+1]=f.evaluate
+    elseif f.module.website then
+      assert(not site,"one HTTP website per program")
+      site=f
     else
       assert(f.module.plan and f.op=="Define","expected a procedure definition")
       local name=assert(f.a.name,"procedure name required")
@@ -82,7 +86,14 @@ for _,f in ipairs(forms) do
     end
   end
 end
-if checking then return true end
+local web
+if site then web=site.module.website(site,procedures) end
+if checking then
+  if web then web(true,{}) end
+  return true
+end
+assert(not daemonizing or web,"daemon requires an HTTP Serve form")
+assert(not proc or not web,"a website runs without a CLI procedure argument")
 local outputs={}
 local function append(value)
   if value~=nil then outputs[#outputs+1]=tostring(value) end
@@ -94,6 +105,7 @@ for _,statement in ipairs(statements) do
   local value=statement(globals)
   if value~=nil then tilly_print(tostring(value)) end
 end
+if web then web(false,globals) end
 if procedure then
   if procedure.parameter then assert(#inputs>0,"procedure requires at least one argument")
   else assert(#inputs==0,"procedure takes no arguments"); inputs={false} end

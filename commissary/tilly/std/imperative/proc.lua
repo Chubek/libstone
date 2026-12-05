@@ -90,7 +90,7 @@ local function plan(def, peg, file, markup)
     else error("unexpected statement "..f.op) end
   end
   assert(resulttype and returned,"incomplete procedure signature or body")
-  return {parameter=parameter,document=markup and resulttype==markup..".Document",call=function(input,globals)
+  return {parameter=parameter,resulttype=resulttype,document=markup and resulttype==markup..".Document",call=function(input,globals)
     local env={}
     for name,value in pairs(globals) do env[name]=value end
     if parameter then env[parameter]=input end

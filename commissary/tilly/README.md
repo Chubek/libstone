@@ -110,3 +110,63 @@ integer (128 plus the signal number for signal termination). The Tilly CLI
 itself reports success when evaluation completes. Native calls surface host
 errors as diagnostics. Descriptor reads and writes are single operations and
 may be short. Shared library support covers loading and symbol lookup.
+
+## Web applications
+
+Tilly binds its own HTTP/1.1 TCP socket. The example serves an HTML page,
+its CSS, a health route, and a JSON endpoint through the same listener.
+
+```sh
+make -j4
+build/tilly check examples/Website.tly
+build/tilly run examples/Website.tly
+```
+
+With the foreground listener running:
+
+```sh
+curl http://127.0.0.1:8080/
+curl -H 'Content-Type: text/plain' --data 'Hello' http://127.0.0.1:8080/api/echo
+```
+
+To detach the example, stop the foreground listener and start it in daemon mode:
+
+```sh
+pid=$(build/tilly daemon examples/Website.tly website.log)
+curl http://127.0.0.1:8080/health
+kill -TERM "$pid"
+```
+
+The daemon command prints the PID after the listener binds and the child
+redirects standard output and error to the append-only log. The daemon
+keeps the working directory from launch, so relative static roots and log
+paths use that directory. A supervisor can run `tilly run` in the
+foreground instead. A reverse proxy can terminate TLS and forward to
+`http://127.0.0.1:8080`. Use a numeric IPv4 `host` to choose another bind address.
+
+| Library | Forms |
+|---|---|
+| `std.web.http` | `Serve(host: ..., port: ...)` contains one optional `Static{directory}` and any number of `Route` forms up to 256. |
+| `std.web.html` | `Escape{text}` or `Escape(from: binding)` escapes HTML text and quoted-attribute characters. |
+| `std.web.json` | `String{text}` or `String(from: binding)` returns one serialized JSON string. |
+
+A route matches an exact path and method. The method defaults to GET and
+the status to 200. `type` sets the response Content-Type. Supply inline
+response bytes or a named `handler` procedure returning String or Document.
+A handler can take one String parameter. It receives the request body by
+default, or the path and query when the route sets `input: target`.
+GET routes also handle HEAD unless an explicit HEAD route exists.
+
+Static serving handles GET and HEAD, serves `index.html` for directory
+paths ending in a slash, and uses extension-based content types. It runs
+after explicit routes and opens files relative to the configured directory
+descriptor. Millstone rejects traversal, hidden path components, and
+symlinks below that root.
+
+This server uses one request per connection. It runs up to 16 concurrent
+POSIX workers with a 10-second limit per connection. Workers inherit the
+checked program and start each request with the original Tilly state.
+Changes to in-memory state are local to the request. The implementation
+supports request bodies up to 1 MiB and static files up to 16 MiB. The
+listener uses plain HTTP, with TLS available through a reverse proxy.
+`make test` runs the web integration tests with Python 3.
