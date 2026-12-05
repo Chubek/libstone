@@ -1592,6 +1592,13 @@ inline ImportResult import_bundle(std::string_view text) {
       return refuse("bundle.stage-graph",
                     "stage '" + s.id + "' declares inputs that do not match the "
                     "dependencies it consumed");
+    // An artifact's recorded outcome IS its producing stage's verdict.
+    for (const auto &a : b.artifacts)
+      if (a.producer == s.id && a.recorded != s.recorded)
+        return refuse("bundle.outcome-mismatch",
+                      "artifact '" + a.name + "' records '" +
+                          std::string(to_string(a.recorded)) + "' but its stage '" +
+                          s.id + "' records '" + std::string(to_string(s.recorded)) + "'");
     if (!s.source.empty() && !by_name.count(s.source))
       return refuse("bundle.dangling-input",
                     "stage '" + s.id + "' names source '" + s.source +
@@ -1625,6 +1632,31 @@ inline ImportResult import_bundle(std::string_view text) {
       return refuse("bundle.untrusted-claim",
                     "stage '" + s.id +
                         "' claims 'trusted' with no recorded trust decision");
+  }
+
+  // (c2) the recorded order must be a topological order of the graph, or replay
+  // could not trust that a dependency was decided before its consumer.
+  {
+    std::map<std::string, std::size_t> rank;
+    for (std::size_t i = 0; i < b.order.size(); ++i) rank[b.order[i]] = i;
+    for (const auto &a : b.artifacts) {
+      for (const auto &d : a.derived_from) {
+        const ArtifactRecord *src = nullptr;
+        if (d.name == "@certificate") {
+          for (const auto &cand : b.artifacts)
+            if (cand.provenance == d.provenance) src = &cand;
+        } else {
+          const auto it = by_name.find(d.name);
+          if (it != by_name.end()) src = it->second;
+        }
+        if (!src) continue; // already refused as dangling
+        if (rank[src->producer] >= rank[a.producer])
+          return refuse("bundle.stage-graph",
+                        "artifact '" + a.name + "' consumes '" + d.name +
+                            "' from '" + src->producer +
+                            "' but the recorded order schedules it first");
+      }
+    }
   }
 
   // (d) a proof artifact is authorized only by a proved claim (or by an
@@ -2068,7 +2100,12 @@ inline ReplayReport replay_bundle(const Bundle &b, const ReplayOptions &opts = {
       const ArtifactRecord *in = b.artifact(n);
       if (!in || !in->proof_required) continue;
       auto it = offline.find(n);
-      if (it == offline.end()) continue;
+      if (it == offline.end()) {
+        reason = "input '" + n +
+                 "' has no verdict yet: the recorded order is not topological";
+        sv.offline = Outcome::Malformed;
+        continue;
+      }
       if (!may_authorize(it->second)) {
         const Outcome meet = severity(it->second) > severity(sv.offline)
                                  ? it->second
@@ -2469,6 +2506,7 @@ inline const std::vector<RefusalCode> &refusal_catalog() {
       {"bundle.trust-refused", "a trust decision is not 'accepted'"},
       {"bundle.unknown-trust-subject", "a trust decision names no stage or artifact"},
       {"bundle.summary-mismatch", "the summary disagrees with the artifacts it counts"},
+      {"bundle.outcome-mismatch", "an artifact's outcome disagrees with its stage's"},
       {"bundle.stage-graph", "order, stages and artifacts do not describe one graph"},
       {"bundle.obligation-mismatch", "a stage's source/target do not match its obligation"},
       {"bundle.evidence-format", "a recorded certificate is missing or structurally invalid"},

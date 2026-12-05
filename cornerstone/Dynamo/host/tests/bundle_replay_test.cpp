@@ -295,6 +295,43 @@ static void test_offline_replay() {
   check(!sr.ok, "a proved artifact downgraded to sampled no longer authorizes "
                 "[code=" + sr.refusal.code + "]");
 
+  // The trust rule: a recorded decision authorizes the trusted artifact, but a
+  // dependent obligation is NOT satisfied by it and is downgraded.
+  const std::string trusted = reserialise(text, [](json::J &j) {
+    json::J *arts = field(j, "artifacts");
+    for (auto &a : arts->arr)
+      if (field(a, "name")->s == "target") {
+        field(a, "outcome")->s = "trusted";
+        field(a, "authorized")->b = true;
+      }
+    json::J *stages = field(j, "stages");
+    for (auto &st : stages->arr)
+      if (field(st, "id")->s == "rewrite") field(st, "outcome")->s = "trusted";
+    json::J *sum = field(j, "summary");
+    field(*sum, "proved")->i = 1;
+    field(*sum, "trusted")->i = 1;
+    json::J *tr = field(j, "trust");
+    json::J d = json::J::O();
+    d.obj.emplace_back("subject", json::J::S("target"));
+    d.obj.emplace_back("decision", json::J::S("accepted"));
+    d.obj.emplace_back("reason", json::J::S("native hook contract, reviewed"));
+    d.obj.emplace_back("by", json::J::S("w08-test"));
+    tr->arr.push_back(std::move(d));
+  });
+  const b::ReplayReport tr = b::replay_bundle(trusted);
+  check(tr.ok, "a bundle with a recorded trust decision imports");
+  bool trusted_ok = false, dependent_denied = false;
+  for (const auto &st : tr.stages) {
+    if (st.id == "rewrite") trusted_ok = st.offline == b::Outcome::Trusted && st.authorized;
+    if (st.id == "rewrite2")
+      dependent_denied = !st.authorized && !b::may_authorize(st.offline);
+  }
+  check(trusted_ok, "a trusted claim is honoured only through its recorded decision");
+  check(dependent_denied,
+        "a dependent obligation is not satisfied by a trusted input");
+  check(!tr.fully_proved && tr.proved_obligations == 0,
+        "a trusted input never counts as a proved obligation");
+
   // Re-execution disabled: structural replay cannot claim proof.
   b::ReplayOptions structural;
   structural.reexecute = false;
@@ -514,15 +551,58 @@ static void test_malformed() {
   // A bundle that claims proof authorization for a sampled artifact.
   check_code(b::import_bundle(reserialise(text, [](json::J &j) {
                json::J *arts = field(j, "artifacts");
-               for (auto &a : arts->arr) {
+               for (auto &a : arts->arr)
                  if (field(a, "name")->s == "target") {
                    field(a, "outcome")->s = "sampled";
                    field(a, "authorized")->b = true;
                  }
-               }
+               json::J *stages = field(j, "stages");
+               for (auto &st : stages->arr)
+                 if (field(st, "id")->s == "rewrite") field(st, "outcome")->s = "sampled";
+               json::J *sum = field(j, "summary");
+               field(*sum, "proved")->i = 1;
+               field(*sum, "sampled")->i = 5;
              })),
              "bundle.unauthorized-claim",
              "authorization under a non-proving outcome is refused");
+
+  // A recorded order that schedules a consumer before its producer.
+  check_code(b::import_bundle(reserialise(text, [](json::J &j) {
+               json::J *order = field(j, "order");
+               order->arr.insert(order->arr.begin(), json::J::S("rewrite2"));
+             })),
+             "bundle.stage-graph",
+             "a non-topological recorded order is refused");
+
+  // A `trusted` claim with no recorded trust decision.
+  check_code(b::import_bundle(reserialise(text, [](json::J &j) {
+               json::J *arts = field(j, "artifacts");
+               for (auto &a : arts->arr)
+                 if (field(a, "name")->s == "target") field(a, "outcome")->s = "trusted";
+               json::J *stages = field(j, "stages");
+               for (auto &st : stages->arr)
+                 if (field(st, "id")->s == "rewrite") field(st, "outcome")->s = "trusted";
+               json::J *sum = field(j, "summary");
+               field(*sum, "proved")->i = 1;
+               field(*sum, "trusted")->i = 1;
+             })),
+             "bundle.untrusted-claim",
+             "a trusted claim without a recorded decision is refused");
+
+  // An artifact that claims a different outcome than its stage.
+  check_code(b::import_bundle(reserialise(text, [](json::J &j) {
+               json::J *arts = field(j, "artifacts");
+               for (auto &a : arts->arr)
+                 if (field(a, "name")->s == "target") {
+                   field(a, "outcome")->s = "trusted";
+                   field(a, "authorized")->b = true;
+                 }
+               json::J *sum = field(j, "summary");
+               field(*sum, "proved")->i = 1;
+               field(*sum, "trusted")->i = 1;
+             })),
+             "bundle.outcome-mismatch",
+             "an artifact whose outcome disagrees with its stage is refused");
 
   // A truncated certificate payload: the stage's witness no longer parses.
   const b::ImportResult good = b::import_bundle(text);
