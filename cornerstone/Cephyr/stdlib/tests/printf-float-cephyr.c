@@ -134,8 +134,8 @@ int main(void)
     if (!check_vsnprintf("0x1.8p+0|1.25", "%a|%.2f", 1.5, 1.25))
         return 7;
     errno = 0;
-    if (snprintf(text, sizeof text, "pre%Lf", 1.0L) >= 0 ||
-        errno != EINVAL || strcmp(text, "pre") != 0)
+    if (snprintf(text, sizeof text, "pre%Lf", 1.0L) != 11 ||
+        errno != 0 || strcmp(text, "pre1.000000") != 0)
         return 7;
 #endif
 

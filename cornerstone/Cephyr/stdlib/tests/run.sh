@@ -23,7 +23,7 @@ for arch in x86_64 aarch64 riscv64; do
     CEPHYR_LIBC_TARGET="$target" CEPHYR_LIBC_TARGET_FLAGS="$*" \
         "$root/build.sh" "$output"
 
-    for source in smoke io files general time multibyte nonlocal scanf wide-scanf wide-stream wide-string wide-printf-cephyr variadic-cephyr signals-cephyr system-failures strtofp-cephyr strtold printf-float-cephyr fenv-cephyr; do
+    for source in smoke io files general time multibyte nonlocal scanf wide-scanf wide-stream wide-string wide-printf-cephyr variadic-cephyr signals-cephyr system-failures strtofp-cephyr strtold printf-float-cephyr printf-long-double fenv-cephyr; do
         "$CC" "$@" -std=c11 -O2 -Wall -Wextra -Werror \
             -ffreestanding -fno-builtin -fno-stack-protector -nostdinc \
             -I "$root/include" -c "$root/tests/$source.c" -o "$output/test-$source.o"
@@ -68,6 +68,7 @@ for arch in x86_64 aarch64 riscv64; do
     run "$output/test-strtofp-cephyr"
     run "$output/test-strtold"
     run "$output/test-printf-float-cephyr"
+    run "$output/test-printf-long-double"
     run "$output/test-fenv-cephyr"
     if [ "$arch" != riscv64 ]; then
         run "$output/test-fenv-cephyr" xr

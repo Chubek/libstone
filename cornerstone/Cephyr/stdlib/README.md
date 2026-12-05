@@ -97,11 +97,12 @@ freestanding objects only; none of its runtime libraries are linked.
   `%ls`, the precision bounds the bytes converted, and `snprintf` still
   counts the complete result even if its output buffer is too small.
 - Narrow and wide formatted output support `%a`, `%e`, `%f`, `%g` and their
-  uppercase forms for `double` (including promoted `float`). `l` has no
-  effect. `wprintf`, `fwprintf`, `swprintf` and their `v` forms use the
+  uppercase forms for `double` (including promoted `float`); `l` has no
+  effect and `L` selects `long double`. `wprintf`, `fwprintf`, `swprintf` and
+  their `v` forms use the
   same rounding, flags and field layout as `printf`. `swprintf` counts wide
   characters; if the field and terminating null do not fit, it returns `-1`
-  with `EOVERFLOW`. Wide output with `L` reports `ENOSYS`.
+  with `EOVERFLOW`.
 - §7.21.6 formatted input (`scanf`, `fscanf`, `sscanf`, and their `v` forms)
   for `%d`, `%i`, `%u`, `%o`, `%x`, `%X`, `%c`, `%s`, `%[`, `%p`, `%n`,
   and `%%`. Includes field widths, assignment suppression, integer length
@@ -242,8 +243,12 @@ Omitted:
   `vsscanf` are compiled into the archive but declared only when the caller's
   `va_list` ABI is supported. Native Cephyr callers see
   `__CEPHYR_VARIADIC_IO_UNAVAILABLE` instead of an incompatible prototype.
-- `long double` conversions (`%Lf` and friends) in formatted output.
 - `gets` is correctly absent: C11 removed it.
+
+Narrow and wide floating output accept `L` for `aAeEfFgG` without
+narrowing to `double`. The bundled runtime decodes padded x87 on AMD64 and
+binary128 on AArch64 and RV64IM. This is a runtime feature, not a change to
+which native Cephyr call sequences the compiler can emit.
 
 ### §7.22 `<stdlib.h>` notes
 
@@ -272,7 +277,7 @@ This inventory is not a conformance claim. In particular:
 | §7.13 | The runtime contains `setjmp` and `longjmp`, but Cephyr still lacks the returns-twice call semantics required to expose these to native callers. |
 | §7.17 | [Atomics](../docs/C11_ATOMICS.md) are available as an integer and object-pointer subset on Linux AMD64 and AArch64. |
 | §7.26 | Threads are outside the advertised C11 conditional feature set: there is no thread runtime, no TLS, and `errno` is a process global. |
-| §§7.21.6, 7.29.2 | Narrow and wide formatted output still lack `long double` conversions. Wide `v` interfaces are declared for external callers and native AMD64 and RV64IM LP64 callers; AAPCS64 would require passing its `va_list` structure by value. |
+| §§7.21.6, 7.29.2 | The runtime supports narrow and wide `long double` conversions for ABI-compatible callers. Native Cephyr calls still depend on the target's variadic ABI, including the AMD64 unnamed-argument gap. Wide `v` interfaces are declared for external callers and native AMD64 and RV64IM LP64 callers; AAPCS64 would require passing its `va_list` structure by value. |
 
 ## Variadic ABI boundary
 

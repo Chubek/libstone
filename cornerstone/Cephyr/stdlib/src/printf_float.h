@@ -11,14 +11,16 @@ _Static_assert(__FLT_RADIX__ == 2 && __DBL_MANT_DIG__ == 53 &&
 
 /* The digits represent an unsigned significand, with `point` digits before
    the radix point. Missing digits on either end are implicitly zero. This
-   keeps storage bounded by binary64, not by the user-supplied precision. */
-enum { fp_digits = 768 };
+   keeps storage bounded by the bundled binary formats, not by precision. */
+/* For binary128, 2^113 * 5^16494 < 10^11564; x87 fits as well.
+   A finite integer in either format needs at most 4933 digits. */
+enum { fp_digits = 11600 };
 struct fp_output {
     char digits[fp_digits];
     int length;
     int point;
     size_t fraction;
-    char exponent[6];
+    char exponent[7];
     size_t exponent_length;
     char sign;
     int hex;
@@ -65,7 +67,7 @@ static int fp_round_up(char sign, int half, int odd)
 static void fp_exponent(struct fp_output *out, int exponent, char marker,
                         int minimum_digits)
 {
-    char reversed[4];
+    char reversed[5];
     int digits = 0;
     unsigned value = exponent < 0 ? (unsigned)-exponent : (unsigned)exponent;
     do {
@@ -113,9 +115,9 @@ static void fp_hex(struct fp_output *out, uint64_t mantissa, int exponent,
 
 #define CEPHYR_PRINTF_LIMB_BASE UINT32_C(1000000000)
 
-static void fp_multiply(uint32_t *limbs, unsigned *used, uint32_t factor)
+static void fp_multiply(uint32_t *limbs, unsigned *used, uint32_t factor, uint32_t initial)
 {
-    uint64_t carry = 0;
+    uint64_t carry = initial;
     for (unsigned i = 0; i < *used; ++i) {
         uint64_t product = (uint64_t)limbs[i] * factor + carry;
         limbs[i] = (uint32_t)(product % CEPHYR_PRINTF_LIMB_BASE);
@@ -125,27 +127,38 @@ static void fp_multiply(uint32_t *limbs, unsigned *used, uint32_t factor)
         limbs[(*used)++] = (uint32_t)carry;
 }
 
-static void fp_decimal_exact(struct fp_output *out, uint64_t mantissa, int power)
+static void fp_decimal_exact(struct fp_output *out, uint64_t high,
+                             uint64_t mantissa, int power)
 {
-    if (mantissa == 0) {
+    if (high == 0 && mantissa == 0) {
         out->digits[0] = '0';
         out->length = out->point = 1;
         return;
     }
 
-    /* m * 2^(-k) = m * 5^k / 10^k; for binary64 the numerator is less
-       than 2^53 * 5^1074 < 10^768. Integers need at most 309 digits. */
+    /* Convert the two-word significand without wide integer division,
+       which would require nonportable compiler runtime helpers. */
     uint32_t limbs[(fp_digits + 8) / 9];
     unsigned used = 0;
-    do {
-        limbs[used++] = (uint32_t)(mantissa % CEPHYR_PRINTF_LIMB_BASE);
-        mantissa /= CEPHYR_PRINTF_LIMB_BASE;
-    } while (mantissa != 0);
+    if (high == 0) {
+        do {
+            limbs[used++] = (uint32_t)(mantissa % CEPHYR_PRINTF_LIMB_BASE);
+            mantissa /= CEPHYR_PRINTF_LIMB_BASE;
+        } while (mantissa != 0);
+    } else {
+        limbs[used++] = 0;
+        for (unsigned i = 8; i != 0; --i) {
+            unsigned shift = ((i - 1) % 4) * 16;
+            uint64_t word = i > 4 ? high : mantissa;
+            fp_multiply(limbs, &used, UINT32_C(65536),
+                        (uint32_t)((word >> shift) & 65535));
+        }
+    }
     unsigned scale = power < 0 ? (unsigned)-power : 0;
     if (power < 0) {
         unsigned k = scale;
         while (k >= 12) {
-            fp_multiply(limbs, &used, 244140625); /* 5^12 */
+            fp_multiply(limbs, &used, 244140625, 0); /* 5^12 */
             k -= 12;
         }
         uint32_t tail = 1;
@@ -153,13 +166,13 @@ static void fp_decimal_exact(struct fp_output *out, uint64_t mantissa, int power
             tail *= 5;
             --k;
         }
-        fp_multiply(limbs, &used, tail);
+        fp_multiply(limbs, &used, tail, 0);
     } else {
         while (power >= 29) {
-            fp_multiply(limbs, &used, UINT32_C(1) << 29);
+            fp_multiply(limbs, &used, UINT32_C(1) << 29, 0);
             power -= 29;
         }
-        fp_multiply(limbs, &used, UINT32_C(1) << power);
+        fp_multiply(limbs, &used, UINT32_C(1) << power, 0);
     }
 
     unsigned top = 1;
@@ -213,12 +226,12 @@ static void fp_decimal_round(struct fp_output *out, int64_t keep)
     fp_trim(out);
 }
 
-static void fp_decimal(struct fp_output *out, uint64_t mantissa, int power,
-                       char conversion, int precision, int alternate)
+static void fp_decimal(struct fp_output *out, uint64_t high, uint64_t mantissa,
+                       int power, char conversion, int precision, int alternate)
 {
     int scientific = 0;
     int64_t p = precision < 0 ? 6 : precision;
-    fp_decimal_exact(out, mantissa, power);
+    fp_decimal_exact(out, high, mantissa, power);
     if (conversion == 'f' || conversion == 'F') {
         fp_decimal_round(out, out->point + p);
     } else if (conversion == 'e' || conversion == 'E') {
@@ -269,7 +282,100 @@ static void fp_prepare(struct fp_output *out, double value, char conversion,
     if (conversion == 'a' || conversion == 'A')
         fp_hex(out, mantissa, mantissa != 0 ? exponent : 0, precision);
     else
-        fp_decimal(out, mantissa, exponent - 52, conversion, precision, alternate);
+        fp_decimal(out, 0, mantissa, exponent - 52, conversion, precision, alternate);
+}
+
+static unsigned fp_extended_bit(uint64_t high, uint64_t low, int bit)
+{
+    if (bit < 0) return 0;
+    return (unsigned)((bit < 64 ? low >> bit : high >> (bit - 64)) & 1);
+}
+
+static void fp_extended_hex(struct fp_output *out, uint64_t high, uint64_t low,
+                            int fraction_bits, int exponent, int precision)
+{
+    const char *hex = out->uppercase ? "0123456789ABCDEF" : "0123456789abcdef";
+    const int full = (fraction_bits + 3) / 4;
+    unsigned chars[29];
+    chars[0] = fp_extended_bit(high, low, fraction_bits);
+    for (int i = 1; i <= full; ++i) {
+        chars[i] = 0;
+        for (int j = 0; j < 4; ++j)
+            chars[i] = 2 * chars[i] +
+                fp_extended_bit(high, low, fraction_bits - 4 * (i - 1) - 1 - j);
+    }
+    int keep = full;
+    if (precision >= 0 && precision < full) {
+        keep = precision;
+        int half = chars[keep + 1] < 8 ? -1 : chars[keep + 1] > 8;
+        int discarded = chars[keep + 1] != 0;
+        for (int i = keep + 2; i <= full; ++i)
+            if (chars[i] != 0) {
+                discarded = 1;
+                if (half == 0) half = 1;
+            }
+        if (discarded && fp_round_up(out->sign, half, (int)(chars[keep] & 1))) {
+            int i = keep;
+            while (chars[i] == 15) chars[i--] = 0;
+            ++chars[i];
+        }
+    }
+    for (int i = 0; i <= keep; ++i) out->digits[i] = hex[chars[i]];
+    out->length = keep + 1;
+    fp_trim(out);
+    out->point = 1;
+    out->fraction = precision < 0 ? (size_t)(out->length - 1) : (size_t)precision;
+    out->hex = 1;
+    fp_exponent(out, exponent, out->uppercase ? 'P' : 'p', 1);
+}
+
+static void fp_prepare_extended(struct fp_output *out, long double value,
+                                char conversion, int precision, int alternate,
+                                int plus, int blank)
+{
+    _Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ &&
+                   sizeof(long double) == 16 && __LDBL_MAX_EXP__ == 16384,
+                   "expected a bundled long double ABI");
+    uint64_t high = 0, low;
+    unsigned se;
+    int fraction_bits;
+    memcpy(&low, &value, sizeof(low));
+#if defined(__x86_64__)
+    _Static_assert(__LDBL_MANT_DIG__ == 64, "expected padded x87 extended");
+    uint16_t sign_exponent;
+    memcpy(&sign_exponent, (const unsigned char *)&value + 8, sizeof(sign_exponent));
+    se = sign_exponent;
+    fraction_bits = 63;
+#else
+    _Static_assert(__LDBL_MANT_DIG__ == 113, "expected IEEE binary128");
+    memcpy(&high, (const unsigned char *)&value + 8, sizeof(high));
+    se = (unsigned)(high >> 48);
+    high &= (UINT64_C(1) << 48) - 1;
+    fraction_bits = 112;
+#endif
+    const int raw = (int)(se & 0x7fff);
+    out->sign = se >> 15 ? '-' : plus ? '+' : blank ? ' ' : '\0';
+    out->uppercase = conversion == 'A' || conversion == 'E' ||
+                     conversion == 'F' || conversion == 'G';
+    if (raw == 0x7fff) {
+#if defined(__x86_64__)
+        low &= (UINT64_C(1) << 63) - 1; /* exclude the explicit integer bit */
+#endif
+        const char *name = (high || low) ? (out->uppercase ? "NAN" : "nan")
+                                         : (out->uppercase ? "INF" : "inf");
+        memcpy(out->digits, name, 3);
+        out->length = out->point = 3;
+        out->special = 1;
+        return;
+    }
+#if !defined(__x86_64__)
+    if (raw != 0) high |= UINT64_C(1) << 48;
+#endif
+    int exponent = (raw != 0 ? raw : 1) - 16383;
+    if (conversion == 'a' || conversion == 'A')
+        fp_extended_hex(out, high, low, fraction_bits, (high || low) ? exponent : 0, precision);
+    else
+        fp_decimal(out, high, low, exponent - fraction_bits, conversion, precision, alternate);
 }
 
 #endif

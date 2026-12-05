@@ -328,8 +328,13 @@ width:;
         break;
     case L'a': case L'A': case L'e': case L'E':
     case L'f': case L'F': case L'g': case L'G':
-        if (length == BIG_L)
-            return fail(ENOSYS);
+        if (length == BIG_L) {
+            struct fp_sink fp = {sink, fp_wide_reserve, fp_wide_write, fp_wide_repeat};
+            return __cephyr_printf_extended(&fp, va_arg(*args, long double), (char)*format,
+                                            field.flags & ALT, field.flags & PLUS,
+                                            field.flags & SPACE, field.flags & LEFT,
+                                            field.flags & ZERO, field.width, field.precision);
+        }
         if (length == DEFAULT || length == L) {
             struct fp_sink fp = {sink, fp_wide_reserve, fp_wide_write, fp_wide_repeat};
             return __cephyr_printf_float(&fp, va_arg(*args, double), (char)*format,

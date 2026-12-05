@@ -113,7 +113,7 @@ int main(void)
                    42, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, promoted, 9) == 24);
     CHECK(wcscmp(buffer, L"42 1 2 3 4 5 6 7 8 1.5 9") == 0);
 #ifndef __CEPHYR__
-    CHECK(swprintf(buffer, 80, L"%La", 1.0L) < 0 && errno == ENOSYS);
+    CHECK(swprintf(buffer, 80, L"%La", 1.0L) == 6 && wcscmp(buffer, L"0x1p+0") == 0);
 #endif
 
     FILE *file = tmpfile();

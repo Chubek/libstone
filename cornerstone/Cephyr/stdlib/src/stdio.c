@@ -320,34 +320,48 @@ static int emit_float_digits(const struct fp_sink *sink,
     return sink->repeat(sink->context, '0', count);
 }
 
+static int emit_prepared_float(const struct fp_sink *sink, struct fp_output *prepared,
+                               int alternate, int left, int zero, int width)
+{
+    size_t whole = prepared->point > 0 ? (size_t)prepared->point : 1;
+    int point = !prepared->special && (alternate || prepared->fraction != 0);
+    size_t total = (prepared->sign != '\0') + (prepared->hex ? 2 : 0) + whole +
+                   point + prepared->fraction + prepared->exponent_length;
+    size_t padding = field_padding(total, width);
+    void *ctx = sink->context;
+    int zero_pad = zero && !left && !prepared->special;
+    if (sink->reserve(ctx, total + padding) < 0 ||
+        (!left && !zero_pad && sink->repeat(ctx, ' ', padding) < 0) ||
+        (prepared->sign && sink->write(ctx, &prepared->sign, 1) < 0) ||
+        (prepared->hex && sink->write(ctx, prepared->uppercase ? "0X" : "0x", 2) < 0) ||
+        (zero_pad && sink->repeat(ctx, '0', padding) < 0))
+        return -1;
+
+    int status = prepared->point <= 0 ? sink->write(ctx, "0", 1)
+                                : emit_float_digits(sink, prepared, 0, whole);
+    if (status < 0 || (point && sink->write(ctx, ".", 1) < 0) ||
+        emit_float_digits(sink, prepared, prepared->point, prepared->fraction) < 0 ||
+        (prepared->exponent_length && sink->write(ctx, prepared->exponent, prepared->exponent_length) < 0))
+        return -1;
+    return left ? sink->repeat(ctx, ' ', padding) : 0;
+}
+
 int __cephyr_printf_float(const struct fp_sink *sink, double value, char conversion,
                           int alternate, int plus, int blank, int left, int zero,
                           int width, int precision)
 {
     struct fp_output out = {0};
     fp_prepare(&out, value, conversion, precision, alternate, plus, blank);
+    return emit_prepared_float(sink, &out, alternate, left, zero, width);
+}
 
-    size_t whole = out.point > 0 ? (size_t)out.point : 1;
-    int point = !out.special && (alternate || out.fraction != 0);
-    size_t total = (out.sign != '\0') + (out.hex ? 2 : 0) + whole +
-                   point + out.fraction + out.exponent_length;
-    size_t padding = field_padding(total, width);
-    void *ctx = sink->context;
-    int zero_pad = zero && !left && !out.special;
-    if (sink->reserve(ctx, total + padding) < 0 ||
-        (!left && !zero_pad && sink->repeat(ctx, ' ', padding) < 0) ||
-        (out.sign && sink->write(ctx, &out.sign, 1) < 0) ||
-        (out.hex && sink->write(ctx, out.uppercase ? "0X" : "0x", 2) < 0) ||
-        (zero_pad && sink->repeat(ctx, '0', padding) < 0))
-        return -1;
-
-    int status = out.point <= 0 ? sink->write(ctx, "0", 1)
-                                : emit_float_digits(sink, &out, 0, whole);
-    if (status < 0 || (point && sink->write(ctx, ".", 1) < 0) ||
-        emit_float_digits(sink, &out, out.point, out.fraction) < 0 ||
-        (out.exponent_length && sink->write(ctx, out.exponent, out.exponent_length) < 0))
-        return -1;
-    return left ? sink->repeat(ctx, ' ', padding) : 0;
+int __cephyr_printf_extended(const struct fp_sink *sink, long double value,
+                             char conversion, int alternate, int plus, int blank,
+                             int left, int zero, int width, int precision)
+{
+    struct fp_output out = {0};
+    fp_prepare_extended(&out, value, conversion, precision, alternate, plus, blank);
+    return emit_prepared_float(sink, &out, alternate, left, zero, width);
 }
 
 enum length_modifier {
@@ -356,6 +370,7 @@ enum length_modifier {
     LENGTH_H,
     LENGTH_L,
     LENGTH_LL,
+    LENGTH_BIG_L,
     LENGTH_J,
     LENGTH_Z,
     LENGTH_T
@@ -509,6 +524,9 @@ static int format_to_sink(struct output_sink *sink, const char *format,
                 ++format;
                 length = LENGTH_LL;
             }
+        } else if (*format == 'L') {
+            ++format;
+            length = LENGTH_BIG_L;
         } else if (*format == 'j') {
             ++format;
             length = LENGTH_J;
@@ -523,6 +541,12 @@ static int format_to_sink(struct output_sink *sink, const char *format,
         conversion = *format;
         if (conversion != '\0')
             ++format;
+        const int is_float = conversion != '\0' && strchr("aAeEfFgG", conversion) != NULL;
+        if (length == LENGTH_BIG_L && !is_float) {
+            sink->failed = 1;
+            errno = EINVAL;
+            break;
+        }
         if (conversion == 'd' || conversion == 'i') {
             long long value = read_signed(&args, length);
             emit_integer(sink, signed_magnitude(value), value < 0, 10, 0, 0,
@@ -535,15 +559,15 @@ static int format_to_sink(struct output_sink *sink, const char *format,
             emit_integer(sink, read_unsigned(&args, length), 0, base,
                          conversion == 'X', alternate, 0, 0, left, zero,
                          width, precision);
-        } else if ((length == LENGTH_DEFAULT || length == LENGTH_L) &&
-                   (conversion == 'a' || conversion == 'A' ||
-                    conversion == 'e' || conversion == 'E' ||
-                    conversion == 'f' || conversion == 'F' ||
-                    conversion == 'g' || conversion == 'G')) {
-            /* l is a no-op for these conversions; L remains unsupported. */
+        } else if (is_float &&
+                   (length == LENGTH_DEFAULT || length == LENGTH_L || length == LENGTH_BIG_L)) {
             struct fp_sink fp = {sink, fp_byte_reserve, fp_byte_write, fp_byte_repeat};
-            __cephyr_printf_float(&fp, va_arg(args, double), conversion, alternate,
-                                  plus, blank, left, zero, width, precision);
+            if (length == LENGTH_BIG_L)
+                __cephyr_printf_extended(&fp, va_arg(args, long double), conversion, alternate,
+                                         plus, blank, left, zero, width, precision);
+            else
+                __cephyr_printf_float(&fp, va_arg(args, double), conversion, alternate,
+                                      plus, blank, left, zero, width, precision);
         } else if (conversion == 'p' && length == LENGTH_DEFAULT) {
             uintptr_t pointer = (uintptr_t)va_arg(args, void *);
             emit_integer(sink, pointer, 0, 16, 0, 2, 0, 0, left, zero, width,

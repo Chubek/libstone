@@ -16,4 +16,8 @@ int __cephyr_printf_float(const struct fp_sink *sink, double value, char convers
                           int alternate, int plus, int blank, int left, int zero,
                           int width, int precision);
 
+int __cephyr_printf_extended(const struct fp_sink *sink, long double value,
+                             char conversion, int alternate, int plus, int blank,
+                             int left, int zero, int width, int precision);
+
 #endif
