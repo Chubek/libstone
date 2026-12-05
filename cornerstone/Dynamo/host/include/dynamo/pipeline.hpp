@@ -24,6 +24,7 @@
 #include <functional>
 #include <array>
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -292,6 +293,51 @@ inline constexpr const char *kPolynomialScheme = "modular-polynomial-v1";
 inline constexpr unsigned kMaxDomainBits = 20;  // exhaustive-replay bound
 inline constexpr unsigned kMaxDomainVars = 4;
 
+// --------------------------------------------------------------------------
+// W04 ADDITIVE -- replay-scheme selection and the symbolic budgets.
+//
+// The three replay schemes have DIFFERENT competence. `Auto` is the historical
+// dispatcher: it reproduces exactly the choice `ReplayCertificate::to_json`
+// has always made, so every existing caller is unaffected. The other values
+// force one scheme on identical terms so the schemes can be cross-checked
+// against each other and against exhaustive enumeration (host/tests/
+// replay_crosscheck_test.cpp). Forcing a scheme can only ever make a replay
+// MORE conservative: an inapplicable scheme refuses.
+//
+// The decision rule, in full:
+//   1. If `width * |vars| <= kMaxDomainBits` (20), the domain is small enough
+//      to enumerate, so `Exhaustive` is chosen.
+//   2. Otherwise, if BOTH terms are modular-affine (`accumulate_affine`),
+//      `Affine` is chosen. Affine is O(size of term) and exact mod 2^width.
+//   3. Otherwise `Polynomial` is chosen. It is the only scheme that can decide
+//      non-linear terms (degree <= 16) too wide to enumerate.
+// A term that is neither is still labelled `Polynomial` and then REFUSED by
+// the expander ("unsupported polynomial operation"); it is never verified.
+// --------------------------------------------------------------------------
+enum class Scheme { Auto, Exhaustive, Affine, Polynomial };
+
+inline constexpr unsigned kMaxPolynomialWork = 65536;   // add+expand steps
+inline constexpr unsigned kMaxPolynomialTerms = 512;    // monomials per side
+inline constexpr unsigned kMaxPolynomialDegree = 16;    // total degree
+inline constexpr unsigned kMaxPolynomialDepth = 128;    // expansion recursion
+
+inline const char *scheme_name(Scheme s) {
+  switch (s) {
+  case Scheme::Exhaustive: return kReplayScheme;
+  case Scheme::Affine: return kAffineScheme;
+  case Scheme::Polynomial: return kPolynomialScheme;
+  case Scheme::Auto: break;
+  }
+  return "auto";
+}
+inline std::optional<Scheme> scheme_from_name(std::string_view s) {
+  if (s == kReplayScheme) return Scheme::Exhaustive;
+  if (s == kAffineScheme) return Scheme::Affine;
+  if (s == kPolynomialScheme) return Scheme::Polynomial;
+  if (s == "auto") return Scheme::Auto;
+  return std::nullopt;
+}
+
 namespace detail {
 // Strict semantic-version parsing: exactly `digits.digits.digits`. Version::parse
 // accepts trailing garbage ("1.0.0junk" -> 1.0.0), which is not acceptable for a
@@ -365,13 +411,24 @@ struct Obligation {
 inline constexpr char kNativeBodyType[] = "x86-64-sysv-u32-body";
 inline constexpr char kNativeEquivalence[] = "x86-64-sysv-u32-equivalence";
 
-enum class ReplayStatus { Verified, Rejected, Unsupported };
+// W04 ADDITIVE: `Unknown` is appended (existing enumerator values and every
+// `verified()` call are unchanged). It exists because budget exhaustion and an
+// over-large domain are NOT refutations: they decide nothing. Reporting them as
+// `Rejected` invited a caller to read "rejected" as "disproved". They are
+// `Unknown`, and `Unknown` is never `Verified` (docs/06-verification.md 6.2).
+enum class ReplayStatus { Verified, Rejected, Unsupported, Unknown };
 
 struct ReplayResult {
   ReplayStatus status = ReplayStatus::Rejected;
   std::string reason;
   EntityId replay_hash = 0;
   std::size_t assignments = 0;
+  // W04 ADDITIVE: stable refusal class so a caller can switch on it instead of
+  // matching English. Values used here: "malformed", "mismatch", "effectful",
+  // "trapped", "undefined", "counterexample", "disproved", "unsupported",
+  // "unsupported_scheme", "budget_exhausted", "domain_too_large", "proved".
+  // Empty when the producer of the result did not classify it.
+  std::string code;
   bool verified() const { return status == ReplayStatus::Verified; }
 };
 
@@ -455,31 +512,59 @@ inline bool accumulate_affine(const SemExpr &e, unsigned width,
                            scale * static_cast<std::uint64_t>(factor.imm), out);
 }
 
+// W04 ADDITIVE: the dispatcher, as a testable function. This is exactly the
+// rule documented above `enum class Scheme`, and it is what
+// `ReplayCertificate::to_json()` calls when the producer did not force a
+// scheme. It decides ONLY which scheme is attempted; `replay()` still decides
+// the verdict, and a scheme that cannot analyse the term refuses.
+inline Scheme select_scheme(const Domain &domain, const SemExpr &lhs,
+                            const SemExpr &rhs) {
+  if ((unsigned long long)domain.width * domain.variables.size() <=
+      (unsigned long long)kMaxDomainBits)
+    return Scheme::Exhaustive;
+  Coefficients scratch;
+  if (accumulate_affine(lhs, domain.width, 1, scratch) &&
+      accumulate_affine(rhs, domain.width, 1, scratch))
+    return Scheme::Affine;
+  return Scheme::Polynomial;
+}
+
 // Each exponent occupies the slot of its variable in the checked domain.
 using Powers = std::array<unsigned, kMaxDomainVars>;
 using Polynomial = std::map<Powers, std::uint64_t>;
 
 struct PolynomialReplay {
   const Domain &domain;
-  unsigned remaining = 65536;
+  unsigned remaining = kMaxPolynomialWork;
   std::string error{};
+  // W04 ADDITIVE: "unsupported" | "budget_exhausted". Lets `replay()` report an
+  // exhausted budget as Unknown (never Verified) instead of mislabelling it a
+  // refutation.
+  std::string error_code{};
 
-  bool refuse(const char *reason) {
+  bool refuse(const char *reason, const char *code = "unsupported") {
     error = reason;
+    error_code = code;
     return false;
   }
 
   bool add(Polynomial &out, const Powers &key, std::uint64_t value) {
-    if (!remaining) return refuse("polynomial work limit exceeded");
+    if (!remaining) return refuse("polynomial work limit exceeded", "budget_exhausted");
     --remaining;
     auto &coefficient = out[key];
     coefficient = (coefficient + value) & mask_of(domain.width);
     if (!coefficient) out.erase(key);
-    return out.size() <= 512 || refuse("polynomial term limit exceeded");
+    return out.size() <= kMaxPolynomialTerms ||
+           refuse("polynomial term limit exceeded", "budget_exhausted");
   }
 
   bool expand(const SemExpr &e, Polynomial &out, unsigned depth = 0) {
-    if (depth > 128 || !remaining) return refuse("polynomial expansion limit exceeded");
+    // Two different budgets: a too-deep term and an exhausted work counter.
+    // They must not be confused in the reported class (W04).
+    if (depth > kMaxPolynomialDepth)
+      return refuse("polynomial expansion limit exceeded", "budget_exhausted");
+    if (!remaining)
+      return refuse("polynomial work limit exceeded", "budget_exhausted");
     --remaining;
     if (e.width != domain.width) return refuse("mixed polynomial widths");
     if (e.op == Op::Const && e.args.empty())
@@ -512,7 +597,8 @@ struct PolynomialReplay {
           product[i] = a[i] + b[i];
           degree += product[i];
         }
-        if (degree > 16) return refuse("polynomial degree limit exceeded");
+        if (degree > kMaxPolynomialDegree)
+          return refuse("polynomial degree limit exceeded", "budget_exhausted");
         if (!add(out, product, x * y)) return false;
       }
     }
@@ -553,14 +639,21 @@ inline bool canonical_term(std::string_view text, std::string &out,
 // Replays the witness. This is the ONLY authorization authority in the file.
 // Any structural problem, any mismatch, or any counterexample => Rejected.
 // Anything outside the supported fragment => Unsupported (never Verified).
+// An exhausted symbolic budget or a domain above the exhaustive bound decides
+// nothing => Unknown (never Verified, docs/06-verification.md 6.2).
 inline ReplayResult replay(const ReplayRequest &req) {
   ReplayResult rr;
   rr.status = ReplayStatus::Rejected;
   auto reject = [&](std::string m) { rr.reason = std::move(m); return rr; };
-  auto unsupported = [&](std::string m) {
-    rr.status = ReplayStatus::Unsupported;
+  // W04 ADDITIVE: a refusal with an explicit, machine-readable class.
+  auto refuse_as = [&](std::string m, const char *code, ReplayStatus st) {
     rr.reason = std::move(m);
+    rr.code = code;
+    rr.status = st;
     return rr;
+  };
+  auto unsupported = [&](std::string m) {
+    return refuse_as(std::move(m), "unsupported", ReplayStatus::Unsupported);
   };
 
   if (req.obligation_id.empty()) return reject("replay request names no obligation");
@@ -579,44 +672,55 @@ inline ReplayResult replay(const ReplayRequest &req) {
   try {
     doc = json::parse(req.certificate_json);
   } catch (const std::exception &e) {
-    return reject(std::string("malformed certificate JSON: ") + e.what());
-  } catch (...) { return reject("malformed certificate JSON"); }
-  if (doc.k != json::J::K::Obj) return reject("certificate is not a JSON object");
+    // A malformed certificate is not a verdict about the identity: it is a
+    // refusal. It is Rejected (never Verified) and carries the class
+    // "malformed" so a caller can tell it from a counterexample.
+    return refuse_as(std::string("malformed certificate JSON: ") + e.what(),
+                     "malformed", ReplayStatus::Rejected);
+  } catch (...) {
+    return refuse_as("malformed certificate JSON", "malformed", ReplayStatus::Rejected);
+  }
+  if (doc.k != json::J::K::Obj)
+    return refuse_as("certificate is not a JSON object", "malformed",
+                     ReplayStatus::Rejected);
+
+  // From here on the default refusal class is "malformed": every remaining
+  // check is a shape/consistency check on a document that already parsed.
+  rr.code = "malformed";
 
   std::string why, proto;
   if (!field_str(doc, "protocol", proto, why)) return reject(why);
-  if (proto != kCertificateProtocol) {
-    rr.status = ReplayStatus::Unsupported;
-    return reject("unsupported certificate protocol '" + proto + "' (expected " +
-                  std::string(kCertificateProtocol) + ")");
-  }
+  if (proto != kCertificateProtocol)
+    return unsupported("unsupported certificate protocol '" + proto + "' (expected " +
+                       std::string(kCertificateProtocol) + ")");
   std::string vs;
   if (!field_str(doc, "version", vs, why)) return reject(why);
   Version ver;
   if (!detail::parse_version_strict(vs, ver))
     return reject("malformed certificate version '" + vs + "'");
-  if (ver.major != kPipelineVersion.major || ver.minor != kPipelineVersion.minor) {
-    rr.status = ReplayStatus::Unsupported;
-    return reject("unsupported certificate version '" + vs + "'");
-  }
+  if (ver.major != kPipelineVersion.major || ver.minor != kPipelineVersion.minor)
+    return unsupported("unsupported certificate version '" + vs + "'");
 
   std::string ob, kind, verdict;
   if (!field_str(doc, "obligation", ob, why)) return reject(why);
   if (!field_str(doc, "kind", kind, why)) return reject(why);
   if (ob.empty()) return reject("certificate authorizes no obligation");
   if (ob != req.obligation_id)
-    return reject("obligation mismatch: certificate authorizes '" + ob +
-                  "' but the stage requires '" + req.obligation_id + "'");
+    return refuse_as("obligation mismatch: certificate authorizes '" + ob +
+                         "' but the stage requires '" + req.obligation_id + "'",
+                     "mismatch", ReplayStatus::Rejected);
   if (kind != req.kind)
-    return reject("obligation kind mismatch: certificate is '" + kind +
-                  "', stage requires '" + req.kind + "'");
+    return refuse_as("obligation kind mismatch: certificate is '" + kind +
+                         "', stage requires '" + req.kind + "'",
+                     "mismatch", ReplayStatus::Rejected);
   const json::J *sh = doc.get("source_hash");
   const json::J *th = doc.get("target_hash");
   if (!sh || sh->k != json::J::K::Int || !th || th->k != json::J::K::Int)
     return reject("certificate source_hash/target_hash missing or not integers");
   if ((EntityId)sh->i != req.source_hash || (EntityId)th->i != req.target_hash)
-    return reject("certificate hashes do not match the artifacts this stage actually "
-                  "consumed/produced (stale, tampered or unrelated certificate)");
+    return refuse_as("certificate hashes do not match the artifacts this stage actually "
+                     "consumed/produced (stale, tampered or unrelated certificate)",
+                     "mismatch", ReplayStatus::Rejected);
   if (!field_str(doc, "verdict", verdict, why)) return reject(why);
   auto v = verdict_from_string(verdict);
   if (!v) return reject("unknown certificate verdict '" + verdict + "'");
@@ -643,11 +747,17 @@ inline ReplayResult replay(const ReplayRequest &req) {
     cd.variables.push_back(x.s);
   }
   std::string dwhy;
-  if (!cd.well_formed(dwhy)) return reject(dwhy);
+  if (!cd.well_formed(dwhy))
+    return refuse_as(dwhy,
+                     cd.variables.size() > kMaxDomainVars ? "domain_too_large"
+                                                         : "malformed",
+                     cd.variables.size() > kMaxDomainVars ? ReplayStatus::Unknown
+                                                         : ReplayStatus::Rejected);
   if (cd != req.domain)
-    return reject("certificate domain '" + cd.canonical() +
-                  "' does not exactly cover the obligation domain '" +
-                  req.domain.canonical() + "'");
+    return refuse_as("certificate domain '" + cd.canonical() +
+                         "' does not exactly cover the obligation domain '" +
+                         req.domain.canonical() + "'",
+                     "mismatch", ReplayStatus::Rejected);
 
   // Witness.
   const json::J *rep = doc.get("replay");
@@ -656,11 +766,9 @@ inline ReplayResult replay(const ReplayRequest &req) {
                   "is not a proof)");
   std::string scheme;
   if (!field_str(*rep, "scheme", scheme, why)) return reject(why);
-  if (scheme != kReplayScheme && scheme != kAffineScheme && scheme != kPolynomialScheme) {
-    rr.status = ReplayStatus::Unsupported;
-    return reject("unsupported replay scheme '" + scheme +
-                  "' (no trusted-assumption scheme exists)");
-  }
+  if (!scheme_from_name(scheme) || scheme == "auto")
+    return unsupported("unsupported replay scheme '" + scheme +
+                       "' (no trusted-assumption scheme exists)");
   std::string lhs_s, rhs_s;
   if (!field_str(*rep, "lhs", lhs_s, why)) return reject(why);
   if (!field_str(*rep, "rhs", rhs_s, why)) return reject(why);
@@ -672,7 +780,8 @@ inline ReplayResult replay(const ReplayRequest &req) {
     return reject(std::string("malformed rhs witness: ") + e.what());
   } catch (...) { return reject("malformed rhs witness"); }
   std::string pwhy;
-  if (!pure_term(lhs, pwhy) || !pure_term(rhs, pwhy)) return reject(pwhy);
+  if (!pure_term(lhs, pwhy) || !pure_term(rhs, pwhy))
+    return refuse_as(pwhy, "effectful", ReplayStatus::Rejected);
 
   // The declared domain width must bind EVERY occurrence of a variable, not
   // only its first occurrence: a wider nested occurrence would otherwise be
@@ -734,9 +843,18 @@ inline ReplayResult replay(const ReplayRequest &req) {
   if (scheme == kPolynomialScheme) {
     PolynomialReplay replay{cd};
     Polynomial source, target;
-    if (!replay.expand(lhs, source) || !replay.expand(rhs, target))
-      return reject(replay.error);
-    if (source != target) return reject("modular polynomial coefficients differ");
+    if (!replay.expand(lhs, source) || !replay.expand(rhs, target)) {
+      // An exhausted budget decides nothing; say so in the reason too, so the
+      // class survives into a stage diagnostic.
+      const bool budget = replay.error_code == "budget_exhausted";
+      return refuse_as(budget ? "budget_exhausted: " + replay.error : replay.error,
+                       replay.error_code.empty() ? "unsupported_scheme"
+                                                 : replay.error_code.c_str(),
+                       budget ? ReplayStatus::Unknown : ReplayStatus::Unsupported);
+    }
+    if (source != target)
+      return refuse_as("modular polynomial coefficients differ", "disproved",
+                       ReplayStatus::Rejected);
     rr.status = ReplayStatus::Verified;
     rr.reason = "equal modular polynomial coefficients over " + cd.canonical();
     rr.replay_hash = stable_id(rr.reason + "|" + lhs_c + "|" + rhs_c);
@@ -747,8 +865,11 @@ inline ReplayResult replay(const ReplayRequest &req) {
     Coefficients difference;
     if (!accumulate_affine(lhs, cd.width, 1, difference) ||
         !accumulate_affine(rhs, cd.width, std::uint64_t(-1), difference))
-      return reject("unsupported modular affine witness");
-    if (!difference.empty()) return reject("modular affine coefficients differ");
+      return refuse_as("unsupported modular affine witness", "unsupported_scheme",
+                       ReplayStatus::Unsupported);
+    if (!difference.empty())
+      return refuse_as("modular affine coefficients differ", "disproved",
+                       ReplayStatus::Rejected);
     rr.status = ReplayStatus::Verified;
     rr.reason = "equal modular affine coefficients over " + cd.canonical();
     rr.replay_hash = stable_id(rr.reason + "|" + lhs_c + "|" + rhs_c);
@@ -770,7 +891,17 @@ inline ReplayResult replay(const ReplayRequest &req) {
              term == expr_to_sexp(e_bin(Op::Add, zero, x));
     };
     if (k != 1 || !identity(lhs_c) || !identity(rhs_c))
-      return reject("outside symbolic identity subset and exhaustive-replay bound");
+      // The domain is too large to enumerate and the term is not the one
+      // symbolic identity exhaustive replay knows: this decides NOTHING.
+      // `Unknown`, never `Verified` (docs/06-verification.md 6.2).
+      return refuse_as("domain_too_large: exhaustive replay is bounded at "
+                       "kMaxDomainBits=" + std::to_string(kMaxDomainBits) +
+                           " bits over " + std::to_string(k) + " variable(s) (w" +
+                           std::to_string(wbits) + " * " + std::to_string(k) + " = " +
+                           std::to_string((unsigned long long)wbits * k) +
+                           "); the witness is neither affine nor polynomial and is "
+                           "not the symbolic add-zero identity",
+                       "domain_too_large", ReplayStatus::Unknown);
     rr.status = ReplayStatus::Verified;
     rr.reason = "symbolic modular add-zero identity";
     rr.replay_hash = stable_id(rr.reason + "|" + lhs_c + "|" + rhs_c);
@@ -792,12 +923,17 @@ inline ReplayResult replay(const ReplayRequest &req) {
     EvalResult r1 = eval(lhs, env, s1, nullptr, 0);
     EvalResult r2 = eval(rhs, env, s2, nullptr, 0);
     if (s1.trapped || s2.trapped)
-      return reject("witness traps during replay; a trapping term is not a total "
-                    "equivalence");
+      return refuse_as("witness traps during replay; a trapping term is not a total "
+                       "equivalence",
+                       "trapped", ReplayStatus::Rejected);
     if (s1.budget_exhausted || s2.budget_exhausted)
-      return reject("witness exceeded the replay budget; unknown is not a proof");
+      return refuse_as("budget_exhausted: witness exceeded the replay budget; "
+                       "unknown is not a proof",
+                       "budget_exhausted", ReplayStatus::Unknown);
     if (!r1.defined || !r2.defined)
-      return reject("witness is undefined for a domain input (undefined is not a proof)");
+      return refuse_as("witness is undefined for a domain input (undefined is not a "
+                       "proof)",
+                       "undefined", ReplayStatus::Rejected);
     const std::uint64_t b1 = r1.value.bits & mask_of(r1.value.width);
     const std::uint64_t b2 = r2.value.bits & mask_of(r2.value.width);
     if (b1 != b2) {
@@ -805,8 +941,9 @@ inline ReplayResult replay(const ReplayRequest &req) {
       for (unsigned i = 0; i < k; ++i)
         asg += std::string(i ? ", " : "") + names[i] + "=" +
                std::to_string(env[names[i]].bits);
-      return reject("replay found a counterexample (" + asg + "): lhs=" +
-                    std::to_string(b1) + " rhs=" + std::to_string(b2));
+      return refuse_as("replay found a counterexample (" + asg + "): lhs=" +
+                           std::to_string(b1) + " rhs=" + std::to_string(b2),
+                       "counterexample", ReplayStatus::Rejected);
     }
   }
   rr.status = ReplayStatus::Verified;
@@ -1475,22 +1612,34 @@ inline bool decode_native_body(std::string_view payload,
   return true;
 }
 
+inline ReplayResult replay_outcome(ReplayStatus status, std::string reason,
+                                   const char *code = "") {
+  ReplayResult r;
+  r.status = status;
+  r.reason = std::move(reason);
+  r.code = code;
+  return r;
+}
+
 inline ReplayResult verify_native_bodies(std::string_view source, std::string_view target) {
   std::vector<std::uint8_t> source_body, target_body;
   if (!decode_native_body(source, source_body))
-    return {ReplayStatus::Rejected, "source is not a canonical native body payload"};
+    return replay_outcome(ReplayStatus::Rejected,
+                          "source is not a canonical native body payload", "malformed");
   if (!decode_native_body(target, target_body))
-    return {ReplayStatus::Rejected, "target is not a canonical native body payload"};
+    return replay_outcome(ReplayStatus::Rejected,
+                          "target is not a canonical native body payload", "malformed");
   const auto result = payload_verification::verify_x86_64_sysv_u32(source_body, target_body);
   switch (result.verdict) {
   case payload_verification::Verdict::proved:
-    return {ReplayStatus::Verified, result.reason};
+    return replay_outcome(ReplayStatus::Verified, result.reason, "proved");
   case payload_verification::Verdict::disproved:
-    return {ReplayStatus::Rejected, result.reason};
+    return replay_outcome(ReplayStatus::Rejected, result.reason, "counterexample");
   case payload_verification::Verdict::unknown:
-    return {ReplayStatus::Unsupported, result.reason};
+    return replay_outcome(ReplayStatus::Unsupported, result.reason, "unsupported");
   }
-  return {ReplayStatus::Unsupported, "unrecognized native verification verdict"};
+  return replay_outcome(ReplayStatus::Unsupported,
+                        "unrecognized native verification verdict", "unsupported");
 }
 } // namespace detail
 
@@ -1526,6 +1675,12 @@ struct ReplayCertificate {
   std::string solver = "exhaustive-bitvector";
   std::vector<std::string> rules;
   Domain domain;
+  // W04 ADDITIVE: the forcing hook. `Auto` reproduces the historical
+  // dispatcher byte-for-byte (see auth::select_scheme); any other value makes
+  // this producer emit that exact scheme, which is how the test suite forces
+  // each scheme on identical terms. It cannot make a replay more permissive:
+  // an inapplicable scheme refuses, and replay() still decides the verdict.
+  Scheme scheme = Scheme::Auto;
   std::string evidence() const {
     return evidence_digest(obligation, kind, source_hash, target_hash,
                            std::string(to_string(verdict)), rules, domain);
@@ -1550,14 +1705,17 @@ struct ReplayCertificate {
     d.obj.emplace_back("variables", std::move(v));
     j.obj.emplace_back("domain", std::move(d));
     json::J r = json::J::O();
-    const char *scheme = kReplayScheme;
-    if (domain.width * domain.variables.size() > kMaxDomainBits) {
-      auth::Coefficients scratch;
-      scheme = auth::accumulate_affine(sexp_to_expr(lhs), domain.width, 1, scratch) &&
-               auth::accumulate_affine(sexp_to_expr(rhs), domain.width, 1, scratch)
-                   ? kAffineScheme : kPolynomialScheme;
+    const char *scheme_text = kReplayScheme;
+    if (scheme != Scheme::Auto) {
+      scheme_text = scheme_name(scheme);
+    } else if (domain.width * domain.variables.size() > kMaxDomainBits) {
+      // Historical parse condition: the terms are only converted when the
+      // domain is too large to enumerate, so a malformed term at a small
+      // domain still produces the same document it always produced.
+      scheme_text = scheme_name(auth::select_scheme(
+          domain, sexp_to_expr(lhs), sexp_to_expr(rhs)));
     }
-    r.obj.emplace_back("scheme", json::J::S(scheme));
+    r.obj.emplace_back("scheme", json::J::S(scheme_text));
     r.obj.emplace_back("lhs", json::J::S(lhs));
     r.obj.emplace_back("rhs", json::J::S(rhs));
     j.obj.emplace_back("replay", std::move(r));

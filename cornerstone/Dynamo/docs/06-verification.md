@@ -72,6 +72,84 @@ as such: it is a declared input to a proof, not a discharged obligation. This
 is the same discipline as `novostone/PCC`, which explicitly does not claim an
 artifact is proved merely because code was emitted.
 
+### 6.2.1 Replay schemes, their budgets, and refusal classes
+
+`a10::strict::auth::replay` (`host/include/dynamo/pipeline.hpp`) is the only
+authorization authority for a term-equivalence certificate. It has three
+schemes. The producer picks one, and `ReplayCertificate::scheme` is the
+additive forcing hook used by `host/tests/replay_crosscheck_test.cpp`;
+`Scheme::Auto` reproduces the dispatcher below byte for byte.
+
+The decision rule, in full (`auth::select_scheme`):
+
+1. If `width * |variables| <= kMaxDomainBits` (**20**), the domain is small
+   enough to enumerate, so `exhaustive-bitvector` is chosen. This holds
+   whatever the term shape is.
+2. Otherwise, if both terms are modular-affine (`accumulate_affine`: sums,
+   differences and products by a constant), `modular-affine-v1` is chosen.
+3. Otherwise `modular-polynomial-v1` is chosen. A term that is neither
+   (bitwise, shift, division, a comparison, a zero factor over an unsupported
+   subterm) is still *labelled* polynomial and then **refused** by the
+   expander. It is never verified by guessing.
+
+| Scheme | Wire name | Decides | Budget |
+| --- | --- | --- | --- |
+| exhaustive | `exhaustive-bitvector` | any width-uniform term, by evaluation | `width * vars <= kMaxDomainBits` = 20, i.e. at most 2^20 assignments |
+| affine | `modular-affine-v1` | terms linear in each variable over Z/2^w | none (one pass over the term) |
+| polynomial | `modular-polynomial-v1` | degree ≤ 16 in at most 4 variables | `kMaxPolynomialWork` = 65536 steps, `kMaxPolynomialTerms` = 512 monomials per side, `kMaxPolynomialDegree` = 16, `kMaxPolynomialDepth` = 128 |
+| domain | — | at most `kMaxDomainVars` = 4 distinct variables, width in [1, 64] | — |
+
+`ReplayStatus` has four values. The mapping to the verdict vocabulary is:
+
+| `ReplayStatus` | `ReplayResult::code` | Meaning |
+| --- | --- | --- |
+| `Verified` | (empty) | the obligation was discharged; the only value that authorizes |
+| `Rejected` | `counterexample` | enumerated refutation (includes the witness assignment) |
+| `Rejected` | `disproved` | the symbolic coefficient maps differ |
+| `Rejected` | `malformed`, `mismatch`, `effectful`, `trapped`, `undefined` | the document, binding, effect or definedness is not admissible |
+| `Unsupported` | `unsupported`, `unsupported_scheme` | outside the replayable fragment; no verdict |
+| `Unknown` | `budget_exhausted` | a symbolic budget ran out; decides nothing |
+| `Unknown` | `domain_too_large` | the declared domain exceeds the bound and the term is not the one symbolic identity exhaustive replay knows |
+
+Nothing except `Verified` authorizes a stage, and `Unknown` is never promoted
+to `Verified`. An exhausted budget or an over-large domain is a *resource*
+limitation, not a refutation: reporting it as `Rejected` invited reading it as
+"disproved", which is why the additive `Unknown` enumerator exists.
+
+### The cross-check corpus
+
+`host/tests/replay_crosscheck_test.cpp` forces each scheme on identical terms
+and asserts that every scheme which *can* decide agrees with exhaustive
+enumeration and with the other schemes:
+
+- widths 1..8 over two variables, all three schemes, for a symmetric identity,
+  a cancellation and a false pair, with the enumerated assignment count checked;
+- modular overflow at widths 4, 8 and 64, including a coefficient that is 0
+  mod 2^w but not as an integer (256·x ≡ 0 mod 2^8) and its near miss
+  (256·x ≢ x);
+- cancellation `(x - y) + y`, `(x + y) - y`, `(x + c) - c` at widths 4..64;
+- all permutations of 2, 3 and 4 variables for a symmetric identity (all 24 at
+  width 8 through the symbolic schemes, six of them also enumerated at a 16-bit
+  domain), and a non-symmetric pair that must fail (and does fail) for every
+  permutation;
+- zero factors over an effectful term, over an unsupported subterm, and over an
+  undeclared variable — all three refuse, so a zero coefficient never licenses
+  dropping a subterm or an effect;
+- malformed certificates: truncated, witness-free (self-hash only), wrong
+  domain, wrong witness width, wrong variable set, tampered payload, tampered
+  evidence, a witness for a different source term, an unknown scheme and a
+  non-proof-grade verdict;
+- both sides of every budget boundary: 20/21 domain bits, 4/5 variables,
+  degree 16/17, expansion depth 128/129, 512/513 monomials, and exactly
+  65,536/65,537 work units;
+- a refused stage publishes no target artifact and the same refusal replayed
+  twice is byte-identical.
+
+This is cross-checked *evidence* over a fixed corpus, plus exhaustive
+enumeration over the small domains. It is not a proof that the schemes agree on
+all terms, and the 64-bit affine/polynomial paths are machine-checked
+deterministically but not enumerated.
+
 ## 6.3 Proof-carrying output
 
 `novostone/PCC` builds deterministic optimization artifacts from verified IR,
