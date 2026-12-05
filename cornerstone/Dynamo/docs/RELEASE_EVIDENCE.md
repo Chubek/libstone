@@ -54,12 +54,14 @@ behaviours it pins. It is not a proof of the toolkit, and no row below claims on
 Full detail, including the per-test table and the exact environment commands, is
 in [`BASELINE_EVIDENCE.md`](BASELINE_EVIDENCE.md).
 
-### Earlier reference row (historical, different revision)
+### Additional revision-specific results
 
-Not re-measured here. Recorded so the table is honest about what predates it.
+Each result applies to the revision and configuration named in its row.
 
 | Revision | Platform | Command | Result | Proof scope |
 | --- | --- | --- | --- | --- |
+| `77928e90f` | Linux x86-64, Clang 22.1.8, z3 5.0.0 | `CC=clang CXX=clang++ cmake -S host -B <build> -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_FLAGS_DEBUG=-g1 -DCMAKE_CXX_FLAGS_DEBUG=-g1 -DBUILD_TESTING=ON`, then build and `ctest --output-on-failure --parallel 2` | 83/83 passed in 55.83 s | Standalone compatibility and correctness regression evidence |
+| `fb4dfb074` | Linux x86-64, GCC 16.2.1, z3 5.0.0 | Standalone configure/build, `ctest --output-on-failure --parallel 2`, and [strict replay fuzz run](23-randomized-testing.md#31-targets) | 83/83 passed in 56.71 s; valid report replayed; 132/132 report mutations refused in both normal and ASan/UBSan builds | Regression checks and sampled mutation evidence |
 | `38c27fcf4` (Mahak session) | Linux x86-64, i7-11700K | `driver bench --benchmark stack-vm-execution …` | one case completed, `value == 42` oracle passed, five `wall` observations | **sampled** — one session, one case, no repetition controls; see [`20-benchmark-evidence.md`](20-benchmark-evidence.md) |
 | `b0f586630` (completion round 1) | Linux x86-64, GCC 16.2.1, z3 5.0.0 | `cmake -S host -B build -DBUILD_TESTING=ON && cmake --build build --parallel 8 && ctest --test-dir build --output-on-failure` | `100% tests passed out of 83`, 75.83 s, 0 fail, 0 skip | **evidence, not proof** — 7 new targets add refusal cases and differentials; bounded replay and sampled fuzzing remain bounded and sampled |
 | `bc077f6bd` (parent baseline) | — | — | counts in older documents; **not reproduced by W01** | **unverified at this row** |
