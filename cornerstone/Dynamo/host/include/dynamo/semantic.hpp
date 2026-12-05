@@ -25,6 +25,7 @@
 // ===========================================================================
 
 #include <algorithm>
+#include <charconv>
 #include <cctype>
 #include <cstddef>
 #include <cstdint>
@@ -600,6 +601,10 @@ struct ValidationReport {
 // 9. Minimal deterministic JSON (self-contained, dependency-free)
 // --------------------------------------------------------------------------
 namespace json {
+inline constexpr std::size_t kMaxDocumentBytes = 16u << 20;
+inline constexpr std::size_t kMaxDocumentDepth = 128;
+inline constexpr std::size_t kMaxDocumentValues = 1u << 20;
+
 struct J {
     J() noexcept;
     J(const J &);
@@ -696,7 +701,9 @@ class Parser {
 public:
     explicit Parser(std::string_view text) : s_(text) {}
     J parse() {
-        J v = value();
+        if (s_.size() > kMaxDocumentBytes)
+            throw std::runtime_error("JSON byte budget exhausted");
+        J v = value(0);
         ws();
         if (pos_ != s_.size())
             throw std::runtime_error("trailing JSON content at offset " +
@@ -706,9 +713,10 @@ public:
 private:
     std::string_view s_;
     std::size_t pos_ = 0;
+    std::size_t remaining_ = kMaxDocumentValues;
     void ws() {
-        while (pos_ < s_.size() &&
-               std::isspace(static_cast<unsigned char>(s_[pos_]))) ++pos_;
+        while (pos_ < s_.size() && std::string_view(" \t\r\n").find(s_[pos_]) !=
+                                      std::string_view::npos) ++pos_;
     }
     char peek() { ws(); return pos_ < s_.size() ? s_[pos_] : '\0'; }
     char take() { ws(); return pos_ < s_.size() ? s_[pos_++] : '\0'; }
@@ -717,17 +725,22 @@ private:
         if (g != c)
             throw std::runtime_error(std::string("expected '") + c + "' got '" + g + "'");
     }
-    J value() {
+    J value(std::size_t depth) {
+        if (depth > kMaxDocumentDepth)
+            throw std::runtime_error("JSON nesting budget exhausted");
+        if (remaining_ == 0)
+            throw std::runtime_error("JSON value budget exhausted");
+        --remaining_;
         char c = peek();
-        if (c == '{') return object();
-        if (c == '[') return array();
+        if (c == '{') return object(depth);
+        if (c == '[') return array(depth);
         if (c == '"') { J j; j.k = J::K::Str; j.s = string(); return j; }
         if (c == 't' || c == 'f') return literal_bool();
         if (c == 'n') return literal_null();
         if (c == '-' || (c >= '0' && c <= '9')) return number();
         throw std::runtime_error(std::string("unexpected JSON char '") + c + "'");
     }
-    J object() {
+    J object(std::size_t depth) {
         J j = J::O(); expect('{');
         if (peek() == '}') { expect('}'); return j; }
         // W05 finding 1: duplicate keys are REFUSED at any depth. The parser
@@ -744,18 +757,18 @@ private:
                                          "\" at offset " +
                                          std::to_string(key_offset));
             expect(':');
-            j.obj.emplace_back(std::move(key), value());
+            j.obj.emplace_back(std::move(key), value(depth + 1));
             char c = take();
             if (c == '}') break;
             if (c != ',') throw std::runtime_error("expected ',' or '}' in object");
         }
         return j;
     }
-    J array() {
+    J array(std::size_t depth) {
         J j = J::A(); expect('[');
         if (peek() == ']') { expect(']'); return j; }
         for (;;) {
-            j.arr.push_back(value());
+            j.arr.push_back(value(depth + 1));
             char c = take();
             if (c == ']') break;
             if (c != ',') throw std::runtime_error("expected ',' or ']' in array");
@@ -957,7 +970,9 @@ class SexpParser {
 public:
     explicit SexpParser(std::string_view t) : s_(t) {}
     SemExpr parse() {
-        SemExpr e = expr();
+        if (s_.size() > (1u << 20))
+            throw std::runtime_error("semantic expression byte budget exhausted");
+        SemExpr e = expr(0);
         ws();
         if (pos_ != s_.size())
             throw std::runtime_error("trailing sexp content");
@@ -972,6 +987,7 @@ public:
 private:
     std::string_view s_;
     std::size_t pos_ = 0;
+    std::size_t remaining_ = 100000;
     void ws() {
         while (pos_ < s_.size() && std::isspace(static_cast<unsigned char>(s_[pos_]))) ++pos_;
     }
@@ -995,19 +1011,34 @@ private:
                s_[pos_] != '(' && s_[pos_] != ')') ++pos_;
         return std::string(s_.substr(st, pos_ - st));
     }
-    SemExpr expr() {
+    SemExpr expr(std::size_t depth) {
+        if (depth > 256)
+            throw std::runtime_error("semantic expression nesting budget exhausted");
+        if (remaining_ == 0)
+            throw std::runtime_error("semantic expression node budget exhausted");
+        --remaining_;
         ws();
         if (pos_ >= s_.size() || s_[pos_] != '(')
             throw std::runtime_error("expected '(' in semantic expression");
         ++pos_;
         std::string tag = atom();
-        Op op = op_from_name(tag).value_or(Op::Undef);
+        const auto parsed_op = op_from_name(tag);
+        if (!parsed_op)
+            throw std::runtime_error("unknown semantic operation: " + tag);
+        Op op = *parsed_op;
         SemExpr e; e.op = op;
         auto num = [&]() -> long long {
-            std::string a = atom(); long long v = 0;
-            std::sscanf(a.c_str(), "%lld", &v); return v;
+            const std::string a = atom();
+            long long value = 0;
+            const auto [end, error] = std::from_chars(a.data(), a.data() + a.size(), value);
+            if (error != std::errc{} || end != a.data() + a.size())
+                throw std::runtime_error("invalid integer in semantic expression");
+            return value;
         };
-        e.width = static_cast<unsigned>(num()); // every node carries its width
+        const auto width = num();
+        if (width < 0 || !std::in_range<unsigned>(width))
+            throw std::runtime_error("invalid width in semantic expression");
+        e.width = static_cast<unsigned>(width);
         switch (op) {
         case Op::Const:
             e.imm = num();
@@ -1019,14 +1050,14 @@ private:
         case Op::StateWrite:
         case Op::Call:
             e.name = atom();
-            while (peek() != ')' && peek() != '\0') e.args.push_back(expr());
+            while (peek() != ')' && peek() != '\0') e.args.push_back(expr(depth + 1));
             break;
         case Op::Trap:
         case Op::Undef:
         case Op::Poison:
             break;
         default:
-            while (peek() != ')' && peek() != '\0') e.args.push_back(expr());
+            while (peek() != ')' && peek() != '\0') e.args.push_back(expr(depth + 1));
             break;
         }
         ws();

@@ -422,6 +422,20 @@ int main(int argc, char **argv) {
     integer_range();
     version_strictness();
     model_reader();
+    expect_refusal("JSON nesting exceeds the parser budget", [] {
+        (void)dynamo::sem::json::parse(std::string(512, '[') + "0" + std::string(512, ']'));
+    }, {"JSON nesting budget exhausted"});
+    expect_refusal("semantic expression nesting exceeds the parser budget", [] {
+        std::string term;
+        for (int i = 0; i < 512; ++i) term += "(Not 8 ";
+        (void)dynamo::sem::sexp_to_expr(term + "(Const 8 0)" + std::string(512, ')'));
+    }, {"semantic expression nesting budget exhausted"});
+    expect_refusal("unknown operation is not converted into Undef", [] {
+        (void)dynamo::sem::sexp_to_expr("(Bogus 0)");
+    }, {"unknown semantic operation"});
+    expect_refusal("oversized semantic integer is not converted into another value", [] {
+        (void)dynamo::sem::sexp_to_expr("(Const 8 9223372036854775808)");
+    }, {"invalid integer in semantic expression"});
     example_sweep(argc, argv);
 
     std::cout << "\n========================== SUMMARY ==========================\n";

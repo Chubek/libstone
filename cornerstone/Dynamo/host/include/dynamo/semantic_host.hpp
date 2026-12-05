@@ -32,7 +32,6 @@
 
 #include <cstdint>
 #include <fstream>
-#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <utility>
@@ -106,9 +105,17 @@ inline std::string semantic_report_file(const std::string& path) {
     std::ifstream in(path, std::ios::binary);
     if (!in)
         throw std::runtime_error("cannot read file: " + path);
-    std::ostringstream buffer;
-    buffer << in.rdbuf();
-    return semantic_report(buffer.str());
+    std::string text;
+    char buffer[4096];
+    while (in.read(buffer, sizeof(buffer)) || in.gcount() != 0) {
+        const auto count = static_cast<std::size_t>(in.gcount());
+        if (count > json::kMaxDocumentBytes - text.size())
+            throw std::runtime_error("JSON byte budget exhausted: " + path);
+        text.append(buffer, count);
+    }
+    if (!in.eof() || in.bad())
+        throw std::runtime_error("cannot read file: " + path);
+    return semantic_report(text);
 }
 
 } // namespace a13
