@@ -1,0 +1,30 @@
+schema = "dynamo.ir/v1"
+name = "addzero"
+version = "0.1.0"
+description = "8-bit add-zero IR whose user-authored dynamo.pipeline-strict/v1 schedule is executed and replayed by the public driver"
+
+[ir]
+kind = "addzero"
+profile = "facets/semantic.addzero.lua"
+
+[abi]
+header = "addzero.h"
+binding = "tourchstone/xbind"
+
+[control_plane]
+entry = "facets/semantic.addzero.lua"
+serialisation = ["sexp", "json", "yaml"]
+
+[data_plane]
+schemas = "contracts/*.schema.json"
+documents = "contracts/*"
+
+[facets]
+analysis = ["facets/semantic.addzero.lua"]
+rewrite = ["facets/semantic.addzero.lua"]
+proof = ["facets/semantic.addzero.lua"]
+synthesis = ["facets/semantic.addzero.lua"]
+
+[benchmark]
+enabled = false
+profile = "dynamo"

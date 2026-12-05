@@ -1,0 +1,67 @@
+{
+  "protocol": "dynamo.pipeline-strict/v1",
+  "version": "1.0.0",
+  "name": "add-zero-8",
+  "description": "Ingest the 8-bit add operation from the declared semantic model, rewrite (Add x 0) to x with the project's dynamo.rewrites/v1 contract, bind the certificate to the actual source and target payloads, then publish only what the executor replays over the whole 8-bit domain.",
+  "stages": [
+    {
+      "id": "ingest",
+      "facet": "ingest",
+      "adapter": "ingest.model",
+      "needs": [],
+      "produces": ["source"],
+      "input_types": {},
+      "output_types": { "source": "program" },
+      "params": {
+        "operation": "add",
+        "bind": { "a": "x", "b": "0" }
+      }
+    },
+    {
+      "id": "transform",
+      "facet": "transform",
+      "adapter": "transform.rewrite",
+      "needs": ["source"],
+      "produces": ["target"],
+      "input_types": { "source": "program" },
+      "output_types": { "target": "program" },
+      "params": { "from": "source" }
+    },
+    {
+      "id": "certify",
+      "facet": "proof",
+      "adapter": "certify.equivalence-claim",
+      "needs": ["source", "target"],
+      "produces": ["certificate"],
+      "input_types": { "source": "program", "target": "program" },
+      "output_types": { "certificate": "certificate" },
+      "params": { "obligation": "ob-equiv", "target": "target" }
+    },
+    {
+      "id": "authorize",
+      "facet": "rewrite",
+      "adapter": "authorize.replay",
+      "needs": ["source", "target", "certificate"],
+      "produces": ["accepted"],
+      "input_types": {
+        "source": "program",
+        "target": "program",
+        "certificate": "certificate"
+      },
+      "output_types": { "accepted": "program" },
+      "certificate": "certificate",
+      "obligation": "ob-equiv",
+      "params": { "from": "target" }
+    }
+  ],
+  "obligations": [
+    {
+      "id": "ob-equiv",
+      "kind": "equivalence",
+      "source": "source",
+      "target": "accepted",
+      "width": 8,
+      "variables": ["x"]
+    }
+  ]
+}
