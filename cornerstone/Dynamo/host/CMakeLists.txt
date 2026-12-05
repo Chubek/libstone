@@ -41,6 +41,7 @@ add_library(ldynamo STATIC
   src/invariants.cpp
   src/lua_invariant.cpp
   src/model.cpp
+  src/native_x86_64.cpp
   src/register_vm.cpp
   src/register_vm_bytecode.cpp
   src/register_vm_lift.cpp
@@ -72,6 +73,7 @@ target_include_directories(ldynamo PRIVATE
   ../../../headstone/SMTLIB2/include
   ../../../blackstone
   ../../../third_party/lua
+  ../../../yellowstone/qbfd
 )
 target_link_libraries(ldynamo PRIVATE Headstone::CCAMR PkgConfig::JsonCpp blackstone)
 
@@ -290,6 +292,15 @@ if(DYNAMO_BUILD_TESTS)
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/register_vm_lift_cli.py"
             "${dynamo_driver}" "${register_example}"
   )
+  add_executable(dynamo-native-x86-64-test tests/native_x86_64_test.cpp)
+  target_include_directories(dynamo-native-x86-64-test PRIVATE ../../../yellowstone/qbfd)
+  target_link_libraries(dynamo-native-x86-64-test PRIVATE ldynamo)
+  add_test(NAME dynamo.native-x86-64
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_x86_64_test.py"
+            "$<TARGET_FILE:dynamo-native-x86-64-test>"
+            "${memory_call_example}/facets/ir.cellvm.lua"
+            "${CMAKE_C_COMPILER}" "${CMAKE_CURRENT_BINARY_DIR}")
+  set_tests_properties(dynamo.native-x86-64 PROPERTIES SKIP_RETURN_CODE 77)
   include(cmake/dynamo_agents.cmake)
   include(cmake/dynamo_completion.cmake)
 endif()
