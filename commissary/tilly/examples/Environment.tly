@@ -1,3 +1,9 @@
+G:Declare(Program, type: CLI, specs: YAML)
+{
+  $schema: "CLISpecs.schema.json@v1"
+  name: "Environment"
+};
+
 G:Import(Proc){std.imperative.proc};
 G:Symbol(name: Dimension, pattern: "%d+em");
 Env:Create(name: scratch, onstack: true, size: 8) {

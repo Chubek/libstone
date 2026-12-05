@@ -1,0 +1,16 @@
+G:Declare(Program, type: CLI, specs: YAML)
+{
+   $schema: "CLISpecs.schema.json@v1"
+   name: "MyCLIProg"
+   cli:
+     - handler: ExternProg("CLIHandler.lua", exec: Shebang, sandbox: true)
+   runcom: true
+   daemonizable: false
+   sandbox:
+       - when: always
+       - wrapper: tilly.tools.sandbox
+       - config: ExternConfig("SandboxConfig.json")
+   cron: # only if daemonized
+       - software: tilly.tools.harrison
+       - scripts: "MyCLICron.hm"
+};

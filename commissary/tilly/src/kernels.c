@@ -1,4 +1,7 @@
 #define _POSIX_C_SOURCE 200809L
+#define MULIB_IMPL_YAML
+#define MULIB_IMPL_JSON
+#define MULIB_IMPL_UTF8
 #define MULIB_IMPL_BUFFER
 #define MULIB_IMPL_INET4
 #define MULIB_IMPL_INET6
@@ -19,3 +22,4 @@
 #include "mulib-markup-tree.h"
 
 #include "mulib-fileserver.h"
+#include "mulib-yaml.h"

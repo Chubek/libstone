@@ -200,3 +200,31 @@ word sizes are 8, 16, 32 and 64 bits, with 32 as the default. Writes replace
 the selected low bits. Architectural AL is 8 bits and AX is 16. Use
 `G:Symbol(name: Dimension, pattern: "%d+em")` to register a full-token Lua
 pattern. Matching symbols retain their spelling.
+
+## File declarations
+
+Every source file begins with exactly one `G:Declare`. Comments and
+whitespace may precede it. Existing programs need the five-line header
+shown in `examples/Heading.tly`. Programs that use daemon mode also
+set `daemonizable: true`.
+
+| Declaration | Contents | Inspection |
+|---|---|---|
+| `G:Declare(Module){foo.bar.buzz}` | Named module with ordinary Tilly definitions | Check definitions and print module identity |
+| `G:Declare(Interface as Intf){foo.bar.buzz}` | Environment and package declarations qualified by the alias (default Intf) | Print qualified environment, symbol, type, package and module entries |
+| `G:Declare(Program, type: CLI, specs: YAML){...}` | A program manifest and executable Tilly forms | Print the validated manifest as JSON |
+
+Use `tilly check FILE` for all three kinds and `tilly inspect FILE` to see
+their declarations. Modules and interfaces are declaration units. Cross-file
+linking is a separate facility. The interface package directory is a literal
+path expression such as `$ROOT/foo`.
+
+Millstone parses the YAML subset. Valijson checks the embedded
+`schemas/CLISpecs.schema.json@v1` schema, including scalar types, unknown
+fields, and the shapes of CLI, sandbox and cron entries. The schema also
+covers version, license, description, authors, dependencies, environment,
+working directory, arguments and usage metadata. External constructor
+descriptors remain strings in the inspected manifest. Checking a manifest
+does not launch its handlers, sandbox wrapper or cron scripts. A program
+declaring a sandbox requires an external sandbox runner before execution
+support can be enabled. See `examples/Manifest.tly` and `examples/Package.tly`.

@@ -78,7 +78,75 @@ local function resolve(f)
     f.raw=trim(f.raw):gsub(";%s*$","")
   end
 end
+local declaration=table.remove(forms,1)
+assert(declaration and declaration.head=="G:Declare","first expression must be G:Declare")
+local header=trim(declaration.args)
+local kind,alias=header:match("^([%a]+)%s+as%s+([%a_][%w_]*)$")
+kind=kind or header:match("^([%a]+)")
+local function identifier(s)
+  assert(type(s)=="string" and s:match("^[%a_][%w_]*$"),"invalid identifier "..tostring(s))
+  return s
+end
+local function qualified(s)
+  assert(s~="" and not s:match("^%.") and not s:match("%.$") and not s:find("..",1,true),"invalid qualified name "..s)
+  for part in s:gmatch("[^.]+") do identifier(part) end
+  return s
+end
+local exports={}
+local function export(name,what)
+  assert(not exports[name],"duplicate interface declaration "..name)
+  exports[name]=what
+end
+local function interface(form,parent,prefix)
+  local ns,op=form.head:match("^([%w_]+):([%w_]+)$")
+  assert(ns==alias and trim(form.raw)=="","invalid interface form "..form.head)
+  local name,role
+  if not parent and op=="DeclareEnv" then
+    name=arguments(form.args).name
+    role="environment"
+  elseif not parent and op=="DeclarePackage" then
+    local root,dir= form.args:match("^%s*root%s*:%s*([%w_]+)%s*,%s*dir%s*:%s*(.-)%s*$")
+    assert(root and dir~="","expected package root and directory")
+    name=root
+    role="package "..dir
+  elseif parent=="DeclarePackage" and (op=="DeclarePackage" or op=="DeclareModule") then
+    name=trim(form.args)
+    role=op=="DeclareModule" and "module" or "package"
+  elseif parent=="DeclareEnv" and (op=="AddSymbol" or op=="AddType") then
+    name=trim(form.args)
+    role=op=="AddType" and "type" or "symbol"
+  else error("invalid interface nesting for "..form.head) end
+  local path=prefix.."."..identifier(name)
+  export(path,role)
+  for _,child in ipairs(form.kids) do interface(child,op,path) end
+end
+if kind=="Interface" or kind=="Module" then
+  assert(alias or header==kind,"malformed file declaration")
+  assert(#declaration.kids==0,"expected qualified file name")
+  local name=qualified(trim(declaration.raw))
+  if kind=="Interface" then
+    alias=alias or "Intf"
+    for _,form in ipairs(forms) do interface(form,nil,name) end
+    forms={}
+  else assert(not alias,"Module takes a qualified name") end
+  if inspecting then
+    local lines={}
+    for path,role in pairs(exports) do lines[#lines+1]=role.." "..path end
+    table.sort(lines)
+    table.insert(lines,1,kind.." "..name)
+    if kind=="Interface" then return table.concat(lines,"\n").."\n" end
+  end
+  assert(checking or inspecting,"only Program files can run")
+else
+  assert(kind=="Program","unknown file kind "..tostring(kind))
+  assert(manifest_json~="", "Program requires a YAML manifest")
+  local options=arguments(assert(header:match("^Program%s*,%s*(.+)$"),"expected Program type and specs"))
+  assert(options.type=="CLI" and options.specs=="YAML","expected type: CLI, specs: YAML")
+  for key in pairs(options) do assert(key=="type" or key=="specs","unknown Program option "..key) end
+end
+
 for _,f in ipairs(forms) do
+  assert(f.head~="G:Declare","duplicate G:Declare")
   if f.head=="G:Import" then
     local name=trim(f.args)
     local path=trim(f.raw)
@@ -115,6 +183,7 @@ for _,f in ipairs(forms) do
 end
 local web
 if site then web=site.module.website(site,procedures) end
+if inspecting then return (kind=="Program" and manifest_json or kind.." "..trim(declaration.raw)).."\n" end
 if checking then
   if web then web(true,{}) end
   return true

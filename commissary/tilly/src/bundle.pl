@@ -7,8 +7,9 @@ for my $file (@ARGV) {
     open my $in, '<', $file or die "$file: $!";
     local $/;
     my $code = <$in>;
+    if ($file =~ /schema\.json\@v1$/) { print qq{)tilly";\nextern const char manifest_schema[] = R"schema($code)schema";\n}; last; }
     if ($file =~ m{src/pass.lua$}) {
-        print ")tilly\";\nextern const char driver[] = R\"tilly($code)tilly\";\n";
+        print ")tilly\";\nextern const char driver[] = R\"tilly($code";
         next;
     }
     $file =~ m{((?:std|symbols)/.*)\.lua$} or die "unexpected module $file";

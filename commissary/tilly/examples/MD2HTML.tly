@@ -1,3 +1,9 @@
+G:Declare(Program, type: CLI, specs: YAML)
+{
+  $schema: "CLISpecs.schema.json@v1"
+  name: "MD2HTML"
+};
+
 G:Import(Grammar){std.parsers.peg};
 G:Import(MarkupIR){std.ir.markup};
 G:Import(File){std.io.file};

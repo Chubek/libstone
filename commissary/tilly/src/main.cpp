@@ -1,6 +1,7 @@
 #include "ccamr/ccamr.hpp"
 #include "system.hpp"
 #include "web.hpp"
+#include "manifest.hpp"
 extern const char libraries[], driver[];
 extern "C" {
 #include "TillyAST.h"
@@ -131,9 +132,10 @@ void emit(std::ostream& out,tilly_form_seq forms) {
 }
 }
 int main(int argc,char** argv) {
+    bool inspect=argc==3 && std::string_view(argv[1])=="inspect";
     bool check=argc==3 && std::string_view(argv[1])=="check";
     bool daemon=argc==4 && std::string_view(argv[1])=="daemon";
-    if(!check && !daemon && !(argc>=3 && std::string_view(argv[1])=="run")) {
+    if(!check && !inspect && !daemon && !(argc>=3 && std::string_view(argv[1])=="run")) {
         std::cerr<<"usage: tilly check PROGRAM | tilly run PROGRAM [PROCEDURE [ARG...]] | tilly daemon PROGRAM LOGFILE\n"; return 2;
     }
     tilly_arena arena;
@@ -143,8 +145,15 @@ int main(int argc,char** argv) {
     try {
         auto source=read_file(argv[2]);
         size_t offset=source.find('\0');
+        if(offset!=std::string::npos) throw std::runtime_error("NUL in source");
+        const auto manifest=extract_manifest(source);
         auto program=offset==std::string::npos ? tilly_parse(source.c_str(),&arena,&offset) : nullptr;
         if(!program) throw std::runtime_error("syntax error at byte "+std::to_string(offset));
+        ProgramManifest metadata{};
+        if (!manifest.empty()) metadata=validate_manifest(manifest);
+        if(daemon && !metadata.daemonizable) throw std::runtime_error("manifest requires daemonizable: true");
+        if(!check && !inspect && metadata.sandbox_requested)
+            throw std::runtime_error("execution with a declared sandbox requires a sandbox runner");
         ccamr::State state;
         register_system(state);
         daemon_mode=daemon;
@@ -163,7 +172,7 @@ int main(int argc,char** argv) {
         state.register_function("markup_attr",markup_attr);
         state.register_function("markup_html",markup_html);
         std::ostringstream chunk;
-        chunk<<libraries<<"\nlocal forms=";
+        chunk<<libraries<<"\nlocal manifest_json="<<quote(metadata.json)<<"\nlocal inspecting="<<(inspect ? "true" : "false")<<"\nlocal forms=";
         emit(chunk,program->forms);
         chunk<<"\nlocal proc="<< (argc<4 || daemon ? "nil" : quote(argv[3])) <<"\nlocal checking="<<(check ? "true" : "false")<<"\nlocal daemonizing="<<(daemon ? "true" : "false")<<"\nlocal inputs={";
         for(int i=4;i<argc;++i) chunk<<quote(argv[i])<<',';

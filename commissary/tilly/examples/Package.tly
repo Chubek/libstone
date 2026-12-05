@@ -1,0 +1,11 @@
+G:Declare(Interface as Intf){foo.bar.buzz}
+Intf:DeclareEnv(name: jerry) {
+  Intf:AddSymbol(tom)
+  Intf:AddType(I32)
+}
+Intf:DeclarePackage(root: foo, dir: $ROOT/foo) {
+  Intf:DeclarePackage(bar) {
+    Intf:DeclareModule(fizz)
+    Intf:DeclareModule(buzz)
+  }
+}

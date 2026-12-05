@@ -13,17 +13,17 @@ add_custom_command(OUTPUT TillyParser.c
     "-DGRAMMAR=${CMAKE_CURRENT_SOURCE_DIR}/Tilly.g" "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/TillyParser.c"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/generate.cmake"
   DEPENDS Tilly.g generate.cmake "${aurocks}" VERBATIM)
-add_executable(tilly src/main.cpp src/system.cpp src/web.cpp src/kernels.c TillyAST.c TillyParser.c)
+add_executable(tilly src/main.cpp src/manifest.cpp src/system.cpp src/web.cpp src/kernels.c TillyAST.c TillyParser.c)
 target_compile_features(tilly PRIVATE cxx_std_20 c_std_11)
 target_link_libraries(tilly PRIVATE ${CMAKE_DL_LIBS})
-target_include_directories(tilly PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${stone}/headstone/CCAMR/include" "${stone}/millstone/kernels")
+target_include_directories(tilly PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${stone}/headstone/CCAMR/include" "${stone}/millstone/kernels" "${stone}/third_party/valijson/include" "${stone}/third_party/libshell/third_party/taskflow/3rd-party")
 set(modules symbols/booleans symbols/integer symbols/string std/parsers/peg std/ir/markup std/io/file std/imperative/proc
   std/expr/arithmetic std/data/sexpr std/system/core std/system/process std/system/fd std/system/env std/system/dynamic
   std/web/http std/web/html std/web/json)
 foreach(module IN LISTS modules)
   list(APPEND lua "${CMAKE_CURRENT_SOURCE_DIR}/${module}.lua")
 endforeach()
-list(APPEND lua "${CMAKE_CURRENT_SOURCE_DIR}/src/pass.lua")
+list(APPEND lua "${CMAKE_CURRENT_SOURCE_DIR}/src/pass.lua" "${CMAKE_CURRENT_SOURCE_DIR}/schemas/CLISpecs.schema.json@v1")
 add_custom_command(OUTPUT bundle.cpp
   COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/src/bundle.pl" --output bundle.cpp ${lua}
   DEPENDS src/bundle.pl ${lua} VERBATIM)

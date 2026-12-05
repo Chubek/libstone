@@ -5,7 +5,7 @@ CXX = c++
 INC = -I$(BUILD) -I$(STONE)/headstone/CCAMR/include -I$(STONE)/millstone/kernels
 ASDL = $(STONE)/cornerstone/ASDL/scripts/asdl.pl
 AUROCKS = $(STONE)/cornerstone/Aurocks/scripts/aurocks.pl
-MODULES = symbols/booleans.lua symbols/integer.lua symbols/string.lua std/parsers/peg.lua std/ir/markup.lua std/io/file.lua std/imperative/proc.lua std/expr/arithmetic.lua std/data/sexpr.lua std/system/core.lua std/system/process.lua std/system/fd.lua std/system/env.lua std/system/dynamic.lua std/web/http.lua std/web/html.lua std/web/json.lua src/pass.lua
+MODULES = symbols/booleans.lua symbols/integer.lua symbols/string.lua std/parsers/peg.lua std/ir/markup.lua std/io/file.lua std/imperative/proc.lua std/expr/arithmetic.lua std/data/sexpr.lua std/system/core.lua std/system/process.lua std/system/fd.lua std/system/env.lua std/system/dynamic.lua std/web/http.lua std/web/html.lua std/web/json.lua src/pass.lua schemas/CLISpecs.schema.json@v1
 
 all: $(BUILD)/tilly
 	$(BUILD)/tilly check examples/MD2HTML.tly
@@ -29,8 +29,11 @@ $(BUILD)/system.o: src/system.cpp src/system.hpp $(BUILD)/TillyAST.h
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 -c src/system.cpp -o $@
 $(BUILD)/web.o: src/web.cpp src/web.hpp $(BUILD)/TillyAST.h
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 -c src/web.cpp -o $@
-$(BUILD)/tilly: $(BUILD)/main.o $(BUILD)/system.o $(BUILD)/web.o $(BUILD)/parser.o $(BUILD)/ast.o $(BUILD)/kernels.o $(BUILD)/bundle.o
-	$(CXX) $(LDFLAGS) -o $@ $(BUILD)/main.o $(BUILD)/system.o $(BUILD)/web.o $(BUILD)/parser.o $(BUILD)/ast.o $(BUILD)/kernels.o $(BUILD)/bundle.o $(LDLIBS) -ldl
+$(BUILD)/tilly: $(BUILD)/main.o $(BUILD)/manifest.o $(BUILD)/system.o $(BUILD)/web.o $(BUILD)/parser.o $(BUILD)/ast.o $(BUILD)/kernels.o $(BUILD)/bundle.o
+	$(CXX) $(LDFLAGS) -o $@ $(BUILD)/main.o $(BUILD)/manifest.o $(BUILD)/system.o $(BUILD)/web.o $(BUILD)/parser.o $(BUILD)/ast.o $(BUILD)/kernels.o $(BUILD)/bundle.o $(LDLIBS) -ldl
 test: all
 	sh tests/run.sh $(BUILD)/tilly .
 	python3 tests/web.py $(BUILD)/tilly .
+
+$(BUILD)/manifest.o: src/manifest.cpp src/manifest.hpp $(BUILD)/TillyAST.h
+	$(CXX) $(CXXFLAGS) $(INC) -I$(STONE)/third_party/valijson/include -I$(STONE)/third_party/libshell/third_party/taskflow/3rd-party -std=c++20 -c src/manifest.cpp -o $@

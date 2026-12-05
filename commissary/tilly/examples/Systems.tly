@@ -1,3 +1,9 @@
+G:Declare(Program, type: CLI, specs: YAML)
+{
+  $schema: "CLISpecs.schema.json@v1"
+  name: "Systems"
+};
+
 G:Import(Proc){std.imperative.proc};
 G:Import(Env){std.system.env};
 G:Import(Process){std.system.process};

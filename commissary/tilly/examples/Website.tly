@@ -1,3 +1,10 @@
+G:Declare(Program, type: CLI, specs: YAML)
+{
+  $schema: "CLISpecs.schema.json@v1"
+  name: "Website"
+  daemonizable: true
+};
+
 G:Import(Http){std.web.http};
 G:Import(Proc){std.imperative.proc};
 G:Import(Html){std.web.html};
