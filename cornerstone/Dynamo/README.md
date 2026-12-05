@@ -23,6 +23,8 @@ supplies measurements.
 > after structural verification and a return-value proof.
 > `loop-algebraic` separately rewrites identities in cyclic blocks using a
 > checked structural certificate (`certified`), without an SMT verdict.
+> `branch-constants` checks constant invariants across joins and loop
+> backedges and specializes branch conditions with a structural certificate.
 > The verifier also discharges
 > explicit SMT-LIB2 obligations, executes stack- and register-VM programs under
 > a budget (including control flow, fixed initialized cells and internal calls
@@ -243,9 +245,12 @@ evidence in this tree.
   variables) with at most `kMaxDomainVars = 4` variables; wider same-width
   domains are covered only by `modular-affine-v1` /
   `modular-polynomial-v1` coefficient comparison, which refuses terms outside
-  their fragment. There is no 64-bit exhaustive replay. Wide rule uses that
-  exceed the replay budget return `Unknown` by default. Hosts may opt into
-  trusted SMT results, which are not independently checked certificates.
+  their fragment. There is no 64-bit exhaustive replay. For registered rules
+  with pure-total substitutions, rewrite-chain replay can also re-derive a
+  wide identity over fresh metavariables by checked modular coefficients.
+  Rule uses beyond its fragment or budget return `Unknown` by default. Hosts may
+  opt into trusted SMT results for unsupported fragments; those results are
+  labeled `trusted-smt`, not independently checked certificates.
   Measured at `4928da1e`: 8-bit → 256 assignments, 20-bit → 1,048,576,
   5-variable domain → `domain may declare at most 4 variables`.
 - **Strict pipelines require a C++ host.** The Wave and Forge example schedules

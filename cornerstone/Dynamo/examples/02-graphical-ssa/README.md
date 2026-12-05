@@ -183,6 +183,16 @@ or finite execution proof. Mixed pipelines are refused; `--against` still
 returns `unknown` for loops. See the
 [supported CFGs and proof conditions](../../docs/08-ssa-programs.md#a-checked-structural-rule-for-loops).
 
+The branch-constant example certifies two `i1` condition replacements, one
+after a diamond join and one at a loop header with a backedge phi:
+
+```sh
+"$build_dir/dynamo" verify --program "$project/contracts/ssa.branch-constants.json" \
+  --rewrite branch-constants "$project"
+```
+
+See the [checked invariant and concrete negative control](../../docs/08-ssa-programs.md#checked-branch-constants-across-joins-and-loops).
+
 ## Contracts and declarations
 
 | File | Role |
@@ -207,6 +217,7 @@ returns `unknown` for loops. See the
 | `contracts/ssa.optimize.json` | Source input for `verify --program … --rewrite const-fold,copy-prop,rooted-dce`. |
 | `contracts/ssa.catalogue.json` | Combined local constant propagation, algebraic simplification and CSE fixture, followed by copy propagation and DCE. |
 | `contracts/ssa.loop-algebraic.json` | Backedge-phi loop with four identities for the exclusive structurally checked `loop-algebraic` pass. |
+| `contracts/ssa.branch-constants.json` | Diamond join and loop with two branch constants derived at a checked fixed point. |
 
 ## Pebbles bound
 

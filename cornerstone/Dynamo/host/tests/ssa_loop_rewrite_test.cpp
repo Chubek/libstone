@@ -235,6 +235,71 @@ void test_restrictions_and_limits(const Model &model, SsaProgram source) {
           "loop-only pass does not rewrite an acyclic program");
 }
 
+void test_branch_constants(const Model &model, const SsaProgram &source) {
+    const auto result = apply(model, source, {"branch-constants"});
+    check(result.status == SsaRewriteStatus::certified && result.candidate && result.certificate &&
+          result.certificate->rule == "branch-constants.v1" && result.certificate->checked == 2,
+          "the diamond join and loop header branches use a checked literal");
+    const auto &candidate = *result.candidate;
+    check(check_ssa_branch_constants(model, source, candidate).has_value(), "independent endpoint replay");
+    check(apply(model, candidate, {"branch-constants"}).status == SsaRewriteStatus::unchanged,
+          "reapplying the branch pass is a no-op");
+    refused(rewrite_ssa_branch_constants(model, source, 1));
+    refused(apply(model, source, {"branch-constants", "loop-algebraic"}));
+    check(!check_ssa_branch_constants(model, source, candidate, 1),
+          "an intermediate abstract state cannot authorize a candidate");
+    for (const std::uint64_t choose : {0, 1}) {
+        const std::array<std::uint64_t, 2> inputs{choose, 3};
+        for (const std::size_t budget : {0, 10, 100}) {
+            const auto before = evaluate_ssa_program(model, source, inputs, budget);
+            const auto after = evaluate_ssa_program(model, candidate, inputs, budget);
+            check(before.status == after.status && before.steps == after.steps,
+                  "lockstep branch rewrite preserves steps and budget outcome");
+            if (budget == 100)
+                check(before.result && after.result && before.result->bits == 7 &&
+                      after.result->bits == 7, "both branch paths take the loop and return 7");
+        }
+    }
+
+    // The nearby source differs only on the backedge. The entry value still
+    // looks constant; only the full fixed point can discover the conflict.
+    auto nearby = source;
+    nearby.blocks[6].instructions[1].args[0] = imm(0, "i1");
+    const auto nearby_result = apply(model, nearby, {"branch-constants"});
+    check(nearby_result.certificate && nearby_result.certificate->checked == 1,
+          "only the join specializes after the changed backedge");
+    auto false_candidate = candidate;
+    false_candidate.blocks[6].instructions[1].args[0] = imm(0, "i1");
+    check(verify_ssa_program(model, false_candidate).empty() &&
+          !check_ssa_branch_constants(model, nearby, false_candidate),
+          "well-typed specialization from the entry value alone is not certified");
+    const std::array<std::uint64_t, 2> witness{1, 3};
+    const auto before = evaluate_ssa_program(model, nearby, witness, 100);
+    const auto after = evaluate_ssa_program(model, false_candidate, witness, 100);
+    check(before.result && after.result && before.result->bits == 99 && after.result->bits == 7,
+          "concrete counterexample: choose=1, n=3 returns 99 vs 7");
+    std::cout << "branch-constants: 2 checked replacements; witness [1,3], steps "
+              << before.steps << '/' << after.steps << ", returns 99/7; one sweep refused\n";
+
+    auto conflated_targets = candidate;
+    std::ranges::reverse(conflated_targets.blocks[4].instructions.back().targets);
+    check(!check_ssa_branch_constants(model, source, conflated_targets),
+          "the checker binds the branch target order");
+
+    auto nonterminating = source;
+    auto &next = nonterminating.blocks[6].instructions[0];
+    next.op = "copy";
+    next.args.pop_back(); // A nonzero count becomes a loop invariant too.
+    const auto spin = apply(model, nonterminating, {"branch-constants"});
+    check(spin.candidate && spin.certificate && spin.certificate->checked == 2,
+          "the proof does not assume the loop terminates");
+    for (const auto *program : std::array<const SsaProgram *, 2>{&nonterminating, &*spin.candidate}) {
+        const auto run = evaluate_ssa_program(model, *program, witness, 100);
+        check(run.status == SsaEvaluationStatus::budget_exhausted && run.steps == 100,
+              "both divergent executions exhaust the same budget");
+    }
+}
+
 void run(const fs::path &example) {
     const auto model = build({"gssa", "graphical", read(example / "facets/ir.gssa.lua"), {}});
     const auto source = parse_ssa_program(read(example / "contracts/ssa.loop-algebraic.json").text);
@@ -243,6 +308,7 @@ void run(const fs::path &example) {
     test_widths_and_phis(model, source);
     test_cfg_shapes(model);
     test_restrictions_and_limits(model, source);
+    test_branch_constants(model, parse_ssa_program(read(example / "contracts/ssa.branch-constants.json").text));
 }
 
 } // namespace

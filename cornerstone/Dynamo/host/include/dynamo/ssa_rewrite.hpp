@@ -41,7 +41,8 @@ struct SsaRewriteResult {
 };
 
 // The pass names `rewrite_ssa_pipeline` accepts, in a stable order:
-// rooted-dce, const-fold, copy-prop, const-prop, algebraic, cse, loop-algebraic.
+// rooted-dce, const-fold, copy-prop, const-prop, algebraic, cse, loop-algebraic,
+// branch-constants.
 std::span<const std::string_view> ssa_rewrite_pass_names();
 
 bool is_ssa_rewrite_pass(std::string_view name);
@@ -65,5 +66,20 @@ SsaRewriteResult rewrite_ssa_rooted_dce(const Model &model, const SsaProgram &so
 // Uses the SSA verifier's bounds; does not execute programs or call an SMT solver.
 std::optional<SsaRewriteCertificate> check_ssa_loop_algebraic(
     const Model &model, const SsaProgram &source, const SsaProgram &candidate);
+
+inline constexpr std::size_t ssa_branch_sweep_cap = 256;
+
+// Specialize branch operands to proven i1 constants without changing the CFG
+// or instruction count. A fixed-point budget refusal reports unknown and
+// releases no candidate. The named pipeline pass runs alone with this cap.
+SsaRewriteResult rewrite_ssa_branch_constants(
+    const Model &model, const SsaProgram &source,
+    std::size_t max_sweeps = ssa_branch_sweep_cap);
+
+// Recompute the invariant on the exact source and independently check the
+// candidate. No certificate means no authorization (including exhausted budgets).
+std::optional<SsaRewriteCertificate> check_ssa_branch_constants(
+    const Model &model, const SsaProgram &source, const SsaProgram &candidate,
+    std::size_t max_sweeps = ssa_branch_sweep_cap);
 
 } // namespace dynamo

@@ -142,6 +142,7 @@ terminators.
 | `algebraic` | Replaces `x + 0`, `x - 0` and `x * 1` with `copy x`, `x * 0` with `const 0`, and `eq(x, x)` with `const 1`. Arithmetic identities require a right-hand literal of the result type; equality requires identical operands of the same type and an `i1` result. |
 | `cse` | Deletes a repeated pure `const`, `copy`, `add`, `sub`, `mul` or `eq` in one block and redirects its uses to the earlier result. Matches require the same operation, result type and ordered operand references or typed immediates. No commutative matching, phi matching, instruction reordering or expression matching across blocks. |
 | `loop-algebraic` | Applies the `algebraic` identities only in reachable cyclic blocks, checked by the separate structural rule below. Runs exclusively, with no SMT comparison. |
+| `branch-constants` | Uses constant invariants across joins and loop backedges to replace branch conditions with `i1` literals. Runs exclusively, with no SMT comparison. |
 
 The `const-fold` and `const-prop` knowledge is deliberately local: neither uses
 constants from another block, even when they dominate the use. All passes only
@@ -265,6 +266,37 @@ candidate. A no-op is `unchanged` with no certificate. Repeating
 `loop-algebraic` is allowed; mixing it with other passes is refused with
 `unknown` and no candidate. Existing passes and `--against` retain their
 acyclic SMT bounds and never release a candidate on `unknown`.
+
+### Checked branch constants across joins and loops
+
+`--rewrite branch-constants` binds Wetstone SCCP to the Firestone graph
+produced by the SSA verifier. Every syntactic successor of a reachable branch
+is considered, irrespective of branch facts. Only constants, copies and phis
+transport exact values. Other computations and input parameters are unknown;
+in particular, Wetstone's integer arithmetic does not supply Dynamo modular
+arithmetic facts. A phi joins all predecessor values. At a fixed point, a
+constant fact means every execution of that definition produces that value.
+The lattice ascends from bottom to a constant to unknown, so no widening is
+necessary. The analysis is recomputed for the exact source on each check.
+
+The checker verifies both endpoints and allows only an `i1` literal replacing
+a branch reference with the derived value. The inductive invariant is equal
+program position, predecessor and SSA value state on both sides. Equal inputs
+establish it; unchanged instructions and simultaneously evaluated phis
+preserve it, while the proved branch value selects the same successor even
+on a loop backedge. Thus return bits, order, termination or divergence, and
+the evaluator's step budget outcome are preserved. The verified subset has
+no writes, traps or calls.
+
+A changed result carries a `branch-constants.v1` structural certificate;
+`check_ssa_branch_constants` recomputes it from both endpoints. The default
+limit is 256 sweeps and at most 2^20 projected instruction, operand and edge
+visits per analysis (charged as full sweeps). A smaller limit can be passed
+to the C++ APIs. Exhaustion returns `unknown` and withholds the candidate.
+The [worked program](../examples/02-graphical-ssa/contracts/ssa.branch-constants.json)
+specializes both a diamond join and a loop header. Changing its latch copy
+to `copy 0 : i1` destroys the loop invariant: input `[1, 3]` returns `99`,
+whereas a faulty specialization retaining `branch 1` at the header returns `7`.
 
 ## Evaluating one input
 

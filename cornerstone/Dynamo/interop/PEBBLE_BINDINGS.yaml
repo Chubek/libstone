@@ -118,6 +118,14 @@ bindings:
     usage: "Sparse forward constant propagation (wetstone::df::sccp) over the normalised linear control plane"
     example: examples/01-linear-3ac
 
+  - pebble: wetstone
+    facet: analysis
+    adapter: host/src/ssa_loop_rewrite.cpp
+    contract: dynamo.ssa-program.v1
+    trust: checked
+    usage: "SCCP fixed point over Firestone's verified SSA graph; copies, constants and predecessor joins supply branch invariants"
+    example: examples/02-graphical-ssa
+
   - pebble: weighstone
     facet: analysis
     adapter: interop/adapters/weighstone-facts.lua

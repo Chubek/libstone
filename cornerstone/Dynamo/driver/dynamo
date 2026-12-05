@@ -75,8 +75,8 @@ Verbs:
        With --against, succeed only if the programs are proved equivalent.
        With --rewrite, apply the named passes in order and emit a changed
        candidate only after an equivalence check. Passes: rooted-dce,
-       const-fold, copy-prop, const-prop, algebraic, cse, loop-algebraic.
-       loop-algebraic uses a structural certificate and runs on its own.
+       const-fold, copy-prop, const-prop, algebraic, cse, loop-algebraic,
+       branch-constants. Each structurally certified pass runs on its own.
        With --invariants, evaluate project predicates; every result must be satisfied.
        --allow-lua-invariants explicitly enables the bounded pure Lua expression subset.
    verify --stack-program PATH [--steps COUNT] [PROJECT_DIR]
@@ -104,7 +104,7 @@ FACET_KEYS = ("analysis", "rewrite", "proof", "synthesis")
 # SSA rewrite passes in the order the host documents them; --rewrite accepts a
 # comma-separated selection and applies it left to right.
 REWRITE_PASSES = ("rooted-dce", "const-fold", "copy-prop", "const-prop", "algebraic", "cse",
-                  "loop-algebraic")
+                  "loop-algebraic", "branch-constants")
 
 # Toy wire bounds; keep aligned with the host headers and docs/13 and docs/14.
 MAX_REGISTER_BYTECODE_BYTES = 16 + 4096 * 24
@@ -519,7 +519,7 @@ def verb_host(verb, args):
                                     metavar="PASS[,PASS...]",
                                     help="apply the named passes and check equivalence "
                                          "(rooted-dce, const-fold, copy-prop, const-prop, algebraic, cse; "
-                                         "loop-algebraic runs alone with a structural certificate)")
+                                         "loop-algebraic and branch-constants run alone with a structural certificate)")
         transformation.add_argument("--invariants", type=Path, metavar="CONTRACT",
                                     help="evaluate project SSA invariants from a declared JSON contract")
         parser.add_argument("--allow-lua-invariants", action="store_true",

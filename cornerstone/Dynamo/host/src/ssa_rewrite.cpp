@@ -324,7 +324,7 @@ std::string join(const std::span<const std::string> passes) {
 std::span<const std::string_view> ssa_rewrite_pass_names() {
     static constexpr std::string_view names[] = {
         "rooted-dce", "const-fold", "copy-prop", "const-prop", "algebraic", "cse",
-        "loop-algebraic"};
+        "loop-algebraic", "branch-constants"};
     return names;
 }
 
@@ -343,6 +343,15 @@ SsaRewriteResult rewrite_ssa_pipeline(const Model &model, const SsaProgram &sour
     for (const auto &pass : passes)
         if (!is_ssa_rewrite_pass(pass))
             throw std::invalid_argument("unknown SSA rewrite pass: " + pass);
+
+    if (std::ranges::find(passes, "branch-constants") != passes.end()) {
+        if (passes.size() == 1)
+            return rewrite_ssa_branch_constants(model, source);
+        out.status = rejected;
+        out.comparison.proof = detail::unsupported_ssa_comparison(
+            "branch-constants must run as a single pass");
+        return out;
+    }
 
     ir::SimpleSSAGraph source_graph;
     out.comparison.source_diagnostics = detail::verify_ssa_with_graph(model, source, source_graph);

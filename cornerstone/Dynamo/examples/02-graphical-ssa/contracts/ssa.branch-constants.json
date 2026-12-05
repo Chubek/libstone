@@ -1,0 +1,40 @@
+{
+  "protocol": "dynamo.ssa-program.v1",
+  "ir": "gssa",
+  "entry": "entry",
+  "parameters": [{"id": "choose", "type": "i1"}, {"id": "n", "type": "i8"}],
+  "blocks": [
+    {"id": "entry", "instructions": [
+      {"op": "branch", "args": ["choose"], "targets": ["left", "right"]}
+    ]},
+    {"id": "left", "instructions": [
+      {"op": "const", "result": "yes", "type": "i1", "args": [{"imm": 1, "type": "i1"}]},
+      {"op": "jump", "targets": ["join"]}
+    ]},
+    {"id": "right", "instructions": [{"op": "jump", "targets": ["join"]}]},
+    {"id": "join", "instructions": [
+      {"op": "phi", "result": "gate", "type": "i1",
+       "incoming": [{"block": "left", "value": "yes"},
+                    {"block": "right", "value": {"imm": 1, "type": "i1"}}]},
+      {"op": "branch", "args": ["gate"], "targets": ["header", "fail"]}
+    ]},
+    {"id": "header", "instructions": [
+      {"op": "phi", "result": "count", "type": "i8",
+       "incoming": [{"block": "join", "value": "n"}, {"block": "latch", "value": "next"}]},
+      {"op": "phi", "result": "stay", "type": "i1",
+       "incoming": [{"block": "join", "value": "gate"}, {"block": "latch", "value": "carry"}]},
+      {"op": "branch", "args": ["stay"], "targets": ["body", "fail"]}
+    ]},
+    {"id": "body", "instructions": [
+      {"op": "eq", "result": "done", "type": "i1", "args": ["count", {"imm": 0, "type": "i8"}]},
+      {"op": "branch", "args": ["done"], "targets": ["exit", "latch"]}
+    ]},
+    {"id": "latch", "instructions": [
+      {"op": "sub", "result": "next", "type": "i8", "args": ["count", {"imm": 1, "type": "i8"}]},
+      {"op": "copy", "result": "carry", "type": "i1", "args": ["stay"]},
+      {"op": "jump", "targets": ["header"]}
+    ]},
+    {"id": "exit", "instructions": [{"op": "ret", "args": [{"imm": 7, "type": "i8"}]}]},
+    {"id": "fail", "instructions": [{"op": "ret", "args": [{"imm": 99, "type": "i8"}]}]}
+  ]
+}
