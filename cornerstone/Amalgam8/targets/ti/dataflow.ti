@@ -1,0 +1,28 @@
+{
+  "id": "dataflow",
+  "display": "Dataflow / stream graph",
+  "description": "Computation is a directed graph of value-producing nodes connected by typed edges; a node fires once all of its input tokens are available. There is no program counter and no mutable store: every value is produced exactly once (single assignment / SSA) and flows downstream along the edges. Evaluation is data-driven, so nodes are scheduled by dependency availability rather than textual order, which exposes pipeline and task parallelism naturally.",
+  "evaluation": "dataflow",
+  "state_model": "ssa",
+  "control": {
+    "iteration": "dataflow-graph",
+    "conditional": "guard",
+    "return": "tail-expression",
+    "assignment": "single-assignment"
+  },
+  "expressible": [
+    "block", "return", "expression", "opaque",
+    "name", "number", "string", "call", "unary", "binary", "field", "ptr_field", "index", "opaque_expr"
+  ],
+  "lowering_notes": [
+    "Each AMIR expression node becomes one graph vertex; its children are the incoming edges and its rendered value is the outgoing token, so shared subexpressions are common sub-vertices rather than recomputed statements.",
+    "A function body is a region: the entry node binds the parameters and the terminal `return` expression is the graph's sink (the tail-expression that yields the result token).",
+    "A `local` with an initializer is a named edge (a single-assignment binding); a `local` without one is a merge point whose value is produced later by the producing node, never a mutable cell.",
+    "An `assign` is not a store: it rebinding-free. Repeated writes to the same name are resolved into a fresh SSA version (a new vertex/edge) rather than mutating an existing location.",
+    "A `branch` is lowered to guard/select nodes: the condition produces a boolean token that steers which branch value is forwarded; when both arms are present a merge (phi) node joins the two streams.",
+    "A `loop` is lowered to a feedback subgraph: a merge node at the header combines the initial token with the back-edge token, and a guard controls termination; iteration is the cycle in the dataflow graph, not a native while construct.",
+    "Side-effecting calls and opaque nodes are ordered by explicit token/effect edges so that a target that realizes this paradigm (for example a streaming or reactive backend) preserves the observable ordering.",
+    "Because values are immutable tokens, dead-code elimination, constant folding and common-subexpression elimination become graph-pruning and node-merging operations; the target's templates realize the vertex spelling while the paradigm fixes the wiring."
+  ],
+  "required_hints": []
+}

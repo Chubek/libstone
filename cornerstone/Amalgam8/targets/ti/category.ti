@@ -1,0 +1,28 @@
+{
+  "id": "category",
+  "display": "Categorical / morphism composition",
+  "description": "A program is a morphism in a category: types are objects and AMIR declarations are arrows between them. Composition is associative, each object carries an identity arrow, and meaning is given by the commuting diagrams the arrows form. Computation is understood denotationally and symbolically — by equational laws between composed morphisms — rather than by stepwise mutation of a store. This paradigm is the natural home for algebraic rewriting, pipelined combinators and proof-carrying lowering.",
+  "evaluation": "symbolic",
+  "state_model": "morphisms",
+  "control": {
+    "iteration": "composition",
+    "conditional": "pattern-match",
+    "return": "tail-expression",
+    "assignment": "single-assignment"
+  },
+  "expressible": [
+    "block", "return", "expression", "opaque",
+    "name", "number", "string", "call", "unary", "binary", "field", "ptr_field", "index", "opaque_expr"
+  ],
+  "lowering_notes": [
+    "A function declaration denotes a morphism f : A -> B whose domain object is the tuple of its parameter types and whose codomain is its result type; the body is the arrow's construction as a composition of simpler arrows.",
+    "A `block` is categorical composition: rendering its children in sequence is g . f (diagrammatic order), with identity arrows inserted where a value passes through unchanged; because composition is associative, regrouping a block is semantics-preserving.",
+    "A `call` is the composition of the callee arrow with the argument-introduction arrows; a `binary`/`unary` expression is a primitive arrow lifted into the category, so an expression tree is a pasting diagram of arrows rather than a sequence of instructions.",
+    "A `local` is a let-binding that factors a morphism through a product (a name for an intermediate object/arrow); it is single-assignment because an arrow is fixed by its defining commutative diagram and cannot be reassigned.",
+    "A `branch` is lowered by coproduct elimination / pattern-matching: the condition selects an injection into a sum object and the arms are arrows out of that sum, with a case-analysis (cotuple) merging the results instead of a native if statement.",
+    "A `loop` is realized as repeated composition (the fold/iteration of an endomorphism) or, where a fixed-point object exists, as a morphism satisfying the fixed-point law; iteration is composition of an arrow with itself, not a mutable loop counter.",
+    "Rewriting is equational: two composed arrows are interchangeable when the corresponding diagram commutes, which is exactly what a sound optimizer checks. The `required_hints` mechanism lets a target consult this paradigm for the lawful reassociation and identity-elimination rules.",
+    "The `return` expression is the terminal arrow whose codomain is the function's result object (a tail-expression); there is no implicit state threading, so effects must be modeled explicitly as arrows in a Kleisli/monadic category when a target needs them."
+  ],
+  "required_hints": []
+}

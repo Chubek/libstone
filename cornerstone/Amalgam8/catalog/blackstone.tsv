@@ -1,0 +1,6 @@
+family	name	source_path	include	cmake_target	status	evidence	bundle	license
+blackstone	blackstone.h	blackstone/blackstone.h	blackstone/blackstone.h	Blackstone::blackstone	unverified	blackstone/CMakeLists.txt:install(FILES blackstone.h blackstone.hpp); public aggregate header	no	-
+blackstone	blackstone.hpp	blackstone/blackstone.hpp	blackstone/blackstone.hpp	Blackstone::blackstone	unverified	blackstone/CMakeLists.txt:install(FILES blackstone.h blackstone.hpp); public aggregate header	no	-
+blackstone	firestone-interop/match.hpp	blackstone/firestone-interop/match.hpp	blackstone/firestone-interop/match.hpp	Blackstone::blackstone	unverified	blackstone/CMakeLists.txt:install(FILES firestone-interop/match.hpp); public header	no	-
+blackstone	lrewrite/lrewrite.hpp	blackstone/lrewrite/lrewrite.hpp	blackstone/lrewrite/lrewrite.hpp	Blackstone::blackstone	unverified	blackstone/CMakeLists.txt:add_library(blackstone ... lrewrite/lrewrite.cpp); public build header	no	-
+blackstone	lua/runtime.hpp	blackstone/lua/runtime.hpp	blackstone/lua/runtime.hpp	Blackstone::blackstone	unverified	blackstone/CMakeLists.txt:add_library(blackstone ... lua/blackstone_lua.cpp); public build header	no	-

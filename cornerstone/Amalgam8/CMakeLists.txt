@@ -40,6 +40,10 @@ install(DIRECTORY catalog/ DESTINATION ${CMAKE_INSTALL_DATADIR}/amalgam8/catalog
 install(FILES README.md DESTINATION ${CMAKE_INSTALL_DATADIR}/amalgam8)
 install(DIRECTORY docs/ DESTINATION ${CMAKE_INSTALL_DATADIR}/amalgam8/docs
   FILES_MATCHING PATTERN "*.md")
+# Language-adapter toolkit: SDK (Python package) and declarative targets ship
+# as data alongside the header-only compiler; they need no compilation.
+install(DIRECTORY SDK/ DESTINATION ${CMAKE_INSTALL_DATADIR}/amalgam8/sdk)
+install(DIRECTORY targets/ DESTINATION ${CMAKE_INSTALL_DATADIR}/amalgam8/targets)
 install(FILES ../../firestone/libdsl/LibDSL.hpp DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/firestone/libdsl)
 install(EXPORT Amalgam8Targets NAMESPACE Amalgam8:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Amalgam8)
 configure_package_config_file(Amalgam8Config.cmake.in

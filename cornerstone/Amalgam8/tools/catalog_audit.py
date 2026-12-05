@@ -124,7 +124,8 @@ def installed_probe(rows):
         base = pathlib.Path(tmp)
         build, prefix, consumer = (base / name for name in ("build", "prefix", "consumer"))
         run("cmake", "-S", str(ROOT / "firestone"), "-B", str(build),
-            "-DFIRESTONE_BUILD_TESTS=OFF", "-DLIBSTONE_BUILD_TESTS=OFF")
+            "-DFIRESTONE_BUILD_TESTS=OFF", "-DLIBSTONE_BUILD_TESTS=OFF",
+            "-DFIRESTONE_BUILD_MULL=OFF")
         run("cmake", "--install", str(build), "--prefix", str(prefix))
         consumer.mkdir()
         project = ["cmake_minimum_required(VERSION 3.20)",

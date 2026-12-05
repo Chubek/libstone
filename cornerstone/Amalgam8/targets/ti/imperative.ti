@@ -1,0 +1,25 @@
+{
+  "id": "imperative",
+  "display": "Imperative / von Neumann",
+  "description": "Straight-line statement execution over a mutable store. Control flow is expressed with native branches and loops; assignment mutates named locations. This is the paradigm of the C-family and most mainstream languages.",
+  "evaluation": "strict",
+  "state_model": "mutable-store",
+  "control": {
+    "iteration": "native",
+    "conditional": "native",
+    "return": "native",
+    "assignment": "native"
+  },
+  "expressible": [
+    "block", "local", "assign", "branch", "loop", "return", "expression", "opaque",
+    "name", "number", "string", "call", "unary", "binary", "field", "ptr_field", "index", "opaque_expr"
+  ],
+  "lowering_notes": [
+    "Function bodies lower directly to a sequence of statements.",
+    "A `loop` maps to a while/do construct with a mutable condition.",
+    "A `branch` maps to if/else with native short-circuit evaluation.",
+    "A `local` with no initializer is a plain declaration; `init_prefix` supplies ` = value`.",
+    "The `block` template owns braces (or indentation for colon languages); `then`/`else`/`body` are already-rendered blocks."
+  ],
+  "required_hints": []
+}

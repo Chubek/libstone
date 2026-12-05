@@ -13,7 +13,7 @@ cmake --build build/amalgam8 --parallel
 ctest --test-dir build/amalgam8 --output-on-failure
 ```
 
-The compiler uses C++20 and the checked-in Firestone `LibDSL.hpp`. The
+The compiler uses C++20 and Firestone's `firestone/libdsl/LibDSL.hpp`. The
 executable uses POSIX file publication. The consumer tests also need a C11
 compiler, a shell, and Python 3.8+. The top-level equivalent is
 `-DLIBSTONE_BUILD_AMALGAM8=ON`; build the `amalgam8` target. Use

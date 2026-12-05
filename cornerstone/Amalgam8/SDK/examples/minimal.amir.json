@@ -1,0 +1,45 @@
+{
+  "amir": "1.0",
+  "name": "minimal",
+  "mode": "api",
+  "entry": null,
+  "dependencies": [],
+  "declarations": [
+    {
+      "kind": "function",
+      "name": "minimal_answer",
+      "type": { "kind": "named", "name": "int", "is_const": false, "is_volatile": false, "extent": 0, "children": [] },
+      "parameters": [
+        { "type": { "kind": "named", "name": "int", "is_const": false, "is_volatile": false, "extent": 0, "children": [] }, "name": "x" }
+      ],
+      "enumerators": [],
+      "initializer": null,
+      "body": {
+        "kind": "block",
+        "text": "",
+        "type": null,
+        "expressions": [],
+        "children": [
+          {
+            "kind": "return",
+            "text": "",
+            "type": null,
+            "expressions": [
+              {
+                "kind": "binary",
+                "text": "+",
+                "children": [
+                  { "kind": "name", "text": "x", "children": [] },
+                  { "kind": "number", "text": "40", "children": [] }
+                ]
+              }
+            ],
+            "children": []
+          }
+        ]
+      },
+      "raw": "",
+      "exported": true
+    }
+  ]
+}

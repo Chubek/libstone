@@ -1,0 +1,28 @@
+{
+  "id": "functional",
+  "display": "Functional / applicative",
+  "description": "Computation is expressed as the evaluation of expressions over immutable, single-assignment bindings rather than as a sequence of statements mutating a store. A unit denotes a set of (possibly recursive) bindings whose values are pure expressions; there is no implicit global mutable state. Control flow is carried by expression forms: conditionals are if/then/else expressions that yield a value, iteration is expressed by (tail) recursion or folds rather than by native loops, and the value of a function body is its final (tail) expression. This is the paradigm of the ML family (Standard ML, OCaml) and of pure functional backends. Because AMIR is statement-shaped, the adapter lowers it into an expression-oriented approximation: the SDK engine is template-driven, so a subscribed target's templates realize this strategy (see lowering_notes).",
+  "evaluation": "strict",
+  "state_model": "immutable-bindings",
+  "control": {
+    "iteration": "recursion",
+    "conditional": "expression",
+    "return": "tail-expression",
+    "assignment": "binding"
+  },
+  "expressible": [
+    "block", "local", "assign", "branch", "loop", "return", "expression", "opaque",
+    "name", "number", "string", "call", "unary", "binary", "field", "ptr_field", "index", "opaque_expr"
+  ],
+  "lowering_notes": [
+    "A function body is a block whose LAST expression is the return value: `return` renders as the bare indented expression (no `return` keyword, no trailing separator), so `return (+ x 40)` becomes an indented `(x + 40)` beneath `fun f (x) =` / `let rec f (x) =`.",
+    "Locals are single-assignment value bindings (`val`/`let` with `init_prefix` supplying ` = `); they are immutable and cannot be rebound in place. A `local` with no initializer is still emitted as a bare binding name.",
+    "Assignment has no native counterpart because bindings are immutable: `assign` is lowered to a documented `(* assignment ... *)` comment and the model is that the value must instead be threaded as a fresh binding or an explicit `ref` cell.",
+    "Iteration is recursion: ML has no native `while` primitive, so `loop` is lowered to a comment marking a recursion point plus the rendered body; a faithful lowering would introduce a tail-recursive helper function carrying the loop state as arguments.",
+    "Conditionals are expressions, not statements: `branch` lowers to `if <cond> then <then> else <else>`; both arms are expression-valued blocks, and `andalso`/`orelse` (SML) or `&&`/`||` (OCaml) provide short-circuit boolean evaluation.",
+    "There are no braces, block colons or statement terminators: block_open/block_close/block_colon are empty and statement_end is empty, so `statements.block` is just `{items}` — the rendered child statements joined by newlines. `then`/`else`/`body` are already-rendered blocks supplied by the engine.",
+    "Purity is the default: arithmetic, calls and field/index projections are pure expressions. Effects (mutation, I/O) would require explicit `ref` cells, exceptions or monadic/effect-token encoding and are intentionally out of scope for this approximation.",
+    "Types are structural and immutable: pointers become `{inner} ref`, arrays `{inner} array`, and const/volatile qualifiers are empty strings since the state model has no mutable store to qualify."
+  ],
+  "required_hints": []
+}

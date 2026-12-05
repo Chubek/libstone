@@ -1,0 +1,4 @@
+; A minimal Amalgam8 library in the documented structured subset.
+(library minimal
+  (fn int minimal_answer ((int x))
+    (return (+ x 40))))

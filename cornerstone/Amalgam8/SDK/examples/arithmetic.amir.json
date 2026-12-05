@@ -1,0 +1,268 @@
+{
+  "amir": "1.0",
+  "name": "arithmetic",
+  "mode": "api",
+  "entry": null,
+  "dependencies": [],
+  "declarations": [
+    {
+      "kind": "alias",
+      "name": "IntPtr",
+      "type": {
+        "kind": "pointer",
+        "name": "",
+        "is_const": false,
+        "is_volatile": false,
+        "extent": 0,
+        "children": [
+          { "kind": "named", "name": "int", "is_const": false, "is_volatile": false, "extent": 0, "children": [] }
+        ]
+      },
+      "parameters": [],
+      "enumerators": [],
+      "initializer": null,
+      "body": null,
+      "raw": "",
+      "exported": true
+    },
+    {
+      "kind": "constant",
+      "name": "LIMIT",
+      "type": null,
+      "parameters": [],
+      "enumerators": [],
+      "initializer": { "kind": "number", "text": "8", "children": [] },
+      "body": null,
+      "raw": "",
+      "exported": true
+    },
+    {
+      "kind": "record",
+      "name": "Pair",
+      "type": null,
+      "parameters": [
+        { "type": { "kind": "named", "name": "int", "is_const": false, "is_volatile": false, "extent": 0, "children": [] }, "name": "first" },
+        { "type": { "kind": "named", "name": "int", "is_const": false, "is_volatile": false, "extent": 0, "children": [] }, "name": "second" }
+      ],
+      "enumerators": [],
+      "initializer": null,
+      "body": null,
+      "raw": "",
+      "exported": true
+    },
+    {
+      "kind": "function",
+      "name": "add",
+      "type": { "kind": "named", "name": "int", "is_const": false, "is_volatile": false, "extent": 0, "children": [] },
+      "parameters": [
+        { "type": { "kind": "named", "name": "int", "is_const": false, "is_volatile": false, "extent": 0, "children": [] }, "name": "a" },
+        { "type": { "kind": "named", "name": "int", "is_const": false, "is_volatile": false, "extent": 0, "children": [] }, "name": "b" }
+      ],
+      "enumerators": [],
+      "initializer": null,
+      "body": {
+        "kind": "block",
+        "text": "",
+        "type": null,
+        "expressions": [],
+        "children": [
+          {
+            "kind": "return",
+            "text": "",
+            "type": null,
+            "expressions": [
+              { "kind": "binary", "text": "+", "children": [
+                { "kind": "name", "text": "a", "children": [] },
+                { "kind": "name", "text": "b", "children": [] }
+              ] }
+            ],
+            "children": []
+          }
+        ]
+      },
+      "raw": "",
+      "exported": true
+    },
+    {
+      "kind": "function",
+      "name": "square",
+      "type": { "kind": "named", "name": "int", "is_const": false, "is_volatile": false, "extent": 0, "children": [] },
+      "parameters": [
+        { "type": { "kind": "named", "name": "int", "is_const": false, "is_volatile": false, "extent": 0, "children": [] }, "name": "x" }
+      ],
+      "enumerators": [],
+      "initializer": null,
+      "body": {
+        "kind": "block",
+        "text": "",
+        "type": null,
+        "expressions": [],
+        "children": [
+          {
+            "kind": "return",
+            "text": "",
+            "type": null,
+            "expressions": [
+              { "kind": "binary", "text": "*", "children": [
+                { "kind": "name", "text": "x", "children": [] },
+                { "kind": "name", "text": "x", "children": [] }
+              ] }
+            ],
+            "children": []
+          }
+        ]
+      },
+      "raw": "",
+      "exported": true
+    },
+    {
+      "kind": "function",
+      "name": "accumulate",
+      "type": { "kind": "named", "name": "int", "is_const": false, "is_volatile": false, "extent": 0, "children": [] },
+      "parameters": [
+        { "type": { "kind": "named", "name": "int", "is_const": false, "is_volatile": false, "extent": 0, "children": [] }, "name": "n" }
+      ],
+      "enumerators": [],
+      "initializer": null,
+      "body": {
+        "kind": "block",
+        "text": "",
+        "type": null,
+        "expressions": [],
+        "children": [
+          {
+            "kind": "local",
+            "text": "i",
+            "type": { "kind": "named", "name": "int", "is_const": false, "is_volatile": false, "extent": 0, "children": [] },
+            "expressions": [ { "kind": "number", "text": "0", "children": [] } ],
+            "children": []
+          },
+          {
+            "kind": "local",
+            "text": "acc",
+            "type": { "kind": "named", "name": "int", "is_const": false, "is_volatile": false, "extent": 0, "children": [] },
+            "expressions": [ { "kind": "number", "text": "0", "children": [] } ],
+            "children": []
+          },
+          {
+            "kind": "loop",
+            "text": "",
+            "type": null,
+            "expressions": [
+              { "kind": "binary", "text": "<", "children": [
+                { "kind": "name", "text": "i", "children": [] },
+                { "kind": "name", "text": "n", "children": [] }
+              ] }
+            ],
+            "children": [
+              {
+                "kind": "block",
+                "text": "",
+                "type": null,
+                "expressions": [],
+                "children": [
+                  {
+                    "kind": "assign",
+                    "text": "",
+                    "type": null,
+                    "expressions": [
+                      { "kind": "name", "text": "acc", "children": [] },
+                      { "kind": "binary", "text": "+", "children": [
+                        { "kind": "name", "text": "acc", "children": [] },
+                        { "kind": "name", "text": "i", "children": [] }
+                      ] }
+                    ],
+                    "children": []
+                  },
+                  {
+                    "kind": "assign",
+                    "text": "",
+                    "type": null,
+                    "expressions": [
+                      { "kind": "name", "text": "i", "children": [] },
+                      { "kind": "binary", "text": "+", "children": [
+                        { "kind": "name", "text": "i", "children": [] },
+                        { "kind": "number", "text": "1", "children": [] }
+                      ] }
+                    ],
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "kind": "expression",
+            "text": "",
+            "type": null,
+            "expressions": [
+              { "kind": "call", "text": "square", "children": [
+                { "kind": "name", "text": "acc", "children": [] }
+              ] }
+            ],
+            "children": []
+          },
+          {
+            "kind": "branch",
+            "text": "",
+            "type": null,
+            "expressions": [
+              { "kind": "binary", "text": ">", "children": [
+                { "kind": "name", "text": "acc", "children": [] },
+                { "kind": "name", "text": "LIMIT", "children": [] }
+              ] }
+            ],
+            "children": [
+              {
+                "kind": "block",
+                "text": "",
+                "type": null,
+                "expressions": [],
+                "children": [
+                  {
+                    "kind": "assign",
+                    "text": "",
+                    "type": null,
+                    "expressions": [
+                      { "kind": "name", "text": "acc", "children": [] },
+                      { "kind": "name", "text": "LIMIT", "children": [] }
+                    ],
+                    "children": []
+                  }
+                ]
+              },
+              {
+                "kind": "block",
+                "text": "",
+                "type": null,
+                "expressions": [],
+                "children": [
+                  {
+                    "kind": "expression",
+                    "text": "",
+                    "type": null,
+                    "expressions": [
+                      { "kind": "call", "text": "square", "children": [
+                        { "kind": "name", "text": "acc", "children": [] }
+                      ] }
+                    ],
+                    "children": []
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "kind": "return",
+            "text": "",
+            "type": null,
+            "expressions": [ { "kind": "name", "text": "acc", "children": [] } ],
+            "children": []
+          }
+        ]
+      },
+      "raw": "",
+      "exported": true
+    }
+  ]
+}

@@ -1,0 +1,130 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://libstone.dev/amalgam8/target.schema.json@v1",
+  "title": "Amalgam8 target description (v1)",
+  "description": "Declarative syntax table describing how the Amalgam8 adapter lowers AMIR into one target language. See docs/adapter.md for the normative template contract.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id", "schema", "display", "paradigm", "extension", "kind",
+    "identifier", "operators", "literals", "types", "format",
+    "declarations", "statements", "expressions",
+    "preamble", "postamble", "entry"
+  ],
+  "properties": {
+    "id": {
+      "type": "string",
+      "pattern": "^[A-Za-z][A-Za-z0-9_+]*$",
+      "description": "Stable id; must equal the .t file stem (case-sensitive), e.g. C, C++, Python, OCaml, SML, Crystal, Java."
+    },
+    "schema": { "type": "integer", "const": 1 },
+    "display": { "type": "string", "minLength": 1 },
+    "paradigm": {
+      "type": "string",
+      "enum": ["imperative", "functional", "dataflow", "category", "comblogic"],
+      "description": "Id of a ti/<paradigm>.ti paradigm interface."
+    },
+    "hints": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "enum": ["imperative", "functional", "dataflow", "category", "comblogic"]
+      },
+      "uniqueItems": true,
+      "description": "Optional extra paradigm ids consulted for lowering guidance."
+    },
+    "extension": { "type": "string", "pattern": "^\\.[A-Za-z0-9+]+$" },
+    "kind": { "type": "string", "enum": ["compiled", "interpreted"] },
+    "identifier": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["style", "reserved", "escape", "prefix"],
+      "properties": {
+        "style": { "type": "string", "enum": ["verbatim", "snake_case", "lowerCamel", "UpperCamel"] },
+        "reserved": { "type": "array", "items": { "type": "string" } },
+        "escape": { "type": "string", "enum": ["suffix_underscore", "prefix"] },
+        "prefix": { "type": "string" }
+      }
+    },
+    "operators": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "type": "string" },
+      "description": "DSL operator spelling -> target language spelling."
+    },
+    "literals": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["true", "false", "null"],
+      "properties": {
+        "true": { "type": "string" },
+        "false": { "type": "string" },
+        "null": { "type": "string" }
+      }
+    },
+    "types": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["named", "pointer", "array", "function", "opaque", "default", "qualifiers"],
+      "properties": {
+        "named": { "type": "object", "additionalProperties": { "type": "string" } },
+        "pointer": { "type": "string" },
+        "array": { "type": "string" },
+        "function": { "type": "string" },
+        "opaque": { "type": "string" },
+        "default": { "type": "string" },
+        "qualifiers": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["const", "volatile"],
+          "properties": {
+            "const": { "type": "string" },
+            "volatile": { "type": "string" }
+          }
+        }
+      }
+    },
+    "format": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["indent", "statement_end", "param_sep", "arg_sep", "field_sep",
+                   "case_sep", "stmt_sep", "decl_sep", "comment", "decl_prefix",
+                   "init_prefix", "else_kw", "member", "ptr_member",
+                   "block_open", "block_close", "block_colon"],
+      "properties": {
+        "indent": { "type": "string" },
+        "statement_end": { "type": "string" },
+        "param_sep": { "type": "string" },
+        "arg_sep": { "type": "string" },
+        "field_sep": { "type": "string" },
+        "case_sep": { "type": "string" },
+        "stmt_sep": { "type": "string" },
+        "decl_sep": { "type": "string" },
+        "comment": { "type": "string" },
+        "decl_prefix": { "type": "string" },
+        "init_prefix": { "type": "string" },
+        "else_kw": { "type": "string" },
+        "member": { "type": "string" },
+        "ptr_member": { "type": "string" },
+        "block_open": { "type": "string" },
+        "block_close": { "type": "string" },
+        "block_colon": { "type": "string" }
+      }
+    },
+    "declarations": { "$ref": "#/definitions/templateMap" },
+    "statements": { "$ref": "#/definitions/templateMap" },
+    "expressions": { "$ref": "#/definitions/templateMap" },
+    "preamble": { "type": "string" },
+    "postamble": { "type": "string" },
+    "entry": { "type": "string" },
+    "notes": { "type": "array", "items": { "type": "string" } }
+  },
+  "definitions": {
+    "templateMap": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "type": "string" },
+      "description": "kind -> str.format-style template. Placeholders must be drawn from KNOWN_KEYS (docs/adapter.md 3.1); literal braces use {lbrace}/{rbrace}."
+    }
+  }
+}

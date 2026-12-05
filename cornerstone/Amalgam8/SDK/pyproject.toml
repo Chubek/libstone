@@ -1,0 +1,22 @@
+[build-system]
+requires = ["setuptools>=61"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "amalgam8-sdk"
+version = "1.0.0"
+description = "Amalgam8 language-adapter SDK: AMIR, declarative targets, and source generation"
+readme = "README.md"
+requires-python = ">=3.8"
+# No required runtime dependencies: the SDK uses only the Python standard
+# library. `jsonschema` is optional — when installed it adds extra JSON Schema
+# checks to target validation, but the SDK validates targets without it.
+
+[project.scripts]
+am8sdk = "am8sdk.cli:main"
+
+[tool.setuptools]
+# This file lives in SDK/; the package directory is SDK/am8sdk.
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["am8sdk*"]

@@ -1,0 +1,30 @@
+{
+  "id": "comblogic",
+  "display": "Combinatory Logic / Point-Free",
+  "description": "A variable-free model of computation in which every term is built by application from a small basis of primitive combinators. The classic S/K/I basis is combinatorially complete: I x = x, K x y = x, and S x y z = (x z) (y z) suffice to express any lambda term with no bound variables. Programs are therefore point-free: names denote combinators or constants, never mutable storage locations, and meaning is carried entirely by applicative structure rather than by an environment of bindings.",
+  "evaluation": "symbolic",
+  "state_model": "combinators",
+  "control": {
+    "iteration": "combinator",
+    "conditional": "guard",
+    "return": "tail-expression",
+    "assignment": "single-assignment"
+  },
+  "expressible": [
+    "expression", "return",
+    "name", "number", "string", "call", "unary", "binary", "field", "ptr_field", "index", "opaque_expr"
+  ],
+  "lowering_notes": [
+    "Bound variables are eliminated by bracket abstraction: lambda x. E is compiled to an applicative term over S, K and I, so no 'local' or 'assign' node survives in the final combinator graph.",
+    "Function application is left-associative and maps directly to the 'call' node; a curried multi-argument function is a nest of single-argument applications.",
+    "A 'block' is not a native construct: a straight-line sequence is folded into nested applications, since combinators compose by application rather than by sequential statement execution.",
+    "Conditionals lower to Church/guarded booleans: a predicate selects between two pre-evaluated branches via an applicative guard (e.g. cond then else), so there is no native 'branch' or 'loop' statement.",
+    "Iteration is expressed with a fixed-point combinator (Y / Z) or a recursion combinator rather than a mutable loop variable; a 'loop' must be rewritten into a self-applicating recursive term.",
+    "Return is the tail expression of a combinator term; there is no explicit return statement, so 'return' is realized by the term's weak-head normal form.",
+    "Primitive arithmetic and boolean operators are modeled as curried combinators, so 'binary' and 'unary' nodes become applications of operator combinators to their operands.",
+    "Data such as pairs, lists and numbers may be Church-encoded, making 'index', 'field' and 'ptr_field' applications of projection combinators to an encoded aggregate.",
+    "Optimization is extensional: terms are compared up to beta/eta equivalence and weak-head normalization, enabling rewrite and superoptimization passes to prove equivalence by symbolic reduction.",
+    "Because there are no variables or mutable cells, state_model is 'combinators' and evaluation is 'symbolic': reduction (normalization) replaces execution against a store."
+  ],
+  "required_hints": []
+}

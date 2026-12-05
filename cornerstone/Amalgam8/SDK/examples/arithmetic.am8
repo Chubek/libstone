@@ -1,0 +1,36 @@
+; A richer Amalgam8 library written in the documented structured subset.
+; It exercises the .am8 front-end forms (type/def/record/fn), a structured
+; (pointer) type, every statement kind (block/let/set/if/while/return/expr)
+; and prefix arithmetic / relational operators. No staging, macros, imports,
+; native or raw bodies: parse_am8 understands everything below.
+(library arithmetic
+  ; an alias to a structured (pointer) type, and a compile-time constant
+  (type IntPtr (ptr int))
+  (def LIMIT 8)
+  ; a record with two integer fields
+  (record Pair ((int first) (int second)))
+
+  ; fn 1: a single binary operator
+  (fn int add ((int a) (int b))
+    (block
+      (return (+ a b))))
+
+  ; fn 2: multiply a name by itself
+  (fn int square ((int x))
+    (block
+      (return (* x x))))
+
+  ; fn 3: mutable locals, a while loop, an expression statement and if/else
+  (fn int accumulate ((int n))
+    (block
+      (let int i 0)
+      (let int acc 0)
+      (while (< i n)
+        (block
+          (set acc (+ acc i))
+          (set i (+ i 1))))
+      (expr (call square acc))
+      (if (> acc LIMIT)
+        (block (set acc LIMIT))
+        (block (expr (call square acc))))
+      (return acc))))
