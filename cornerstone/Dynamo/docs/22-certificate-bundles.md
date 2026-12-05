@@ -131,12 +131,12 @@ trusted artifact.
 | --- | --- |
 | `sem::Verdict::Proved`, `Certified` | `Proved` |
 | `sem::Verdict::Disproved` | `Disproved` |
-| `sem::Verdict::Unknown` (timeout / exhausted budget / solver unknown) | `BudgetExhausted` |
+| `sem::Verdict::Unknown` (no reason supplied) | `Unsupported` |
 | `sem::Verdict::Conditional`, `TrustedAssumption` | `Trusted` |
 | `sem::Verdict::Error` | `Malformed` |
 | `cert::ReplayStatus::Proved` | `Proved` |
 | `cert::ReplayStatus::Disproved` | `Disproved` |
-| `cert::ReplayStatus::Unknown` | `BudgetExhausted` |
+| `cert::ReplayStatus::Unknown` (no reason supplied) | `Unsupported` |
 | `cert::ReplayStatus::Error` | `Malformed` |
 | `strict::ReplayStatus::Verified` | `Proved` |
 | `strict::ReplayStatus::Rejected` | `Malformed` without a reason; the classified result distinguishes concrete refutation, unsupported semantics and malformed evidence |
@@ -146,13 +146,15 @@ trusted artifact.
 | `payload_verification::Verdict::disproved` | `Disproved` |
 | `payload_verification::Verdict::unknown` | `Unsupported` |
 | `AnalysisStatus::Complete` | `Sampled` (facts are evidence, not a discharged obligation) |
-| `AnalysisStatus::Partial`, `Unknown` | `BudgetExhausted` |
+| `AnalysisStatus::Partial` | `BudgetExhausted` |
+| `AnalysisStatus::Unknown` | `Unsupported` |
 | `AnalysisStatus::Error` | `Malformed` |
 | `Truth::Satisfied` | `Sampled` |
 | `Truth::Violated` | `Disproved` |
-| `Truth::Unknown` | `BudgetExhausted` |
+| `Truth::Unknown` | `Unsupported` |
 | `SynthesisStatus::Found` | `Sampled` (a candidate) |
-| `SynthesisStatus::Exhausted`, `Unknown` | `BudgetExhausted` |
+| `SynthesisStatus::Exhausted` | `BudgetExhausted` |
+| `SynthesisStatus::Unknown` | `Unsupported` |
 | `SynthesisStatus::Error` | `Malformed` |
 
 The six named situations, from `Discharge`:

@@ -244,6 +244,13 @@ def main():
         code, out, err = run(tool, "verify", os.path.join(work, "absent.json"))
         check(code == 1 and "bundle.read" in err, "a missing file is refused")
 
+        oversized = os.path.join(work, "oversized.json")
+        with open(oversized, "wb") as handle:
+            handle.truncate((8 << 20) + 1)
+        code, out, err = run(tool, "replay", oversized)
+        check(code == 1 and "bundle input size limit" in err,
+              "oversized files are rejected at the read boundary")
+
         code, out, err = run(tool, "bogus")
         check(code == 1 and "usage" in err.lower(), "an unknown subcommand is refused")
 

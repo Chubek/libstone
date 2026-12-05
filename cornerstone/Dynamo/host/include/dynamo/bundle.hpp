@@ -198,7 +198,7 @@ inline Outcome from_verdict(sem::Verdict v) {
   case sem::Verdict::Proved: return Outcome::Proved;
   case sem::Verdict::Certified: return Outcome::Proved; // proof-grade
   case sem::Verdict::Disproved: return Outcome::Disproved;
-  case sem::Verdict::Unknown: return Outcome::BudgetExhausted; // timeout/budget
+  case sem::Verdict::Unknown: return Outcome::Unsupported; // no reason supplied
   case sem::Verdict::Conditional: return Outcome::Trusted;
   case sem::Verdict::TrustedAssumption: return Outcome::Trusted;
   case sem::Verdict::Error: return Outcome::Malformed;
@@ -210,7 +210,7 @@ inline Outcome from_replay(sem::cert::ReplayStatus s) {
   switch (s) {
   case sem::cert::ReplayStatus::Proved: return Outcome::Proved;
   case sem::cert::ReplayStatus::Disproved: return Outcome::Disproved;
-  case sem::cert::ReplayStatus::Unknown: return Outcome::BudgetExhausted;
+  case sem::cert::ReplayStatus::Unknown: return Outcome::Unsupported;
   case sem::cert::ReplayStatus::Error: return Outcome::Malformed;
   }
   return Outcome::Malformed;
@@ -253,7 +253,7 @@ inline Outcome from_analysis(sem::AnalysisStatus s) {
   switch (s) {
   case sem::AnalysisStatus::Complete: return Outcome::Sampled;
   case sem::AnalysisStatus::Partial: return Outcome::BudgetExhausted;
-  case sem::AnalysisStatus::Unknown: return Outcome::BudgetExhausted;
+  case sem::AnalysisStatus::Unknown: return Outcome::Unsupported;
   case sem::AnalysisStatus::Error: return Outcome::Malformed;
   }
   return Outcome::Malformed;
@@ -263,7 +263,7 @@ inline Outcome from_truth(sem::Truth t) {
   switch (t) {
   case sem::Truth::Satisfied: return Outcome::Sampled;
   case sem::Truth::Violated: return Outcome::Disproved;
-  case sem::Truth::Unknown: return Outcome::BudgetExhausted;
+  case sem::Truth::Unknown: return Outcome::Unsupported;
   }
   return Outcome::Malformed;
 }
@@ -272,7 +272,7 @@ inline Outcome from_synthesis(sem::SynthesisStatus s) {
   switch (s) {
   case sem::SynthesisStatus::Found: return Outcome::Sampled; // a candidate
   case sem::SynthesisStatus::Exhausted: return Outcome::BudgetExhausted;
-  case sem::SynthesisStatus::Unknown: return Outcome::BudgetExhausted;
+  case sem::SynthesisStatus::Unknown: return Outcome::Unsupported;
   case sem::SynthesisStatus::Error: return Outcome::Malformed;
   }
   return Outcome::Malformed;

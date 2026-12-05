@@ -763,6 +763,8 @@ inline ReplayResult replay(const ReplayRequest &req) {
   // Binding: the witness must be EXACTLY the two artifact terms, at exactly the
   // obligation width. A certificate for some other pair proves nothing here.
   const std::string lhs_c = expr_to_sexp(lhs), rhs_c = expr_to_sexp(rhs);
+  if (bound && (lhs_s != lhs_c || rhs_s != rhs_c))
+    return reject("certificate witness terms are not in canonical form");
   if (lhs_c != req.source_semantics)
     return reject("certificate lhs is not the source artifact's declared semantics");
   if (rhs_c != req.target_semantics)
@@ -807,6 +809,7 @@ inline ReplayResult replay(const ReplayRequest &req) {
     }
     if (source == target) {
       rr.status = ReplayStatus::Verified;
+      rr.code = "proved";
       rr.reason = "equal modular polynomial coefficients over " + cd.canonical();
       rr.replay_hash = stable_id(rr.reason + "|" + lhs_c + "|" + rhs_c);
       return rr;
@@ -823,6 +826,7 @@ inline ReplayResult replay(const ReplayRequest &req) {
                        ReplayStatus::Unsupported);
     if (difference.empty()) {
       rr.status = ReplayStatus::Verified;
+      rr.code = "proved";
       rr.reason = "equal modular affine coefficients over " + cd.canonical();
       rr.replay_hash = stable_id(rr.reason + "|" + lhs_c + "|" + rhs_c);
       return rr;
@@ -857,6 +861,7 @@ inline ReplayResult replay(const ReplayRequest &req) {
                            "not the symbolic add-zero identity",
                        "domain_too_large", ReplayStatus::Unknown);
     rr.status = ReplayStatus::Verified;
+    rr.code = "proved";
     rr.reason = "symbolic modular add-zero identity";
     rr.replay_hash = stable_id(rr.reason + "|" + lhs_c + "|" + rhs_c);
     return rr;
@@ -908,6 +913,7 @@ inline ReplayResult replay(const ReplayRequest &req) {
     return unsupported("modular coefficients differ; no counterexample in " +
                        std::to_string(total) + " probes, equivalence is undecided");
   rr.status = ReplayStatus::Verified;
+  rr.code = "proved";
   rr.assignments = (std::size_t)total;
   rr.reason = "replayed over all " + std::to_string(total) + " inputs of " +
               cd.canonical();
@@ -1561,11 +1567,12 @@ inline std::string StrictRun::fingerprint() const {
   return r;
 }
 
-// A proof-bound artifact must DECLARE its formal semantics. The declared term is
-// what the certificate is bound to; a payload without one can never be proof
-// authorized by the SemExpr replay path.
+// The payload protocol determines how a term is obtained. Only an independently
+// decoded operation application may supply a term without declaring one.
+enum class TermPayload { Legacy, CanonicalProgram, CanonicalSource };
+
 inline bool artifact_semantics(const StrictArtifact &a, SemExpr &out,
-                               std::string &why, bool bound = false) {
+                               std::string &why, TermPayload form = TermPayload::Legacy) {
   why.clear();
   json::J j;
   try { j = json::parse(a.payload_json); }
@@ -1577,6 +1584,12 @@ inline bool artifact_semantics(const StrictArtifact &a, SemExpr &out,
     why = "artifact '" + a.id + "' payload is not a JSON object; it declares no semantics";
     return false;
   }
+  // An operation already available to the stage may feed a term rewrite.
+  // The target of such a rewrite must still be a scalar term program; it
+  // cannot use the term proof as a substitute for lowering authorization.
+  if (form == TermPayload::CanonicalSource && a.type == "program" &&
+      j.str("protocol") == kStrictOperationProtocol)
+    return derive_operation_semantics(a.payload_json, out, why);
   const json::J *sm = j.get("semantics");
   if (!sm || sm->k != json::J::K::Str || sm->s.empty()) {
     why = "artifact '" + a.id +
@@ -1591,7 +1604,7 @@ inline bool artifact_semantics(const StrictArtifact &a, SemExpr &out,
     why = "artifact '" + a.id + "' semantics is not a valid semantic term";
     return false;
   }
-  if (!bound) return true;
+  if (form == TermPayload::Legacy) return true;
   if (a.type != "program" || j.str("protocol") != kBoundProgramProtocol ||
       expr_to_sexp(out) != sm->s) {
     why = "artifact '" + a.id + "' is not a canonical strict scalar program";
@@ -1684,7 +1697,7 @@ inline ReplayResult verify_native_bodies(std::string_view source, std::string_vi
   case payload_verification::Verdict::proved:
     return replay_outcome(ReplayStatus::Verified, result.reason, "proved");
   case payload_verification::Verdict::disproved:
-    return replay_outcome(ReplayStatus::Rejected, result.reason, "counterexample");
+    return replay_outcome(ReplayStatus::Rejected, result.reason, "disproved");
   case payload_verification::Verdict::unknown:
     return replay_outcome(ReplayStatus::Unsupported, result.reason, "unsupported");
   }
@@ -1711,8 +1724,10 @@ inline ReplayResult replay_artifact_terms(const Obligation &ob,
       return detail::replay_outcome(ReplayStatus::Rejected,
                                     "cannot re-derive scalar lowering from actual payloads: " + why,
                                     "malformed");
-  } else if (!artifact_semantics(source, lhs, why, !model.empty()) ||
-             !artifact_semantics(target, rhs, why, !model.empty())) {
+  } else if (!artifact_semantics(source, lhs, why, model.empty() ? TermPayload::Legacy
+                                                                  : TermPayload::CanonicalSource) ||
+             !artifact_semantics(target, rhs, why, model.empty() ? TermPayload::Legacy
+                                                                  : TermPayload::CanonicalProgram)) {
     return detail::replay_outcome(ReplayStatus::Rejected,
                                   "cannot be bound to a proof: " + why, "malformed");
   }

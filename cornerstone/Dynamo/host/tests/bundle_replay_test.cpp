@@ -216,7 +216,7 @@ static void test_exact_binding() {
   const auto model = sem::SemanticModel("proof-fixture").to_json();
   auto execute = [&](std::string target_suffix, std::string claim_model,
                      strict::Scheme claim_scheme = strict::Scheme::Auto,
-                     bool add_assumptions = false) {
+                     bool add_assumptions = false, bool noncanonical_witness = false) {
     auto parsed = strict::parse_strict_pipeline(kPipelineDocument);
     parsed.pipeline.binding_model = model;
     auto payloads = fixture_payloads();
@@ -251,6 +251,7 @@ static void test_exact_binding() {
               cert.rhs = json::parse(payloads.at(ob.target_artifact)).str("semantics");
               cert.source_hash = strict::semantics_hash(cert.lhs);
               cert.target_hash = strict::semantics_hash(cert.rhs);
+              if (noncanonical_witness) cert.lhs += " ";
               cert.scheme = claim_scheme;
               cert.binding = strict::proof_binding(
                   claim_model, ob, name == "certificate" ? "rewrite" : "rewrite2",
@@ -278,9 +279,10 @@ static void test_exact_binding() {
   for (const auto &run : {
            execute(" ", model), execute("", model + " "),
            execute("", model, strict::Scheme::Affine),
-           execute("", model, strict::Scheme::Auto, true)}) {
+           execute("", model, strict::Scheme::Auto, true),
+           execute("", model, strict::Scheme::Auto, false, true)}) {
     check(!run.ok && !run.artifacts.count("target") && !run.artifacts.count("certificate2"),
-          "changed payload, model, evidence scheme or assumptions block the target and consumer");
+          "changed payload, model, evidence scheme, assumptions or witness block the target and consumer");
   }
   std::string lowering = kPipelineDocument;
   replace_once(lowering, R"("facet": "rewrite")", R"("facet": "lowering")");
@@ -415,6 +417,33 @@ static void test_scalar_lowering() {
   const auto exported = b::try_export_bundle(good, opts);
   check(exported.ok && b::replay_bundle(exported.text).fully_proved,
         "operation lowering replays offline from the v2 bundle: " + exported.refusal.detail);
+  if (good.ok) {
+    const auto &lowered = good.artifacts.at("target");
+    const strict::Obligation ob{"next", "rewrite", "target", "rewritten", {8, {"x"}}};
+    strict::StrictArtifact result, evidence;
+    result.id = ob.target_artifact;
+    result.type = "program";
+    auto j = json::parse(program_payload(x));
+    j.obj.emplace_back("protocol", json::J::S(strict::kBoundProgramProtocol));
+    j.obj.emplace_back("width", json::J::I(8));
+    j.obj.emplace_back("variables", json::J::A());
+    field(j, "variables")->arr.push_back(json::J::S("x"));
+    result.payload_json = json::write(j);
+    strict::ReplayCertificate cert;
+    cert.obligation = ob.id;
+    cert.kind = ob.kind;
+    cert.domain = ob.domain;
+    cert.lhs = sem::expr_to_sexp(sem::e_bin(sem::Op::Add, x, zero));
+    cert.rhs = sem::expr_to_sexp(x);
+    cert.source_hash = strict::semantics_hash(cert.lhs);
+    cert.target_hash = strict::semantics_hash(cert.rhs);
+    cert.binding = strict::proof_binding(good.binding_model, ob, "simplify", lowered,
+                                         result.type, result.payload_json);
+    evidence.payload_json = cert.to_json();
+    check(strict::replay_artifact_terms(ob, "simplify", good.binding_model,
+                                       lowered, result, evidence).verified(),
+          "a subsequent term rewrite re-derives a lowered operation input");
+  }
 
   const auto bad_target = operation_model("lower-target",
       sem::e_bin(sem::Op::Add, a, sem::e_const(1, 8)));
@@ -894,7 +923,7 @@ static void test_outcome_mapping() {
   check(verdicts_ok, "every Verdict maps into the seven classes");
   check(b::from_verdict(sem::Verdict::Proved) == b::Outcome::Proved &&
             b::from_verdict(sem::Verdict::Certified) == b::Outcome::Proved &&
-            b::from_verdict(sem::Verdict::Unknown) == b::Outcome::BudgetExhausted &&
+            b::from_verdict(sem::Verdict::Unknown) == b::Outcome::Unsupported &&
             b::from_verdict(sem::Verdict::Error) == b::Outcome::Malformed &&
             b::from_verdict(sem::Verdict::TrustedAssumption) == b::Outcome::Trusted,
         "Verdict mapping is the documented one");
@@ -908,9 +937,9 @@ static void test_outcome_mapping() {
   check(cert_ok, "every certificate ReplayStatus maps into the seven classes");
   check(b::from_replay(sem::cert::ReplayStatus::Proved) == b::Outcome::Proved &&
             b::from_replay(sem::cert::ReplayStatus::Unknown) ==
-                b::Outcome::BudgetExhausted &&
+                b::Outcome::Unsupported &&
             b::from_replay(sem::cert::ReplayStatus::Error) == b::Outcome::Malformed,
-        "a certificate 'unknown' is budget-exhausted, never proved");
+        "a certificate 'unknown' without a reason is unsupported, never proved");
 
   const std::array<strict::ReplayStatus, 4> strict_status = {
       strict::ReplayStatus::Verified, strict::ReplayStatus::Rejected,

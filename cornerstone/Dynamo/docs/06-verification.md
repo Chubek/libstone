@@ -103,7 +103,7 @@ The decision rule, in full (`auth::select_scheme`):
 
 | `ReplayStatus` | `ReplayResult::code` | Meaning |
 | --- | --- | --- |
-| `Verified` | (empty) | the obligation was discharged; the only value that authorizes |
+| `Verified` | `proved` | the obligation was discharged; the only value that authorizes |
 | `Rejected` | `counterexample` | concrete refutation (includes the witness assignment) |
 | `Rejected` | `malformed`, `mismatch`, `effectful`, `trapped`, `undefined` | the document, binding, effect or definedness is not admissible |
 | `Unsupported` | `unsupported`, `unsupported_scheme` | outside the replayable fragment, or symbolic mismatch without a counterexample; no verdict |
