@@ -66,47 +66,57 @@ StackVmResult invalid(std::string code, std::string message,
 }
 
 std::size_t read_index(const Json::Value &value, std::string_view json, const std::string &where) {
-    const auto number = detail::json_integer(value, json);
-    if (!number || !std::in_range<std::size_t>(*number) ||
-        static_cast<std::size_t>(*number) == vm::no_index)
-        throw std::invalid_argument(where + ": expected a nonnegative index");
-    return static_cast<std::size_t>(*number);
+    const auto number = detail::require_json_integer(
+        value, json, where, "expected a nonnegative index");
+    if (!std::in_range<std::size_t>(number) ||
+        static_cast<std::size_t>(number) == vm::no_index)
+        detail::reject_input(detail::input_code::out_of_range, where + ": expected a nonnegative index");
+    return static_cast<std::size_t>(number);
 }
 
 std::vector<StackVmOperation> read_instructions(const Json::Value &instructions, std::string_view json) {
     if (!instructions.isArray() || instructions.size() > detail::max_vm_instructions)
-        throw std::invalid_argument("expected at most 4096 stack VM instructions");
+        detail::reject_input(detail::input_code::too_large,
+                             "expected at most 4096 stack VM instructions");
     std::vector<StackVmOperation> result;
     result.reserve(instructions.size());
     for (const auto &item : instructions) {
         const auto where = "stack VM instruction " + std::to_string(result.size());
         if (!item.isObject() || !detail::vm_name(item["op"]))
-            throw std::invalid_argument(where + ": expected an object with an op name");
+            detail::reject_input(detail::input_code::invalid_name,
+                                 where + ": expected an object with an op name");
         StackVmOperation operation{item["op"].asString(), std::nullopt, {}, std::nullopt, std::nullopt};
         for (const auto &field : item.getMemberNames()) {
             if (field == "imm") {
-                const auto immediate = detail::json_integer(item[field], json);
-                if (!immediate || !std::in_range<std::int32_t>(*immediate))
-                    throw std::invalid_argument(where + ": imm must be a signed 32-bit integer");
-                operation.immediate = static_cast<std::int32_t>(*immediate);
+                const auto immediate = detail::require_json_integer(
+                    item[field], json, where, "imm must be a signed 32-bit integer");
+                if (!std::in_range<std::int32_t>(immediate))
+                    detail::reject_input(detail::input_code::invalid_width,
+                                         where + ": imm must be a signed 32-bit integer");
+                operation.immediate = static_cast<std::int32_t>(immediate);
             } else if (field == "targets") {
                 const auto &targets = item[field];
                 if (!targets.isArray() || targets.empty() || targets.size() > 2)
-                    throw std::invalid_argument(where + ": targets must contain one or two indices");
+                    detail::reject_input(detail::input_code::malformed_arity,
+                                         where + ": targets must contain one or two indices");
                 for (const auto &target : targets) {
-                    const auto index = detail::json_integer(target, json);
-                    if (!index || *index < 0 || *index >= detail::max_vm_instructions)
-                        throw std::invalid_argument(where + ": target must be an integer in [0, 4095]");
-                    operation.targets.push_back(static_cast<std::size_t>(*index));
+                    const auto index = detail::require_json_integer(
+                        target, json, where, "target must be a signed 32-bit integer");
+                    if (index < 0 || index >= static_cast<std::int64_t>(detail::max_vm_instructions))
+                        detail::reject_input(detail::input_code::out_of_range,
+                                             where + ": target must be an integer in [0, 4095]");
+                    operation.targets.push_back(static_cast<std::size_t>(index));
                 }
             } else if (field == "cell") {
                 operation.cell = read_index(item[field], json, where + ".cell");
             } else if (field == "callee") {
                 if (!detail::vm_name(item[field]))
-                    throw std::invalid_argument(where + ".callee: expected a nonempty name without NUL");
+                    detail::reject_input(detail::input_code::invalid_name,
+                                         where + ".callee: expected a nonempty name without NUL");
                 operation.callee = item[field].asString();
             } else if (field != "op") {
-                throw std::invalid_argument(where + ": unexpected field " + field);
+                detail::reject_input(detail::input_code::unknown_field,
+                                     where + ": unexpected field " + field);
             }
         }
         result.push_back(std::move(operation));
@@ -193,32 +203,40 @@ StackVmProgram parse_stack_vm_program(std::string_view json) {
     if (root.isMember("memory")) {
         const auto &memory = root["memory"];
         if (!memory.isArray() || memory.size() > max_cells)
-            throw std::invalid_argument("stack VM memory must be an array of at most 1024 initialized i32 cells");
+            detail::reject_input(detail::input_code::too_large,
+                                 "stack VM memory must be an array of at most 1024 initialized i32 cells");
         for (const auto &value : memory) {
-            const auto integer = detail::json_integer(value, json);
-            if (!integer || !std::in_range<std::int32_t>(*integer))
-                throw std::invalid_argument("stack VM memory requires signed 32-bit JSON integers");
-            program.memory.push_back(static_cast<std::int32_t>(*integer));
+            const auto integer = detail::require_json_integer(
+                value, json, "stack VM memory",
+                "stack VM memory requires signed 32-bit JSON integers");
+            if (!std::in_range<std::int32_t>(integer))
+                detail::reject_input(detail::input_code::invalid_width,
+                                     "stack VM memory requires signed 32-bit JSON integers");
+            program.memory.push_back(static_cast<std::int32_t>(integer));
         }
     }
     if (root.isMember("call_depth")) {
         program.call_depth = read_index(root["call_depth"], json, "call_depth");
         if (program.call_depth == 0 || program.call_depth > max_call_depth)
-            throw std::invalid_argument("stack VM call_depth must be in [1, 64]");
+            detail::reject_input(detail::input_code::out_of_range,
+                                 "stack VM call_depth must be in [1, 64]");
     }
     if (root.isMember("functions")) {
         const auto &functions = root["functions"];
         if (!functions.isArray() || functions.size() >= max_functions)
-            throw std::invalid_argument("stack VM supports at most 31 additional functions");
+            detail::reject_input(detail::input_code::too_large,
+                                 "stack VM supports at most 31 additional functions");
         std::size_t total = program.instructions.size();
         for (const auto &function : functions) {
             if (!function.isObject() || function.size() != 2 || !detail::vm_name(function["name"]) ||
                 !function.isMember("instructions"))
-                throw std::invalid_argument("stack VM function requires only name and instructions");
+                detail::reject_input(detail::input_code::unknown_field,
+                                     "stack VM function requires only name and instructions");
             auto instructions = read_instructions(function["instructions"], json);
             total += instructions.size();
             if (total > detail::max_vm_instructions)
-                throw std::invalid_argument("stack VM exceeds the cumulative limit of 4096 instructions");
+                detail::reject_input(detail::input_code::too_large,
+                                     "stack VM exceeds the cumulative limit of 4096 instructions");
             program.functions.push_back({function["name"].asString(), std::move(instructions)});
         }
     }

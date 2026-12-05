@@ -1,0 +1,10 @@
+{
+  "protocol": "dynamo.stack-program.v1",
+  "ir": "stackvm",
+  "instructions": [
+    {"op": "iconst", "imm": 00045},
+    {"op": "iconst", "imm": 3},
+    {"op": "isub"},
+    {"op": "ireturn"}
+  ]
+}

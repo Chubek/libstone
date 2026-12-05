@@ -96,3 +96,34 @@ objects, relocations or symbols. Yellowstone's qBFD reader remains unavailable
 in this checkout (see [DRVM v1](13-register-bytecode.md)); object-section
 ingestion is deferred rather than replaced. Firestone remains the shared
 execution and verification substrate.
+
+## Input bounds and refusal codes
+
+The DSVM v1 decoder applies the same order as DRVM: the byte bound
+(`max_stack_vm_bytecode_bytes`, 49,168 bytes), then the 16-byte header, magic,
+version, header size, record size, the reserved field, the 1..4096 instruction
+count, the exact file length and finally each 12-byte record. Trailing bytes and
+noncanonical unused fields are refused at the byte offset that carries them.
+
+`dynamo::InputRejected::code()` reports the class; the message keeps the offset.
+
+| Code | Class |
+| --- | --- |
+| `too-large` | More bytes than the format permits |
+| `truncated` | Fewer bytes than the header or the declared count needs |
+| `trailing-input` | Bytes after the last declared record |
+| `bad-magic` | Magic is not `DSVM` |
+| `bad-version` | Version is not 1 |
+| `invalid-width` | Header/record size is wrong or the model is not a stack VM |
+| `reserved-field` | A reserved or unused field is not its canonical value |
+| `out-of-range` | Instruction count or target index is out of range |
+| `unknown-op` | Opcode has no semantic binding in the model |
+| `duplicate-field` | Two declared operations bind the same semantic |
+
+`parse_stack_vm_program` uses the shared JSON gates (`too-large`, `too-deep`,
+`duplicate-field`, `trailing-input`, `malformed-json`, `invalid-root`) and adds
+`invalid-width` for an `imm` outside `i32`, `invalid-integer`, `malformed-arity`
+for a `targets` array that is empty or longer than two, `unknown-field`,
+`missing-field`, `invalid-name`, `invalid-protocol` and `out-of-range`. An
+undeclared operation name is refused by `check_stack_vm_program` with
+`vm.opcode` because the names come from the project's stack-VM profile.
