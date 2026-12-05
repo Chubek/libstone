@@ -602,8 +602,13 @@ struct ValidationReport {
 // --------------------------------------------------------------------------
 namespace json {
 inline constexpr std::size_t kMaxDocumentBytes = 16u << 20;
-inline constexpr std::size_t kMaxDocumentDepth = 128;
+inline constexpr std::size_t kMaxDocumentDepth = 64;
 inline constexpr std::size_t kMaxDocumentValues = 1u << 20;
+
+struct NestingLimit : std::runtime_error {
+    NestingLimit() : std::runtime_error("JSON nesting exceeds " +
+                                        std::to_string(kMaxDocumentDepth) + " containers") {}
+};
 
 struct J {
     J() noexcept;
@@ -726,14 +731,15 @@ private:
             throw std::runtime_error(std::string("expected '") + c + "' got '" + g + "'");
     }
     J value(std::size_t depth) {
-        if (depth > kMaxDocumentDepth)
-            throw std::runtime_error("JSON nesting budget exhausted");
         if (remaining_ == 0)
             throw std::runtime_error("JSON value budget exhausted");
         --remaining_;
         char c = peek();
-        if (c == '{') return object(depth);
-        if (c == '[') return array(depth);
+        if (c == '{' || c == '[') {
+            if (depth == kMaxDocumentDepth)
+                throw NestingLimit();
+            return c == '{' ? object(depth) : array(depth);
+        }
         if (c == '"') { J j; j.k = J::K::Str; j.s = string(); return j; }
         if (c == 't' || c == 'f') return literal_bool();
         if (c == 'n') return literal_null();
