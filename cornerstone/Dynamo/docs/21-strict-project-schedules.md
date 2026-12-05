@@ -247,6 +247,13 @@ pure, total bit-vector scope with no assumptions. A successful report embeds a
 The bundle includes the schedule and resolved canonical model; it does not
 snapshot every project contract or rerun the project.
 
+Extract the bundle without adding a trailing newline, then replay it offline:
+
+```sh
+jq -j '.bundle' report.json > report.bundle.json
+dynamo-bundle replay report.bundle.json --json
+```
+
 ## 5. Replay: `dynamo execute --replay REPORT`
 
 `dynamo.facet-execution-replay/v1` on stdout; exit 0 only when the report is
