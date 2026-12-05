@@ -1,6 +1,6 @@
 // Frontend and runtime regression tests for non-executable CCAMR directives.
 //
-// Covers: the four directive forms, exact spans, source ordering, statement
+// Covers: directive parameters and string values, exact spans, source ordering, statement
 // association, the `directive.hpp` lookup helpers, unchanged Lua execution and
 // unchanged label/goto validation.
 #include "ccamr/parser.hpp"
@@ -133,6 +133,45 @@ local foo = { 1 }
           "directive whitespace is trimmed");
 }
 
+void test_string_values() {
+    constexpr std::string_view source = R"lua({!sink:"foobar.i"}
+{!sink#parser:"a\"b\nc"}
+{!Empty:""}
+return 42
+)lua";
+    const ccamr::Chunk chunk = ccamr::parse(source);
+    check(chunk.directives.size() == 3, "string directives are collected");
+    if (chunk.directives.size() != 3) return;
+    check(chunk.directives[0].value == "foobar.i" && chunk.directives[0].params.empty() &&
+              chunk.directives[0].has_statement,
+          "directives expose string values without changing parameters");
+    check(chunk.directives[1].target == "parser" && chunk.directives[1].value == "a\"b\nc",
+          "targeted string values decode Lua escapes");
+    check(chunk.directives[2].value == "", "an empty string is distinct from an absent value");
+
+#ifdef CCAMR_DIRECTIVES_TEST_HAS_VM
+    for (const auto format : {ccamr::sexpr::Format::sexpr, ccamr::sexpr::Format::json,
+                              ccamr::sexpr::Format::yaml, ccamr::sexpr::Format::bson}) {
+        ccamr::sexpr::Options options;
+        options.format = format;
+        const auto emitted = ccamr::sexpr::emit_source(ccamr::sexpr::serialize(chunk, options),
+                                                      format);
+        check(emitted.ok, "the serialized directive is accepted in every format");
+        if (!emitted.ok) continue;
+        const auto round_trip = ccamr::parse(emitted.source);
+        check(ccamr::sexpr::serialize(round_trip) == ccamr::sexpr::serialize(chunk),
+              "string directives round-trip in every format");
+    }
+    check(run_int(source) == 42, "string directives do not change execution");
+    check(run_int(R"lua(
+        meta.parse([=[{!sink:"foobar.i"} {!Other:(x)}]=])
+        local d = meta.directives()
+        return d[1].value == "foobar.i" and d[2].value == nil
+            and d[2].params[1] == "x" and 42 or 0
+    )lua") == 42, "meta.directives exports string values additively");
+#endif
+}
+
 void test_statement_association() {
     constexpr std::string_view source = R"lua({!A}
 local x = 1
@@ -247,7 +286,7 @@ void test_directive_tokens_and_errors() {
           "directive-only chunks accept target-only and empty parameter forms");
     for (std::string_view source :
          {"{!}", "{!A#}", "{!A:(,x)}", "{!A:(x,)}", "{!A:(x}", "{!A", "{!A:{!B}}",
-          "{!A:(x(y))}"}) {
+           "{!A:(x(y))}", "{!A:\"x\", \"y\"}", "{!A:42}"}) {
         try {
             (void)ccamr::parse(source);
             check(false, "malformed directive is rejected");
@@ -272,6 +311,7 @@ void test_directive_tokens_and_errors() {
 int main() {
     test_directives();
     test_all_forms();
+    test_string_values();
     test_statement_association();
     test_execution_unaffected();
     test_label_validation();

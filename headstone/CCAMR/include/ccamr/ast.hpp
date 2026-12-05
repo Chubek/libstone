@@ -15,8 +15,8 @@
 /// call or vararg in the last position of an expression list keeps its form and
 /// the consumer adjusts it, while `ParenExpr` marks the explicit truncation
 /// `(f())`.
-/// `Chunk::directives` carries non-executable `{!Name#target:(params)}`
-/// annotations in source order; each one also records the nearest containing or
+/// `Chunk::directives` carries non-executable annotations in source order,
+/// including any identifier parameters or string payload. Each one records the nearest containing or
 /// following statement span so the `meta` macro layer can rewrite the annotated
 /// declaration. Directives are never part of `Block`/`Stmt`/`Expr`.
 /// Type hints are owned `TypeTerm` trees attached to the declarations they

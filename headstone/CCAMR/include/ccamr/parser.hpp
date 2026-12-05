@@ -350,7 +350,7 @@ private:
         return token;
     }
 
-    /// `{! Name [ '#' Name ] [ ':' '(' [ Name { ',' Name } ] ')' ] '}'`
+    /// A directive may carry a single string or a parenthesized name list.
     Directive read_directive(Position begin) {
         Directive directive;
         directive.name = expect_directive_token(TokenKind::name).text;
@@ -360,17 +360,22 @@ private:
             token = lexer_.next();
         }
         if (token.kind == TokenKind::colon) {
-            expect_directive_token(TokenKind::lparen);
             token = lexer_.next();
-            if (token.kind != TokenKind::rparen) {
-                for (;;) {
-                    if (token.kind != TokenKind::name) expected(TokenKind::name, token);
-                    directive.params.push_back(std::move(token.text));
-                    token = lexer_.next();
-                    if (token.kind != TokenKind::comma) break;
-                    token = lexer_.next();
+            if (token.kind == TokenKind::string) {
+                directive.value = std::move(token.text);
+            } else {
+                if (token.kind != TokenKind::lparen) expected(TokenKind::lparen, token);
+                token = lexer_.next();
+                if (token.kind != TokenKind::rparen) {
+                    for (;;) {
+                        if (token.kind != TokenKind::name) expected(TokenKind::name, token);
+                        directive.params.push_back(std::move(token.text));
+                        token = lexer_.next();
+                        if (token.kind != TokenKind::comma) break;
+                        token = lexer_.next();
+                    }
+                    if (token.kind != TokenKind::rparen) expected(TokenKind::rparen, token);
                 }
-                if (token.kind != TokenKind::rparen) expected(TokenKind::rparen, token);
             }
             token = lexer_.next();
         }

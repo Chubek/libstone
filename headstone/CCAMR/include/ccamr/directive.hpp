@@ -1,7 +1,7 @@
 #pragma once
 /// @file directive.hpp
-/// @implstring Source metadata for CCAMR `{!Name#target:(param, ...)}`
-/// directives, plus the lookup helpers shared by the parser, the AST
+/// @implstring Source metadata for CCAMR directives with optional identifier
+/// parameters or a string payload, plus lookup helpers shared by the parser, the AST
 /// serializer and the `meta` procedural-macro layer.
 ///
 /// Directives are lexed as `directive_open` + ordinary tokens and removed from
@@ -13,15 +13,16 @@
 /// directive, giving a macro a stable source region to inspect or rewrite.
 ///
 /// Grammar (deliberately small; whitespace and comments are skipped by the
-/// lexer, parentheses do not nest and parameters are identifiers only):
+/// lexer, and parentheses do not nest):
 ///
-///     directive := '{!' Name [ '#' Name ] [ ':' '(' [ Name { ',' Name } ] ')' ] '}'
+///     directive := '{!' Name [ '#' Name ] [ ':' (String | '(' [ Name { ',' Name } ] ')') ] '}'
 ///
 /// A second `{!` before the closing `}` is a syntax error, so directives cannot
 /// nest. `meta` owns execution of any transform a directive requests; this
 /// header only describes the annotation.
 #include "diagnostic.hpp"
 #include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -45,6 +46,8 @@ struct Directive {
     /// directive trails its block with no following statement.
     Span statement_span{};
     bool has_statement = false;
+    /// String payload used in place of a parameter list, if present.
+    std::optional<std::string> value{};
 };
 
 // ---------------------------------------------------------------------------

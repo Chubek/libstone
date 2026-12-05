@@ -43,6 +43,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -981,19 +982,29 @@ inline Node block_doc(const Block& block, const Options& options, SemContext* se
     return node;
 }
 
+inline Node directive_fields(const Directive& directive) {
+    Node item = Node::list("directive");
+    Node name = Node::list("name");
+    push(name, Node::str(directive.name));
+    push(item, std::move(name));
+    Node target = Node::list("target");
+    push(target, Node::str(directive.target));
+    push(item, std::move(target));
+    Node params = Node::list("params");
+    for (const std::string& param : directive.params) push(params, Node::str(param));
+    push(item, std::move(params));
+    if (directive.value) {
+        Node value = Node::list("value");
+        push(value, Node::str(*directive.value));
+        push(item, std::move(value));
+    }
+    return item;
+}
+
 inline Node directives_doc(const std::vector<Directive>& directives, const Options& options) {
     Node node = Node::list("directives");
     for (const Directive& directive : directives) {
-        Node item = Node::list("directive");
-        Node name = Node::list("name");
-        push(name, Node::str(directive.name));
-        push(item, std::move(name));
-        Node target = Node::list("target");
-        push(target, Node::str(directive.target));
-        push(item, std::move(target));
-        Node params = Node::list("params");
-        for (const std::string& param : directive.params) push(params, Node::str(param));
-        push(item, std::move(params));
+        Node item = directive_fields(directive);
         Node has_statement = Node::list("has_statement");
         push(has_statement, Node::atom(directive.has_statement ? "true" : "false"));
         push(item, std::move(has_statement));
@@ -2689,6 +2700,7 @@ struct DirectiveParts {
     std::string name;
     std::string target;
     std::vector<std::string> params;
+    std::optional<std::string> value;
 };
 
 inline bool directive_parts(const Node& node, DirectiveParts& out) {
@@ -2696,7 +2708,7 @@ inline bool directive_parts(const Node& node, DirectiveParts& out) {
     payload(node, parts);
     for (const Node* part : parts) {
         const std::string tag = list_tag(*part);
-        if (tag != "name" && tag != "target" && tag != "params") continue;
+        if (tag != "name" && tag != "target" && tag != "params" && tag != "value") continue;
         std::vector<const Node*> values;
         payload(*part, values);
         if (tag == "name") {
@@ -2705,11 +2717,15 @@ inline bool directive_parts(const Node& node, DirectiveParts& out) {
         } else if (tag == "target") {
             if (values.size() != 1) return false;
             out.target = values[0]->text;
+        } else if (tag == "value") {
+            if (out.value || values.size() != 1 || values[0]->is_list || !values[0]->quoted)
+                return false;
+            out.value = values[0]->text;
         } else {
             for (const Node* value : values) out.params.push_back(value->text);
         }
     }
-    return true;
+    return !out.value || out.params.empty();
 }
 
 inline std::string format_directive(const DirectiveParts& parts) {
@@ -2719,7 +2735,10 @@ inline std::string format_directive(const DirectiveParts& parts) {
         out += '#';
         out += parts.target;
     }
-    if (!parts.params.empty()) {
+    if (parts.value) {
+        out += ':';
+        out += lua_quote(*parts.value);
+    } else if (!parts.params.empty()) {
         out += ":(";
         for (std::size_t i = 0; i < parts.params.size(); ++i) {
             if (i != 0) out += ", ";
@@ -3000,19 +3019,8 @@ inline Node symbols_document(const SymbolTable& table, const Options& options) {
         push(root, std::move(item));
     }
     if (table.directives != nullptr) {
-        for (const Directive& directive : *table.directives) {
-            Node item = Node::list("directive");
-            Node name = Node::list("name");
-            push(name, Node::str(directive.name));
-            push(item, std::move(name));
-            Node target = Node::list("target");
-            push(target, Node::str(directive.target));
-            push(item, std::move(target));
-            Node params = Node::list("params");
-            for (const std::string& param : directive.params) push(params, Node::str(param));
-            push(item, std::move(params));
-            push(root, std::move(item));
-        }
+        for (const Directive& directive : *table.directives)
+            push(root, directive_fields(directive));
     }
     return root;
 }

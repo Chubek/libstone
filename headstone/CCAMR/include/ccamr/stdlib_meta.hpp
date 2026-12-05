@@ -20,8 +20,8 @@
 ///     bare atom is a plain string and a quoted string atom is the `@string`
 ///     node. `meta.rewrite.*` edit that vocabulary in place and `meta.set_ast`
 ///     validates and adopts an edited tree.
-///   * `meta.directives` returns the non-executable `{!Name#target:(params)}`
-///     annotations attached to the current program.
+///   * `meta.directives` returns the non-executable annotations attached to
+///     the current program, including any string payload as `value`.
 ///   * `meta.expand_directives` is the procedural-macro engine: it calls a Lua
 ///     function named after each directive and adopts the AST it returns.
 ///   * `meta.load_library` searches a colon-separated CCAMR path for `.lua`,
@@ -320,6 +320,8 @@ inline Value directive_table(State& state, const Directive& directive, Span wher
     for (const std::string& param : directive.params)
         table_set_int(state, params, ++position, Value(param), where);
     table_set(state, table, Value("params"), params, where);
+    if (directive.value)
+        table_set(state, table, Value("value"), Value(*directive.value), where);
     table_set(state, table, Value("span"), span_table(state, directive.span, where), where);
     table_set(state, table, Value("has_statement"), Value(directive.has_statement), where);
     if (directive.has_statement)
@@ -552,7 +554,7 @@ inline ResultList symbols(State& state, std::span<const Value> args, Span where)
     return {detail::ast_table(state, table, where, name)};
 }
 
-/// `meta.directives([source [, target]]) -> { {name=, target=, params=}, ... }`.
+/// `meta.directives([source [, target]]) -> { {name=, target=, params=, value?=}, ... }`.
 inline ResultList directives(State& state, std::span<const Value> args, Span where) {
     constexpr std::string_view name = "meta.directives";
     Chunk chunk;

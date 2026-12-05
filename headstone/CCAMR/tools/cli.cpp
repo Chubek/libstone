@@ -158,7 +158,9 @@ int emit_directives(const ccamr::Chunk& chunk) {
     for (const ccamr::Directive& directive : chunk.directives) {
         std::cout << "{!" << directive.name;
         if (!directive.target.empty()) std::cout << '#' << directive.target;
-        if (!directive.params.empty()) {
+        if (directive.value) {
+            std::cout << ':' << ccamr::sexpr::detail::lua_quote(*directive.value);
+        } else if (!directive.params.empty()) {
             std::cout << ":(";
             for (std::size_t i = 0; i < directive.params.size(); ++i) {
                 if (i != 0) std::cout << ", ";

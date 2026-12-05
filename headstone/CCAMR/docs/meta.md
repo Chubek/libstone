@@ -99,18 +99,20 @@ write root covering the path.
 A directive is a non-executable annotation anywhere in the source:
 
 ```
-directive := '{!' Name [ '#' Name ] [ ':' '(' [ Name { ',' Name } ] ')' ] '}'
+directive := '{!' Name [ '#' Name ] [ ':' (String | '(' [ Name { ',' Name } ] ')') ] '}'
 ```
 
 Examples: `{!Inline}`, `{!Macro#target}`, `{!Macro:(a, b)}`,
-`{!Macro#target:(a, b)}`.
+`{!Macro#target:(a, b)}`, `{!sink:"foobar.i"}`.
 
 The lexer emits `TokenKind::directive_open`; the parser removes the directive
 from the token stream and records it in `Chunk::directives` in source order as
-`ccamr::Directive{name, target, params, span, statement_span, has_statement}`.
-Parameters are identifiers only and do not nest. Directives are exported in
-every serialized format and both semantic modes, and `emit_source` re-emits them
-as `{!...}` lines so a round trip preserves them.
+`ccamr::Directive{name, target, params, span, statement_span, has_statement, value}`.
+Use a parenthesized identifier list or a Lua string literal. The latter is
+decoded into the optional `value` field and the `(value "...")` AST child;
+`params` stays empty. A directive does not open a file or take any other
+action on its own. Directives are exported in every serialized format and both
+semantic modes, and `emit_source` re-emits them as `{!...}` lines.
 
 Lookup helpers: `find_directive`, `find_directives`, `directives_for_statement`
 (each with a `Chunk` overload).
@@ -128,7 +130,7 @@ registry under `__ccamr.meta.program`.
 | `meta.parse(source[, opts])` | parse, commit as current program, return AST node |
 | `meta.ast()` | current program's AST node |
 | `meta.symbols([opts])` / `meta.symtab([opts])` | current program's symbol table node |
-| `meta.directives([source[, target]])` | array of directive records |
+| `meta.directives([source[, target]])` | array of directive records, with `.value` for a string payload |
 | `meta.serialize(value[, opts])` | serialize source or node to a string, or to a file/mmap sink |
 | `meta.serialize_file(path, value[, opts])` | serialize to a file (needs `io` + write root) |
 | `meta.load_sexpr(doc[, format])` | validate, commit and return the AST node |

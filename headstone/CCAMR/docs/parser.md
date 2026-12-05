@@ -155,7 +155,7 @@ block
 `local-function <name>`, `goto`, `label`, `break`, `return`, `empty`, `params`,
 `block`. Function bodies dump as `params (self a b ...)` followed by a `block`.
 
-## Directives (`{!Name#target:(params)}`)
+## Directives
 
 CCAMR adds one non-Lua lexical form: `{!` opens a directive annotation. The
 lexer emits `TokenKind::directive_open` (a token kind appended after the frozen
@@ -164,16 +164,16 @@ consumes the directive and removes it from the token stream. Directives are
 never statements, expressions or runtime values.
 
 ```
-directive := '{!' Name [ '#' Name ] [ ':' '(' [ Name { ',' Name } ] ')' ] '}'
+directive := '{!' Name [ '#' Name ] [ ':' (String | '(' [ Name { ',' Name } ] ')') ] '}'
 ```
 
-Whitespace and comments are skipped by the lexer; parentheses do not nest and
-parameters are identifiers only. A second `{!` before the closing `}` is a
-syntax error, so directives cannot nest. The grammar is deliberately small so a
-directive is always a single, unambiguous annotation.
+Whitespace and comments are skipped by the lexer. Parenthesized parameters are
+identifiers, as in `{!Name#target:(params)}`. A Lua string literal can be used
+instead, as in `{!sink:"foobar.i"}`. Directives cannot nest.
 
 Each directive is recorded in `Chunk::directives` in source order as a
-`ccamr::Directive{name, target, params, span, statement_span, has_statement}`.
+`ccamr::Directive{name, target, params, span, statement_span, has_statement, value}`.
+`value` contains the decoded string if the directive used a string literal.
 `span` is the directive's own extent; `statement_span`/`has_statement` record
 the nearest statement that contains the directive or immediately follows it, so
 the `meta` macro layer has a stable source region to inspect or rewrite.
@@ -182,7 +182,7 @@ Lookup helpers are shared by the parser, serializer and `meta` layer:
 `find_directive`, `find_directives` (by name/target or by target alone) and
 `directives_for_statement`, each with a `Chunk` overload. Directives are
 serialized in every format and in both semantic and non-semantic modes; they
-are non-executable, so `emit_source` re-emits them as comments and they do not
+are non-executable, so `emit_source` re-emits them as annotations and they do not
 affect the resulting Lua program.
 
 ## Diagnostics
