@@ -312,6 +312,11 @@ if(DYNAMO_BUILD_TESTS)
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/facet_callback_cli.py"
             "${dynamo_driver}" "$<TARGET_FILE:dynamo-host>"
             "$<TARGET_FILE:dynamo-validate>" "${linear_example}")
+  add_test(NAME dynamo.legacy-input-boundaries
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/legacy_input_boundaries.py"
+            "$<TARGET_FILE:dynamo-host>" "${dynamo_driver}"
+            "$<TARGET_FILE:dynamo-validate>" "${CMAKE_CURRENT_SOURCE_DIR}/../examples")
+  set_tests_properties(dynamo.legacy-input-boundaries PROPERTIES TIMEOUT 120)
   include(cmake/dynamo_agents.cmake)
   include(cmake/dynamo_completion.cmake)
 endif()

@@ -68,7 +68,7 @@ Request read_request(bool require_program)
         read_source(request["control"]),
         {},
     };
-    if (request["facets"].size() > dynamo::detail::input_limit::nodes)
+    if (request["facets"].size() > dynamo::ccamr_max_facet_sources)
         throw std::runtime_error("invalid driver request: too many facet sources [too-large]");
     for (const auto &facet : request["facets"])
         project.facets.push_back({facet["kind"].asString(), read_source(facet["source"])});
