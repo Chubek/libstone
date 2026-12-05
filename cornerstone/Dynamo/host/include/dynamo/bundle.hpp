@@ -1177,6 +1177,8 @@ inline ImportResult import_bundle(std::string_view text) {
   json::J root;
   try {
     root = json::parse(text);
+  } catch (const json::NestingLimit &e) {
+    return refuse("bundle.too-deep", e.what());
   } catch (const std::exception &e) {
     // The shared JSON reader now refuses a repeated key before this function's
     // own duplicate audit can run. Keep the documented stable code rather than
