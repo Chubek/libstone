@@ -14,11 +14,13 @@ add_custom_command(OUTPUT TillyParser.c
     -P "${CMAKE_CURRENT_SOURCE_DIR}/generate.cmake"
   DEPENDS Tilly.g generate.cmake "${aurocks}" VERBATIM)
 add_executable(tilly src/main.cpp src/manifest.cpp src/system.cpp src/web.cpp src/kernels.c TillyAST.c TillyParser.c)
+set(TILLY_PRELUDES "Proc,Env,Type,Expr,SExpr,booleans,string,integer" CACHE STRING "Comma-separated Tilly preludes")
+target_compile_definitions(tilly PRIVATE TILLY_PRELUDES="${TILLY_PRELUDES}")
 target_compile_features(tilly PRIVATE cxx_std_20 c_std_11)
 target_link_libraries(tilly PRIVATE ${CMAKE_DL_LIBS})
 target_include_directories(tilly PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${stone}/headstone/CCAMR/include" "${stone}/millstone/kernels" "${stone}/third_party/valijson/include" "${stone}/third_party/libshell/third_party/taskflow/3rd-party")
 set(modules symbols/booleans symbols/integer symbols/string std/parsers/peg std/ir/markup std/io/file std/imperative/proc
-  std/expr/arithmetic std/data/sexpr std/system/core std/system/process std/system/fd std/system/env std/system/dynamic
+  std/expr/arithmetic std/data/sexpr std/system/core std/system/process std/system/fd std/types/core std/system/env std/system/dynamic
   std/web/http std/web/html std/web/json)
 foreach(module IN LISTS modules)
   list(APPEND lua "${CMAKE_CURRENT_SOURCE_DIR}/${module}.lua")

@@ -19,7 +19,12 @@ node: /([A-Za-z_][A-Za-z_0-9]*:(Literal|Regex|Until|Eval|System|Exec|SystemCall|
     | head args /\{[^{}]*\}/ { glr_skip(&save); $$ = make($1,$2,$3,NULL,(size_t)(save.s-save.begin)); }
     | head args { glr_skip(&save); $$ = make($1,$2,NULL,NULL,(size_t)(save.s-save.begin)); };
 head: /[A-Za-z_][A-Za-z_0-9]*:[A-Za-z_][A-Za-z_0-9]*/ { $$ = keep($1); };
-args: /\(([^()"\n]|"[^"\n]*"|\([^()]*\))*\)/ { $$ = keep($1); } | %empty { $$ = NULL; };
+args: group { glr_skip(&save); const char *end=attempt.s; while(end>save.s && end[-1]!=')') --end; size_t n=(size_t)(end-save.s); char *copy=tilly_arena_alloc(arena,n+1); if(copy){memcpy(copy,save.s,n);copy[n]=0;} $$=copy; }
+    | %empty { $$ = NULL; };
+group: '(' pieces ')' ;
+pieces: pieces piece | %empty ;
+piece: group | /"[^"\n]*"/ | /[^()" \t\r\n]+/ ;
+
 %%
 static Forms *append(Forms *prev, tilly_form_t form) {
     Forms *f = tilly_arena_alloc(arena,sizeof(*f));

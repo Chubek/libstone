@@ -32,11 +32,16 @@ local function find(e,k)
     e=e.parent
   end
 end
+local types=modules["std.types.core"]
+local function checked(t,v)
+  assert(types.accept(t,v),"environment value type mismatch")
+  return v
+end
 local function read(s)
   assert(s,"undefined slot")
-  if s.target then return read(s.target) end
-  if s.storage then return read(s.storage) end
-  if s.bank then return banks[s.bank] & s.mask end
+  if s.target then return checked(s.annotation,read(s.target)) end
+  if s.storage then return checked(s.annotation,read(s.storage)) end
+  if s.bank then return checked(s.annotation,banks[s.bank] & s.mask) end
   if s.pending then
     assert(not s.busy,"cyclic lazy slot")
     s.busy=true
@@ -46,9 +51,10 @@ local function read(s)
     s.value=v
     s.pending=nil
   end
-  return s.value
+  return checked(s.annotation,s.value)
 end
 local function assign(slot,value)
+  checked(slot.annotation,value)
   if slot.target then return assign(slot.target,value) end
   if slot.storage then return assign(slot.storage,value) end
   if slot.bank then
@@ -106,7 +112,10 @@ local function lower(f)
     return function(env) for _,child in ipairs(f.kids) do child.evaluate(env) end end
   end
   if op=="Create" then assert(not a.onstack or (a.size and a.size>0),"stack environment requires positive size") end
-  if op=="Let" then assert(a.name and kinds[a.type or "slot"],"invalid slot declaration") end
+  local storage=a.storage or (op=="Let" and kinds[a.type] and a.type) or "slot"
+  local annotation
+  if a.type and not (op=="Let" and kinds[a.type]) then annotation=types.parse(a.type,a.typeenv,f.type_ns) end
+  if op=="Let" then assert(a.name and kinds[storage],"invalid slot declaration") end
   if op=="Register" then assert(registers[a.register] and a.alias,"invalid register alias") end
   if op=="Copy" or op=="Borrow" or op=="Boxify" or op=="GetPointer" then assert(a.dest,"destination required") end
   for _,k in ipairs(f.kids) do assert(k.evaluate,"expected executable form") end
@@ -148,9 +157,10 @@ local function lower(f)
       assert(width==8 or width==16 or width==32 or width==64,"invalid register width")
       local bank=registers[a.register]
       banks[bank]=banks[bank] or 0
-      put(e,a.alias,{bank=bank,mask=width==64 and -1 or ((1 << width)-1),mut=true})
+      checked(annotation,banks[bank] or 0)
+      put(e,a.alias,{annotation=annotation,bank=bank,mask=width==64 and -1 or ((1 << width)-1),mut=true})
     elseif op=="Let" then
-      local s={kind=a.type or "slot",mut=a.mut==true}
+      local s={kind=storage,annotation=annotation,mut=a.mut==true}
       if s.kind=="pointer" or s.kind=="reference" then
         s.target=assert(find(e,f.raw),"unknown reference target")
         assert(not s.mut or s.target.mut,"immutable target")
@@ -161,13 +171,16 @@ local function lower(f)
       elseif s.kind=="register" then
         assert(type(read(s))=="number","register slot requires a number")
       end
+      s.annotation=annotation
+      if not s.pending and a.eval~=false then read(s) end
       put(e,a.name,s)
     elseif op=="DerefPointer" or op=="GetPointer" then
       local ok,result=pcall(function()
         local s=assert(find(e,a.ptr or a.source or a.dest),"unknown pointer operand")
         if op=="DerefPointer" then assert(s.kind=="pointer","expected pointer"); return read(s) end
         assert(a.const~=false or s.mut,"immutable target")
-        local pointer={kind="pointer",target=s,mut=a.const==false}
+        checked(annotation,read(s))
+        local pointer={annotation=annotation,kind="pointer",target=s,mut=a.const==false}
         if (a.source or a.ptr)~=a.dest and (a.source or a.ptr) then bind_alias(e,a.dest,pointer)
         else e.slots[a.dest]=pointer end
       end)
@@ -178,7 +191,8 @@ local function lower(f)
       local s=assert(find(e,f.raw),"unknown borrow target")
       assert(not s.lock and (not a.mut or (s.mut and not s.readers)),"borrow conflict")
       assert(a.dest~=f.raw,"borrow requires a distinct destination")
-      bind_alias(e,a.dest,{kind="reference",target=s,borrow=true,mut=a.mut==true})
+      checked(annotation,read(s))
+      bind_alias(e,a.dest,{annotation=annotation,kind="reference",target=s,borrow=true,mut=a.mut==true})
       if a.mut then s.lock=true else s.readers=(s.readers or 0)+1 end
     else
       local v=expression(f,env,e)
@@ -188,6 +202,8 @@ local function lower(f)
       elseif source and source.storage then
         copied={kind=source.kind,storage=a.deep and clone(source.storage) or source.storage,mut=true}
       end
+      copied.annotation=annotation
+      checked(annotation,v)
       put(e,a.dest,copied)
     end
   end
@@ -195,8 +211,8 @@ end
 return {release=release,forms={OnError=true,Create=true,Let=true,Copy=true,Borrow=true,GetPointer=true,DerefPointer=true,
                Boxify=true,Register=true,Get=true}, children=true,lower=lower,registers=registers,
   options={Create={name="string",inherit="string",isolated="boolean",onstack="boolean",size="number"},
-    Let={env="string",name="string",mut="boolean",type="string",eval="boolean"},
-    Copy={env="string",dest="string",deep="boolean"},Borrow={env="string",dest="string",mut="boolean"},
-    GetPointer={env="string",dest="string",source="string",const="boolean"},
-    DerefPointer={env="string",ptr="string"},Boxify={env="string",dest="string"},
-    Register={env="string",alias="string",register="string",wordsize="number"},Get={env="string",default="string"}}}
+    Let={storage="string",typeenv="string",env="string",name="string",mut="boolean",type="string",eval="boolean"},
+    Copy={type="string",typeenv="string",env="string",dest="string",deep="boolean"},Borrow={type="string",typeenv="string",env="string",dest="string",mut="boolean"},
+    GetPointer={type="string",typeenv="string",env="string",dest="string",source="string",const="boolean"},
+    DerefPointer={env="string",ptr="string"},Boxify={type="string",typeenv="string",env="string",dest="string"},
+    Register={type="string",typeenv="string",env="string",alias="string",register="string",wordsize="number"},Get={env="string",default="string"}}}

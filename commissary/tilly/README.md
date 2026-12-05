@@ -228,3 +228,28 @@ descriptors remain strings in the inspected manifest. Checking a manifest
 does not launch its handlers, sandbox wrapper or cron scripts. A program
 declaring a sandbox requires an external sandbox runner before execution
 support can be enabled. See `examples/Manifest.tly` and `examples/Package.tly`.
+
+## Imports, preludes and types
+
+`G:Import(Storage as Stg){std.system.env}` binds the bundled module to
+`Stg`. Unaliased imports keep their original spelling. The default prelude
+provides Proc, Env, Type, Expr, SExpr and the boolean, string and integer
+symbol packs. Set the comma-separated build option `TILLY_PRELUDES` in Make
+or the CMake cache to select entries. An empty value selects only the core G
+namespace. The pack names in this option are `booleans,string,integer`.
+Explicit imports and symbol-pack declarations work in either configuration.
+
+The type library is importable as `std.types.core`. See `examples/Types.tly`
+for integer widths, encoded text, containers, callable signatures, code
+chunks, named aliases, sums and products. Type declarations live in a separate
+namespace. `Type:NewEnv(name: domain, inherits: global)` defines an inheriting
+type environment. Use `env: domain` on Type:New, and `typeenv: domain` when
+annotating a variable. Named references may resolve later in the same file.
+
+Let, Copy, Borrow, GetPointer, Boxify and Register accept value type annotations.
+For example, `Env:Let(name: count, storage: cell, type: Type:Int32){42}`.
+Legacy `type: cell` still selects a storage kind. Annotations are optional.
+Pointer and borrow annotations describe the referent. Register values use
+the runtime's integer representation. Text descriptors retain their declared
+encoding; runtime text uses UTF-8. Callable and code-chunk descriptors carry
+signature and language metadata.

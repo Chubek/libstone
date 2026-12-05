@@ -172,7 +172,7 @@ int main(int argc,char** argv) {
         state.register_function("markup_attr",markup_attr);
         state.register_function("markup_html",markup_html);
         std::ostringstream chunk;
-        chunk<<libraries<<"\nlocal manifest_json="<<quote(metadata.json)<<"\nlocal inspecting="<<(inspect ? "true" : "false")<<"\nlocal forms=";
+        chunk<<libraries<<"\nlocal preludes="<<quote(TILLY_PRELUDES)<<"\nlocal manifest_json="<<quote(metadata.json)<<"\nlocal inspecting="<<(inspect ? "true" : "false")<<"\nlocal forms=";
         emit(chunk,program->forms);
         chunk<<"\nlocal proc="<< (argc<4 || daemon ? "nil" : quote(argv[3])) <<"\nlocal checking="<<(check ? "true" : "false")<<"\nlocal daemonizing="<<(daemon ? "true" : "false")<<"\nlocal inputs={";
         for(int i=4;i<argc;++i) chunk<<quote(argv[i])<<',';

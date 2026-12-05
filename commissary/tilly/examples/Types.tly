@@ -1,0 +1,24 @@
+G:Declare(Program, type: CLI, specs: YAML)
+{
+  $schema: "CLISpecs.schema.json@v1"
+  name: "Types"
+};
+G:Import(Environment as E){std.system.env};
+Type:NewEnv(name: domain, inherits: global);
+Type:New(env: domain, term: Counter, kind: alias){Int32};
+Type:New(term: Result, kind: sum) {
+  Type:AddVariant(tag: A, payload: Type:Callable(Type:USize, Type:Float64, returns: Type:Tuple(String, String)));
+  Type:AddVariant(tag: Foo, payload: Type:CodeChunk);
+};
+Type:New(term: Point, kind: product) {
+  Type:AddField(tag: x, type: Type:Int32, mut: true);
+  Type:AddField(tag: y, type: Type:Int32);
+};
+Type:Array(size: 64, contains: Type:Float64);
+Type:String(encoding: UTF-16);
+Type:Char(encoding: ASCII);
+Type:Vector(contains: Point);
+Type:CodeChunk(language: "Lua", binary: false);
+E:Let(name: count, typeenv: domain, type: Counter, storage: cell){42};
+Env:Copy(dest: answer, type: Type:UInt64){count};
+Env:Get{answer};

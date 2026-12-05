@@ -1,11 +1,11 @@
-local aliases = {
-  Env=modules["std.system.env"],
-  G=modules["std.system.core"],
-  Expr=modules["std.expr.arithmetic"],
-  SExpr=modules["std.data.sexpr"]
-}
-local packs={modules["symbols.literals.booleans"],modules["symbols.literals.string"],
-             modules["symbols.literals.integer"]}
+local aliases={G=modules["std.system.core"]}
+local packs={}
+local defaults={Proc="std.imperative.proc",Env="std.system.env",Type="std.types.core",
+  Expr="std.expr.arithmetic",SExpr="std.data.sexpr"}
+for name in preludes:gmatch("[^,]+") do
+  if defaults[name] then aliases[name]=modules[defaults[name]]
+  else packs[#packs+1]=assert(modules["symbols.literals."..name],"unknown prelude "..name) end
+end
 local procedures, reverse, statements = {}, {}, {}
 local site
 local function trim(s) return (s:gsub("^%s+",""):gsub("%s+$","")) end
@@ -20,18 +20,11 @@ local function decode(s)
 end
 local function arguments(s)
   local out={}
-  while #s>0 do
-    local key,rest=s:match("^%s*([%a_][%w_]*)%s*:%s*(.*)$")
-    assert(key,"invalid named arguments: "..s)
-    local value=rest:match('^("[^"]*")') or rest:match("^([^,]+)")
-    assert(value and out[key]==nil,"missing or duplicate argument "..key)
-    out[key]=decode(trim(value))
-    s=trim(rest:sub(#value+1))
-    if #s>0 then
-      assert(s:sub(1,1)==",","expected comma")
-      s=trim(s:sub(2))
-      assert(#s>0,"trailing comma")
-    end
+  for _,part in ipairs(modules["std.types.core"].split(s)) do
+    local key,value=part:match("^%s*([%a_][%w_]*)%s*:%s*(.-)%s*$")
+    assert(key and value~="" and out[key]==nil,"invalid or duplicate named argument "..part)
+    if value:match("^[%w_]+:") or (key=="type" and value:find("(",1,true)) then out[key]=value
+    else out[key]=decode(value) end
   end
   return out
 end
@@ -41,7 +34,28 @@ local function resolve(f)
   assert(f.module.forms[op],"unknown form "..f.head.." at byte "..f.offset)
   f.op=op
   local call=f.module==modules["std.imperative.proc"] and op=="Call"
+  local types=modules["std.types.core"]
+  local istype=f.module==types
+  local member=f.op=="AddField" or f.op=="AddVariant"
+  if istype then
+    if member or op=="New" or op=="NewEnv" then f.a=arguments(f.args) else f.a={} end
+    for _,child in ipairs(f.kids) do
+      if op=="New" and f.a.kind=="alias" then
+        assert(child.head:match("^([%w_]+):")==ns and #child.kids==0,"expected aliased type")
+      else
+        resolve(child)
+        assert(child.member,"expected a type member")
+      end
+    end
+    if member then f.member=true else f.evaluate=types.declare(f,ns) end
+    return
+  end
   f.a=call and {} or arguments(f.args)
+  if f.module==modules["std.system.env"] and f.a.type then
+    local qualifier=f.a.type:match("^([%w_]+):")
+    if qualifier then assert(aliases[qualifier]==types,"unimported type namespace "..qualifier) end
+    f.type_ns=qualifier or "Type"
+  end
   f.decode=decode
   for _,child in ipairs(f.kids) do resolve(child) end
   local allowed=(f.module.options or {})[op] or {}
@@ -72,7 +86,7 @@ local function resolve(f)
   elseif f.module.lower then
     assert(f.module.children or #f.kids==0,"expected raw payload in "..f.head)
     f.system_core=aliases.G
-    f.prelude_expr=aliases.Expr
+    f.prelude_expr=modules["std.expr.arithmetic"]
     f.evaluate=f.module.lower(f)
   elseif not (f.module.raw and f.module.raw[op]) and op~="Literal" and op~="Regex" and op~="Until" then
     f.raw=trim(f.raw):gsub(";%s*$","")
@@ -148,7 +162,8 @@ end
 for _,f in ipairs(forms) do
   assert(f.head~="G:Declare","duplicate G:Declare")
   if f.head=="G:Import" then
-    local name=trim(f.args)
+    local original,renamed=trim(f.args):match("^([%a_][%w_]*)%s+as%s+([%a_][%w_]*)$")
+    local name=renamed or trim(f.args)
     local path=trim(f.raw)
     assert(name:match("^[%a_][%w_]*$") and name~="G" and (not aliases[name] or aliases[name]==modules[path]),"invalid or duplicate import "..name)
     local m=assert(modules[path],"unknown module "..path)
@@ -168,8 +183,9 @@ for _,f in ipairs(forms) do
     packs[#packs+1]=m
   else
     resolve(f)
+    assert(not f.member,"type member requires enclosing declaration")
     if f.evaluate then
-      statements[#statements+1]=f.evaluate
+      if not f.typevalue then statements[#statements+1]=f.evaluate end
     elseif f.module.website then
       assert(not site,"one HTTP website per program")
       site=f
@@ -181,6 +197,7 @@ for _,f in ipairs(forms) do
     end
   end
 end
+modules["std.types.core"].finish()
 local web
 if site then web=site.module.website(site,procedures) end
 if inspecting then return (kind=="Program" and manifest_json or kind.." "..trim(declaration.raw)).."\n" end
