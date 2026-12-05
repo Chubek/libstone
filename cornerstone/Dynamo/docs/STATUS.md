@@ -54,9 +54,8 @@ principle.
 1. **Term replay is bounded.** Metavariable product ≤ 2^16; strict term replay
    caps at 20 bits and 4 variables. Wide rule use can require an explicitly
    trusted SMT checker, whose result is not machine-checked proof evidence.
-2. **The CLI does not execute strict pipelines.** The
-   [strict example](../examples/13-strict-pipeline/README.md) runs via the C++
-   API. Wave and Forge retain their legacy schedules.
+2. **Strict CLI publication.** See the README for the generated replay schedule
+   and its limits. Arbitrary strict schedules still require the C++ API.
 3. **Widths 9–63 are boundary-tested, not exhaustive**; widths 1–8 are
    exhaustive, 8/16/32/64 add fixed-seed sweeps.
 4. **Bounded evidence is never a proof.** Sampled execution, the oracle corpus,

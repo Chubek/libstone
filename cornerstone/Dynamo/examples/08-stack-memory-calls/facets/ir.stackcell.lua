@@ -1,6 +1,6 @@
 -- Executable decoded stack profile; no Lua callbacks are run.
--- {!dynamo.ir#stack_vm:(stackcell)}
--- {!dynamo.binds#firestone:(libvm)}
+{!dynamo_ir#stack_vm:(stackcell)}
+{!dynamo_binds#firestone:(libvm)}
 
 local typing = require("typing")
 

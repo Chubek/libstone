@@ -1,8 +1,8 @@
 -- Illustrative analysis facet: known bits and exact integer facts.
--- {!dynamo.facet#analysis:(treedialect)}
--- {!dynamo.binds#weighstone:(CCINT)}
--- {!dynamo.binds#wetstone:(abstract-interp)}
--- {!dynamo.contract#facts:(operators.schema.json)}
+{!dynamo_facet#analysis:(treedialect)}
+{!dynamo_binds#weighstone:(CCINT)}
+{!dynamo_binds#wetstone:(abstract_interp)}
+{!dynamo_contract#facts:(operators_schema_json)}
 
 local profile = {
     facet = "analysis",

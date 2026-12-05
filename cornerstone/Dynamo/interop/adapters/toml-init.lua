@@ -1,7 +1,7 @@
 -- Illustrative Dynamo adapter: third_party/tomlc99 -> control_plane.
 -- Status: sketch. It translates contracts; it does not reimplement the Pebble.
--- {!dynamo.adapter#control_plane:(third_party/tomlc99)}
--- {!dynamo.trust#checked:()}
+{!dynamo_adapter#control_plane:(third_party_tomlc99)}
+{!dynamo_trust#checked:()}
 -- Purpose: parse Dynamo.toml and hand the project record to the driver.
 
 local adapter = {

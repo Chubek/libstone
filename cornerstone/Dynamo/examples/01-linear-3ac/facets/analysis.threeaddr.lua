@@ -1,7 +1,7 @@
 -- Wetstone sparse constant propagation; the Lua callbacks are illustrative.
--- {!dynamo.facet#analysis:(threeaddr)}
--- {!dynamo.binds#wetstone:(dataflow-analysis)}
--- {!dynamo.contract#facts:(constants.schema.json)}
+{!dynamo_facet#analysis:(threeaddr)}
+{!dynamo_binds#wetstone:(dataflow_analysis)}
+{!dynamo_contract#facts:(constants_schema_json)}
 
 local profile = {
     facet = "analysis",

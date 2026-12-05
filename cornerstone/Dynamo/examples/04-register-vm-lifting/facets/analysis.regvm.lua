@@ -1,8 +1,8 @@
 -- Illustrative binary-analysis facet over a lifted register VM.
--- {!dynamo.facet#analysis:(regvm)}
--- {!dynamo.binds#wetstone:(symbolic-exec, pointer-analysis)}
--- {!dynamo.binds#yellowstone:(qbfd, qdwarf)}
--- {!dynamo.contract#facts:(lifted-facts.schema.json)}
+{!dynamo_facet#analysis:(regvm)}
+{!dynamo_binds#wetstone:(symbolic_exec,pointer_analysis)}
+{!dynamo_binds#yellowstone:(qbfd,qdwarf)}
+{!dynamo_contract#facts:(lifted_facts_schema_json)}
 
 local profile = {
     facet = "analysis",

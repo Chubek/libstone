@@ -1,7 +1,7 @@
 -- Illustrative Dynamo adapter: firestone -> control_plane.
 -- Status: sketch. It translates contracts; it does not reimplement the Pebble.
--- {!dynamo.adapter#control_plane:(firestone)}
--- {!dynamo.trust#verified:()}
+{!dynamo_adapter#control_plane:(firestone)}
+{!dynamo_trust#verified:()}
 -- Purpose: map a normalised control plane onto a Firestone graph representation.
 
 local adapter = {

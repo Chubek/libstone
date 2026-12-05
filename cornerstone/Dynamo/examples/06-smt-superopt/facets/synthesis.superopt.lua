@@ -1,8 +1,8 @@
 -- Illustrative synthesis facet: CEGIS over a bounded instruction grammar.
--- {!dynamo.facet#synthesis:(superopt)}
--- {!dynamo.binds#headstone:(SMTLIB2)}
--- {!dynamo.contract#grammar:(grammar.schema.json)}
--- {!dynamo.contract#objective:(objective.yaml)}
+{!dynamo_facet#synthesis:(superopt)}
+{!dynamo_binds#headstone:(SMTLIB2)}
+{!dynamo_contract#grammar:(grammar_schema_json)}
+{!dynamo_contract#objective:(objective_yaml)}
 
 local profile = {
     facet = "synthesis",

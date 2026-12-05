@@ -1,6 +1,6 @@
 -- Control plane for a bounded superoptimization search, expressed as a
 -- linear instruction grammar that the Dynamo host can normalize.
--- {!dynamo.ir#linear:(superopt)}
+{!dynamo_ir#linear:(superopt)}
 
 local typing = require("typing")
 

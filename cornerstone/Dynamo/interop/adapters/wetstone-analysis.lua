@@ -1,7 +1,7 @@
 -- Illustrative Dynamo adapter: wetstone -> analysis.
 -- Status: sketch. It translates contracts; it does not reimplement the Pebble.
--- {!dynamo.adapter#analysis:(wetstone)}
--- {!dynamo.trust#checked:()}
+{!dynamo_adapter#analysis:(wetstone)}
+{!dynamo_trust#checked:()}
 -- Purpose: run a declared analysis and write back facts with a completeness condition.
 
 local adapter = {

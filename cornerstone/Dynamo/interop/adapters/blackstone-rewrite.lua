@@ -1,7 +1,7 @@
 -- Illustrative Dynamo adapter: blackstone -> rewrite.
 -- Status: sketch. It translates contracts; it does not reimplement the Pebble.
--- {!dynamo.adapter#rewrite:(blackstone)}
--- {!dynamo.trust#checked:()}
+{!dynamo_adapter#rewrite:(blackstone)}
+{!dynamo_trust#checked:()}
 -- Purpose: load a named kernel with its requires/preserves contract.
 
 local adapter = {

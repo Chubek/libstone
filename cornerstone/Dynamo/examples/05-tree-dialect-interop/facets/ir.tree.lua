@@ -1,7 +1,7 @@
 -- Illustrative tree-dialect control plane.
--- {!dynamo.ir#tree:(treedialect)}
--- {!dynamo.binds#firestone:(libtrs, libeqsat)}
--- {!dynamo.binds#flintstone:(dialects)}
+{!dynamo_ir#tree:(treedialect)}
+{!dynamo_binds#firestone:(libtrs,libeqsat)}
+{!dynamo_binds#flintstone:(dialects)}
 
 local typing = require("typing")
 

@@ -1,6 +1,6 @@
 -- Illustrative graphical SSA control plane.
--- {!dynamo.ir#graphical:(gssa)}
--- {!dynamo.binds#firestone:(libir/SimpleSSAGraph.hpp)}
+{!dynamo_ir#graphical:(gssa)}
+{!dynamo_binds#firestone:(libir_SimpleSSAGraph_hpp)}
 
 local typing = require("typing")
 

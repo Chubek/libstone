@@ -1,7 +1,7 @@
 -- Illustrative Dynamo adapter: cornerstone/ASDL -> control_plane.
 -- Status: sketch. It translates contracts; it does not reimplement the Pebble.
--- {!dynamo.adapter#control_plane:(cornerstone/ASDL)}
--- {!dynamo.trust#checked:()}
+{!dynamo_adapter#control_plane:(cornerstone_ASDL)}
+{!dynamo_trust#checked:()}
 -- Purpose: generate C11 ASTs and visitors for tree-shaped IRs.
 
 local adapter = {

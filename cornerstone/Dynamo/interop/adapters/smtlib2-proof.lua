@@ -1,7 +1,7 @@
 -- Illustrative Dynamo adapter: headstone/SMTLIB2 -> proof.
 -- Status: sketch. It translates contracts; it does not reimplement the Pebble.
--- {!dynamo.adapter#proof:(headstone/SMTLIB2)}
--- {!dynamo.trust#checked:()}
+{!dynamo_adapter#proof:(headstone_SMTLIB2)}
+{!dynamo_trust#checked:()}
 -- Purpose: emit an obligation script and import a verdict with its checker.
 
 local adapter = {

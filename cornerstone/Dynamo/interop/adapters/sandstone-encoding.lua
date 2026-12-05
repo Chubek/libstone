@@ -1,7 +1,7 @@
 -- Illustrative Dynamo adapter: sandstone -> analysis.
 -- Status: sketch. It translates contracts; it does not reimplement the Pebble.
--- {!dynamo.adapter#analysis:(sandstone)}
--- {!dynamo.trust#checked:()}
+{!dynamo_adapter#analysis:(sandstone)}
+{!dynamo_trust#checked:()}
 -- Purpose: bind instruction encodings and decoder data to a control plane.
 
 local adapter = {

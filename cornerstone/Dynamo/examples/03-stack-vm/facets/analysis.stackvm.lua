@@ -1,7 +1,7 @@
 -- Illustrative analysis facet: stack-effect and type verification.
--- {!dynamo.facet#analysis:(stackvm)}
--- {!dynamo.binds#limestone:(vmweave, checked abstract stack semantics)}
--- {!dynamo.contract#facts:(stack-effects.schema.json)}
+{!dynamo_facet#analysis:(stackvm)}
+{!dynamo_binds#limestone:(vmweave,checked_abstract_stack_semantics)}
+{!dynamo_contract#facts:(stack_effects_schema_json)}
 
 local profile = {
     facet = "analysis",

@@ -1,7 +1,7 @@
 -- Illustrative Dynamo adapter: moonstone/mahak -> control_plane.
 -- Status: sketch. It translates contracts; it does not reimplement the Pebble.
--- {!dynamo.adapter#control_plane:(moonstone/mahak)}
--- {!dynamo.trust#checked:()}
+{!dynamo_adapter#control_plane:(moonstone_mahak)}
+{!dynamo_trust#checked:()}
 -- Purpose: import a measured session as an opt-in cost contract.
 
 local adapter = {

@@ -1,7 +1,7 @@
 -- Illustrative Dynamo adapter: cornerstone/Archon -> control_plane.
 -- Status: sketch. It translates contracts; it does not reimplement the Pebble.
--- {!dynamo.adapter#control_plane:(cornerstone/Archon)}
--- {!dynamo.trust#checked:()}
+{!dynamo_adapter#control_plane:(cornerstone_Archon)}
+{!dynamo_trust#checked:()}
 -- Purpose: import an ASIR database and its capability matrix.
 
 local adapter = {

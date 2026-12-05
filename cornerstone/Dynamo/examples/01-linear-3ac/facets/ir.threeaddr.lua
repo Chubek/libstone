@@ -1,6 +1,6 @@
 -- Illustrative control plane for a linear three-address IR.
--- {!dynamo.ir#linear:(threeaddr)}
--- {!dynamo.serialise#ast:(sexp,json,yaml)}
+{!dynamo_ir#linear:(threeaddr)}
+{!dynamo_serialise#ast:(sexp,json,yaml)}
 
 local typing = require("typing")
 

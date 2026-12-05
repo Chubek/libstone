@@ -1,7 +1,7 @@
 -- SMT-LIB2 obligation for the pure 64-bit add-zero identity.
--- {!dynamo.facet#proof:(threeaddr)}
--- {!dynamo.binds#headstone:(SMTLIB2)}
--- {!dynamo.contract#obligation:(obligation.schema.json)}
+{!dynamo_facet#proof:(threeaddr)}
+{!dynamo_binds#headstone:(SMTLIB2)}
+{!dynamo_contract#obligation:(obligation_schema_json)}
 
 return {
     facet = "proof",

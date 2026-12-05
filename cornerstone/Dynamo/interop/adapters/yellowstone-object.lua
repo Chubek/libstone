@@ -1,7 +1,7 @@
 -- Illustrative Dynamo adapter: yellowstone -> analysis.
 -- Status: sketch. It translates contracts; it does not reimplement the Pebble.
--- {!dynamo.adapter#analysis:(yellowstone)}
--- {!dynamo.trust#checked:()}
+{!dynamo_adapter#analysis:(yellowstone)}
+{!dynamo_trust#checked:()}
 -- Purpose: read object sections, symbols and relocations as contracts.
 
 local adapter = {

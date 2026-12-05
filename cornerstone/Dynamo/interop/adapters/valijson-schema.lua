@@ -1,7 +1,7 @@
 -- Illustrative Dynamo adapter: third_party/valijson -> control_plane.
 -- Status: sketch. It translates contracts; it does not reimplement the Pebble.
--- {!dynamo.adapter#control_plane:(third_party/valijson)}
--- {!dynamo.trust#verified:()}
+{!dynamo_adapter#control_plane:(third_party_valijson)}
+{!dynamo_trust#verified:()}
 -- Purpose: validate every contract against its JSON Schema.
 
 local adapter = {

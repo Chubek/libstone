@@ -1,7 +1,7 @@
 -- Illustrative Dynamo adapter: cornerstone/Aurocks -> control_plane.
 -- Status: sketch. It translates contracts; it does not reimplement the Pebble.
--- {!dynamo.adapter#control_plane:(cornerstone/Aurocks)}
--- {!dynamo.trust#checked:()}
+{!dynamo_adapter#control_plane:(cornerstone_Aurocks)}
+{!dynamo_trust#checked:()}
 -- Purpose: generate a scannerless parser for a facet DSL.
 
 local adapter = {

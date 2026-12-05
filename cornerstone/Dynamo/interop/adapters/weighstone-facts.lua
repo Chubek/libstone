@@ -1,7 +1,7 @@
 -- Illustrative Dynamo adapter: weighstone -> analysis.
 -- Status: sketch. It translates contracts; it does not reimplement the Pebble.
--- {!dynamo.adapter#analysis:(weighstone)}
--- {!dynamo.trust#verified:()}
+{!dynamo_adapter#analysis:(weighstone)}
+{!dynamo_trust#verified:()}
 -- Purpose: query exact integer, interval and dependence facts.
 
 local adapter = {

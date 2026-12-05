@@ -1,7 +1,7 @@
 -- Illustrative Dynamo adapter: novostone -> proof.
 -- Status: sketch. It translates contracts; it does not reimplement the Pebble.
--- {!dynamo.adapter#proof:(novostone)}
--- {!dynamo.trust#verified:()}
+{!dynamo_adapter#proof:(novostone)}
+{!dynamo_trust#verified:()}
 -- Purpose: package a rewrite artifact as a replayable proof-carrying certificate.
 
 local adapter = {

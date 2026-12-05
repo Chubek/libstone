@@ -1,7 +1,7 @@
 -- Illustrative Dynamo adapter: flintstone -> control_plane.
 -- Status: sketch. It translates contracts; it does not reimplement the Pebble.
--- {!dynamo.adapter#control_plane:(flintstone)}
--- {!dynamo.trust#verified:()}
+{!dynamo_adapter#control_plane:(flintstone)}
+{!dynamo_trust#verified:()}
 -- Purpose: bind an IR kind to a parametric dialect and its verified lowering.
 
 local adapter = {

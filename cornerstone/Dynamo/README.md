@@ -308,3 +308,23 @@ directory, run this from `cornerstone/Dynamo/`:
 "$build_dir/dynamo" facet analysis examples/01-linear-3ac
 "$build_dir/dynamo" doc --output-dir "$build_dir/generated" examples/01-linear-3ac
 ```
+
+### Strict publication
+
+Add `--strict` to `dynamo execute` to replay each final rewrite and
+synthesis pair through a generated strict schedule before printing the report.
+Lowering retains its existing local checks. The report includes certificates
+under `strict_replay`. Pass a saved program certificate with
+`--certificate FILE` to require its replay for a single rewrite program.
+Above the enumeration bound, only a single variable and its modular add-zero
+forms are supported, checked symbolically without trusting an external solver.
+
+Run `python3 host/tests/strict_native.py /path/to/dynamo-execute-project`
+on Linux x86-64 with C and C++20 compilers to exercise a Forge-derived
+dialect, C11 generation, certificate tampering and a two-term native emitter.
+Timing includes the call and result check.
+
+CCAMR annotations use identifier spelling, for example
+`{!dynamo_ir#linear:(threeaddr)}`. Paths and descriptions in annotation
+arguments use underscore-separated identifiers. Consult the project contracts
+for literal paths.

@@ -1,7 +1,7 @@
 -- Illustrative Dynamo adapter: cornerstone/Amalgam8 -> control_plane.
 -- Status: sketch. It translates contracts; it does not reimplement the Pebble.
--- {!dynamo.adapter#control_plane:(cornerstone/Amalgam8)}
--- {!dynamo.trust#checked:()}
+{!dynamo_adapter#control_plane:(cornerstone_Amalgam8)}
+{!dynamo_trust#checked:()}
 -- Purpose: emit a header-only C11 API from a staged specification.
 
 local adapter = {

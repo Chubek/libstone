@@ -70,9 +70,9 @@ void test_corpus(const std::filesystem::path& facets)
     check(result.kind == CcamrKind::term && result.text == "ThreeAddr.Value",
           "term reference was not recovered");
     check(field(operations[3].value, "result").kind == CcamrKind::nil, "explicit nil was lost");
-    check(control.ast.directives.empty(), "comment was interpreted as a CCAMR directive");
-    check(control.source.text().find("-- {!dynamo.serialise") != std::string_view::npos,
-          "illustrative directive comments were lost from source");
+    check(control.ast.directives.size() == 2 &&
+          control.ast.directives[1].name == "dynamo_serialise",
+          "missing active serialization directive");
     check(control.serialized_ast.find("ThreeAddr.Value") != std::string::npos,
           "lost term name in serialization");
     check(control.serialized_ast == corpus(facets / "ir.threeaddr.lua").serialized_ast,

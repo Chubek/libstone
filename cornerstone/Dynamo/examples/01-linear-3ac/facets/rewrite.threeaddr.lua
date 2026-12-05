@@ -1,7 +1,7 @@
 -- Blackstone runs add-zero; the drop-dead rule remains illustrative.
--- {!dynamo.facet#rewrite:(threeaddr)}
--- {!dynamo.binds#blackstone:(kernels)}
--- {!dynamo.preserves#cfg:(true)}
+{!dynamo_facet#rewrite:(threeaddr)}
+{!dynamo_binds#blackstone:(kernels)}
+{!dynamo_preserves#cfg:(_true)}
 
 local profile = {
     facet = "rewrite",

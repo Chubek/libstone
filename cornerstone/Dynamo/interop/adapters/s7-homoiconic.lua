@@ -1,7 +1,7 @@
 -- Illustrative Dynamo adapter: third_party/S7 -> control_plane.
 -- Status: sketch. It translates contracts; it does not reimplement the Pebble.
--- {!dynamo.adapter#control_plane:(third_party/S7)}
--- {!dynamo.trust#external:()}
+{!dynamo_adapter#control_plane:(third_party_S7)}
+{!dynamo_trust#external:()}
 -- Purpose: evaluate homoiconic contract data in a bounded context.
 
 local adapter = {

@@ -1,6 +1,6 @@
 -- Executable decoded register profile; no Lua callbacks are run.
--- {!dynamo.ir#register_vm:(cellvm)}
--- {!dynamo.binds#firestone:(libvm)}
+{!dynamo_ir#register_vm:(cellvm)}
+{!dynamo_binds#firestone:(libvm)}
 return {
     name = "cellvm",
     kind = "register_vm",

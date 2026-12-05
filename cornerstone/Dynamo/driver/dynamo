@@ -45,7 +45,7 @@ Verbs:
   semantic <FILE>
       Emit a deterministic canonical-semantic-model report for a
       dynamo.semantic-model/v1 .sem.json file. Implemented.
-  execute [PROJECT_DIR] [--aux DIR]... [--primary NAME]
+  execute [--strict] [--certificate FILE] [PROJECT_DIR] [--aux DIR]... [--primary NAME]
           [--seed-op OP --bind NAME=VALUE]...
       Run the project's analysis, rewrite, proof, synthesis and lowering stages
       through the real engines and print a dynamo.facet-execution/v1 report.
@@ -357,10 +357,14 @@ def cmd_execute(args):
     while i < len(args):
         a = args[i]
         if a in ("-h", "--help"):
-            print("usage: dynamo execute [PROJECT_DIR] [--aux DIR]... "
+            print("usage: dynamo execute [--strict] [--certificate FILE] [PROJECT_DIR] [--aux DIR]... "
                   "[--primary NAME] [--seed-op OP --bind NAME=VALUE]...")
             return 0
-        if a in ("--aux", "--primary", "--seed-op", "--bind", "--width", "--cases"):
+        if a == "--strict":
+            tool_args.append(a)
+            i += 1
+            continue
+        if a in ("--certificate", "--aux", "--primary", "--seed-op", "--bind", "--width", "--cases"):
             if i + 1 >= len(args):
                 print("dynamo execute: error: %s requires a value" % a, file=sys.stderr)
                 return 2

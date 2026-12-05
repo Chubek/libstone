@@ -1,7 +1,7 @@
 -- Bounded synthesis of an 8-bit increment expression, independent of add-zero.
--- {!dynamo.facet#synthesis:(threeaddr)}
--- {!dynamo.binds#headstone:(SMTLIB2)}
--- {!dynamo.contract#grammar:(grammar.schema.json)}
+{!dynamo_facet#synthesis:(threeaddr)}
+{!dynamo_binds#headstone:(SMTLIB2)}
+{!dynamo_contract#grammar:(grammar_schema_json)}
 
 return {
     facet = "synthesis",

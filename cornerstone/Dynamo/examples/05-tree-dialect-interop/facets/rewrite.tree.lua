@@ -1,8 +1,8 @@
 -- Illustrative rewrite facet: equality saturation over a tree IR.
--- {!dynamo.facet#rewrite:(treedialect)}
--- {!dynamo.binds#firestone:(libeqsat)}
--- {!dynamo.binds#blackstone:(kernels)}
--- {!dynamo.contract#cost:(cost.csv)}
+{!dynamo_facet#rewrite:(treedialect)}
+{!dynamo_binds#firestone:(libeqsat)}
+{!dynamo_binds#blackstone:(kernels)}
+{!dynamo_contract#cost:(cost_csv)}
 
 local profile = {
     facet = "rewrite",

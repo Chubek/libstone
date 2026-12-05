@@ -1,7 +1,7 @@
 -- Illustrative Dynamo adapter: cornerstone/LLSynth -> synthesis.
 -- Status: sketch. It translates contracts; it does not reimplement the Pebble.
--- {!dynamo.adapter#synthesis:(cornerstone/LLSynth)}
--- {!dynamo.trust#checked:()}
+{!dynamo_adapter#synthesis:(cornerstone_LLSynth)}
+{!dynamo_trust#checked:()}
 -- Purpose: synthesise language tooling from a facet specification.
 
 local adapter = {

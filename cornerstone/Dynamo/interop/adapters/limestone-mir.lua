@@ -1,7 +1,7 @@
 -- Illustrative Dynamo adapter: limestone -> rewrite.
 -- Status: sketch. It translates contracts; it does not reimplement the Pebble.
--- {!dynamo.adapter#rewrite:(limestone)}
--- {!dynamo.trust#checked:()}
+{!dynamo_adapter#rewrite:(limestone)}
+{!dynamo_trust#checked:()}
 -- Purpose: exchange machine IR and trace records with the late-stage framework.
 
 local adapter = {

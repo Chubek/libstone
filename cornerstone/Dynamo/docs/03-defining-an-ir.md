@@ -136,8 +136,8 @@ An illustrative facet script:
 
 ```lua
 -- Illustrative: a facet profile for the planned ldynamo host.
--- {!dynamo.facet#analysis:(ir, contracts)}
--- {!dynamo.requires#wetstone:(dataflow-analysis)}
+{!dynamo_facet#analysis:(ir,contracts)}
+{!dynamo_requires#wetstone:(dataflow_analysis)}
 
 local typing = require("typing")
 
@@ -184,7 +184,7 @@ Homoiconic contracts — data that is also a program — use `third_party/S7`.
 
 - [ ] `Dynamo.toml` declares the IR kind, ABI header and facets.
 - [ ] The ABI header is valid C11 and declares only the principal functions.
-- [ ] Each facet script carries a `{!dynamo.facet#…}` directive and names the
+- [ ] Each facet script carries a `{!dynamo_facet#_}` directive and names the
       Pebbles it binds to.
 - [ ] Each contract has a schema; schemas reject unknown keys.
 - [ ] `[benchmark] enabled` is `false` unless a user requested measurement.

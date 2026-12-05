@@ -1,7 +1,7 @@
 -- Illustrative proof facet: gate every synthesized candidate.
--- {!dynamo.facet#proof:(superopt)}
--- {!dynamo.binds#headstone:(SMTLIB2)}
--- {!dynamo.binds#novostone:(PCC)}
+{!dynamo_facet#proof:(superopt)}
+{!dynamo_binds#headstone:(SMTLIB2)}
+{!dynamo_binds#novostone:(PCC)}
 
 local profile = {
     facet = "proof",

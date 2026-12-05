@@ -1,7 +1,7 @@
 -- Illustrative Dynamo adapter: cornerstone/MetaVect -> control_plane.
 -- Status: sketch. It translates contracts; it does not reimplement the Pebble.
--- {!dynamo.adapter#control_plane:(cornerstone/MetaVect)}
--- {!dynamo.trust#checked:()}
+{!dynamo_adapter#control_plane:(cornerstone_MetaVect)}
+{!dynamo_trust#checked:()}
 -- Purpose: reuse a verified IR with multiple backends.
 
 local adapter = {

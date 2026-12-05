@@ -1,7 +1,7 @@
 -- Illustrative Dynamo adapter: tourchstone/xbind -> control_plane.
 -- Status: sketch. It translates contracts; it does not reimplement the Pebble.
--- {!dynamo.adapter#control_plane:(tourchstone/xbind)}
--- {!dynamo.trust#checked:()}
+{!dynamo_adapter#control_plane:(tourchstone_xbind)}
+{!dynamo_trust#checked:()}
 -- Purpose: generate bindings from the C11 ABI header.
 
 local adapter = {

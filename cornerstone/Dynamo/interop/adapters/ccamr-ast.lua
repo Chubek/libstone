@@ -1,7 +1,7 @@
 -- Illustrative Dynamo adapter: headstone/CCAMR -> control_plane.
 -- Status: sketch. It translates contracts; it does not reimplement the Pebble.
--- {!dynamo.adapter#control_plane:(headstone/CCAMR)}
--- {!dynamo.trust#checked:()}
+{!dynamo_adapter#control_plane:(headstone_CCAMR)}
+{!dynamo_trust#checked:()}
 -- Purpose: serialise a facet script's AST and recover its directives and type terms.
 
 local adapter = {

@@ -1,7 +1,7 @@
 -- Illustrative Dynamo adapter: cornerstone/ArchVirt -> analysis.
 -- Status: sketch. It translates contracts; it does not reimplement the Pebble.
--- {!dynamo.adapter#analysis:(cornerstone/ArchVirt)}
--- {!dynamo.trust#external:()}
+{!dynamo_adapter#analysis:(cornerstone_ArchVirt)}
+{!dynamo_trust#external:()}
 -- Purpose: read machine profiles for ISA-level analysis.
 
 local adapter = {

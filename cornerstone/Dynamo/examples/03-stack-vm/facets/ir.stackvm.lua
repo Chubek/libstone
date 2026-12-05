@@ -1,6 +1,6 @@
 -- Stack-VM declaration: the i32 operations bind to Firestone.
--- {!dynamo.ir#stack_vm:(stackvm)}
--- {!dynamo.binds#limestone:(vmweave)}
+{!dynamo_ir#stack_vm:(stackvm)}
+{!dynamo_binds#limestone:(vmweave)}
 
 local typing = require("typing")
 

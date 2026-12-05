@@ -1,7 +1,7 @@
 -- Illustrative proof facet: emits and discharges refinement obligations.
--- {!dynamo.facet#proof:(gssa)}
--- {!dynamo.binds#headstone:(SMTLIB2)}
--- {!dynamo.binds#novostone:(PCC)}
+{!dynamo_facet#proof:(gssa)}
+{!dynamo_binds#headstone:(SMTLIB2)}
+{!dynamo_binds#novostone:(PCC)}
 
 local profile = {
     facet = "proof",

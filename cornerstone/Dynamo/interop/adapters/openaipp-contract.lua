@@ -1,7 +1,7 @@
 -- Illustrative Dynamo adapter: third_party/openaipp -> synthesis.
 -- Status: sketch. It translates contracts; it does not reimplement the Pebble.
--- {!dynamo.adapter#synthesis:(third_party/openaipp)}
--- {!dynamo.trust#external:()}
+{!dynamo_adapter#synthesis:(third_party_openaipp)}
+{!dynamo_trust#external:()}
 -- Purpose: accept a proposed contract as untrusted data with llm provenance.
 
 local adapter = {

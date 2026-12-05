@@ -349,7 +349,7 @@ struct Domain {
       if (v.empty()) { why = "empty domain variable name"; return false; }
       if (!seen.insert(v).second) { why = "duplicate domain variable " + v; return false; }
     }
-    if (!variables.empty() &&
+    if (variables.size() > 1 &&
         (unsigned long long)width * variables.size() > (unsigned long long)kMaxDomainBits) {
       why = "declared domain has " + std::to_string(width * variables.size()) +
             " bits, above the exhaustive-replay bound of " +
@@ -643,7 +643,23 @@ inline ReplayResult replay(const ReplayRequest &req) {
   const unsigned k = (unsigned)cd.variables.size();
   const unsigned wbits = cd.width;
   if (k > 0 && (unsigned long long)wbits * k > (unsigned long long)kMaxDomainBits)
-    return reject("declared domain is too large for exhaustive replay");
+  {
+    // A single full-width variable plus zero is identical modulo 2^width.
+    // Match complete canonical terms after checking the certificate binding.
+    const auto x = e_var(cd.variables.front(), wbits);
+    const auto zero = e_const(0, wbits);
+    auto identity = [&](const std::string &term) {
+      return term == expr_to_sexp(x) ||
+             term == expr_to_sexp(e_bin(Op::Add, x, zero)) ||
+             term == expr_to_sexp(e_bin(Op::Add, zero, x));
+    };
+    if (k != 1 || !identity(lhs_c) || !identity(rhs_c))
+      return reject("outside symbolic identity subset and exhaustive-replay bound");
+    rr.status = ReplayStatus::Verified;
+    rr.reason = "symbolic modular add-zero identity";
+    rr.replay_hash = stable_id(rr.reason + "|" + lhs_c + "|" + rhs_c);
+    return rr;
+  }
   std::vector<std::string> names = cd.variables;
   std::sort(names.begin(), names.end());
   const std::uint64_t total = k == 0 ? 1ULL : (1ULL << (wbits * k));

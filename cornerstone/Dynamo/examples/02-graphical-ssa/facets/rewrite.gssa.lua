@@ -1,7 +1,7 @@
 -- Illustrative rewrite facet for a graphical SSA IR.
--- {!dynamo.facet#rewrite:(gssa)}
--- {!dynamo.binds#novostone:(QueryBasedIR)}
--- {!dynamo.requires#analysis:(liveness)}
+{!dynamo_facet#rewrite:(gssa)}
+{!dynamo_binds#novostone:(QueryBasedIR)}
+{!dynamo_requires#analysis:(liveness)}
 
 local profile = {
     facet = "rewrite",
