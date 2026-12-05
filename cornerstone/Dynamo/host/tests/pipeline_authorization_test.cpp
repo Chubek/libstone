@@ -248,13 +248,40 @@ int main() {
     auto twice = e_bin(Op::Mul, two, sum);
     auto negative = e_bin(Op::Mul, x, e_const(-1, width));
     check(accepts(e_bin(Op::Add, negative, x), e_const(0, width)), "modular wrap");
-    auto hidden = e_bin(Op::Mul, e_const(0, width), e_bin(Op::Mul, x, y));
+    auto mul = [](const SemExpr &a, const SemExpr &b) { return e_bin(Op::Mul, a, b); };
+    auto squares = e_bin(Op::Sub, mul(x, x), mul(y, y));
+    check(accepts(mul(sum, e_bin(Op::Sub, x, y)), squares), "difference of squares");
+    check(!accepts(mul(sum, sum), squares), "incorrect square refused");
+    check(accepts(mul(negative, y), mul(y, negative)), "signed polynomial factor");
+    auto power = x;
+    for (unsigned i = 1; i < 16; ++i) power = mul(power, x);
+    check(accepts(power, power), "degree sixteen accepted");
+    power = mul(power, x);
+    check(!accepts(power, power), "degree seventeen refused");
+    auto hidden = e_bin(Op::Mul, e_const(0, width), e_bin(Op::And, x, y));
     check(!accepts(hidden, e_const(0, width)), "zero cannot hide unsupported subtree");
     check(accepts(twice, e_bin(Op::Add, sum, sum)), "wide distribution");
     check(accepts(e_bin(Op::Sub, sum, y), x), "wide cancellation");
     check(!accepts(twice, sum), "wrong coefficient refused");
-    check(!accepts(e_bin(Op::Mul, x, y), sum), "nonlinear product refused");
+    check(!accepts(e_bin(Op::Mul, x, y), sum), "product differs from sum");
     check(!accepts(e_bin(Op::Add, x, e_const(0, 8)), x), "mixed width refused");
+  }
+
+  {
+    strict::Domain domain{32, {"a", "b", "c", "d"}};
+    strict::auth::PolynomialReplay replay{domain};
+    auto base = e_const(1, 32);
+    for (const auto &name : domain.variables)
+      base = e_bin(Op::Add, base, e_var(name, 32));
+    auto power = base;
+    for (unsigned i = 1; i < 9; ++i) power = e_bin(Op::Mul, power, base);
+    strict::auth::Polynomial out;
+    check(!replay.expand(power, out) && replay.error == "polynomial term limit exceeded",
+          "dense four-variable expansion refused");
+    strict::auth::PolynomialReplay limited{domain, 3};
+    strict::auth::Polynomial first, second;
+    check(limited.expand(e_const(1, 32), first) &&
+          !limited.expand(e_const(1, 32), second), "both sides share work budget");
   }
 
   check(strict::Domain{8, {"x,y"}} != strict::Domain{8, {"x", "y"}},

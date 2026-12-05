@@ -22,6 +22,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <functional>
+#include <array>
 #include <map>
 #include <set>
 #include <string>
@@ -287,6 +288,7 @@ inline constexpr const char *kCertificateProtocol = "dynamo.pipeline-replay/v1";
 inline constexpr const char *kReplayScheme = "exhaustive-bitvector";
 inline constexpr Version kPipelineVersion{1, 0, 0};
 inline constexpr const char *kAffineScheme = "modular-affine-v1";
+inline constexpr const char *kPolynomialScheme = "modular-polynomial-v1";
 inline constexpr unsigned kMaxDomainBits = 20;  // exhaustive-replay bound
 inline constexpr unsigned kMaxDomainVars = 4;
 
@@ -453,6 +455,71 @@ inline bool accumulate_affine(const SemExpr &e, unsigned width,
                            scale * static_cast<std::uint64_t>(factor.imm), out);
 }
 
+// Each exponent occupies the slot of its variable in the checked domain.
+using Powers = std::array<unsigned, kMaxDomainVars>;
+using Polynomial = std::map<Powers, std::uint64_t>;
+
+struct PolynomialReplay {
+  const Domain &domain;
+  unsigned remaining = 65536;
+  std::string error{};
+
+  bool refuse(const char *reason) {
+    error = reason;
+    return false;
+  }
+
+  bool add(Polynomial &out, const Powers &key, std::uint64_t value) {
+    if (!remaining) return refuse("polynomial work limit exceeded");
+    --remaining;
+    auto &coefficient = out[key];
+    coefficient = (coefficient + value) & mask_of(domain.width);
+    if (!coefficient) out.erase(key);
+    return out.size() <= 512 || refuse("polynomial term limit exceeded");
+  }
+
+  bool expand(const SemExpr &e, Polynomial &out, unsigned depth = 0) {
+    if (depth > 128 || !remaining) return refuse("polynomial expansion limit exceeded");
+    --remaining;
+    if (e.width != domain.width) return refuse("mixed polynomial widths");
+    if (e.op == Op::Const && e.args.empty())
+      return add(out, {}, static_cast<std::uint64_t>(e.imm));
+    if (e.op == Op::Var && e.args.empty()) {
+      const auto &vars = domain.variables;
+      auto it = std::find(vars.begin(), vars.end(), e.name);
+      if (it == vars.end()) return refuse("undeclared polynomial variable");
+      Powers key{};
+      key.at(it - vars.begin()) = 1;
+      return add(out, key, 1);
+    }
+    if (e.args.size() != 2 || (e.op != Op::Add && e.op != Op::Sub && e.op != Op::Mul))
+      return refuse("unsupported polynomial operation");
+
+    Polynomial left, right;
+    if (!expand(e.args[0], left, depth + 1) || !expand(e.args[1], right, depth + 1))
+      return false;
+    if (e.op != Op::Mul) {
+      out = std::move(left);
+      for (const auto &[key, value] : right)
+        if (!add(out, key, e.op == Op::Sub ? -value : value)) return false;
+      return true;
+    }
+    for (const auto &[a, x] : left) {
+      for (const auto &[b, y] : right) {
+        Powers product{};
+        unsigned degree = 0;
+        for (unsigned i = 0; i < kMaxDomainVars; ++i) {
+          product[i] = a[i] + b[i];
+          degree += product[i];
+        }
+        if (degree > 16) return refuse("polynomial degree limit exceeded");
+        if (!add(out, product, x * y)) return false;
+      }
+    }
+    return true;
+  }
+};
+
 inline void collect_vars(const SemExpr &e, std::set<std::string> &out) {
   if (e.op == Op::Var) out.insert(e.name);
   for (const auto &a : e.args) collect_vars(a, out);
@@ -589,7 +656,7 @@ inline ReplayResult replay(const ReplayRequest &req) {
                   "is not a proof)");
   std::string scheme;
   if (!field_str(*rep, "scheme", scheme, why)) return reject(why);
-  if (scheme != kReplayScheme && scheme != kAffineScheme) {
+  if (scheme != kReplayScheme && scheme != kAffineScheme && scheme != kPolynomialScheme) {
     rr.status = ReplayStatus::Unsupported;
     return reject("unsupported replay scheme '" + scheme +
                   "' (no trusted-assumption scheme exists)");
@@ -663,6 +730,18 @@ inline ReplayResult replay(const ReplayRequest &req) {
                             rules, cd))
     return reject("certificate evidence digest does not match its own verifiable "
                   "fields (corrupted)");
+
+  if (scheme == kPolynomialScheme) {
+    PolynomialReplay replay{cd};
+    Polynomial source, target;
+    if (!replay.expand(lhs, source) || !replay.expand(rhs, target))
+      return reject(replay.error);
+    if (source != target) return reject("modular polynomial coefficients differ");
+    rr.status = ReplayStatus::Verified;
+    rr.reason = "equal modular polynomial coefficients over " + cd.canonical();
+    rr.replay_hash = stable_id(rr.reason + "|" + lhs_c + "|" + rhs_c);
+    return rr;
+  }
 
   if (scheme == kAffineScheme) {
     Coefficients difference;
@@ -1471,8 +1550,14 @@ struct ReplayCertificate {
     d.obj.emplace_back("variables", std::move(v));
     j.obj.emplace_back("domain", std::move(d));
     json::J r = json::J::O();
-    r.obj.emplace_back("scheme", json::J::S(domain.width * domain.variables.size() >
-        kMaxDomainBits ? kAffineScheme : kReplayScheme));
+    const char *scheme = kReplayScheme;
+    if (domain.width * domain.variables.size() > kMaxDomainBits) {
+      auth::Coefficients scratch;
+      scheme = auth::accumulate_affine(sexp_to_expr(lhs), domain.width, 1, scratch) &&
+               auth::accumulate_affine(sexp_to_expr(rhs), domain.width, 1, scratch)
+                   ? kAffineScheme : kPolynomialScheme;
+    }
+    r.obj.emplace_back("scheme", json::J::S(scheme));
     r.obj.emplace_back("lhs", json::J::S(lhs));
     r.obj.emplace_back("rhs", json::J::S(rhs));
     j.obj.emplace_back("replay", std::move(r));

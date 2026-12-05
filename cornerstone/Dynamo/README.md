@@ -316,10 +316,17 @@ synthesis pair through a generated strict schedule before printing the report.
 Lowering retains its existing local checks. The report includes certificates
 under `strict_replay`. Pass a saved program certificate with
 `--certificate FILE` to require its replay for a single rewrite program.
-Above 20 input bits, new certificates use `modular-affine-v1`. Replay compares
-coefficients modulo 2^width for up to four variables of equal width (1–64 bits).
-Supported terms use constants, addition, subtraction and multiplication by a
-literal constant. Every subtree must qualify, even when multiplied by zero.
+Above 20 input bits, replay compares coefficients modulo 2^width for
+up to four same-width variables (1–64 bits). Literal-scaled sums use
+`modular-affine-v1`. Products of expressions use `modular-polynomial-v1`,
+which expands addition, subtraction and multiplication. Every subtree
+must qualify, even when multiplied by zero.
+
+Polynomial expansion allows degree 16, depth 128 and 512 nonzero monomials
+per intermediate polynomial. Both sides share a budget of 65,536 node
+visits and coefficient updates. Exceeding any limit refuses authorization.
+Coefficient equality suffices for equivalence. Some equivalent bit-vector
+functions have different coefficients and will be refused.
 Legacy single-variable add-zero certificates remain replayable.
 
 Run `python3 host/tests/strict_native.py /path/to/dynamo-execute-project`
