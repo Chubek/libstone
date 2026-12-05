@@ -322,6 +322,12 @@ nested commits and call writes), writes discarded by budget exhaustion, conflict
 fail-closed at the log level, `Parallel` return values under I-1/I-2, freeze
 laundering, and recursion depth.
 
+Re-verified at revision `4928da1e` (2026-12-05) by building and running the
+same suite: `---- EXEC CONTRACT: PASS=136 FAIL=0 ----` and
+`== total=59 conform=59 known_defect=0 unregistered=0 registry_failures=0 CLEAN ==`.
+The pinned-defect registry is still empty; the three former D-1 waivers are
+asserted conforming; the three mutant evaluators are still rejected.
+
 ## 9. Limitations
 
 * **L1 — poison is not modelled separately.** v1 collapses `Poison` into

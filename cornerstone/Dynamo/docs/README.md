@@ -31,7 +31,9 @@ and what remains planned.
 | — | [STATUS.md](STATUS.md) | What exists, what is planned, what is open? |
 | — | [GLOSSARY.md](GLOSSARY.md) | What do the shared terms mean? |
 
-For the agent-facing rules, start at [../AGENTS.md](../AGENTS.md). For the
+For the agent-facing rules, start at `../AGENTS.md`, which is a **local working
+file**: it is listed in `.gitignore` and is therefore not part of the committed
+tree, so a fresh clone will not contain it. For the
 worked projects, start at [../examples/README.md](../examples/README.md). For
 the machine-readable Pebble registry, see
 [../interop/PEBBLE_BINDINGS.yaml](../interop/PEBBLE_BINDINGS.yaml) and the
@@ -52,5 +54,9 @@ repository-wide [MANIFEST.yaml](../../../MANIFEST.yaml).
 | Concept, vocabulary, facet catalogue | Written here. |
 | Example projects | `01-linear-3ac` exercises all four adapters; individual example READMEs distinguish working components from illustrative declarations. |
 | Pebble bindings | Written as a registry and adapter sketches. |
-| Mahak profile | Written and validated with `mahak validate`. |
-| Driver, TOML schema, `ldynamo`, generation | Standalone implementation; see [STATUS.md](STATUS.md) for its limits. |
+| Mahak profile | Re-validated at revision `4928da1e`: `mahak validate moonstone/mahak/suites/dynamo-ir.json` → `ok (1 targets, 4 benchmarks)`. The suite file must be present; see [STATUS.md](STATUS.md#prerequisites-and-what-degrades-without-them). |
+| Driver, TOML schema, `ldynamo`, generation | Standalone implementation with nine verbs (`init`, `check`, `semantic`, `execute`, `build`, `doc`, `facet`, `verify`, `bench`); see [STATUS.md](STATUS.md) for its limits and prerequisites. |
+
+Prerequisites and their failure modes are tabulated once, in
+[STATUS.md](STATUS.md#prerequisites-and-what-degrades-without-them). They are
+not repeated here, so this page cannot drift from that table.

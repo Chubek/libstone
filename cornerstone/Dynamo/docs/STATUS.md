@@ -5,7 +5,34 @@ progressive: it can inspect declarations and execute individual Pebble adapters,
 but it does not yet execute an IR's CCAMR Lua callbacks or compose the adapters
 into an automatic optimization pipeline.
 
-## Corrective round (current): demonstrated, documented, open
+## Verified at this revision
+
+Revision `4928da1ecca1a380e35afebb341e1c63a3ca69e4`, 2026-12-05, in a sparse
+worktree containing the paths listed in [Prerequisites](#prerequisites-and-what-degrades-without-them).
+Each row below was produced by the command in it, in this tree; numbers from
+earlier rounds are presented as that round's, not re-measured. A pass is never
+inferred from a skip.
+
+| Check | Command | Result |
+| --- | --- | --- |
+| Suite size | `ctest -N` | `Total Tests: 75` |
+| Suite result | `ctest --output-on-failure` | `100% tests passed out of 75`, 65.10 s |
+| Execution contract | `./exec_contract_test` | `PASS=136 FAIL=0`; `total=59 conform=59 known_defect=0 unregistered=0 CLEAN` |
+| Independent oracle | `./oracle_crosscheck_test --strict` | `cross-check cases: 35311`, `mismatches: 0`, `discharged=10` (z3) |
+| Certificate replay | `./certificate_replay_test` | `63/63 checks passed` |
+| Pipeline authorization | `./pipeline_authorization_test` | `PASS=112 FAIL=0` |
+| Normalizer | `./normalize_test` | `86 passed, 0 failed` |
+| Cross-engine demo | `./integration_demo` | `PASS=40 FAIL=0` |
+| Adversarial audit | `./adversarial_test` | `guards=167 holes=0 failures=0` |
+| Mahak suite | `mahak validate moonstone/mahak/suites/dynamo-ir.json` | `ok (1 targets, 4 benchmarks)` |
+| Mahak handoff | `dynamo bench --plan --mahak <mahak> --format json` | four cases listed, exit 0, no measurement |
+
+The `dynamo.bench-cli` target passes **in this worktree** because
+`moonstone/mahak/suites/dynamo-ir.json` is present (see [O-10](#open-register-reconciled-at-this-revision)).
+In a truly sparse checkout that omits `moonstone/`, that target **fails**; it
+does not skip.
+
+## Corrective round (historical): demonstrated, documented, open
 
 A corrective round hardened the canonical semantics and the verification gates
 instead of adding features. It is additive except where an unsafe path now
@@ -15,10 +42,12 @@ obligations are [18-execution-contract.md](18-execution-contract.md). Full
 evidence is in [FINAL_REPORT.md](FINAL_REPORT.md) §10 and per-facet status in
 [IMPLEMENTATION_MATRIX.md](IMPLEMENTATION_MATRIX.md).
 
-**Measured in this tree** (fresh `cmake` configure + build, then `ctest`):
+**Measured in this tree** (fresh `cmake` configure + build, then `ctest` at
+revision `4928da1e`; commands and results in [Verified at this revision](#verified-at-this-revision)):
 **75 CTest targets, 75 pass, 0 fail**. `dynamo.bench-cli` validates the Mahak
-profile without measuring. The separate opt-in measurement is recorded in
-[20-benchmark-evidence.md](20-benchmark-evidence.md).
+profile without measuring, and only when
+`moonstone/mahak/suites/dynamo-ir.json` is present. The separate opt-in
+measurement is recorded in [20-benchmark-evidence.md](20-benchmark-evidence.md).
 
 **DEMONSTRATED** (compiled test in this tree; counts recorded):
 
@@ -51,25 +80,100 @@ principle.
 
 **OPEN** (known, not fixed here — not claimed as done):
 
-1. **Term replay is bounded.** Metavariable product ≤ 2^16; strict term replay
-   enumerates up to 20 input bits and supports modular affine and bounded polynomial replay beyond
-   that limit, with at most four variables. Wide rule use can require an explicitly
-   trusted SMT checker, whose result is not machine-checked proof evidence.
-2. **Strict CLI publication.** See the README for the generated replay schedule
-   and its limits. Arbitrary strict schedules still require the C++ API.
+1. **Term replay is bounded.** Certificate rule replay enumerates by default at
+   most `max_assignments = 1 << 16` assignments (`ReplayOptions` in
+   `certificate.hpp`) and refuses any metavariable of width ≥ 32 outright as
+   `domain_too_large`. Strict *term* replay enumerates up to 20 total input bits
+   (`kMaxDomainBits`, i.e. width × variables) with at most four variables
+   (`kMaxDomainVars`), and covers wider same-width domains only through
+   `modular-affine-v1` / `modular-polynomial-v1` coefficient comparison, whose
+   own limits are degree 16, depth 128, 512 nonzero monomials and 65,536 shared
+   work units. Wide rule use can require an explicitly trusted SMT checker,
+   whose result is not machine-checked proof evidence.
+2. **Strict CLI publication.** `dynamo execute --strict` replays final term pairs
+   through a schedule the tool *generates*; it does not accept a user-authored
+   `dynamo.pipeline-strict/v1` document. Arbitrary strict schedules still require
+   the C++ API. See [O-7](#open-register-reconciled-at-this-revision).
 3. **Widths 9–63 are boundary-tested, not exhaustive**; widths 1–8 are
    exhaustive, 8/16/32/64 add fixed-seed sweeps.
 4. **Bounded evidence is never a proof.** Sampled execution, the oracle corpus,
    the reference cross-checks and the z3 identities are evidence (or
    finite-identity proofs), not universal equivalence.
 
-## Canonical semantic model and facets (current integration revision)
+### Open register reconciled at this revision
+
+Text only: **O-6, O-7 and O-10 remain open.** Their historical wording was
+replaced because it no longer described the code; no status changed here.
+Source of truth for each claim is named inline.
+
+**O-6 (replay bounds) — text corrected.** The old text said strict pipelines
+"cap at `kMaxDomainBits = 20` / `kMaxDomainVars = 4`" and that 64-bit rule
+soundness is `machine_checked == false` or refused. The cap is true only of the
+*enumerative* scheme:
+
+- `a10::strict::Domain::well_formed` (`pipeline.hpp`) rejects `width == 0 ||
+  width > 64` and more than `kMaxDomainVars = 4` variables, always.
+- The exhaustive branch refuses when `width * variables > kMaxDomainBits = 20`,
+  except for the single-variable canonical add-zero identity. Probes at
+  4928da1e: 8 bits → `VERIFIED assignments=256`; 20 bits →
+  `VERIFIED assignments=1048576`; 4 variables × 5 bits →
+  `VERIFIED assignments=1048576`; 5 variables →
+  `REJECTED ... domain may declare at most 4 variables`.
+- Above 20 bits the certificate *generator* switches scheme
+  (`StrictCertificate::to_json`): affine terms replay through
+  `modular-affine-v1` (`x + 1 - 1 == x` at 21 and 64 bits →
+  `VERIFIED ... equal modular affine coefficients`), non-affine polynomials
+  through `modular-polynomial-v1` (`(x+1)*(x+1) == x*x + 2*x + 1` at 64 bits →
+  `VERIFIED ... equal modular polynomial coefficients`; the `+2` variant →
+  `REJECTED modular polynomial coefficients differ`). A term in neither fragment
+  is refused (`REJECTED unsupported polynomial operation` at 24 bits). There is
+  no 64-bit *exhaustive* replay.
+- 64-bit certificate *rule* soundness is still `machine_checked == false` in
+  `trusted-smt` mode, or `Unknown/domain_too_large` without an explicitly
+  trusted solver — unchanged and correct.
+
+**O-7 (strict pipeline format) — half of the text was already stale.**
+`examples/13-strict-pipeline/pipeline.json` line 2 is
+`"protocol": "dynamo.pipeline-strict/v1"`, and
+`examples/13-strict-pipeline/README.md` states that the document is read by
+`host/tests/strict_example_test.cpp` through
+`a10::strict::execute_strict_text`. So "no example ships a strict document" is
+**false**. What is true: the other two example pipelines
+(`examples/09-wave-dialect/contracts/pipeline.json`,
+`examples/11-forge-facets/contracts/pipeline.json`) use the legacy
+`dynamo.pipeline/v1`, and the legacy executor refuses proof-required stages.
+The real remaining gap is the driver: at this revision `dynamo execute` accepts
+`--strict`, but that path *synthesizes* a three-stage `dynamo.pipeline-strict/v1`
+schedule named `project-replay` for the project's final term pairs
+(`host/src/execute_project_tool.cpp`) — it never parses a strict document that a
+user wrote. `dynamo execute --strict projects/foo` therefore cannot run
+`examples/13-strict-pipeline/pipeline.json` as a schedule.
+
+**O-10 (Mahak profile in a sparse checkout) — mechanism recorded precisely.**
+The needed file is `moonstone/mahak/suites/dynamo-ir.json`, plus the example
+projects its `fixtures[].path` entries point back into
+(`../../../cornerstone/Dynamo/examples/...`); the suite is not self-contained.
+`host/tests/bench_cli.py` locates it as
+`Path(argv[1]).resolve().parents[3] / "moonstone/mahak/suites/dynamo-ir.json"`,
+where `argv[1]` is the driver. CTest passes the symlink
+`<build>/dynamo`, which resolves to `cornerstone/Dynamo/driver/dynamo`, so
+`parents[3]` is the repository root; a *copy* of the driver in an unrelated
+build directory would resolve to the wrong root. `check_handoff()` runs first
+against a fake Mahak script and does not read the suite; `check_cases()` then
+calls `json.loads(suite.read_text())`. When the file is absent that raises
+`FileNotFoundError`, the process exits 1 and CTest records a **failure** — there
+is no skip path. Reproduced in a scratch tree with the driver copied four levels
+below its root: `FileNotFoundError: ... /moonstone/mahak/suites/dynamo-ir.json`,
+`exit=1`.
+
+## Canonical semantic model and facets (integration revision)
 
 This revision adds a **second, additive path** on top of the driver described
 above. It is exposed through the header-only C++ library, a standalone CTest
-suite, and one NEW additive driver verb `dynamo semantic <FILE.sem.json>` (W1);
-the legacy driver verbs are unchanged. The new engines **are compiled and
-executed in this checkout**: the merged tree has 75 CTest targets, all
+suite, and two additive driver verbs, `dynamo semantic <FILE.sem.json>` (W1) and
+`dynamo execute [--strict] [PROJECT_DIR]`; the legacy driver verbs are
+unchanged. The new engines **are compiled and executed in this checkout**: the
+merged tree has 75 CTest targets, all
 passing here, and the
 cross-engine `integration_demo` passes 40/40 checks. A second fix round
 (W1–W3) closed the previously-open
@@ -116,7 +220,9 @@ the corrective-round numbers above. See
   claim is limited to width-preserving rules and the shipped same-width fixtures.
 
 The pre-existing driver verbs (`init/check/build/facet/verify/doc/bench`) are
-unchanged and an additive `semantic` verb was added (W1); the completion table
+unchanged and two additive verbs were added: `semantic` (W1) and `execute`. The
+full list `dynamo --help` prints at this revision is `init`, `check`, `semantic`,
+`execute`, `build`, `doc`, `facet`, `verify`, `bench`; the completion table
 below remains accurate for the legacy layer. The new layer does not alter
 `dynamo.ir/v1`, existing public header signatures, or any existing driver verb
 (ADR-005). Benchmarking stays opt-in.
@@ -150,14 +256,39 @@ below remains accurate for the legacy layer. The new layer does not alter
 | Toy stack bytecode ingestion | `verify --stack-bytecode` decodes canonical DSVM v1 bytes (at most 4096 records / 49,168 bytes) for the scalar and control opcodes, resolves explicit project semantic bindings and feeds the same stack checker. Malformed bytes, noncanonical fields and missing/ambiguous bindings fail. Cells, functions, lifting, objects and native instructions are outside this wire format. | [Wire format and limits](14-stack-bytecode.md), `dynamo.stack-bytecode`, `dynamo.stack-bytecode-cli` |
 | Synthesis facet | Bounded enumeration and candidate equivalence checking on `headstone/SMTLIB2` | `host/src/adapters/synthesis.cpp`, `dynamo.synthesis` |
 | Worked example | [01-linear-3ac](../examples/01-linear-3ac/README.md) uses all four adapters with separate contracts and generates documentation. The rewrite proof models add-zero; the synthesis request is independent. The CLI workflow is also exercised from outside the checkout. | `dynamo.e2e`, `dynamo.integration`, `dynamo.workflow-cli` |
-| Mahak profile | `bench --plan` lists runnable cases; `bench` explicitly opts in to measurement. | [Benchmarking](07-benchmarking.md), `dynamo.bench-cli` |
+| Mahak profile | `bench --plan` lists runnable cases; `bench` explicitly opts in to measurement. Both paths need a Mahak executable — `--plan` shells out to `mahak plan` and performs no measurement. The plan path is verified at this revision (`mahak validate` → ok; `dynamo bench --plan --mahak <mahak>` → four cases, exit 0, no measurement). The measuring path is recorded separately in [20-benchmark-evidence.md](20-benchmark-evidence.md) and was not re-run here. | [Benchmarking](07-benchmarking.md), `dynamo.bench-cli` |
+
+## Prerequisites and what degrades without them
+
+Every row was checked against the source, and the "observed" rows were also run
+in this worktree on 2026-12-05. Nothing here is a suggestion: an absent row item
+changes what a green suite means.
+
+| Prerequisite | Needed for | How to detect its absence | What actually happens without it |
+| --- | --- | --- | --- |
+| CMake ≥ 3.20 | configure | `cmake --version`; `cmake_minimum_required(VERSION 3.20)` in `host/CMakeLists.txt` | configuration is rejected by CMake. Not exercised here (this host has 4.4.3). |
+| pkg-config plus jsoncpp development files (1.9.8 here) | `ldynamo`, `dynamo-host`, `dynamo-validate`, and every target that links them | `pkg-config --modversion jsoncpp`; `pkg_check_modules(JsonCpp REQUIRED IMPORTED_TARGET jsoncpp)` | **observed**: configure exits 1 with `Package 'jsoncpp' not found`. No target can be built. |
+| C11 and C++20 compiler | everything | `cc --version`, `c++ --version` | configure or build fails. |
+| `headstone/CCAMR` and `blackstone` source trees | configure (`add_subdirectory`) and link | the sibling directories exist next to the checkout | **observed**: configure exits 1 with `add_subdirectory given source "../../../blackstone" which is not an existing directory`. |
+| `wetstone`, `firestone`, `headstone/SMTLIB2/include`, `third_party/lua` | the include paths of `ldynamo` | the same directories exist | compilation of the adapters fails on a missing include. Source-inspected (`host/CMakeLists.txt` target include directories). |
+| `third_party/valijson` | `dynamo-validate` | directory exists | that one tool fails to compile; the library and driver are unaffected. Source-inspected. |
+| Python 3.11+ for the driver | `dynamo check` (the `tomllib` import) | `python3 -c 'import tomllib'` | `dynamo check` reports `python3 tomllib is unavailable; cannot parse Dynamo.toml` and fails. Source-inspected; the other verbs do not import `tomllib`. |
+| Python `jsonschema` package | `dynamo check` schema validation | `python3 -c 'import jsonschema'` | **observed**: `python3 -S driver/dynamo check examples/01-linear-3ac` prints `error: python3 jsonschema is unavailable; schema validation skipped (documented limitation of the TOML->JSON bridge)` and exits 1. `dynamo init` does not need it. |
+| the built host tools next to the driver (`dynamo-host`, `dynamo-init`, `dynamo-semantic`, `dynamo-execute-project`) | the driver is a dispatcher: `build`/`doc`/`facet`/`verify` exec `dynamo-host`, `init` execs `dynamo-init`, and so on | run `dynamo <verb>` from a directory whose `dynamo` is the CMake symlink, or set `DYNAMO_HOST_BINARY` / `DYNAMO_SEMANTIC_BINARY` / `DYNAMO_EXECUTE_BINARY` | **observed**: running a *copy* of `driver/dynamo` from a scratch tree prints `dynamo build: error: host binary not found; build the standalone Dynamo host and run its dynamo entry point` and exits 1. |
+| Python 3 at configure time | any `BUILD_TESTING=ON` configure | `find_package(Python3 REQUIRED COMPONENTS Interpreter)` | configure fails. Source-inspected. |
+| `z3` (or `cvc5`) on `PATH` | real solver discharge in `dynamo.agent.proof_backend_test`, `dynamo.agent.certificate_replay_test`, `dynamo.agent.oracle_crosscheck_test` | `command -v z3` | **observed and uneven**: `proof_backend_test` **fails** (exit 1, `121/141`, `RESULT: FAIL (20 failing)`); `certificate_replay_test` still passes (`61/61`) and prints `SKIP: Z3 not found; wide solver integration checks`; `oracle_crosscheck_test` still passes and prints `[SKIPPED] neither z3 nor cvc5 is on PATH; no SMT obligation was discharged. This is NOT evidence of correctness.` with `smt problems: 0`. A green oracle or certificate target therefore does **not** imply a solver discharge when z3 is absent. |
+| `moonstone/mahak/suites/dynamo-ir.json` (and the example projects it references) | `dynamo.bench-cli` | the file exists under the repository root that `bench_cli.py` derives from the driver path | **observed**: the test exits 1 with `FileNotFoundError`; CTest records a failure. There is no skip. See [O-10](#open-register-reconciled-at-this-revision). |
+| a `mahak` executable | every `dynamo bench` invocation, **including `--plan`**: the driver shells out to `mahak plan` | `command -v mahak`, or pass `--mahak PATH` | `dynamo bench` (plan or measure) fails with `Mahak executable not found` and exit 2 — asserted by `dynamo.bench-cli`, which drives a fake Mahak script and asserts `returncode == 2` for a missing binary. `--plan` performs no measurement, but it still needs the binary. |
+
+Benchmarking stays opt-in: no prerequisite row above causes a measurement to
+run.
 
 ## Roadmap
 
 | Phase | Deliverable | Evidence or remaining work |
 | --- | --- | --- |
 | 1 | Specification, glossary, facet catalogue, examples, Pebble bindings, Mahak profile | [Documentation map](README.md) |
-| 2 | Project schema, `init`, `check`, contract validator | All eight example projects are covered by the conformance suite. |
+| 2 | Project schema, `init`, `check`, contract validator | `dynamo check` is exercised on the example projects used by the CLI CTest targets (`dynamo.verify-cli`, `dynamo.workflow-cli`, `dynamo.ssa-cli`, `dynamo.vm-cli`, `dynamo.e2e`). The Phase 2 driver regression in `driver/tests/run.sh` is **not** registered with CTest; there is no single "conformance suite" target, and no claim is made about all 13 example directories. |
 | 3 | CCAMR ingestion, descriptor dispatch, C11 emission | `dynamo.integration` builds a generated header and compiles a C11 consumer. |
 | 4 | Four Pebble adapters | Each facet runs against a real Pebble, covered by `dynamo.e2e`. |
 | 5 | Builders, verifiers, documentation and executed examples | Worked examples cover linear builders, typed SSA verification, an acyclic rewrite pipeline, certified `loop-algebraic`, structural invariants and bounded Lua predicates, VM execution with register and stack cells and internal calls, DRVM v1 and DSVM v1 byte ingestion and scalar lifting, and explicit SMT-LIB2 obligations. Native/object ingestion, broader loop transformations and arbitrary Lua callbacks remain open. |
@@ -177,12 +308,17 @@ below remains accurate for the legacy layer. The new layer does not alter
    graph semantics remain open. Stack, register VM and tree declarations are
    normalised. Executable tree semantics and custom control-plane models remain
    open.
-5. **Driver CLI.** **Resolved:** the v1 verbs are `init`, `check`, `build`,
-   `facet`, `verify`, `bench`, `doc`.
+5. **Driver CLI.** **Resolved:** the nine driver verbs are `init`, `check`,
+   `semantic`, `execute`, `build`, `doc`, `facet`, `verify`, `bench`. This is the
+   list `dynamo --help` prints (verified at this revision); `semantic` and
+   `execute` were added additively after `dynamo.ir/v1` was pinned.
 6. **Adapter trust levels.** What evidence upgrades an `external` adapter to
    `checked`, and who records it.
-7. **Measurement integration.** Mahak records timings for the runnable cases.
-   Driver-emitted workload metrics and cost-contract versioning remain open.
+7. **Measurement integration.** Mahak records timings for the runnable cases
+   (recorded for one case on 2026-12-03 in
+   [20-benchmark-evidence.md](20-benchmark-evidence.md); not re-run at this
+   revision). Driver-emitted workload metrics and cost-contract versioning
+   remain open.
 
 Resolve decisions here and update the affected examples, bindings and documents
 in the same change.

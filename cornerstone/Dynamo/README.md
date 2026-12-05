@@ -9,8 +9,10 @@ to reimplement it: Firestone supplies IRs and rewriting engines, Wetstone and
 Weighstone supply analyses, Novostone and SMTLIB2 supply proofs, and Mahak
 supplies measurements.
 
-> **Status:** the standalone driver supports `init`, `check`, `build`,
-> `facet`, `verify`, `doc`, and opt-in `bench`. `ldynamo` generates a C11 header with operation
+> **Status:** the standalone driver supports `init`, `check`, `semantic`,
+> `execute`, `build`, `doc`, `facet`, `verify`, and opt-in `bench` — the nine
+> verbs `dynamo --help` prints (verified at revision `4928da1e`). `ldynamo`
+> generates a C11 header with operation
 > descriptors and structural operation and program builders for linear CCAMR
 > profiles, and a Markdown reference for linear, graphical, tree, stack-VM and
 > register-VM profiles. `verify` checks typed SSA, compares acyclic SSA
@@ -29,7 +31,8 @@ supplies measurements.
 > [DSVM v1](docs/14-stack-bytecode.md) toy bytecode readers feed the scalar
 > register and stack checkers; the former also feeds the lifter. C++ hosts can
 > also evaluate the integer SSA subset. See
-> [docs/STATUS.md](docs/STATUS.md) for supported scope and limitations.
+> [docs/STATUS.md](docs/STATUS.md) for supported scope, limitations and
+> [its prerequisite table](docs/STATUS.md#prerequisites-and-what-degrades-without-them).
 
 ## The idea in one paragraph
 
@@ -55,9 +58,10 @@ model** layer. The two layers are additive and the existing verbs are unchanged
 ([docs/STATUS.md](docs/STATUS.md)). The new facet engines are exposed through the
 header-only C++ library, a standalone CTest suite, the `wave` example, and an
 additive `dynamo semantic <FILE.sem.json>` driver verb that reaches the canonical
-model (W1). They are **compiled and executed** in this checkout: the
-merged tree has **75** CTest targets, all passing, and the public
-`dynamo execute` verb runs the Forge facet project end to end. See
+model (W1). They are **compiled and executed** in this checkout: at revision
+`4928da1e` the suite reports **75** CTest targets, all passing
+(`ctest -N` → `Total Tests: 75`; `ctest` → `100% tests passed out of 75`), and
+the public `dynamo execute` verb runs the Forge facet project end to end. See
 [docs/FINAL_REPORT.md](docs/FINAL_REPORT.md) for the full evidence-backed
 release report and §10 for the corrective round.
 
@@ -143,8 +147,9 @@ counts recorded.
   `Certificate::evidence` (a hash of the certificate's own fields). All three
   are producer self-reports. The legacy executor now refuses any stage that
   declares `requires=…` and directs callers to `a10::strict::execute_strict`.
-  Evidence: `host/tests/pipeline_authorization_test.cpp` — `PASS=67 FAIL=0`
-  (forged/self-hashed/unrelated/under-domained certificates all refused);
+  Evidence: `host/tests/pipeline_authorization_test.cpp` — `PASS=112 FAIL=0` at
+  revision `4928da1e` (the corrective round's tree printed `PASS=67`); forged,
+  self-hashed, unrelated and under-domained certificates are all refused, and
   `integration_demo` and the Forge test assert the refusal.
 - **SMT encoding fidelity (5 defects).** Comparisons were encoded at the 1-bit
   result width (`eq_i32(2,4)` "proved" equal), `sext` was a width coercion,
@@ -225,19 +230,32 @@ evidence in this tree.
 
 **OPEN** — known, not fixed in this tree. None of these is claimed as done.
 
-- **Replay domains are bounded.** Certificate replay enumerates a finite domain
-  (metavariable product ≤ 2^16; `kMaxDomainBits = 20`, `kMaxDomainVars = 4` in
-  the strict pipeline's term replay). Wide rule uses that exceed the replay
-  budget return `Unknown` by default. Hosts may opt into trusted SMT results,
-  which are not independently checked certificates.
-- **Strict pipelines require a C++ host.** The Wave and Forge schedules still
-  use the legacy format. Example 13 uses the strict C++ executor; `dynamo execute`
-  does not accept strict pipeline documents.
+- **Replay domains are bounded.** Certificate rule soundness enumerates by
+  default at most `max_assignments = 1 << 16` assignments and refuses a
+  metavariable of width ≥ 32 as `domain_too_large`. Strict *term* replay
+  enumerates at most 20 total input bits (`kMaxDomainBits`, i.e. width ×
+  variables) with at most `kMaxDomainVars = 4` variables; wider same-width
+  domains are covered only by `modular-affine-v1` /
+  `modular-polynomial-v1` coefficient comparison, which refuses terms outside
+  their fragment. There is no 64-bit exhaustive replay. Wide rule uses that
+  exceed the replay budget return `Unknown` by default. Hosts may opt into
+  trusted SMT results, which are not independently checked certificates.
+  Measured at `4928da1e`: 8-bit → 256 assignments, 20-bit → 1,048,576,
+  5-variable domain → `domain may declare at most 4 variables`.
+- **Strict pipelines require a C++ host.** The Wave and Forge example schedules
+  still use the legacy format; [example 13](examples/13-strict-pipeline/) is the
+  one example that ships a `dynamo.pipeline-strict/v1` document, and it is run
+  by `host/tests/strict_example_test.cpp`, not by the driver. `dynamo execute`
+  accepts `--strict`, but that flag *synthesizes* a strict schedule for the
+  project's final term pairs; it does not read a strict document that a user
+  wrote. A user-authored strict schedule is reachable only through the C++ API
+  at this revision.
 - **No width-9..63 exhaustive coverage.** Widths 1–8 are exhaustive; 8/16/32/64
   have boundary sets plus fixed-seed sweeps; 9–63 are boundary-tested only.
 - **Bounded evidence is not proof.** 8 sampled inputs per lowering hop, the
-  35 254 oracle cases, the ~2.29 M reference cross-checks and every z3 identity
-  are evidence (or a finite-identity proof) — never universal equivalence.
+  35 311 oracle cases (35 254 in the corrective round), the ~2.29 M reference
+  cross-checks and every z3 identity are evidence (or a finite-identity proof) —
+  never universal equivalence.
 
 ## What is in this directory
 
@@ -328,6 +346,15 @@ visits and coefficient updates. Exceeding any limit refuses authorization.
 Coefficient equality suffices for equivalence. Some equivalent bit-vector
 functions have different coefficients and will be refused.
 Legacy single-variable add-zero certificates remain replayable.
+
+> **Dated note (2026-12-05).** At revision `4928da1e` the schedule above is one
+> the tool **generates** (`project-replay`, three stages, one `ob-equiv`
+> obligation per published program); `dynamo execute` cannot yet run a strict
+> schedule *document* that a user wrote, such as
+> `examples/13-strict-pipeline/pipeline.json`. A change that adds that path is
+> in flight in a parallel worktree. This note records the state at this
+> revision; re-check it before relying on the limitation, rather than assuming
+> either the old or the new behaviour.
 
 Run `python3 host/tests/strict_native.py /path/to/dynamo-execute-project`
 on Linux x86-64 with C and C++20 compilers to exercise a Forge-derived
