@@ -6,7 +6,9 @@ Every separate implementation (the fuzz second-engine, W03's independent oracle,
 the SMT encoder, `host/include/dynamo/bitvec_ref.hpp`) MUST implement this
 specification — **not** copy the canonical evaluator, and **not** reproduce
 historical quirks. §1–§6 define the operators, §7–§10 the execution model,
-§11–§14 the exhaustive conformance tables and the reference transcription, and
+§11–§14 the exhaustive conformance tables and the reference transcription,
+§15 the **width discipline** (operation width, operand conversion, shift/rotate
+amounts, ingestion refusal and per-backend fail-closed behaviour), and
 `host/tests/semantic_vectors_test.cpp` the regression vectors.
 
 ## 1. Values and widths
@@ -1714,6 +1716,12 @@ Both operand bit patterns are reduced modulo `2^ow` before the operation.
 * Use conversion nodes (`zext/sext/trunc/bitcast`) to express standalone width
   changes, especially sign extension before a signed operation.
 
+**§15 makes this operational**: the conversion is one named rule
+(`sem::convert_to_width`), applied to *every* operand including the shift amount,
+and it is the same rule at ingestion, in the evaluator, in the independent
+oracle, in the normalizer and in the SMT encoder. §15 also states which nodes are
+refused outright because they are outside the value domain.
+
 Illustration with `arg0: i8`, `arg1: i16` and the default operation width of 16:
 
 | `a` (i8) | `b` (i16) | eq | ne | ult | slt | `add`@16 | `shl`@16 |
@@ -1840,3 +1848,133 @@ sextn   = lambda x, sw, dw: sext(x, sw) & mask(dw)
 trunc   = lambda x, sw, dw: (x & mask(sw)) & mask(dw)
 bitcast = lambda x, sw, dw: (x & mask(sw)) & mask(dw)
 ```
+
+## 15. Width discipline: operation width, operand conversion, shift amounts
+
+Status: **normative** (W02, O-9). This section settles the width questions that
+§1, §5 and §13 stated in different words, so that a *hand-built* node cannot get
+one answer from the evaluator, another from the independent oracle, a third from
+the normalizer and a refusal from the SMT encoder. It is enforced by one set of
+helpers in `host/include/dynamo/semantic.hpp` and pinned by
+`host/tests/width_discipline_test.cpp`.
+
+### 15.1 The three rules
+
+**R1 — value domain.** A node that *produces a value of its own declared width*
+must declare `1 <= width <= 64` (§1). `sem::produces_declared_value(op)` is the
+exact list: every `Op` except the undefinedness markers (`Undef`, `Poison`,
+`Freeze`), the statements (`Store`, `StateWrite`, `Trap`) and the aggregates
+whose value is their last child or the callee's (`Seq`, `Parallel`, `Call`).
+
+**R2 — operation width.** For a value node, `ow` is:
+
+| Operator family (`Op`) | Operation width `ow` | Operand conversion |
+|---|---|---|
+| `Add` `Sub` `Mul` `And` `Or` `Xor` | node `width` | `x mod 2^ow` |
+| `Shl` `LShr` `AShr` | node `width` | value **and amount**: `x mod 2^ow` |
+| `UDiv` `URem` `SDiv` `SRem` | node `width` | `x mod 2^ow` |
+| `Not` `Neg` | node `width` | `x mod 2^ow` |
+| `Zext` `Sext` `Trunc` `Bitcast` | result `width` (source width from the operand) | §4 |
+| `Eq` `Ne` `ULT` `ULE` `UGT` `UGE` `SLT` `SLE` `SGT` `SGE` | `max(operand widths)` | `x mod 2^ow`; result zero-extended to node `width` |
+| `Select` | chosen branch's own width | none (no widening) |
+| `Const` `Var` `StateRead` `Load` | node `width` | value masked to `width` |
+| `Rotl` `Rotr` | **not in `dynamo.semantic-model/v1`** | n/a — when added they MUST use `sem::shift_amount` |
+
+**R3 — shift/rotate amounts (the O-9 rule).** Let `w = ow` be the **node's**
+declared width and `raw` the amount operand's bit pattern. Then
+
+```
+s = sem::shift_amount(raw, w) = raw mod 2^w        // NEVER raw mod w
+                                                  // NEVER read at the amount operand's own width
+shl/lshr:  s >= w ? 0 : ...
+ashr:      s >= w ? (sign(x,w) ? 2^w-1 : 0) : floor(sext(x,w) / 2^s) mod 2^w
+```
+
+The amount is converted exactly like every other operand (§13): zero-extension
+when the amount operand is narrower than `w`, low `w` bits when it is wider.
+Consequences worth stating because they are the historical traps:
+
+* `shl8(1, 16)` is `0`, not `1`. `16 mod 2^8 = 16 >= 8` saturates. A `mod w`
+  rule (`16 mod 8 = 0`) would return `1`; that rule is **not** adopted.
+* `ashr16(0x80:i8, 1)` is `0x0040`, not `0xC0`: the 8-bit `0x80` is zero-extended
+  to `0x0080` at `w = 16`, where the sign bit is clear. `0xC0` is the answer of
+  the *width-8* node `ashr8(0x80, 1)`, which is a different program.
+* `shl16(0x01:i8, 0x0001:i16)` is `0x0002`.
+
+### 15.2 Ingestion (what the parser does)
+
+The only text path into `SemExpr` is `sem::sexp_to_expr` (hence
+`SemanticModel::from_json`, certificates and pipelines). It applies
+`sem::require_value_widths` to the whole tree:
+
+| Input | Ingestion verdict |
+|---|---|
+| node inside the value domain, operands of any width `1..64` | **accepted**; the tree is parsed verbatim and R3 converts the operands. Parsing is deterministic and id/hash stable: `parse(serialize(e)) == e` for every in-domain `e`. |
+| value node with `width == 0` | **refused**: `width discipline: <path>: node '<Op>' declares width 0; the value domain is 1..64` |
+| value node with `width > 64` (e.g. 128) | **refused** with the same diagnostic naming the width |
+| `(Undef 0)`, `(Poison 0)` | accepted (documented "no value" placeholders, not values) |
+
+The diagnostic names the offending path, e.g. `$/Add[1]` for
+`(Add 8 (Const 8 1) (Shl 0 (Const 8 1) (Const 8 1)))`.
+
+So the O-9 shapes are **converted, not rejected** — they are inside the value
+domain. Refusal is reserved for nodes that are not values at all.
+
+### 15.3 Backends (what happens if such a node still arrives)
+
+A node can still reach an engine without passing ingestion: a C++ caller can
+build it by hand, and a stale serialized document can carry it. Every backend
+must then fail closed, and must fail closed *the same way*:
+
+| Backend | In-domain node | Out-of-domain node (R1 violated) |
+|---|---|---|
+| `sem::eval` | R2/R3 value | undefined; sets `MachineState.width_refused`; **not** a trap (`trapped` stays false) |
+| `dynamo::oracle::evaluate` | R2/R3 value | undefined; sets `width_refused`; not a trap |
+| `dynamo::sem::normalize::canonical` | rewrites, preserving value/width | returns the node **structurally unchanged** (no rule is applied, and no rule is applied inside it) |
+| `dynamo::sem::a06` SMT encoding | equivalent QF_BV term | throws `UnsupportedSemantics` naming the width; **no** width-N term is invented |
+
+`width_refused` is sticky for the state, like a trap, and `freeze` must not
+launder it into a `0` (§7 allows `freeze` to define *undefinedness* only).
+Undefined/poison *operands* are never laundered either: an undefined amount does
+not default to `0`, and an undefined shifted value does not become `0`.
+
+### 15.4 O-9 reproduction record (measured, not asserted)
+
+Revision `4928da1e` + this change; `host/tests/width_discipline_test.cpp` §1:
+
+| Hand-built node | evaluator | oracle | normalizer | SMT encoder | historical claim |
+|---|---|---|---|---|---|
+| `(Shl 8 (Const 8 1) (Const 16 16))` | `0x00/w8` | `0x00/w8` | unchanged, `0x00/w8` | `0x00/w8` (z3: `unsat` of `distinct`) | "1 vs 0" — **does not reproduce** |
+| `(AShr 16 (Const 8 128) (Const 16 1))` | `0x0040/w16` | `0x0040/w16` | unchanged, `0x0040/w16` | `0x0040/w16` | "0x40 vs 0xc0" — **does not reproduce** |
+| `(AShr 8 (Const 8 128) (Const 8 1))` | `0xC0/w8` | `0xC0/w8` | unchanged, `0xC0/w8` | `0xC0/w8` | the source of the `0xC0` number |
+
+The two historical *values* no longer appear because an earlier corrective round
+already gave both engines the node-width rule and the saturating amount. What
+did reproduce, before this change, is the defect **class**: a hand-built node
+outside the value domain produced
+
+| Node | evaluator (before) | oracle (before) | normalizer (before) | SMT (before) | ingestion (before) |
+|---|---|---|---|---|---|
+| `(Shl 0 (Const 8 1) (Const 8 3))` | `0x08/w8` (invented `max(operand widths)`) | undefined | `0x08/w8` | refused | accepted |
+| `(Add 0 (Const 8 1) (Const 8 3))` | `0x04/w8` | `0x00/w0` (**two defined answers**) | `0x04/w8` | refused | accepted |
+| `(Shl 128 (Const 64 1) (Const 64 3))` | `0x08/w128` | undefined | `0x08/w128` | refused | accepted |
+
+Those are closed by §15.3: every out-of-domain node now yields no value in any
+backend, and ingestion refuses it. `width_discipline_test.cpp` §6 pins all
+twelve `{width 0, 65, 128} x {Shl, LShr, AShr, Add}` combinations.
+
+### 15.5 Single source of truth
+
+| Rule | Helper (`dynamo::sem`) | Called by |
+|---|---|---|
+| value domain | `is_value_width`, `produces_declared_value` | eval, oracle, normalize, encoder, `require_value_widths` |
+| operation width | `operation_width`, `compare_operand_width` | eval, oracle, encoder |
+| operand conversion | `convert_to_width` | eval (`av`/`bv`), encoder (`a06::detail::coerce`) |
+| shift amount | `shift_amount`, `shift_saturates` | eval (`bin`), oracle (`eval_shift`), normalizer (`MulPow2ToShl`) |
+| refusal | `check_value_widths`, `require_value_widths` | `sexp_to_expr` (ingestion) |
+
+`host/include/dynamo/bitvec_ref.hpp` deliberately stays independent (§14) and
+carries its own transcription of the same two-line rule; §8 of
+`width_discipline_test.cpp` pins that its `shift_amount` agrees with
+`sem::shift_amount` over every amount in `0..65535` at widths 1, 2, 3, 7, 8, 16
+plus the boundary amounts at widths 31, 32, 33, 63 and 64 (393 251 pairs).
