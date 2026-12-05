@@ -26,6 +26,8 @@ local function plan(def, peg, file, markup)
       names[f.a.name]="grammar"
       local grammar=peg.compile(f)
       steps[#steps+1]=function(env) env[f.a.name]=grammar end
+    elseif f.evaluate then
+      steps[#steps+1]=function(env) f.evaluate(env) end
     elseif f.module~=def.module then error("invalid procedure form "..f.head)
     elseif f.op=="Param" then
       assert(not parameter and f.a.type=="String","expected one String parameter")
@@ -33,7 +35,9 @@ local function plan(def, peg, file, markup)
       parameter=f.a.name
       names[parameter]="string"
     elseif f.op=="Returns" then
-      assert(not resulttype and f.a.type==markup..".Document","expected Document return type")
+      local types={String=true,Number=true,Boolean=true}
+      assert(not resulttype and (types[f.a.type] or (markup and f.a.type==markup..".Document")),
+             "expected String, Number, Boolean, or an imported markup Document return type")
       resulttype=f.a.type
     elseif f.op=="Let" then
       require_name(f.a.name)
@@ -52,6 +56,9 @@ local function plan(def, peg, file, markup)
         assert(names[e.a.parser]=="parser" and names[e.raw]=="string","Parse requires a parser and source")
         names[f.a.name]="result"
         rhs=function(env) return peg.parse(env[e.a.parser],env[e.raw]) end
+      elseif e.evaluate then
+        names[f.a.name]="value"
+        rhs=e.evaluate
       else error("unsupported expression "..e.head) end
       steps[#steps+1]=function(env) env[f.a.name]=rhs(env) end
     elseif f.op=="If" then
@@ -65,20 +72,33 @@ local function plan(def, peg, file, markup)
         if lookup(env,cond.raw) then error((fail.a.type or "Error")..": "..lookup(env,fail.raw)) end
       end
     elseif f.op=="Return" then
-      assert(names[f.raw:match("^([%w_]+)%.value$")]=="result","expected parse result value")
+      assert(resulttype,"Returns must precede Return")
+      local scalar=({String="string",Number="number",Boolean="boolean"})[resulttype]
+      local expr=f.kids[1]
+      if scalar then
+        assert((#f.kids==1 and expr.evaluate) or (#f.kids==0 and names[f.raw]),"expected return binding or expression")
+      else
+        assert(#f.kids==0 and names[f.raw:match("^([%w_]+)%.value$")]=="result","expected parse result value")
+      end
       returned=true
-      steps[#steps+1]=function(env) return lookup(env,f.raw) end
+      steps[#steps+1]=function(env)
+        local value
+        if expr then value=expr.evaluate(env) else value=lookup(env,f.raw) end
+        assert(not scalar or type(value)==scalar,"return value does not match "..resulttype)
+        return value
+      end
     else error("unexpected statement "..f.op) end
   end
-  assert(parameter and resulttype and returned,"incomplete procedure signature or body")
-  return function(input)
+  assert(resulttype and returned,"incomplete procedure signature or body")
+  return {parameter=parameter,document=markup and resulttype==markup..".Document",call=function(input,globals)
     local env={}
-    env[parameter]=input
+    for name,value in pairs(globals) do env[name]=value end
+    if parameter then env[parameter]=input end
     for _,step in ipairs(steps) do
       local result=step(env)
       if result~=nil then return result end
     end
-  end
+  end}
 end
 return {forms=forms,plan=plan,
   bodies={Define=true,Let=true,If=true,Then=true},

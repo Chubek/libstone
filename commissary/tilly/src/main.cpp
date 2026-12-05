@@ -1,4 +1,5 @@
 #include "ccamr/ccamr.hpp"
+#include "system.hpp"
 extern const char libraries[], driver[];
 extern "C" {
 #include "TillyAST.h"
@@ -129,8 +130,8 @@ void emit(std::ostream& out,tilly_form_seq forms) {
 }
 int main(int argc,char** argv) {
     bool check=argc==3 && std::string_view(argv[1])=="check";
-    if(!check && !(argc>=5 && std::string_view(argv[1])=="run")) {
-        std::cerr<<"usage: tilly check PROGRAM | tilly run PROGRAM PROCEDURE FILE...\n"; return 2;
+    if(!check && !(argc>=3 && std::string_view(argv[1])=="run")) {
+        std::cerr<<"usage: tilly check PROGRAM | tilly run PROGRAM [PROCEDURE [ARG...]]\n"; return 2;
     }
     tilly_arena arena;
     tilly_arena_init(&arena);
@@ -142,6 +143,12 @@ int main(int argc,char** argv) {
         auto program=offset==std::string::npos ? tilly_parse(source.c_str(),&arena,&offset) : nullptr;
         if(!program) throw std::runtime_error("syntax error at byte "+std::to_string(offset));
         ccamr::State state;
+        register_system(state);
+        state.register_function("tilly_print", [](ccamr::State&, Args args, ccamr::Span) -> Value {
+            if (!(std::cout << str(args, 0) << '\n' << std::flush))
+                throw std::runtime_error("cannot write output");
+            return {};
+        });
         state.register_function("file_read",file_read);
         state.register_function("peg_compile",peg_compile);
         state.register_function("peg_parse",peg_parse);
@@ -152,7 +159,7 @@ int main(int argc,char** argv) {
         std::ostringstream chunk;
         chunk<<libraries<<"\nlocal forms=";
         emit(chunk,program->forms);
-        chunk<<"\nlocal proc="<< (check ? "nil" : quote(argv[3])) <<"\nlocal inputs={";
+        chunk<<"\nlocal proc="<< (argc<4 ? "nil" : quote(argv[3])) <<"\nlocal checking="<<(check ? "true" : "false")<<"\nlocal inputs={";
         for(int i=4;i<argc;++i) chunk<<quote(argv[i])<<',';
         chunk<<"}\n"<<driver;
         Value result=ccamr::run(state,chunk.str());

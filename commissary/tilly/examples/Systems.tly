@@ -1,0 +1,18 @@
+G:Import(Proc){std.imperative.proc};
+G:Import(Env){std.system.env};
+G:Import(Process){std.system.process};
+
+Expr:Eval{1 + 2};
+Expr:Eval(notation: polish){+ 2 1};
+SExpr:Parse{(tilly (systems programming))};
+SExpr:Eval{(+ 2 (* 3 4))};
+
+Proc:Define(name: "pid") {
+  Proc:Returns(type: "Number");
+  Proc:Return{Process:Pid;};
+};
+
+Proc:Define(name: "path") {
+  Proc:Returns(type: "String");
+  Proc:Return{Env:Get{PATH};};
+};

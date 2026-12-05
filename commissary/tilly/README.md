@@ -67,3 +67,46 @@ The first pass uses bundled imports, fixed procedure statement shapes and
 the documented constructors. General user-defined libraries, inheritance,
 arbitrary procedure expressions, and independently persisted CCAMR bytecode
 are future extensions. Host file access is for trusted local programs.
+
+## Expressions and systems programming
+
+The prelude provides `G`, `Expr` and `SExpr`. Run top-level forms with
+`build/tilly run PROGRAM`. Each top-level value is printed in source order.
+When a procedure is selected, it runs after the top-level forms. Procedures
+can return `String`, `Number` or `Boolean` with a bound value or a nested
+expression, and keep the existing markup-document return path.
+
+```text
+Expr:Eval{1 + 2 * 3};
+Expr:Eval(notation: polish){+ 2 1};
+SExpr:Parse{(hello (from tilly))};
+SExpr:Eval{(+ 2 (* 3 4))};
+G:SystemCall{getpid};
+G:Exec{printf '%s\n' 'one argument'};
+G:System{printf '%s\n' hello | wc -l};
+```
+
+`Expr:Eval` supports decimal numbers, parentheses and arithmetic with
+`+`, `-`, `*`, `/` and `%`. Infix supports unary signs. Polish uses
+binary operators and accepts signed numeric literals. `SExpr:Parse` and
+`SExpr:Render` parse a single form and return its canonical text through
+Millstone. `SExpr:Eval` evaluates arithmetic S-expressions in Polish notation.
+
+| Form or library | Behavior |
+|---|---|
+| `G:SystemCall` | Dispatch by name to `getpid`, `getppid`, `getuid`, `open`, `read`, `write` or `close`. For example, `G:SystemCall(name: write, fd: 1){hello}`. |
+| `G:Exec` | Spawn a program found via PATH, inherit standard streams and wait. The payload is an argument list with single and double quotes and backslash escaping. |
+| `G:System` | Run the payload through the host's shell and wait. |
+| `G:LoadLib(name: Lib){./example.so}` | Load a native shared library with local symbol visibility. The optional name binds its numeric handle in the current scope. |
+| `std.system.process` | `Pid`, `ParentPid`, `Uid`, `Exec` and `System`. |
+| `std.system.fd` | `Open{path}` opens read-only, `Read(fd: fd, count: 32)` returns bytes, `Write(fd: 1){text}` returns the number of bytes written, and `Close(fd: fd)` closes a descriptor owned by Tilly. |
+| `std.system.env` | `Get{NAME}` reads the environment and accepts an optional `default` string. |
+| `std.system.dynamic` | `HasSymbol(library: Lib){symbol}` checks a loaded library for a symbol. |
+
+The POSIX forms run only under `run`. `check` validates the program and
+its static expressions without spawning commands, opening their input files,
+or loading native libraries. Process forms return the child's exit status as an
+integer (128 plus the signal number for signal termination). The Tilly CLI
+itself reports success when evaluation completes. Native calls surface host
+errors as diagnostics. Descriptor reads and writes are single operations and
+may be short. Shared library support covers loading and symbol lookup.

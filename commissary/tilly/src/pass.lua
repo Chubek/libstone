@@ -1,4 +1,11 @@
-local aliases, packs, procedures, reverse = {}, {}, {}, {}
+local aliases = {
+  G=modules["std.system.core"],
+  Expr=modules["std.expr.arithmetic"],
+  SExpr=modules["std.data.sexpr"]
+}
+local packs={modules["symbols.literals.booleans"],modules["symbols.literals.string"],
+             modules["symbols.literals.integer"]}
+local procedures, reverse, statements = {}, {}, {}
 local function trim(s) return (s:gsub("^%s+",""):gsub("%s+$","")) end
 local function decode(s)
   for _,pack in ipairs(packs) do
@@ -39,7 +46,12 @@ local function resolve(f)
   if f.module.bodies and f.module.bodies[op] then
     assert(f.raw=="","expected nested forms in "..f.head)
   end
-  if op~="Literal" and op~="Regex" and op~="Until" then
+  if f.module.lower then
+    assert(#f.kids==0,"expected raw payload in "..f.head)
+    f.system_core=aliases.G
+    f.prelude_expr=aliases.Expr
+    f.evaluate=f.module.lower(f)
+  elseif op~="Literal" and op~="Regex" and op~="Until" then
     f.raw=trim(f.raw):gsub(";%s*$","")
   end
   for _,child in ipairs(f.kids) do resolve(child) end
@@ -60,16 +72,36 @@ for _,f in ipairs(forms) do
     packs[#packs+1]=m
   else
     resolve(f)
-    assert(f.module.plan and f.op=="Define","expected a procedure definition")
-    local name=assert(f.a.name,"procedure name required")
-    assert(not procedures[name],"duplicate procedure "..name)
-    procedures[name]=f.module.plan(f,modules["std.parsers.peg"],modules["std.io.file"],assert(reverse["std.ir.markup"],"import markup library"))
+    if f.evaluate then
+      statements[#statements+1]=f.evaluate
+    else
+      assert(f.module.plan and f.op=="Define","expected a procedure definition")
+      local name=assert(f.a.name,"procedure name required")
+      assert(not procedures[name],"duplicate procedure "..name)
+      procedures[name]=f.module.plan(f,modules["std.parsers.peg"],modules["std.io.file"],reverse["std.ir.markup"])
+    end
   end
 end
-if proc then
-  local call=assert(procedures[proc],"unknown procedure "..proc)
-  local outputs={}
-  for _,path in ipairs(inputs) do outputs[#outputs+1]=markup_html(call(path)) end
-  return table.concat(outputs,"\n").."\n"
+if checking then return true end
+local outputs={}
+local function append(value)
+  if value~=nil then outputs[#outputs+1]=tostring(value) end
 end
-return true
+local procedure
+if proc then procedure=assert(procedures[proc],"unknown procedure "..proc) end
+local globals={}
+for _,statement in ipairs(statements) do
+  local value=statement(globals)
+  if value~=nil then tilly_print(tostring(value)) end
+end
+if procedure then
+  if procedure.parameter then assert(#inputs>0,"procedure requires at least one argument")
+  else assert(#inputs==0,"procedure takes no arguments"); inputs={false} end
+  for _,input in ipairs(inputs) do
+    local result=procedure.call(input,globals)
+    if procedure.document then result=markup_html(result) end
+    append(result)
+  end
+end
+if #outputs==0 then return "" end
+return table.concat(outputs,"\n").."\n"

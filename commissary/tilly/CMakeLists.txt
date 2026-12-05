@@ -13,10 +13,12 @@ add_custom_command(OUTPUT TillyParser.c
     "-DGRAMMAR=${CMAKE_CURRENT_SOURCE_DIR}/Tilly.g" "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/TillyParser.c"
     -P "${CMAKE_CURRENT_SOURCE_DIR}/generate.cmake"
   DEPENDS Tilly.g generate.cmake "${aurocks}" VERBATIM)
-add_executable(tilly src/main.cpp src/kernels.c TillyAST.c TillyParser.c)
+add_executable(tilly src/main.cpp src/system.cpp src/kernels.c TillyAST.c TillyParser.c)
 target_compile_features(tilly PRIVATE cxx_std_20 c_std_11)
+target_link_libraries(tilly PRIVATE ${CMAKE_DL_LIBS})
 target_include_directories(tilly PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${stone}/headstone/CCAMR/include" "${stone}/millstone/kernels")
-set(modules symbols/booleans symbols/integer symbols/string std/parsers/peg std/ir/markup std/io/file std/imperative/proc)
+set(modules symbols/booleans symbols/integer symbols/string std/parsers/peg std/ir/markup std/io/file std/imperative/proc
+  std/expr/arithmetic std/data/sexpr std/system/core std/system/process std/system/fd std/system/env std/system/dynamic)
 foreach(module IN LISTS modules)
   list(APPEND lua "${CMAKE_CURRENT_SOURCE_DIR}/${module}.lua")
 endforeach()

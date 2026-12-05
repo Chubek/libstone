@@ -14,7 +14,7 @@ tilly_program: forms { $$ = tilly_make_program(arena, items($1)); };
 forms: forms form { $$ = append($1,$2); }
      | form { $$ = append(NULL,$1); };
 form: node ';' { $$ = $1; } | node { $$ = $1; };
-node: /[A-Za-z_][A-Za-z_0-9]*:(Literal|Regex|Until)/ args /\{[^{}]*\}/ { glr_skip(&save); $$ = make(keep($1),$2,$3,NULL,(size_t)(save.s-save.begin)); }
+node: /([A-Za-z_][A-Za-z_0-9]*:(Literal|Regex|Until|Eval|System|Exec|SystemCall|LoadLib)|SExpr:(Parse|Render))/ args /\{[^{}]*\}/ { glr_skip(&save); $$ = make(keep($1),$2,$3,NULL,(size_t)(save.s-save.begin)); }
     | head args '{' forms '}' { glr_skip(&save); $$ = make($1,$2,NULL,$4,(size_t)(save.s-save.begin)); }
     | head args /\{[^{}]*\}/ { glr_skip(&save); $$ = make($1,$2,$3,NULL,(size_t)(save.s-save.begin)); }
     | head args { glr_skip(&save); $$ = make($1,$2,NULL,NULL,(size_t)(save.s-save.begin)); };

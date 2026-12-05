@@ -1,3 +1,7 @@
+#define MULIB_IMPL_SEXPR
+#define MULIB_IMPL_SYSCALL
+#include "mulib-sexpr.h"
+#include "mulib-syscall.h"
 #define MULIB_IMPL_PEG
 #define MULIB_IMPL_PARSEC
 #define MULIB_IMPL_STRBUF
