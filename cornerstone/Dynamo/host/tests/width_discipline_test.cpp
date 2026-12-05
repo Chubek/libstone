@@ -732,6 +732,204 @@ void negative_control() {
                  "  PASS=67 FAIL=0. The exact command is in the W02 handoff.\n";
 }
 
+// ---------------------------------------------------------------------------
+// §10. Stateful agreement on the W05 findings 4-6 (parallel write conflicts,
+//       freeze of a void statement, out-of-domain division).
+//
+// All three were divergences between the canonical evaluator and the oracle:
+//   4. docs/17 §9.2: a Parallel must conflict on two writes to the same
+//      location even when ONE of them writes the value the slot already had.
+//      The oracle used a state diff, so it could not see that write.
+//   5. docs/17 §7: freeze of a void statement (width 0) is undefined; the
+//      oracle manufactured a defined width-0 value.
+//   6. width 0 is outside the value domain (§15 R1): both engines must refuse.
+// ---------------------------------------------------------------------------
+struct StateAnswer {
+    bool defined = false;
+    std::uint64_t bits = 0;
+    unsigned width = 0;
+    bool trapped = false;
+    bool trapped_agrees = false;
+    std::string trap_reason;
+    std::map<std::uint64_t, std::uint64_t> memory;
+    std::map<std::string, std::uint64_t> slots;
+    bool width_refused = false;
+    std::string str() const {
+        std::string r = show(defined, bits, width);
+        r += trapped ? " trapped(" + trap_reason + ")" : " not-trapped";
+        if (!memory.empty()) r += " mem=" + std::to_string(memory.size());
+        r += " slots=" + std::to_string(slots.size());
+        if (width_refused) r += " width-refused";
+        return r;
+    }
+};
+
+StateAnswer canonical_state(const SemExpr &e, bool preseed) {
+    dynamo::sem::MachineState st;
+    if (preseed) { st.slots["s"] = 5; st.memory[3] = 9; }
+    const dynamo::sem::EvalResult r = dynamo::sem::eval(e, Env{}, st, nullptr);
+    StateAnswer a;
+    a.defined = r.defined;
+    a.bits = r.value.bits;
+    a.width = r.value.width;
+    a.trapped = st.trapped;
+    a.trap_reason = st.trap_reason;
+    a.memory = st.memory;
+    a.slots = st.slots;
+    a.width_refused = st.width_refused;
+    return a;
+}
+
+StateAnswer oracle_state(const SemExpr &e, bool preseed) {
+    dynamo::sem::MachineState st;
+    if (preseed) { st.slots["s"] = 5; st.memory[3] = 9; }
+    const dynamo::oracle::Outcome r = dynamo::oracle::evaluate(e, Env{}, st, nullptr);
+    StateAnswer a;
+    a.defined = r.defined;
+    a.bits = r.value.bits;
+    a.width = r.value.width;
+    a.trapped = st.trapped;
+    a.trap_reason = st.trap_reason;
+    a.memory = st.memory;
+    a.slots = st.slots;
+    a.width_refused = st.width_refused;
+    return a;
+}
+
+// Both engines must produce the same observable state.
+void expect_state_agreement(const std::string &label, const SemExpr &e,
+                            bool preseed) {
+    const StateAnswer c = canonical_state(e, preseed);
+    const StateAnswer o = oracle_state(e, preseed);
+    const bool ok = c.defined == o.defined && c.bits == o.bits &&
+                    c.width == o.width && c.trapped == o.trapped &&
+                    c.trap_reason == o.trap_reason && c.memory == o.memory &&
+                    c.slots == o.slots && c.width_refused == o.width_refused;
+    check(ok, label + " — eval=" + c.str() + " oracle=" + o.str());
+}
+
+void stateful_agreement() {
+    using dynamo::sem::e_freeze;
+    using dynamo::sem::e_parallel;
+    using dynamo::sem::e_seq;
+    using dynamo::sem::e_state_read;
+    using dynamo::sem::e_state_write;
+    using dynamo::sem::e_store;
+
+    std::cout << "\n===== 10. W05 FINDINGS 4-6: STATEFUL AGREEMENT =====\n";
+
+    // ---- finding 4: Parallel, one write equals the pre-state value ----------
+    {
+        // slots["s"] = 5 before evaluation; child 1 writes 5 (a same-value
+        // write the state diff cannot see) and child 2 writes 7.
+        const SemExpr e = e_parallel({e_state_write("s", C(5, 8)),
+                                      e_state_write("s", C(7, 8))});
+        const StateAnswer c = canonical_state(e, true);
+        const StateAnswer o = oracle_state(e, true);
+        expect_state_agreement(
+            "Parallel(s<-5, s<-7) with slots[s]=5 (W05 divergence 1)", e, true);
+        check(c.trapped && c.trap_reason == "parallel write conflict" &&
+                  o.trapped && o.trap_reason == "parallel write conflict",
+              "both engines trap with 'parallel write conflict' (docs/17 §9.3)");
+        check(c.slots.at("s") == 5 && o.slots.at("s") == 5,
+              "a conflicting construct commits NO writes: the slot stays 5");
+        check(c.memory == o.memory && c.memory.at(3) == 9,
+              "the pre-state memory is untouched in both engines");
+    }
+    {
+        // Same shape in memory rather than slots.
+        const SemExpr e = e_parallel({e_store(C(3, 8), C(9, 8)),
+                                      e_store(C(3, 8), C(7, 8))});
+        expect_state_agreement(
+            "Parallel([3]<-9, [3]<-7) with memory[3]=9", e, true);
+        const StateAnswer c = canonical_state(e, true);
+        check(c.trapped && c.memory.at(3) == 9,
+              "same-value memory write still conflicts and commits nothing");
+    }
+    // ---- finding 4, negative controls: agreement that must NOT become a trap --
+    {
+        const SemExpr e = e_parallel({e_state_write("s", C(5, 8)),
+                                      e_state_write("s", C(5, 8))});
+        expect_state_agreement("Parallel(s<-5, s<-5): identical writes", e, true);
+        const StateAnswer c = canonical_state(e, true);
+        check(!c.trapped && c.slots.at("s") == 5,
+              "identical values are NOT a conflict (docs/17 §9.3)");
+    }
+    {
+        const SemExpr e = e_parallel({e_state_write("x", C(1, 32)),
+                                      e_state_write("y", C(2, 32))});
+        expect_state_agreement("Parallel(x<-1, y<-2): independent writes", e, false);
+        const StateAnswer c = canonical_state(e, false);
+        check(!c.trapped && c.slots.at("x") == 1 && c.slots.at("y") == 2,
+              "independent writes commit in both engines");
+    }
+    {
+        // Two sequential writes to one slot inside ONE child are not a conflict;
+        // the last value wins and the log records both under one key.
+        const SemExpr e = e_parallel({e_seq({e_state_write("s", C(1, 8)),
+                                             e_state_write("s", C(2, 8))}),
+                                      e_state_write("t", C(3, 8))});
+        expect_state_agreement("Parallel(seq(s<-1,s<-2), t<-3)", e, false);
+        const StateAnswer c = canonical_state(e, false);
+        check(!c.trapped && c.slots.at("s") == 2 && c.slots.at("t") == 3,
+              "sequential writes inside one child collapse to the last value");
+    }
+    {
+        // A nested Parallel logs its commit, so the enclosing construct sees it.
+        const SemExpr e = e_parallel(
+            {e_parallel({e_state_write("s", C(4, 8)), e_state_write("u", C(6, 8))}),
+             e_state_write("s", C(8, 8))});
+        expect_state_agreement("nested Parallel: inner commit visible to outer", e,
+                               false);
+        const StateAnswer c = canonical_state(e, false);
+        check(c.trapped && c.slots.empty(),
+              "the inner Parallel's logged write conflicts with the outer sibling");
+    }
+
+    // ---- finding 5: freeze of a void statement -----------------------------
+    {
+        const SemExpr e = e_freeze(e_store(C(3, 8), C(9, 8)));
+        expect_state_agreement("Freeze(Store) (W05 divergence 2)", e, false);
+        const StateAnswer c = canonical_state(e, false);
+        check(!c.defined && c.memory.at(3) == 9,
+              "freeze of a void statement is undefined, but the store's effect "
+              "still committed (docs/17 §7)");
+    }
+    {
+        const SemExpr e = e_freeze(e_state_write("s", C(7, 8)));
+        expect_state_agreement("Freeze(StateWrite)", e, false);
+        const StateAnswer c = canonical_state(e, false);
+        check(!c.defined && c.slots.at("s") == 7,
+              "freeze of a width-0 state write is undefined; the write commits");
+    }
+    {
+        // Positive control: freeze of a real value still defines it.
+        const SemExpr e = e_freeze(dynamo::sem::e_undef(8));
+        expect_state_agreement("Freeze(Undef 8) still yields 0/w8", e, false);
+        const StateAnswer c = canonical_state(e, false);
+        check(c.defined && c.bits == 0 && c.width == 8,
+              "freeze of a VALUE still turns undefinedness into 0 (no regression)");
+    }
+
+    // ---- finding 6: out-of-domain division ---------------------------------
+    for (Op op : {Op::UDiv, Op::URem, Op::SDiv, Op::SRem}) {
+        SemExpr e;
+        e.op = op;
+        e.width = 0;
+        e.args = {C(6, 8), C(2, 8)};
+        const std::string label =
+            std::string("width-0 ") + std::string(dynamo::sem::op_name(op)) +
+            " (W05 divergence 3)";
+        expect_state_agreement(label, e, false);
+        const StateAnswer c = canonical_state(e, false);
+        const StateAnswer o = oracle_state(e, false);
+        check(!c.defined && !o.defined && !c.trapped && !o.trapped &&
+                  c.width_refused && o.width_refused,
+              label + ": both refuse as a width-domain violation (§15 R1), "
+                      "neither invents a value and neither traps");
+    }
+}
+
 } // namespace
 
 int main() {
@@ -751,6 +949,7 @@ int main() {
     undefined_not_laundered();
     reference_rule_agreement();
     negative_control();
+    stateful_agreement();
 
     std::cout << "\n========================== SUMMARY ==========================\n";
     std::cout << "smt discharges       : " << g_smt_checked << " checked, "

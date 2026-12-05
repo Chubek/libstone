@@ -55,11 +55,40 @@ struct Version {
         return std::to_string(major) + "." + std::to_string(minor) + "." +
                std::to_string(patch);
     }
+    // Strict, lossless parse of `MAJOR.MINOR.PATCH` (W05 finding 2).
+    //
+    // Historical defect: `sscanf("%u.%u.%u")` wrapped a 40-digit component to
+    // 4294967295 and silently accepted trailing garbage ("1.0.0junk"), leading
+    // zeros ("01.0.0"), a sign ("-1.0.0") and a fourth component ("1.0.0.0").
+    // A version that does not round-trip through to_string() is REFUSED, never
+    // truncated: the field is `unsigned`, so each component must be a plain
+    // decimal in 0..2^32-1 with no leading zeros and no trailing input.
     static Version parse(std::string_view s) {
-        unsigned a = 0, b = 0, c = 0;
-        if (std::sscanf(std::string(s).c_str(), "%u.%u.%u", &a, &b, &c) != 3)
-            throw std::runtime_error("invalid semantic version: " + std::string(s));
-        return Version(a, b, c);
+        auto bad = [&](const char *why) {
+            return std::runtime_error("invalid semantic version: " + std::string(s) +
+                                      " (" + why + ")");
+        };
+        unsigned parts[3] = {0, 0, 0};
+        std::size_t i = 0;
+        for (unsigned k = 0; k < 3; ++k) {
+            if (k > 0) {
+                if (i >= s.size() || s[i] != '.') throw bad("expected '.'");
+                ++i;
+            }
+            const std::size_t start = i;
+            std::uint64_t v = 0;
+            while (i < s.size() && s[i] >= '0' && s[i] <= '9') {
+                if (i - start >= 10) throw bad("component does not fit in 32 bits");
+                v = v * 10 + static_cast<std::uint64_t>(s[i] - '0');
+                if (v > 0xFFFFFFFFull) throw bad("component does not fit in 32 bits");
+                ++i;
+            }
+            if (i == start) throw bad("component is empty");
+            if (i - start > 1 && s[start] == '0') throw bad("component has a leading zero");
+            parts[k] = static_cast<unsigned>(v);
+        }
+        if (i != s.size()) throw bad("trailing characters");
+        return Version(parts[0], parts[1], parts[2]);
     }
     constexpr bool compatible_with(const Version &o) const {
         return major == o.major && minor == o.minor; // same major.minor line
@@ -687,8 +716,19 @@ private:
     J object() {
         J j = J::O(); expect('{');
         if (peek() == '}') { expect('}'); return j; }
+        // W05 finding 1: duplicate keys are REFUSED at any depth. The parser
+        // used to be last-wins while J::get() is first-wins, so
+        // {"protocol":"garbage","protocol":"dynamo.semantic-model/v1"} parsed
+        // "successfully" and was then read two different ways by two readers.
+        std::set<std::string> seen;
         for (;;) {
+            (void)peek();                 // skip whitespace so the offset is exact
+            const std::size_t key_offset = pos_;
             std::string key = string();
+            if (!seen.insert(key).second)
+                throw std::runtime_error("duplicate JSON key \"" + key +
+                                         "\" at offset " +
+                                         std::to_string(key_offset));
             expect(':');
             j.obj.emplace_back(std::move(key), value());
             char c = take();
@@ -708,15 +748,102 @@ private:
         }
         return j;
     }
+    // ------------------------------------------------------------------
+    // String decoding (W05 findings 1/3): strict UTF-8, no raw control bytes,
+    // no NUL, no lone surrogates, `\uXXXX` escapes decoded to real UTF-8
+    // (surrogate pairs included) so a string can never be silently reduced to
+    // '?' or truncated at an embedded NUL.
+    // ------------------------------------------------------------------
+    static std::string hex_byte(unsigned char c) {
+        char buf[8];
+        std::snprintf(buf, sizeof(buf), "0x%02X", static_cast<unsigned>(c));
+        return buf;
+    }
+    // Append one Unicode scalar value as canonical UTF-8.
+    static void append_codepoint(std::string &r, std::uint32_t cp) {
+        if (cp == 0)
+            throw std::runtime_error("NUL is not allowed in a JSON string");
+        if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
+            throw std::runtime_error("invalid Unicode code point in JSON string");
+        if (cp < 0x80) {
+            r += static_cast<char>(cp);
+        } else if (cp < 0x800) {
+            r += static_cast<char>(0xC0 | (cp >> 6));
+            r += static_cast<char>(0x80 | (cp & 0x3F));
+        } else if (cp < 0x10000) {
+            r += static_cast<char>(0xE0 | (cp >> 12));
+            r += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+            r += static_cast<char>(0x80 | (cp & 0x3F));
+        } else {
+            r += static_cast<char>(0xF0 | (cp >> 18));
+            r += static_cast<char>(0x80 | ((cp >> 12) & 0x3F));
+            r += static_cast<char>(0x80 | ((cp >> 6) & 0x3F));
+            r += static_cast<char>(0x80 | (cp & 0x3F));
+        }
+    }
+    // Validate and copy one multi-byte UTF-8 sequence starting at `pos_`
+    // (RFC 3629: no overlongs, no surrogates, nothing above U+10FFFF).
+    void append_raw_utf8(std::string &r) {
+        const auto at = [&](std::size_t i) {
+            return static_cast<unsigned char>(s_[i]);
+        };
+        const unsigned char b0 = at(pos_);
+        unsigned extra = 0;
+        std::uint32_t cp = 0;
+        std::uint32_t lowest = 0;
+        if ((b0 & 0xE0) == 0xC0) { extra = 1; cp = b0 & 0x1Fu; lowest = 0x80; }
+        else if ((b0 & 0xF0) == 0xE0) { extra = 2; cp = b0 & 0x0Fu; lowest = 0x800; }
+        else if ((b0 & 0xF8) == 0xF0) { extra = 3; cp = b0 & 0x07u; lowest = 0x10000; }
+        else throw std::runtime_error("invalid UTF-8 leading byte " + hex_byte(b0) +
+                                      " at offset " + std::to_string(pos_));
+        if (pos_ + extra >= s_.size())
+            throw std::runtime_error("truncated UTF-8 sequence at offset " +
+                                     std::to_string(pos_));
+        for (unsigned i = 1; i <= extra; ++i) {
+            const unsigned char b = at(pos_ + i);
+            if ((b & 0xC0) != 0x80)
+                throw std::runtime_error("invalid UTF-8 continuation byte " +
+                                         hex_byte(b) + " at offset " +
+                                         std::to_string(pos_ + i));
+            cp = (cp << 6) | (b & 0x3Fu);
+        }
+        if (cp < lowest)
+            throw std::runtime_error("overlong UTF-8 sequence at offset " +
+                                     std::to_string(pos_));
+        if (cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
+            throw std::runtime_error("invalid UTF-8 code point at offset " +
+                                     std::to_string(pos_));
+        if (cp == 0)
+            throw std::runtime_error("NUL is not allowed in a JSON string");
+        r.append(s_.substr(pos_, extra + 1));   // already canonical
+        pos_ += extra + 1;
+    }
+    std::uint32_t hex4() {
+        if (pos_ + 4 > s_.size())
+            throw std::runtime_error("truncated \\u escape in JSON string");
+        std::uint32_t v = 0;
+        for (unsigned i = 0; i < 4; ++i) {
+            const char c = s_[pos_ + i];
+            v <<= 4;
+            if (c >= '0' && c <= '9') v |= static_cast<std::uint32_t>(c - '0');
+            else if (c >= 'a' && c <= 'f') v |= static_cast<std::uint32_t>(c - 'a' + 10);
+            else if (c >= 'A' && c <= 'F') v |= static_cast<std::uint32_t>(c - 'A' + 10);
+            else throw std::runtime_error("invalid \\u escape digit in JSON string");
+        }
+        pos_ += 4;
+        return v;
+    }
     std::string string() {
+        const std::size_t start_offset = pos_;
         expect('"');
         std::string r;
         while (pos_ < s_.size()) {
-            char c = s_[pos_++];
-            if (c == '"') return r;
+            const unsigned char c = static_cast<unsigned char>(s_[pos_]);
+            if (c == '"') { ++pos_; return r; }
             if (c == '\\') {
+                ++pos_;
                 if (pos_ >= s_.size()) break;
-                char e = s_[pos_++];
+                const char e = s_[pos_++];
                 switch (e) {
                 case 'n': r += '\n'; break;
                 case 'r': r += '\r'; break;
@@ -727,22 +854,42 @@ private:
                 case '\\': r += '\\'; break;
                 case '/': r += '/'; break;
                 case 'u': {
-                    unsigned code = 0;
-                    if (pos_ + 4 <= s_.size()) {
-                        std::sscanf(std::string(s_.substr(pos_, 4)).c_str(), "%x", &code);
-                        pos_ += 4;
+                    std::uint32_t cp = hex4();
+                    if (cp >= 0xD800 && cp <= 0xDBFF) {
+                        // High surrogate: must be followed by a low surrogate.
+                        if (pos_ + 1 < s_.size() && s_[pos_] == '\\' && s_[pos_ + 1] == 'u') {
+                            pos_ += 2;
+                            const std::uint32_t lo = hex4();
+                            if (lo < 0xDC00 || lo > 0xDFFF)
+                                throw std::runtime_error(
+                                    "invalid low surrogate in JSON \\u escape");
+                            cp = 0x10000u + ((cp - 0xD800u) << 10) + (lo - 0xDC00u);
+                        } else {
+                            throw std::runtime_error(
+                                "lone high surrogate in JSON \\u escape");
+                        }
+                    } else if (cp >= 0xDC00 && cp <= 0xDFFF) {
+                        throw std::runtime_error("lone low surrogate in JSON \\u escape");
                     }
-                    if (code < 0x80) r += static_cast<char>(code);
-                    else r += '?'; // BMP-only subset is sufficient for semantic ids
+                    append_codepoint(r, cp);
                     break;
                 }
-                default: r += e;
+                default:
+                    throw std::runtime_error(std::string("invalid JSON escape \\") + e);
                 }
-            } else {
-                r += c;
+                continue;
             }
+            // A raw control byte is invalid JSON *and* the exact shape of the
+            // NUL injection finding: refuse rather than pass it through.
+            if (c < 0x20)
+                throw std::runtime_error("raw control character " + hex_byte(c) +
+                                         " in JSON string at offset " +
+                                         std::to_string(pos_));
+            if (c < 0x80) { r += static_cast<char>(c); ++pos_; continue; }
+            append_raw_utf8(r);
         }
-        throw std::runtime_error("unterminated JSON string");
+        throw std::runtime_error("unterminated JSON string starting at offset " +
+                                 std::to_string(start_offset));
     }
     J literal_bool() {
         if (s_.compare(pos_, 4, "true") == 0) { pos_ += 4; return J::B(true); }
@@ -756,11 +903,35 @@ private:
     J number() {
         std::size_t start = pos_;
         if (peek() == '-') ++pos_;
+        const std::size_t digits = pos_;
         while (pos_ < s_.size() && std::isdigit(static_cast<unsigned char>(s_[pos_])))
             ++pos_;
-        std::string t(s_.substr(start, pos_ - start));
+        if (pos_ == digits)
+            throw std::runtime_error("bad JSON number at offset " + std::to_string(start));
+        // W05 finding 2 class (lossy numeric parse): the value must fit in the
+        // model's `long long` exactly. `sscanf("%lld")` saturated silently, so a
+        // 40-digit literal round-tripped to 9223372036854775807.
+        const bool negative = s_[start] == '-';
+        std::uint64_t magnitude = 0;
+        for (std::size_t i = digits; i < pos_; ++i) {
+            const unsigned d = static_cast<unsigned>(s_[i] - '0');
+            // Accumulate up to 2^63 (the magnitude of INT64_MIN); a positive
+            // value above 2^63-1 is rejected after the loop.
+            if (magnitude > (0x8000000000000000ull - d) / 10)
+                throw std::runtime_error("JSON integer out of range at offset " +
+                                         std::to_string(start));
+            magnitude = magnitude * 10 + d;
+        }
+        if (!negative && magnitude > 0x7FFFFFFFFFFFFFFFull)
+            throw std::runtime_error("JSON integer out of range at offset " +
+                                     std::to_string(start));
         long long v = 0;
-        std::sscanf(t.c_str(), "%lld", &v);
+        if (negative)
+            v = (magnitude == 0x8000000000000000ull)
+                    ? std::numeric_limits<long long>::min()
+                    : -static_cast<long long>(magnitude);
+        else
+            v = static_cast<long long>(magnitude);
         return J::I(v);
     }
 };

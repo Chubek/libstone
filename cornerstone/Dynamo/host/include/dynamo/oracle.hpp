@@ -306,6 +306,10 @@ private:
             // exhaustion, and never a refused (malformed) node.
             if (st.trapped || st.budget_exhausted || st.width_refused) return {};
             const unsigned w = e.args[0].width;
+            // [§7] A statement has no value to define: `Freeze(Store ...)` must
+            // stay undefined rather than manufacture a width-0 pseudo-value.
+            // (W05 finding 5; the canonical evaluator already refuses it.)
+            if (w == 0) return {};
             return make(a.defined ? a.value.bits : 0, w);
         }
         if (!a.defined) return {}; // [§7] undefined operand => undefined
@@ -513,7 +517,12 @@ private:
             // [§8] a store of an undefined value does not commit.
             if (!v.defined) return {};
             const std::uint64_t addr = detail::trim(a.value.bits, a.value.width);
-            st.memory[addr] = detail::trim(v.value.bits, v.value.width);
+            const std::uint64_t val = detail::trim(v.value.bits, v.value.width);
+            st.memory[addr] = val;
+            // [§9.2] record the write explicitly: a state diff cannot see a
+            // write whose value equals the snapshot value, and that write must
+            // still conflict with a sibling's different value.
+            st.write_log.push_back(sem::WriteRecord{true, addr, std::string{}, val});
             return {}; // statements have no value
         }
         return {};
@@ -526,7 +535,10 @@ private:
         if (e.args.empty()) return {};
         Outcome v = eval(e.args[0], env, st);
         if (!v.defined) return {}; // [§8] undefined write does not commit
-        st.slots[e.name] = detail::trim(v.value.bits, v.value.width);
+        const std::uint64_t val = detail::trim(v.value.bits, v.value.width);
+        st.slots[e.name] = val;
+        // [§9.2] same explicit write log as Store.
+        st.write_log.push_back(sem::WriteRecord{false, 0, e.name, val});
         return {};
     }
 
@@ -560,6 +572,7 @@ private:
             sub.memory = pre_mem;       // children read the pre-state
             sub.slots = pre_slots;
             const std::size_t before = st.steps;
+            const std::size_t log_before = sub.write_log.size();
             Outcome r = eval(child, env, sub);
             if (sub.steps > before) st.steps += (sub.steps - before); // shared
             if (sub.trapped) {
@@ -570,14 +583,17 @@ private:
             if (sub.width_refused) st.width_refused = true;
             results.push_back(r);
             if (!r.defined && !sub.trapped) any_undefined_result = true;
-            Writes w; // write set = delta from the snapshot, never eager
-            for (const auto &kv : sub.memory) {
-                auto it = pre_mem.find(kv.first);
-                if (it == pre_mem.end() || it->second != kv.second) w.mem[kv.first] = kv.second;
-            }
-            for (const auto &kv : sub.slots) {
-                auto it = pre_slots.find(kv.first);
-                if (it == pre_slots.end() || it->second != kv.second) w.slots[kv.first] = kv.second;
+            // [§9.2] The write set is taken from the child's WRITE LOG, never
+            // from a state diff: a diff cannot see a write whose value equals the
+            // snapshot value, and §9.3 makes that write conflict with a sibling's
+            // different value. Several sequential writes to one location inside
+            // one child collapse to the last (not a self-conflict). Writes from a
+            // nested Parallel appear here because that construct logs its commit.
+            Writes w;
+            for (std::size_t i = log_before; i < sub.write_log.size(); ++i) {
+                const sem::WriteRecord &rec = sub.write_log[i];
+                if (rec.is_memory) w.mem[rec.address] = rec.value;
+                else w.slots[rec.slot] = rec.value;
             }
             deltas.push_back(std::move(w));
             // [§9.4] a trapped (or exhausted) child aborts: no writes commit.
@@ -608,9 +624,17 @@ private:
                 slot_commit[kv.first] = kv.second;
             }
         }
-        // [§9.6] commit atomically.
-        for (const auto &kv : mem_commit) st.memory[kv.first] = kv.second;
-        for (const auto &kv : slot_commit) st.slots[kv.first] = kv.second;
+        // [§9.6] commit atomically, in deterministic key order (memory
+        // ascending, then slots lexicographically), and log every committed
+        // write so an enclosing Parallel observes it (§9.2).
+        for (const auto &kv : mem_commit) {
+            st.memory[kv.first] = kv.second;
+            st.write_log.push_back(sem::WriteRecord{true, kv.first, std::string{}, kv.second});
+        }
+        for (const auto &kv : slot_commit) {
+            st.slots[kv.first] = kv.second;
+            st.write_log.push_back(sem::WriteRecord{false, 0, kv.first, kv.second});
+        }
         // [§9.5] an undefined child result yields an undefined construct value.
         if (any_undefined_result) return {};
         return results.empty() ? Outcome{} : results.back();
