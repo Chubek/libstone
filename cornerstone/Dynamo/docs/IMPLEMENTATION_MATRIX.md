@@ -1,9 +1,10 @@
 # Implementation completeness matrix (FINAL — signed off by A00, 2026-12-03)
 
-> **Verified at revision `4928da1ecca1a380e35afebb341e1c63a3ca69e4` on branch
-> `completion/w06`, 2026-12-05.** The exact W06 commit that produced these
-> tables is recorded in `06-handoff.md` in the round's coordination directory
-> and repeated in the commit message. The *status* column describes each round's
+> **Verified at baseline revision `4928da1ecca1a380e35afebb341e1c63a3ca69e4` /
+> W06 `d33819d0e091caa1d9347b3c2647bc499600c5e9` (branch `completion/w06`),
+> 2026-12-05.** `d33819d0` is the commit that produced these tables; the
+> handoff in the round's coordination directory repeats it. The *status*
+> column describes each round's
 > own tree; only the "Current suite" counts, the open-register text for
 > O-6/O-7/O-10 and the per-test numbers marked below were re-measured at this
 > revision. Where a row quotes an older count it is that row's round, not this
