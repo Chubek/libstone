@@ -194,6 +194,9 @@ struct ExecutionOptions {
   // disables bridging. Each bridge returns to its parent loop's header.
   size_t bridge_threshold = 0;
   size_t max_bridges = 32;
+  // Optional OSR entry policy. Called on backward interpreter edges before
+  // counting hotness; an empty callback preserves the default policy.
+  std::function<bool(size_t header_pc)> trace_header;
 };
 
 enum class SuspendReason : uint8_t { Budget = 0, Cancellation = 1, ForeignCall = 2, GuestException = 3 };

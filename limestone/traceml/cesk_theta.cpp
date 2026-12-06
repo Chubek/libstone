@@ -871,7 +871,8 @@ ExecutionResult run(std::shared_ptr<const Program> code, MachineState initial,
         recording.reset();
       }
     } else if (tracing && cache.size() < options.max_traces &&
-               is_loop_edge(ins.opcode, pc, state.pc)) {
+               is_loop_edge(ins.opcode, pc, state.pc) &&
+               (!options.trace_header || options.trace_header(state.pc))) {
       auto& header = headers[state.pc];
       // Each header gets one recording attempt. A path that cannot close
       // within the budget remains interpreted rather than repeatedly retracing.
