@@ -47,4 +47,3 @@ build_and_run frontend src/sdk/frontend.cpp src/sdk/value.cpp src/sdk/diagnostic
 build_and_run loader src/sdk/loader.cpp src/sdk/value.cpp src/sdk/diagnostics.cpp
 build_and_run ffi src/sdk/ffi.cpp src/sdk/value.cpp src/sdk/diagnostics.cpp
 build_and_run intrin src/sdk/intrin.cpp src/sdk/ffi.cpp src/sdk/value.cpp src/sdk/diagnostics.cpp
-build_and_run kernel src/sdk/kernel.cpp src/sdk/intrin.cpp src/sdk/ffi.cpp src/sdk/value.cpp src/sdk/diagnostics.cpp

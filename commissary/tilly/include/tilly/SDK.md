@@ -27,7 +27,6 @@ same interface is usable from C, C++, Rust, or a scripting FFI.
 | `TillyEnviron.h` | insertion-ordered scopes and procedure frames |
 | `TillyIntrin.h` | native callables behind directives |
 | `TillyFFI.h` | explicit shared-library access (integers/pointers only) |
-| `TillyKernel.h` | millstone kernels bound through Cephyr |
 | `TillyExecutor.h` | the run loop, budgets, output |
 | `TillySDK.h` | the aggregate lifecycle |
 
@@ -141,44 +140,6 @@ tilly_directive_register(sdk->directives, &desc);
 the output/value budgets. The rewritten Tilly engine registers the library's
 `forms` tables this way; the SDK is the single authority on which `Ns:Op` names
 are legal.
-
-## millstone kernels through Cephyr
-
-`TillyKernel.h` binds the `millstone/kernels` amalgamation without linking it
-into the executable:
-
-1. `src/kernel_bind.c` includes the selected `MULIB_IMPL_*` kernels and exports
-   `const tilly_kernel_table_v1 *tilly_kernel_table_v1(void)`.
-2. The host compiler produces the loadable shim (`build/tilly-kernels.so`).
-3. Cephyr emits the declaration interface of `src/kernel_manifest.c` with
-   `--emit-interface=sexp`. Cephyr resolves every kernel prototype, target and
-   data model; its host x86-64 backend deliberately rejects the by-value
-   aggregate ABI used by some millstone headers, so the interface is the
-   authoritative catalogue rather than an object file.
-4. At runtime `tilly_kernel_bind_catalogue_file()` opens the shim and binds each
-   catalogue entry, registering it as a `TILLY_INTRIN_KERNEL` intrinsic.
-   `tilly_kernel_bind_cephyr()` performs steps 3 and 4 on demand.
-
-The CLI binds `tilly-kernels.so` automatically when it sits next to the
-executable, and the runtime prefers those bound addresses for PEG and markup
-operations (falling back to the statically linked amalgamation when no shim is
-present). Set `TILLY_KERNEL_TRACE=1` to see each bound kernel call. Expose the
-result with:
-
-```sh
-build/tilly kernels --library build/tilly-kernels.so \
-    --catalogue build/tilly-kernels.sexp
-```
-
-`TILLY_KERNELS` and `TILLY_KERNELS_CATALOGUE` override the paths.
-
-The shim also carries a generated inventory of **every** millstone kernel
-header known to Tilly, bound or not, exported as
-`tilly_kernel_inventory_v1()`. `tilly kernels --inventory` prints it. The
-inventory is maintained by `scripts/sync_kernels.pl`, which scans
-`millstone/kernels` and regenerates `kernels/registry.json` and
-`src/kernel_inventory.h`; CI runs it so a newly added upstream kernel cannot
-be silently ignored.
 
 ## Domainlets
 

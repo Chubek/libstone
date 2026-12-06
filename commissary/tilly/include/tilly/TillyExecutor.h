@@ -26,9 +26,6 @@
 extern "C" {
 #endif
 
-struct tilly_kernel_registry;
-typedef struct tilly_kernel_registry tilly_kernel_registry_t;
-
 typedef enum tilly_executor_mode {
     TILLY_MODE_CHECK = 0,  /* resolve and validate; do not run host effects */
     TILLY_MODE_INSPECT = 1,/* resolve declarations and print their interface */
@@ -50,7 +47,7 @@ typedef struct tilly_executor_config {
     tilly_loader_t *loader;                /* borrowed, may be NULL */
     tilly_directive_t *directives;         /* borrowed, may be NULL */
     tilly_intrin_t *intrinsics;            /* borrowed, may be NULL */
-    tilly_kernel_registry_t *kernels;      /* borrowed, may be NULL */
+    void *reserved;                        /* ABI padding; ignored */
     tilly_string_t engine;                 /* rewritten engine source (Lua) */
     tilly_string_t library_bundle;         /* generated `modules[...]` chunk */
     tilly_string_t manifest_json;          /* validated manifest, may be empty */
@@ -83,7 +80,6 @@ tilly_environ_t *tilly_executor_globals(tilly_executor_t *executor);
 tilly_directive_t *tilly_executor_directives(const tilly_executor_t *executor);
 tilly_intrin_t *tilly_executor_intrinsics(const tilly_executor_t *executor);
 tilly_loader_t *tilly_executor_loader(const tilly_executor_t *executor);
-tilly_kernel_registry_t *tilly_executor_kernels(const tilly_executor_t *executor);
 void *tilly_executor_host(const tilly_executor_t *executor);
 tilly_executor_mode_t tilly_executor_mode(const tilly_executor_t *executor);
 

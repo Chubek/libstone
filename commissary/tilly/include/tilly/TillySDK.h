@@ -10,7 +10,6 @@
  *     directives-> the callable surface (one descriptor per Ns:Op)
  *     environ   -> named scopes for procedure frames
  *     intrinsics-> native callables behind directives
- *     kernels   -> millstone kernels bound through Cephyr
  *     ffi       -> explicit foreign-library access
  *     executor  -> the run loop and budgets
  *
@@ -28,7 +27,6 @@
 #include "TillyFFI.h"
 #include "TillyFrontend.h"
 #include "TillyIntrin.h"
-#include "TillyKernel.h"
 #include "TillyLoader.h"
 
 #ifdef __cplusplus
@@ -48,9 +46,9 @@ typedef struct tilly_sdk_config {
     /* Rewritten engine source; NULL uses the built-in engine. */
     const char *engine;
     size_t engine_size;
-    /* Optional kernel shim produced by the Cephyr binding step. */
-    const char *kernel_library;
-    const char *kernel_catalogue;
+    /* Reserved for ABI compatibility; ignored. */
+    const void *reserved1;
+    const void *reserved2;
     /* Optional validated manifest JSON. */
     const char *manifest_json;
     /* Output sink; NULL collects internally. */
@@ -65,8 +63,7 @@ typedef struct tilly_sdk_config {
 typedef enum tilly_sdk_flags {
     TILLY_SDK_DEFAULT = 0,
     TILLY_SDK_OWN_DIAGNOSTICS = 1 << 0,
-    TILLY_SDK_BIND_STANDARD_INTRINSICS = 1 << 1,
-    TILLY_SDK_BIND_KERNELS = 1 << 2
+    TILLY_SDK_BIND_STANDARD_INTRINSICS = 1 << 1
 } tilly_sdk_flags_t;
 
 typedef struct tilly_sdk {
@@ -76,7 +73,7 @@ typedef struct tilly_sdk {
     tilly_loader_t *loader;
     tilly_directive_t *directives;
     tilly_intrin_t *intrinsics;
-    tilly_kernel_registry_t *kernels;
+    void *reserved;
     tilly_frontend_t *frontend;
     tilly_executor_t *executor;
     void *host;

@@ -191,7 +191,6 @@ tilly_executor_t *tilly_executor_create(const tilly_executor_config_t *config) {
     executor->loader = config->loader;
     executor->directives = config->directives;
     executor->intrinsics = config->intrinsics;
-    executor->kernels = config->kernels;
     if (config->engine.size) executor->engine.assign(config->engine.data, config->engine.size);
     if (executor->engine.empty()) executor->engine = tilly_engine_source;
     if (config->library_bundle.size)
@@ -246,9 +245,6 @@ tilly_intrin_t *tilly_executor_intrinsics(const tilly_executor_t *executor) {
 }
 tilly_loader_t *tilly_executor_loader(const tilly_executor_t *executor) {
     return executor ? executor->loader : nullptr;
-}
-tilly_kernel_registry_t *tilly_executor_kernels(const tilly_executor_t *executor) {
-    return executor ? executor->kernels : nullptr;
 }
 void *tilly_executor_host(const tilly_executor_t *executor) {
     return executor ? executor->host : nullptr;

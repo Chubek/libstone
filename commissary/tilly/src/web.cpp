@@ -1,16 +1,16 @@
 #include "ccamr/ccamr.hpp"
 #include "web.hpp"
 
-#define MULIB_FILESERVER_POSIX
-#include "mulib-fileserver.h"
+#include "httplib.h"
 
 #include <algorithm>
 #include <arpa/inet.h>
 #include <cerrno>
+#include <charconv>
 #include <csignal>
 #include <fcntl.h>
 #include <iostream>
-#include <list>
+#include <map>
 #include <poll.h>
 #include <set>
 #include <sys/socket.h>
@@ -22,7 +22,9 @@
 namespace {
 using ccamr::Value;
 using Args = std::span<const Value>;
-constexpr size_t request_limit = 2 * 1024 * 1024;
+constexpr size_t header_limit = 16384;
+constexpr size_t body_limit = 1024 * 1024;
+constexpr size_t file_limit = 16 * 1024 * 1024;
 constexpr size_t worker_limit = 16;
 struct Fd {
     int value;
@@ -31,24 +33,24 @@ struct Fd {
     ~Fd() { close(); }
     void close() { if (value >= 0) ::close(std::exchange(value,-1)); }
 };
-struct Message : mulib_http_message_t {
-    Message() : mulib_http_message_t{} {}
-    ~Message() { mulib_http_message_free(this); }
+struct Response {
+    int status;
+    std::string type, body;
+    size_t length;
+    bool allow_static_methods = false;
+    bool nosniff = false;
 };
 struct Route {
     ccamr::State& state;
     std::string type, body;
     Value handler;
     bool use_target;
-    unsigned status;
+    int status;
 };
 struct Website {
-    mulib_webframework_t router{};
-    std::list<Route> routes;
+    std::map<std::pair<std::string,std::string>,Route> routes;
     int root = -1;
     const char* log = nullptr;
-    Website() { mulib_webframework_init(&router,256); }
-    ~Website() { mulib_webframework_free(&router); }
 };
 Website website;
 volatile std::sig_atomic_t stopping = 0;
@@ -74,42 +76,39 @@ int64_t int_arg(Args args,size_t i) {
     return std::get<int64_t>(args[i].storage());
 }
 
-mulib_http_result reply(mulib_http_message_t* out,unsigned status,std::string_view text) {
-    return mulib_webframework_reply(out,status,"text/plain; charset=utf-8",text.data(),text.size());
+Response reply(int status,std::string_view text = {}) {
+    return {status,"text/plain; charset=utf-8",std::string(text),text.size()};
 }
 
-mulib_http_result route_reply(void* user,const mulib_http_message_t* req,mulib_http_message_t* out) {
-    const auto& route = *static_cast<Route*>(user);
+Response route_reply(const Route& route,const httplib::Request& request) {
     try {
         if (route.handler.is_nil())
-            return mulib_webframework_reply(out,route.status,route.type.c_str(),route.body.data(),route.body.size());
-        const Value input = route.use_target ? Value(req->target) :
-            Value(std::string_view(req->body_length ? reinterpret_cast<const char*>(req->body) : "",req->body_length));
+            return {route.status,route.type,route.body,route.body.size()};
+        const Value input(route.use_target ? request.target : request.body);
         const auto result = ccamr::native_seams::call_value(route.state,route.handler,Args(&input,1),{});
         if (result.empty() || !result.front().as_string()) throw std::runtime_error("handler must return a string");
         const auto& body = *result.front().as_string();
-        return mulib_webframework_reply(out,route.status,route.type.c_str(),body.data(),body.size());
+        return {route.status,route.type,body,body.size()};
     } catch (const std::exception& e) {
         std::cerr << "Tilly HTTP handler: " << e.what() << '\n';
-        return reply(out,500,"Internal Server Error\n");
+        return reply(500,"Internal Server Error\n");
     }
 }
 
 Value add_route(ccamr::State& state,Args args,ccamr::Span) {
-    const char* method = text_arg(args,0);
-    const char* path = text_arg(args,1);
-    const char* type = text_arg(args,2);
+    const std::string method = text_arg(args,0);
+    const std::string path = text_arg(args,1);
+    const std::string type = text_arg(args,2);
     auto status = int_arg(args,3);
     const auto body = string_arg(args,4);
-    Message validation;
-    if (mulib_webframework_reply(&validation,status,type,body.data(),body.size()) != MULIB_HTTP_OK)
+    if (status < 100 || status > 599 || !httplib::detail::fields::is_field_value(type) ||
+        (!body.empty() && (status < 200 || status == 204 || status == 304)))
         throw std::runtime_error("invalid route response metadata");
-    auto& route = website.routes.emplace_back(Route{state,type,std::string(body),args[5],
-                                                   string_arg(args,6)=="target",static_cast<unsigned>(status)});
-    if (mulib_webframework_route(&website.router,method,path,route_reply,&route) != MULIB_HTTP_OK) {
-        website.routes.pop_back();
+    if (!httplib::detail::fields::is_token(method) || !path.starts_with('/') ||
+        path.find_first_of("?# \t\r\n") != path.npos || website.routes.size() >= 256 ||
+        !website.routes.try_emplace({method,path},
+            Route{state,type,std::string(body),args[5],string_arg(args,6)=="target",static_cast<int>(status)}).second)
         throw std::runtime_error("invalid, duplicate, or excessive HTTP route");
-    }
     return {};
 }
 
@@ -130,75 +129,184 @@ const char* mime_type(std::string_view path) {
     return "application/octet-stream";
 }
 
-bool route_exists(const mulib_http_message_t& req) {
-    std::string_view path(req.target);
-    path = path.substr(0,path.find('?'));
-    std::string_view method(req.method);
-    for (size_t i=0;i<website.router.count;++i) {
-        const auto& route=website.router.routes[i];
-        if (path==route.path && (method==route.method || (method=="HEAD" && std::string_view(route.method)=="GET")))
-            return true;
+int read_request(httplib::Stream& stream,httplib::Request& request) {
+    char buffer[2048];
+    httplib::detail::stream_line_reader line(stream,buffer,sizeof(buffer));
+    if (!line.getline()) return line.size() ? 400 : 0;
+    if (line.size() > header_limit) return 413;
+    if (!line.end_with_crlf()) return 400;
+    std::string_view start(line.ptr(),line.size()-2);
+    const auto method_end = start.find(' ');
+    const auto target_end = start.rfind(' ');
+    if (method_end == start.npos || method_end == target_end) return 400;
+    request.method = start.substr(0,method_end);
+    request.target = start.substr(method_end+1,target_end-method_end-1);
+    request.version = start.substr(target_end+1);
+    if (!httplib::detail::fields::is_token(request.method) ||
+        (request.version != "HTTP/1.1" && request.version != "HTTP/1.0") ||
+        !request.target.starts_with('/') ||
+        request.target.find('#') != request.target.npos ||
+        std::any_of(request.target.begin(),request.target.end(),[](unsigned char ch) {
+            return ch <= ' ' || ch == 127;
+        })) return 400;
+
+    size_t size = line.size();
+    for (size_t count = 0;; ++count) {
+        if (!line.getline() || !line.end_with_crlf()) return 400;
+        size += line.size();
+        if (size > header_limit) return 413;
+        if (line.size() == 2) break;
+        if (count == 64) return 413;
+        if (!httplib::detail::parse_header(line.ptr(),line.ptr()+line.size()-2,
+            [&](const std::string& key,const std::string& value) {
+                request.headers.emplace(key,value);
+            })) return 400;
     }
-    return false;
+
+    const auto hosts = request.get_header_value_count("Host");
+    if (hosts > 1 || (request.version == "HTTP/1.1" &&
+        (hosts == 0 || request.get_header_value("Host").empty()))) return 400;
+    const auto lengths = request.get_header_value_count("Content-Length");
+    const auto encodings = request.get_header_value_count("Transfer-Encoding");
+    if (lengths > 1 || encodings > 1 || (lengths && encodings)) return 400;
+    const auto receive = [&](const char* data,size_t n,size_t,size_t) {
+        if (n > body_limit-request.body.size()) return false;
+        request.body.append(data,n);
+        return true;
+    };
+    if (encodings) {
+        if (!httplib::detail::is_chunked_transfer_encoding(request.headers)) return 400;
+        using Result = httplib::detail::ReadContentResult;
+        bool too_large = false;
+        const auto result = httplib::detail::read_content_chunked(stream,request,body_limit,
+            [&](const char* data,size_t n,size_t offset,size_t total) {
+                if (!receive(data,n,offset,total)) {
+                    too_large = true;
+                    return false;
+                }
+                return true;
+            });
+        if (too_large || result == Result::PayloadTooLarge) return 413;
+        if (result != Result::Success) return 400;
+    } else if (lengths) {
+        const auto text = request.get_header_value("Content-Length");
+        size_t length;
+        const auto end = text.data()+text.size();
+        const auto parsed = std::from_chars(text.data(),end,length);
+        if (parsed.ec == std::errc::result_out_of_range) return 413;
+        if (parsed.ec != std::errc{} || parsed.ptr != end) return 400;
+        if (length > body_limit) return 413;
+        if (!httplib::detail::read_content_with_length(stream,length,nullptr,receive)) return 400;
+    }
+    return 200;
 }
 
-void send_response(int fd,Message& response,bool head) {
-    std::vector<mulib_http_header_t> headers;
-    for (size_t i=0;i<response.header_count;++i) headers.push_back(response.headers[i]);
-    char name[]="Connection", value[]="close";
-    headers.push_back({name,value});
-    auto borrowed=static_cast<mulib_http_message_t&>(response);
-    borrowed.headers=headers.data();
-    borrowed.header_count=headers.size();
-    unsigned char* wire=nullptr;
-    size_t length=0;
-    mulib_http_options_t options{};
-    if (head) {
-        options.flags=MULIB_HTTP_HEAD_RESPONSE;
-        borrowed.body=nullptr;
-        borrowed.body_length=0;
+Response static_response(const httplib::Request& request,std::string_view path) {
+    const bool head = request.method == "HEAD";
+    if (!head && request.method != "GET") {
+        auto response = reply(405);
+        response.allow_static_methods = true;
+        return response;
     }
-    if (mulib_http_serialize(&borrowed,&options,&wire,&length)!=MULIB_HTTP_OK) throw std::runtime_error("cannot serialize HTTP response");
-    std::unique_ptr<unsigned char,decltype(&std::free)> owner(wire,std::free);
-    for (size_t sent=0;sent<length;) {
-        const auto n=send(fd,wire+sent,length-sent,0);
+    path.remove_prefix(1);
+    Fd directory(dup(website.root));
+    if (directory.value < 0) return reply(500);
+    for (;;) {
+        const auto slash = path.find('/');
+        const bool last = slash == path.npos;
+        const auto encoded = path.substr(0,slash);
+        if (!last && encoded.empty()) return reply(403);
+        std::string part;
+        for (size_t i=0;i<encoded.size();++i) {
+            unsigned char ch = encoded[i];
+            if (ch == '%') {
+                if (encoded.size()-i < 3) return reply(403);
+                unsigned value;
+                const auto end = encoded.data()+i+3;
+                const auto parsed = std::from_chars(encoded.data()+i+1,end,value,16);
+                if (parsed.ec != std::errc{} || parsed.ptr != end) return reply(403);
+                ch = static_cast<unsigned char>(value);
+                i += 2;
+            }
+            if (!((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
+                  (ch >= '0' && ch <= '9') || ch == '_' || ch == '-' || ch == '.'))
+                return reply(403);
+            part += static_cast<char>(ch);
+        }
+        if (part.starts_with('.')) return reply(403);
+        if (part.empty()) part = "index.html";
+        const int flags = O_RDONLY|O_NOFOLLOW|O_NONBLOCK|O_CLOEXEC;
+        Fd file(openat(directory.value,part.c_str(),flags|(last ? 0 : O_DIRECTORY)));
+        if (file.value < 0) {
+            if (errno == ENOENT) return reply(404);
+            if (errno == ELOOP || errno == ENOTDIR || errno == EACCES) return reply(403);
+            return reply(500);
+        }
+        if (!last) {
+            directory.close();
+            directory.value = std::exchange(file.value,-1);
+            path.remove_prefix(slash+1);
+            continue;
+        }
+        struct stat info{};
+        if (fstat(file.value,&info) < 0) return reply(500);
+        if (!S_ISREG(info.st_mode)) return reply(403);
+        if (info.st_size < 0 || static_cast<uintmax_t>(info.st_size) > file_limit) return reply(413);
+        Response response{200,mime_type(part),{},static_cast<size_t>(info.st_size)};
+        response.nosniff = true;
+        if (head) return response;
+        char buffer[8192];
+        for (;;) {
+            const auto n = read(file.value,buffer,sizeof(buffer));
+            if (n < 0 && errno == EINTR) continue;
+            if (n < 0) return reply(500);
+            if (n == 0) break;
+            if (static_cast<size_t>(n) > file_limit-response.body.size()) return reply(413);
+            response.body.append(buffer,n);
+        }
+        response.length = response.body.size();
+        return response;
+    }
+}
+
+void send_data(int fd,std::string_view data) {
+    while (!data.empty()) {
+        const auto n=send(fd,data.data(),data.size(),0);
         if (n<0 && errno==EINTR) continue;
-        if (n<=0) break;
-        sent+=static_cast<size_t>(n);
+        if (n<=0) return;
+        data.remove_prefix(static_cast<size_t>(n));
     }
+}
+
+void send_response(int fd,const Response& response,bool head) {
+    std::string headers = "HTTP/1.1 " + std::to_string(response.status) + " " +
+                          httplib::status_message(response.status) + "\r\nConnection: close\r\n";
+    if (!response.type.empty()) headers += "Content-Type: " + response.type + "\r\n";
+    if (response.allow_static_methods) headers += "Allow: GET, HEAD\r\n";
+    if (response.nosniff) headers += "X-Content-Type-Options: nosniff\r\n";
+    const bool allows_body = response.status >= 200 && response.status != 204 && response.status != 304;
+    if (allows_body) headers += "Content-Length: " + std::to_string(response.length) + "\r\n";
+    headers += "\r\n";
+    send_data(fd,headers);
+    if (!head && allows_body) send_data(fd,response.body);
 }
 
 void handle_client(int fd) {
-    Message request, response;
-    const mulib_http_options_t options{16384,64,1024*1024,0};
-    std::string wire;
-    mulib_http_result parsed=MULIB_HTTP_MORE;
-    char buffer[8192];
-    while (parsed==MULIB_HTTP_MORE && wire.size()<request_limit) {
-        const auto n=recv(fd,buffer,std::min(sizeof(buffer),request_limit-wire.size()),0);
-        if (n<0 && errno==EINTR) continue;
-        if (n<=0 && wire.empty()) return;
-        if (n<=0) { parsed=MULIB_HTTP_INVALID; break; }
-        wire.append(buffer,n);
-        parsed=mulib_http_parse(wire.data(),wire.size(),0,&options,&request,nullptr);
-    }
-    if (parsed!=MULIB_HTTP_OK) {
-        const bool large=parsed==MULIB_HTTP_LIMIT || parsed==MULIB_HTTP_MORE;
-        if (reply(&response,large ? 413 : 400,large ? "Request too large\n" : "Bad Request\n")==MULIB_HTTP_OK)
-            send_response(fd,response,false);
+    httplib::Request request;
+    httplib::detail::SocketStream stream(fd,10,0,10,0);
+    const int status = read_request(stream,request);
+    if (!status) return;
+    if (status != 200) {
+        send_response(fd,reply(status,status == 413 ? "Request too large\n" : "Bad Request\n"),false);
         return;
     }
-    mulib_http_result result;
-    if (website.root>=0 && !route_exists(request)) {
-        char* path=nullptr;
-        mulib_fileserver_path(request.target,nullptr,&path);
-        std::unique_ptr<char,decltype(&std::free)> owner(path,std::free);
-        mulib_fileserver_options_t file_options{0,nullptr,mime_type(path ? path : "")};
-        result=mulib_fileserver_serve(&request,&file_options,mulib_fileserver_posix_load,&website.root,&response);
-    } else result=mulib_webframework_dispatch(&website.router,&request,&response);
-    if (result!=MULIB_HTTP_OK)
-        result=reply(&response,result==MULIB_HTTP_INVALID ? 400 : 500,"Could not serve request\n");
-    if (result==MULIB_HTTP_OK) send_response(fd,response,std::string_view(request.method)=="HEAD");
+    const auto path = request.target.substr(0,request.target.find('?'));
+    auto route = website.routes.find({request.method,path});
+    const bool head = request.method == "HEAD";
+    if (head && route == website.routes.end()) route = website.routes.find({"GET",path});
+    if (route != website.routes.end()) send_response(fd,route_reply(route->second,request),head);
+    else if (website.root >= 0) send_response(fd,static_response(request,path),head);
+    else send_response(fd,reply(404,"Not Found\n"),head);
 }
 
 // The child owns the bound listener before the parent reports its PID.

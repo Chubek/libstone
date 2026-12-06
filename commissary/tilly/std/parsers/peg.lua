@@ -1,12 +1,8 @@
 local forms={}
 for _,name in ipairs({"Define","Compile","Parse","Rule","Ref","Literal","Regex","Until","End",
                       "Any","Sequence","Choice","Capture","Repeat","Not","Action"}) do forms[name]=true end
-local function literal(s)
-  -- Tilly literals and the PEG kernel share backslash escapes.
-  return "'"..s:gsub("'","\\'").."'"
-end
 local function compile(def)
-  local rules, descriptions, lines = {}, {}, {}
+  local rules, descriptions, expressions = {}, {}, {}
   for i,r in ipairs(def.kids) do
     assert(r.module==def.module and r.op=="Rule","expected Grammar:Rule")
     local name=assert(r.a.name,"missing rule name")
@@ -21,32 +17,35 @@ local function compile(def)
     local id="n"..count
     descriptions[id]=f
     local parts={}
-    for _,k in ipairs(f.kids) do parts[#parts+1]=lower(k) end
+    for _,k in ipairs(f.kids) do parts[#parts+1]={"Ref",lower(k)} end
     local op=f.op
     local body
     if op=="Sequence" or op=="Choice" then
       assert(#parts>0,"empty "..op)
-      body=table.concat(parts,op=="Choice" and " / " or " ")
+      body={op,parts}
     elseif op=="Capture" or op=="Not" or op=="Repeat" then
       assert(#parts==1,op.." requires one child")
       local item=parts[1]
-      if op=="Not" then body="!"..item
+      if op=="Not" then body={"Not",item}
       elseif op=="Capture" then body=item
       else
         local lo=f.a.min or 0
         local hi=f.a.max
         assert(type(lo)=="number" and lo>=0 and lo<=256,"invalid repeat minimum")
         assert(hi==nil or (type(hi)=="number" and hi>=lo and hi<=256),"invalid repeat maximum")
-        body=string.rep(item.." ",lo)
-        if hi then body=body..string.rep(item.."? ",hi-lo) else body=body..item.."*" end
+        local repeated={}
+        for i=1,lo do repeated[i]=item end
+        if hi then
+          for i=lo+1,hi do repeated[i]={"Optional",item} end
+        else repeated[#repeated+1]={"Repeat",item} end
+        body={"Sequence",repeated}
       end
     else
       assert(#parts==0,"unexpected children of "..op)
-      if op=="Ref" then body=assert(rules[f.raw],"undefined rule "..f.raw)
-      elseif op=="Literal" then body=literal(f.raw)
-      elseif op=="Until" then body="(!"..literal(f.raw).." .)*"
-      elseif op=="Any" then body="."
-      elseif op=="End" then body="!."
+      if op=="Ref" then body={"Ref",assert(rules[f.raw],"undefined rule "..f.raw)}
+      elseif op=="Literal" then body={"Literal",f.raw}
+      elseif op=="Until" then body={"Repeat",{"Sequence",{{"Not",{"Literal",f.raw}},{"Any"}}}}
+      elseif op=="Any" or op=="End" then body={op}
       elseif op=="Regex" then
         -- Character classes with simple postfixes, plus escaped CR/LF/TAB.
         local rest=f.raw
@@ -57,12 +56,14 @@ local function compile(def)
           rest=rest:sub(#term+1)
           local suffix=rest:match("^([+*?])") or ""
           rest=rest:sub(#suffix+1)
-          pieces[#pieces+1]=(term:sub(1,1)=="[" and term or literal(term))..suffix
+          local part={term:sub(1,1)=="[" and "Class" or "Literal",term}
+          local quantifier=({["+"]="OneOrMore",["*"]="Repeat",["?"]="Optional"})[suffix]
+          pieces[#pieces+1]=quantifier and {quantifier,part} or part
         end
-        body=table.concat(pieces," ")
+        body={"Sequence",pieces}
       else error("invalid grammar expression "..op) end
     end
-    lines[#lines+1]=id.." <- "..body..";"
+    expressions[#expressions+1]={id,body}
     return id
   end
   local function bindings(f,names)
@@ -95,12 +96,12 @@ local function compile(def)
     local id=rules[r.a.name]
     descriptions[id]=r
     local body=lower(r.kids[1])
-    lines[#lines+1]=id.." <- "..body..";"
+    expressions[#expressions+1]={id,{"Ref",body}}
   end
-  return {handle=peg_compile(table.concat(lines,"\n")), start=start, descriptions=descriptions}
+  return {handle=peg_compile(expressions,start), descriptions=descriptions}
 end
 local function parse(parser,input)
-  local captures=peg_parse(parser.handle,parser.start,input)
+  local captures=peg_parse(parser.handle,input)
   if captures:sub(1,1)=="!" then return {failed=true,error="parse mismatch at byte "..captures:sub(2)} end
   local stack={}
   local ordinal=0

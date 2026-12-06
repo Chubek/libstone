@@ -3,7 +3,6 @@
 #include "tilly/TillySDK.h"
 
 #include <climits>
-#include <dlfcn.h>
 #include <cstdlib>
 #include <cstring>
 #include <unistd.h>
@@ -49,7 +48,6 @@ int usage() {
                  "       tilly inspect PROGRAM\n"
                  "       tilly run PROGRAM [PROCEDURE [ARG...]]\n"
                  "       tilly daemon PROGRAM LOGFILE\n"
-                 "       tilly kernels [--library PATH] [--catalogue PATH] [--inventory]\n"
                  "       tilly version\n";
     return 2;
 }
@@ -67,88 +65,6 @@ std::string discover_domainlets_beside_executable() {
     return ::access(path.c_str(), R_OK) == 0 ? path : std::string();
 }
 
-void discover_kernel_beside_executable(std::string &library, std::string &catalogue) {
-    char executable[PATH_MAX];
-    const ssize_t length = ::readlink("/proc/self/exe", executable, sizeof(executable) - 1);
-    if (length <= 0) return;
-    executable[length] = '\0';
-    std::string path(executable);
-    const size_t slash = path.find_last_of('/');
-    if (slash == std::string::npos) return;
-    path.resize(slash + 1);
-    std::string shim = path + "tilly-kernels.so";
-    if (::access(shim.c_str(), R_OK) != 0) return;
-    library = shim;
-    std::string manifest = path + "tilly-kernels.sexp";
-    std::ifstream probe(manifest, std::ios::binary | std::ios::ate);
-    if (probe && probe.tellg() > 0) catalogue = manifest;
-}
-
-int command_kernels(int argc, char **argv) {
-    std::string discovered_library;
-    std::string discovered_catalogue;
-    if (!std::getenv("TILLY_KERNELS")) discover_kernel_beside_executable(discovered_library, discovered_catalogue);
-    const char *library = std::getenv("TILLY_KERNELS");
-    if (!library && !discovered_library.empty()) library = discovered_library.c_str();
-    const char *catalogue = std::getenv("TILLY_KERNELS_CATALOGUE");
-    if (!catalogue && !discovered_catalogue.empty()) catalogue = discovered_catalogue.c_str();
-    bool inventory = false;
-    for (int i = 2; i < argc; ++i) {
-        if (!std::strcmp(argv[i], "--library") && i + 1 < argc)
-            library = argv[++i];
-        else if (!std::strcmp(argv[i], "--catalogue") && i + 1 < argc)
-            catalogue = argv[++i];
-        else if (!std::strcmp(argv[i], "--inventory"))
-            inventory = true;
-        else
-            return usage();
-    }
-    if (!library) {
-        std::cerr << "tilly kernels: no kernel library; pass --library PATH or set "
-                     "TILLY_KERNELS\n";
-        return 2;
-    }
-    tilly_sdk_config_t config{};
-    config.struct_size = sizeof(config);
-    config.kernel_library = library;
-    config.kernel_catalogue = catalogue;
-    tilly_sdk_t *sdk = tilly_sdk_create(&config);
-    if (!sdk) {
-        std::cerr << "tilly kernels: cannot create SDK\n";
-        return 1;
-    }
-    const size_t count = tilly_kernel_count(sdk->kernels);
-    std::cout << "kernel-binding " << library << " symbols=" << count << '\n';
-    for (size_t i = 0; i < count; ++i) {
-        const tilly_kernel_symbol_t *symbol = tilly_kernel_at(sdk->kernels, i);
-        std::cout << symbol->name.data << '\t' << symbol->signature.data << '\n';
-    }
-
-    /* The generated inventory is data compiled into the shim.  A new kernel
-     * discovered by scripts/sync_kernels.pl shows up here without changing the
-     * bound symbol table. */
-    using InventoryFn = const tilly_kernel_inventory_entry_t *(*)(size_t *);
-    union { void *object; InventoryFn function; } cast{};
-    cast.object = dlsym(tilly_kernel_library(sdk->kernels),
-                        "tilly_kernel_inventory_v1");
-    if (cast.function) {
-        size_t inventory_count = 0;
-        const tilly_kernel_inventory_entry_t *entries = cast.function(&inventory_count);
-        std::cout << "kernel-inventory kernels=" << inventory_count << '\n';
-        if (inventory) {
-            for (size_t i = 0; i < inventory_count; ++i) {
-                const auto &entry = entries[i];
-                std::cout << std::string(entry.symbol.data, entry.symbol.size) << '\t'
-                          << std::string(entry.header.data, entry.header.size) << '\t'
-                          << std::string(entry.impl.data, entry.impl.size) << '\t'
-                          << entry.function_count << '\n';
-            }
-        }
-    }
-    tilly_sdk_destroy(sdk);
-    return 0;
-}
-
 } // namespace
 
 int main(int argc, char **argv) {
@@ -157,7 +73,6 @@ int main(int argc, char **argv) {
         std::cout << tilly_sdk_version_string() << '\n';
         return 0;
     }
-    if (!std::strcmp(argv[1], "kernels")) return command_kernels(argc, argv);
 
     tilly_executor_mode_t mode;
     bool daemon = false;
@@ -198,23 +113,11 @@ int main(int argc, char **argv) {
         config.struct_size = sizeof(config);
         config.preludes = TILLY_PRELUDES;
         config.manifest_json = metadata.json.empty() ? nullptr : metadata.json.c_str();
-        /* Bind millstone/kernels by default when the shim sits next to the
-         * executable.  TILLY_KERNELS overrides the search. */
-        std::string default_kernel;
-        std::string default_catalogue;
-        if (!std::getenv("TILLY_KERNELS"))
-            discover_kernel_beside_executable(default_kernel, default_catalogue);
-
         tilly_output_sink_t sink{};
         sink.struct_size = sizeof(sink);
         sink.write = write_stream;
         sink.user = daemon ? static_cast<void *>(stderr) : static_cast<void *>(stdout);
         config.output = &sink;
-        config.kernel_library =
-            default_kernel.empty() ? std::getenv("TILLY_KERNELS") : default_kernel.c_str();
-        config.kernel_catalogue =
-            default_catalogue.empty() ? std::getenv("TILLY_KERNELS_CATALOGUE")
-                                      : default_catalogue.c_str();
         tilly_sdk_t *sdk = tilly_sdk_create(&config);
         if (!sdk) {
             std::cerr << path << ": cannot create Tilly SDK\n";

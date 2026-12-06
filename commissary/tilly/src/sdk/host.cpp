@@ -1,55 +1,48 @@
 #include "host.hpp"
-
 #include "internal.hpp"
 
+#include "PEG.hpp"
+
+#include <algorithm>
+#include <array>
+#include <charconv>
 #include <fstream>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
-#include <functional>
 #include <memory>
-#include <unordered_map>
 #include <sstream>
 #include <stdexcept>
-#include <string>
-#include <vector>
-
-extern "C" {
-#include "mulib-markup-tree.h"
-#include "mulib-peg.h"
-}
 
 namespace {
 
 using Args = std::span<const ccamr::Value>;
 using Value = ccamr::Value;
+using firestone::lr::Grammar;
+using firestone::lr::ParseNode;
+using firestone::lr::PEG;
+using Expr = firestone::lr::PEGExpression;
+using Symbol = firestone::lr::Symbol;
 
-struct PegDeck {
-    using Library = std::unique_ptr<tilly_ffi_library_t, decltype(&tilly_ffi_close)>;
-    std::unordered_map<std::string, Library> domainlets;
-    std::vector<std::unique_ptr<mulib_peg_t, decltype(&mulib_peg_destroy)>> grammars;
-    mulib_mkir_tree_t tree{};
-    bool tree_live = false;
+struct PegGrammar {
+    std::vector<Symbol> bytes;
+    PEG peg;
+};
+
+struct MarkupNode {
+    std::string tag, text;
+    std::vector<std::pair<std::string, std::string>> attributes;
+    std::vector<size_t> children;
+    size_t parent = SIZE_MAX;
+};
+
+struct HostState {
+    std::vector<PegGrammar> grammars;
+    std::vector<MarkupNode> markup;
 };
 
 tilly_executor_t *g_host = nullptr;
 
-PegDeck &deck(tilly_executor *executor) {
-    auto *state = static_cast<PegDeck *>(executor->host_state);
-    if (!state) {
-        state = new PegDeck();
-        executor->host_state = state;
-    }
-    return *state;
-}
-
-std::string read_file(const std::string &path) {
-    std::ifstream in(path, std::ios::binary);
-    if (!in) throw std::runtime_error("cannot open " + path);
-    std::ostringstream bytes;
-    bytes << in.rdbuf();
-    if (in.bad()) throw std::runtime_error("cannot read " + path);
-    return bytes.str();
+HostState &deck(tilly_executor *executor) {
+    if (!executor->host_state) executor->host_state = new HostState();
+    return *static_cast<HostState *>(executor->host_state);
 }
 
 const std::string &str(Args args, size_t i) {
@@ -64,88 +57,177 @@ size_t index(Args args, size_t i) {
     return static_cast<size_t>(std::get<int64_t>(args[i].storage()));
 }
 
-tilly_string_t span_of(const std::string &text) {
-    return tilly_string_t{text.data(), text.size()};
+const ccamr::Table &table(const Value &value) {
+    if (auto *result = ccamr::table_of(value)) return *result;
+    throw std::runtime_error("expected a PEG expression table");
 }
 
-void emit(tilly_executor *executor, const std::string &text) {
-    tilly_executor_emit(executor, span_of(text));
+std::string field(const ccamr::Table &record, int64_t i) {
+    const auto value = record.raw_get_int(i);
+    if (const auto *text = value.as_string()) return *text;
+    throw std::runtime_error("expected a PEG expression string");
 }
 
-void report(tilly_executor *executor, const char *code, const std::string &text) {
-    tilly_diagnostics_error(tilly_executor_diagnostics(executor), code, tilly_span_t{},
-                            "%s", text.c_str());
-}
-
-Value domainlet_call(ccamr::State &, Args args, ccamr::Span) {
-    const auto &path = str(args, 0);
-    const auto &symbol = str(args, 1);
-    if (!symbol.starts_with("tilly_domainlet_v1_"))
-        throw std::runtime_error("expected a v1 domainlet adapter");
-    auto &libraries = deck(g_host).domainlets;
-    auto lib = libraries.find(path);
-    if (lib == libraries.end()) {
-        // An embedded Lua module may outlive its original build directory.
-        // Look up its exact (content-addressed) adapter in the SDK search path.
-        std::string source = path;
-        if (g_host->loader && !std::ifstream(source)) {
-            const auto filename = path.substr(path.find_last_of('/') + 1);
-            for (const auto &dir : g_host->loader->domainlet_dirs) {
-                auto candidate = dir + "/" + filename;
-                if (std::ifstream(candidate)) {
-                    source = std::move(candidate);
-                    break;
-                }
+unsigned read_byte(std::string_view &text) {
+    if (text.empty()) throw std::runtime_error("truncated PEG literal");
+    unsigned char ch = text.front();
+    text.remove_prefix(1);
+    if (ch != '\\') return ch;
+    if (text.empty()) throw std::runtime_error("truncated PEG escape");
+    ch = text.front();
+    text.remove_prefix(1);
+    switch (ch) {
+    case 'n': return '\n';
+    case 'r': return '\r';
+    case 't': return '\t';
+    case 'b': return '\b';
+    case 'f': return '\f';
+    case 'v': return '\v';
+    case '0': return 0;
+    case '\\': case '\'': case '"': case '[': case ']': case '-': case '^': return ch;
+    case 'x': {
+        unsigned value;
+        if (text.size() >= 2) {
+            const auto end = text.data() + 2;
+            const auto result = std::from_chars(text.data(), end, value, 16);
+            if (result.ec == std::errc{} && result.ptr == end) {
+                text.remove_prefix(2);
+                return value;
             }
         }
-        PegDeck::Library library(tilly_ffi_open(source.c_str(), TILLY_FFI_NOW | TILLY_FFI_LOCAL,
-                                                g_host->diagnostics), tilly_ffi_close);
-        if (!library) throw std::runtime_error("cannot load domainlet adapter: " + path);
-        lib = libraries.emplace(path, std::move(library)).first;
+        throw std::runtime_error("expected two hexadecimal digits in PEG escape");
     }
-    auto invoke = reinterpret_cast<tilly_intrin_fn>(tilly_ffi_symbol(lib->second.get(), symbol.c_str()));
-    if (!invoke) throw std::runtime_error("missing domainlet adapter: " + symbol);
-    std::vector<tilly_value_t> inputs;
-    for (const auto &value : args.subspan(2)) {
-        tilly_value_t arg{};
-        if (auto n = value.as_integer()) arg = tilly_value_int(*n);
-        else if (auto n = value.as_float()) arg = tilly_value_real(*n);
-        else if (auto s = value.as_string()) {
-            arg.kind = TILLY_VALUE_STRING;
-            arg.as.string = span_of(*s);
-        } else throw std::runtime_error(symbol + ": expected number or byte string");
-        inputs.push_back(arg);
+    default:
+        throw std::runtime_error("unsupported PEG escape");
     }
-    tilly_value_t result{};
-    auto status = invoke(g_host, inputs.data(), inputs.size(), &result, nullptr);
-    if (status != TILLY_OK) throw std::runtime_error(symbol + ": " + tilly_status_name(status));
-    if (result.kind == TILLY_VALUE_INT) return Value(result.as.integer);
-    if (result.kind == TILLY_VALUE_REAL) return Value(result.as.real);
-    throw std::runtime_error(symbol + ": invalid adapter result");
 }
 
-/* Prefer the Cephyr-validated millstone binding when the runtime carries one;
- * fall back to the statically linked amalgamation otherwise. */
-template <class Function>
-Function kernel_function(tilly_executor *executor, const char *name) {
-    auto *registry = tilly_executor_kernels(executor);
-    if (!registry) return nullptr;
-    const size_t length = std::strlen(name);
-    for (size_t i = 0; i < tilly_kernel_count(registry); ++i) {
-        const tilly_kernel_symbol_t *symbol = tilly_kernel_at(registry, i);
-        if (symbol && symbol->address && symbol->name.size == length &&
-            std::memcmp(symbol->name.data, name, length) == 0) {
-            if (std::getenv("TILLY_KERNEL_TRACE"))
-                std::fprintf(stderr, "tilly: kernel %s\n", name);
-            return reinterpret_cast<Function>(symbol->address);
+Expr byte_class(const std::vector<Symbol> &bytes, std::string_view text) {
+    if (!text.starts_with('[') || !text.ends_with(']'))
+        throw std::runtime_error("invalid PEG byte class");
+    text.remove_prefix(1);
+    text.remove_suffix(1);
+    const bool invert = text.starts_with('^');
+    if (invert) text.remove_prefix(1);
+    if (text.empty()) throw std::runtime_error("empty PEG byte class");
+    std::array<bool, 256> members{};
+    while (!text.empty()) {
+        const auto first = read_byte(text);
+        auto last = first;
+        if (text.size() > 1 && text.starts_with('-')) {
+            text.remove_prefix(1);
+            last = read_byte(text);
+        }
+        if (last < first) throw std::runtime_error("reversed PEG byte range");
+        for (auto ch = first; ch <= last; ++ch) members[ch] = true;
+    }
+    std::vector<Symbol> result;
+    for (size_t i = 0; i < members.size(); ++i)
+        if (members[i] != invert) result.push_back(bytes[i]);
+    return Expr::tokenSet(std::move(result));
+}
+
+Expr expression(Grammar &grammar, const std::vector<Symbol> &bytes,
+                const Value &value, unsigned depth = 0) {
+    if (depth > 256) throw std::runtime_error("PEG expression nesting limit exceeded");
+    const auto &record = table(value);
+    const auto op = field(record, 1);
+    if (op == "Ref") return Expr::rule(grammar.nonterminal(field(record, 2)));
+    if (op == "Any") return Expr::tokenSet(bytes);
+    if (op == "End") return Expr::end();
+    if (op == "Class") return byte_class(bytes, field(record, 2));
+    if (op == "Literal") {
+        const auto literal = field(record, 2);
+        std::string_view text(literal);
+        std::vector<Expr> tokens;
+        while (!text.empty()) tokens.push_back(Expr::token(bytes[read_byte(text)]));
+        return Expr::sequence(std::move(tokens));
+    }
+    if (op == "Choice" || op == "Sequence") {
+        const auto children = record.raw_get_int(2);
+        std::vector<Expr> parts;
+        for (int64_t i = 1;; ++i) {
+            const auto child = table(children).raw_get_int(i);
+            if (child.is_nil()) break;
+            parts.push_back(expression(grammar, bytes, child, depth + 1));
+        }
+        return op == "Choice" ? Expr::choice(std::move(parts)) : Expr::sequence(std::move(parts));
+    }
+    auto child = expression(grammar, bytes, record.raw_get_int(2), depth + 1);
+    if (op == "Not") return Expr::notPredicate(std::move(child));
+    if (op == "Optional") return Expr::optional(std::move(child));
+    if (op == "Repeat") return Expr::repeat(std::move(child));
+    if (op == "OneOrMore") return Expr::oneOrMore(std::move(child));
+    throw std::runtime_error("unknown PEG expression " + op);
+}
+
+Value compile_peg(ccamr::State &, Args args, ccamr::Span) {
+    const auto &start = str(args, 1);
+    const auto &definitions = table(args[0]);
+    Grammar grammar;
+    std::vector<Symbol> bytes;
+    for (size_t byte = 0; byte < 256; ++byte)
+        bytes.push_back(grammar.terminal(std::to_string(byte)));
+    grammar.setStart(grammar.nonterminal(start));
+    PEG::Rules rules;
+    for (int64_t i = 1;; ++i) {
+        const auto definition = definitions.raw_get_int(i);
+        if (definition.is_nil()) break;
+        const auto &rule = table(definition);
+        const auto name = grammar.nonterminal(field(rule, 1));
+        rules.emplace(name, expression(grammar, bytes, rule.raw_get_int(2)));
+    }
+    auto &grammars = deck(g_host).grammars;
+    grammars.push_back({std::move(bytes), PEG(std::move(grammar), std::move(rules), true)});
+    return Value(static_cast<int64_t>(grammars.size() - 1));
+}
+
+Value parse_peg(ccamr::State &, Args args, ccamr::Span) {
+    const auto &[bytes, peg] = deck(g_host).grammars.at(index(args, 0));
+    const auto &input = str(args, 1);
+    std::vector<Symbol> tokens;
+    tokens.reserve(input.size());
+    for (unsigned char ch : input) tokens.push_back(bytes[ch]);
+    size_t farthest = 0;
+    size_t remaining = 1000000;
+    const auto tree = peg.parsePrefix(tokens, 0, &farthest, &remaining, 256);
+    if (!tree || tree->end != tokens.size())
+        return Value("!" + std::to_string(tree ? tree->end : farthest));
+
+    size_t count = 0;
+    std::ostringstream out;
+    struct Frame {
+        const ParseNode &node;
+        size_t next, first;
+    };
+    std::vector<Frame> stack{{*tree, 0, 0}};
+    while (!stack.empty()) {
+        auto &frame = stack.back();
+        const auto &node = frame.node;
+        if (frame.next != node.children.size()) {
+            const auto &child = node.children[frame.next++];
+            if (!peg.grammar().symbols()[child.symbol].terminal)
+                stack.push_back({child, 0, count});
+            continue;
+        }
+        out << peg.grammar().symbols()[node.symbol].name << ' ' << node.begin << ' '
+            << node.end - node.begin << ' ' << frame.first << '\n';
+        ++count;
+        stack.pop_back();
+    }
+    return Value(out.str());
+}
+
+void escape_html(std::string &out, std::string_view text) {
+    for (char ch : text) {
+        switch (ch) {
+        case '&': out += "&amp;"; break;
+        case '<': out += "&lt;"; break;
+        case '>': out += "&gt;"; break;
+        case '"': out += "&quot;"; break;
+        default: out += ch;
         }
     }
-    return nullptr;
-}
-
-template <class Function>
-Function choose(Function bound, Function fallback) {
-    return bound ? bound : fallback;
 }
 
 } // namespace
@@ -154,171 +236,93 @@ namespace tilly_host {
 
 void install(ccamr::State &state, tilly_executor *executor) {
     g_host = executor;
-    state.register_function("tilly_domainlet_call", domainlet_call);
-    state.register_function("tilly_print", [](ccamr::State &, Args args,
-                                                       ccamr::Span) -> Value {
+    state.register_function("tilly_print", [](ccamr::State &, Args args, ccamr::Span) -> Value {
         std::string line = str(args, 0);
         line.push_back('\n');
-        emit(g_host, line);
+        tilly_executor_emit(g_host, {line.data(), line.size()});
         return {};
     });
-    state.register_function("file_read", [](ccamr::State &, Args args,
-                                           ccamr::Span) -> Value {
-        return Value(read_file(str(args, 0)));
+    state.register_function("file_read", [](ccamr::State &, Args args, ccamr::Span) -> Value {
+        const auto &path = str(args, 0);
+        std::ifstream in(path, std::ios::binary);
+        if (!in) throw std::runtime_error("cannot open " + path);
+        std::ostringstream bytes;
+        bytes << in.rdbuf();
+        if (in.bad()) throw std::runtime_error("cannot read " + path);
+        return Value(bytes.str());
     });
-    state.register_function("peg_compile", [](ccamr::State &, Args args,
-                                                      ccamr::Span) -> Value {
-        auto &host = deck(g_host);
-        const auto &text = str(args, 0);
-        mulib_peg_error_t error{};
-        auto compile = choose(kernel_function<decltype(&mulib_peg_compile)>(
-                                  g_host, "kernel.peg.compile"),
-                              &mulib_peg_compile);
-        auto destroy = choose(kernel_function<decltype(&mulib_peg_destroy)>(
-                                  g_host, "kernel.peg.destroy"),
-                              &mulib_peg_destroy);
-        auto grammar = std::unique_ptr<mulib_peg_t, decltype(&mulib_peg_destroy)>(
-            compile(text.data(), text.size(), &error), destroy);
-        if (!grammar) {
-            std::string message = "PEG: ";
-            message += error.message ? error.message : "compile failed";
-            report(g_host, "tilly.host.peg", message);
-            throw std::runtime_error(message);
+    state.register_function("peg_compile", compile_peg);
+    state.register_function("peg_parse", parse_peg);
+    state.register_function("markup_node", [](ccamr::State &, Args args, ccamr::Span) -> Value {
+        auto &markup = deck(g_host).markup;
+        markup.push_back({str(args, 0), str(args, 1), {}, {}});
+        return Value(static_cast<int64_t>(markup.size() - 1));
+    });
+    state.register_function("markup_attach", [](ccamr::State &, Args args, ccamr::Span) -> Value {
+        auto &markup = deck(g_host).markup;
+        const auto parent = index(args, 0), child = index(args, 1);
+        auto &node = markup.at(child);
+        for (auto ancestor = parent; ancestor != SIZE_MAX; ancestor = markup.at(ancestor).parent)
+            if (ancestor == child) throw std::runtime_error("cyclic markup attachment");
+        const auto old_parent = node.parent;
+        if (old_parent == parent && markup.at(parent).children.back() == child) return {};
+        markup.at(parent).children.push_back(child);
+        if (old_parent != SIZE_MAX) {
+            auto &old_children = markup.at(old_parent).children;
+            old_children.erase(std::find(old_children.begin(), old_children.end(), child));
         }
-        host.grammars.push_back(std::move(grammar));
-        return Value(static_cast<int64_t>(host.grammars.size() - 1));
+        node.parent = parent;
+        return {};
     });
-    state.register_function("peg_parse", [](ccamr::State &, Args args,
-                                                    ccamr::Span) -> Value {
-        auto &host = deck(g_host);
-        auto *peg = host.grammars.at(index(args, 0)).get();
-        const auto &start = str(args, 1);
-        const auto &input = str(args, 2);
-        mulib_parsec_result_t result{};
-        auto free_result = choose(kernel_function<decltype(&mulib_parsec_result_free)>(
-                                      g_host, "kernel.parsec.free"),
-                                  &mulib_parsec_result_free);
-        auto run = choose(kernel_function<decltype(&mulib_peg_run)>(
-                              g_host, "kernel.peg.run"),
-                          &mulib_peg_run);
-        auto rule_name = choose(kernel_function<decltype(&mulib_peg_rule_name)>(
-                                    g_host, "kernel.peg.rule_name"),
-                                &mulib_peg_rule_name);
-        std::unique_ptr<mulib_parsec_result_t, decltype(&mulib_parsec_result_free)> guard(
-            &result, free_result);
-        int status = run(peg, start.c_str(), input.data(), input.size(), 1, nullptr, &result);
-        if (status < 0) throw std::runtime_error("PEG evaluator resource or argument error");
-        if (!status) return Value("!" + std::to_string(result.error.offset));
-        std::ostringstream out;
-        for (size_t i = 0; i < result.count; ++i) {
-            const auto &capture = result.captures[i];
-            out << rule_name(peg, capture.tag) << ' ' << capture.offset << ' '
-                << capture.length << ' ' << capture.first << '\n';
+    state.register_function("markup_attr", [](ccamr::State &, Args args, ccamr::Span) -> Value {
+        auto &node = deck(g_host).markup.at(index(args, 0));
+        const auto &key = str(args, 1);
+        if (key.empty() || node.tag == "#text" || node.tag == "#document")
+            throw std::runtime_error("invalid markup attribute");
+        for (auto &[name, value] : node.attributes) {
+            if (name == key) {
+                value = str(args, 2);
+                return {};
+            }
         }
-        return Value(out.str());
-    });
-    state.register_function("markup_node", [](ccamr::State &, Args args,
-                                                      ccamr::Span) -> Value {
-        auto &host = deck(g_host);
-        const auto &tag = str(args, 0);
-        const auto &value = str(args, 1);
-        const auto kind = tag == "#text"    ? MULIB_MKIR_TEXT
-                          : tag == "#document" ? MULIB_MKIR_DOCUMENT
-                                               : MULIB_MKIR_ELEMENT;
-        size_t id = 0;
-        auto add = choose(kernel_function<decltype(&mulib_mkir_tree_add)>(
-                              g_host, "kernel.markup.add"),
-                          &mulib_mkir_tree_add);
-        if (!add(&host.tree, MULIB_MKIR_NONE, kind, tag.c_str(), value.data(),
-                 value.size(), MULIB_MKIR_NONE, MULIB_MKIR_NONE, &id))
-            throw std::runtime_error("markup allocation failed");
-        host.tree_live = true;
-        return Value(static_cast<int64_t>(id));
-    });
-    state.register_function("markup_attach", [](ccamr::State &, Args args,
-                                                        ccamr::Span) -> Value {
-        auto &host = deck(g_host);
-        auto attach = choose(kernel_function<decltype(&mulib_mkir_tree_attach)>(
-                                 g_host, "kernel.markup.attach"),
-                             &mulib_mkir_tree_attach);
-        if (!attach(&host.tree, index(args, 1), index(args, 0)))
-            throw std::runtime_error("invalid markup attachment");
+        node.attributes.emplace_back(key, str(args, 2));
         return {};
     });
-    state.register_function("markup_attr", [](ccamr::State &, Args args,
-                                                      ccamr::Span) -> Value {
-        auto &host = deck(g_host);
-        auto attr = choose(kernel_function<decltype(&mulib_mkir_tree_attr)>(
-                               g_host, "kernel.markup.attr"),
-                           &mulib_mkir_tree_attr);
-        if (!attr(&host.tree, index(args, 0), str(args, 1).c_str(),
-                  str(args, 2).c_str()))
-            throw std::runtime_error("invalid attribute");
-        return {};
-    });
-    state.register_function("markup_html", [](ccamr::State &, Args args,
-                                                      ccamr::Span) -> Value {
+    state.register_function("markup_html", [](ccamr::State &, Args args, ccamr::Span) -> Value {
         return Value(take_markup(g_host, index(args, 0)));
     });
 }
 
 std::string take_markup(tilly_executor *executor, size_t root) {
-    auto &host = deck(g_host);
-    static const auto escape = [](std::string_view text) {
-        std::string out;
-        for (char c : text)
-            switch (c) {
-            case '&': out += "&amp;"; break;
-            case '<': out += "&lt;"; break;
-            case '>': out += "&gt;"; break;
-            case '"': out += "&quot;"; break;
-            default: out += c;
-            }
-        return out;
-    };
+    auto &markup = deck(executor).markup;
     std::string out;
-    std::function<void(size_t)> render = [&](size_t id) {
-        if (id >= host.tree.count) throw std::runtime_error("invalid document handle");
-        const auto &node = host.tree.nodes[id];
-        if (node.kind == MULIB_MKIR_TEXT) {
-            out += escape({node.value, node.value_length});
+    const auto render = [&](auto &self, size_t id, unsigned depth) -> void {
+        if (depth > 1024) throw std::runtime_error("markup nesting limit exceeded");
+        const auto &node = markup.at(id);
+        if (node.tag == "#text") {
+            escape_html(out, node.text);
             return;
         }
-        if (node.kind == MULIB_MKIR_ELEMENT) {
-            out += '<';
-            out += node.name;
-            for (size_t i = 0; i < host.tree.attr_count; ++i)
-                if (host.tree.attrs[i].owner == id) {
-                    out += ' ';
-                    out += host.tree.attrs[i].key;
-                    out += "=\"";
-                    out += escape(host.tree.attrs[i].value);
-                    out += '"';
-                }
+        const bool element = node.tag != "#document";
+        if (element) {
+            out += '<' + node.tag;
+            for (const auto &[key, value] : node.attributes) {
+                out += ' ' + key + "=\"";
+                escape_html(out, value);
+                out += '"';
+            }
             out += '>';
         }
-        for (size_t child = node.first_child; child != MULIB_MKIR_NONE;
-             child = host.tree.nodes[child].next)
-            render(child);
-        if (node.kind == MULIB_MKIR_ELEMENT) {
-            out += "</";
-            out += node.name;
-            out += '>';
-        }
+        for (size_t child : node.children) self(self, child, depth + 1);
+        if (element) out += "</" + node.tag + '>';
     };
-    if (host.tree.count != 0) {
-        render(root);
-    }
-    auto free_tree = choose(kernel_function<decltype(&mulib_mkir_tree_free)>(
-                                executor, "kernel.markup.free"),
-                            &mulib_mkir_tree_free);
-    free_tree(&host.tree);
-    host.tree_live = false;
+    if (!markup.empty()) render(render, root, 0);
+    markup.clear();
     return out;
 }
 
 } // namespace tilly_host
 
 extern "C" void tilly_host_release(void *state) {
-    delete static_cast<PegDeck *>(state);
+    delete static_cast<HostState *>(state);
 }

@@ -27,7 +27,6 @@
 #include "tilly/TillyFFI.h"
 #include "tilly/TillyFrontend.h"
 #include "tilly/TillyIntrin.h"
-#include "tilly/TillyKernel.h"
 #include "tilly/TillyLoader.h"
 
 namespace tilly_detail {
@@ -155,27 +154,12 @@ struct tilly_loader {
     std::vector<std::string> domainlet_dirs;
 };
 
-struct tilly_kernel_entry {
-    std::string name;
-    std::string signature;
-    tilly_kernel_symbol_t pub{};
-};
-
-struct tilly_kernel_registry {
-    tilly_diagnostics_t *diagnostics = nullptr;
-    tilly_intrin_t *intrinsics = nullptr;
-    void *library = nullptr;
-    std::string library_path;
-    std::vector<std::unique_ptr<tilly_kernel_entry>> entries;
-};
-
 struct tilly_executor {
     tilly_diagnostics_t *diagnostics = nullptr;
     bool owns_diagnostics = false;
     tilly_loader_t *loader = nullptr;
     tilly_directive_t *directives = nullptr;
     tilly_intrin_t *intrinsics = nullptr;
-    tilly_kernel_registry_t *kernels = nullptr;
 
     std::string engine;
     std::string library_bundle;

@@ -7,7 +7,8 @@ subset used in `examples/MD2HTML.tly`.
 
 ## Build and try it
 
-From this directory, with Perl, Make, a C11 compiler and a C++20 compiler:
+From this directory, with Perl, Make, LibYAML development headers and library
+(`libyaml-dev` on Debian/Ubuntu), a C11 compiler and a C++20 compiler:
 
 ```sh
 make -j4
@@ -34,52 +35,29 @@ select Tilly with `-DLIBSTONE_BUILD_TILLY=ON`; set
    form forest through the Tilly SDK, resolves every `Ns:Op` against the SDK
    directive registry, and hands resolved forms to the library handlers.
    The SDK (`include/tilly/`, documented in `include/tilly/SDK.md`) owns the
-   frontend, loader, directives, scopes, intrinsics, kernels, FFI, diagnostics
+   frontend, loader, directives, scopes, intrinsics, FFI, diagnostics
    and run budgets. The previous `src/pass.lua` driver is gone. A normal build
    checks the bundled libraries against the Markdown example. The logical
    prefix `symbols.literals` maps to the `symbols/` directory. Add a new
    bundled module to both build manifests.
 3. `check` resolves aliases in declaration order, decodes named arguments
    through the imported symbol packs, checks procedure bindings, and compiles
-   each static PEG definition with Millstone. It does not open input documents.
+   each static PEG definition. It does not open input documents.
 4. `run` calls a named procedure once per file with fresh local bindings. The
    compiled PEG is reused across calls. Named helper rules carry capture
-   boundaries through Millstone's recognizer. Semantic actions reconstruct
-   values from successful postorder captures and construct a Millstone markup
+   boundaries through the PEG recognizer. Semantic actions reconstruct
+   values from successful postorder captures and construct a markup
    tree. The runner writes its HTML representation to standard output.
    Diagnostics go to standard error. Invalid programs and failed runs exit 1;
    invalid CLI usage exits 2.
 
-## SDK, kernels and embedding
+## SDK and embedding
 
 The C ABI under `include/tilly/` turns a Tilly program into a sequence of
 library calls. `tilly_sdk_create()` wires the frontend, loader, directive
-registry, environments, intrinsics, kernel registry and executor; embedders can
+registry, environments, intrinsics and executor; embedders can
 also use each subsystem alone. See `include/tilly/SDK.md` for the ownership
 rules, a minimal embedding example, and a directive handler.
-
-`TillyKernel.h` binds `millstone/kernels` through Cephyr. The build produces a
-loadable shim (`build/tilly-kernels.so`) and Cephyr emits its declaration
-interface (`build/tilly-kernels.sexp`). The CLI binds the shim automatically
-when it sits next to the executable, and the runtime prefers the bound
-addresses for PEG and markup work (`TILLY_KERNEL_TRACE=1` traces them):
-
-```sh
-build/tilly kernels --library build/tilly-kernels.so \
-    --catalogue build/tilly-kernels.sexp
-build/tilly kernels --inventory   # list every known millstone kernel
-build/tilly version
-```
-
-`millstone/kernels` keeps growing independently. `scripts/sync_kernels.pl`
-discovers every `mulib-*.h` header and keeps Tilly's kernel inventory
-(`kernels/registry.json`, `kernels/CURATION.md` and
-`src/kernel_inventory.h`) in sync. Run `perl scripts/sync_kernels.pl --sync`
-after adding a kernel and commit the regenerated files; `--check` verifies the
-inventory is current. The generated `kernel_inventory.h` is compiled into the
-shim and exposed through `tilly kernels --inventory`. A `tilly-kernels` job in
-`.github/workflows/ci.yml` runs the sync on every PR/push and fails if the
-generated inventory was not committed. See `kernels/README.md`.
 
 The SDK unit tests are standalone and run with `make test` (or
 `tests/sdk/run.sh build/tilly .`). The coordination record for the eight-worker
@@ -130,8 +108,8 @@ G:System{printf '%s\n' hello | wc -l};
 `Expr:Eval` supports decimal numbers, parentheses and arithmetic with
 `+`, `-`, `*`, `/` and `%`. Infix supports unary signs. Polish uses
 binary operators and accepts signed numeric literals. `SExpr:Parse` and
-`SExpr:Render` parse a single form and return its canonical text through
-Millstone. `SExpr:Eval` evaluates arithmetic S-expressions in Polish notation.
+`SExpr:Render` parse a single form and return its canonical text.
+`SExpr:Eval` evaluates arithmetic S-expressions in Polish notation.
 
 | Form or library | Behavior |
 |---|---|
@@ -247,7 +225,7 @@ GET routes also handle HEAD unless an explicit HEAD route exists.
 Static serving handles GET and HEAD, serves `index.html` for directory
 paths ending in a slash, and uses extension-based content types. It runs
 after explicit routes and opens files relative to the configured directory
-descriptor. Millstone rejects traversal, hidden path components, and
+descriptor. The server rejects traversal, hidden path components, and
 symlinks below that root.
 
 This server uses one request per connection. It runs up to 16 concurrent
@@ -306,7 +284,7 @@ their declarations. Modules and interfaces are declaration units. Cross-file
 linking is a separate facility. The interface package directory is a literal
 path expression such as `$ROOT/foo`.
 
-Millstone parses the YAML subset. Valijson checks the embedded
+LibYAML reads the manifest. Valijson checks the embedded
 `schemas/CLISpecs.schema.json@v1` schema, including scalar types, unknown
 fields, and the shapes of CLI, sandbox and cron entries. The schema also
 covers version, license, description, authors, dependencies, environment,
@@ -450,18 +428,6 @@ G:Import(){domainlets.geometry};
 geometry:RectArea(width: 3, height: 4);   -- 12
 ```
 
-C kernels become domainlets the same way: declare a header in
-`kernel-domainlets.json` and the build extracts its declarations with Cephyr,
-compiles a typed adapter, and emits the module.
-
-```tly
-G:Import(){domainlets.popcount};
-popcount:mulib_popcount_u64(x: 255);      -- 8
-```
-
 Additional domainlet directories are searched at runtime from the
 comma-separated `TILLY_DOMAINLET_PATH` variable. See
-[Domainlets](DOMAINLETS.md#importable-domainlets).
-
-Native header-only kernels can also be precompiled for the isolated
-[Domainlet pilot](DOMAINLETS.md).
+[Domainlets](DOMAINLETS.md).

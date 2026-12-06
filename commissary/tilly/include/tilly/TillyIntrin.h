@@ -28,8 +28,7 @@ typedef enum tilly_intrin_flags {
     TILLY_INTRIN_PURE = 1 << 0,      /* no observable effect */
     TILLY_INTRIN_HOST = 1 << 1,      /* may touch the operating system */
     TILLY_INTRIN_BLOCKING = 1 << 2,  /* may block for I/O */
-    TILLY_INTRIN_TRUSTED = 1 << 3,   /* native code; not sandboxed by the SDK */
-    TILLY_INTRIN_KERNEL = 1 << 4     /* supplied by a millstone kernel binding */
+    TILLY_INTRIN_TRUSTED = 1 << 3    /* native code; not sandboxed by the SDK */
 } tilly_intrin_flags_t;
 
 typedef tilly_status_t (*tilly_intrin_fn)(tilly_executor_t *executor,

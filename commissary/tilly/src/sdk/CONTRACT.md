@@ -9,7 +9,7 @@ blotter if the ABI must change.
 1. **The public headers are frozen.** `include/tilly/TillyCore.h`,
    `TillyDiagnostics.h`, `TillyEnviron.h`, `TillyDirective.h`,
    `TillyFrontend.h`, `TillyIntrin.h`, `TillyLoader.h`, `TillyExecutor.h`,
-   `TillyKernel.h`, `TillyFFI.h`, and `TillySDK.h` are the ABI. Implement them
+   `TillyFFI.h` and `TillySDK.h` are the ABI. Implement them
    exactly. Do not rename, reorder, or delete declarations. Additive changes
    require a blotter contract revision and the orchestrator's review.
 2. **Own only your files.** The file list in your task is exclusive. Never
@@ -110,7 +110,6 @@ and the orchestrator reviews the integrated build.
 | Ember | `src/sdk/frontend.cpp`, `tests/sdk/frontend.cpp` | AST translation, accessors, declaration |
 | Onyx | `src/sdk/loader.cpp`, `tests/sdk/loader.cpp` | module catalogue, bundle scanner, aliases, Lua rendering |
 | Jasper | `src/sdk/intrin.cpp`, `tests/sdk/intrin.cpp` | intrinsic registry and invocation |
-| Mica | `src/sdk/kernel.cpp`, `src/kernel_bind.c`, `src/kernel_manifest.c`, `tests/sdk/kernel.cpp` | Cephyr + millstone binding |
 | Bastion | `src/sdk/ffi.cpp`, `tests/sdk/ffi.cpp` | dlopen/dlsym/call; broker duties |
 
 ## Integration notes
@@ -122,5 +121,3 @@ and the orchestrator reviews the integrated build.
   `tilly_ast_program_t tilly_parse(const char *, tilly_ast_arena *, size_t *)`.
 - The loader must scan the generated bundle format emitted by `src/bundle.pl`:
   `modules['<path>'] = (function()\n...\nend)()`.
-- The kernel shim exports
-  `const tilly_kernel_table_v1 *tilly_kernel_table_v1(void)`.

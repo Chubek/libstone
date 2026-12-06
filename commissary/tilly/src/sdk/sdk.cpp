@@ -59,9 +59,8 @@ tilly_sdk_t *tilly_sdk_create(const tilly_sdk_config_t *config) {
     sdk->loader = tilly_loader_create(sdk->diagnostics);
     sdk->directives = tilly_directive_registry_create(sdk->diagnostics);
     sdk->intrinsics = tilly_intrin_registry_create(sdk->diagnostics);
-    sdk->kernels = tilly_kernel_registry_create(sdk->diagnostics, sdk->intrinsics);
     sdk->frontend = tilly_frontend_create(sdk->diagnostics);
-    if (!sdk->loader || !sdk->directives || !sdk->intrinsics || !sdk->kernels ||
+    if (!sdk->loader || !sdk->directives || !sdk->intrinsics ||
         !sdk->frontend) {
         tilly_sdk_destroy(sdk);
         return nullptr;
@@ -88,7 +87,6 @@ tilly_sdk_t *tilly_sdk_create(const tilly_sdk_config_t *config) {
     executor.loader = sdk->loader;
     executor.directives = sdk->directives;
     executor.intrinsics = sdk->intrinsics;
-    executor.kernels = sdk->kernels;
     if (config->engine && config->engine_size)
         executor.engine = tilly_string_t{config->engine, config->engine_size};
     if (bundle && bundle_size)
@@ -104,17 +102,6 @@ tilly_sdk_t *tilly_sdk_create(const tilly_sdk_config_t *config) {
         return nullptr;
     }
 
-    if (config->kernel_library) {
-        const tilly_status_t status =
-            config->kernel_catalogue
-                ? tilly_kernel_bind_catalogue_file(sdk->kernels, config->kernel_catalogue,
-                                                   config->kernel_library)
-                : tilly_kernel_bind_library(sdk->kernels, config->kernel_library);
-        if (status != TILLY_OK) {
-            tilly_sdk_destroy(sdk);
-            return nullptr;
-        }
-    }
     return sdk;
 }
 
@@ -122,7 +109,6 @@ void tilly_sdk_destroy(tilly_sdk_t *sdk) {
     if (!sdk) return;
     tilly_executor_destroy(sdk->executor);
     tilly_frontend_destroy(sdk->frontend);
-    tilly_kernel_registry_destroy(sdk->kernels);
     tilly_intrin_registry_destroy(sdk->intrinsics);
     tilly_directive_registry_destroy(sdk->directives);
     tilly_loader_destroy(sdk->loader);
