@@ -1020,10 +1020,14 @@ subsystems:
       levels; the README lists the features deliberately out of scope.
   features:
   - Sea-of-nodes MIR
+  - Typed HIR with analyses, rewrites, scheduling and verified MachineIR lowering
+  - QSynth HIR rewrite conformance probe
   - FactIR verified rewrite
   - Blackstone pass bundles
   - Cephyr.toml configuration
+  - Hosted and freestanding environment selection from the CLI, triple scripts and Cephyr.toml
   - Benchmark fixtures for Mahak
+  - Mahak speed/storage tuning for HIR
   usages:
   - name: Compile with a level
     description: Select a documented optimisation bundle.
@@ -1031,9 +1035,18 @@ subsystems:
   - name: Read the capability boundary
     description: Consult the documented optimisation levels.
     example: sed -n '1,40p' cornerstone/Cephyr/docs/OPTIMIZATION.md
+  - name: Optimise and lower HIR
+    description: Run analyses, rewrites and scheduling, then emit verified Archon MachineIR.
+    example: cephyr-hir --catalog=cornerstone/Cephyr/hir --opt=2 input.hir
+  - name: Tune HIR speed and storage
+    description: Measure optimizer wall time, estimated cycles and MachineIR bytes with Mahak.
+    example: python3 cornerstone/Cephyr/hir/bench/tune.py --rounds 3 --repetitions 3
   docs:
   - cornerstone/Cephyr/README.md
   - cornerstone/Cephyr/docs/MIRModel.md
+  - cornerstone/Cephyr/docs/HIR.md
+  - cornerstone/Cephyr/docs/ENVIRONMENT.md
+  - cornerstone/Cephyr/hir/README.md
 - id: headstone/CCAMR
   path: headstone/CCAMR/
   parent: headstone
