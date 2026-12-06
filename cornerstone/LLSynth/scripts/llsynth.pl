@@ -9,7 +9,7 @@ use File::Path qw(make_path);
 use File::Basename qw(dirname basename);
 use File::Spec;
 use Cwd ();
-use File::Temp qw(tempfile);
+use File::Temp qw(tempfile tempdir);
 use Math::BigInt;
 use Encode ();
 use POSIX ();
@@ -35,11 +35,20 @@ GetOptions('T|tool-target=s'=>\$opt{T},'o|output=s'=>\$opt{output},'h|header=s'=
   'module-prefix=s'=>\$opt{module_prefix},'driver-mode=s'=>\$opt{driver_mode},'deterministic'=>\$opt{deterministic},
   'trace-parser'=>\$opt{trace_parser},'max-errors=i'=>\$opt{max_errors},
   'list-extensions'=>\$opt{list_extensions},'extension=s@'=>\@extensions,'extension-path=s@'=>\@extension_paths,
-  'depfile=s'=>\$opt{depfile},'emit-table-format=s'=>\$opt{table_format}) or usage(2);
+  'depfile=s'=>\$opt{depfile},'emit-table-format=s'=>\$opt{table_format},
+  'altsyn'=>\$opt{altsyn}) or usage(2);
 if($opt{help}){usage(0)}
 if($opt{version}){print "llsynth.pl $VERSION\n"; exit 0}
 ($opt{list_extensions} ? !@ARGV && !@extensions : @ARGV==1) or usage(2);
 my $input=$ARGV[0] // '<command line>';
+my ($altsyn_translated,$altsyn_original,$altsyn_source_bytes);
+if($opt{altsyn} && !$opt{list_extensions}){
+  my $ok=eval { $altsyn_translated=translate_synthml($input); 1 };
+  if(!$ok){ my $error=$@; report_error($error); exit 1 }
+  exit 1 unless defined $altsyn_translated;
+  $input=$altsyn_translated;
+}
+END { unlink $altsyn_translated if defined $altsyn_translated && -e $altsyn_translated }
 $opt{mode} //= @extensions ? 'analyze' : 'both';
 my $json=JSON::PP->new->utf8->canonical->allow_nonref;
 my $spec;
@@ -69,6 +78,14 @@ defined($opt{max_errors}) && $opt{max_errors} != 1 && die "E010 this release rep
 $opt{table_format} && $opt{table_format} ne 'source' && die "E011 custom table formats are not implemented\n";
 
   $spec=parse_spec($input);$spec->{trace_parser}=$opt{trace_parser}?1:0;
+  if($opt{altsyn} && defined $altsyn_original && $altsyn_original ne '<stdin>'){
+    my $tmp_abs=canonical_path($input);
+    my $orig_abs=canonical_path($altsyn_original);
+    my $sha=sha256_hex(defined $altsyn_source_bytes?$altsyn_source_bytes:slurp($altsyn_original));
+    $spec->{dependencies}=[map { $_->{path} eq $tmp_abs ? {path=>$orig_abs,sha256=>$sha} : $_ } @{$spec->{dependencies}}];
+    $spec->{synthml_source}=$orig_abs;
+  }
+  unlink $altsyn_translated if defined $altsyn_translated && -e $altsyn_translated;
   if(@extensions){
     my %dependencies=map {$_->{path}=>$_} @{$spec->{dependencies}};
     for my $name(@extensions){
@@ -119,7 +136,7 @@ elsif($opt{T} eq 'python3') { @outputs=generate_python($spec,\%opt,$json) }
 else { @outputs=generate_c($spec,\%opt,$json) }
 if($opt{manifest}) {
   my $manifest={generator=>'llsynth.pl',version=>$VERSION,language=>$spec->{language},
-    dependencies=>$spec->{dependencies},source=>$input, source_sha256=>sha256_hex(slurp($input)), options=>{map { $_=>$opt{$_} } grep {defined $opt{$_} && !ref($opt{$_})} sort keys %opt},
+    dependencies=>$spec->{dependencies},source=>(defined $altsyn_original?$altsyn_original:$input), source_sha256=>(defined $altsyn_source_bytes?sha256_hex($altsyn_source_bytes):sha256_hex(slurp($input))), options=>{map { $_=>$opt{$_} } grep {defined $opt{$_} && !ref($opt{$_})} sort keys %opt},
     outputs=>[map { {path=>$_,sha256=>sha256_hex(slurp($_))} } @outputs]};
   $manifest->{options}{extensions}=[@extensions] if @extensions;
   my $path=outpath($opt{manifest});write_file($path,$json->pretty->encode($manifest));push @outputs,$path;
@@ -134,6 +151,8 @@ sub report_error {
  my($msg)=@_;chomp $msg;
  my($file,$line)=($input,1);
  if($msg =~ /^(.*?):(\d+): error: (.*)/s){($file,$line,$msg)=($1,0+$2,$3)}
+ if(defined $altsyn_translated && $opt{altsyn} && defined $altsyn_original &&
+    canonical_path($file) eq canonical_path($altsyn_translated)){$file=$altsyn_original}
  my $code=$msg =~ /^(E\d+)\b/?$1:'LLS001';
  my $d={severity=>'error',code=>$code,message=>$msg,location=>{file=>$file,line=>$line,column=>1}};
  if($opt{diagnostics} eq 'json'){print STDERR $json->encode($d)."\n"}
@@ -150,6 +169,62 @@ sub canonical_path {
 }
 sub make_escape {
  my($s)=@_;$s=~s/\$/\$\$/g;$s=~s/([ #:\\])/\\$1/g;return $s;
+}
+
+sub find_synthml_tool {
+ my $env=$ENV{SYNTHML};
+ if(defined $env && length $env){
+  return $env if -f $env && -x $env;
+  die "E013 SynthML translator from SYNTHML is not executable: $env\n";
+ }
+ my @candidates=(
+  "$RealBin/../../../build/llsynth-alt/synthml",
+  "$RealBin/../../../build/llsynth-alt/bin/synthml",
+  "$RealBin/../../../build/altsyn/synthml",
+  "$RealBin/../../../build/altsyn/bin/synthml",
+  "$RealBin/../../../build/synthml/synthml",
+  "$RealBin/../../../build/synthml/bin/synthml",
+  "$RealBin/../../../build/asdl-synthml/synthml",
+ );
+ push @candidates,glob("$RealBin/../../../build/*/synthml");
+ push @candidates,glob("$RealBin/../../../build/*/bin/synthml");
+ push @candidates,glob("$RealBin/../../../build/*/altsyn/synthml");
+ push @candidates,glob("$RealBin/../../../build/*/altsyn/bin/synthml");
+ for my $candidate(@candidates){
+  next unless defined $candidate && length $candidate && -f $candidate && -x $candidate;
+  return $candidate;
+ }
+ for my $dir(File::Spec->path){
+  next unless defined $dir && length $dir;
+  my $candidate=File::Spec->catfile($dir,'synthml');
+  return $candidate if -f $candidate && -x $candidate;
+ }
+ return undef;
+}
+sub translate_synthml {
+ my($file)=@_;
+ my $tool=find_synthml_tool();
+ defined $tool or die "E013 SynthML translator not found; build it with: cmake -S cornerstone/LLSynth/altsyn -B build/llsynth-alt && cmake --build build/llsynth-alt --parallel\n";
+ my($source_file,$source_bytes,$cleanup_dir);
+ if($file eq '-'){
+  local $/; $source_bytes=<STDIN>;
+  $cleanup_dir=tempdir('synthml-stdin-XXXXXX',TMPDIR=>1,CLEANUP=>1);
+  my($in_fh,$in_path)=tempfile('input-XXXXXX',SUFFIX=>'.synthml',DIR=>$cleanup_dir,UNLINK=>0);
+  binmode $in_fh; print $in_fh $source_bytes; close $in_fh;
+  $source_file=$in_path;
+ }else{
+  $source_file=$file;
+  $source_bytes=slurp($file);
+ }
+ my $out_dir=$file eq '-'?$cleanup_dir:dirname($file);
+ my($out_fh,$out_path)=tempfile('.synthml-XXXXXXXX',SUFFIX=>'.llsynth',DIR=>$out_dir,UNLINK=>0);
+ close $out_fh;
+ my $status=system($tool,'--emit-llsynth',$out_path,$source_file);
+ if($status==-1 || $status==127){ unlink $out_path if -e $out_path; die "E013 cannot execute SynthML translator '$tool': $!\n" }
+ if($status!=0){ unlink $out_path if -e $out_path; return undef }
+ $altsyn_original=$file eq '-'?'<stdin>':$file;
+ $altsyn_source_bytes=$source_bytes;
+ return $out_path;
 }
 
 sub usage {
@@ -184,6 +259,7 @@ Usage: llsynth.pl [options] FILE.llsynth
   --depfile FILE             Make/Ninja dependencies
   --manifest FILE            output SHA256 manifest
   --diagnostics text|json|sarif generator error format
+  --altsyn                   translate a SynthML (.synthml) input first
   --help, --version          information
 TXT
  print $h;exit $status;
@@ -192,7 +268,7 @@ sub fail {my($s,$f,$line)=@_; die "".($f||'<input>').':'.($line||1).": error: $s
 sub slurp {my($f)=@_;open my $fh,'<:raw',$f or die "$f: $!\n";local $/;my $s=<$fh>;close $fh;return $s}
 sub protected_inputs {
  return map {canonical_path($_)=>1}
-  ($input,__FILE__,@generator_modules,map {$_->{path}} @{$spec->{dependencies}||[]});
+  ($input,__FILE__,(defined $altsyn_original && $altsyn_original ne '<stdin>'?$altsyn_original:()),@generator_modules,map {$_->{path}} @{$spec->{dependencies}||[]});
 }
 sub write_file {
  my($f,$s)=@_;

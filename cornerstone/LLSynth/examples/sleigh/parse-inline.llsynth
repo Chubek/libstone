@@ -1,0 +1,20 @@
+.language "SleighDemo"
+.summary "Parse a one-line Ghidra SLEIGH source with std.Sleigh and print the model"
+.import std.Sleigh as SLEIGH
+.token SOURCE: String = /[^\r\n]+/
+.skip /[\r\n]+/
+
+# Usage:
+#   perl cornerstone/LLSynth/scripts/llsynth.pl --mode=interpret -T python3 \
+#     -o sleigh-demo.py cornerstone/LLSynth/examples/sleigh/parse-inline.llsynth
+#   LLSYNTH_LIBRARY_PATH="$PWD/build/llsynth-sleigh" \
+#     python3 sleigh-demo.py <<'EOF'
+#   define endian=little; define alignment=2; define space ram type=ram_space size=2 default; define token op (8) op=(0,7); :nop is op=0 { }
+#   EOF
+.rule Start
+'syntax: source:SOURCE EOF
+'semantics:
+let document = SLEIGH:parse($source, "inline.slaspec", "", "");
+print(SLEIGH:version());
+return document;
+.end

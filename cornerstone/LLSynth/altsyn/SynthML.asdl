@@ -1,0 +1,45 @@
+-- SynthML: an alternative concrete syntax for LLSynth specifications.
+--
+-- Every declaration carries a source location so the translator can report
+-- file:line:column diagnostics.  The schema intentionally models only tokens
+-- that the grammar can parse; anything else belongs in a Raw block.
+
+module SynthML {
+    location = (int offset, int line, int column)
+
+    member = (string name, string type, location loc)
+
+    facet = (string name, string body, location loc)
+
+    ir_op = (string name, string? params, string signature, location loc)
+
+    declaration =
+          Import(string path, string? alias, int qualified, location loc)
+        | Language(string value, location loc)
+        | LanguageBlock(string value, declaration* declarations, location loc)
+        | Summary(string value, location loc)
+        | Version(string value, location loc)
+        | Start(string value, location loc)
+        | Option(string name, string value, location loc)
+        | Precedence(string assoc, string* terms, location loc)
+        | Skip(string pattern, location loc)
+        | Token(string name, string? type, string pattern, location loc)
+        | Literal(string name, string value, location loc)
+        | State(string name, string? type, string? initial, location loc)
+        | Symtbl(string name, string? type, location loc)
+        | Exception(string name, string? params, string message, location loc)
+        | TypeAlias(string name, string? type, location loc)
+        | ProductType(string name, member* members, location loc)
+        | SumType(string name, member* members, location loc)
+        | Rule(string name, facet* facets, location loc)
+        | Function(string name, string signature, string body, location loc)
+        | Macro(string name, string params, string body, location loc)
+        | Template(string name, string params, string body, int braced, location loc)
+        | IrBlock(string name, ir_op* ops, location loc)
+        | Init(string body, location loc)
+        | Raw(string body, location loc)
+        | Library(string name, declaration* declarations, location loc)
+        | Module(string name, declaration* declarations, location loc)
+
+    file = (declaration* declarations, location loc)
+}

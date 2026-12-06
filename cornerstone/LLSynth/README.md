@@ -14,6 +14,9 @@ cornerstone/LLSynth/scripts/llsynth.pl --help
 cornerstone/LLSynth/scripts/llsynth.pl --check --mode=interpret tiny.llsynth
 cornerstone/LLSynth/scripts/llsynth.pl --mode=interpret -T python3 -o tiny.py tiny.llsynth
 printf '42\n' | python3 tiny.py
+
+# The same specification in the alternative SynthML syntax (see docs/altsyn.md).
+cornerstone/LLSynth/scripts/synthml.pl --mode=interpret -T python3 -o tiny.py tiny.synthml
 ```
 
 For those examples, save this as `tiny.llsynth`:
@@ -64,6 +67,19 @@ using `..` to close the rule or `'end` to finish a facet are still accepted.
   `std.Collections`, `std.Parsec`, `std.SExpr`, and other libraries from your
   specification. Optional libraries expose host IPC, libshell, Equinox NG,
   Sandstone assembly and ISA descriptions, and Wetstone data-flow analysis.
+* [SLEIGH architecture parsing](docs/sleigh.md): import `std.Sleigh` to
+  preprocess and parse Ghidra `.slaspec`/`.sinc` sources into a normalized
+  JSON model of tokens, contexts, registers, constructors, patterns, and
+  p-code semantics.
+* [SLEIGH validation](docs/sleigh-validation.md): check parsed specifications
+  for duplicate declarations, field bounds, attachment consistency, unresolved
+  p-code labels and tables, and ambiguous assembly shapes.
+* [SLEIGH assembly](docs/sleigh-assembly.md): assemble SLEIGH display syntax
+  into bytes using constructor patterns, token fields, attachments, and
+  subtables.
+* [SLEIGH selection](docs/sleigh-select.md): import `std.SleighSelect` to
+  derive selection rules from constructor p-code, expand selection macros, and
+  cover expression trees with a cost-driven BURS engine.
 * [Instruction selection](docs/isel.md): import `std.ISel` to select Sandstone
   ArchML instruction forms and emit `.insn` assembly for a legalized IR.
 * [Embedded VMs](docs/vmgen.md): opt in to a VMWeave program target with
@@ -78,6 +94,11 @@ using `..` to close the rule or `'end` to finish a facet are still accepted.
 * [Templates and hygienic macros](docs/metaprogramming.md): expression
   templates and statement macros expand action ASTs before type checking.
   Macro arguments evaluate once; expression templates may duplicate evaluation.
+* [SynthML alternative syntax](docs/altsyn.md): write specifications with
+  `language "Name" { ... }`, `rule ... { syntax: ...; semantics { ... } }`,
+  and typed product/sum blocks.  Use `--altsyn` on the driver or
+  `scripts/synthml.pl`; the translator is built from
+  `cornerstone/LLSynth/altsyn` with Aurocks and ASDL.
 
 ## Generator layout
 
@@ -85,6 +106,8 @@ using `..` to close the rule or `'end` to finish a facet are still accepted.
 it, copy the entire `scripts/` directory and its sibling `stdlib/` and
 `extensions/` directories. The driver resolves its modules relative to its real
 path. The repository-root `scripts/llsynth.pl` is the compatibility entry point.
+`scripts/synthml.pl` is the optional SynthML wrapper; it forwards to the same
+driver with `--altsyn` (see [docs/altsyn.md](docs/altsyn.md)).
 
 The driver owns CLI handling, diagnostics, output writing, and the embedded
 Python and C runtime templates. The compiler module parses, compiles and

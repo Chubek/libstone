@@ -1,0 +1,43 @@
+.library "std.SleighSelect"
+.summary "Derive, expand, and BURS-select instruction sequences from SLEIGH p-code"
+.export select, selectFile, deriveRules, version, !Select
+
+# The companion is built from stdlib/SleighSelect/CMakeLists.txt and links the
+# std.Sleigh parser. Python tools load libllsynth_sleigh_select.so on first use;
+# C tools link it directly. This module selects instruction sequences from a
+# typed expression tree: it does not allocate registers, schedule instructions,
+# or execute p-code.
+.extern c selectInstructions(specSource: String, filename: String, includePaths: String, defines: String, tree: String, rules: String) -> String from "libllsynth_sleigh_select.so" symbol "llsynth_sleigh_select"
+.extern c selectInstructionsFile(path: String, includePaths: String, defines: String, tree: String, rules: String) -> String from "libllsynth_sleigh_select.so" symbol "llsynth_sleigh_select_file"
+.extern c deriveSleighRules(path: String, includePaths: String, defines: String) -> String from "libllsynth_sleigh_select.so" symbol "llsynth_sleigh_derive_rules"
+.extern c selectionVersion() -> String from "libllsynth_sleigh_select.so" symbol "llsynth_sleigh_select_version"
+.extern c selectionError() -> String from "libllsynth_sleigh_select.so" symbol "llsynth_sleigh_error"
+
+.exception !Select(message: String) "SLEIGH selection: {message}"
+
+.function checked(value: String) -> String
+require value != "" else Throw(!Select, selectionError());
+return value;
+.end
+
+# `tree` and `rules` are S-expressions (see docs/sleigh-select.md). An empty
+# `rules` argument derives candidate rules from `specSource`; a non-empty one
+# takes precedence and the specification is not consulted. `includePaths` is
+# colon- or newline-separated and `defines` is newline-separated NAME=VALUE.
+.function select(specSource: String, filename: String, includePaths: String, defines: String, tree: String, rules: String) -> String
+return checked(selectInstructions(specSource, filename, includePaths, defines, tree, rules));
+.end
+
+.function selectFile(path: String, includePaths: String, defines: String, tree: String, rules: String) -> String
+return checked(selectInstructionsFile(path, includePaths, defines, tree, rules));
+.end
+
+# Return the candidate rules derived from a SLEIGH file as JSON, including a
+# `skipped` list explaining which constructors are not pure trees.
+.function deriveRules(path: String, includePaths: String, defines: String) -> String
+return checked(deriveSleighRules(path, includePaths, defines));
+.end
+
+.function version() -> String
+return checked(selectionVersion());
+.end

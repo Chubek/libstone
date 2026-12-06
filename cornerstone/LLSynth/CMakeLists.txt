@@ -10,11 +10,18 @@ if(NOT DEFINED CMAKE_RUNTIME_OUTPUT_DIRECTORY)
   set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin")
 endif()
 
-set(llsynth_modules ipc shell egraph assembler isa flowgraph)
+set(llsynth_modules ipc shell egraph assembler isa flowgraph Sleigh SleighSelect)
 foreach(module IN LISTS llsynth_modules)
   string(TOUPPER "${module}" key)
   option(LLSYNTH_BUILD_${key} "Build the std.${module} native bridge" ON)
 endforeach()
+
+# Optional SynthML translator.  It needs an Aurocks executable/target and an
+# asdlc executable/target; see altsyn/README.md and docs/altsyn.md.
+option(LLSYNTH_BUILD_SYNTHML "Build the SynthML alternative frontend" OFF)
+if(LLSYNTH_BUILD_SYNTHML)
+  add_subdirectory(altsyn)
+endif()
 
 # Reuse an existing/installed SDK or build the relevant Sandstone libraries
 # from this checkout. Keep the settings local to that dependency build.

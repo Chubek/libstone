@@ -91,6 +91,8 @@ automatically change the generated language or enable optimization passes.
 | [`std.assembler`](assembler.md) | Assemble instruction text with the Sandstone embedding API. |
 | [`std.isa`](isa.md) | Inspect instruction-set descriptions with Sandstone ArchML. |
 | [`std.flowgraph`](flowgraph.md) | Analyze control-flow graphs with Wetstone data-flow facilities. |
+| [`std.Sleigh`](sleigh.md) | Parse, validate, and assemble Ghidra SLEIGH `.slaspec`/`.sinc` sources into a normalized JSON model. |
+| [`std.SleighSelect`](sleigh-select.md) | Derive, expand, and BURS-select instruction sequences from SLEIGH constructor p-code. |
 
 #### Native build
 

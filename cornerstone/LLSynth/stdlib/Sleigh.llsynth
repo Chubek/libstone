@@ -1,0 +1,78 @@
+.library "std.Sleigh"
+.summary "Parse, validate, and assemble Ghidra SLEIGH .slaspec/.sinc sources"
+.export parse, parseFile, preprocess, preprocessFile, lex, validate, validateFile, assemble, assembleFile, version, !Parse, !Assemble
+
+# The companion is built from stdlib/Sleigh/CMakeLists.txt. Python tools load
+# libllsynth_sleigh.so on first use; C tools link it directly.
+.extern c sleighParse(source: String, filename: String, includePaths: String, defines: String) -> String from "libllsynth_sleigh.so" symbol "llsynth_sleigh_parse"
+.extern c sleighParseFile(path: String, includePaths: String, defines: String) -> String from "libllsynth_sleigh.so" symbol "llsynth_sleigh_parse_file"
+.extern c sleighPreprocess(source: String, filename: String, includePaths: String, defines: String) -> String from "libllsynth_sleigh.so" symbol "llsynth_sleigh_preprocess"
+.extern c sleighPreprocessFile(path: String, includePaths: String, defines: String) -> String from "libllsynth_sleigh.so" symbol "llsynth_sleigh_preprocess_file"
+.extern c sleighLex(source: String, filename: String) -> String from "libllsynth_sleigh.so" symbol "llsynth_sleigh_lex"
+.extern c sleighValidate(source: String, filename: String, includePaths: String, defines: String) -> String from "libllsynth_sleigh.so" symbol "llsynth_sleigh_validate"
+.extern c sleighValidateFile(path: String, includePaths: String, defines: String) -> String from "libllsynth_sleigh.so" symbol "llsynth_sleigh_validate_file"
+.extern c sleighAssemble(source: String, filename: String, includePaths: String, defines: String, assembly: String) -> String from "libllsynth_sleigh.so" symbol "llsynth_sleigh_assemble"
+.extern c sleighAssembleFile(path: String, includePaths: String, defines: String, assembly: String) -> String from "libllsynth_sleigh.so" symbol "llsynth_sleigh_assemble_file"
+.extern c sleighVersion() -> String from "libllsynth_sleigh.so" symbol "llsynth_sleigh_version"
+.extern c sleighError() -> String from "libllsynth_sleigh.so" symbol "llsynth_sleigh_error"
+
+.exception !Parse(message: String) "SLEIGH: {message}"
+.exception !Assemble(message: String) "SLEIGH assembly: {message}"
+
+.function checked(value: String) -> String
+require value != "" else Throw(!Parse, sleighError());
+return value;
+.end
+
+# `includePaths` and `defines` are newline-separated. `defines` entries use
+# NAME=VALUE; an empty filename disables relative include lookup.
+.function parse(source: String, filename: String, includePaths: String, defines: String) -> String
+return checked(sleighParse(source, filename, includePaths, defines));
+.end
+
+.function parseFile(path: String, includePaths: String, defines: String) -> String
+return checked(sleighParseFile(path, includePaths, defines));
+.end
+
+.function preprocess(source: String, filename: String, includePaths: String, defines: String) -> String
+let value = sleighPreprocess(source, filename, includePaths, defines);
+if value == "" && sleighError() == "" { return ""; }
+return checked(value);
+.end
+
+.function preprocessFile(path: String, includePaths: String, defines: String) -> String
+let value = sleighPreprocessFile(path, includePaths, defines);
+if value == "" && sleighError() == "" { return ""; }
+return checked(value);
+.end
+
+.function lex(source: String, filename: String) -> String
+return checked(sleighLex(source, filename));
+.end
+
+.function version() -> String
+return checked(sleighVersion());
+.end
+
+# Validation reports a JSON object with "valid", "errors", "warnings", and
+# "diagnostics". A report is returned even when the specification has errors.
+.function validate(source: String, filename: String, includePaths: String, defines: String) -> String
+return checked(sleighValidate(source, filename, includePaths, defines));
+.end
+
+.function validateFile(path: String, includePaths: String, defines: String) -> String
+return checked(sleighValidateFile(path, includePaths, defines));
+.end
+
+# Assemble newline-separated SLEIGH assembly into JSON bytes and encodings.
+.function assemble(source: String, filename: String, includePaths: String, defines: String, text: String) -> String
+let value = sleighAssemble(source, filename, includePaths, defines, text);
+require value != "" else Throw(!Assemble, sleighError());
+return value;
+.end
+
+.function assembleFile(path: String, includePaths: String, defines: String, text: String) -> String
+let value = sleighAssembleFile(path, includePaths, defines, text);
+require value != "" else Throw(!Assemble, sleighError());
+return value;
+.end

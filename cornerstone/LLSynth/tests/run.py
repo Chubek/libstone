@@ -11,6 +11,9 @@ def main():
     tests = Path(__file__).resolve().parent
     root = tests.parent
     suites = [tests / "cli.py", *sorted(tests.rglob("test_*.py"))]
+    altsyn_suite = tests.parent / "altsyn" / "tests" / "test_synthml.py"
+    if altsyn_suite.is_file():
+        suites.append(altsyn_suite)
     commands = [[sys.executable, str(suite)] for suite in suites]
     commands.append(["prove", "-r", str(tests)])
     failures = []
