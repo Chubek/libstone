@@ -1,0 +1,749 @@
+{
+  "version": 1,
+  "id": "constant-fold",
+  "summary": "Fold literal arithmetic, bitwise operations, shifts, comparisons and conversions using HIR's total word semantics.",
+  "phase": "algebraic",
+  "min_opt": 2,
+  "rules": [
+    {
+      "name": "fold-add",
+      "match": {
+        "op": "add",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "replace": {
+        "fold": "add",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$a"
+        },
+        {
+          "kind": "is-constant",
+          "var": "$b"
+        }
+      ]
+    },
+    {
+      "name": "fold-sub",
+      "match": {
+        "op": "sub",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "replace": {
+        "fold": "sub",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$a"
+        },
+        {
+          "kind": "is-constant",
+          "var": "$b"
+        }
+      ]
+    },
+    {
+      "name": "fold-mul",
+      "match": {
+        "op": "mul",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "replace": {
+        "fold": "mul",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$a"
+        },
+        {
+          "kind": "is-constant",
+          "var": "$b"
+        }
+      ]
+    },
+    {
+      "name": "fold-and",
+      "match": {
+        "op": "and",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "replace": {
+        "fold": "and",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$a"
+        },
+        {
+          "kind": "is-constant",
+          "var": "$b"
+        }
+      ]
+    },
+    {
+      "name": "fold-or",
+      "match": {
+        "op": "or",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "replace": {
+        "fold": "or",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$a"
+        },
+        {
+          "kind": "is-constant",
+          "var": "$b"
+        }
+      ]
+    },
+    {
+      "name": "fold-xor",
+      "match": {
+        "op": "xor",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "replace": {
+        "fold": "xor",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$a"
+        },
+        {
+          "kind": "is-constant",
+          "var": "$b"
+        }
+      ]
+    },
+    {
+      "name": "fold-shl",
+      "match": {
+        "op": "shl",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "replace": {
+        "fold": "shl",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$a"
+        },
+        {
+          "kind": "is-constant",
+          "var": "$b"
+        }
+      ]
+    },
+    {
+      "name": "fold-lshr",
+      "match": {
+        "op": "lshr",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "replace": {
+        "fold": "lshr",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$a"
+        },
+        {
+          "kind": "is-constant",
+          "var": "$b"
+        }
+      ]
+    },
+    {
+      "name": "fold-ashr",
+      "match": {
+        "op": "ashr",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "replace": {
+        "fold": "ashr",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$a"
+        },
+        {
+          "kind": "is-constant",
+          "var": "$b"
+        }
+      ]
+    },
+    {
+      "name": "fold-eq",
+      "match": {
+        "op": "eq",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "replace": {
+        "fold": "eq",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$a"
+        },
+        {
+          "kind": "is-constant",
+          "var": "$b"
+        }
+      ]
+    },
+    {
+      "name": "fold-ne",
+      "match": {
+        "op": "ne",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "replace": {
+        "fold": "ne",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$a"
+        },
+        {
+          "kind": "is-constant",
+          "var": "$b"
+        }
+      ]
+    },
+    {
+      "name": "fold-slt",
+      "match": {
+        "op": "slt",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "replace": {
+        "fold": "slt",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$a"
+        },
+        {
+          "kind": "is-constant",
+          "var": "$b"
+        }
+      ]
+    },
+    {
+      "name": "fold-sle",
+      "match": {
+        "op": "sle",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "replace": {
+        "fold": "sle",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$a"
+        },
+        {
+          "kind": "is-constant",
+          "var": "$b"
+        }
+      ]
+    },
+    {
+      "name": "fold-ult",
+      "match": {
+        "op": "ult",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "replace": {
+        "fold": "ult",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$a"
+        },
+        {
+          "kind": "is-constant",
+          "var": "$b"
+        }
+      ]
+    },
+    {
+      "name": "fold-ule",
+      "match": {
+        "op": "ule",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "replace": {
+        "fold": "ule",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$a"
+        },
+        {
+          "kind": "is-constant",
+          "var": "$b"
+        }
+      ]
+    },
+    {
+      "name": "fold-div-s",
+      "match": {
+        "op": "div.s",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "replace": {
+        "fold": "div.s",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$a"
+        },
+        {
+          "kind": "is-constant",
+          "var": "$b"
+        }
+      ]
+    },
+    {
+      "name": "fold-div-u",
+      "match": {
+        "op": "div.u",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "replace": {
+        "fold": "div.u",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$a"
+        },
+        {
+          "kind": "is-constant",
+          "var": "$b"
+        }
+      ]
+    },
+    {
+      "name": "fold-rem-s",
+      "match": {
+        "op": "rem.s",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "replace": {
+        "fold": "rem.s",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$a"
+        },
+        {
+          "kind": "is-constant",
+          "var": "$b"
+        }
+      ]
+    },
+    {
+      "name": "fold-rem-u",
+      "match": {
+        "op": "rem.u",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "replace": {
+        "fold": "rem.u",
+        "args": [
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$a"
+        },
+        {
+          "kind": "is-constant",
+          "var": "$b"
+        }
+      ]
+    },
+    {
+      "name": "fold-zext",
+      "match": {
+        "op": "zext",
+        "args": [
+          {
+            "bind": "$a"
+          }
+        ]
+      },
+      "replace": {
+        "fold": "zext",
+        "args": [
+          {
+            "bind": "$a"
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$a"
+        }
+      ]
+    },
+    {
+      "name": "fold-sext",
+      "match": {
+        "op": "sext",
+        "args": [
+          {
+            "bind": "$a"
+          }
+        ]
+      },
+      "replace": {
+        "fold": "sext",
+        "args": [
+          {
+            "bind": "$a"
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$a"
+        }
+      ]
+    },
+    {
+      "name": "fold-trunc",
+      "match": {
+        "op": "trunc",
+        "args": [
+          {
+            "bind": "$a"
+          }
+        ]
+      },
+      "replace": {
+        "fold": "trunc",
+        "args": [
+          {
+            "bind": "$a"
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$a"
+        }
+      ]
+    }
+  ]
+}

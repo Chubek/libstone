@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "id": "statistics",
+  "kind": "statistics",
+  "summary": "Instruction, block, memory-operation and value counts."
+}

@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "id": "copy-propagation",
+  "summary": "Replace a copy with its source so later global CSE and DCE can remove it.",
+  "phase": "cleanup",
+  "min_opt": 1,
+  "rules": [
+    {
+      "name": "copy-source",
+      "match": {
+        "op": "copy",
+        "args": [
+          {
+            "bind": "$x"
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    }
+  ]
+}

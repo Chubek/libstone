@@ -1,0 +1,9 @@
+hir 1
+module 1 0
+function @narrow i32 (i32 %a, i32 %b) {
+entry:
+  %sum: i32 = add %a, %b
+  %cmp: i1 = slt %sum, %a
+  %sel: i32 = select %cmp, %a, %sum
+  ret %sel
+}

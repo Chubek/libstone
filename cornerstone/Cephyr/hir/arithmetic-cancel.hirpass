@@ -1,0 +1,59 @@
+{
+  "version": 1,
+  "id": "arithmetic-cancel",
+  "summary": "Cancel an addition against a following subtraction and combine repeated subtraction.",
+  "phase": "algebraic",
+  "min_opt": 2,
+  "rules": [
+    {
+      "name": "sub-add-cancel",
+      "match": {
+        "op": "sub",
+        "args": [
+          {
+            "op": "add",
+            "args": [
+              {
+                "bind": "$x"
+              },
+              {
+                "bind": "$y"
+              }
+            ]
+          },
+          {
+            "bind": "$y"
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    },
+    {
+      "name": "add-sub-cancel",
+      "match": {
+        "op": "add",
+        "args": [
+          {
+            "op": "sub",
+            "args": [
+              {
+                "bind": "$x"
+              },
+              {
+                "bind": "$y"
+              }
+            ]
+          },
+          {
+            "bind": "$y"
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    }
+  ]
+}

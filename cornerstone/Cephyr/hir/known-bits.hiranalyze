@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "id": "known-bits",
+  "kind": "known-bits",
+  "summary": "Forward known-zero and known-one bit masks."
+}

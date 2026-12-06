@@ -86,9 +86,12 @@ struct Options {
     std::vector<std::string> lua_environment;
     Command assembler_options;
     PreprocessOptions preprocess;
-    std::optional<bool> use_cache, static_link, line_markers, keep_comments, trigraphs, pic, hosted;
+    std::optional<bool> use_cache, static_link, line_markers, keep_comments, trigraphs, pic;
     std::optional<bool> factir_enabled, blackstone_enabled, sandslab_enabled;
-    bool no_headers = false, no_start = false, no_libraries = false, shared = false;
+    // Explicit command-line environment layer. -nostdlib/-nostdinc and
+    // --stdlib write the corresponding fields here.
+    EnvironmentLayer environment;
+    bool no_start = false, no_libraries = false, shared = false;
     bool verbose = false, sarif = false, werror = false, help = false, version = false;
     bool allow_native_plugins = false;
     std::optional<bool> moonstone_analysis, optimize_mir;
@@ -135,7 +138,9 @@ Compile C11 for an Archon target (default: x86_64-linux-gnu).
   -D NAME[=VALUE], -U NAME  Define or undefine a macro
   -include FILE             Include a header before the input
   -P, -C                    Omit line markers or preserve comments in -E
-  -ffreestanding            Select freestanding C translation
+  -ffreestanding            Select the freestanding C translation environment
+  -fhosted                  Select the hosted C translation environment
+  --environment=MODE        hosted or freestanding (--freestanding, --hosted)
   -nostdinc, -nostdlib      Omit default headers or startup and libraries
   -static, -dynamic         Select static or dynamic linkage
   -shared, -fPIC            Link a shared object or emit position-independent code
@@ -289,6 +294,17 @@ bool parse_options(std::size_t argc, const char *const *argv, bool embedding,
             diag.error("cephyr.option", "conflicting compilation stages");
         opts.stage = selected;
     };
+    const auto select_environment = [&](EnvironmentMode mode,
+                                        std::string_view spelling) {
+        if (opts.environment.mode && *opts.environment.mode != mode) {
+            diag.error("cephyr.environment.conflict",
+                       "contradictory environment selections '" +
+                           std::string(environment_name(*opts.environment.mode)) +
+                           "' and '" + std::string(spelling) + "'");
+            return;
+        }
+        opts.environment.mode = mode;
+    };
     for (std::size_t i = 0; i < argc; ++i) {
         const std::string_view token(argv[i]);
         const auto argument = [&](std::string_view option) -> std::string {
@@ -432,6 +448,21 @@ bool parse_options(std::size_t argc, const char *const *argv, bool embedding,
             opts.stdlib = argument("--stdlib");
             if (opts.stdlib != "cephyr" && opts.stdlib != "system" && opts.stdlib != "none")
                 diag.error("cephyr.option", "--stdlib must be cephyr, system, or none");
+            else
+                opts.environment.stdlib = opts.stdlib;
+        } else if (option("--environment")) {
+            const auto value = argument("--environment");
+            if (value.empty())
+                continue;
+            const auto mode = parse_environment_mode(value);
+            if (!mode)
+                diag.error("cephyr.option", "--environment must be hosted or freestanding");
+            else
+                select_environment(*mode, value);
+        } else if (token == "--freestanding") {
+            select_environment(EnvironmentMode::freestanding, "freestanding");
+        } else if (token == "--hosted") {
+            select_environment(EnvironmentMode::hosted, "hosted");
         } else if (option("--diagnostics-format") || option("-fdiagnostics-format")) {
             const auto value = argument(token.starts_with("--") ? "--diagnostics-format" : "-fdiagnostics-format");
             if (value == "sarif" || value == "text")
@@ -469,15 +500,22 @@ bool parse_options(std::size_t argc, const char *const *argv, bool embedding,
         } else if (token == "-fno-PIC" || token == "-fno-pic" || token == "-fno-PIE" || token == "-fno-pie") {
             opts.pic = false;
         } else if (token == "-ffreestanding" || token == "-fhosted") {
-            opts.hosted = token == "-fhosted";
+            const bool hosted = token == "-fhosted";
+            select_environment(hosted ? EnvironmentMode::hosted
+                                      : EnvironmentMode::freestanding,
+                               hosted ? "hosted" : "freestanding");
         } else if (token == "-nostdinc") {
-            opts.no_headers = true;
+            opts.environment.include = EnvironmentInclude::none;
         } else if (token == "-nostdlib") {
             opts.no_start = opts.no_libraries = true;
+            opts.environment.startup = false;
+            opts.environment.libraries = false;
         } else if (token == "-nodefaultlibs") {
             opts.no_libraries = true;
+            opts.environment.libraries = false;
         } else if (token == "-nostartfiles") {
             opts.no_start = true;
+            opts.environment.startup = false;
         } else if (token == "-P") {
             opts.line_markers = false;
         } else if (token == "-C") {
@@ -745,7 +783,6 @@ std::optional<Config> configure(const Options &opts, const cephyr_request &reque
     if (opts.line_markers) prep.line_markers = *opts.line_markers;
     if (opts.keep_comments) prep.keep_comments = *opts.keep_comments;
     if (opts.trigraphs) prep.trigraphs = *opts.trigraphs;
-    if (opts.hosted) prep.hosted = *opts.hosted;
     prep.include_dirs.insert(prep.include_dirs.begin(),
         opts.preprocess.include_dirs.begin(), opts.preprocess.include_dirs.end());
     prep.system_include_dirs.insert(prep.system_include_dirs.begin(),
@@ -756,7 +793,7 @@ std::optional<Config> configure(const Options &opts, const cephyr_request &reque
     return config;
 }
 
-PreprocessOptions preprocessor_options(const Options &opts, const Config &config,
+PreprocessOptions preprocessor_options(const Config &config,
                                           const Target &target, const NativeLoweringProvider *provider,
                                           bool custom_model, bool native_scalar_fp,
                                           bool native_rv64_lp64, bool assembler)
@@ -804,7 +841,16 @@ PreprocessOptions preprocessor_options(const Options &opts, const Config &config
     if (assembler)
         builtins.emplace_back(true, "__ASSEMBLER__=1");
     result.macros.insert(result.macros.begin(), builtins.begin(), builtins.end());
-    if (!opts.no_headers) {
+    if (config.environment.include == EnvironmentInclude::freestanding_headers) {
+        // Only the small C11 freestanding header set is visible by default.
+        // A custom stdlib_root without that directory exposes no default
+        // headers; hosted libc headers are never used as a fallback.
+        if (!config.stdlib_root.empty()) {
+            const auto include = config.stdlib_root / "freestanding/include";
+            if (path_exists(include))
+                result.system_include_dirs.push_back(include);
+        }
+    } else if (config.environment.include == EnvironmentInclude::default_headers) {
         if (config.stdlib == "cephyr" && !config.stdlib_root.empty()) {
             result.system_include_dirs.push_back(config.stdlib_root / "include");
         } else if (config.stdlib == "system" && !config.sysroot.empty()) {
@@ -1435,6 +1481,29 @@ bool load_lua_extensions(LuaExtensions &extensions, const cephyr_request &reques
                          const Options &opts, const ExtensionConfig &config,
                          const cephyr_sdk *native_sdk, Diagnostics &diag);
 
+// Applies the environment layers after the resolved target triple is known.
+// Lowest to highest precedence:
+//   E. built-in hosted default
+//   D. the selected triple Lua script
+//   C. the global Cephyr.toml environment selection
+//   B. the explicit command-line environment selection
+//   A. Cephyr.toml [triples."<resolved-triple>"]
+// A named layer field overrides the same field from every lower layer.
+void resolve_target_environment(Config &config, Options &opts,
+                                const Target &target) {
+    static const EnvironmentLayer none;
+    const auto found = config.triple_environments.find(target.triple);
+    const EnvironmentLayer &triple =
+        found == config.triple_environments.end() ? none : found->second;
+    config.environment = resolve_environment(
+        target.environment, config.environment_selection, opts.environment,
+        triple);
+    config.stdlib = config.environment.stdlib;
+    config.preprocess.hosted = config.environment.hosted_macro;
+    opts.no_start = !config.environment.startup;
+    opts.no_libraries = !config.environment.libraries;
+}
+
 bool compile(Options &opts, Invocation &invocation, SdkPipeline &request_sdk, Diagnostics &diag,
              MoonstoneProfile *profile)
 {
@@ -1503,6 +1572,7 @@ bool compile(Options &opts, Invocation &invocation, SdkPipeline &request_sdk, Di
     }
     if (!target)
         return false;
+    resolve_target_environment(config, opts, *target);
     // Package references in the target bank resolve beside this loaded copy
     // of libcephyr. Explicit [tools] overrides are never rewritten.
     if (target->assembler.front() == "@package/sandstone-as") {
@@ -1605,14 +1675,14 @@ bool compile(Options &opts, Invocation &invocation, SdkPipeline &request_sdk, Di
         return workspace->path;
     };
     std::optional<Backend> backend;
-    auto preprocessor = preprocessor_options(opts, config, *target, provider,
+    auto preprocessor = preprocessor_options(config, *target, provider,
                                             custom_model, native_scalar_fp, native_rv64_lp64, false);
     preprocessor.gcc_pragma_names = sdk.directive_names(*target);
     preprocessor.directive = [&](std::string_view name, std::string_view arguments,
                                  const Location &where, std::optional<std::string> &replacement) {
         return sdk.directive(name, arguments, *target, where, diag, replacement);
     };
-    const auto assembler_preprocessor = preprocessor_options(opts, config, *target, provider,
+    const auto assembler_preprocessor = preprocessor_options(config, *target, provider,
                                                             custom_model, native_scalar_fp, native_rv64_lp64, true);
     Command link_inputs;
     std::vector<MemoryFile> link_files;
@@ -1747,7 +1817,7 @@ bool compile(Options &opts, Invocation &invocation, SdkPipeline &request_sdk, Di
                 return false;
             if (opts.stage == Stage::interface_) {
                 const auto text = measured(profile, "emit_interface", name, [&] {
-                    return project_interface(parsed->root(), *prep, diag, preprocessor.hosted,
+                    return project_interface(parsed->root(), *prep, diag, config.environment.hosted(),
                                               *target, config.factir, config.moonstone);
                 });
                 return text && !diag.error_count() &&
@@ -1755,7 +1825,7 @@ bool compile(Options &opts, Invocation &invocation, SdkPipeline &request_sdk, Di
                                  *text, opts, invocation, diag);
             }
             auto lowered = measured(profile, "lower", name, [&] {
-                return lower(parsed->root(), *prep, diag, preprocessor.hosted, analysis,
+                return lower(parsed->root(), *prep, diag, config.environment.hosted(), analysis,
                               config.mir.rewrites() && opts.stage != Stage::syntax, config.mir.passes);
             });
             if (!lowered || diag.error_count())

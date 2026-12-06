@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "id": "loop-info",
+  "kind": "loop-info",
+  "summary": "Identify back edges and loop headers from the dominator tree."
+}

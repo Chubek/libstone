@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "id": "alias",
+  "kind": "alias",
+  "summary": "Conservative pointer alias classes for loads, stores and pointer arithmetic."
+}

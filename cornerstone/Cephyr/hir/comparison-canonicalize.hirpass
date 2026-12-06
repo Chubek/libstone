@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "id": "comparison-canonicalize",
+  "summary": "Canonicalize width-one comparisons against zero and one.",
+  "phase": "canonicalize",
+  "min_opt": 1,
+  "rules": [
+    {
+      "name": "ne-zero-i1",
+      "match": {
+        "op": "ne",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "int": 0
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      },
+      "where": [
+        {
+          "kind": "type-bits-at-most",
+          "bits": 1
+        }
+      ]
+    },
+    {
+      "name": "ne-one-i1",
+      "match": {
+        "op": "ne",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "int": 1
+          }
+        ]
+      },
+      "replace": {
+        "op": "xor",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "int": 1
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "type-bits-at-most",
+          "bits": 1
+        }
+      ]
+    },
+    {
+      "name": "eq-zero-i1",
+      "match": {
+        "op": "eq",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "int": 0
+          }
+        ]
+      },
+      "replace": {
+        "op": "xor",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "int": 1
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "type-bits-at-most",
+          "bits": 1
+        }
+      ]
+    },
+    {
+      "name": "eq-one-i1",
+      "match": {
+        "op": "eq",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "int": 1
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      },
+      "where": [
+        {
+          "kind": "type-bits-at-most",
+          "bits": 1
+        }
+      ]
+    }
+  ]
+}

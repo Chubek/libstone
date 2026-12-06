@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "id": "legalize-types",
+  "kind": "LegalizeTypes",
+  "input": "selected-hir",
+  "output": "legalized-hir",
+  "summary": "Project narrow integers to the i64 MachineIR carrier with explicit extensions."
+}

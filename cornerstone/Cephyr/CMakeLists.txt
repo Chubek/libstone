@@ -198,6 +198,7 @@ set(cephyr_native "${cephyr_archon}/archon/irgen/native")
 set(cephyr_satie "${cephyr_vendor}/satie")
 add_library(cephyr_compiler SHARED
   src/main.cpp src/process.cpp src/config.cpp src/target.cpp src/host_target.cpp src/cache.cpp
+  src/environment.cpp
   src/preprocess.cpp src/parser.cpp src/syntax.cpp src/interface.cpp src/semantics.cpp src/lower.cpp
   src/lower_globals.cpp src/lower_expr.cpp src/lower_stmt.cpp src/mir_bridge.cpp src/backend.cpp src/sdk.cpp
   src/embedding.cpp src/moonstone_tools.cpp src/qml_rewrite.cpp src/blackstone_opt.cpp
@@ -291,6 +292,49 @@ set(cephyr_data_dir "${CMAKE_INSTALL_DATADIR}/cephyr")
 install(FILES "${cephyr_c11_schema}" DESTINATION "${cephyr_data_dir}/contracts")
 include(cmake/NativePackages.cmake)
 include(cmake/NativeTools.cmake)
+
+# Cephyr HIR: target-independent typed SSA, analyses, rewrites, scheduling and
+# Archon MachineIR v1 lowering. The catalogs are data; the executable reads
+# them from the installed/source hir/ directory.
+add_library(cephyr_hir STATIC
+  hir/src/HIR.cpp hir/src/Verify.cpp hir/src/Analysis.cpp hir/src/Catalog.cpp
+  hir/src/Rewrite.cpp hir/src/Schedule.cpp hir/src/Lower.cpp hir/src/Pipeline.cpp
+  src/mir_verify.c "${cephyr_native}/MIRText.c" "${cephyr_native}/NativeVerify.c"
+  "${cephyr_native}/Legalizer.c")
+set_target_properties(cephyr_hir PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_compile_features(cephyr_hir PUBLIC cxx_std_20)
+target_include_directories(cephyr_hir PUBLIC
+  "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/hir/include>"
+  "$<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>")
+target_include_directories(cephyr_hir PRIVATE
+  "${CMAKE_CURRENT_SOURCE_DIR}/src" "${cephyr_native}" "${cephyr_packages}/AMD64")
+target_include_directories(cephyr_hir SYSTEM PRIVATE "${CEPHYR_JSON_INCLUDE_DIR}")
+target_compile_definitions(cephyr_hir PRIVATE
+  AN_GENERIC_MIR_VERIFY=1 CEPHYR_HIR_HAVE_MIR_VERIFY=1)
+target_link_libraries(cephyr_hir PUBLIC cephyr_diagnostics)
+add_dependencies(cephyr_hir cephyr_backend_AMD64)
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(cephyr_hir PRIVATE -Wall -Wextra)
+endif()
+
+add_executable(cephyr-hir hir/tools/hir_cli.cpp)
+target_link_libraries(cephyr-hir PRIVATE cephyr_hir)
+target_compile_features(cephyr-hir PRIVATE cxx_std_20)
+target_compile_definitions(cephyr-hir PRIVATE
+  CEPHYR_HIR_CATALOG_DIR="${CMAKE_INSTALL_FULL_DATADIR}/cephyr/hir"
+  CEPHYR_HIR_SOURCE_CATALOG_DIR="${CMAKE_CURRENT_SOURCE_DIR}/hir")
+install(TARGETS cephyr-hir RUNTIME DESTINATION "${CMAKE_INSTALL_BINDIR}")
+install(FILES hir/include/cephyr/hir/HIR.hpp hir/include/cephyr/hir/Verify.hpp
+  hir/include/cephyr/hir/Analysis.hpp hir/include/cephyr/hir/Catalog.hpp
+  hir/include/cephyr/hir/Rewrite.hpp hir/include/cephyr/hir/Schedule.hpp
+  hir/include/cephyr/hir/Lower.hpp hir/include/cephyr/hir/Pipeline.hpp
+  DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/cephyr/hir")
+install(DIRECTORY hir/ DESTINATION "${cephyr_data_dir}/hir"
+  FILES_MATCHING PATTERN "*.hirpass" PATTERN "*.hiranalyze" PATTERN "*.hirlower"
+  PATTERN "*.hir" PATTERN "*.md" PATTERN "*.qs" PATTERN "*.lang" PATTERN "*.py")
+install(FILES HIR.qs DESTINATION "${cephyr_data_dir}/hir")
+install(DIRECTORY hir/tests/fixtures DESTINATION "${cephyr_data_dir}/hir/tests"
+  FILES_MATCHING PATTERN "*.hir")
 file(RELATIVE_PATH cephyr_lib_relative_resources
   "${CMAKE_INSTALL_FULL_LIBDIR}" "${CMAKE_INSTALL_FULL_DATADIR}/cephyr")
 file(RELATIVE_PATH cephyr_lib_relative_archon
@@ -348,7 +392,7 @@ install(FILES Cephyr.toml README.md C11.md EMBEDDING.md SDK.md
 install(FILES MOONSTONE.md MOONSTONE_ANALYSIS.md DESTINATION "${cephyr_data_dir}" OPTIONAL)
 install(FILES extension/README.md extension/CONFIGURATION.md DESTINATION "${cephyr_data_dir}/extension")
 install(FILES docs/moonstone-tools.md docs/NATIVE_FP_WIRING.md docs/FactIR.md docs/SandSLAB.md
-  docs/MIRModel.md docs/C11_ATOMICS.md docs/C11_VLA.md
+  docs/MIRModel.md docs/HIR.md docs/C11_ATOMICS.md docs/C11_VLA.md docs/ENVIRONMENT.md
   DESTINATION "${cephyr_data_dir}/docs")
 install(FILES mir/README.md DESTINATION "${cephyr_data_dir}/mir")
 install(FILES examples/sdk_desugar.c DESTINATION "${cephyr_data_dir}/examples")
@@ -359,6 +403,16 @@ if(CEPHYR_BUILD_TESTS)
   add_executable(cephyr-diagnostics-test tests/diagnostics.cpp)
   target_link_libraries(cephyr-diagnostics-test PRIVATE cephyr_diagnostics)
   add_test(NAME cephyr.diagnostics COMMAND cephyr-diagnostics-test)
+  add_test(NAME cephyr.hir COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/hir/tests/test_hir.py")
+  set_tests_properties(cephyr.hir PROPERTIES
+    ENVIRONMENT "CEPHYR_HIR=$<TARGET_FILE:cephyr-hir>" TIMEOUT 120)
+  add_test(NAME cephyr.hir-catalog COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/hir/tests/test_catalog.py")
+  set_tests_properties(cephyr.hir-catalog PROPERTIES TIMEOUT 60)
+  add_test(NAME cephyr.hir-qsynth COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/hir/tests/test_qsynth_probe.py")
+  set_tests_properties(cephyr.hir-qsynth PROPERTIES TIMEOUT 300)
   add_executable(cephyr-preprocess-test tests/preprocess.cpp src/preprocess.cpp)
   target_link_libraries(cephyr-preprocess-test PRIVATE cephyr_diagnostics cephyr_ucpp)
   add_test(NAME cephyr.preprocess COMMAND cephyr-preprocess-test)
@@ -375,7 +429,8 @@ if(CEPHYR_BUILD_TESTS)
   target_link_libraries(cephyr-cache-test PRIVATE cephyr_diagnostics)
   add_test(NAME cephyr.cache COMMAND cephyr-cache-test)
   add_executable(cephyr-host-target-test
-    tests/host_target.cpp src/host_target.cpp src/target.cpp src/process.cpp src/config.cpp)
+    tests/host_target.cpp src/host_target.cpp src/target.cpp src/process.cpp src/config.cpp
+    src/environment.cpp)
   add_dependencies(cephyr-host-target-test cephyr_mir_assets)
   target_include_directories(cephyr-host-target-test PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
   target_link_libraries(cephyr-host-target-test PRIVATE
@@ -420,6 +475,9 @@ if(CEPHYR_BUILD_TESTS)
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_profiles.py" "$<TARGET_FILE:cephyr>"
     ${cephyr_profile_test_args})
   set_tests_properties(cephyr.profiles PROPERTIES TIMEOUT 120)
+  add_test(NAME cephyr.environment COMMAND "${Python3_EXECUTABLE}" -B
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_cephyr_environment.py" "$<TARGET_FILE:cephyr>")
+  set_tests_properties(cephyr.environment PROPERTIES TIMEOUT 120)
   if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
     foreach(test IN ITEMS cephyr-diagnostics-test cephyr-preprocess-test cephyr-cache-test cephyr-host-target-test)
       target_compile_options(${test} PRIVATE -UNDEBUG)

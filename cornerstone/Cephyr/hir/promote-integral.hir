@@ -1,0 +1,14 @@
+hir 1
+module 1 0
+# Integral promotion example: narrow signed parameters are canonicalised at the
+# HIR boundary, widened with explicit sext operations, and return to i32 before
+# the select. This file is an executable example, not a catalog entry.
+function @promote i32 (i8 %a, i16 %b, i32 %c) {
+entry:
+  %a16: i16 = sext %a
+  %sum: i16 = add %a16, %b
+  %wide: i32 = sext %sum
+  %cmp: i1 = slt %wide, %c
+  %sel: i32 = select %cmp, %wide, %c
+  ret %sel
+}

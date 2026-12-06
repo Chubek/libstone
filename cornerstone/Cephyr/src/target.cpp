@@ -293,6 +293,38 @@ bool required_array(const kaguya::LuaRef &object, const char *name,
     return true;
 }
 
+bool optional_string(const kaguya::LuaRef &object, const char *name,
+                     std::optional<std::string> &result, std::string &reason) {
+    auto value = object.getField(name);
+    if (value.type() == LUA_TNIL)
+        return true;
+    if (!value.isType<std::string>()) {
+        reason = std::string("target setting '") + name + "' must be a string";
+        return false;
+    }
+    std::string text = value.get<std::string>();
+    if (!valid_setting_string(text)) {
+        reason = std::string("target setting '") + name +
+                 "' is empty, too long, or contains control characters";
+        return false;
+    }
+    result = std::move(text);
+    return true;
+}
+
+bool optional_bool(const kaguya::LuaRef &object, const char *name,
+                   std::optional<bool> &result, std::string &reason) {
+    auto value = object.getField(name);
+    if (value.type() == LUA_TNIL)
+        return true;
+    if (!value.isType<bool>()) {
+        reason = std::string("target setting '") + name + "' must be a boolean";
+        return false;
+    }
+    result = value.get<bool>();
+    return true;
+}
+
 std::optional<Target> parse_target(const kaguya::LuaRef &object,
                                    const std::string &requested,
                                    const std::filesystem::path &script,
@@ -302,6 +334,8 @@ std::optional<Target> parse_target(const kaguya::LuaRef &object,
         "triple",       "architecture", "abi",          "os",
         "specification", "assembler",    "linker",       "archiver",
         "assemble_flags", "link_flags",
+        "environment",  "hosted",       "stdlib",       "startup",
+        "libraries",    "include_mode",
     };
     if (!object.isType<kaguya::LuaTable>()) {
         reason = "target script must return a table";
@@ -325,6 +359,67 @@ std::optional<Target> parse_target(const kaguya::LuaRef &object,
                         reason) ||
         !required_array(object, "link_flags", true, target.link_flags, reason))
         return std::nullopt;
+
+    std::optional<std::string> environment_mode_name;
+    std::optional<std::string> stdlib;
+    std::optional<std::string> include_mode;
+    std::optional<bool> hosted;
+    std::optional<bool> startup;
+    std::optional<bool> libraries;
+    if (!optional_string(object, "environment", environment_mode_name, reason) ||
+        !optional_bool(object, "hosted", hosted, reason) ||
+        !optional_string(object, "stdlib", stdlib, reason) ||
+        !optional_bool(object, "startup", startup, reason) ||
+        !optional_bool(object, "libraries", libraries, reason) ||
+        !optional_string(object, "include_mode", include_mode, reason))
+        return std::nullopt;
+
+    const auto select_mode = [&](EnvironmentMode mode,
+                                 std::string_view spelling) {
+        if (target.environment.mode && *target.environment.mode != mode) {
+            reason = "target settings select contradictory environments '" +
+                     std::string(environment_name(*target.environment.mode)) +
+                     "' and '" + std::string(spelling) + "'";
+            return false;
+        }
+        target.environment.mode = mode;
+        return true;
+    };
+    if (environment_mode_name) {
+        const auto mode = parse_environment_mode(*environment_mode_name);
+        if (!mode) {
+            reason = "target setting 'environment' must be 'hosted' or 'freestanding'";
+            return std::nullopt;
+        }
+        if (!select_mode(*mode, *environment_mode_name))
+            return std::nullopt;
+    }
+    if (hosted) {
+        if (!select_mode(*hosted ? EnvironmentMode::hosted
+                                 : EnvironmentMode::freestanding,
+                         *hosted ? "hosted" : "freestanding"))
+            return std::nullopt;
+    }
+    if (stdlib) {
+        if (*stdlib != "cephyr" && *stdlib != "system" && *stdlib != "none") {
+            reason = "target setting 'stdlib' must be 'cephyr', 'system', or 'none'";
+            return std::nullopt;
+        }
+        target.environment.stdlib = std::move(*stdlib);
+    }
+    if (startup)
+        target.environment.startup = *startup;
+    if (libraries)
+        target.environment.libraries = *libraries;
+    if (include_mode) {
+        const auto include = parse_environment_include(*include_mode);
+        if (!include) {
+            reason = "target setting 'include_mode' must be 'default', "
+                     "'freestanding', or 'none'";
+            return std::nullopt;
+        }
+        target.environment.include = *include;
+    }
 
     if (!valid_triple(target.triple)) {
         reason = "target script returned an invalid target triple";

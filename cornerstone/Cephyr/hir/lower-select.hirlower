@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "id": "lower-select",
+  "kind": "LowerSelect",
+  "input": "scheduled-hir",
+  "output": "selected-hir",
+  "summary": "Lower select to branchless integer arithmetic before MachineIR emission."
+}

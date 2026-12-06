@@ -522,7 +522,8 @@ bool read_flags(Config &config, const toml_table_t *table,
 
 bool read_preprocess(Config &config, const toml_table_t *table,
                      const std::filesystem::path &base,
-                     const SourceMap &source, Diagnostics &diagnostics) {
+                     const SourceMap &source, Diagnostics &diagnostics,
+                     std::optional<bool> &hosted_override) {
     bool valid = known_keys(
         table,
         {"include_dirs", "system_include_dirs", "forced_includes", "defines",
@@ -603,7 +604,196 @@ bool read_preprocess(Config &config, const toml_table_t *table,
         config.preprocess.line_markers = *value;
     if (auto value = bool_value(table, "hosted", "preprocess", source,
                                 diagnostics, valid))
-        config.preprocess.hosted = *value;
+        hosted_override = *value;
+    return valid;
+}
+
+bool merge_environment_layer(EnvironmentLayer &destination,
+                             const EnvironmentLayer &source,
+                             std::string_view section, const SourceMap &where,
+                             Diagnostics &diagnostics) {
+    bool valid = true;
+    const auto conflict = [&](std::string_view what) {
+        error(diagnostics, where, "cephyr.environment.conflict",
+              "conflicting environment settings for " + std::string(what),
+              section, {});
+        valid = false;
+    };
+    if (source.mode) {
+        if (destination.mode && *destination.mode != *source.mode)
+            conflict("the translation environment");
+        else
+            destination.mode = source.mode;
+    }
+    if (source.stdlib) {
+        if (destination.stdlib && *destination.stdlib != *source.stdlib)
+            conflict("stdlib");
+        else
+            destination.stdlib = source.stdlib;
+    }
+    if (source.startup) {
+        if (destination.startup && *destination.startup != *source.startup)
+            conflict("startup");
+        else
+            destination.startup = source.startup;
+    }
+    if (source.libraries) {
+        if (destination.libraries && *destination.libraries != *source.libraries)
+            conflict("libraries");
+        else
+            destination.libraries = source.libraries;
+    }
+    if (source.include) {
+        if (destination.include && *destination.include != *source.include)
+            conflict("include_mode");
+        else
+            destination.include = source.include;
+    }
+    return valid;
+}
+
+bool read_environment(EnvironmentLayer &layer, const toml_table_t *table,
+                      std::string_view section, const SourceMap &source,
+                      Diagnostics &diagnostics) {
+    bool valid = known_keys(table,
+                            {"environment", "mode", "hosted", "stdlib",
+                             "startup", "libraries", "include_mode"},
+                            section, source, diagnostics);
+    const auto named = [&](std::string_view key) {
+        const auto value = string_value(table, key, section, source,
+                                        diagnostics, valid);
+        if (!value)
+            return std::optional<EnvironmentMode>{};
+        const auto mode = parse_environment_mode(*value);
+        if (!mode) {
+            error(diagnostics, source, "cephyr.config.value",
+                  "configuration key '" + std::string(section) + "." +
+                      std::string(key) +
+                      "' must be 'hosted' or 'freestanding'",
+                  section, key);
+            valid = false;
+            return std::optional<EnvironmentMode>{};
+        }
+        return mode;
+    };
+
+    const auto environment = named("environment");
+    const auto mode = named("mode");
+    std::optional<EnvironmentMode> selected;
+    const auto choose = [&](EnvironmentMode value, std::string_view key) {
+        if (selected && *selected != value) {
+            error(diagnostics, source, "cephyr.environment.conflict",
+                  "configuration keys in '" + std::string(section) +
+                      "' select contradictory environments ('" +
+                      environment_name(*selected) + "' and '" +
+                      environment_name(value) + "')",
+                  section, key);
+            valid = false;
+            return;
+        }
+        selected = value;
+    };
+    if (environment)
+        choose(*environment, "environment");
+    if (mode)
+        choose(*mode, "mode");
+    if (const auto hosted = bool_value(table, "hosted", section, source,
+                                       diagnostics, valid))
+        choose(*hosted ? EnvironmentMode::hosted
+                       : EnvironmentMode::freestanding,
+               "hosted");
+    if (selected)
+        layer.mode = *selected;
+
+    if (const auto value = string_value(table, "stdlib", section, source,
+                                        diagnostics, valid)) {
+        if (*value != "cephyr" && *value != "system" && *value != "none") {
+            error(diagnostics, source, "cephyr.config.value",
+                  "configuration key '" + std::string(section) +
+                      ".stdlib' must be 'cephyr', 'system', or 'none'",
+                  section, "stdlib");
+            valid = false;
+        } else {
+            layer.stdlib = *value;
+        }
+    }
+    if (const auto value = bool_value(table, "startup", section, source,
+                                      diagnostics, valid))
+        layer.startup = *value;
+    if (const auto value = bool_value(table, "libraries", section, source,
+                                      diagnostics, valid))
+        layer.libraries = *value;
+    if (const auto value = string_value(table, "include_mode", section, source,
+                                        diagnostics, valid)) {
+        const auto include = parse_environment_include(*value);
+        if (!include) {
+            error(diagnostics, source, "cephyr.config.value",
+                  "configuration key '" + std::string(section) +
+                      ".include_mode' must be 'default', 'freestanding', or 'none'",
+                  section, "include_mode");
+            valid = false;
+        } else {
+            layer.include = *include;
+        }
+    }
+    return valid;
+}
+
+bool valid_triple_key(std::string_view value) {
+    if (value.empty() || value.size() > 128)
+        return false;
+    unsigned components = 1;
+    std::size_t start = 0;
+    for (std::size_t index = 0; index <= value.size(); ++index) {
+        if (index != value.size() && value[index] != '-') {
+            const unsigned char character =
+                static_cast<unsigned char>(value[index]);
+            if (!std::isalnum(character) && character != '_' &&
+                character != '.' && character != '+')
+                return false;
+            continue;
+        }
+        const std::string_view component = value.substr(start, index - start);
+        if (component.empty() || component == "." || component == ".." ||
+            !std::isalnum(static_cast<unsigned char>(component.front())) ||
+            !std::isalnum(static_cast<unsigned char>(component.back())))
+            return false;
+        if (index != value.size()) {
+            ++components;
+            start = index + 1;
+        }
+    }
+    return components >= 3 && components <= 4;
+}
+
+bool read_triples(Config &config, const toml_table_t *table,
+                  const SourceMap &source, Diagnostics &diagnostics) {
+    bool valid = true;
+    for (int index = 0; const char *name = toml_key_in(table, index); ++index) {
+        const std::string triple(name);
+        const std::string section = "triples.\"" + triple + "\"";
+        if (!valid_triple_key(triple)) {
+            error(diagnostics, source, "cephyr.config.value",
+                  "triple key '" + triple +
+                      "' must be a 3- or 4-component target triple containing "
+                      "only letters, digits, '.', '_', '+', and '-'",
+                  "triples", triple);
+            valid = false;
+            continue;
+        }
+        const auto *entry = toml_table_in(table, name);
+        if (!entry) {
+            error(diagnostics, source, "cephyr.config.type",
+                  "configuration key '" + section + "' must be a table",
+                  "triples", triple);
+            valid = false;
+            continue;
+        }
+        EnvironmentLayer layer;
+        valid = read_environment(layer, entry, section, source, diagnostics) &&
+                valid;
+        config.triple_environments.insert_or_assign(triple, std::move(layer));
+    }
     return valid;
 }
 
@@ -1014,9 +1204,12 @@ bool load_config(Config &config, const std::filesystem::path &path,
         root.get(),
         {"target", "profile", "representation", "assembler_style", "stdlib",
          "cache_enabled", "static_link", "paths", "tools", "flags",
-         "preprocess", "extensions", "qml", "profiles", "moonstone", "factir", "mir", "blackstone", "sandslab"},
+         "preprocess", "extensions", "qml", "profiles", "moonstone", "factir", "mir", "blackstone", "sandslab",
+         "environment", "triples"},
         {}, source, diagnostics);
     Config candidate = config;
+    EnvironmentLayer environment;
+    std::optional<bool> legacy_hosted;
 
     if (auto value =
             string_value(root.get(), "target", {}, source, diagnostics, valid))
@@ -1034,8 +1227,10 @@ bool load_config(Config &config, const std::filesystem::path &path,
                                   diagnostics, valid))
         candidate.assembler_style = std::move(*value);
     if (auto value =
-            string_value(root.get(), "stdlib", {}, source, diagnostics, valid))
-        candidate.stdlib = std::move(*value);
+            string_value(root.get(), "stdlib", {}, source, diagnostics, valid)) {
+        candidate.stdlib = *value;
+        environment.stdlib = *value;
+    }
     if (auto value = bool_value(root.get(), "cache_enabled", {}, source,
                                 diagnostics, valid))
         candidate.cache_enabled = *value;
@@ -1062,8 +1257,51 @@ bool load_config(Config &config, const std::filesystem::path &path,
 
     if (toml_table_t *table =
             table_value(root.get(), "preprocess", source, diagnostics, valid))
-        valid =
-            read_preprocess(candidate, table, base, source, diagnostics) && valid;
+        valid = read_preprocess(candidate, table, base, source, diagnostics,
+                                legacy_hosted) && valid;
+
+    // The legacy [preprocess] hosted switch is an alias for the global
+    // environment mode. Merge it with [environment] so contradictory settings
+    // in the same file are rejected instead of one silently winning.
+    if (legacy_hosted) {
+        EnvironmentLayer legacy;
+        legacy.mode = *legacy_hosted ? EnvironmentMode::hosted
+                                     : EnvironmentMode::freestanding;
+        valid = merge_environment_layer(environment, legacy, "preprocess", source,
+                                        diagnostics) && valid;
+    }
+    if (has(root.get(), "environment")) {
+        if (auto *table = toml_table_in(root.get(), "environment")) {
+            EnvironmentLayer named;
+            valid = read_environment(named, table, "environment", source,
+                                     diagnostics) && valid;
+            valid = merge_environment_layer(environment, named, "environment",
+                                            source, diagnostics) && valid;
+        } else {
+            const auto value = string_value(root.get(), "environment", {},
+                                            source, diagnostics, valid);
+            if (value) {
+                const auto mode = parse_environment_mode(*value);
+                if (!mode) {
+                    error(diagnostics, source, "cephyr.config.value",
+                          "configuration key 'environment' must be 'hosted' "
+                          "or 'freestanding', or a table",
+                          {}, "environment");
+                    valid = false;
+                } else {
+                    EnvironmentLayer named;
+                    named.mode = *mode;
+                    valid = merge_environment_layer(environment, named,
+                                                    "environment", source,
+                                                    diagnostics) && valid;
+                }
+            }
+        }
+    }
+    candidate.environment_selection = environment;
+
+    if (auto *table = table_value(root.get(), "triples", source, diagnostics, valid))
+        valid = read_triples(candidate, table, source, diagnostics) && valid;
 
     if (auto *table = table_value(root.get(), "extensions", source, diagnostics, valid))
         valid = read_extensions(candidate.extensions, table, base, source, diagnostics) && valid;
@@ -1079,6 +1317,13 @@ bool load_config(Config &config, const std::filesystem::path &path,
     if (pipeline.sandslab) candidate.sandslab = *pipeline.sandslab;
     if (auto *table = table_value(root.get(), "profiles", source, diagnostics, valid))
         valid = read_profiles(candidate, table, base, source, diagnostics) && valid;
+
+    // The final value depends on the resolved target triple and is set by the
+    // driver after load_target; this keeps the field coherent for callers that
+    // inspect Config before an environment is resolved.
+    candidate.preprocess.hosted =
+        candidate.environment_selection.mode.value_or(EnvironmentMode::hosted) ==
+        EnvironmentMode::hosted;
 
     valid = validate_config(candidate, source, diagnostics) && valid;
     if (!valid)

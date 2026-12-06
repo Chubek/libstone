@@ -1,0 +1,810 @@
+{
+  "version": 1,
+  "id": "canonicalize-identities",
+  "summary": "Local identities over wrapping integer arithmetic, bitwise operations, shifts, comparisons and select.",
+  "phase": "canonicalize",
+  "min_opt": 1,
+  "rules": [
+    {
+      "name": "add-zero-rhs",
+      "match": {
+        "op": "add",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "int": 0
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    },
+    {
+      "name": "add-zero-lhs",
+      "match": {
+        "op": "add",
+        "args": [
+          {
+            "int": 0
+          },
+          {
+            "bind": "$x"
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    },
+    {
+      "name": "sub-zero-rhs",
+      "match": {
+        "op": "sub",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "int": 0
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    },
+    {
+      "name": "sub-zero-lhs",
+      "match": {
+        "op": "sub",
+        "args": [
+          {
+            "int": 0
+          },
+          {
+            "bind": "$x"
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    },
+    {
+      "name": "or-zero-rhs",
+      "match": {
+        "op": "or",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "int": 0
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    },
+    {
+      "name": "or-zero-lhs",
+      "match": {
+        "op": "or",
+        "args": [
+          {
+            "int": 0
+          },
+          {
+            "bind": "$x"
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    },
+    {
+      "name": "xor-zero-rhs",
+      "match": {
+        "op": "xor",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "int": 0
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    },
+    {
+      "name": "xor-zero-lhs",
+      "match": {
+        "op": "xor",
+        "args": [
+          {
+            "int": 0
+          },
+          {
+            "bind": "$x"
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    },
+    {
+      "name": "sub-self",
+      "match": {
+        "op": "sub",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "bind": "$y"
+          }
+        ]
+      },
+      "replace": {
+        "int": 0
+      },
+      "where": [
+        {
+          "kind": "same",
+          "var": "$x",
+          "other": "$y"
+        }
+      ]
+    },
+    {
+      "name": "mul-one-rhs",
+      "match": {
+        "op": "mul",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "int": 1
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    },
+    {
+      "name": "mul-one-lhs",
+      "match": {
+        "op": "mul",
+        "args": [
+          {
+            "int": 1
+          },
+          {
+            "bind": "$x"
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    },
+    {
+      "name": "and-allones-rhs",
+      "match": {
+        "op": "and",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "all_ones": true
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    },
+    {
+      "name": "and-allones-lhs",
+      "match": {
+        "op": "and",
+        "args": [
+          {
+            "all_ones": true
+          },
+          {
+            "bind": "$x"
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    },
+    {
+      "name": "and-self",
+      "match": {
+        "op": "and",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "bind": "$y"
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      },
+      "where": [
+        {
+          "kind": "same",
+          "var": "$x",
+          "other": "$y"
+        }
+      ]
+    },
+    {
+      "name": "or-allones-rhs",
+      "match": {
+        "op": "or",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "all_ones": true
+          }
+        ]
+      },
+      "replace": {
+        "all_ones": true
+      }
+    },
+    {
+      "name": "or-allones-lhs",
+      "match": {
+        "op": "or",
+        "args": [
+          {
+            "all_ones": true
+          },
+          {
+            "bind": "$x"
+          }
+        ]
+      },
+      "replace": {
+        "all_ones": true
+      }
+    },
+    {
+      "name": "or-self",
+      "match": {
+        "op": "or",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "bind": "$y"
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      },
+      "where": [
+        {
+          "kind": "same",
+          "var": "$x",
+          "other": "$y"
+        }
+      ]
+    },
+    {
+      "name": "xor-self",
+      "match": {
+        "op": "xor",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "bind": "$y"
+          }
+        ]
+      },
+      "replace": {
+        "int": 0
+      },
+      "where": [
+        {
+          "kind": "same",
+          "var": "$x",
+          "other": "$y"
+        }
+      ]
+    },
+    {
+      "name": "shl-zero",
+      "match": {
+        "op": "shl",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "int": 0
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    },
+    {
+      "name": "lshr-zero",
+      "match": {
+        "op": "lshr",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "int": 0
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    },
+    {
+      "name": "ashr-zero",
+      "match": {
+        "op": "ashr",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "int": 0
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    },
+    {
+      "name": "divs-one",
+      "match": {
+        "op": "div.s",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "int": 1
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    },
+    {
+      "name": "divu-one",
+      "match": {
+        "op": "div.u",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "int": 1
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    },
+    {
+      "name": "rems-one",
+      "match": {
+        "op": "rem.s",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "int": 1
+          }
+        ]
+      },
+      "replace": {
+        "int": 0
+      }
+    },
+    {
+      "name": "remu-one",
+      "match": {
+        "op": "rem.u",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "int": 1
+          }
+        ]
+      },
+      "replace": {
+        "int": 0
+      }
+    },
+    {
+      "name": "eq-self",
+      "match": {
+        "op": "eq",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "bind": "$y"
+          }
+        ]
+      },
+      "replace": {
+        "int": 1
+      },
+      "where": [
+        {
+          "kind": "same",
+          "var": "$x",
+          "other": "$y"
+        }
+      ]
+    },
+    {
+      "name": "ne-self",
+      "match": {
+        "op": "ne",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "bind": "$y"
+          }
+        ]
+      },
+      "replace": {
+        "int": 0
+      },
+      "where": [
+        {
+          "kind": "same",
+          "var": "$x",
+          "other": "$y"
+        }
+      ]
+    },
+    {
+      "name": "slt-self",
+      "match": {
+        "op": "slt",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "bind": "$y"
+          }
+        ]
+      },
+      "replace": {
+        "int": 0
+      },
+      "where": [
+        {
+          "kind": "same",
+          "var": "$x",
+          "other": "$y"
+        }
+      ]
+    },
+    {
+      "name": "sle-self",
+      "match": {
+        "op": "sle",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "bind": "$y"
+          }
+        ]
+      },
+      "replace": {
+        "int": 1
+      },
+      "where": [
+        {
+          "kind": "same",
+          "var": "$x",
+          "other": "$y"
+        }
+      ]
+    },
+    {
+      "name": "ult-self",
+      "match": {
+        "op": "ult",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "bind": "$y"
+          }
+        ]
+      },
+      "replace": {
+        "int": 0
+      },
+      "where": [
+        {
+          "kind": "same",
+          "var": "$x",
+          "other": "$y"
+        }
+      ]
+    },
+    {
+      "name": "ule-self",
+      "match": {
+        "op": "ule",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "bind": "$y"
+          }
+        ]
+      },
+      "replace": {
+        "int": 1
+      },
+      "where": [
+        {
+          "kind": "same",
+          "var": "$x",
+          "other": "$y"
+        }
+      ]
+    },
+    {
+      "name": "select-true",
+      "match": {
+        "op": "select",
+        "args": [
+          {
+            "int": 1
+          },
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$a"
+      }
+    },
+    {
+      "name": "select-false",
+      "match": {
+        "op": "select",
+        "args": [
+          {
+            "int": 0
+          },
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$b"
+      }
+    },
+    {
+      "name": "select-same",
+      "match": {
+        "op": "select",
+        "args": [
+          {
+            "bind": "$c"
+          },
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$a"
+      },
+      "where": [
+        {
+          "kind": "same",
+          "var": "$a",
+          "other": "$b"
+        }
+      ]
+    },
+    {
+      "name": "copy",
+      "match": {
+        "op": "copy",
+        "args": [
+          {
+            "bind": "$x"
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    },
+    {
+      "name": "double-not",
+      "match": {
+        "op": "xor",
+        "args": [
+          {
+            "op": "xor",
+            "args": [
+              {
+                "bind": "$x"
+              },
+              {
+                "all_ones": true
+              }
+            ]
+          },
+          {
+            "all_ones": true
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    },
+    {
+      "name": "and-or-all-ones",
+      "match": {
+        "op": "and",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "bind": "$y"
+              },
+              {
+                "all_ones": true
+              }
+            ]
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    },
+    {
+      "name": "or-and-zero",
+      "match": {
+        "op": "or",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "op": "and",
+            "args": [
+              {
+                "bind": "$y"
+              },
+              {
+                "int": 0
+              }
+            ]
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    },
+    {
+      "name": "rems-self",
+      "match": {
+        "op": "rem.s",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "bind": "$y"
+          }
+        ]
+      },
+      "replace": {
+        "int": 0
+      },
+      "where": [
+        {
+          "kind": "same",
+          "var": "$x",
+          "other": "$y"
+        }
+      ]
+    },
+    {
+      "name": "remu-self",
+      "match": {
+        "op": "rem.u",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "bind": "$y"
+          }
+        ]
+      },
+      "replace": {
+        "int": 0
+      },
+      "where": [
+        {
+          "kind": "same",
+          "var": "$x",
+          "other": "$y"
+        }
+      ]
+    }
+  ]
+}

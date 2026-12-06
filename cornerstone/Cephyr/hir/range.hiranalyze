@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "id": "range",
+  "kind": "range",
+  "summary": "Unsigned interval facts for integer values."
+}

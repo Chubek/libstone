@@ -1,0 +1,14 @@
+hir 1
+module 1 0
+function @sum_to i64 (i64 %n) {
+entry:
+  %zero: i64 = const 0
+  %one: i64 = const 1
+  br loop(%zero, %zero)
+loop(i64 %i0, i64 %acc0):
+  %next: i64 = add %i0, %one
+  %done: i1 = eq %next, %n
+  cbr %done, done(%next, %acc0), loop(%next, %acc0)
+done(i64 %i1, i64 %acc1):
+  ret %acc1
+}

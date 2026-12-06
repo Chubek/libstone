@@ -1,0 +1,169 @@
+{
+  "version": 1,
+  "id": "strength-reduce",
+  "summary": "Replace multiplication, unsigned division and unsigned remainder by powers of two with shifts and masks.",
+  "phase": "strength",
+  "min_opt": 1,
+  "rules": [
+    {
+      "name": "mul-pow2-rhs",
+      "match": {
+        "op": "mul",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "bind": "$k"
+          }
+        ]
+      },
+      "replace": {
+        "op": "shl",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "log2": "$k"
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-pow2",
+          "var": "$k"
+        }
+      ]
+    },
+    {
+      "name": "mul-pow2-lhs",
+      "match": {
+        "op": "mul",
+        "args": [
+          {
+            "bind": "$k"
+          },
+          {
+            "bind": "$x"
+          }
+        ]
+      },
+      "replace": {
+        "op": "shl",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "log2": "$k"
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-pow2",
+          "var": "$k"
+        }
+      ]
+    },
+    {
+      "name": "udiv-pow2",
+      "match": {
+        "op": "div.u",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "bind": "$k"
+          }
+        ]
+      },
+      "replace": {
+        "op": "lshr",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "log2": "$k"
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-pow2",
+          "var": "$k"
+        }
+      ]
+    },
+    {
+      "name": "urem-pow2",
+      "match": {
+        "op": "rem.u",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "bind": "$k"
+          }
+        ]
+      },
+      "replace": {
+        "op": "and",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "mask": "$k"
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-pow2",
+          "var": "$k"
+        }
+      ]
+    },
+    {
+      "name": "add-self-shl",
+      "match": {
+        "op": "add",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "bind": "$y"
+          }
+        ]
+      },
+      "replace": {
+        "op": "shl",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "int": 1
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "same",
+          "var": "$x",
+          "other": "$y"
+        },
+        {
+          "kind": "type-bits-at-least",
+          "bits": 2
+        }
+      ]
+    }
+  ]
+}

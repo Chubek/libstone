@@ -1,0 +1,8 @@
+; QSynth language used by the Cephyr HIR conformance probe.
+; It is intentionally the 16-bit fragment of HIR's total word algebra:
+; wrapping arithmetic, logical shifts, unsigned division/remainder and
+; Boolean 0/1 results. The C++ HIR implementation is 64-bit; this probe is an
+; independent, much smaller oracle for the rewrite equations, not a second
+; implementation of HIR's type system or MachineIR lowering.
+(language
+  (use base bits))

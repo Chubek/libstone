@@ -1,0 +1,109 @@
+{
+  "version": 1,
+  "id": "boolean-absorption",
+  "summary": "Apply Boolean absorption laws to nested bitwise expressions.",
+  "phase": "algebraic",
+  "min_opt": 2,
+  "rules": [
+    {
+      "name": "and-absorption-rhs",
+      "match": {
+        "op": "and",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "op": "or",
+            "args": [
+              {
+                "bind": "$x"
+              },
+              {
+                "bind": "$y"
+              }
+            ]
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    },
+    {
+      "name": "and-absorption-lhs",
+      "match": {
+        "op": "and",
+        "args": [
+          {
+            "op": "or",
+            "args": [
+              {
+                "bind": "$x"
+              },
+              {
+                "bind": "$y"
+              }
+            ]
+          },
+          {
+            "bind": "$x"
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    },
+    {
+      "name": "or-absorption-rhs",
+      "match": {
+        "op": "or",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "op": "and",
+            "args": [
+              {
+                "bind": "$x"
+              },
+              {
+                "bind": "$y"
+              }
+            ]
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    },
+    {
+      "name": "or-absorption-lhs",
+      "match": {
+        "op": "or",
+        "args": [
+          {
+            "op": "and",
+            "args": [
+              {
+                "bind": "$x"
+              },
+              {
+                "bind": "$y"
+              }
+            ]
+          },
+          {
+            "bind": "$x"
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      }
+    }
+  ]
+}

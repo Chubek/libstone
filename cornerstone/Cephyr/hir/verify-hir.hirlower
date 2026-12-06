@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "id": "verify-hir",
+  "kind": "VerifyHIR",
+  "input": "hir",
+  "output": "verified-hir",
+  "summary": "Check SSA, types, dominance, terminators and CFG edge shape."
+}

@@ -18,6 +18,11 @@ freestanding objects only; none of its runtime libraries are linked.
 
 ## Implemented surface
 
+- A minimal freestanding header view at `freestanding/include`, containing
+  exactly the C11 §4p6 headers. It is selected by `include_mode =
+  "freestanding"` (the default for a freestanding environment); see
+  [environment selection](../docs/ENVIRONMENT.md). The hosted headers in
+  `include/` are not exposed by that view.
 - C11 scalar/type headers for the LP64 data model, with target-specific plain `char`,
   floating-point format limits in `<float.h>`, and the alternative spellings
   from `<iso646.h>`. A format reported by `<float.h>` is not a frontend

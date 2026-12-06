@@ -1,0 +1,111 @@
+{
+  "version": 1,
+  "id": "bitwise-reassociate",
+  "summary": "Combine adjacent constant masks in bitwise chains.",
+  "phase": "algebraic",
+  "min_opt": 2,
+  "rules": [
+    {
+      "name": "and-mask-combine",
+      "match": {
+        "op": "and",
+        "args": [
+          {
+            "op": "and",
+            "args": [
+              {
+                "bind": "$x"
+              },
+              {
+                "bind": "$m1"
+              }
+            ]
+          },
+          {
+            "bind": "$m2"
+          }
+        ]
+      },
+      "replace": {
+        "op": "and",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "fold": "and",
+            "args": [
+              {
+                "bind": "$m1"
+              },
+              {
+                "bind": "$m2"
+              }
+            ]
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$m1"
+        },
+        {
+          "kind": "is-constant",
+          "var": "$m2"
+        }
+      ]
+    },
+    {
+      "name": "or-mask-combine",
+      "match": {
+        "op": "or",
+        "args": [
+          {
+            "op": "or",
+            "args": [
+              {
+                "bind": "$x"
+              },
+              {
+                "bind": "$m1"
+              }
+            ]
+          },
+          {
+            "bind": "$m2"
+          }
+        ]
+      },
+      "replace": {
+        "op": "or",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "fold": "or",
+            "args": [
+              {
+                "bind": "$m1"
+              },
+              {
+                "bind": "$m2"
+              }
+            ]
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$m1"
+        },
+        {
+          "kind": "is-constant",
+          "var": "$m2"
+        }
+      ]
+    }
+  ]
+}

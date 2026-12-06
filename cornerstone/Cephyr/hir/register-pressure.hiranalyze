@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "id": "register-pressure",
+  "kind": "register-pressure",
+  "summary": "Peak live integer values per block and function."
+}

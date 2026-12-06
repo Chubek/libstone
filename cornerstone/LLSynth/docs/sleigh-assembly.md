@@ -33,7 +33,6 @@ return report;
 Both calls return a JSON string on success. A failure returns the empty string
 and sets the thread-local error; `std.Sleigh` reads it and throws `!Assemble`
 with the prefix `SLEIGH assembly: `. The C ABI functions are:
-
 ```c
 const char *llsynth_sleigh_assemble(const char *source, const char *filename,
                                     const char *include_paths,
@@ -49,6 +48,10 @@ const char *llsynth_sleigh_assemble_file(const char *path,
 `NAME=VALUE`, matching the parser API. `filename` is the SLEIGH source name used
 for include resolution and parse diagnostics; assembly diagnostics always use
 the synthetic name `input.s` because the API has no separate assembly filename.
+
+`std.Sleigh` exports `assemble`/`assembleFile`; `std.assembler` exports a
+different `assemble`. Import at least one of them qualified when a
+specification uses both libraries.
 
 ## Input grammar
 

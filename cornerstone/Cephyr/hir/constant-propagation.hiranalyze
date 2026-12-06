@@ -1,0 +1,6 @@
+{
+  "version": 1,
+  "id": "constant-propagation",
+  "kind": "constant-propagation",
+  "summary": "Sparse SSA constant propagation, including block-parameter joins."
+}

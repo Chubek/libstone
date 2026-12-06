@@ -1,0 +1,126 @@
+{
+  "version": 1,
+  "id": "select-canonicalize",
+  "summary": "Remove negated and redundant width-one conditions from select.",
+  "phase": "canonicalize",
+  "min_opt": 1,
+  "rules": [
+    {
+      "name": "select-not",
+      "match": {
+        "op": "select",
+        "args": [
+          {
+            "op": "eq",
+            "args": [
+              {
+                "bind": "$c"
+              },
+              {
+                "int": 0
+              }
+            ]
+          },
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "replace": {
+        "op": "select",
+        "args": [
+          {
+            "bind": "$c"
+          },
+          {
+            "bind": "$b"
+          },
+          {
+            "bind": "$a"
+          }
+        ]
+      }
+    },
+    {
+      "name": "select-ne-zero",
+      "match": {
+        "op": "select",
+        "args": [
+          {
+            "op": "ne",
+            "args": [
+              {
+                "bind": "$c"
+              },
+              {
+                "int": 0
+              }
+            ]
+          },
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "replace": {
+        "op": "select",
+        "args": [
+          {
+            "bind": "$c"
+          },
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      }
+    },
+    {
+      "name": "select-eq-one",
+      "match": {
+        "op": "select",
+        "args": [
+          {
+            "op": "eq",
+            "args": [
+              {
+                "bind": "$c"
+              },
+              {
+                "int": 1
+              }
+            ]
+          },
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      },
+      "replace": {
+        "op": "select",
+        "args": [
+          {
+            "bind": "$c"
+          },
+          {
+            "bind": "$a"
+          },
+          {
+            "bind": "$b"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "id": "rewrite-hir",
+  "kind": "RewriteHIR",
+  "input": "analyzed-hir",
+  "output": "rewritten-hir",
+  "summary": "Apply the selected high-level rewrite passes to a fixpoint."
+}

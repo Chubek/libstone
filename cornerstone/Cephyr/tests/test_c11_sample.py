@@ -193,8 +193,13 @@ def main() -> None:
             executable = work / triple
             subprocess.run([*command, "main.c", "definitions.o", "-o", executable],
                            cwd=work, env=env, check=True)
+            # The bundled header surface is a hosted runtime artifact. Opt into
+            # it explicitly: a freestanding environment only exposes the C11
+            # freestanding headers by default.
             subprocess.run(
-                [*command, "-ffreestanding", "-fsyntax-only", runtime_tests / "headers-cephyr.c"],
+                [*command, "-ffreestanding", "-isystem",
+                 runtime_tests.parent / "include", "-fsyntax-only",
+                 runtime_tests / "headers-cephyr.c"],
                 cwd=work, env=env, check=True,
             )
             runtime_programs = [

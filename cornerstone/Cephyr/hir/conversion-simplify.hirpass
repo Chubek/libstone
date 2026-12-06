@@ -1,0 +1,107 @@
+{
+  "version": 1,
+  "id": "conversion-simplify",
+  "summary": "Collapse redundant width conversions. The verifier checks that the outer conversion is legal.",
+  "phase": "cleanup",
+  "min_opt": 2,
+  "rules": [
+    {
+      "name": "trunc-zext-same",
+      "match": {
+        "op": "trunc",
+        "args": [
+          {
+            "op": "zext",
+            "args": [
+              {
+                "bind": "$x"
+              }
+            ]
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      },
+      "where": [
+        {
+          "kind": "same-type",
+          "var": "$x"
+        }
+      ]
+    },
+    {
+      "name": "trunc-sext-same",
+      "match": {
+        "op": "trunc",
+        "args": [
+          {
+            "op": "sext",
+            "args": [
+              {
+                "bind": "$x"
+              }
+            ]
+          }
+        ]
+      },
+      "replace": {
+        "bind": "$x"
+      },
+      "where": [
+        {
+          "kind": "same-type",
+          "var": "$x"
+        }
+      ]
+    },
+    {
+      "name": "zext-zext",
+      "match": {
+        "op": "zext",
+        "args": [
+          {
+            "op": "zext",
+            "args": [
+              {
+                "bind": "$x"
+              }
+            ]
+          }
+        ]
+      },
+      "replace": {
+        "op": "zext",
+        "args": [
+          {
+            "bind": "$x"
+          }
+        ]
+      }
+    },
+    {
+      "name": "sext-sext",
+      "match": {
+        "op": "sext",
+        "args": [
+          {
+            "op": "sext",
+            "args": [
+              {
+                "bind": "$x"
+              }
+            ]
+          }
+        ]
+      },
+      "replace": {
+        "op": "sext",
+        "args": [
+          {
+            "bind": "$x"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -226,28 +226,38 @@ Diagnostics::Diagnostics(bool warnings_as_errors)
     : warnings_as_errors_(warnings_as_errors) {}
 
 void Diagnostics::emit(Severity severity, std::string_view code, std::string_view message,
-                       Location where) {
-    entries_.push_back(
-        {std::string(code), std::string(message), std::move(where), severity});
+                       Location where, std::vector<Note> notes, std::optional<FixIt> fix) {
+    records_.push_back({std::string(code), std::string(message), std::move(where), severity,
+                        std::move(notes), std::move(fix)});
 }
 
 void Diagnostics::error(std::string_view code, std::string_view message, Location where) {
-    emit(Severity::Error, code, message, std::move(where));
+    emit(Severity::Error, code, message, std::move(where), {}, std::nullopt);
 }
 
 void Diagnostics::warning(std::string_view code, std::string_view message, Location where) {
-    emit(Severity::Warning, code, message, std::move(where));
+    emit(Severity::Warning, code, message, std::move(where), {}, std::nullopt);
 }
 
 void Diagnostics::note(std::string_view code, std::string_view message, Location where) {
-    emit(Severity::Note, code, message, std::move(where));
+    emit(Severity::Note, code, message, std::move(where), {}, std::nullopt);
+}
+
+void Diagnostics::error(std::string_view code, std::string_view message, Location where,
+                        std::vector<Note> notes, std::optional<FixIt> fix) {
+    emit(Severity::Error, code, message, std::move(where), std::move(notes), std::move(fix));
+}
+
+void Diagnostics::warning(std::string_view code, std::string_view message, Location where,
+                          std::vector<Note> notes, std::optional<FixIt> fix) {
+    emit(Severity::Warning, code, message, std::move(where), std::move(notes), std::move(fix));
 }
 
 std::size_t Diagnostics::error_count() const noexcept {
     return static_cast<std::size_t>(
-        std::count_if(entries_.begin(), entries_.end(), [this](const Entry &entry) {
-            return entry.severity == Severity::Error ||
-                   (warnings_as_errors_ && entry.severity == Severity::Warning);
+        std::count_if(records_.begin(), records_.end(), [this](const DiagnosticRecord &record) {
+            return record.severity == Severity::Error ||
+                   (warnings_as_errors_ && record.severity == Severity::Warning);
         }));
 }
 
@@ -261,14 +271,14 @@ bool Diagnostics::warnings_as_errors() const noexcept {
 
 void Diagnostics::render(std::ostream &out, bool sarif) const {
     MoonstoneDiagnostics diagnostics;
-    diagnostics.reserve(entries_.size());
+    diagnostics.reserve(records_.size());
     bool requires_custom_sarif = false;
 
-    for (const auto &entry : entries_) {
+    for (const auto &record : records_) {
         MoonstoneDiagnostic diagnostic;
-        diagnostic.id = sarif ? sarif_text(entry.code) : entry.code;
-        diagnostic.message = sarif ? sarif_text(entry.message) : entry.message;
-        switch (entry.severity) {
+        diagnostic.id = sarif ? sarif_text(record.code) : record.code;
+        diagnostic.message = sarif ? sarif_text(record.message) : record.message;
+        switch (record.severity) {
         case Severity::Note:
             diagnostic.severity = MoonstoneSeverity::Note;
             break;
@@ -281,14 +291,14 @@ void Diagnostics::render(std::ostream &out, bool sarif) const {
             break;
         }
 
-        diagnostic.primary.file = entry.where.file;
-        diagnostic.primary.line = coordinate(entry.where.line);
-        diagnostic.primary.column = coordinate(entry.where.column);
+        diagnostic.primary.file = record.where.file;
+        diagnostic.primary.line = coordinate(record.where.line);
+        diagnostic.primary.column = coordinate(record.where.column);
         diagnostic.primary.end_line = diagnostic.primary.line;
         diagnostic.primary.end_column = diagnostic.primary.column;
         requires_custom_sarif =
             requires_custom_sarif || diagnostic.id.empty() ||
-            (!entry.where.file.empty() &&
+            (!record.where.file.empty() &&
              (diagnostic.primary.line == 0 || diagnostic.primary.column == 0));
         diagnostics.push_back(std::move(diagnostic));
     }
@@ -308,33 +318,129 @@ void Diagnostics::render(std::ostream &out, bool sarif) const {
     }
 
     moonstone::syren::StderrSink sink(out);
-    for (const auto &diagnostic : diagnostics) {
-        const bool complete_location = !diagnostic.primary.file.empty() &&
+    for (const auto &record : records_) {
+        MoonstoneDiagnostic diagnostic;
+        diagnostic.id = record.code;
+        diagnostic.message = record.message;
+        switch (record.severity) {
+        case Severity::Note:
+            diagnostic.severity = MoonstoneSeverity::Note;
+            break;
+        case Severity::Warning:
+            diagnostic.severity =
+                warnings_as_errors_ ? MoonstoneSeverity::Error : MoonstoneSeverity::Warning;
+            break;
+        case Severity::Error:
+            diagnostic.severity = MoonstoneSeverity::Error;
+            break;
+        }
+        diagnostic.primary.file = record.where.file;
+        diagnostic.primary.line = coordinate(record.where.line);
+        diagnostic.primary.column = coordinate(record.where.column);
+        diagnostic.primary.end_line = diagnostic.primary.line;
+        diagnostic.primary.end_column = diagnostic.primary.column;
+
+        const bool complete_location = !record.where.file.empty() &&
                                        diagnostic.primary.line != 0 &&
                                        diagnostic.primary.column != 0;
         const bool safe_for_syren =
             complete_location && !diagnostic.id.empty() &&
-            single_line(diagnostic.primary.file) && single_line(diagnostic.id) &&
-            single_line(diagnostic.message);
+            single_line(record.where.file) && single_line(diagnostic.id) &&
+            single_line(record.message);
         if (safe_for_syren) {
             sink.emit(diagnostic);
-            continue;
+        } else {
+            if (!record.where.file.empty()) {
+                out << text_escape(record.where.file);
+                if (record.where.line != 0) {
+                    out << ':' << std::to_string(record.where.line);
+                    if (record.where.column != 0)
+                        out << ':' << std::to_string(record.where.column);
+                }
+                out << ": ";
+            }
+            const char *level = record.severity == Severity::Error ? "error"
+                              : record.severity == Severity::Warning
+                                    ? (warnings_as_errors_ ? "error" : "warning")
+                                    : "note";
+            out << level;
+            if (!record.code.empty())
+                out << '[' << text_escape(record.code) << ']';
+            out << ": " << text_escape(record.message) << '\n';
         }
 
-        if (!diagnostic.primary.file.empty()) {
-            out << text_escape(diagnostic.primary.file);
-            if (diagnostic.primary.line != 0) {
-                out << ':' << std::to_string(diagnostic.primary.line);
-                if (diagnostic.primary.column != 0)
-                    out << ':' << std::to_string(diagnostic.primary.column);
+        for (const auto &note : record.notes) {
+            if (!note.where.file.empty()) {
+                out << text_escape(note.where.file);
+                if (note.where.line != 0) {
+                    out << ':' << std::to_string(note.where.line);
+                    if (note.where.column != 0)
+                        out << ':' << std::to_string(note.where.column);
+                }
+                out << ": ";
             }
-            out << ": ";
+            out << "note";
+            if (!note.code.empty())
+                out << '[' << text_escape(note.code) << ']';
+            out << ": " << text_escape(note.message) << '\n';
         }
-        out << moonstone::name(diagnostic.severity);
-        if (!diagnostic.id.empty())
-            out << '[' << text_escape(diagnostic.id) << ']';
-        out << ": " << text_escape(diagnostic.message) << '\n';
+        if (record.fix) {
+            out << "fix-it: replace source range";
+            if (!record.fix->where.file.empty())
+                out << " in " << text_escape(record.fix->where.file);
+            if (record.fix->where.line != 0)
+                out << ':' << std::to_string(record.fix->where.line)
+                    << ':' << std::to_string(record.fix->where.column);
+            out << " with '" << text_escape(record.fix->replacement) << "'\n";
+        }
     }
+}
+
+void Diagnostics::render_json(std::ostream &out) const {
+    out << R"({"version":1,"engine":"cephyr","diagnostics":[)";
+    bool first = true;
+    const auto append_location = [](std::ostream &stream, const Location &where) {
+        stream << R"({"file":")" << moonstone::json_escape(where.file)
+               << R"(","line":)" << where.line
+               << R"(,"column":)" << where.column << '}';
+    };
+    for (const auto &record : records_) {
+        if (!first)
+            out << ',';
+        first = false;
+        const char *level = record.severity == Severity::Error ? "error"
+                          : record.severity == Severity::Warning
+                                ? (warnings_as_errors_ ? "error" : "warning")
+                                : "note";
+        out << R"({"code":")" << moonstone::json_escape(record.code)
+            << R"(","level":")" << level
+            << R"(","message":")" << moonstone::json_escape(record.message)
+            << R"(","location":)";
+        append_location(out, record.where);
+        if (!record.notes.empty()) {
+            out << R"(,"notes":[)";
+            bool first_note = true;
+            for (const auto &note : record.notes) {
+                if (!first_note)
+                    out << ',';
+                first_note = false;
+                out << R"({"code":")" << moonstone::json_escape(note.code)
+                    << R"(","message":")" << moonstone::json_escape(note.message)
+                    << R"(","location":)";
+                append_location(out, note.where);
+                out << '}';
+            }
+            out << ']';
+        }
+        if (record.fix) {
+            out << R"(,"fix":{"location":)";
+            append_location(out, record.fix->where);
+            out << R"(,"replacement":")" << moonstone::json_escape(record.fix->replacement)
+                << R"("})";
+        }
+        out << '}';
+    }
+    out << "]}";
 }
 
 } // namespace cephyr

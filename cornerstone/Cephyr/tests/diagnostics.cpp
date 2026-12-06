@@ -78,4 +78,23 @@ int main() {
     bytes.render(byte_sarif, true);
     assert(byte_sarif.str().find("valid \xC3\xA9 invalid \\\\xFF newline\\n") !=
            std::string::npos);
+
+    // Extended records: attached notes, a fix-it and structured JSON. These are
+    // the additions HIR uses; existing callers keep the single-location form.
+    cephyr::Diagnostics rich;
+    rich.error("hir.verify.type-mismatch", "operand types differ",
+               {"input.hir", 7, 3},
+               {{"hir.verify.definition", "first definition here", {"input.hir", 4, 1}}},
+               cephyr::FixIt{{"input.hir", 7, 3}, "i64"});
+    assert(rich.size() == 1);
+    std::ostringstream rich_text;
+    rich.render(rich_text);
+    assert(rich_text.str().find("note[hir.verify.definition]") != std::string::npos);
+    assert(rich_text.str().find("fix-it:") != std::string::npos);
+    std::ostringstream rich_json;
+    rich.render_json(rich_json);
+    assert(rich_json.str().find("\"notes\"") != std::string::npos);
+    assert(rich_json.str().find("\"replacement\":\"i64\"") != std::string::npos);
+    assert(rich.records().front().notes.size() == 1);
+    assert(rich.records().front().fix.has_value());
 }

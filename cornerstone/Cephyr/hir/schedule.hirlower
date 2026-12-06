@@ -1,0 +1,26 @@
+{
+  "version": 1,
+  "id": "schedule",
+  "kind": "Schedule",
+  "input": "rewritten-hir",
+  "output": "scheduled-hir",
+  "summary": "Dependency-preserving list scheduling with a latency model and effect chain.",
+  "schedule": {
+    "enabled": true,
+    "window": 16,
+    "alu_latency": 1,
+    "mul_latency": 3,
+    "div_latency": 20,
+    "load_latency": 4,
+    "store_latency": 1,
+    "branch_latency": 1,
+    "call_latency": 8,
+    "alu_ports": 2,
+    "mul_ports": 1,
+    "div_ports": 1,
+    "load_ports": 1,
+    "store_ports": 1,
+    "branch_ports": 1,
+    "call_ports": 1
+  }
+}

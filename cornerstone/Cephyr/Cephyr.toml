@@ -12,6 +12,30 @@ stdlib = "cephyr"            # "cephyr", "system", or "none"
 cache_enabled = true
 static_link = true
 
+# Translation environment. Precedence for each field, highest first:
+#   [triples."<resolved-triple>"] in this file
+#   --environment/--freestanding/--hosted/-ffreestanding/-fhosted
+#   this global selection
+#   the selected triples/<triple>.lua script
+#   the built-in hosted default
+# A triple-specific entry only wins for the triple that actually resolves.
+#
+# environment = "freestanding"
+# [environment]
+# environment = "freestanding" # or mode = "freestanding" / hosted = false
+# stdlib = "none"              # "cephyr", "system", or "none"
+# startup = false              # inject the packaged startup object?
+# libraries = false            # inject the packaged library?
+# include_mode = "freestanding" # "default", "freestanding", or "none"
+#
+# [triples."riscv64-unknown-elf"]
+# environment = "freestanding"
+# include_mode = "freestanding"
+#
+# See docs/ENVIRONMENT.md for the full precedence and header rules.
+# The legacy [preprocess] hosted switch is an alias for the global mode; do not
+# combine it with a different [environment] mode in this file.
+
 # Uncomment to override paths. An empty cache_path disables cache storage
 # when XDG_CACHE_HOME and HOME are intentionally not used by the embedding app.
 #
@@ -53,7 +77,9 @@ undefines = []
 trigraphs = true
 keep_comments = false
 line_markers = true
-hosted = true
+# Legacy alias for the global environment mode. Prefer [environment] above;
+# setting hosted = false therefore selects freestanding defaults as well.
+# hosted = true
 
 # Extensions load in array order; paths are relative to this configuration.
 # Lua is sandboxed and sees only the string values in lua_env. Native code

@@ -6,6 +6,21 @@ Each target is a Lua text chunk returning one table with these required fields:
 - non-empty string arrays: `assembler`, `linker`, `archiver`;
 - string arrays: `assemble_flags`, `link_flags`.
 
+These optional environment fields describe the default translation environment
+for the triple. Omitted fields inherit from `Cephyr.toml`, the command line, or
+the built-in hosted default. See [docs/ENVIRONMENT.md](../docs/ENVIRONMENT.md).
+
+- `environment`: `"hosted"` or `"freestanding"`;
+- `hosted`: boolean alias (`true` hosted, `false` freestanding);
+- `stdlib`: `"cephyr"`, `"system"`, or `"none"`;
+- `startup`, `libraries`: booleans controlling packaged runtime injection;
+- `include_mode`: `"default"`, `"freestanding"`, or `"none"`.
+
+`environment` and `hosted` must agree when both are present. Unknown settings
+are schema errors. `riscv64-unknown-elf.lua` uses
+`environment = "freestanding"`; Cephyr.toml `[triples."<triple>"]` entries
+override these fields for that resolved triple.
+
 `os` is either `linux` or `none`. `specification` is an absolute path, a path
 relative to the target script, or `@archon/...` relative to the `archon_root`
 passed to `load_target`. Commands and flags are argv entries and are never

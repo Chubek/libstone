@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "id": "emit-archon-mir",
+  "kind": "EmitArchonMIR",
+  "input": "legalized-hir",
+  "output": "archon-mir",
+  "summary": "Emit bounded Archon MachineIR v1 text and verify it before publication."
+}

@@ -4,6 +4,9 @@ See [FactIR](docs/FactIR.md) for the verified MIR rewrite, RV64 scheduler hints,
 and the CLI/TOML controls.
 Cephyr lowers via its [Sea-of-Nodes MIR](docs/MIRModel.md) before emitting
 Archon MachineIR. Use `--mir-opt` to enable its local integer optimizations.
+The standalone [HIR](docs/HIR.md) tool provides typed SSA analyses, high-level
+rewrites, scheduling and verified MachineIR lowering; it is also the home of
+the QSynth rewrite probe and the Mahak speed/storage tuner.
 The `-O` levels select the pass bundles that exist today; see
 [optimization levels](docs/OPTIMIZATION.md) and
 [profiling and cost model boundaries](docs/PROFILING.md).
@@ -37,6 +40,34 @@ C11 implementation.
 See [the libc inventory](stdlib/README.md) and
 [the target bank](triples/README.md) for the runtime and target boundaries, and
 [ISO C11 implementation status](C11.md) for language and environment details.
+
+## Translation environments
+
+`hosted` and `freestanding` are explicit environments selected from the command
+line, a triple Lua script, or `Cephyr.toml`. An environment controls
+`__STDC_HOSTED__`, hosted-`main` diagnostics, the default `stdlib` policy,
+packaged startup/library injection, and default header visibility.
+
+Precedence is per field, highest first:
+
+1. `Cephyr.toml` `[triples."<resolved-triple>"]` (the triple-specific override)
+2. explicit CLI (`--environment=freestanding`, `--freestanding`, `--hosted`,
+   `-ffreestanding`, `-fhosted`)
+3. global `Cephyr.toml` (`environment = "freestanding"` or `[environment]`)
+4. the selected triple Lua script
+5. the built-in hosted default
+
+A freestanding translation defines `__STDC_HOSTED__` as `0`, does not apply
+hosted-`main` rules, defaults to `stdlib = "none"` with no packaged startup or
+libraries, and exposes only the C11 freestanding headers. `-S` and `-c` never
+need a runtime; a link uses only the startup, objects, and linker options the
+user supplies. See [environments](docs/ENVIRONMENT.md) for the full field list,
+`Cephyr.toml` examples, triple fields, and diagnostics.
+
+```sh
+cephyr --freestanding -c boot.c -o boot.o
+cephyr --freestanding -static -x assembler start.S -x none boot.c -o image.elf
+```
 
 ## Build and use
 
@@ -408,10 +439,13 @@ they emit instructions (`CQO`/`IDIV`) that it does not support.
   classification, and the [C11 library inventory](stdlib/README.md) for the
   clause-by-clause runtime status.
   `-fsyntax-only` checks the implemented frontend subset, not all of ISO C11.
-- The default `stdlib = "cephyr"` builds a self-contained **static** Linux
-  executable with Cephyr's CRT and libc. Use `-nostdlib` or `stdlib = "none"`
-  with an explicitly supplied runtime for bare-metal programs, or with
-  `-shared` for a shared object that does not require the bundled runtime.
+- The default hosted environment uses `stdlib = "cephyr"` and builds a
+  self-contained **static** Linux executable with Cephyr's CRT and libc.
+  `--freestanding` (or a freestanding triple/configuration) disables hosted
+  `main`, defaults to `stdlib = "none"`, and injects no startup or library.
+  Use `-nostdlib` or `stdlib = "none"` with an explicitly supplied runtime for
+  other bare-metal programs, or with `-shared` for a shared object that does
+  not require the bundled runtime.
 - For a system CRT and libc, use `stdlib = "system"` and explicitly configure
   a target compiler-driver linker and its sysroot/flags as needed. Cephyr can
   request dynamic linkage and emit PIC; it does not supply a target dynamic

@@ -151,7 +151,7 @@ def main() -> None:
         fixture = work / "enums.c"
         fixture.write_text(SOURCE, encoding="utf-8")
         for triple, hosts, emulator in targets:
-            command = [args.cephyr.resolve(), "-std=c11", "-ffreestanding", f"--target={triple}"]
+            command = [args.cephyr.resolve(), "-std=c11", f"--target={triple}"]
             executable = work / triple
             subprocess.run([*command, fixture, "-o", executable], cwd=work, env=env, check=True)
             if host in hosts or emulator:

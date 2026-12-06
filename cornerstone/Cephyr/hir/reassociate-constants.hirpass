@@ -1,0 +1,264 @@
+{
+  "version": 1,
+  "id": "reassociate-constants",
+  "summary": "Reassociate chains of associative operations so constant operands combine in one place.",
+  "phase": "algebraic",
+  "min_opt": 2,
+  "rules": [
+    {
+      "name": "add-const-chain",
+      "match": {
+        "op": "add",
+        "args": [
+          {
+            "op": "add",
+            "args": [
+              {
+                "bind": "$x"
+              },
+              {
+                "bind": "$c1"
+              }
+            ]
+          },
+          {
+            "bind": "$c2"
+          }
+        ]
+      },
+      "replace": {
+        "op": "add",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "fold": "add",
+            "args": [
+              {
+                "bind": "$c1"
+              },
+              {
+                "bind": "$c2"
+              }
+            ]
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$c1"
+        },
+        {
+          "kind": "is-constant",
+          "var": "$c2"
+        }
+      ]
+    },
+    {
+      "name": "mul-const-chain",
+      "match": {
+        "op": "mul",
+        "args": [
+          {
+            "op": "mul",
+            "args": [
+              {
+                "bind": "$x"
+              },
+              {
+                "bind": "$c1"
+              }
+            ]
+          },
+          {
+            "bind": "$c2"
+          }
+        ]
+      },
+      "replace": {
+        "op": "mul",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "fold": "mul",
+            "args": [
+              {
+                "bind": "$c1"
+              },
+              {
+                "bind": "$c2"
+              }
+            ]
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$c1"
+        },
+        {
+          "kind": "is-constant",
+          "var": "$c2"
+        }
+      ]
+    },
+    {
+      "name": "and-const-chain",
+      "match": {
+        "op": "and",
+        "args": [
+          {
+            "op": "and",
+            "args": [
+              {
+                "bind": "$x"
+              },
+              {
+                "bind": "$c1"
+              }
+            ]
+          },
+          {
+            "bind": "$c2"
+          }
+        ]
+      },
+      "replace": {
+        "op": "and",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "fold": "and",
+            "args": [
+              {
+                "bind": "$c1"
+              },
+              {
+                "bind": "$c2"
+              }
+            ]
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$c1"
+        },
+        {
+          "kind": "is-constant",
+          "var": "$c2"
+        }
+      ]
+    },
+    {
+      "name": "or-const-chain",
+      "match": {
+        "op": "or",
+        "args": [
+          {
+            "op": "or",
+            "args": [
+              {
+                "bind": "$x"
+              },
+              {
+                "bind": "$c1"
+              }
+            ]
+          },
+          {
+            "bind": "$c2"
+          }
+        ]
+      },
+      "replace": {
+        "op": "or",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "fold": "or",
+            "args": [
+              {
+                "bind": "$c1"
+              },
+              {
+                "bind": "$c2"
+              }
+            ]
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$c1"
+        },
+        {
+          "kind": "is-constant",
+          "var": "$c2"
+        }
+      ]
+    },
+    {
+      "name": "xor-const-chain",
+      "match": {
+        "op": "xor",
+        "args": [
+          {
+            "op": "xor",
+            "args": [
+              {
+                "bind": "$x"
+              },
+              {
+                "bind": "$c1"
+              }
+            ]
+          },
+          {
+            "bind": "$c2"
+          }
+        ]
+      },
+      "replace": {
+        "op": "xor",
+        "args": [
+          {
+            "bind": "$x"
+          },
+          {
+            "fold": "xor",
+            "args": [
+              {
+                "bind": "$c1"
+              },
+              {
+                "bind": "$c2"
+              }
+            ]
+          }
+        ]
+      },
+      "where": [
+        {
+          "kind": "is-constant",
+          "var": "$c1"
+        },
+        {
+          "kind": "is-constant",
+          "var": "$c2"
+        }
+      ]
+    }
+  ]
+}

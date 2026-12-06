@@ -1,6 +1,8 @@
 #ifndef CEPHYR_TARGET_HPP
 #define CEPHYR_TARGET_HPP
 
+#include <cephyr/environment.hpp>
+
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -31,6 +33,9 @@ struct Target {
     std::vector<std::string> archiver;
     std::vector<std::string> assemble_flags;
     std::vector<std::string> link_flags;
+    // Optional default environment for this triple. Any field may be unset and
+    // then inherits from Cephyr.toml or the built-in hosted default.
+    EnvironmentLayer environment;
 };
 
 // Loads script when it is non-empty, otherwise <bank>/<triple>.lua. If bank is

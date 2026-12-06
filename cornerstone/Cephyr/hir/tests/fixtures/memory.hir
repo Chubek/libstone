@@ -1,0 +1,14 @@
+hir 1
+module 1 1
+declare @touch i64 (ptr)
+declare @sink void (ptr)
+function @read_write i64 (ptr %p) {
+entry:
+  %v: i64 = load %p
+  %one: i64 = const 1
+  %w: i64 = add %v, %one
+  store %p, %w
+  %c: i64 = call @touch(%p)
+  call @sink(%p)
+  ret %w
+}

@@ -1,0 +1,64 @@
+hir 1
+module 1 0
+function @dense i64 (i64 %x) {
+entry:
+  %c0: i64 = const 1
+  %c1: i64 = const 3
+  %c2: i64 = const 7
+  %t0: i64 = add %x, %c0
+  %u0: i64 = add %t0, %t0
+  %t1: i64 = mul %u0, %c1
+  %t2: i64 = xor %t1, %c2
+  %t3: i64 = and %t2, %c0
+  %t4: i64 = or %t3, %c1
+  %t5: i64 = shl %t4, %c2
+  %t6: i64 = add %t5, %c0
+  %t7: i64 = mul %t6, %c1
+  %u7: i64 = add %t7, %t7
+  %t8: i64 = xor %u7, %c2
+  %t9: i64 = and %t8, %c0
+  %t10: i64 = or %t9, %c1
+  %t11: i64 = shl %t10, %c2
+  %t12: i64 = add %t11, %c0
+  %t13: i64 = mul %t12, %c1
+  %t14: i64 = xor %t13, %c2
+  %u14: i64 = add %t14, %t14
+  %t15: i64 = and %u14, %c0
+  %t16: i64 = or %t15, %c1
+  %t17: i64 = shl %t16, %c2
+  %t18: i64 = add %t17, %c0
+  %t19: i64 = mul %t18, %c1
+  %t20: i64 = xor %t19, %c2
+  %t21: i64 = and %t20, %c0
+  %u21: i64 = add %t21, %t21
+  %t22: i64 = or %u21, %c1
+  %t23: i64 = shl %t22, %c2
+  %t24: i64 = add %t23, %c0
+  %t25: i64 = mul %t24, %c1
+  %t26: i64 = xor %t25, %c2
+  %t27: i64 = and %t26, %c0
+  %t28: i64 = or %t27, %c1
+  %u28: i64 = add %t28, %t28
+  %t29: i64 = shl %u28, %c2
+  %t30: i64 = add %t29, %c0
+  %t31: i64 = mul %t30, %c1
+  %t32: i64 = xor %t31, %c2
+  %t33: i64 = and %t32, %c0
+  %t34: i64 = or %t33, %c1
+  %t35: i64 = shl %t34, %c2
+  %u35: i64 = add %t35, %t35
+  %t36: i64 = add %u35, %c0
+  %t37: i64 = mul %t36, %c1
+  %t38: i64 = xor %t37, %c2
+  %t39: i64 = and %t38, %c0
+  %t40: i64 = or %t39, %c1
+  %t41: i64 = shl %t40, %c2
+  %t42: i64 = add %t41, %c0
+  %u42: i64 = add %t42, %t42
+  %t43: i64 = mul %u42, %c1
+  %t44: i64 = xor %t43, %c2
+  %t45: i64 = and %t44, %c0
+  %t46: i64 = or %t45, %c1
+  %t47: i64 = shl %t46, %c2
+  ret %t47
+}

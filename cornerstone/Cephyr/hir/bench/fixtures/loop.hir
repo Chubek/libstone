@@ -1,0 +1,17 @@
+hir 1
+module 1 0
+function @loop i64 (i64 %n) {
+entry:
+  %zero: i64 = const 0
+  %one: i64 = const 1
+  %two: i64 = const 2
+  br head(%zero, %zero)
+head(i64 %i0, i64 %acc0):
+  %next: i64 = add %i0, %one
+  %even: i1 = eq %i0, %i0
+  %step: i64 = add %acc0, %next
+  %done: i1 = eq %next, %n
+  cbr %done, exit(%step), head(%next, %step)
+exit(i64 %result):
+  ret %result
+}

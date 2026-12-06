@@ -1,6 +1,7 @@
 #ifndef CEPHYR_CONFIG_HPP
 #define CEPHYR_CONFIG_HPP
 
+#include <cephyr/environment.hpp>
 #include <cephyr/preprocess.hpp>
 
 #include <cstdint>
@@ -75,6 +76,14 @@ struct Config {
     std::optional<std::string> profile;
     std::optional<std::string> qml_profile;
     std::map<std::string, CompileProfile, std::less<>> profiles;
+
+    // Environment selection is layered and resolved after the target triple is
+    // known. environment_selection is the global Cephyr.toml layer;
+    // triple_environments holds [triples."<triple>"] overrides. The final,
+    // resolved environment is stored in environment.
+    Environment environment;
+    EnvironmentLayer environment_selection;
+    std::map<std::string, EnvironmentLayer, std::less<>> triple_environments;
 
     bool cache_enabled = true;
     bool moonstone = false;

@@ -1,0 +1,43 @@
+hir 1
+module 1 0
+function @parallel i64 (i64 %a, i64 %b, i64 %c, i64 %d) {
+entry:
+  %k0: i64 = const 3
+  %k1: i64 = const 5
+  %p0_0: i64 = add %a, %b
+  %p0_1: i64 = add %b, %c
+  %p0_2: i64 = add %c, %d
+  %p0_3: i64 = add %d, %a
+  %p1_0: i64 = xor %p0_0, %b
+  %p1_1: i64 = xor %p0_1, %c
+  %p1_2: i64 = xor %p0_2, %d
+  %p1_3: i64 = xor %p0_3, %a
+  %p2_0: i64 = add %p1_0, %b
+  %p2_1: i64 = add %p1_1, %c
+  %p2_2: i64 = add %p1_2, %d
+  %p2_3: i64 = add %p1_3, %a
+  %p3_0: i64 = xor %p2_0, %b
+  %p3_1: i64 = xor %p2_1, %c
+  %p3_2: i64 = xor %p2_2, %d
+  %p3_3: i64 = xor %p2_3, %a
+  %p4_0: i64 = add %p3_0, %b
+  %p4_1: i64 = add %p3_1, %c
+  %p4_2: i64 = add %p3_2, %d
+  %p4_3: i64 = add %p3_3, %a
+  %p5_0: i64 = xor %p4_0, %b
+  %p5_1: i64 = xor %p4_1, %c
+  %p5_2: i64 = xor %p4_2, %d
+  %p5_3: i64 = xor %p4_3, %a
+  %p6_0: i64 = add %p5_0, %b
+  %p6_1: i64 = add %p5_1, %c
+  %p6_2: i64 = add %p5_2, %d
+  %p6_3: i64 = add %p5_3, %a
+  %p7_0: i64 = xor %p6_0, %b
+  %p7_1: i64 = xor %p6_1, %c
+  %p7_2: i64 = xor %p6_2, %d
+  %p7_3: i64 = xor %p6_3, %a
+  %s0: i64 = add %p7_0, %p7_1
+  %s1: i64 = add %p7_2, %p7_3
+  %s2: i64 = add %s0, %s1
+  ret %s2
+}

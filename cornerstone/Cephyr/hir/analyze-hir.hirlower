@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "id": "analyze-hir",
+  "kind": "AnalyzeHIR",
+  "input": "verified-hir",
+  "output": "analyzed-hir",
+  "summary": "Run constant propagation, known bits, ranges, liveness, loop and alias analyses."
+}
