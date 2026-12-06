@@ -299,7 +299,9 @@ public:
     explicit GLRParser(const Grammar& grammar, LRMode mode = LRMode::canonicalLR1)
         : GLRParser(generateLRTable(grammar, mode)) {}
 
-    explicit GLRParser(LRTable table) : table_(std::move(table)) {}
+    explicit GLRParser(LRTable table) : table_(std::move(table)) {
+        if (table_.stateCount() == 0) throw std::invalid_argument("GLRParser requires an initial state");
+    }
 
     const LRTable& table() const { return table_; }
 

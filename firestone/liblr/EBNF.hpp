@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <deque>
 #include <limits>
 #include <optional>
 #include <set>
@@ -119,6 +120,33 @@ inline void validateInput(const Grammar& grammar, const std::vector<Symbol>& inp
 
 namespace detail {
 
+// Successful parsers can replay preorder expansions after validation.
+// A rejected input only needs to tear down a flat trace.
+struct ProductionExpansion {
+    std::size_t production, begin, end;
+};
+
+inline ParseNode replayProductions(const Grammar& grammar, const std::vector<ProductionExpansion>& trace) {
+    std::vector<ParseNode> nodes;
+    for (auto it = trace.rbegin(); it != trace.rend(); ++it) {
+        const auto& production = grammar.productions()[it->production];
+        ParseNode node{production.lhs, it->begin, it->end, {}};
+        node.children.reserve(production.rhs.size());
+        auto position = it->begin;
+        for (const auto symbol : production.rhs) {
+            if (grammar.symbols()[symbol].terminal) {
+                node.children.push_back({symbol, position, position + 1, {}});
+            } else {
+                node.children.push_back(std::move(nodes.back()));
+                nodes.pop_back();
+            }
+            position = node.children.back().end;
+        }
+        nodes.push_back(std::move(node));
+    }
+    return std::move(nodes.back());
+}
+
 // Shared FIRST/nullable analysis for predictive and LR table construction.
 // Epsilon is represented separately, never as an entry in a terminal set.
 // The grammar must already be validated.
@@ -128,18 +156,36 @@ public:
         : nullable_(grammar.symbols().size()), first_(grammar.symbols().size()) {
         for (Symbol s = 0; s < first_.size(); ++s)
             if (grammar.symbols()[s].terminal) first_[s].insert(s);
-        bool changed;
-        do {
-            changed = false;
-            for (std::size_t p = 0; p < grammar.productions().size(); ++p) {
-                if (includedProductions && !(*includedProductions)[p]) continue;
-                const auto& rule = grammar.productions()[p];
-                if (extend(first_[rule.lhs], rule.rhs, 0, changed) && !nullable_[rule.lhs]) {
-                    nullable_[rule.lhs] = true;
-                    changed = true;
-                }
+        std::vector<std::vector<std::size_t>> dependents(first_.size());
+        std::vector<bool> pending(grammar.productions().size());
+        std::deque<std::size_t> work;
+        for (std::size_t p = 0; p < grammar.productions().size(); ++p) {
+            if (includedProductions && !(*includedProductions)[p]) continue;
+            work.push_back(p);
+            pending[p] = true;
+            for (auto s : grammar.productions()[p].rhs) {
+                if (grammar.symbols()[s].terminal) break;
+                auto& users = dependents[s];
+                if (users.empty() || users.back() != p) users.push_back(p);
             }
-        } while (changed);
+        }
+        while (!work.empty()) {
+            const auto p = work.front();
+            work.pop_front();
+            pending[p] = false;
+            const auto& rule = grammar.productions()[p];
+            bool changed = false;
+            if (extend(first_[rule.lhs], rule.rhs, 0, changed) && !nullable_[rule.lhs]) {
+                nullable_[rule.lhs] = true;
+                changed = true;
+            }
+            if (!changed) continue;
+            for (auto user : dependents[rule.lhs]) {
+                if (pending[user]) continue;
+                work.push_back(user);
+                pending[user] = true;
+            }
+        }
     }
 
     bool nullable(Symbol s) const { return nullable_.at(s); }
@@ -161,21 +207,43 @@ public:
         const Grammar& grammar, const std::vector<bool>* includedProductions = nullptr) const {
         std::vector<std::set<Symbol>> result(first_.size());
         result[grammar.start()].insert(grammar.eof());
-        bool changed;
-        do {
-            changed = false;
-            for (std::size_t p = 0; p < grammar.productions().size(); ++p) {
-                if (includedProductions && !(*includedProductions)[p]) continue;
-                const auto& rule = grammar.productions()[p];
-                auto suffix = result[rule.lhs];
-                for (auto it = rule.rhs.rbegin(); it != rule.rhs.rend(); ++it) {
-                    const auto s = *it;
-                    if (!grammar.symbols()[s].terminal) changed |= merge(result[s], suffix);
-                    if (nullable_[s]) merge(suffix, first_[s]);
-                    else suffix = first_[s];
+        std::vector<std::set<Symbol>> dependents(first_.size());
+        for (std::size_t p = 0; p < grammar.productions().size(); ++p) {
+            if (includedProductions && !(*includedProductions)[p]) continue;
+            const auto& rule = grammar.productions()[p];
+            std::set<Symbol> suffix;
+            bool nullableSuffix = true;
+            for (auto it = rule.rhs.rbegin(); it != rule.rhs.rend(); ++it) {
+                const auto s = *it;
+                if (!grammar.symbols()[s].terminal) {
+                    merge(result[s], suffix);
+                    if (nullableSuffix && rule.lhs != s) dependents[rule.lhs].insert(s);
+                }
+                if (nullable_[s]) merge(suffix, first_[s]);
+                else {
+                    suffix = first_[s];
+                    nullableSuffix = false;
                 }
             }
-        } while (changed);
+        }
+        std::deque<Symbol> work;
+        std::vector<bool> pending(first_.size());
+        for (Symbol s = 0; s < result.size(); ++s) {
+            if (result[s].empty() || dependents[s].empty()) continue;
+            work.push_back(s);
+            pending[s] = true;
+        }
+        while (!work.empty()) {
+            const auto s = work.front();
+            work.pop_front();
+            pending[s] = false;
+            for (auto user : dependents[s]) {
+                if (merge(result[user], result[s]) && !pending[user] && !dependents[user].empty()) {
+                    work.push_back(user);
+                    pending[user] = true;
+                }
+            }
+        }
         return result;
     }
 

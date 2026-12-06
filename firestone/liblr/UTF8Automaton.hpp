@@ -88,6 +88,13 @@ public:
         return status();
     }
 
+    // Consume a chunk without assuming its endpoints are scalar boundaries.
+    constexpr UTF8Status push_chunk(std::string_view bytes) noexcept {
+        for (unsigned char byte : bytes)
+            if (push(byte) == UTF8Status::Invalid) break;
+        return status();
+    }
+
     // Available only after a byte that completed a scalar, not initially.
     constexpr std::optional<char32_t> code_point() const noexcept {
         if (state_ != State::boundary || !seen_scalar_) return std::nullopt;
@@ -148,6 +155,21 @@ inline DFA utf8_scalar_dfa(Acceptance acceptance = {}) {
     for (StateId from = 0; from < end; ++from) {
         for (std::size_t byte = 0; byte < byte_count; ++byte)
             states[from].transitions[byte] = detail::utf8_scalar_transition(from, static_cast<unsigned char>(byte));
+    }
+    return DFA(std::move(states));
+}
+
+// Byte DFA for a stream of zero or more scalars. Its longest match ends
+// at the last complete scalar boundary before an invalid or unfinished one.
+inline DFA utf8_stream_dfa(Acceptance acceptance = {}) {
+    using S = detail::UTF8State;
+    std::vector<DFAState> states(static_cast<StateId>(S::invalid));
+    states[static_cast<StateId>(S::boundary)].acceptance = acceptance;
+    for (StateId from = 0; from < states.size(); ++from) {
+        for (std::size_t byte = 0; byte < byte_count; ++byte) {
+            const auto next = detail::utf8_step(static_cast<S>(from), static_cast<unsigned char>(byte));
+            if (next != S::invalid) states[from].transitions[byte] = static_cast<StateId>(next);
+        }
     }
     return DFA(std::move(states));
 }

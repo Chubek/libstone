@@ -17,7 +17,8 @@ int main() {
 
     const auto lr = LRParser(grammar, LRMode::slr1).parse(*tokens);
     const auto ll = LLTableDriven(grammar).parse(*tokens);
-    return lr && ll && PEG(grammar).matchPrefixAt(*tokens, 0) == tokens->size() &&
+    return lr && ll && ALLStar(grammar).accepts(*tokens) &&
+        PEG(grammar).matchPrefixAt(*tokens, 0) == tokens->size() &&
         lr->symbol == grammar.start() && ll->symbol == grammar.start() &&
         lr->begin == 0 && ll->begin == 0 && lr->end == tokens->size() && ll->end == tokens->size() ? 0 : 1;
 }

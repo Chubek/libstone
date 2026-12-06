@@ -1,6 +1,9 @@
 #pragma once
 
+#include "ALLStar.hpp"
 #include "ATN.hpp"
+#include "AdaptiveLookahead.hpp"
+#include "ContextFreeGrammar.hpp"
 #include "DFA.hpp"
 #include "DFA2Assembly.hpp"
 #include "DFA2C99.hpp"
@@ -10,6 +13,7 @@
 #include "EBNF.hpp"
 #include "GLL.hpp"
 #include "GLR.hpp"
+#include "GeneralMemoize.hpp"
 #include "LALR.hpp"
 #include "LexerGenerator.hpp"
 #include "LLFunctionDriven.hpp"
@@ -19,6 +23,7 @@
 #include "ParserGenerator.hpp"
 #include "PEG.hpp"
 #include "RecursiveDescent.hpp"
+#include "RegularGrammar.hpp"
 #include "ThompsonConstruction.hpp"
 #include "UTF8Automaton.hpp"
 

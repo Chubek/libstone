@@ -254,6 +254,15 @@ void lexing() {
     CHECK(make_lexer({}).next("!", offset) == LexToken{LexStatus::End, 0, 1, 0});
     for (auto pattern : {"", "a*", "a|", "(a?)+", "(|x)"})
         throws<std::invalid_argument>([&] { make_lexer({{pattern, 0, true}}); });
+
+    LexerGenerator bounded;
+    bounded.add_rule({"ab|cb", 7});
+    const auto subsetCount = bounded.build(false).dfa().states().size();
+    CHECK(bounded.build().dfa().states().size() < subsetCount);
+    throws<std::length_error>([&] { bounded.build_bounded(subsetCount - 1); });
+    offset = 0;
+    CHECK(bounded.build_bounded(subsetCount).next("cb", offset) ==
+          LexToken{LexStatus::Token, 7, 0, 2});
 }
 
 void simd() {

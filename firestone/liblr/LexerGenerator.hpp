@@ -26,7 +26,6 @@ struct LexerRule {
     // As with regex rules, an empty match is rejected when building a lexer.
     static LexerRule literal(std::string_view bytes, std::size_t token, bool skip = false) {
         LexerRule rule("", token, skip);
-        constexpr std::string_view metacharacters = R"(\.^$|()[]*+?{}-)";
         constexpr char hex[] = "0123456789abcdef";
         for (unsigned char byte : bytes) {
             if (byte < 0x20 || byte > 0x7e) {
@@ -35,7 +34,7 @@ struct LexerRule {
                 rule.pattern += hex[byte & 0x0f];
             } else {
                 const auto c = static_cast<char>(byte);
-                if (metacharacters.find(c) != std::string_view::npos) rule.pattern += '\\';
+                if (detail::regex_punctuation.find(c) != std::string_view::npos) rule.pattern += '\\';
                 rule.pattern += c;
             }
         }
@@ -72,22 +71,13 @@ inline void require_nonnullable(const DFA& dfa) {
 // Check the combined NFA before subset construction. A start-to-accept
 // epsilon path is already enough to reject, regardless of consuming edges.
 inline void require_nonnullable(const NFA& nfa) {
-    const auto& states = nfa.states();
-    if (nfa.start() >= states.size()) throw std::invalid_argument("lexer: missing NFA start state");
-    std::vector<bool> seen(states.size());
-    std::vector<StateId> work{nfa.start()};
-    seen[nfa.start()] = true;
+    if (nfa.start() >= nfa.states().size()) throw std::invalid_argument("lexer: missing NFA start state");
+    EpsilonClosure closure(nfa);
     std::optional<std::size_t> priority;
-    for (std::size_t i = 0; i < work.size(); ++i) {
-        const auto& state = states[work[i]];
-        if (state.acceptance && (!priority || state.acceptance->priority < *priority))
-            priority = state.acceptance->priority;
-        for (auto next : state.epsilon) {
-            if (!seen[next]) {
-                seen[next] = true;
-                work.push_back(next);
-            }
-        }
+    for (auto id : closure.visit(nfa.start())) {
+        const auto& acceptance = nfa.states()[id].acceptance;
+        if (acceptance && (!priority || acceptance->priority < *priority))
+            priority = acceptance->priority;
     }
     if (priority) reject_nullable_lexer_rule(*priority);
 }
@@ -123,6 +113,28 @@ void require_codegen_id(UInt id) {
             throw std::length_error("lexer codegen: ID wider than 64 bits");
     }
 }
+
+// Shared table layout for the scalar emitters. For portable C, assume only
+// the minimum guaranteed size of a transition cell when weighing compression.
+class ScannerTransitions {
+    DFAByteClasses alphabet_;
+    bool compressed_;
+
+public:
+    explicit ScannerTransitions(const DFA& dfa) : alphabet_(dfa.byte_classes()) {
+        const auto saved_columns = byte_count - alphabet_.representatives.size();
+        compressed_ = saved_columns != 0 && dfa.states().size() > byte_count / (2 * saved_columns);
+    }
+
+    bool compressed() const { return compressed_; }
+    std::size_t width() const { return compressed_ ? alphabet_.representatives.size() : byte_count; }
+    unsigned int byte_class(std::size_t byte) const { return alphabet_.index[byte]; }
+
+    StateId encoded_target(const DFAState& state, std::size_t col) const {
+        const auto target = state.transitions[compressed_ ? alphabet_.representatives[col] : col];
+        return target == no_state ? 0 : target + 1;
+    }
+};
 
 template<class MatchPrefix>
 LexToken lexer_next(std::string_view input, std::size_t& offset, MatchPrefix match_prefix) {
@@ -161,7 +173,10 @@ public:
     }
 };
 
-inline Lexer make_lexer(const std::vector<LexerRule>& rules, bool minimize_dfa = true) {
+// The budget applies before minimization, to distinct reachable DFA subsets.
+// As with determinize_bounded, exhausting it throws std::length_error.
+inline Lexer make_lexer_bounded(const std::vector<LexerRule>& rules, std::size_t max_states,
+                                bool minimize_dfa = true) {
     NFA nfa;
     for (std::size_t priority = 0; priority < rules.size(); ++priority) {
         const auto& rule = rules[priority];
@@ -170,8 +185,12 @@ inline Lexer make_lexer(const std::vector<LexerRule>& rules, bool minimize_dfa =
         nfa.set_acceptance(part.exit, Acceptance{rule.token, priority, rule.skip});
     }
     detail::require_nonnullable(nfa);
-    auto dfa = determinize(nfa);
+    auto dfa = determinize_bounded(nfa, max_states);
     return Lexer(minimize_dfa ? minimize(dfa) : std::move(dfa));
+}
+
+inline Lexer make_lexer(const std::vector<LexerRule>& rules, bool minimize_dfa = true) {
+    return make_lexer_bounded(rules, no_state, minimize_dfa);
 }
 
 class LexerGenerator {
@@ -187,6 +206,10 @@ public:
     }
 
     Lexer build(bool minimize_dfa = true) const { return make_lexer(rules_, minimize_dfa); }
+
+    Lexer build_bounded(std::size_t max_states, bool minimize_dfa = true) const {
+        return make_lexer_bounded(rules_, max_states, minimize_dfa);
+    }
 
     static Lexer build(const std::vector<LexerRule>& rules, bool minimize_dfa = true) {
         return make_lexer(rules, minimize_dfa);

@@ -1,4 +1,8 @@
+#include "liblr/ALLStar.hpp"
 #include "liblr/ATN.hpp"
+#include "liblr/AdaptiveLookahead.hpp"
+#include "liblr/ContextFreeGrammar.hpp"
+#include "liblr/GeneralMemoize.hpp"
 #include "liblr/GLL.hpp"
 #include "liblr/GLR.hpp"
 #include "liblr/LLFunctionDriven.hpp"
@@ -6,6 +10,7 @@
 #include "liblr/PEG.hpp"
 #include "liblr/ParserCombinator.hpp"
 #include "liblr/RecursiveDescent.hpp"
+#include "liblr/RegularGrammar.hpp"
 
 #include <algorithm>
 #include <cstddef>
@@ -143,6 +148,207 @@ void testLL() {
     CHECK(left.leftRecursion() == std::vector<Symbol>({a, b, a}));
     expectError([&] { (void)LLTableDriven(left); }, "left recursion: A -> B -> A");
     expectError([&] { (void)LLFunctionDriven(left); }, "left recursion");
+}
+
+void testALLStar() {
+    // Section 3.1 of Adaptive LL(*) Parsing: the same "b a" lookahead
+    // chooses different alternatives of A in the two calling rules.
+    const auto context = readEBNF(R"(
+        S = 'x' B | 'y' C;
+        B = A 'a';
+        C = A 'b' 'a';
+        A = 'b' | ;
+    )");
+    const auto x = *context.findTerminal("x");
+    const auto y = *context.findTerminal("y");
+    const auto a = *context.findTerminal("a");
+    const auto b = *context.findTerminal("b");
+    const ALLStar contextual(context);
+    for (const auto caller : {x, y, x, y}) {
+        const std::vector<Symbol> tokens{caller, b, a};
+        const auto tree = contextual.parse(tokens);
+        CHECK(tree);
+        checkTree(context, tokens, *tree);
+        CHECK(tree->children[1].children[0].end == (caller == x ? 2 : 1));
+    }
+    CHECK(contextual.accepts({x, a}));
+    CHECK(contextual.accepts({y, b, b, a}));
+    CHECK(!contextual.accepts({x, b, b, a}));
+    CHECK(!contextual.accepts({y, a}));
+    const auto copy = contextual;
+    copy.clearCache();
+    CHECK(contextual.accepts({x, b, a}));
+    CHECK(copy.accepts({y, b, a}));
+
+    // Figure 8: the alternatives can share an arbitrarily long prefix.
+    const auto shared = readEBNF(R"(
+        S = A 'c' | A 'd';
+        A = 'a' A | 'b';
+    )");
+    const auto repeat = *shared.findTerminal("a");
+    const auto stop = *shared.findTerminal("b");
+    const auto c = *shared.findTerminal("c");
+    const auto d = *shared.findTerminal("d");
+    const ALLStar adaptive(shared);
+    std::vector<Symbol> tokens(128, repeat);
+    tokens.push_back(stop);
+    CHECK(!adaptive.accepts(tokens));
+    tokens.push_back(c);
+    CHECK(adaptive.accepts(tokens));
+    tokens.back() = d;
+    const auto tree = adaptive.parse(tokens);
+    CHECK(tree);
+    checkTree(shared, tokens, *tree);
+
+    // Two alternatives can converge on the same accepting state while
+    // a third is still viable with additional lookahead.
+    const auto overlap = readEBNF("S = A | B | 'a' 'b'; A = 'a'; B = 'a';");
+    const auto first = *overlap.findTerminal("a");
+    const auto second = *overlap.findTerminal("b");
+    const ALLStar ordered(overlap);
+    CHECK(ordered.accepts({first, second}));
+    const auto ambiguous = ordered.parse({first});
+    CHECK(ambiguous && ambiguous->children[0].symbol == overlap.findNonterminal("A"));
+    CHECK(!ordered.accepts({first, second, first}));
+    expectError([&] { (void)ordered.parse({overlap.eof()}); }, "invalid input");
+    const auto leftRecursive = readEBNF("S = Empty S 'a' | 'b'; Empty = ;");
+    expectError([&] { (void)ALLStar(leftRecursive); }, "left recursion");
+}
+
+void testMemoTable() {
+    const auto collision = [](int) { return std::size_t{0}; };
+    MemoTable<int, std::optional<Symbol>, decltype(collision)> memo(2, collision);
+    CHECK(memo.find(1) == nullptr);
+    memo.remember(1, std::nullopt);
+    const auto* failed = memo.find(1);
+    CHECK(failed && !failed->has_value());
+    memo.remember(2, Symbol{20});
+    const auto* matched = memo.find(2);
+    CHECK(matched && *matched == Symbol{20});
+    memo.remember(1, Symbol{10});
+    CHECK(memo.find(1) && *memo.find(1) == Symbol{10});
+    memo.remember(3, Symbol{30});
+    CHECK(memo.size() == 2 && memo.find(1) == nullptr);
+    CHECK(memo.find(2) == matched && memo.find(3) && *memo.find(3) == Symbol{30});
+    memo.clear();
+    CHECK(memo.size() == 0 && memo.find(2) == nullptr);
+
+    MemoTable<int, Symbol> disabled(0);
+    disabled.remember(1, Symbol{10});
+    CHECK(disabled.size() == 0 && disabled.find(1) == nullptr);
+}
+
+void testAdaptiveLookahead() {
+    const AdaptiveLookahead lookahead(readEBNF("S = 'x' A 'a' | 'y' A 'b' 'a'; A = 'b' | ;"));
+    const auto& grammar = lookahead.grammar();
+    const auto x = *grammar.findTerminal("x");
+    const auto y = *grammar.findTerminal("y");
+    const auto a = *grammar.findTerminal("a");
+    const auto b = *grammar.findTerminal("b");
+    const auto rule = *grammar.findNonterminal("A");
+    const auto& atn = lookahead.atn();
+    const auto continuation = [&](std::size_t production) {
+        const auto call = atn.states()[atn.productionEntry(production)].front().target;
+        return atn.states()[call].front().target;
+    };
+    const auto afterX = continuation(0);
+    const auto afterY = continuation(1);
+
+    for (const std::size_t capacity : {0, 8}) {
+        auto decision = lookahead.session({x, b, a}, capacity);
+        CHECK(decision.predict(grammar.start()) == 0);
+        // Same input, rule, and token offset; only the caller changes.
+        CHECK(decision.predict(rule, 1, {afterX}) == 2);
+        CHECK(decision.predict(rule, 1, {afterY}) == 3);
+        CHECK(!decision.predict(rule, 1));
+        CHECK(!decision.predict(rule, 1));
+        CHECK(decision.predict(rule, 1, {afterX}) == 2);
+
+        auto otherInput = lookahead.session({y, b, a}, capacity);
+        CHECK(otherInput.predict(grammar.start()) == 1);
+        expectError<std::out_of_range>([&] { (void)decision.predict(rule, 4); }, "outside input");
+    }
+    expectError([&] { (void)lookahead.session({grammar.eof()}); }, "invalid input");
+
+    const AdaptiveLookahead shared(readEBNF("S = A 'c' | A 'd'; A = 'a' A | 'b';"));
+    const auto& sharedGrammar = shared.grammar();
+    std::vector<Symbol> tokens(128, *sharedGrammar.findTerminal("a"));
+    tokens.push_back(*sharedGrammar.findTerminal("b"));
+    tokens.push_back(*sharedGrammar.findTerminal("d"));
+    CHECK(shared.session(std::move(tokens)).predict(sharedGrammar.start()) == 1);
+
+    const AdaptiveLookahead cyclic(readEBNF("S = S | ;"));
+    CHECK(cyclic.session({}).predict(cyclic.grammar().start()) == 0);
+}
+
+void testDeepPredictiveRejection() {
+    const auto grammar = readEBNF("S = 'a' S | 'b';");
+    const auto a = *grammar.findTerminal("a");
+    const auto b = *grammar.findTerminal("b");
+    // The parsers can descend without a limit on the call stack. Failing at
+    // EOF must not recursively destroy a partial tree that deep.
+    const std::vector<Symbol> tokens(200000, a);
+    const LLTableDriven table(grammar);
+    const LLFunctionDriven functions(grammar);
+    const ALLStar adaptive(grammar);
+    CHECK(!table.parse(tokens));
+    CHECK(!functions.parse(tokens));
+    CHECK(!adaptive.parse(tokens));
+    const auto failure = table.parseWithDiagnostics(tokens);
+    const auto* error = std::get_if<LLSyntaxError>(&failure);
+    CHECK(error && error->position == tokens.size() && error->found == grammar.eof());
+    CHECK(error->expected == std::vector<Symbol>({a, b}));
+}
+
+void testGrammarViews() {
+    const ContextFreeGrammar grammar = readEBNF("S = 'a' S 'a' | | 'a' S 'a';");
+    const auto a = *grammar.findTerminal("a");
+    const auto tree = grammarTree(grammar);
+    CHECK(tree.node.kind == GrammarNodeKind::grammar && tree.node.symbol == grammar.start());
+    const auto& alternatives = tree.children.at(0).children;
+    CHECK(alternatives.size() == 3 && alternatives[1].children.empty());
+    CHECK(alternatives[0].node.production == 0 && alternatives[2].node.production == 2);
+    CHECK(alternatives[0].children[1].node.kind == GrammarNodeKind::reference);
+    CHECK(alternatives[0].children[1].children.empty());
+    std::size_t occurrences = 0;
+    tree.visit([&](const GrammarTree&) { ++occurrences; });
+    CHECK(occurrences == 11);
+
+    const auto dag = grammarDAG(grammar);
+    const auto rule = dag.node(dag.root()).children.at(0);
+    const auto& branches = dag.node(rule).children;
+    CHECK(branches[0] != branches[2] && dag.node(branches[1]).children.empty());
+    const auto& rhs = dag.node(branches[0]).children;
+    CHECK(rhs.size() == 3 && rhs[0] == rhs[2] && dag.node(rhs[0]).node.symbol == a);
+    CHECK(rhs == dag.node(branches[2]).children);
+    std::vector<GrammarDAG::NodeId> visited;
+    dag.visit([&](auto id, const GrammarDAG::Node&) { visited.push_back(id); });
+    CHECK(visited.size() == 7 && visited.front() == dag.root());
+    CHECK(std::count(visited.begin(), visited.end(), rhs[0]) == 1);
+    const auto parsed = ATN(grammar).parse({a, a});
+    CHECK(parsed);
+    std::vector<Symbol> derivation;
+    visitParseTree(*parsed, [&](const ParseNode& node) { derivation.push_back(node.symbol); });
+    CHECK(derivation == std::vector<Symbol>({grammar.start(), a, grammar.start(), a}));
+
+    RegularGrammar regular;
+    const auto root = regular.nonterminal("S");
+    const auto token = regular.terminal("a");
+    regular.setStart(root);
+    regular.addProduction(root, {token, root});
+    regular.addProduction(root, {});
+    expectError([&] { (void)regular.addProduction(root, {root, token}); }, "orientation");
+    expectError([&] { (void)regular.addProduction(root, {root, root}); }, "orientation");
+    CHECK(regular.productions().size() == 2);
+    CHECK(grammarTree(regular).children.size() == 1);
+    CHECK(grammarDAG(regular).nodes().size() == 6);
+    CHECK(LLTableDriven(regular.grammar()).accepts({token, token}));
+
+    const auto left = readEBNF("S = S 'a' | ;");
+    expectError([&] { (void)RegularGrammar(left); }, "orientation");
+    const RegularGrammar leftLinear(left, RegularGrammar::Orientation::LeftLinear);
+    CHECK(ATN(leftLinear.grammar()).accepts({*leftLinear.findTerminal("a")}));
+    expectError([&] { (void)RegularGrammar(grammar); }, "orientation");
 }
 
 void testRecursiveDescent() {
@@ -476,6 +682,11 @@ void testInvalidInputs() {
 int main() {
     try {
         testLL();
+        testALLStar();
+        testMemoTable();
+        testAdaptiveLookahead();
+        testDeepPredictiveRejection();
+        testGrammarViews();
         testRecursiveDescent();
         testGeneralized();
         testGeneralizedAgainstOracle();

@@ -44,6 +44,7 @@ public:
         while (!agenda_.empty()) {
             const auto descriptor = agenda_.front();
             agenda_.pop_front();
+            std::optional<Match> accepted;
             network_.step(descriptor.slot, [&](const TopDownArc& arc) {
                 switch (arc.kind) {
                 case TopDownArcKind::epsilon:
@@ -64,13 +65,13 @@ public:
                     call(arc, descriptor);
                     break;
                 case TopDownArcKind::return_:
-                    complete(descriptor);
+                    if (const auto proof = complete(descriptor);
+                        proof && descriptor.call == root && descriptor.position == tokens_.size())
+                        accepted = Match{descriptor.position, *proof};
                     break;
                 }
             });
-            const auto accepted = calls_[root].returns.find(tokens_.size());
-            if (accepted != calls_[root].returns.end())
-                return Match{accepted->first, accepted->second};
+            if (accepted) return accepted;
         }
         if (prefix && !calls_[root].returns.empty()) {
             const auto best = calls_[root].returns.rbegin();
@@ -156,15 +157,16 @@ private:
             resume(edge, descriptor.prefix, returned.first, returned.second);
     }
 
-    void complete(const Descriptor& descriptor) {
+    std::optional<std::size_t> complete(const Descriptor& descriptor) {
         auto& completed = calls_[descriptor.call];
         const auto returned = completed.returns.emplace(descriptor.position, 0);
-        if (!returned.second) return;
+        if (!returned.second) return std::nullopt;
         const auto proof = addNode(completed.rule, completed.begin, descriptor.position,
             descriptor.prefix);
         returned.first->second = proof;
         for (const auto& caller : completed.callers)
             resume(caller.first, caller.second, descriptor.position, proof);
+        return proof;
     }
 
     const Network& network_;

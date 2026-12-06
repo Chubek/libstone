@@ -8,6 +8,7 @@
 #include <cstddef>
 #include <functional>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -92,6 +93,11 @@ public:
                 if (token.status == LexStatus::End) return true;
                 const LRByteSpan bytes{token.offset, token.offset + token.length};
                 if (token.status == LexStatus::Token) {
+                    if (grammar_ && (token.token >= grammar_->symbols().size() ||
+                        token.token == grammar_->eof() || !grammar_->symbols()[token.token].terminal)) {
+                        throw std::invalid_argument("lexer emitted invalid grammar terminal " +
+                            std::to_string(token.token) + " at byte " + std::to_string(token.offset));
+                    }
                     result_.tokens.push_back(token.token);
                     result_.tokenBytes.push_back(bytes);
                     continue;
@@ -228,10 +234,10 @@ public:
     // std::invalid_argument before the first parse attempt.
     LRParseRecoveryResult parse(std::string_view source, const Grammar& grammar,
                                 const LRParseCallback& parser, std::string_view provenance = {}) const {
+        if (!parser) throw std::invalid_argument("missing parse recovery callback");
         LRParseRecoveryResult result;
         detail::LRRecoveryRun run(result, source, provenance, engine_, options_, &grammar);
         if (!run.lex(lexer_)) return result;
-        validateInput(grammar, result.tokens);
         for (;;) {
             auto attempt = parser(result.tokens);
             if (auto* tree = std::get_if<ParseNode>(&attempt)) {

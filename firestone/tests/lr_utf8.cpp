@@ -47,6 +47,17 @@ void stream() {
     decoder.reset();
     CHECK(decoder.push(0x41) == UTF8Status::Complete);
     CHECK(decoder.code_point() == 0x41);
+    CHECK(decoder.push_chunk("A\xf0\x9f") == UTF8Status::Incomplete);
+    CHECK(decoder.push_chunk("\x98\x80") == UTF8Status::Complete);
+    CHECK(decoder.code_point() == 0x1f600);
+    CHECK(decoder.push_chunk("\xff" "A") == UTF8Status::Invalid);
+    CHECK(decoder.push_chunk("") == UTF8Status::Invalid);
+
+    const auto dfa = utf8_stream_dfa({7, 2, false});
+    CHECK(dfa.match_prefix("") == DFAMatch{0, {7, 2, false}});
+    CHECK(dfa.match_prefix("A\xc2\xa2") == DFAMatch{3, {7, 2, false}});
+    CHECK(dfa.match_prefix("A\xc2\xa2\xf0\x9f") == DFAMatch{3, {7, 2, false}});
+    CHECK(dfa.match_prefix("A\xc2\xa2\xff" "B") == DFAMatch{3, {7, 2, false}});
 }
 
 void errors() {

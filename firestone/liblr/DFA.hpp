@@ -36,6 +36,62 @@ struct DFAByteClasses {
     std::vector<unsigned char> representatives;
 };
 
+namespace detail {
+
+// Refine each class by the values in one row. The original representative
+// keeps its class; each other value gets one new class.
+class ByteClassPartition {
+    std::array<unsigned char, byte_count> index_{};
+    std::array<unsigned char, byte_count> representative_{};
+    std::size_t width_ = 1;
+
+public:
+    bool complete() const { return width_ == byte_count; }
+
+    template<class Target>
+    void refine(Target target) {
+        using Value = decltype(target(0));
+        std::map<std::pair<unsigned char, Value>, unsigned char> splits;
+        for (std::size_t byte = 0; byte < byte_count; ++byte) {
+            const auto cls = index_[byte];
+            const auto value = target(byte);
+            if (value == target(representative_[cls])) continue;
+            const auto entry = splits.try_emplace({cls, value}, static_cast<unsigned char>(width_));
+            if (entry.second) representative_[width_++] = static_cast<unsigned char>(byte);
+            index_[byte] = entry.first->second;
+        }
+    }
+
+    DFAByteClasses finish() const {
+        DFAByteClasses result;
+        std::array<unsigned char, byte_count> numbered{};
+        result.representatives.reserve(width_);
+        for (std::size_t byte = 0; byte < byte_count; ++byte) {
+            const auto cls = index_[byte];
+            if (representative_[cls] == byte) {
+                numbered[cls] = static_cast<unsigned char>(result.representatives.size());
+                result.representatives.push_back(static_cast<unsigned char>(byte));
+            }
+            result.index[byte] = numbered[cls];
+        }
+        return result;
+    }
+};
+
+inline DFAByteClasses nfa_byte_classes(const NFA& nfa) {
+    ByteClassPartition partition;
+    for (const auto& state : nfa.states()) {
+        for (const auto& edge : state.edges) {
+            if (edge.bytes.all()) continue;
+            partition.refine([&](std::size_t byte) { return edge.bytes[byte]; });
+            if (partition.complete()) return partition.finish();
+        }
+    }
+    return partition.finish();
+}
+
+} // namespace detail
+
 // Partial DFA: no_state denotes a missing transition. The default DFA rejects all input.
 class DFA {
     std::vector<DFAState> states_{1};
@@ -57,35 +113,12 @@ public:
     const std::vector<DFAState>& states() const { return states_; }
 
     DFAByteClasses byte_classes() const {
-        // Refine one group per distinguishing target in each row. The
-        // representative keeps its group, so the map is used only on a split.
-        DFAByteClasses result;
-        std::array<unsigned char, byte_count> representative{};
-        std::size_t width = 1;
+        detail::ByteClassPartition partition;
         for (const auto& state : states_) {
-            std::map<std::pair<unsigned char, StateId>, unsigned char> splits;
-            for (std::size_t byte = 0; byte < byte_count; ++byte) {
-                const auto cls = result.index[byte];
-                const auto target = state.transitions[byte];
-                if (target == state.transitions[representative[cls]]) continue;
-                const auto entry = splits.try_emplace({cls, target}, static_cast<unsigned char>(width));
-                if (entry.second) representative[width++] = static_cast<unsigned char>(byte);
-                result.index[byte] = entry.first->second;
-            }
-            if (width == byte_count) break;
+            partition.refine([&](std::size_t byte) { return state.transitions[byte]; });
+            if (partition.complete()) break;
         }
-
-        std::array<unsigned char, byte_count> numbered{};
-        result.representatives.reserve(width);
-        for (std::size_t byte = 0; byte < byte_count; ++byte) {
-            const auto cls = result.index[byte];
-            if (representative[cls] == byte) {
-                numbered[cls] = static_cast<unsigned char>(result.representatives.size());
-                result.representatives.push_back(static_cast<unsigned char>(byte));
-            }
-            result.index[byte] = numbered[cls];
-        }
-        return result;
+        return partition.finish();
     }
 
     std::optional<DFAMatch> match_prefix(std::string_view input) const {
@@ -107,27 +140,16 @@ public:
 inline DFA determinize_bounded(const NFA& nfa, std::size_t max_states) {
     const auto& source = nfa.states();
     if (nfa.start() >= source.size()) throw std::invalid_argument("NFA: no start state");
-    std::vector<bool> seen(source.size());
-    auto close = [&](const std::vector<StateId>& seeds) {
-        std::vector<StateId> result;
-        auto visit = [&](StateId id) {
-            if (!seen[id]) {
-                result.push_back(id);
-                seen[id] = true;
-            }
-        };
-        for (auto id : seeds) visit(id);
-        for (std::size_t i = 0; i < result.size(); ++i)
-            for (auto id : source[result[i]].epsilon) visit(id);
-        for (auto id : result) seen[id] = false;
-        std::sort(result.begin(), result.end());
-        return result;
-    };
+    if (max_states == 0) throw std::length_error("DFA: determinization state budget exceeded");
+    detail::EpsilonClosure closure(nfa);
+    const auto alphabet = detail::nfa_byte_classes(nfa);
+    const auto width = alphabet.representatives.size();
 
     std::map<std::vector<StateId>, StateId> indices;
     std::vector<const std::vector<StateId>*> subsets; // Map keys remain stable on insertion.
     std::vector<DFAState> states;
     auto intern = [&](std::vector<StateId> subset) {
+        std::sort(subset.begin(), subset.end());
         auto found = indices.lower_bound(subset);
         if (found != indices.end() && found->first == subset) return found->second;
         if (states.size() >= max_states) throw std::length_error("DFA: determinization state budget exceeded");
@@ -136,23 +158,25 @@ inline DFA determinize_bounded(const NFA& nfa, std::size_t max_states) {
         states.emplace_back();
         return entry->second;
     };
-    intern(close({nfa.start()}));
-    std::array<std::vector<StateId>, byte_count> targets;
+    intern(closure.visit(nfa.start()));
+    std::vector<std::vector<StateId>> seeds(width);
     for (StateId id = 0; id < subsets.size(); ++id) {
         for (const auto& accept_state : *subsets[id]) {
             const auto& state = source[accept_state];
             if (state.acceptance && (!states[id].acceptance || *state.acceptance < *states[id].acceptance))
                 states[id].acceptance = state.acceptance;
             for (const auto& edge : state.edges)
-                for (std::size_t byte = 0; byte < byte_count; ++byte)
-                    if (edge.bytes[byte]) targets[byte].push_back(edge.target);
+                for (std::size_t cls = 0; cls < width; ++cls)
+                    if (edge.bytes[alphabet.representatives[cls]]) seeds[cls].push_back(edge.target);
         }
-        for (std::size_t byte = 0; byte < byte_count; ++byte) {
-            if (targets[byte].empty()) continue;
-            auto target = intern(close(targets[byte]));
-            states[id].transitions[byte] = target;
-            targets[byte].clear();
+        std::array<StateId, byte_count> targets;
+        for (std::size_t cls = 0; cls < width; ++cls) {
+            const auto& starts = seeds[cls];
+            targets[cls] = starts.empty() ? no_state : intern(closure.visit(starts.begin(), starts.end()));
+            seeds[cls].clear();
         }
+        for (std::size_t byte = 0; byte < byte_count; ++byte)
+            states[id].transitions[byte] = targets[alphabet.index[byte]];
     }
     return DFA(std::move(states));
 }

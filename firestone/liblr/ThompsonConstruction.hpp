@@ -19,6 +19,8 @@ public:
 
 namespace detail {
 
+inline constexpr std::string_view regex_punctuation = R"(\.^$|()[]*+?{}-)";
+
 struct ThompsonFragment {
     StateId entry;
     StateId exit;
@@ -61,13 +63,15 @@ class ThompsonParser {
                 ++pos_;
                 unsigned char result = 0;
                 for (int i = 0; i < 2; ++i) {
-                    if (pos_ == pattern_.size() || hex(pattern_[pos_]) < 0) fail("expected two hex digits");
-                    result = static_cast<unsigned char>(16 * result + hex(pattern_[pos_++]));
+                    const auto digit = pos_ < pattern_.size() ? hex(pattern_[pos_]) : -1;
+                    if (digit < 0) fail("expected two hex digits");
+                    result = static_cast<unsigned char>(16 * result + digit);
+                    ++pos_;
                 }
                 return result;
             }
             default:
-                if (std::string_view(R"(\.^$|()[]*+?{}-)").find(pattern_[pos_]) != std::string_view::npos)
+                if (regex_punctuation.find(pattern_[pos_]) != std::string_view::npos)
                     return bytes[pos_++];
                 fail("unknown escape");
         }
@@ -78,6 +82,7 @@ class ThompsonParser {
         if (at(']')) fail("empty character class");
         ByteSet bytes;
         while (!take(']')) {
+            if (pos_ == pattern_.size()) fail("unterminated character class");
             auto first = read_byte();
             auto last = first;
             if (at('-') && pos_ + 1 < pattern_.size() && pattern_[pos_ + 1] != ']') {
@@ -114,12 +119,12 @@ class ThompsonParser {
         auto part = atom(depth);
         if (!at('*') && !at('+') && !at('?')) return part;
         auto quantifier = pattern_[pos_++];
+        if (at('*') || at('+') || at('?')) fail("stacked quantifiers");
         ThompsonFragment result{nfa_.add_state(), nfa_.add_state()};
         nfa_.add_epsilon(result.entry, part.entry);
         nfa_.add_epsilon(part.exit, result.exit);
         if (quantifier != '+') nfa_.add_epsilon(result.entry, result.exit);
         if (quantifier != '?') nfa_.add_epsilon(part.exit, part.entry);
-        if (at('*') || at('+') || at('?')) fail("stacked quantifiers");
         return result;
     }
 

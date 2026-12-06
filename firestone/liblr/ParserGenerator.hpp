@@ -171,23 +171,31 @@ private:
         // states. Remove them before SLR analysis without renumbering rules.
         const auto& rules = grammar.productions();
         std::vector<bool> productive(grammar.symbols().size());
-        for (Symbol s = 0; s < productive.size(); ++s) productive[s] = grammar.symbols()[s].terminal;
-        std::vector<bool> productiveRules(rules.size());
         std::vector<std::vector<std::size_t>> byLhs(productive.size());
-        bool changed;
-        do {
-            changed = false;
-            for (std::size_t p = 0; p < rules.size(); ++p) {
-                if (productiveRules[p]) continue;
-                const auto& rule = rules[p];
-                if (std::all_of(rule.rhs.begin(), rule.rhs.end(), [&](Symbol s) { return productive[s]; })) {
-                    productiveRules[p] = true;
-                    byLhs[rule.lhs].push_back(p);
-                    changed |= !productive[rule.lhs];
-                    productive[rule.lhs] = true;
-                }
+        std::vector<std::vector<std::size_t>> uses(productive.size());
+        std::vector<std::size_t> pending(rules.size());
+        std::vector<Symbol> newlyProductive;
+        const auto mark = [&](std::size_t p) {
+            const auto lhs = rules[p].lhs;
+            byLhs[lhs].push_back(p);
+            if (!productive[lhs]) {
+                productive[lhs] = true;
+                newlyProductive.push_back(lhs);
             }
-        } while (changed);
+        };
+        for (std::size_t p = 0; p < rules.size(); ++p) {
+            for (const auto symbol : rules[p].rhs) {
+                if (grammar.symbols()[symbol].terminal) continue;
+                uses[symbol].push_back(p);
+                ++pending[p];
+            }
+            if (pending[p] == 0) mark(p);
+        }
+        // Count each occurrence, including repeated uses of one symbol.
+        // Cycles without a productive base never enter the worklist.
+        for (std::size_t i = 0; i < newlyProductive.size(); ++i)
+            for (const auto p : uses[newlyProductive[i]])
+                if (--pending[p] == 0) mark(p);
 
         std::vector<bool> reachable(byLhs.size());
         std::vector<bool> useful(rules.size());

@@ -75,6 +75,7 @@ inline DFA minimize(const DFA& dfa) {
     };
     for (StateId id = 0; id < blocks.size(); ++id) enqueue(id);
     std::array<std::vector<StateId>, byte_count> predecessors;
+    std::vector<unsigned char> used_classes;
     std::vector<std::vector<StateId>> selected(live.size());
     std::vector<StateId> touched;
     while (!work.empty()) {
@@ -82,9 +83,15 @@ inline DFA minimize(const DFA& dfa) {
         work.pop_front();
         blocks[splitter].pending = false;
         // Snapshot all preimages before splitting any blocks (including splitter).
-        for (auto target : blocks[splitter].members)
-            for (auto edge : incoming[target]) predecessors[edge.byte_class].push_back(edge.state);
-        for (std::size_t cls = 0; cls < width; ++cls) {
+        for (auto target : blocks[splitter].members) {
+            for (auto edge : incoming[target]) {
+                auto& before = predecessors[edge.byte_class];
+                if (before.empty()) used_classes.push_back(edge.byte_class);
+                before.push_back(edge.state);
+            }
+        }
+        // Avoid visiting empty columns in sparse splitters.
+        for (auto cls : used_classes) {
             auto& before = predecessors[cls];
             for (auto state : before) {
                 auto id = block_of[state];
@@ -115,6 +122,7 @@ inline DFA minimize(const DFA& dfa) {
             touched.clear();
             before.clear();
         }
+        used_classes.clear();
     }
 
     // Number the quotient by breadth-first traversal from the start.

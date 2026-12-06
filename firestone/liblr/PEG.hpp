@@ -10,6 +10,7 @@
 #include <set>
 #include <stdexcept>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -24,6 +25,7 @@ public:
     // Consume exactly one of the listed terminals. An empty set never matches.
     static PEGExpression tokenSet(std::vector<Symbol> symbols) {
         std::sort(symbols.begin(), symbols.end());
+        symbols.erase(std::unique(symbols.begin(), symbols.end()), symbols.end());
         return make(Kind::tokenSet, 0, {}, std::move(symbols));
     }
     static PEGExpression rule(Symbol symbol) { return make(Kind::rule, symbol); }
@@ -117,6 +119,14 @@ public:
         return matchPrefixUnchecked(tokens, begin);
     }
 
+    // Shares an evaluation budget across calls. Input validation is outside
+    // the budget. Exhaustion throws std::length_error instead of mismatching.
+    std::optional<std::size_t> matchPrefixAt(const std::vector<Symbol>& tokens, std::size_t begin,
+                                            std::size_t& remaining) const {
+        validatePrefix(tokens, begin);
+        return matchPrefixUnchecked(tokens, begin, &remaining);
+    }
+
     std::optional<ParseNode> parsePrefix(const std::vector<Symbol>& tokens,
                                          std::size_t begin = 0) const {
         validatePrefix(tokens, begin);
@@ -163,8 +173,7 @@ private:
         struct Match { std::size_t end, node; };
 
         Evaluation(const PEG& peg, const Input& tokens, bool witness, std::size_t* remaining = nullptr)
-            : peg_(peg), tokens_(tokens), witness_(witness), remaining_(remaining),
-              memo_(peg.grammar_.symbols().size()) {}
+            : peg_(peg), tokens_(tokens), witness_(witness), remaining_(remaining) {}
 
         std::optional<Match> matchRule(Symbol rule, std::size_t begin) {
             auto pos = begin;
@@ -288,7 +297,7 @@ private:
                     break;
                 }
             }
-            return memo_[rule].at(begin).match;
+            return memo_.at(rule).at(begin).match;
         }
 
         ParseNode tree(std::size_t id) const {
@@ -331,7 +340,9 @@ private:
         const Input& tokens_;
         bool witness_;
         std::size_t* remaining_;
-        std::vector<std::map<std::size_t, Memo>> memo_;
+        // Rules that are never attempted need no memo row. Both containers
+        // keep references to entries valid on insertion, even when rehashing.
+        std::unordered_map<Symbol, std::map<std::size_t, Memo>> memo_;
         std::vector<Proof> proofs_;
     };
 

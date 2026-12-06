@@ -19,8 +19,10 @@ target_link_libraries(my_frontend PRIVATE Firestone::lr)
 | Build a lexer from ordered rules | `LexerGenerator.hpp` |
 | Run or export a DFA scanner | `DFA2SIMD.hpp`, `DFA2C99.hpp`, `DFA2Assembly.hpp` |
 | Define a context-free grammar | `EBNF.hpp` |
+| Represent context-free or regular grammars as trees or DAGs | `ContextFreeGrammar.hpp`, `RegularGrammar.hpp` |
 | Generate a bottom-up table or parse with one | `ParserGenerator.hpp`, `LALR.hpp`, `GLR.hpp` |
-| Predictive or generalized top-down parsing | `LLTableDriven.hpp`, `LLFunctionDriven.hpp`, `GLL.hpp`, `ATN.hpp` |
+| Predictive or generalized top-down parsing | `LLTableDriven.hpp`, `LLFunctionDriven.hpp`, `ALLStar.hpp`, `GLL.hpp`, `ATN.hpp` |
+| Predict the next production from an ATN, or memoize custom parser results | `AdaptiveLookahead.hpp`, `GeneralMemoize.hpp` |
 | Write a parser directly instead of building a CFG | `RecursiveDescent.hpp`, `ParserCombinator.hpp`, `PEG.hpp` |
 | Diagnose and recover from recognized errors | `DiagnosticsEngine.hpp` |
 
@@ -43,6 +45,28 @@ double-quoted text names a terminal token, not a lexer pattern.
 Generated rules for groups and repetitions have ordinary grammar symbols
 and can appear in parse trees. Avoid repetitions of nullable expressions
 when a unique derivation is required.
+
+### Grammar data structures
+
+`ContextFreeGrammar` names the existing `Grammar` value type, so an EBNF
+grammar or a programmatically built grammar can be passed directly to the
+CFG parsers. `RegularGrammar` uses the same symbol and production IDs but
+checks that productions are consistently right-linear (the default) or
+left-linear. A production can have any number of terminals and at most one
+nonterminal, at the end for right-linear grammars or at the beginning for
+left-linear grammars. Empty productions are allowed. Use `regular.grammar()`
+to pass a regular grammar to an existing CFG parser.
+
+Call `grammarTree(grammar)` or `grammarDAG(grammar)` on either type to inspect
+a validated grammar's definition. Both views keep rule alternatives and RHS
+symbols in order. A nonterminal on the RHS is a leaf reference, so recursion
+never makes a view cyclic. The tree keeps each occurrence; the DAG shares
+symbol leaves but keeps repeated edges and distinct production IDs.
+`tree.visit(callback)` visits occurrences in preorder;
+`dag.visit(callback)` passes each reachable node's ID and node to the callback
+once. IDs in the snapshots refer to the source grammar's symbol and
+production tables. To walk a parser's resulting `ParseNode` instead, use
+`visitParseTree(root, callback)`.
 
 ## Byte lexers
 
@@ -70,6 +94,8 @@ returns `LexStatus::Error` and advances by one, so a caller can report it and
 continue. `LexStatus::End` leaves the cursor at the end.
 Use `LexerRule::literal(bytes, token_id)` for fixed spellings that should not
 be interpreted as regexes.
+Use `make_lexer_bounded` or `LexerGenerator::build_bounded` to cap the number
+of reachable DFA states before minimization.
 
 `SIMDMatcher` and `SIMDLexer` use 128-bit lanes for runs that stay in the
 same DFA state on supported GCC/Clang x86-64 and AArch64 targets. Other
@@ -100,10 +126,11 @@ to find the first invalid byte (or the start of an unfinished scalar at EOF).
 `decode_utf8_prefix(input)` returns the first scalar and its encoded byte length,
 or `std::nullopt` for an empty, malformed, or unfinished prefix.
 
-For streaming input, retain a `UTF8Automaton` across chunks and pass each byte to
-`push`. `Complete` means the input ends on a scalar boundary, and `code_point()`
-gives the scalar just completed. `Incomplete` needs more bytes. `Invalid` is
-sticky until `reset()`. An empty stream is complete but has no scalar.
+For streaming input, retain a `UTF8Automaton` and use `push` for individual bytes
+or `push_chunk` for whole chunks. `Complete` means the input ends on a scalar
+boundary, and `code_point()` gives the scalar just completed. `Incomplete` needs
+more bytes. `Invalid` is sticky until `reset()`. An empty stream is complete but
+has no scalar.
 
 The automaton rejects overlong encodings, surrogate code points, and values above
 U+10FFFF. It accepts embedded NUL, a BOM, and Unicode noncharacters as scalar
@@ -111,7 +138,8 @@ values. `utf8_scalar_dfa({token_id})` creates a byte DFA that matches exactly on
 scalar, for example `Lexer(utf8_scalar_dfa({1}))`. Use
 `utf8_scalar_nfa({token_id, priority})` to add the same scalar recognizer as
 an alternative to a byte-regex NFA. This does not change how the byte regex
-engine interprets patterns.
+engine interprets patterns. Use `utf8_stream_dfa()` to find the longest prefix
+of zero or more complete scalars.
 
 ## Token parsers
 
@@ -136,11 +164,27 @@ engine interprets patterns.
   on success; `LLFunctionDriven::accepts` skips tree construction.
   `LLTableDriven::parseWithDiagnostics` returns a tree or an `LLSyntaxError`
   with the failing token position, the actual symbol, and expected symbols.
+- `ALLStar` uses adaptive LL(*) prediction for context-free grammars without
+  left recursion. It grows lookahead DFAs as it sees input and retries
+  conflicting predictions with the actual call stack. Ambiguities are resolved
+  in production order. Use `accepts` to recognize a complete token stream or
+  `parse` to build a single parse tree. The CFG-derived ATN supports neither
+  semantic predicates nor actions. `clearCache()` discards cached lookahead,
+  including for copies of the parser that share the cache.
 - `GLL` and `ATN` use generalized top-down call/return processing,
   including for left recursion and nullable cycles. Both offer
   `accepts` and `parse`; the latter returns one finite derivation, not
   the full forest. `ATN` exposes its network, including rule entries and exits
   and production entries, but has no semantic-action or register layer.
+- `AdaptiveLookahead(Grammar)` or `AdaptiveLookahead(ATN)` provides production
+  prediction for custom parsers. Create a session with
+  `lookahead.session(tokens, memoCapacity)` and call
+  `session.predict(rule, position, continuations)`. It returns the first
+  production ID that can consume the remaining input through the supplied
+  caller stack, or `std::nullopt` if none can. Supply the targets of the ATN
+  call arcs from outermost to innermost. With no continuations, the requested
+  rule is treated as the outermost rule. The session owns its token stream;
+  its cache is optional and disabled by default.
 - `PEG` uses ordered choice by default and supports `PEGExpression`
   rule overrides for predicates, greedy repetition, and other operators.
   It rejects direct and indirect left recursion at construction, including
@@ -152,6 +196,13 @@ engine interprets patterns.
   sequence atomically and `lookahead` restores the cursor after the probe.
   `ParserCombinator<T>::flatMap` chooses a parser from a previous result, and
   `repeat(minimum, maximum)` matches a bounded number of consuming results.
+
+For custom parser caches, `MemoTable<Key, Value>` stores completed results.
+`find` returns a pointer on a cache hit and `nullptr` on a miss, so an empty
+stored `std::optional` can represent a cached parse failure. `remember`
+inserts or replaces a result. The table evicts the oldest inserted key when
+full; capacity zero disables it. Use one table per input or include every
+input and parser-state dependency in the key.
 
 ## Connecting lexing and parsing
 

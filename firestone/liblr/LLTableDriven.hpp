@@ -148,6 +148,53 @@ struct LLSyntaxError {
     std::vector<Symbol> expected;
 };
 
+namespace detail {
+
+template<class Lookup, class Expected>
+bool runLL(const Grammar& grammar, const std::vector<Symbol>& tokens,
+           Lookup lookup, Expected expected, std::vector<ProductionExpansion>* trace,
+           LLSyntaxError* error = nullptr) {
+    validateInput(grammar, tokens);
+    RecursiveDescent cursor(tokens);
+    struct Frame { std::size_t production, next, expansion; };
+    std::vector<Frame> stack;
+    const auto lookahead = [&] { return cursor.peek().value_or(grammar.eof()); };
+    const auto failTerminal = [&](Symbol symbol) {
+        if (error) *error = {cursor.position(), lookahead(), {symbol}};
+        return false;
+    };
+    const auto enter = [&](Symbol symbol) {
+        const auto token = lookahead();
+        const auto production = lookup(symbol, token);
+        if (!production) {
+            if (error) *error = {cursor.position(), token, expected(symbol)};
+            return false;
+        }
+        stack.push_back({*production, 0, trace ? trace->size() : 0});
+        if (trace) trace->push_back({*production, cursor.position(), 0});
+        return true;
+    };
+    if (!enter(grammar.start())) return false;
+    while (!stack.empty()) {
+        auto& frame = stack.back();
+        const auto& rhs = grammar.productions()[frame.production].rhs;
+        if (frame.next == rhs.size()) {
+            if (trace) (*trace)[frame.expansion].end = cursor.position();
+            stack.pop_back();
+            continue;
+        }
+        const auto symbol = rhs[frame.next++];
+        if (grammar.symbols()[symbol].terminal) {
+            if (!cursor.consume(symbol)) return failTerminal(symbol);
+        } else if (!enter(symbol)) {
+            return false;
+        }
+    }
+    return cursor.atEnd() || failTerminal(grammar.eof());
+}
+
+} // namespace detail
+
 class LLTableDriven {
 public:
     explicit LLTableDriven(Grammar grammar) : LLTableDriven(LLTable(std::move(grammar))) {}
@@ -155,67 +202,35 @@ public:
 
     const LLTable& table() const noexcept { return table_; }
 
+    bool accepts(const std::vector<Symbol>& tokens) const { return run(tokens, nullptr); }
+
     std::optional<ParseNode> parse(const std::vector<Symbol>& tokens) const {
-        return parseImpl(tokens, nullptr);
+        std::vector<detail::ProductionExpansion> trace;
+        if (!run(tokens, &trace)) return std::nullopt;
+        return detail::replayProductions(table_.grammar(), trace);
     }
 
     // Reports lookaheads for the failing table row, or the literal terminal
     // (including EOF) required by the stack. Invalid input symbols still throw.
     std::variant<ParseNode, LLSyntaxError> parseWithDiagnostics(const std::vector<Symbol>& tokens) const {
         LLSyntaxError error{};
-        if (auto root = parseImpl(tokens, &error)) return std::move(*root);
+        std::vector<detail::ProductionExpansion> trace;
+        if (run(tokens, &trace, &error)) return detail::replayProductions(table_.grammar(), trace);
         return error;
     }
 
 private:
-    std::optional<ParseNode> parseImpl(const std::vector<Symbol>& tokens, LLSyntaxError* error) const {
-        const auto& grammar = table_.grammar();
-        validateInput(grammar, tokens);
-        RecursiveDescent cursor(tokens);
-        const auto lookahead = [&] { return cursor.peek().value_or(grammar.eof()); };
-        const auto fail = [&](Symbol expected) {
-            if (error) *error = {cursor.position(), lookahead(), {expected}};
-            return std::nullopt;
-        };
-        ParseNode root{grammar.start(), 0, 0, {}};
-        struct Frame { ParseNode* node; bool closing; };
-        std::vector<Frame> work{{&root, false}};
-
-        while (!work.empty()) {
-            const auto frame = work.back();
-            work.pop_back();
-            auto& node = *frame.node;
-            if (frame.closing) {
-                node.end = cursor.position();
-                continue;
-            }
-            node.begin = cursor.position();
-            if (grammar.symbols()[node.symbol].terminal) {
-                if (!cursor.consume(node.symbol)) return fail(node.symbol);
-                node.end = cursor.position();
-                continue;
-            }
-            const auto token = lookahead();
-            const auto choice = table_.lookup(node.symbol, token);
-            if (!choice) {
-                if (error) {
-                    const auto& row = table_.row(node.symbol);
-                    *error = {cursor.position(), token, {}};
-                    error->expected.reserve(row.size());
-                    for (const auto& entry : row) error->expected.push_back(entry.first);
-                }
-                return std::nullopt;
-            }
-            const auto& rhs = grammar.productions()[*choice].rhs;
-            node.children.resize(rhs.size());
-            work.push_back({&node, true});
-            for (std::size_t i = rhs.size(); i != 0; --i) {
-                node.children[i - 1].symbol = rhs[i - 1];
-                work.push_back({&node.children[i - 1], false});
-            }
-        }
-        if (!cursor.atEnd()) return fail(grammar.eof());
-        return root;
+    bool run(const std::vector<Symbol>& tokens, std::vector<detail::ProductionExpansion>* trace,
+             LLSyntaxError* error = nullptr) const {
+        return detail::runLL(table_.grammar(), tokens,
+            [&](Symbol rule, Symbol token) { return table_.lookup(rule, token); },
+            [&](Symbol rule) {
+                const auto& row = table_.row(rule);
+                std::vector<Symbol> expected;
+                expected.reserve(row.size());
+                for (const auto& entry : row) expected.push_back(entry.first);
+                return expected;
+            }, trace, error);
     }
 
     LLTable table_;

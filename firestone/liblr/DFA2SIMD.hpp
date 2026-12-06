@@ -23,6 +23,7 @@ namespace detail {
 // GCC/Clang native 128-bit vectors. No CPU dispatch: these instructions must be
 // available for the configured compiler target. No target headers are needed.
 using ByteVector = unsigned char __attribute__((vector_size(16)));
+inline constexpr std::size_t byte_lanes = sizeof(ByteVector);
 
 inline ByteVector broadcast_byte(unsigned char byte) {
     return ByteVector{byte, byte, byte, byte, byte, byte, byte, byte,
@@ -71,7 +72,7 @@ struct LoopPlan {
     bool all_bytes() const { return count == 0 && inverted; }
 
 #if defined(FIRESTONE_LR_VECTOR_BYTES)
-    bool all_match(const char* input) const {
+    std::size_t matching_prefix(const char* input) const {
         ByteVector bytes;
         std::memcpy(&bytes, input, sizeof(bytes)); // Caller guarantees 16 available bytes.
         auto mask = broadcast_byte(0);
@@ -79,10 +80,18 @@ struct LoopPlan {
             auto low = broadcast_byte(ranges[i].low), high = broadcast_byte(ranges[i].high);
             mask |= static_cast<ByteVector>((bytes >= low) & (bytes <= high));
         }
+        if (inverted) mask = ~mask;
+        // Compare both 64-bit halves for the common all-matching case.
         std::uint64_t halves[2];
-        std::memcpy(halves, &mask, sizeof(halves));
-        auto wanted = inverted ? std::uint64_t{0} : std::numeric_limits<std::uint64_t>::max();
-        return halves[0] == wanted && halves[1] == wanted;
+        std::memcpy(halves, &mask, sizeof(mask));
+        if ((halves[0] & halves[1]) == std::numeric_limits<std::uint64_t>::max())
+            return byte_lanes;
+        // The memory representation preserves input order on either endianness.
+        unsigned char lanes[byte_lanes];
+        std::memcpy(lanes, &mask, sizeof(mask));
+        std::size_t count = 0;
+        while (lanes[count] != 0) ++count;
+        return count;
     }
 #endif
 };
@@ -126,7 +135,7 @@ public:
             auto state = dfa_.start();
             if (states.at(state).acceptance) best = DFAMatch{0, *states[state].acceptance};
             const auto* bytes = reinterpret_cast<const unsigned char*>(input.data());
-            std::size_t offset = 0, next_vector = 0;
+            std::size_t offset = 0;
             while (offset < input.size()) {
                 const auto& loop = loops_[state];
                 if (loop.all_bytes()) {
@@ -135,18 +144,16 @@ public:
                     if (states[state].acceptance) best = DFAMatch{input.size(), *states[state].acceptance};
                     return best;
                 }
-                if (offset >= next_vector && loop.usable() && input.size() - offset >= 16) {
-                    if (loop.all_match(input.data() + offset)) {
-                        offset += 16;
-                        if (states[state].acceptance) best = DFAMatch{offset, *states[state].acceptance};
+                if (loop.usable() && input.size() - offset >= detail::byte_lanes) {
+                    auto count = loop.matching_prefix(input.data() + offset);
+                    offset += count;
+                    if (count != 0 && states[state].acceptance)
+                        best = DFAMatch{offset, *states[state].acceptance};
+                    if (count == detail::byte_lanes)
                         continue;
-                    }
-                    // Use scalar transitions in this window until the state changes.
-                    next_vector = offset + 16;
                 }
                 auto target = states[state].transitions[bytes[offset++]];
                 if (target == no_state) break;
-                if (target != state) next_vector = offset;
                 state = target;
                 if (states[state].acceptance) best = DFAMatch{offset, *states[state].acceptance};
             }

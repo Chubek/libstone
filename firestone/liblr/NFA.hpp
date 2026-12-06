@@ -102,4 +102,37 @@ public:
     }
 };
 
+namespace detail {
+
+// Reusable epsilon traversal. The result remains valid until the next call;
+// its order is discovery order, not a canonical ordering of a subset.
+class EpsilonClosure {
+    const std::vector<NFAState>& states_;
+    std::vector<bool> seen_;
+    std::vector<StateId> result_;
+
+public:
+    explicit EpsilonClosure(const NFA& nfa) : states_(nfa.states()), seen_(states_.size()) {}
+
+    template<class Iterator>
+    const std::vector<StateId>& visit(Iterator begin, Iterator end) {
+        for (auto id : result_) seen_[id] = false;
+        result_.clear();
+        auto add = [&](StateId id) {
+            if (!seen_[id]) {
+                result_.push_back(id);
+                seen_[id] = true;
+            }
+        };
+        for (; begin != end; ++begin) add(*begin);
+        for (std::size_t i = 0; i < result_.size(); ++i)
+            for (auto id : states_[result_[i]].epsilon) add(id);
+        return result_;
+    }
+
+    const std::vector<StateId>& visit(StateId seed) { return visit(&seed, &seed + 1); }
+};
+
+} // namespace detail
+
 } // namespace firestone::lr
