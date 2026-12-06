@@ -1,0 +1,16 @@
+(library pack
+  (requires base bits)
+  (export pack-word word-low word-high word-swap nibble-swap bcd-encode
+          bcd-decode four-pack)
+  (form (pack-word high low) (pack-bytes high low))
+  (form (word-low x) (low-byte x))
+  (form (word-high x) (high-byte x))
+  (form (word-swap x) (swap-bytes x))
+  (form (nibble-swap x) (pack-nibbles (low-nibble x) (high-nibble x)))
+  (form (bcd-encode n) (pack-nibbles (div n 10) (rem n 10)))
+  (form (bcd-decode x) (add (mul (high-nibble x) 10) (low-nibble x)))
+  (form (four-pack a b c d)
+    (bit-or (shl (bit-and a 15) 12)
+            (bit-or (shl (bit-and b 15) 8)
+                    (bit-or (shl (bit-and c 15) 4)
+                            (bit-and d 15))))))

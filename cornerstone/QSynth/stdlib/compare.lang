@@ -1,0 +1,15 @@
+(library compare
+  (requires base)
+  (export compare is-even? is-odd? outside? range? either-zero? both-zero?
+          not-between?)
+  (form (compare a b)
+    (if (eq a b) 0 (if (lt a b) 1 2)))
+  (form (is-even? x) (eq (bit-and x 1) 0))
+  (form (is-odd? x) (eq (bit-and x 1) 1))
+  (form (outside? x low high)
+    (if (lt x low) 1 (lt high x)))
+  (form (range? x low high) (between? x low high))
+  (form (either-zero? x y) (if (eq x 0) 1 (eq y 0)))
+  (form (both-zero? x y) (if (eq x 0) (eq y 0) 0))
+  (form (not-between? x low high)
+    (if (between? x low high) 0 1)))

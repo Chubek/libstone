@@ -1,0 +1,7 @@
+name: xenusynth
+version: 0.1.0
+crystal: ">= 1.0.0"
+license: MIT
+targets:
+  xenusynth:
+    main: src/xenusynth.cr

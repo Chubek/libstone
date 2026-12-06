@@ -1,0 +1,13 @@
+(library stats
+  (requires base)
+  (export sum-of2 sum-of3 sum-of4 mean2 mean3 spread2 midpoint2 stat-min3
+          stat-max3)
+  (form (sum-of2 a b) (add a b))
+  (form (sum-of3 a b c) (add3 a b c))
+  (form (sum-of4 a b c d) (add (add3 a b c) d))
+  (form (mean2 a b) (avg-floor a b))
+  (form (mean3 a b c) (avg-floor (avg-floor a b) c))
+  (form (spread2 a b) (absdiff a b))
+  (form (midpoint2 a b) (avg-floor a b))
+  (form (stat-min3 a b c) (min (min a b) c))
+  (form (stat-max3 a b c) (max (max a b) c)))

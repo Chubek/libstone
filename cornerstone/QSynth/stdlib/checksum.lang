@@ -1,0 +1,11 @@
+(library checksum
+  (requires base bits)
+  (export ones-complement-add ones-complement-check xor-checksum
+          fletcher-s1 fletcher-s2 fletcher-pack add-checksum)
+  (form (ones-complement-add sum word) (add sum word))
+  (form (ones-complement-check sum) (bit-not sum))
+  (form (xor-checksum state byte) (bit-xor state (bit-and byte 255)))
+  (form (fletcher-s1 s1 byte) (rem (add s1 (bit-and byte 255)) 255))
+  (form (fletcher-s2 s2 s1) (rem (add s2 s1) 255))
+  (form (fletcher-pack s1 s2) (pack-bytes s2 s1))
+  (form (add-checksum sum byte) (add sum (bit-and byte 255))))

@@ -1,0 +1,13 @@
+(library geometry
+  (requires base)
+  (export square-distance manhattan rect-area rect-perimeter inside-rect?
+          chebyshev)
+  (form (square-distance dx dy) (add (mul dx dx) (mul dy dy)))
+  (form (manhattan ax ay bx by)
+    (add (absdiff ax bx) (absdiff ay by)))
+  (form (rect-area width height) (mul width height))
+  (form (rect-perimeter width height) (mul (add width height) 2))
+  (form (inside-rect? x y width height)
+    (if (lt x width) (lt y height) 0))
+  (form (chebyshev ax ay bx by)
+    (max (absdiff ax bx) (absdiff ay by))))

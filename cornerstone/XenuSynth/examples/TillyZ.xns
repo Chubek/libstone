@@ -1,0 +1,894 @@
+#!/usr/bin/env XenuSynth
+-- TillyZ / XenuSynth draft profile 0.2
+-- This is a normative specimen for the proposed .xns frontend, not a file
+-- validated by an existing XenuSynth executable.
+-- The active profile is an imperative Int/Bool language. The remaining
+-- original absyn constructors are reserved; no production emits them in 0.2.
+--
+-- Semantics section policy (XenuSynth draft profile 0.2):
+--   At least one of the three named formalisms must be present per language.
+--   Any combination is valid, including all three; duplicate kinds are errors.
+--   "static checks" and "semantic primitives" are shared support, not alternatives.
+--   A block must cover the active checked AST; reserved forms are out of scope.
+--   Check all present blocks by default. A command requesting one formalism
+--   can use --semantics=denotational|action|hoare; requesting an absent block
+--   is an error. When only one is present it is the default for such commands.
+--   Evaluator and codegen are independent; Hoare-only specs can still run
+--   using their evaluator. Hoare triples specify properties, not an evaluator.
+--   Formal equations below define the proposed notation, not host-language code.
+--
+-- Notation: name:rule binds a value; $name refers to it; => builds a value;
+-- ? and * return an optional and an ordered list. No implicit AST coercions.
+-- Quoted terminals are keywords/punctuation; their exact matches win ties
+-- with regex tokens. Otherwise use maximal munch. Tokens retain bytes and spans.
+-- Source locations are 1-based line and Unicode-scalar column, end exclusive.
+-- @span covers the current production; generated node locations are optional.
+--
+-- CLI contract:
+--   XenuSynth check TillyZ.xns      # check the specification
+--   XenuSynth build TillyZ.xns      # emit a TillyZ frontend and bytecode backend
+-- The resulting frontend parses source, checks it, then runs or emits bytecode.
+--
+-- Reference cases (source => result):
+--   ""                                                  => Unit
+--   "let x = 2; x + 3;"                                  => 5
+--   "let x = 1; .feature debug on; x; let y = 2; y + x;"  => 3
+--   "var n = 0; while (n < 3) { n = n + 1; } n;"          => 3
+--   "false && (1 / 0 == 0);"                             => false
+--   "true || (1 / 0 == 0);"                              => true
+--   "//\n/**/ 1 + 2 * 3; /* x */ 7 - 3 - 1;"            => 3
+--   "{ let x = 1; { let x = 2; x; } }"                  => Unit
+--   "let x = 7; 8; if (true) { 9; } let y = 10;"          => 8
+--   "-7 / 3; -7 % 3;"                                    => -1
+--   "let x: bool = 1;"                                   => E_TYPE
+--   "let x = 1; x = 2;"                                  => E_IMMUTABLE
+--   "{ let x = 1; } x;"                                  => E_UNBOUND
+--   "let x = 1; var x = 2;"                              => E_DUPLICATE
+--   "1 / 0;"                                            => E_DIV_ZERO
+--   "/* open"                                           => E_UNTERMINATED_COMMENT
+
+syntax for TillyZ
+{
+    SPACE[skip]   = RE("[ \t\r\n]+")
+    LINE[skip]    = RE("#[^\r\n]*") | RE("//[^\r\n]*")
+
+    -- A delimited token consumes up to the first closing delimiter.
+    -- Its opener commits scanning (even when '/' is also a token).
+    BLOCK[skip]   = delimited("/*", "*/", nonnested, E_UNTERMINATED_COMMENT)
+    IDENTIFIER   = RE("[A-Za-z_][A-Za-z0-9_]*")
+    INTEGER      = RE("[0-9]+")
+    -- Reserve every alphabetic literal below, including int/bool/on/off.
+    -- EOF is a distinguished end-of-input token, not a spelling.
+
+    program[start]
+        = items:programitem* EOF => Program($items)
+
+    programitem
+        = d:definition => DefinitionItem($d)
+        | d:directive  => DirectiveItem($d)
+        | s:statement  => StatementItem($s)
+
+    -- Top-level definitions are DefinitionItems only. Inside a block
+    -- their grammar position wraps them in a DefinitionStatement.
+    blockitem
+        = d:definition => DefinitionStatement($d) at @span
+        | s:statement  => $s
+
+    definition
+        = "let" id:IDENTIFIER ty:type_annotation? "=" e:expression ";"
+          => VariableDefinition([Binding(text($id), $ty, false)], [$e]) at @span
+        | "var" id:IDENTIFIER ty:type_annotation? "=" e:expression ";"
+          => VariableDefinition([Binding(text($id), $ty, true)], [$e]) at @span
+
+    type_annotation
+        = ":" "int"  => PrimitiveType(Integer) at @span
+        | ":" "bool" => PrimitiveType(Boolean) at @span
+
+    directive
+        = "." "feature" id:IDENTIFIER mode:feature_mode ";"
+          => FeatureDirective(text($id), $mode) at @span
+
+    feature_mode = "on" => true | "off" => false
+
+    statement
+        = s:block => $s
+        | "if" "(" c:expression ")" yes:block no:else_arm?
+          => ConditionalStatement($c, $yes, $no) at @span
+        | "while" "(" c:expression ")" body:block
+          => LoopStatement(some($c), [], none, $body) at @span
+        | id:IDENTIFIER "=" e:expression ";"
+          => AssignmentStatement([NamedVariable(text($id)) at span($id)], [$e]) at @span
+        | e:expression ";" => ExpressionStatement($e) at @span
+        | ";" => EmptyStatement at @span
+
+    else_arm = "else" s:block => $s
+    block = "{" items:blockitem* "}" => BlockStatement($items) at @span
+
+    expression = e:disjunction => $e
+    disjunction = lhs:conjunction tail:or_tail* => fold_left(LogicalExpression, $lhs, $tail)
+    or_tail = "||" e:conjunction => pair(Or, $e)
+    conjunction = lhs:equality tail:and_tail* => fold_left(LogicalExpression, $lhs, $tail)
+    and_tail = "&&" e:equality => pair(And, $e)
+
+    -- One equality or ordering operator per level; no comparison chains.
+    equality = lhs:ordering tail:equality_tail? => compare_one($lhs, $tail)
+    equality_tail = "==" e:ordering => pair(Equal, $e)
+                  | "!=" e:ordering => pair(NotEqual, $e)
+    ordering = lhs:sum tail:ordering_tail? => compare_one($lhs, $tail)
+    ordering_tail = "<"  e:sum => pair(LessThan, $e)
+                  | "<=" e:sum => pair(LessEqual, $e)
+                  | ">"  e:sum => pair(GreaterThan, $e)
+                  | ">=" e:sum => pair(GreaterEqual, $e)
+
+    sum = lhs:product tail:sum_tail* => fold_left(BinaryExpression, $lhs, $tail)
+    sum_tail = "+" e:product => pair(Add, $e)
+             | "-" e:product => pair(Subtract, $e)
+
+    product = lhs:prefix tail:product_tail* => fold_left(BinaryExpression, $lhs, $tail)
+    product_tail = "*" e:prefix => pair(Multiply, $e)
+                 | "/" e:prefix => pair(IntegerDivide, $e)
+                 | "%" e:prefix => pair(Modulo, $e)
+
+    prefix = "!" e:prefix => UnaryExpression(LogicalNot, $e) at @span
+           | "+" e:prefix => UnaryExpression(Positive, $e) at @span
+           | "-" e:prefix => UnaryExpression(Negative, $e) at @span
+           | e:primary => $e
+
+    primary
+        = n:INTEGER => LiteralExpression(IntegerLiteral(text($n))) at @span
+        | "true"    => LiteralExpression(BooleanLiteral(true)) at @span
+        | "false"   => LiteralExpression(BooleanLiteral(false)) at @span
+        | id:IDENTIFIER
+          => VariableExpression(NamedVariable(text($id)) at span($id)) at @span
+        | "(" e:expression ")" => $e
+
+    -- Pure, typed action helpers. fold_left(C, a, [(o,b), ...]) builds
+    -- C(o,a,b) and repeats, attaching cover(location(a), location(b)).
+    -- compare_one(a, none) = a.
+    -- compare_one(a, some((o,b))) = ComparisonExpression(a,[o],[b])
+    -- with the same covering location.
+    -- Binding(...) is the action constructor for the ASDL binding product.
+}
+
+absyn for TillyZ
+{
+
+    program = Program(programitem* items)
+
+    programitem 
+	= StatementItem(statement stmt)
+	| DefinitionItem(definition defn)
+	| DirectiveItem(directive dir)
+
+
+    -- Statements
+
+    statement
+        = ExpressionStatement(expression expr)
+        | AssignmentStatement(variable+ lhs, expression+ rhs)
+        | ControlflowStatement(ctrflow ctrlstmt)
+        | ConditionalStatement(expression cond,
+                               statement true_arm,
+                               statement? false_arm)
+        | LoopStatement(expression? start_cond,
+                        expression* term_cond,
+                        statement? loopback_stmt,
+                        statement blk)
+        | IterStatement(variable consumer,
+                        expression producer,
+                        statement blk)
+        | MatchStatement(match stmt)
+        | BlockStatement(statement* stmts)
+        | DefinitionStatement(definition def)
+        | EmptyStatement
+        | TryStatement(statement blk,
+                       exceptionhandler* handlers,
+                       statement? finally_blk)
+        | DeferStatement(statement blk)
+        | AssertStatement(expression cond,
+                          expression? message)
+        | LabelStatement(identifier label, statement blk)
+        attributes (location? loc)
+
+    -- Control flow
+
+    ctrflow
+        = Return(expression* values)
+        | Break(identifier? label)
+        | Continue(identifier? label)
+        | Yield(expression* values)
+        | Raise(expression exception)
+
+    -- Expressions
+
+    expression
+        = LiteralExpression(literal value)
+        | VariableExpression(variable var)
+        | UnaryExpression(unaryop op, expression operand)
+        | BinaryExpression(binaryop op,
+                           expression lhs,
+                           expression rhs)
+        | LogicalExpression(logicalop op,
+                            expression lhs,
+                            expression rhs)
+        | ComparisonExpression(expression lhs,
+                               cmpop+ ops,
+                               expression+ rhs)
+        | ConditionalExpression(expression cond,
+                                expression true_arm,
+                                expression false_arm)
+        | CallExpression(expression callee, argument* args)
+        | LambdaExpression(parameter* params,
+                           datatype* returns,
+                           statement blk)
+        | TupleExpression(expression* elements)
+        | ArrayExpression(expression* elements)
+        | RecordExpression(fieldinit* fields)
+        | RangeExpression(expression? start,
+                          expression? stop,
+                          expression? step,
+                          bool inclusive)
+        | CastExpression(expression expr, datatype ty)
+        | TypeTestExpression(expression expr, datatype ty)
+        | ConstructorExpression(qualifiedname name,
+                                argument* args)
+        | MatchExpression(expression subject,
+                          expressionarm+ arms)
+        attributes (location? loc)
+
+    argument
+        = PositionalArgument(expression value)
+        | NamedArgument(identifier name, expression value)
+        | SpreadArgument(expression value)
+
+    fieldinit = (identifier name, expression value)
+
+    -- Variables and assignable locations
+
+    variable
+        = NamedVariable(identifier name)
+        | QualifiedVariable(qualifiedname name)
+        | FieldVariable(expression target, identifier field)
+        | IndexVariable(expression target, expression+ indices)
+        | SliceVariable(expression target,
+                        expression? start,
+                        expression? stop,
+                        expression? step)
+        | IndirectVariable(expression target)
+        | TupleVariable(variable+ elements)
+        | IgnoreVariable
+        attributes (location? loc)
+
+    qualifiedname = (identifier+ path)
+
+    -- Operators
+
+    unaryop
+        = Positive
+        | Negative
+        | LogicalNot
+        | BitwiseNot
+        | AddressOf
+
+    binaryop
+        = Add
+        | Subtract
+        | Multiply
+        | Divide
+        | IntegerDivide
+        | Modulo
+        | Power
+        | BitwiseAnd
+        | BitwiseOr
+        | BitwiseXor
+        | ShiftLeft
+        | ShiftRight
+        | Concatenate
+
+    logicalop
+        = And
+        | Or
+        | Xor
+
+    cmpop
+        = Equal
+        | NotEqual
+        | LessThan
+        | LessEqual
+        | GreaterThan
+        | GreaterEqual
+        | In
+        | NotIn
+        | Is
+        | IsNot
+
+    -- Literals
+
+    literal
+        = IntegerLiteral(string value)
+        | RealLiteral(string value)
+        | StringLiteral(string value)
+        | CharacterLiteral(int value)
+        | BooleanLiteral(bool value)
+        | BytesLiteral(bytes value)
+        | NullLiteral
+        | UnitLiteral
+
+    -- Definitions
+
+    definition
+        = VariableDefinition(binding+ bindings,
+                             expression* initializers)
+        | ConstantDefinition(identifier name,
+                             datatype? ty,
+                             expression value)
+        | FunctionDefinition(identifier name,
+                             genericparam* generics,
+                             parameter* params,
+                             datatype* returns,
+                             statement blk)
+        | ProcedureDefinition(identifier name,
+                              genericparam* generics,
+                              parameter* params,
+                              statement blk)
+        | TypeDefinition(identifier name,
+                         genericparam* generics,
+                         datatype ty)
+        | ModuleDefinition(identifier name, program body)
+        | ExternalDefinition(identifier name,
+                             datatype ty,
+                             string? external_name)
+        attributes (location? loc)
+
+    binding = (identifier name,
+               datatype? ty,
+               bool mutable)
+
+    parameter = (identifier name,
+                 datatype? ty,
+                 parammode mode,
+                 expression? default_value,
+                 bool variadic)
+
+    parammode
+        = ByValue
+        | ByReference
+        | ByConstant
+        | ByOutput
+
+    genericparam = (identifier name,
+                    datatype* constraints,
+                    datatype? default_type)
+
+    -- Type system
+
+    datatype
+        = NamedType(qualifiedname name)
+        | PrimitiveType(primitive ty)
+        | AppliedType(datatype base, datatype+ args)
+        | ArrayType(datatype element, expression* dimensions)
+        | SliceType(datatype element)
+        | TupleType(datatype* elements)
+        | RecordType(fielddecl* fields)
+        | ProductType(fielddecl* fields)
+        | SumType(variant+ variants)
+        | EnumerationType(enumerator+ members)
+        | FunctionType(datatype* params, datatype* returns)
+        | PointerType(datatype target)
+        | ReferenceType(datatype target, bool mutable)
+        | OptionalType(datatype target)
+        | UnionType(datatype+ members)
+        | RangeType(expression lower, expression upper)
+        | InferredType
+        attributes (location? loc)
+
+    primitive
+        = Boolean
+        | Character
+        | Byte
+        | Integer
+        | UnsignedInteger
+        | Real
+        | String
+        | Bytes
+        | Unit
+        | Any
+        | Never
+
+    fielddecl = (identifier name,
+                 datatype ty,
+                 expression? default_value,
+                 bool mutable)
+
+    variant = (identifier name, fielddecl* fields)
+
+    enumerator = (identifier name, expression? value)
+
+    -- Pattern matching
+
+    match = (expression subject, matcharm+ arms)
+
+    matcharm = (pattern pat,
+                expression? guard,
+                statement body)
+
+    expressionarm = (pattern pat,
+                     expression? guard,
+                     expression body)
+
+    pattern
+        = WildcardPattern
+        | BindingPattern(identifier name)
+        | LiteralPattern(literal value)
+        | TuplePattern(pattern* elements)
+        | ArrayPattern(pattern* elements, pattern? rest)
+        | RecordPattern(fieldpattern* fields, bool open)
+        | ConstructorPattern(qualifiedname name,
+                             pattern* args)
+        | AlternativePattern(pattern+ alternatives)
+        | RangePattern(expression lower,
+                       expression upper,
+                       bool inclusive)
+        | TypedPattern(pattern pat, datatype ty)
+        | AsPattern(pattern pat, identifier name)
+        | ValuePattern(expression value)
+        attributes (location? loc)
+
+    fieldpattern = (identifier name, pattern pat)
+
+    -- Compiler directives
+
+    directive
+        = ImportDirective(qualifiedname module,
+                          importitem* items,
+                          identifier? alias)
+        | ExportDirective(identifier+ names)
+        | IncludeDirective(string path)
+        | LinkDirective(string library)
+        | PragmaDirective(identifier name, expression* args)
+        | FeatureDirective(identifier name, bool enabled)
+        | ConditionalDirective(expression cond,
+                               directive* true_arm,
+                               directive* false_arm)
+        attributes (location? loc)
+
+    importitem = (identifier name, identifier? alias)
+
+    -- Exception handling
+
+    exceptionhandler = (pattern pat,
+                        expression? guard,
+                        statement blk)
+
+    -- Source locations
+
+    location = (string source,
+                int start_line,
+                int start_column,
+                int end_line,
+                int end_column)
+}
+
+static checks for TillyZ
+{
+    -- Normative rule notation: ordered pattern clauses with descriptive
+    -- primitive operations; this is not embedded host code.
+    domain types = Int | Bool | Unit
+    domain symbol = (slot, type, mutable)
+    domain checked = (program, resolution, expression_types, features, slot_count)
+
+    -- check starts with one empty scope, zero slots, and no features.
+    -- Walk source order. The first failing rule stops processing.
+    -- Blocks push a lexical scope. Lookup searches innermost scope first.
+    -- A new binding cannot duplicate a name in its scope; shadowing is legal.
+    -- No forward references; an initializer sees the pre-declaration scope.
+    -- Slot IDs are assigned once in preorder, including statically checked
+    -- branches that never execute. Resolution is keyed by AST occurrence.
+
+    check Program(items):
+        for item in items, in order:
+            DefinitionItem(d) -> check_definition(d)
+            StatementItem(s)  -> check_statement(s)
+            DirectiveItem(FeatureDirective(name, enabled)) -> features[name] = enabled
+        return checked(ast, resolution, expression_types, features, slot_count)
+
+    check_definition VariableDefinition([b], [rhs]):
+        reject same-scope b.name with E_DUPLICATE
+        infer rhs; if b.ty is present, require its type to equal type(rhs)
+        allocate a fresh slot for b with type(rhs) and mutable = b.mutable
+        publish b only after checking rhs
+
+    check_statement DefinitionStatement(d): check_definition(d)
+    check_statement EmptyStatement: accept
+    check_statement ExpressionStatement(e): infer e
+    check_statement BlockStatement(items):
+        push scope; check each statement; pop scope
+    check_statement AssignmentStatement([NamedVariable(name)], [rhs]):
+        resolve name and record the slot for the target
+        reject immutable bindings with E_IMMUTABLE
+        infer rhs and require the target's type
+    check_statement ConditionalStatement(cond, yes, no):
+        require infer(cond) == Bool
+        check yes and the optional no
+    check_statement LoopStatement(some(cond), [], none, body):
+        require infer(cond) == Bool
+        check body
+
+    infer LiteralExpression(IntegerLiteral(_)): Int
+    infer LiteralExpression(BooleanLiteral(_)): Bool
+    infer VariableExpression(NamedVariable(name)):
+        resolve name; record its slot and return its declared type
+    infer UnaryExpression(Positive | Negative, e):
+        require Int operand; return Int
+    infer UnaryExpression(LogicalNot, e):
+        require Bool operand; return Bool
+    infer BinaryExpression(Add | Subtract | Multiply | IntegerDivide | Modulo, a, b):
+        require Int for both operands; return Int
+    infer LogicalExpression(And | Or, a, b):
+        require Bool for both operands; return Bool
+    infer ComparisonExpression(a, [Equal | NotEqual], [b]):
+        require matching operand types in {Int, Bool}; return Bool
+    infer ComparisonExpression(a, [LessThan | LessEqual | GreaterThan | GreaterEqual], [b]):
+        require Int for both operands; return Bool
+
+    -- Record each inferred type. Check both operands even for short-circuit
+    -- operators. No implicit conversions or truthiness. Feature directives
+    -- are metadata only; repeated names keep the last value.
+    -- No catch-all success: a reserved form or wrong arity is E_UNSUPPORTED.
+    -- E_UNBOUND points to the identifier; E_DUPLICATE to the new declaration;
+    -- E_IMMUTABLE to the target; E_TYPE to the offending operand/initializer.
+    -- If a node has no location, use the nearest located ancestor.
+}
+
+
+semantic primitives for TillyZ
+{
+    -- Shared vocabulary only. It fixes operation meanings, not a way to
+    -- interpret whole programs. Every formalism applies it independently.
+    Value = Int | Bool | Unit
+    initial_state = (all resolved slots uninitialized, result Unit)
+    slot(node) = node's resolved slot from the shared static pass
+    literal_value(IntegerLiteral(text)) = decimal integer of text, base 10
+    literal_value(BooleanLiteral(value)) = value
+
+    primitive(Positive,[x],_) = Ok(x)
+    primitive(Negative,[x],_) = Ok(-x)
+    primitive(LogicalNot,[x],_) = Ok(not x)
+    primitive(Add,[x,y],_) = Ok(x + y)
+    primitive(Subtract,[x,y],_) = Ok(x - y)
+    primitive(Multiply,[x,y],_) = Ok(x * y)
+    primitive(IntegerDivide | Modulo,[_,0],where) = Trap(E_DIV_ZERO,where)
+    primitive(IntegerDivide,[x,y],_) when y != 0 = Ok(trunc_toward_zero(x / y))
+    primitive(Modulo,[x,y],_) when y != 0 = Ok(x - trunc_toward_zero(x / y) * y)
+    primitive(Equal,[x,y],_) = Ok(x == y)
+    primitive(NotEqual,[x,y],_) = Ok(x != y)
+    primitive(LessThan,[x,y],_) = Ok(x < y)
+    primitive(LessEqual,[x,y],_) = Ok(x <= y)
+    primitive(GreaterThan,[x,y],_) = Ok(x > y)
+    primitive(GreaterEqual,[x,y],_) = Ok(x >= y)
+    -- / in these equations is exact rational division; Int is unbounded.
+    -- Valid checked runs cannot read uninitialized slots. Hoare rules
+    -- still include that condition for assertions about arbitrary states.
+}
+
+denotational semantics for TillyZ
+{
+    -- Compositional state-transformer semantics.
+    -- State = (slots : Slot -> Value or uninitialized, result : Value).
+    -- Outcome(A) = bottom | Trap(code, span) | Ok(A), ordered flat with
+    -- bottom least. Expressions denote State -> Outcome(Value).
+    -- Definitions, statements and items denote State -> Outcome(State).
+    -- bind(Ok(x), f) = f(x); bind(Trap(t), f) = Trap(t);
+    -- bind(bottom, f) = bottom. "let! x = m" is bind(m, x => ...).
+    -- put and set_result are functional updates. Checked slot IDs encode
+    -- lexical scope: blocks compose their statements without deleting slots.
+
+    E[LiteralExpression(lit)](s) = Ok(literal_value(lit))
+    E[VariableExpression(v)](s) = Ok(s.slots[slot(v)])
+    E[UnaryExpression(op,e)](s) =
+        let! v = E[e](s); primitive(op, [v], span(node))
+    E[BinaryExpression(op,a,b)](s) =
+        let! x = E[a](s); let! y = E[b](s); primitive(op,[x,y],span(node))
+    E[ComparisonExpression(a,[op],[b])](s) =
+        let! x = E[a](s); let! y = E[b](s); primitive(op,[x,y],span(node))
+    E[LogicalExpression(And,a,b)](s) =
+        let! x = E[a](s); if x then E[b](s) else Ok(false)
+    E[LogicalExpression(Or,a,b)](s) =
+        let! x = E[a](s); if x then Ok(true) else E[b](s)
+
+    D[VariableDefinition([b],[e])](s) =
+        let! v = E[e](s); Ok(put(s,slot(b),v))
+
+    S[AssignmentStatement([v],[e])](s) =
+        let! x = E[e](s); Ok(put(s,slot(v),x))
+    S[DefinitionStatement(d)] = D[d]
+    S[EmptyStatement](s) = Ok(s)
+    S[ExpressionStatement(e)](s) = let! _ = E[e](s); Ok(s)
+    S[BlockStatement(items)] = sequence(map(S,items))
+    S[ConditionalStatement(c,yes,no)](s) =
+        let! b = E[c](s); if b then S[yes](s) else optional_statement(no,s)
+    S[LoopStatement(some(c),[],none,body)] = lfp F where
+        F(k)(s) = let! b = E[c](s);
+                  if b then (let! s2 = S[body](s); k(s2)) else Ok(s)
+
+    optional_statement(none,s) = Ok(s)
+    optional_statement(some(stmt),s) = S[stmt](s)
+    sequence([])(s) = Ok(s)
+    sequence(f :: rest)(s) = let! s2 = f(s); sequence(rest)(s2)
+
+    I[DefinitionItem(d)] = D[d]
+    I[DirectiveItem(FeatureDirective(_,_))](s) = Ok(s)
+    I[StatementItem(ExpressionStatement(e))](s) =
+        let! v = E[e](s); Ok(set_result(s,v))
+    I[StatementItem(stmt)] = S[stmt]  -- excludes ExpressionStatement
+
+    meaning[Program(items)] =
+        let! s = sequence(map(I,items))(initial_state);
+        Ok(s.result)
+}
+
+action semantics for TillyZ
+{
+    -- Action notation specialized to this profile. Functional facet: give
+    -- transient data. Imperative facet: read/write slots and the result
+    -- cell. Control facet: complete, escape with a trap, or diverge.
+    -- "A then (x => B)" runs A, binds its transient output x, and runs B
+    -- in the updated store; escapes and divergence bypass the continuation.
+    -- "A and_then B" runs left then right, retaining both transient values
+    -- (it is not parallel). "A ; B" runs left then right, dropping A's
+    -- transient output. "choose" performs only its selected action.
+    -- "unfolding A" binds "unfold" in A to the enclosing unfolding action;
+    -- unbounded unfolding without completion or escape diverges.
+    -- read/write use resolved slots; set/get_result use a separate cell.
+    -- apply(op,args,where) gives a primitive result or escapes with its trap.
+
+    evaluate LiteralExpression(lit) = give literal_value(lit)
+    evaluate VariableExpression(v) = read slot(v)
+    evaluate UnaryExpression(op,e) =
+        evaluate e then (x => apply(op,[x],span(node)))
+    evaluate BinaryExpression(op,a,b) =
+        (evaluate a and_then evaluate b) then ((x,y) => apply(op,[x,y],span(node)))
+    evaluate ComparisonExpression(a,[op],[b]) =
+        (evaluate a and_then evaluate b) then ((x,y) => apply(op,[x,y],span(node)))
+    evaluate LogicalExpression(And,a,b) =
+        evaluate a then (x => choose x (evaluate b) (give false))
+    evaluate LogicalExpression(Or,a,b) =
+        evaluate a then (x => choose x (give true) (evaluate b))
+
+    elaborate VariableDefinition([b],[e]) =
+        evaluate e then (x => write slot(b),x)
+
+    execute AssignmentStatement([v],[e]) =
+        evaluate e then (x => write slot(v),x)
+    execute DefinitionStatement(d) = elaborate d
+    execute EmptyStatement = complete
+    execute ExpressionStatement(e) = evaluate e ; complete
+    execute BlockStatement(items) = perform_all(map(execute,items))
+    execute ConditionalStatement(c,yes,no) =
+        evaluate c then (b => choose b (execute yes) (execute_optional no))
+    execute LoopStatement(some(c),[],none,body) =
+        unfolding (evaluate c then (b => choose b (execute body ; unfold) complete))
+
+    execute_optional none = complete
+    execute_optional some(s) = execute s
+    perform_all([]) = complete
+    perform_all(a :: rest) = a ; perform_all(rest)
+
+    perform_item DefinitionItem(d) = elaborate d
+    perform_item DirectiveItem(FeatureDirective(_,_)) = complete
+    perform_item StatementItem(ExpressionStatement(e)) =
+        evaluate e then (x => set_result x)
+    perform_item StatementItem(s) = execute s  -- excludes ExpressionStatement
+
+    perform Program(items) =
+        initialize_store ; perform_all(map(perform_item,items)) ; get_result
+    -- initialize_store leaves all resolved slots uninitialized, result Unit.
+    -- Writes and completion give no transient result; get_result gives one.
+}
+
+hoare triples for TillyZ
+{
+    -- A state has resolved slots and a separate result cell. Assertions
+    -- are predicates over states, restricted to well-typed slot values or
+    -- uninitialized slots. Semantic validity is not a promise of automated
+    -- proof. An unproved obligation is Unknown, not a pass.
+    --
+    -- Partial correctness here is SAFETY plus the postcondition on normal
+    -- termination: divergence is allowed, but reaching any trap is not.
+    -- Total correctness additionally requires termination. These contracts
+    -- are independent of the denotational and action sections.
+    --
+    -- Expr(e,s) is the pure symbolic pair (defined, value). Value matters
+    -- only on defined states. Resolved slots and literal_value are shared
+    -- primitives, not references to another formalism.
+
+    Expr(LiteralExpression(lit),s) = (true,literal_value(lit))
+    Expr(VariableExpression(v),s) = (initialized(s,slot(v)),s.slots[slot(v)])
+    Expr(UnaryExpression(op,e),s) = lift1(op,Expr(e,s))
+    Expr(BinaryExpression(op,a,b),s) = lift2(op,Expr(a,s),Expr(b,s))
+    Expr(ComparisonExpression(a,[op],[b]),s) = lift2(op,Expr(a,s),Expr(b,s))
+    Expr(LogicalExpression(And,a,b),s) =
+        let (da,x) = Expr(a,s), (db,y) = Expr(b,s);
+        (da and (x implies db), if x then y else false)
+    Expr(LogicalExpression(Or,a,b),s) =
+        let (da,x) = Expr(a,s), (db,y) = Expr(b,s);
+        (da and (not x implies db), if x then true else y)
+
+    -- lift1/lift2 require all operand pairs defined and apply the shared
+    -- primitive to their values. IDIV and MOD additionally require rhs != 0.
+    -- Boolean connectives above are guarded: never inspect x if da is false
+    -- or inspect y if the right operand is skipped or undefined.
+    -- For each mode W below (wlp_safe or wp), equations hold on all states.
+    -- Q[s'] means the postcondition evaluated in the updated state s'.
+
+    W[EmptyStatement](Q)(s) = Q[s]
+    W[ExpressionStatement(e)](Q)(s) = defined(e,s) and Q[s]
+    W[AssignmentStatement([v],[e])](Q)(s) =
+        defined(e,s) and Q[put(s,slot(v),value(e,s))]
+    W[VariableDefinition([b],[e])](Q)(s) =
+        defined(e,s) and Q[put(s,slot(b),value(e,s))]
+    W[DefinitionStatement(d)](Q) = W[d](Q)
+    W[BlockStatement(items)](Q) = chain_W(items,Q)
+    W[ConditionalStatement(c,yes,no)](Q)(s) =
+        defined(c,s) and (if value(c,s) then W[yes](Q)(s) else opt_W(no,Q)(s))
+    opt_W(none,Q) = Q
+    opt_W(some(stmt),Q) = W[stmt](Q)
+
+    chain_W([],Q) = Q
+    chain_W(item :: rest,Q) = W[item](chain_W(rest,Q))
+
+    W[DefinitionItem(d)](Q) = W[d](Q)
+    W[DirectiveItem(FeatureDirective(_,_))](Q) = Q
+    W[StatementItem(ExpressionStatement(e))](Q)(s) =
+        defined(e,s) and Q[set_result(s,value(e,s))]
+    W[StatementItem(stmt)](Q) = W[stmt](Q)  -- excludes ExpressionStatement
+    W[Program(items)](Q) = chain_W(items,Q)
+    -- For a standalone program, evaluate its precondition at initial_state.
+
+    wlp_safe[LoopStatement(some(c),[],none,body)](Q) = gfp F_wlp_safe
+    wp[LoopStatement(some(c),[],none,body)](Q) = lfp F_wp
+    F_W(R)(s) =
+        defined(c,s) and (if value(c,s) then W[body](R)(s) else Q[s])
+    -- Predicate fixed points use implication order (false bottom, true top).
+    -- In the partial triple, a loop invariant I suffices if:
+    --   P implies I; I implies defined(c);
+    --   partial {I and c} body {I}; I and not c implies Q.
+    -- For a total triple additionally prove a natural-valued rank rho on I
+    -- and total {I and c and rho = n} body {I and rho < n} for every n.
+    -- Invariant/rank annotations are proof inputs, not executable statements.
+
+    partial {P} command {Q} iff forall s: P(s) implies wlp_safe[command](Q)(s)
+    total   {P} command {Q} iff forall s: P(s) implies wp[command](Q)(s)
+
+    -- Example: after "var n = 0;", use I = 0 <= n <= 3,
+    -- rho = 3 - n for "while (n < 3) { n = n + 1; }".
+    -- Guard safety, preservation, descent and exit yield n == 3.
+    -- Appending "n;" gives a result == 3 postcondition for the full program.
+    -- "while (true) { ; }" satisfies partial {true} ... {false} vacuously
+    -- (no trap or termination), but does not satisfy total {true} ... {true}.
+    -- "1 / 0;" refutes both modes for precondition true.
+}
+
+evaluator for TillyZ
+{
+    -- Requires a checked tree. Values are arbitrary-precision signed Int,
+    -- Bool, and Unit. The slot array starts uninitialized; well-checked
+    -- programs execute their defining store before an accessible load.
+    -- Every top-level ExpressionStatement replaces result, initially Unit.
+    -- Nested expression statements only evaluate for effects/traps and
+    -- discard their value. Definition and directive items do not set result.
+
+    run checked(Program(items), resolution, _, _, slot_count):
+        result = Unit; allocate slot_count slots
+        for item in items, in order:
+            DirectiveItem(_) -> skip
+            DefinitionItem(d) -> execute_definition(d)
+            StatementItem(ExpressionStatement(e)) -> result = eval(e)
+            StatementItem(s) -> execute(s)
+        return result
+
+    execute_definition VariableDefinition([b], [rhs]):
+        slots[slot(b)] = eval(rhs)
+
+    execute DefinitionStatement(d): execute_definition(d)
+    execute EmptyStatement: skip
+    execute ExpressionStatement(e): evaluate and discard e
+    execute BlockStatement(items): execute each in order
+    execute AssignmentStatement([target], [rhs]): slots[slot(target)] = eval(rhs)
+    execute ConditionalStatement(cond, yes, no):
+        if eval(cond) then execute yes; otherwise execute no if present
+    execute LoopStatement(some(cond), [], none, body):
+        while eval(cond) is true: execute body
+
+    eval LiteralExpression(IntegerLiteral(text)): parse decimal digits as Int
+    eval LiteralExpression(BooleanLiteral(value)): value
+    eval VariableExpression(v): slots[slot(v)]
+    eval UnaryExpression(op, e): evaluate e; apply unary op
+    eval BinaryExpression(op, a, b): evaluate a, then b; apply arithmetic op
+    eval ComparisonExpression(a, [op], [b]): evaluate a, then b; compare
+    eval LogicalExpression(And, a, b): if eval(a) is false return false; else eval(b)
+    eval LogicalExpression(Or, a, b): if eval(a) is true return true; else eval(b)
+
+    -- Positive is identity; Negative is negation; LogicalNot flips Bool.
+    -- Comparisons are exact; same-typed values compare by value.
+    -- Both IntegerDivide and Modulo trap E_DIV_ZERO at the expression span
+    -- for a zero divisor. q = trunc(a/b) toward zero; a % b = a - q*b.
+    -- No machine-width overflow. No host eval, filesystem access, or FFI.
+}
+
+codegen for TillyZ
+{
+    target TillyZStack version 1
+
+    -- Target artifact: deterministic textual bytecode. Its sections are
+    -- "tillyz-stack 1", "slots N", zero or more "feature NAME on|off"
+    -- records in bytewise name order, then "code" and instructions.
+    -- Labels are L0, L1, ... allocated in emission order, written as L0:.
+    -- The writer also emits an instruction-index-to-source-span side table.
+    -- VM values and arithmetic/traps are identical to the evaluator.
+    --
+    -- PUSH_INT decimal | PUSH_BOOL true|false push one operand.
+    -- LOAD s pushes slots[s]; STORE s pops into slots[s].
+    -- POS | NEG | NOT pop one and push its result.
+    -- ADD | SUB | MUL | IDIV | MOD | EQ | NE | LT | LE | GT | GE
+    -- pop right, then left; push the result.
+    -- JUMP_IF_FALSE L and JUMP_IF_TRUE L pop Bool, branching when indicated.
+    -- JUMP L leaves the stack unchanged. POP discards one value.
+    -- SET_RESULT pops into the result register. HALT returns that register.
+    -- At entry the operand stack is empty and the result register is Unit.
+    -- Reject invalid jump destinations, slot indexes, type/height mismatches
+    -- at joins or instructions, and reachable fallthrough past code.
+    -- A well-formed emitted program reaches HALT with an empty operand stack
+    -- whenever it terminates. A division trap uses the side table span.
+
+    lower checked(Program(items), resolution, _, features, slot_count):
+        emit header and metadata
+        for item in items:
+            DirectiveItem(_) -> emit nothing
+            DefinitionItem(d) -> lower_definition(d)
+            StatementItem(ExpressionStatement(e)) -> lower_expr(e); SET_RESULT
+            StatementItem(s) -> lower_stmt(s)
+        HALT
+
+    lower_definition VariableDefinition([b], [rhs]): lower_expr(rhs); STORE slot(b)
+
+    lower_stmt EmptyStatement: emit nothing
+    lower_stmt DefinitionStatement(d): lower_definition(d)
+    lower_stmt ExpressionStatement(e): lower_expr(e); POP
+    lower_stmt BlockStatement(items): lower each in order
+    lower_stmt AssignmentStatement([v], [rhs]): lower_expr(rhs); STORE slot(v)
+    lower_stmt ConditionalStatement(cond, yes, no):
+        fresh otherwise, done
+        lower_expr(cond); JUMP_IF_FALSE otherwise
+        lower_stmt(yes); JUMP done
+        label otherwise; lower_stmt(no) if present
+        label done
+    lower_stmt LoopStatement(some(cond), [], none, body):
+        fresh head, done
+        label head; lower_expr(cond); JUMP_IF_FALSE done
+        lower_stmt(body); JUMP head
+        label done
+
+    lower_expr LiteralExpression(IntegerLiteral(text)): PUSH_INT canonical_decimal(text)
+    lower_expr LiteralExpression(BooleanLiteral(v)): PUSH_BOOL v
+    lower_expr VariableExpression(v): LOAD slot(v)
+    lower_expr UnaryExpression(op, e): lower_expr(e); unary_opcode(op)
+    lower_expr BinaryExpression(op, a, b): lower_expr(a); lower_expr(b); arithmetic_opcode(op)
+    lower_expr ComparisonExpression(a, [op], [b]): lower_expr(a); lower_expr(b); compare_opcode(op)
+    lower_expr LogicalExpression(And, a, b):
+        fresh short, done
+        lower_expr(a); JUMP_IF_FALSE short; lower_expr(b); JUMP done
+        label short; PUSH_BOOL false
+        label done
+    lower_expr LogicalExpression(Or, a, b):
+        fresh short, done
+        lower_expr(a); JUMP_IF_TRUE short; lower_expr(b); JUMP done
+        label short; PUSH_BOOL true
+        label done
+
+    -- Opcode maps in declaration order:
+    -- Positive, Negative, LogicalNot => POS, NEG, NOT.
+    -- Add, Subtract, Multiply, IntegerDivide, Modulo => ADD, SUB, MUL, IDIV, MOD.
+    -- Equal, NotEqual, LessThan, LessEqual, GreaterThan, GreaterEqual
+    -- => EQ, NE, LT, LE, GT, GE.
+}

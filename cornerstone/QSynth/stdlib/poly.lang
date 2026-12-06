@@ -1,0 +1,10 @@
+(library poly
+  (requires base)
+  (export poly2 poly3 poly4 quadratic-eval cubic-eval)
+  (form (poly2 a b c x) (add (mul (add (mul a x) b) x) c))
+  (form (poly3 a b c d x)
+    (add (mul (add (mul (add (mul a x) b) x) c) x) d))
+  (form (poly4 a b c d e x)
+    (add (mul (add (mul (add (mul (add (mul a x) b) x) c) x) d) x) e))
+  (form (quadratic-eval a b c x) (poly2 a b c x))
+  (form (cubic-eval a b c d x) (poly3 a b c d x)))
