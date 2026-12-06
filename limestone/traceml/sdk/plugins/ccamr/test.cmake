@@ -1,0 +1,20 @@
+file(READ "${EXAMPLE}" source)
+set(request "${WORK}/ccamr-machine-request.txt")
+file(WRITE "${request}" "ccamr-machine 1\nentry dispatch\ngreen program 2\nblue bias 0\nred remaining 8\nred acc 0\nhot 1\n\n${source}")
+execute_process(COMMAND "${CLI}" --plugin "${PLUGIN}" run ccamr.run
+  INPUT_FILE "${request}" OUTPUT_VARIABLE actual ERROR_VARIABLE err RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0 OR NOT actual MATCHES "^result=42\niterations=[1-9][0-9]*\nside_exits=[1-9][0-9]*\n$")
+  message(FATAL_ERROR "ccamr.run: ${rc}: ${actual} ${err}")
+endif()
+file(WRITE "${request}" "ccamr-machine 1\nentry dispatch\ngreen program 2\nblue bias 0\n\n${source}")
+execute_process(COMMAND "${CLI}" --plugin "${PLUGIN}" run ccamr.lower
+  INPUT_FILE "${request}" OUTPUT_VARIABLE actual ERROR_VARIABLE err RESULT_VARIABLE rc)
+if(NOT rc EQUAL 0 OR NOT actual MATCHES "dispatch")
+  message(FATAL_ERROR "ccamr.lower: ${rc}: ${actual} ${err}")
+endif()
+file(WRITE "${request}" "ccamr-machine 1\nentry dispatch\nblue program 2\ngreen bias 0\n\n${source}")
+execute_process(COMMAND "${CLI}" --plugin "${PLUGIN}" run ccamr.lower
+  INPUT_FILE "${request}" OUTPUT_VARIABLE actual ERROR_VARIABLE err RESULT_VARIABLE rc)
+if(NOT rc EQUAL 1 OR NOT err MATCHES "does not match declared stage")
+  message(FATAL_ERROR "stage mismatch: ${rc}: ${actual} ${err}")
+endif()

@@ -113,3 +113,11 @@ raw CCAMR scripts as native plugins. A plugin can return traces via its declared
 format, but the generic host does not add JIT, OSR, or deoptimization to an
 unrelated machine. An incremental stepping/OSR protocol can be built inside a
 machine adapter or standardized separately.
+
+## Machine examples
+
+- [G-machine](plugins/gmachine/README.md): a standalone LibLR frontend and lazy
+  graph reducer, with analysis, rewrite and verification capabilities.
+- [CCAMR-defined machine](plugins/ccamr/README.md): compile an annotated scalar
+  interpreter into CESK-Theta and execute it through a dynamically loaded SDK
+  adapter, including its metatracing counters.

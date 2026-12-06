@@ -1,0 +1,28 @@
+# A shared CAF. Both occurrences in main refer to the same thunk.
+def expensive 0:
+  push-int 7;
+  push-int 6;
+  mul;
+  return;
+end
+
+# The first argument is on top at entry; arithmetic pops right, then left.
+def difference 2:
+  push 0;
+  push 2;
+  sub;
+  return;
+end
+
+def main 0:
+  push-int 0;
+  push-global expensive;
+  push-global difference;
+  mkap;
+  mkap;
+  eval;
+  push-global expensive;
+  add;
+  slide 0;
+  return;
+end
