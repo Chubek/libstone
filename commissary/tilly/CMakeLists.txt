@@ -40,26 +40,14 @@ foreach(module IN LISTS modules)
 endforeach()
 list(APPEND lua "${CMAKE_CURRENT_SOURCE_DIR}/std/imperative/closure.lua")
 list(APPEND lua "${CMAKE_CURRENT_SOURCE_DIR}/schemas/CLISpecs.schema.json@v1")
-# Domainlets are generated from domainlet-src/*.domain into the checked-ignored
-# domainlets/ directory before the library bundle is assembled.
-set(domainlet_output "${CMAKE_CURRENT_SOURCE_DIR}/domainlets")
-add_custom_target(domainlets
-  BYPRODUCTS "${domainlet_output}/index.json"
-  COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/gen_domainlets.pl"
-    --source "${CMAKE_CURRENT_SOURCE_DIR}/domainlet-src"
-    --output "${domainlet_output}"
-  COMMENT "Generating Tilly domainlets" VERBATIM)
-add_dependencies(tilly domainlets)
 add_custom_command(OUTPUT bundle.cpp
-  COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/src/bundle.pl" --output bundle.cpp
-    --domainlet-dir "${domainlet_output}" ${lua}
-  DEPENDS src/bundle.pl "${domainlet_output}/index.json" ${lua} VERBATIM)
+  COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/src/bundle.pl" --output bundle.cpp ${lua}
+  DEPENDS src/bundle.pl ${lua} VERBATIM)
 target_sources(tilly PRIVATE bundle.cpp)
 
 if(BUILD_TESTING)
   add_test(NAME tilly_first_pass COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/run.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME tilly_stdlib COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/stdlib.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
-  add_test(NAME tilly_domainlets COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/domainlets.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME tilly_sdk COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/sdk/run.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)

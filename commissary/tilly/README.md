@@ -418,16 +418,3 @@ them as a filesystem confinement check.
 
 Run `build/tilly run examples/TextAndPaths.tly label guides/intro.md` for the
 examples and a procedure that uppercases the basename of its input.
-
-Importable domainlets are small form libraries generated at build time from
-`domainlet-src/*.domain` into `domainlets/`. A regular Tilly program imports
-one with `G:Import(){domainlets.<name>}` (the alias defaults to `<name>`):
-
-```tly
-G:Import(){domainlets.geometry};
-geometry:RectArea(width: 3, height: 4);   -- 12
-```
-
-Additional domainlet directories are searched at runtime from the
-comma-separated `TILLY_DOMAINLET_PATH` variable. See
-[Domainlets](DOMAINLETS.md).

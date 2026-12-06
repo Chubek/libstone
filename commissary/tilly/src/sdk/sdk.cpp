@@ -3,7 +3,6 @@
 #include "tilly/TillySDK.h"
 
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <new>
@@ -76,9 +75,6 @@ tilly_sdk_t *tilly_sdk_create(const tilly_sdk_config_t *config) {
         tilly_loader_add_bundle(sdk->loader, bundle, bundle_size);
     if (config->preludes)
         tilly_loader_set_preludes(sdk->loader, span(config->preludes));
-    const char *domainlet_path = config->domainlet_path;
-    if (!domainlet_path) domainlet_path = std::getenv("TILLY_DOMAINLET_PATH");
-    if (domainlet_path) tilly_loader_set_domainlet_path(sdk->loader, span(domainlet_path));
     tilly_loader_bind_prelude_defaults(sdk->loader);
 
     tilly_executor_config_t executor{};

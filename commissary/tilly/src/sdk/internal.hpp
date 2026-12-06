@@ -151,7 +151,6 @@ struct tilly_loader {
     std::string preludes;
     std::vector<std::pair<std::string, std::string>> aliases;
     std::vector<std::string> module_names_for_aliases;
-    std::vector<std::string> domainlet_dirs;
 };
 
 struct tilly_executor {

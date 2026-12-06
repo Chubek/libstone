@@ -90,7 +90,11 @@ addi ra, sp, -1
    display. A display identifier that names a pattern operand, a display-local,
    or a table is a placeholder; punctuation, mnemonics, and implicit varnode
    names are literals. `^` is concatenation (`sk^CC` accepts `skeq`), and a
-   display `#` before an immediate is optional.
+   display `#` before an immediate is optional. A plain field placeholder does
+   **not** swallow a leading `#`; only a subtable placeholder may carry that
+   spelling into its own display. This keeps immediate and direct forms
+   distinct: `LDA #$10` selects the immediate subtable and `LDA $10` selects
+   the direct one.
 3. A placeholder may cover several input tokens, which is how subtable
    operands such as `[r1]`, `(16,X)`, and `immI(rs1)` are passed through to
    their own table.
