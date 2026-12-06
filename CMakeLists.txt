@@ -32,6 +32,11 @@ foreach(component IN ITEMS headstone blackstone firestone sandstone limestone
   endif()
 endforeach()
 
+option(LIBSTONE_BUILD_TRACEML_SDK "Build the TraceML native extension SDK" OFF)
+if(LIBSTONE_BUILD_TRACEML_SDK)
+  add_subdirectory(limestone/traceml/sdk)
+endif()
+
 # A dependency may already have configured Aurocks as a host tool.
 if(LIBSTONE_BUILD_AUROCKS AND NOT TARGET aurocks_compiler)
   add_subdirectory(cornerstone/Aurocks)

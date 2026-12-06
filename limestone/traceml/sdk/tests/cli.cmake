@@ -1,0 +1,22 @@
+set(input "${CMAKE_CURRENT_BINARY_DIR}/sdk-input.txt")
+file(WRITE "${input}" "forty-two\n")
+execute_process(COMMAND "${CLI}" --plugin "${PLUGIN}" list
+  RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(rc EQUAL 3 AND err MATCHES "dyninvoke cannot execute this host ABI")
+  message("dyninvoke cannot execute this host ABI; SDK CLI test not run")
+  return()
+endif()
+if(NOT rc EQUAL 0 OR NOT out MATCHES "fixture.lower")
+  message(FATAL_ERROR "list failed: ${rc}: ${out}: ${err}")
+endif()
+execute_process(COMMAND "${CLI}" --plugin "${PLUGIN}" pipe text/v1 fixture.lower fixture.exec
+  INPUT_FILE "${input}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT rc EQUAL 0 OR NOT out STREQUAL "forty-two\n" OR NOT err STREQUAL "")
+  message(FATAL_ERROR "pipeline failed: ${rc}: ${out}: ${err}")
+endif()
+execute_process(COMMAND "${CLI}" --plugin "${PLUGIN}" run fixture.verify
+  INPUT_FILE "${input}" RESULT_VARIABLE rc OUTPUT_VARIABLE out ERROR_VARIABLE err)
+if(NOT rc EQUAL 5 OR NOT out STREQUAL "" OR NOT err MATCHES "cannot check this property")
+  message(FATAL_ERROR "failed verifier was not propagated: ${rc}: ${out}: ${err}")
+endif()
+file(REMOVE "${input}")
