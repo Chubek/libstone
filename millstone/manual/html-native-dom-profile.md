@@ -1,5 +1,12 @@
 # Bounded native HTML documents
 
+The optional `mulib_html_dombridge_parse_ex` entry point accepts
+`MULIB_HTML_DOMBRIDGE_INERT_SCRIPT` to preserve head/body `script` elements as
+literal raw text, using the existing bounded raw-text scanner. It neither
+executes scripts nor fetches their `src`. The scanner is not the full WHATWG
+script-data state machine. Zero flags (and the original `parse` entry point)
+retain the original profile below; unknown flags fail without changing output.
+
 `mulib_html_dombridge_parse` parses a whole trusted UTF-8 input into one
 `mulib_dom_document_t`. The tree builder appends native nodes and attributes
 directly. It never constructs a `mulib_html_tree_node_t` and never calls the

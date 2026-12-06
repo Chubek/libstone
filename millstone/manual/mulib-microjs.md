@@ -58,6 +58,10 @@ not support concurrent mutation.
   writes an **owned** result into an initially zero output. Set its type to
   `MULIB_MICROJS_UNDEFINED` for no return value. Callback user data is borrowed
   and must outlive all use of the state. A non-OK callback status aborts execution.
+* `make_native` creates the same kind of native function as a rooted value
+  without adding a global binding. Use it with `set_property` for per-object
+  native methods. It is safe during native callbacks and does not implement
+  prototype, receiver or brand checks. Release the returned value normally.
 * `call` invokes a rooted function with borrowed arguments. Its result is owned.
 * `enqueue_job` appends a borrowed function from this state to its FIFO job
   queue. The queue keeps the closure alive even after the host releases its

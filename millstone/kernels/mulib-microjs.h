@@ -91,6 +91,12 @@ extern "C"
   mulib_microjs_status_t
   mulib_microjs_make_object (mulib_microjs_t *, int array,
                              mulib_microjs_value_t *out);
+  /** Create a rooted native function without modifying the global environment.
+   * Safe from native callbacks. user is borrowed until state destruction;
+   * out must be empty and is unchanged on failure. */
+  mulib_microjs_status_t
+  mulib_microjs_make_native (mulib_microjs_t *, mulib_microjs_native_fn,
+                             void *user, mulib_microjs_value_t *out);
   /** Compile the whole script before execution; syntax errors have no side
    * effects. Runtime errors preserve earlier effects. out must be empty and is
    * unchanged on error. Empty/declaration-only scripts return undefined. */
@@ -4105,6 +4111,21 @@ extern "C"
       {
         o->flags = !!array;
         (void)mulib_microjs_export_ (v, mulib_microjs_object_value_ (o), out);
+      }
+    return v->error.code;
+  }
+  mulib_microjs_status_t
+  mulib_microjs_make_native (mulib_microjs_t *v, mulib_microjs_native_fn fn,
+                             void *user, mulib_microjs_value_t *out)
+  {
+    if (!fn || !mulib_microjs_empty_output_ (out) || !mulib_microjs_api_ (v))
+      return MULIB_MICROJS_INVALID;
+    mulib_microjs_object_t *f = mulib_microjs_cell_ (v, MULIB_MICROJS_F_);
+    if (f)
+      {
+        f->native = fn;
+        f->user = user;
+        (void)mulib_microjs_export_ (v, mulib_microjs_object_value_ (f), out);
       }
     return v->error.code;
   }

@@ -96,7 +96,11 @@ mulib_microjs_microtask_post (mulib_microjs_microtasks_t *q,
       if (q->len == q->cap)
         {
           size_t c = q->cap ? q->cap * 2 : 16;
-          if (c < q->cap || c > SIZE_MAX / sizeof *q->jobs)
+          if (c < q->cap)
+            return 0;
+          if (q->limit && c > q->limit)
+            c = q->limit;
+          if (c <= q->cap || c > SIZE_MAX / sizeof *q->jobs)
             return 0;
           void *p = realloc (q->jobs, c * sizeof *q->jobs);
           if (!p)

@@ -11,6 +11,9 @@ their ownership and callback rules, supported subsets and security boundaries.
 These integrate with the existing HTTP, Prowse, HTML, XML, DOM and CSS libraries;
 they are not a claim of full HTML5, CSS rendering or ECMAScript conformance.
 
+The [native browser runtime](mulib-browser-runtime.md) composes the native DOM,
+MicroJS, host-authorized document loading and bounded timer/microtask dispatch.
+
 The [bounded graphics overlay](graphics-overlay.md) documents the shared CPU
 renderer, native and Lua GUI layers, explicit presentation lifetimes, and the
 device-free `make check-graphics` validation gate. Optional backend helpers are

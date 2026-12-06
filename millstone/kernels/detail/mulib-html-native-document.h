@@ -19,6 +19,7 @@ typedef struct mulib_hn_builder_
   enum mulib_hn_mode_ mode;
   const char *raw;
   muba_buf tail;
+  unsigned flags;
   int seen_doctype;
   mulib_html_dombridge_status_t status;
 } mulib_hn_builder_;
@@ -231,7 +232,9 @@ mulib_hn_body_ (mulib_hn_builder_ *b, const mulib_hn_token_ *t,
   if (t->kind != HN_START_)
     return mulib_hn_fail_ (b, MULIB_HTML_DOMBRIDGE_UNSUPPORTED);
   int block = mulib_hn_one_of_ (tag, MULIB_HN_BLOCK_);
-  if (!block && !mulib_hn_one_of_ (tag, MULIB_HN_INLINE_))
+  int script = (b->flags & MULIB_HTML_DOMBRIDGE_INERT_SCRIPT)
+               && mulib_hn_is_ (tag, "script");
+  if (!block && !script && !mulib_hn_one_of_ (tag, MULIB_HN_INLINE_))
     return mulib_hn_fail_ (b, MULIB_HTML_DOMBRIDGE_UNSUPPORTED);
   int is_void = mulib_hn_one_of_ (tag, MULIB_HN_BODY_VOID_);
   if (t->slash && !is_void)
@@ -266,6 +269,8 @@ mulib_hn_body_ (mulib_hn_builder_ *b, const mulib_hn_token_ *t,
       ++b->depth;
       if (mulib_hn_is_ (tag, "textarea"))
         b->raw = "textarea";
+      else if (script)
+        b->raw = "script";
     }
   return 1;
 }
@@ -388,7 +393,10 @@ mulib_hn_build_ (mulib_hn_builder_ *b, const mulib_hn_token_ *t,
             }
           if (t->kind == HN_START_ && mulib_hn_one_of_ (tag, MULIB_HN_HEAD_VOID_))
             return mulib_hn_element_ (b, b->head, 4, tag, t) != NULL;
-          if (t->kind == HN_START_ && mulib_hn_one_of_ (tag, "title style"))
+          if (t->kind == HN_START_
+              && (mulib_hn_one_of_ (tag, "title style")
+                  || ((b->flags & MULIB_HTML_DOMBRIDGE_INERT_SCRIPT)
+                      && mulib_hn_is_ (tag, "script"))))
             {
               if (t->slash)
                 return mulib_hn_fail_ (b, MULIB_HTML_DOMBRIDGE_UNSUPPORTED);
@@ -396,7 +404,8 @@ mulib_hn_build_ (mulib_hn_builder_ *b, const mulib_hn_token_ *t,
               if (!b->active)
                 return 0;
               b->depth = 4;
-              b->raw = mulib_hn_is_ (tag, "title") ? "title" : "style";
+              b->raw = mulib_hn_is_ (tag, "title") ? "title"
+                       : mulib_hn_is_ (tag, "style") ? "style" : "script";
               return 1;
             }
           b->mode = HN_AFTER_HEAD_;
@@ -426,7 +435,16 @@ mulib_html_dombridge_parse (const char *html, size_t length,
                            const mulib_html_dombridge_limits_t *limits,
                            mulib_dom_document_t **out)
 {
-  if ((!html && length) || !limits || !out)
+  return mulib_html_dombridge_parse_ex (html, length, limits, 0, out);
+}
+
+mulib_html_dombridge_status_t
+mulib_html_dombridge_parse_ex (const char *html, size_t length,
+                              const mulib_html_dombridge_limits_t *limits,
+                              unsigned flags, mulib_dom_document_t **out)
+{
+  if ((!html && length) || !limits || !out
+      || (flags & ~(unsigned)MULIB_HTML_DOMBRIDGE_INERT_SCRIPT))
     return MULIB_HTML_DOMBRIDGE_INVALID_ARGUMENT;
   if (length > limits->max_bytes || length > MULIB_DOM_STRING_LIMIT
       || !limits->max_depth || !limits->max_nodes)
@@ -458,6 +476,7 @@ mulib_html_dombridge_parse (const char *html, size_t length,
   mulib_hn_builder_ b = { 0 };
   b.document = mulib_dom_document_new ();
   b.limits = limits;
+  b.flags = flags;
   b.nodes = 1; /* Document node counts toward the budget. */
   b.depth = 1;
   size_t cursor = 0;
@@ -474,7 +493,8 @@ mulib_html_dombridge_parse (const char *html, size_t length,
       if (token.kind == HN_TEXT_)
         {
           text = token.text;
-          if ((!b.raw || !mulib_hn_is_ (b.raw, "style"))
+          if ((!b.raw || (!mulib_hn_is_ (b.raw, "style")
+                          && !mulib_hn_is_ (b.raw, "script")))
               && memchr (text.data, '&', text.len))
             {
               if (!mulib_html_entities_decode (

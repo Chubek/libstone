@@ -47,6 +47,14 @@ extern "C"
   mulib_html_dombridge_parse (const char *html, size_t length,
                               const mulib_html_dombridge_limits_t *limits,
                               mulib_dom_document_t **out);
+  enum { MULIB_HTML_DOMBRIDGE_INERT_SCRIPT = 1u };
+  /** Opt-in profile extension. INERT_SCRIPT permits script elements with
+   * literal raw text; never executes or requests scripts. Unknown flags fail.
+   * Zero flags preserves the original parser profile. */
+  mulib_html_dombridge_status_t
+  mulib_html_dombridge_parse_ex (const char *html, size_t length,
+                                 const mulib_html_dombridge_limits_t *limits,
+                                 unsigned flags, mulib_dom_document_t **out);
 #ifdef __cplusplus
 }
 #endif

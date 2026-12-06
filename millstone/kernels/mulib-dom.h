@@ -265,6 +265,12 @@ extern "C"
    * unpaired surrogates become U+FFFD in UTF-8 (USVString conversion). */
   int mulib_dom_utf8_to_string (const char *, size_t, mulib_buffer_t *);
   int mulib_dom_string_to_utf8 (mulib_dom_string_t, mulib_buffer_t *);
+  /** Surrogate-preserving boundary for MicroJS DOMString values. Accepts
+   * UTF-8 plus three-byte surrogate encodings. Pairs are encoded canonically
+   * on output; ordinary UTF-8 APIs retain their strict/USVString behavior.
+   * Appends atomically, without a terminator; not suitable for network UTF-8. */
+  int mulib_dom_wtf8_to_string (const char *, size_t, mulib_buffer_t *);
+  int mulib_dom_string_to_wtf8 (mulib_dom_string_t, mulib_buffer_t *);
   /** Listener identity is (type, callback, userdata, capture). */
   typedef void (*mulib_dom_listener_t) (mulib_dom_event_t *, void *userdata);
   typedef struct mulib_dom_listener_options
@@ -2029,8 +2035,9 @@ mulib_dom_get_elements_by_tag_name (const mulib_dom_node_t *root,
   mulib_buffer_free (&b);
   return mulib_dom_error_ (e, ok ? MULIB_DOM_OK : MULIB_DOM_OUT_OF_MEMORY);
 }
-int
-mulib_dom_utf8_to_string (const char *s, size_t length, mulib_buffer_t *out)
+static int
+mulib_dom_decode_string_ (const char *s, size_t length, mulib_buffer_t *out,
+                          int preserve_surrogates)
 {
   mulib_buffer_t b = { 0 };
   size_t i = 0;
@@ -2040,8 +2047,15 @@ mulib_dom_utf8_to_string (const char *s, size_t length, mulib_buffer_t *out)
       uint32_t cp;
       uint16_t units[2];
       size_t used, count = 1;
-      if (!mulib_utf8_decode ((const unsigned char *)s + i, length - i, &cp,
-                              &used))
+      const unsigned char *p = (const unsigned char *)s + i;
+      if (preserve_surrogates && length - i >= 3 && p[0] == 0xed
+          && p[1] >= 0xa0 && p[1] <= 0xbf && (p[2] & 0xc0) == 0x80)
+        {
+          cp = ((uint32_t)(p[0] & 15) << 12)
+               | ((uint32_t)(p[1] & 63) << 6) | (p[2] & 63);
+          used = 3;
+        }
+      else if (!mulib_utf8_decode (p, length - i, &cp, &used))
         {
           ok = 0;
           break;
@@ -2064,7 +2078,18 @@ mulib_dom_utf8_to_string (const char *s, size_t length, mulib_buffer_t *out)
   return ok;
 }
 int
-mulib_dom_string_to_utf8 (mulib_dom_string_t s, mulib_buffer_t *out)
+mulib_dom_utf8_to_string (const char *s, size_t length, mulib_buffer_t *out)
+{
+  return mulib_dom_decode_string_ (s, length, out, 0);
+}
+int
+mulib_dom_wtf8_to_string (const char *s, size_t length, mulib_buffer_t *out)
+{
+  return mulib_dom_decode_string_ (s, length, out, 1);
+}
+static int
+mulib_dom_encode_string_ (mulib_dom_string_t s, mulib_buffer_t *out,
+                          int preserve_surrogates)
 {
   mulib_buffer_t b = { 0 };
   size_t i;
@@ -2079,7 +2104,7 @@ mulib_dom_string_to_utf8 (mulib_dom_string_t s, mulib_buffer_t *out)
         {
           cp = 0x10000 + ((cp - 0xd800) << 10) + (s.data[++i] - 0xdc00);
         }
-      else if (cp >= 0xd800 && cp <= 0xdfff)
+      else if (!preserve_surrogates && cp >= 0xd800 && cp <= 0xdfff)
         cp = 0xfffd;
       if (cp < 0x80)
         {
@@ -2113,6 +2138,16 @@ mulib_dom_string_to_utf8 (mulib_dom_string_t s, mulib_buffer_t *out)
     ok = mulib_buffer_append (out, b.data, b.length);
   mulib_buffer_free (&b);
   return ok;
+}
+int
+mulib_dom_string_to_utf8 (mulib_dom_string_t s, mulib_buffer_t *out)
+{
+  return mulib_dom_encode_string_ (s, out, 0);
+}
+int
+mulib_dom_string_to_wtf8 (mulib_dom_string_t s, mulib_buffer_t *out)
+{
+  return mulib_dom_encode_string_ (s, out, 1);
 }
 mulib_dom_node_t *
 mulib_dom_create_text_utf8 (mulib_dom_document_t *d, const char *s,

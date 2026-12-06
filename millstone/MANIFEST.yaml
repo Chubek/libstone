@@ -7,10 +7,19 @@ inspiration:
 - ctl (user-supplied)
 - klib (user-supplied)
 license: MIT
-module_count: 2309
-implemented_module_count: 1565
+module_count: 2310
+implemented_module_count: 1566
 bounded_module_count: 744
 modules:
+- name: browser-runtime
+  header: kernels/mulib-browser-runtime.h
+  manual: manual/mulib-browser-runtime.md
+  macro: MULIB_IMPL_BROWSER_RUNTIME
+  purpose: Bounded native DOM and MicroJS document host with transactional loading, stable wrappers, timers and microtask checkpoints.
+  dependencies: [browser-eventloop, browser-fetch, dom, html-dombridge, microjs, webtimers]
+  status: implemented
+  example: examples/modules/browser-runtime.c
+  test: tests/test-browser-runtime.c
 - name: scrape-documentir
   header: kernels/mulib-scrape-documentir.h
   manual: manual/scrape-kit-integration.md

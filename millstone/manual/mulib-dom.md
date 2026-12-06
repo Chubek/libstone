@@ -81,6 +81,10 @@ containers (the native representation of their null nodeValue).
 `utf8_to_string` and `string_to_utf8` append without a terminator. The former
 rejects invalid UTF-8; the latter substitutes U+FFFD for each unpaired surrogate,
 as a USVString conversion does. `create_text_utf8` is a convenience constructor.
+`wtf8_to_string` and `string_to_wtf8` preserve lone surrogates and embedded NUL
+for the MicroJS DOMString boundary. They append atomically, accept UTF-8 plus
+three-byte surrogate encodings, and emit paired surrogates as one scalar.
+WTF-8 is an internal representation, not a network UTF-8 encoding.
 UTF-16 output buffers contain native-endian `uint16_t` units and count **bytes**
 in their `length` field. Divide that length by `sizeof(uint16_t)` to obtain a
 DOMString length. Conversion input may alias the output buffer; mutation input
