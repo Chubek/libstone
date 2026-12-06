@@ -84,7 +84,8 @@ class PEG {
 public:
     using Rules = std::map<Symbol, PEGExpression>;
 
-    explicit PEG(Grammar grammar, Rules overrides = {}) : grammar_(std::move(grammar)) {
+    explicit PEG(Grammar grammar, Rules overrides = {}, bool rejectEmptyRepetition = false)
+        : grammar_(std::move(grammar)) {
         if (!isNonterminal(grammar_.start())) throw std::invalid_argument("invalid PEG start rule");
         std::vector<std::vector<PEGExpression>> alternatives(grammar_.symbols().size());
         for (const auto& production : grammar_.productions()) {
@@ -103,8 +104,7 @@ public:
         for (Symbol rule = 0; rule < grammar_.symbols().size(); ++rule)
             if (isNonterminal(rule) && rules_.find(rule) == rules_.end())
                 throw std::invalid_argument("no PEG expression for rule: " + grammar_.symbols()[rule].name);
-        validateRules();
-        rejectLeftRecursion();
+        rejectLeftRecursion(validateRules(rejectEmptyRepetition), rejectEmptyRepetition);
     }
 
     const Grammar& grammar() const noexcept { return grammar_; }
@@ -129,11 +129,20 @@ public:
 
     std::optional<ParseNode> parsePrefix(const std::vector<Symbol>& tokens,
                                          std::size_t begin = 0) const {
+        return parsePrefix(tokens, begin, nullptr);
+    }
+
+    // Optionally report the farthest cursor reached and bound evaluation and tree work.
+    std::optional<ParseNode> parsePrefix(const std::vector<Symbol>& tokens,
+                                         std::size_t begin, std::size_t* farthest,
+                                         std::size_t* remaining = nullptr,
+                                         std::size_t maxTreeDepth = std::size_t(-1)) const {
         validatePrefix(tokens, begin);
-        Evaluation evaluation(*this, tokens, true);
+        if (farthest) *farthest = begin;
+        Evaluation evaluation(*this, tokens, true, remaining, farthest);
         const auto match = evaluation.matchRule(grammar_.start(), begin);
         if (!match) return std::nullopt;
-        return evaluation.tree(match->node);
+        return evaluation.tree(match->node, maxTreeDepth);
     }
 
     bool accepts(const std::vector<Symbol>& tokens) const {
@@ -172,8 +181,9 @@ private:
     public:
         struct Match { std::size_t end, node; };
 
-        Evaluation(const PEG& peg, const Input& tokens, bool witness, std::size_t* remaining = nullptr)
-            : peg_(peg), tokens_(tokens), witness_(witness), remaining_(remaining) {}
+        Evaluation(const PEG& peg, const Input& tokens, bool witness, std::size_t* remaining = nullptr,
+                   std::size_t* farthest = nullptr)
+            : peg_(peg), tokens_(tokens), witness_(witness), remaining_(remaining), farthest_(farthest) {}
 
         std::optional<Match> matchRule(Symbol rule, std::size_t begin) {
             auto pos = begin;
@@ -202,10 +212,8 @@ private:
             };
             pushRule(rule);
             while (!work.empty()) {
-                if (remaining_) {
-                    if (*remaining_ == 0) throw std::length_error("PEG evaluation work limit exceeded");
-                    --*remaining_;
-                }
+                if (farthest_) *farthest_ = std::max(*farthest_, pos);
+                consumeWork();
                 auto& frame = work.back();
                 const auto restore = [&] {
                     pos = frame.begin;
@@ -300,24 +308,33 @@ private:
             return memo_.at(rule).at(begin).match;
         }
 
-        ParseNode tree(std::size_t id) const {
+        ParseNode tree(std::size_t id, std::size_t maxDepth = std::size_t(-1)) const {
+            struct Frame { std::size_t proof; ParseNode* node; std::size_t depth; };
             ParseNode root{};
-            std::vector<std::pair<std::size_t, ParseNode*>> work{{id, &root}};
+            std::vector<Frame> work{{id, &root, 1}};
             while (!work.empty()) {
-                const auto [proofId, node] = work.back();
+                const auto [proofId, node, depth] = work.back();
                 work.pop_back();
+                consumeWork();
+                if (depth > maxDepth) throw std::length_error("PEG parse tree depth limit exceeded");
                 const auto& proof = proofs_[proofId];
                 node->symbol = proof.symbol;
                 node->begin = proof.begin;
                 node->end = proof.end;
                 node->children.resize(proof.children.size());
                 for (std::size_t i = 0; i < proof.children.size(); ++i)
-                    work.emplace_back(proof.children[i], &node->children[i]);
+                    work.push_back({proof.children[i], &node->children[i], depth + 1});
             }
             return root;
         }
 
     private:
+        void consumeWork() const {
+            if (!remaining_) return;
+            if (*remaining_ == 0) throw std::length_error("PEG evaluation work limit exceeded");
+            --*remaining_;
+        }
+
         struct Memo { bool active = true; std::optional<Match> match; };
         struct Proof { Symbol symbol; std::size_t begin, end; std::vector<std::size_t> children; };
         // A frame stores the rollback point for an expression or the output
@@ -340,6 +357,7 @@ private:
         const Input& tokens_;
         bool witness_;
         std::size_t* remaining_;
+        std::size_t* farthest_;
         // Rules that are never attempted need no memo row. Both containers
         // keep references to entries valid on insertion, even when rehashing.
         std::unordered_map<Symbol, std::map<std::size_t, Memo>> memo_;
@@ -355,9 +373,12 @@ private:
             grammar_.symbols()[symbol].terminal;
     }
 
-    void validateRules() const {
+    using Node = PEGExpression::Node;
+
+    std::vector<const Node*> validateRules(bool rejectEmptyRepetition) const {
         std::set<const PEGExpression::Node*> seen;
         std::vector<const PEGExpression::Node*> work;
+        std::vector<const Node*> repetitionRoots;
         for (const auto& entry : rules_) {
             if (!isNonterminal(entry.first)) throw std::invalid_argument("invalid PEG rule symbol");
             work.push_back(entry.second.node_.get());
@@ -373,12 +394,14 @@ private:
                 if (!isInputTerminal(symbol)) throw std::invalid_argument("invalid PEG token set symbol");
             if (node->kind == Kind::rule && rules_.find(node->symbol) == rules_.end())
                 throw std::invalid_argument("invalid PEG rule reference");
+            if (rejectEmptyRepetition && (node->kind == Kind::repeat || node->kind == Kind::oneOrMore))
+                repetitionRoots.push_back(node);
             for (const auto& child : node->children) work.push_back(child.node_.get());
         }
+        return repetitionRoots;
     }
 
-    void rejectLeftRecursion() const {
-        using Node = PEGExpression::Node;
+    void rejectLeftRecursion(std::vector<const Node*> roots, bool rejectEmptyRepetition) const {
         struct Frame {
             const Node* node;
             std::size_t next = 0;
@@ -397,8 +420,8 @@ private:
         // include a rule reference: expression children alone form a DAG.
         std::map<const Node*, std::optional<bool>> nullable;
         std::vector<Frame> path;
-        for (const auto& entry : rules_) {
-            const auto* root = entry.second.node_.get();
+        for (const auto& entry : rules_) roots.push_back(entry.second.node_.get());
+        for (const auto* root : roots) {
             if (!nullable.try_emplace(root).second) continue;
             path.push_back(frameFor(root));
             while (!path.empty()) {
@@ -435,6 +458,9 @@ private:
                     for (const auto rule : cycle) error += " -> " + grammar_.symbols()[rule].name;
                     throw std::invalid_argument(error);
                 }
+                if (rejectEmptyRepetition && *childNullable &&
+                    (node.kind == Kind::repeat || node.kind == Kind::oneOrMore))
+                    throw std::invalid_argument("PEG repetition body can match empty input");
                 if (node.kind == Kind::rule || node.kind == Kind::sequence)
                     frame.nullable = *childNullable;
                 else if (node.kind == Kind::choice)
