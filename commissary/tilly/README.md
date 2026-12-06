@@ -450,6 +450,15 @@ G:Import(){domainlets.geometry};
 geometry:RectArea(width: 3, height: 4);   -- 12
 ```
 
+C kernels become domainlets the same way: declare a header in
+`kernel-domainlets.json` and the build extracts its declarations with Cephyr,
+compiles a typed adapter, and emits the module.
+
+```tly
+G:Import(){domainlets.popcount};
+popcount:mulib_popcount_u64(x: 255);      -- 8
+```
+
 Additional domainlet directories are searched at runtime from the
 comma-separated `TILLY_DOMAINLET_PATH` variable. See
 [Domainlets](DOMAINLETS.md#importable-domainlets).

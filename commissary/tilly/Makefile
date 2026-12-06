@@ -27,9 +27,11 @@ $(BUILD)/parser.o: Tilly.g $(AUROCKS) $(BUILD)/TillyAST.h
 	perl $(AUROCKS) --no-strpool Tilly.g > $(BUILD)/TillyParser.c
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(INC) -std=c11 -c $(BUILD)/TillyParser.c -o $@
 CLOSURE_MODULE = std/imperative/closure.lua
-domainlets/index.json: FORCE $(DOMAINLET_SPECS) scripts/gen_domainlets.pl
+domainlets/index.json: FORCE $(DOMAINLET_SPECS) kernel-domainlets.json \
+                       scripts/gen_domainlets.pl sscripts/kernel_domainlet.py
 	mkdir -p domainlets
-	perl scripts/gen_domainlets.pl --source domainlet-src --output domainlets
+	CC="$(CC)" perl scripts/gen_domainlets.pl --source domainlet-src --output domainlets \
+		--kernel-manifest kernel-domainlets.json --cephyr "$(CEPHYR)"
 $(DOMAINLET_FILES): domainlets/index.json
 $(BUILD)/bundle.o: $(CLOSURE_MODULE) $(MODULES) src/bundle.pl domainlets/index.json $(DOMAINLET_FILES)
 	mkdir -p $(BUILD)
@@ -69,6 +71,11 @@ test-meta: $(BUILD)/tilly
 
 domainlets: domainlets/index.json
 
+.PHONY: kernel-domainlets
+# C kernels declared in kernel-domainlets.json are extracted and compiled by
+# sscripts/kernel_domainlet.py as part of the ordinary domainlet build.
+kernel-domainlets: domainlets/index.json
+
 sync-kernels:
 	perl scripts/sync_kernels.pl --sync --verify
 
@@ -77,6 +84,7 @@ check-kernels:
 
 test: all
 	sh tests/domainlets.sh build/tilly .
+	@if [ -x "$(CEPHYR)" ]; then sh tests/kernel_domainlet.sh "$(BUILD)/tilly" "$(CEPHYR)"; fi
 	sh tests/sync_kernels.sh scripts/sync_kernels.pl
 	sh tests/sdk/run.sh $(BUILD)/tilly .
 	sh tests/run.sh $(BUILD)/tilly .

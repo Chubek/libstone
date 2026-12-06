@@ -39,16 +39,20 @@ list(APPEND lua "${CMAKE_CURRENT_SOURCE_DIR}/std/imperative/closure.lua")
 list(APPEND lua "${CMAKE_CURRENT_SOURCE_DIR}/schemas/CLISpecs.schema.json@v1")
 # Domainlets are generated from domainlet-src/*.domain into the checked-ignored
 # domainlets/ directory before the library bundle is assembled.
-file(GLOB domainlet_specs CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/domainlet-src/*.domain")
 set(domainlet_output "${CMAKE_CURRENT_SOURCE_DIR}/domainlets")
-add_custom_command(OUTPUT "${domainlet_output}/index.json"
-  COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/gen_domainlets.pl"
+set(TILLY_CEPHYR "" CACHE FILEPATH "Cephyr driver used to emit the kernel catalogue")
+# Native specs include C headers transitively. Run the content-preserving
+# generator on each build so edits to those headers refresh the adapter.
+add_custom_target(domainlets
+  BYPRODUCTS "${domainlet_output}/index.json"
+  COMMAND "${CMAKE_COMMAND}" -E env "CC=${CMAKE_C_COMPILER}"
+    "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/gen_domainlets.pl"
     --source "${CMAKE_CURRENT_SOURCE_DIR}/domainlet-src"
+    --kernel-manifest "${CMAKE_CURRENT_SOURCE_DIR}/kernel-domainlets.json"
+    --cephyr "${TILLY_CEPHYR}"
     --output "${domainlet_output}"
-  DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/scripts/gen_domainlets.pl"
-    "${CMAKE_CURRENT_SOURCE_DIR}/domainlet-src" ${domainlet_specs}
   COMMENT "Generating Tilly domainlets" VERBATIM)
-add_custom_target(domainlets DEPENDS "${domainlet_output}/index.json")
+add_dependencies(tilly domainlets)
 add_custom_command(OUTPUT bundle.cpp
   COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/src/bundle.pl" --output bundle.cpp
     --domainlet-dir "${domainlet_output}" ${lua}
@@ -61,7 +65,6 @@ add_library(tilly_millstone_kernels MODULE src/kernel_bind.c)
 target_compile_features(tilly_millstone_kernels PRIVATE c_std_11)
 target_include_directories(tilly_millstone_kernels PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include" "${stone}/millstone/kernels")
 set_target_properties(tilly_millstone_kernels PROPERTIES PREFIX "" OUTPUT_NAME "tilly-kernels" C_VISIBILITY_PRESET default)
-set(TILLY_CEPHYR "" CACHE FILEPATH "Cephyr driver used to emit the kernel catalogue")
 if(TILLY_CEPHYR AND EXISTS "${TILLY_CEPHYR}")
   add_custom_command(OUTPUT tilly-kernels.sexp
     COMMAND "${TILLY_CEPHYR}" --emit-interface=sexp
@@ -80,6 +83,10 @@ if(BUILD_TESTING)
   add_test(NAME tilly_sdk COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/sdk/run.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
   find_package(Python3 COMPONENTS Interpreter QUIET)
   if(Python3_Interpreter_FOUND)
+    if(TILLY_CEPHYR AND EXISTS "${TILLY_CEPHYR}")
+      add_test(NAME tilly_kernel_domainlet COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/kernel_domainlet.sh"
+        "$<TARGET_FILE:tilly>" "${TILLY_CEPHYR}")
+    endif()
     add_test(NAME tilly_meta COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/meta.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
     add_test(NAME tilly_web COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web.py" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
   endif()

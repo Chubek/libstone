@@ -8,6 +8,7 @@
 #include <cstring>
 #include <functional>
 #include <memory>
+#include <unordered_map>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -24,6 +25,8 @@ using Args = std::span<const ccamr::Value>;
 using Value = ccamr::Value;
 
 struct PegDeck {
+    using Library = std::unique_ptr<tilly_ffi_library_t, decltype(&tilly_ffi_close)>;
+    std::unordered_map<std::string, Library> domainlets;
     std::vector<std::unique_ptr<mulib_peg_t, decltype(&mulib_peg_destroy)>> grammars;
     mulib_mkir_tree_t tree{};
     bool tree_live = false;
@@ -74,6 +77,53 @@ void report(tilly_executor *executor, const char *code, const std::string &text)
                             "%s", text.c_str());
 }
 
+Value domainlet_call(ccamr::State &, Args args, ccamr::Span) {
+    const auto &path = str(args, 0);
+    const auto &symbol = str(args, 1);
+    if (!symbol.starts_with("tilly_domainlet_v1_"))
+        throw std::runtime_error("expected a v1 domainlet adapter");
+    auto &libraries = deck(g_host).domainlets;
+    auto lib = libraries.find(path);
+    if (lib == libraries.end()) {
+        // An embedded Lua module may outlive its original build directory.
+        // Look up its exact (content-addressed) adapter in the SDK search path.
+        std::string source = path;
+        if (g_host->loader && !std::ifstream(source)) {
+            const auto filename = path.substr(path.find_last_of('/') + 1);
+            for (const auto &dir : g_host->loader->domainlet_dirs) {
+                auto candidate = dir + "/" + filename;
+                if (std::ifstream(candidate)) {
+                    source = std::move(candidate);
+                    break;
+                }
+            }
+        }
+        PegDeck::Library library(tilly_ffi_open(source.c_str(), TILLY_FFI_NOW | TILLY_FFI_LOCAL,
+                                                g_host->diagnostics), tilly_ffi_close);
+        if (!library) throw std::runtime_error("cannot load domainlet adapter: " + path);
+        lib = libraries.emplace(path, std::move(library)).first;
+    }
+    auto invoke = reinterpret_cast<tilly_intrin_fn>(tilly_ffi_symbol(lib->second.get(), symbol.c_str()));
+    if (!invoke) throw std::runtime_error("missing domainlet adapter: " + symbol);
+    std::vector<tilly_value_t> inputs;
+    for (const auto &value : args.subspan(2)) {
+        tilly_value_t arg{};
+        if (auto n = value.as_integer()) arg = tilly_value_int(*n);
+        else if (auto n = value.as_float()) arg = tilly_value_real(*n);
+        else if (auto s = value.as_string()) {
+            arg.kind = TILLY_VALUE_STRING;
+            arg.as.string = span_of(*s);
+        } else throw std::runtime_error(symbol + ": expected number or byte string");
+        inputs.push_back(arg);
+    }
+    tilly_value_t result{};
+    auto status = invoke(g_host, inputs.data(), inputs.size(), &result, nullptr);
+    if (status != TILLY_OK) throw std::runtime_error(symbol + ": " + tilly_status_name(status));
+    if (result.kind == TILLY_VALUE_INT) return Value(result.as.integer);
+    if (result.kind == TILLY_VALUE_REAL) return Value(result.as.real);
+    throw std::runtime_error(symbol + ": invalid adapter result");
+}
+
 /* Prefer the Cephyr-validated millstone binding when the runtime carries one;
  * fall back to the statically linked amalgamation otherwise. */
 template <class Function>
@@ -104,6 +154,7 @@ namespace tilly_host {
 
 void install(ccamr::State &state, tilly_executor *executor) {
     g_host = executor;
+    state.register_function("tilly_domainlet_call", domainlet_call);
     state.register_function("tilly_print", [](ccamr::State &, Args args,
                                                        ccamr::Span) -> Value {
         std::string line = str(args, 0);

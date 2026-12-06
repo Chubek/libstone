@@ -109,6 +109,74 @@ geometry:RectArea(width: 3, height: 4);   -- prints 12
 
 ### Sources and build output
 
+#### From a C kernel header
+
+A C kernel is declared once in [`kernel-domainlets.json`](kernel-domainlets.json)
+and the ordinary build does the rest:
+
+```json
+{
+  "schema": 1,
+  "kernels": [
+    {"name": "popcount", "header": "../../millstone/kernels/mulib-popcount.h"},
+    {"name": "adler32", "header": "../../millstone/kernels/mulib-adler32.h",
+     "functions": ["mulib_adler32"],
+     "byte_spans": {"mulib_adler32": ["data", "length"]}}
+  ]
+}
+```
+
+`sscripts/kernel_domainlet.py` runs the whole pipeline for each entry, during
+`make` or `cmake --build`:
+
+1. Cephyr (`--emit-interface=sexp`) resolves the header and reports the
+   ordered parameters and resolved C types of the functions it declares.
+2. Those declarations become a declarative spec in `domainlets/specs/<name>.domain`.
+3. The host C compiler builds a typed adapter (`domainlets/<name>-<hash>.so`)
+   that re-checks each signature against the header and marshals values.
+4. The spec and adapter are rendered as `domainlets/<name>.lua`.
+
+Header paths in a spec are relative to the repository root (`millstone/...`).
+`scripts/gen_domainlets.pl --kernel-manifest FILE` invokes the script and folds
+its modules into `domainlets/index.json`; no separate step is needed:
+
+```sh
+make                      # or: cmake --build build
+./build/tilly run program.tly
+```
+
+```tly
+G:Import(){domainlets.popcount};
+popcount:mulib_popcount_u64(x: 255);   -- 8
+adler32:mulib_adler32(data: "hello");  -- 103547413
+```
+
+The script also runs on its own, which is useful for trying a kernel without
+touching the manifest:
+
+```sh
+python3 sscripts/kernel_domainlet.py \
+  --header ../../millstone/kernels/mulib-popcount.h --output domainlets
+TILLY_DOMAINLET_PATH="$PWD/domainlets" ./build/tilly run program.tly
+```
+
+`--byte-span FUNCTION:POINTER:LENGTH` (as a manifest `byte_spans` entry)
+identifies a borrowed `(const void *, size_t)` input; the caller supplies a
+Tilly string and its length is passed automatically. Supported inputs and
+results are C integers, `float`, and `double`, within Tilly's value range.
+Other pointers, aggregates, variadics, and unprototyped functions are rejected
+and leave the previous spec in place. Repeat `--function` to select a subset.
+`-D MACRO` sets a header's implementation switch; Millstone switches default to
+those in `kernels/registry.json`.
+
+Without Cephyr the build still succeeds and skips kernel domainlets with a
+note. To deploy a kernel domainlet, copy its `.lua` file **and** its adapter
+(`adapter` in `index.json`); the adapter name carries a content hash, so an
+older one stays usable by a previously bundled module. Cephyr and a C compiler
+are only needed at build time. The adapter runs in the Tilly process.
+
+#### From Lua form expressions
+
 Specs live in `domainlet-src/<name>.domain` (JSON). The build runs
 `scripts/gen_domainlets.pl`, which writes `domainlets/<name>.lua` and
 `domainlets/index.json`. `domainlets/` is generated and ignored by git.

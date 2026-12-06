@@ -38,16 +38,20 @@ use warnings;
 use Cwd qw(abs_path);
 use File::Basename qw(basename dirname);
 use File::Spec;
+use File::Temp qw(tempdir tempfile);
+use Digest::SHA qw(sha256_hex);
 use Getopt::Long qw(GetOptions);
 use JSON::PP ();
 
 my $VERSION = '1.0.0';
 my $GENERATOR = "scripts/gen_domainlets.pl $VERSION";
 
-my ($source_dir, $output_dir, $quiet, $help);
+my ($source_dir, $output_dir, $quiet, $help, $kernel_manifest, $cephyr);
 GetOptions(
     'source=s' => \$source_dir,
     'output=s' => \$output_dir,
+    'kernel-manifest=s' => \$kernel_manifest,
+    'cephyr=s' => \$cephyr,
     'quiet'    => \$quiet,
     'help|h'   => \$help,
 ) or do { usage(1); };
@@ -62,10 +66,12 @@ sub usage {
     my ($code) = @_;
     my $fh = $code ? *STDERR : *STDOUT;
     print {$fh} <<"USAGE";
-usage: $0 [--source DIR] [--output DIR] [--quiet]
+usage: $0 [--source DIR] [--output DIR] [--kernel-manifest FILE] [--cephyr PATH] [--quiet]
 
-  --source DIR  directory of <name>.domain JSON specs
-  --output DIR  directory for generated <name>.lua and index.json
+  --source DIR           directory of <name>.domain JSON specs
+  --output DIR           directory for generated <name>.lua and index.json
+  --kernel-manifest FILE declare C kernels to extract and build (sscripts/kernel_domainlet.py)
+  --cephyr PATH          Cephyr driver used for --kernel-manifest
 USAGE
     exit($code);
 }
@@ -96,8 +102,8 @@ sub write_atomic {
         close $existing;
         return if defined($current) && $current eq $content;
     }
-    my $tmp = "$path.tmp";
-    open my $fh, '>', $tmp or fail("$tmp: $!");
+    my ($fh, $tmp) = tempfile("$path.XXXXXXXX", UNLINK => 1);
+    chmod(0666 & ~umask(), $tmp) or fail("$tmp: $!");
     print {$fh} $content;
     close $fh or fail("$tmp: $!");
     rename $tmp, $path or fail("rename $tmp -> $path: $!");
@@ -202,7 +208,7 @@ sub render_module {
     $out .= "  domainlet = domainlet,\n";
     $out .= "  forms = {\n";
     for my $form (@form_names) {
-        $out .= "    " . $form . " = true,\n";
+        $out .= "    [" . lua_string($form) . "] = true,\n";
     }
     for my $constant (@constant_names) {
         $out .= "    " . $constant . " = true,\n";
@@ -212,7 +218,7 @@ sub render_module {
     for my $form (@form_names) {
         my @args = sort keys %{ $forms->{$form}{args} || {} };
         next unless @args;
-        $out .= "    " . $form . " = { ";
+        $out .= "    [" . lua_string($form) . "] = { ";
         $out .= join(', ', map { $_ . ' = ' . lua_string($forms->{$form}{args}{$_}) } @args);
         $out .= " },\n";
     }
@@ -254,13 +260,18 @@ fail("source directory not found: $source_dir") unless -d $source_dir;
 mkdir $output_dir unless -d $output_dir;
 fail("output directory not found: $output_dir") unless -d $output_dir;
 
-my @specs = sort glob(File::Spec->catfile($source_dir, '*.domain'));
+opendir my $spec_dir, $source_dir or fail("$source_dir: $!");
+my @specs = sort map { File::Spec->catfile($source_dir, $_) }
+            grep { /\.domain\z/ } readdir $spec_dir;
+closedir $spec_dir;
 my @validated;
 my %generated;
 # Validate every spec before writing anything, so a broken spec cannot leave a
 # half-updated output directory behind.
 for my $path (@specs) {
     my $spec = read_json($path);
+    fail("$path: unexpected 'kernel' section; declare C kernels in the kernel manifest")
+        if ref($spec) eq 'HASH' && exists $spec->{kernel};
     my ($name, $constants, $forms) = validate_spec($path, $spec);
     fail("duplicate domainlet name '$name'") if $generated{$name}++;
     my $source_rel = File::Spec->abs2rel($path, $tilly);
@@ -278,17 +289,62 @@ my @index;
 for my $item (@validated) {
     my $module_rel = "domainlets/$item->{name}.lua";
     my $module_path = File::Spec->catfile($output_dir, "$item->{name}.lua");
-    write_atomic($module_path, render_module($item->{source}, $item->{name},
-                                             $item->{description},
-                                             $item->{constants}, $item->{forms}));
+    my $module = render_module($item->{source}, $item->{name}, $item->{description},
+                               $item->{constants}, $item->{forms});
+    write_atomic($module_path, $module);
     push @index, {
         name        => $item->{name},
         description => $item->{description},
         source      => $item->{source},
         module      => $module_rel,
+        sha256      => sha256_hex($module),
         forms       => [ sort(keys %{ $item->{forms} }, keys %{ $item->{constants} }) ],
     };
     print "gen_domainlets: $item->{name} -> $module_rel\n" unless $quiet;
+}
+
+# Declared C kernels go through one pipeline script: Cephyr extracts the
+# declarations, the host compiler builds a typed adapter, and the script
+# writes the spec, the adapter and the form module.
+if ($kernel_manifest) {
+    fail("kernel manifest not found: $kernel_manifest") unless -f $kernel_manifest;
+    my @command = ('python3', '-B', "$tilly/sscripts/kernel_domainlet.py",
+                   '--manifest', $kernel_manifest,
+                   '--output', $output_dir,
+                   '--previous', File::Spec->catfile($output_dir, 'index.json'));
+    push @command, ('--cephyr', $cephyr) if defined $cephyr && length $cephyr;
+    push @command, '--quiet' if $quiet;
+    my $json = do {
+        open my $pipe, '-|', @command
+            or fail("cannot start sscripts/kernel_domainlet.py: $!");
+        local $/;
+        my $text = <$pipe>;
+        close $pipe or fail("kernel domainlet pipeline failed");
+        $text;
+    };
+    my $result = eval { JSON::PP->new->decode($json) };
+    fail("kernel domainlet pipeline returned invalid JSON") unless ref($result) eq 'HASH';
+    for my $module (@{ $result->{modules} || [] }) {
+        my $name = $module->{name};
+        fail("duplicate domainlet name '$name'") if $generated{$name}++;
+        my $path = File::Spec->catfile($output_dir, $module->{module});
+        open my $fh, '<', $path or fail("$path: $!");
+        local $/;
+        my $text = <$fh>;
+        close $fh;
+        push @index, {
+            name        => $name,
+            kind        => 'kernel',
+            description => $module->{description},
+            source      => $module->{source},
+            module      => "domainlets/$name.lua",
+            spec        => $module->{spec},
+            adapter     => $module->{adapter},
+            sha256      => sha256_hex($text),
+            forms       => $module->{forms},
+        };
+        print "gen_domainlets: $name -> domainlets/$name.lua (native)\n" unless $quiet;
+    }
 }
 
 # Remove modules generated by a previous run whose spec disappeared.

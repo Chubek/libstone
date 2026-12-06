@@ -639,7 +639,9 @@ tilly_status_t tilly_loader_load_domainlet(tilly_loader_t *loader,
             searched += candidate;
             continue;
         }
-        const std::string source = body.str();
+        std::string source = "local tilly_domainlet_dir = ";
+        append_escaped(source, dir, '"');
+        source += "\n" + body.str();
         const tilly_status_t status =
             add_entry(loader, loader->modules, view(full),
                       tilly_string_t{source.data(), source.size()}, TILLY_MODULE_FORMS);
