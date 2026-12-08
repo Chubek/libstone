@@ -590,7 +590,12 @@ struct Reader {
     }
 };
 
-struct Scalar { std::string c; unsigned bits{}; bool sign{}; };
+struct Scalar {
+    std::string c;
+    unsigned bits{};
+    bool sign{};
+    bool is_enum() const { return c.starts_with("enum "); }
+};
 
 bool unsigned_field(const SExpr &node, std::string_view name, unsigned &out) {
     const auto *field = node.find(name);
@@ -632,8 +637,8 @@ Scalar scalar(const SExpr &input, bool result, const Tags &tags, unsigned depth 
     if (n.tag("tag-ref")) {
         // A named C enum is passed as an integer by the SysV ABI. Use the enum
         // type in the generated declaration so the host compiler's _Generic
-        // check sees the same type as the header; range-check the underlying
-        // representation. Anonymous or non-enum tags stay unsupported.
+        // check sees the same type as the header. The generated wrapper
+        // range-checks against the host's compatible integer type.
         if (depth > 8) return {};
         const auto *id = n.optional_at(1);
         if (!id || id->list) return {};
@@ -881,23 +886,40 @@ std::string wrappers(const Header &h, const std::vector<Function> &functions) {
         // Verify Cephyr and the native compiler see compatible declarations.
         s << "_Static_assert(_Generic(&" << f.name << ", " << f.result.c << " (*)("
           << params.str() << "): 1, default: 0), \"Cephyr/host signature mismatch\");\n";
-        auto width = [&](const Scalar &a) {
-            if (a.c != "_Bool" && a.c != "void")
-                s << "_Static_assert(sizeof(" << a.c << ") * CHAR_BIT == " << a.bits
-                  << ", \"Cephyr/host width mismatch\");\n";
+        auto verify_representation = [&](const Scalar &a) {
+            if (a.c == "_Bool" || a.c == "void") return;
+            s << "_Static_assert(sizeof(" << a.c << ") * CHAR_BIT == " << a.bits
+              << ", \"Cephyr/host width mismatch\");\n";
+            if (a.c == "char")
+                s << "_Static_assert((char)-1 " << (a.sign ? "<" : ">")
+                  << " (char)0, \"Cephyr/host signedness mismatch\");\n";
         };
-        width(f.result);
-        for (const auto &arg : f.args) width(arg);
+        verify_representation(f.result);
+        for (const auto &arg : f.args) verify_representation(arg);
         s << "__attribute__((visibility(\"default\"))) int " << symbol(i)
           << "(const int64_t *a, int64_t *out) {\n";
+        // C leaves the compatible integer type of an enum up to the compiler.
+        // Check the conversion with the host compiler and report the argument
+        // position (positive status); a negative status means result overflow.
+        for (std::size_t j = 0; j < f.args.size(); ++j) {
+            const auto &arg = f.args[j];
+            if (!arg.is_enum()) continue;
+            s << "if (((" << arg.c << ")-1 > (" << arg.c << ")0 && a[" << j
+              << "] < 0) || (int64_t)(" << arg.c << ")a[" << j << "] != a[" << j
+              << "]) return " << j + 1 << ";\n";
+        }
         if (f.result.c != "void") s << f.result.c << " r = ";
         s << f.name << '(';
         for (std::size_t j = 0; j < f.args.size(); ++j)
             s << (j ? ", " : "") << '(' << f.args[j].c << ")a[" << j << ']';
         s << ");\n";
         if (f.result.c != "void") {
-            if (!f.result.sign && f.result.bits == 64)
-                s << "if ((uint64_t)r > INT64_MAX) return 1;\n";
+            if (f.result.bits == 64 && (f.result.is_enum() || !f.result.sign)) {
+                s << "if (";
+                if (f.result.is_enum())
+                    s << "(" << f.result.c << ")-1 > (" << f.result.c << ")0 && ";
+                s << "(uint64_t)r > INT64_MAX) return -1;\n";
+            }
             s << "*out = (int64_t)r;\n";
         }
         s << "return 0;\n}\n";
@@ -967,7 +989,13 @@ std::string_view string_arg(Args a, std::size_t index) {
     return *a[index].as_string();
 }
 
-void range(std::int64_t v, const Scalar &type, const std::string &function, std::size_t index) {
+std::runtime_error range_error(const Function &f, std::size_t index) {
+    return std::runtime_error("kernel " + f.name + " argument " + std::to_string(index + 1) +
+                              " (" + f.args[index].c + ") out of range");
+}
+void range(std::int64_t v, const Function &f, std::size_t index) {
+    const auto &type = f.args[index];
+    if (type.is_enum()) return; // checked against the host representation by the wrapper
     const unsigned bits = type.bits;
     bool outside = false;
     if (type.sign) {
@@ -978,9 +1006,7 @@ void range(std::int64_t v, const Scalar &type, const std::string &function, std:
     } else {
         outside = v < 0 || (bits < 63 && v >= (std::int64_t{1} << bits));
     }
-    if (outside)
-        throw std::runtime_error("kernel " + function + " argument " +
-                                 std::to_string(index + 1) + " (" + type.c + ") out of range");
+    if (outside) throw range_error(f, index);
 }
 } // namespace
 
@@ -1033,10 +1059,12 @@ struct Session::Impl {
                                              std::to_string(i + 1) + " must be an integer (" +
                                              f.args[i].c + ")");
                 values[i] = std::get<std::int64_t>(args[i+2].storage());
-                range(values[i], f.args[i], f.name, i);
+                range(values[i], f, i);
             }
             std::int64_t result{};
-            if (f.call(values.data(), &result))
+            const int status = f.call(values.data(), &result);
+            if (status > 0) throw range_error(f, static_cast<std::size_t>(status - 1));
+            if (status < 0)
                 throw std::runtime_error("kernel " + f.name + " result exceeds Tilly integer range");
             return f.result.c == "void" ? Value() : Value(result);
         }

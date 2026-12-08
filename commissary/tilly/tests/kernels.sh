@@ -12,9 +12,11 @@ case "$cephyr" in /*) ;; *) cephyr=$PWD/$cephyr ;; esac
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 export TILLY_CEPHYR="$cephyr" TILLY_ALLOW_NATIVE_KERNELS=1
-unset TILLY_KERNEL_CC TILLY_KERNEL_TIMEOUT
+unset TILLY_KERNEL_TIMEOUT
 cc=${CC:-cc}
 ar=${AR:-ar}
+mkdir "$tmp/work"
+export TILLY_KERNEL_CC="$cc" TMPDIR="$tmp/work"
 here=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
 millstone="$here/../../../millstone/kernels"
 root="$tmp/first kernels"
@@ -44,7 +46,10 @@ return {
       companions = { "libcounter.a" }, implementation = false,
       link_declarations = true,
     },
+    object = { companions = { "counter.o" }, link_declarations = true },
+    linkonly = { link = { "c" }, link_declarations = true, export_prefix = "" },
     mathlink = { companions = { "mroot.c" }, link = { "m" }, link_declarations = true },
+    nofallback = { header = "no-such-header.h" },
     extra = { include_dirs = { "extra" } },
     staticextern = { inline = "extern" },
     missing = { companions = { "absent.c" }, implementation = false },
@@ -85,6 +90,14 @@ static inline signed char widget_signed_echo(signed char c) { return c; }
 static inline unsigned char widget_unsigned_echo(unsigned char c) { return c; }
 static inline _Bool widget_even(int x) { return (x % 2) == 0; }
 static inline int widget_bool_arg(_Bool b) { return b ? 7 : 9; }
+static inline short widget_short(short x) { return x; }
+static inline unsigned short widget_ushort(unsigned short x) { return x; }
+static inline int widget_int(int x) { return x; }
+static inline unsigned int widget_uint(unsigned int x) { return x; }
+static inline long widget_long(long x) { return x; }
+static inline unsigned long widget_ulong(unsigned long x) { return x; }
+static inline long long widget_llong(long long x) { return x; }
+static inline unsigned long long widget_ullong(unsigned long long x) { return x; }
 static inline int widget_eight(int a, int b, int c, int d,
                                int e, int f, int g, int h)
 {
@@ -98,6 +111,13 @@ static inline int widget_nine(int a, int b, int c, int d, int e,
 }
 int widget_bias(void) { return BIAS + LOCAL_BIAS; }
 extern int widget_declaration_only(int x);
+inline int widget_inline_only(int x) { return x; }
+static inline int widget_variadic(int x, ...) { return x; }
+static inline double widget_float(double x) { return x; }
+struct widget_pair { int x, y; };
+static inline struct widget_pair widget_aggregate(struct widget_pair xy) { return xy; }
+static inline int widget_callback(int (*call)(void)) { return call(); }
+static inline int widget_unprototyped() { return 1; }
 C
 cat >"$root/demo/nested/pack-deep.inc" <<'C'
 static inline int widget_deep(int x) { return x * 10; }
@@ -108,6 +128,13 @@ cat >"$root/pack-dedup.inc" <<'C'
 C
 cat >"$root/pack-counter.inc" <<'C'
 int widget_counter(int x);
+C
+cp "$root/pack-counter.inc" "$root/pack-object.inc"
+printf '%s\n' 'extern int isatty(int fd);' >"$root/pack-linkonly.inc"
+cat >"$root/pack-state.inc" <<'C'
+static int tally;
+static inline void widget_add(int delta) { tally += delta; }
+static inline int widget_read(void) { return tally; }
 C
 cat >"$root/pack-mathlink.inc" <<'C'
 int widget_root(int x);
@@ -132,14 +159,18 @@ cat >"$root/pack-enumdemo.inc" <<'C'
 /* Named enumerations use their underlying integer representation but keep
    the enum type in the generated signature. */
 enum widget_color { WIDGET_RED, WIDGET_GREEN = 5 };
+enum widget_signed_color { WIDGET_DARK = -1, WIDGET_LIGHT = 1 };
 static inline enum widget_color widget_next_color(enum widget_color c)
 {
     return c == WIDGET_GREEN ? WIDGET_RED : WIDGET_GREEN;
 }
+static inline enum widget_color widget_color_echo(enum widget_color c) { return c; }
+static inline enum widget_signed_color widget_signed_color_echo(enum widget_signed_color c) { return c; }
 C
 mkdir -p "$other/demo"
 printf '%s\n' 'static inline int widget_difference(int a, int b) { return 100; }' >"$other/demo/ops_set.h"
 printf '%s\n' 'static inline int value(void) { return 17; }' >"$other/fallthrough.h"
+cp "$other/fallthrough.h" "$other/nofallback.h"
 cat >"$root/odd-file.h" <<'C'
 #ifdef PACK_IMPL_ODD_FILE
 #error explicitly disabled implementation macro was defined
@@ -160,8 +191,8 @@ C
 cat >"$tmp/library/counter.c" <<'C'
 int widget_counter(int x) { return x + 1000; }
 C
-"$cc" -fPIC -c "$tmp/library/counter.c" -o "$tmp/counter.o"
-"$ar" rcs "$tmp/library/libcounter.a" "$tmp/counter.o"
+"$cc" -fPIC -c "$tmp/library/counter.c" -o "$tmp/library/counter.o"
+"$ar" rcs "$tmp/library/libcounter.a" "$tmp/library/counter.o"
 cat >"$tmp/library/mroot.c" <<'C'
 #include <math.h>
 int widget_root(int x) { return (int)sqrt((double)x); }
@@ -227,6 +258,21 @@ expect_text() {
         exit 1
     fi
 }
+expect_output() {
+    printf '%s\n' "$@" >"$tmp/want"
+    if ! cmp "$tmp/out" "$tmp/want" >/dev/null; then
+        echo "kernel run output differs (expected, then actual):" >&2
+        diff "$tmp/want" "$tmp/out" >&2 || true
+        exit 1
+    fi
+}
+expect_clean_workspace() {
+    set -- "$TMPDIR"/tilly-kernel-*
+    if [ -e "$1" ]; then
+        echo "kernel work directory was not removed: $1" >&2
+        exit 1
+    fi
+}
 local_import='G:ImportKernel(KFoo){kernels.vendor.demo.ops_set};'
 program "$local_import" 'G:ImportKernel(KBits){kernels.mulib.popcount};' \
    'KFoo:widget_difference{3,8};' 'KFoo:widget_difference{Expr:Eval{12}; Expr:Eval{5};};' \
@@ -239,6 +285,8 @@ program "$local_import" 'G:ImportKernel(KBits){kernels.mulib.popcount};' \
    'G:ImportKernel(KDeep){kernels.vendor.demo.nested.deep};' 'KDeep:widget_deep{5};' \
    'G:ImportKernel(KDup){kernels.vendor.dedup};' 'KDup:widget_twice{21};' \
    'G:ImportKernel(KCounter){kernels.vendor.counter};' 'KCounter:widget_counter{1};' \
+   'G:ImportKernel(KObject){kernels.vendor.object};' 'KObject:widget_counter{2};' \
+   'G:ImportKernel(KLink){kernels.vendor.linkonly};' 'KLink:isatty{-1};' \
    'G:ImportKernel(KMath){kernels.vendor.mathlink};' 'KMath:widget_root{49};' \
    'G:ImportKernel(KInner){kernels.vendor.inner};' 'KInner:widget_inner{};' \
    'G:ImportKernel(KExtra){kernels.vendor.extra};' 'KExtra:widget_extra{5};' \
@@ -246,10 +294,16 @@ program "$local_import" 'G:ImportKernel(KBits){kernels.mulib.popcount};' \
    'KStaticExtern:widget_static_kept{1};' 'KStaticExtern:widget_static_extern{1};' \
    'G:ImportKernel(KEnum){kernels.vendor.enumdemo};' \
    'KEnum:widget_next_color{0};' 'KEnum:widget_next_color{5};' \
+   'KEnum:widget_color_echo{4294967295};' 'KEnum:widget_signed_color_echo{-1};' \
    'KFoo:widget_char_bump{64};' 'KFoo:widget_char_echo{-5};' \
    'KFoo:widget_signed_echo{-100};' 'KFoo:widget_unsigned_echo{200};' \
    'KFoo:widget_even{4};' 'KFoo:widget_bool_arg{1};' 'KFoo:widget_bool_arg{0};' \
-   'KFoo:widget_eight{1,2,3,4,5,6,7,8};'
+   'KFoo:widget_eight{1,2,3,4,5,6,7,8};' \
+   'KFoo:widget_short{-32768};' 'KFoo:widget_short{32767};' \
+   'KFoo:widget_ushort{65535};' 'KFoo:widget_int{-2147483648};' \
+   'KFoo:widget_uint{4294967295};' 'KFoo:widget_long{-9223372036854775808};' \
+   'KFoo:widget_ulong{9223372036854775807};' 'KFoo:widget_llong{-9223372036854775808};' \
+   'KFoo:widget_ullong{9223372036854775807};'
 # Checking projects the interface but must not run the native compiler.
 env TILLY_KERNEL_CC=/definitely/not-a-compiler "$tilly" check "$tmp/input.tly" >"$tmp/out"
 expect_line OK
@@ -258,16 +312,15 @@ expect_line OK
 env TILLY_KERNEL_CC=/definitely/not-a-compiler "$tilly" inspect "$tmp/input.tly" >"$tmp/out"
 expect_text 'Kernel smoke test'
 "$tilly" run "$tmp/input.tly" >"$tmp/out"
-printf '%s\n' -5 7 8 5 42 10 42 17 42 11 \
-    50 42 1001 7 77 15 2 3 5 0 65 -5 -100 200 1 7 9 36 >"$tmp/want"
-if ! cmp "$tmp/out" "$tmp/want" >/dev/null; then
-    echo "kernel run output differs (expected, then actual):" >&2
-    diff "$tmp/want" "$tmp/out" >&2 || true
-    exit 1
-fi
-reject_case 'TILLY_ALLOW_NATIVE_KERNELS' env TILLY_ALLOW_NATIVE_KERNELS=0 "$tilly" run "$tmp/input.tly"
-# check still executes the trusted projection path, so it needs the same flag.
-reject_case 'TILLY_ALLOW_NATIVE_KERNELS' env TILLY_ALLOW_NATIVE_KERNELS=0 "$tilly" check "$tmp/input.tly"
+expect_output -5 7 8 5 42 10 42 17 42 11 \
+    50 42 1001 1002 0 7 77 15 2 3 5 0 4294967295 -1 65 -5 -100 200 1 7 9 36 \
+    -32768 32767 65535 -2147483648 4294967295 -9223372036854775808 \
+    9223372036854775807 -9223372036854775808 9223372036854775807
+expect_clean_workspace
+for mode in check inspect run; do
+    reject 'TILLY_ALLOW_NATIVE_KERNELS=1' env -u TILLY_ALLOW_NATIVE_KERNELS "$tilly" "$mode" "$tmp/input.tly"
+    reject 'TILLY_ALLOW_NATIVE_KERNELS=1' env TILLY_ALLOW_NATIVE_KERNELS=0 "$tilly" "$mode" "$tmp/input.tly"
+done
 reject_case 'not-a-compiler|KERNEL_CC' env TILLY_KERNEL_CC=/definitely/not-a-compiler "$tilly" run "$tmp/input.tly"
 
 # Character types follow the target ABI (char is signed on x86-64) and the
@@ -286,14 +339,30 @@ program "$local_import" 'KFoo:widget_bool_arg{2};'
 reject 'out of range' "$tilly" run "$tmp/input.tly"
 program "$local_import" 'KFoo:widget_too_large{};'
 reject 'exceeds Tilly integer range' "$tilly" run "$tmp/input.tly"
+for call in 'widget_short{-32769}' 'widget_ushort{65536}' 'widget_int{2147483648}' \
+    'widget_uint{4294967296}' 'widget_ulong{-1}' 'widget_ullong{-1}'; do
+    program "$local_import" "KFoo:$call;"
+    reject "kernel ${call%%\{*} argument 1" "$tilly" run "$tmp/input.tly"
+    grep -F 'out of range' "$tmp/err" >/dev/null
+done
+enum_import='G:ImportKernel(KEnum){kernels.vendor.enumdemo};'
+program "$enum_import" 'KEnum:widget_color_echo{-1};'
+reject 'kernel widget_color_echo argument 1 (enum widget_color) out of range' "$tilly" run "$tmp/input.tly"
+program "$enum_import" 'KEnum:widget_signed_color_echo{2147483648};'
+reject 'kernel widget_signed_color_echo argument 1 (enum widget_signed_color) out of range' "$tilly" run "$tmp/input.tly"
 program "$local_import" 'KFoo:widget_difference{4};'
 reject 'argument count mismatch' "$tilly" check "$tmp/input.tly"
 program "$local_import" 'KFoo:widget_eight{1,2,3,4,5,6,7,8,9};'
 reject 'argument count mismatch' "$tilly" check "$tmp/input.tly"
 program "$local_import" 'KFoo:widget_difference{Expr:Eval{1.5}; Expr:Eval{2};};'
 reject 'kernel expects integer arguments' "$tilly" run "$tmp/input.tly"
-program "$local_import" 'KFoo:widget_unsupported{4};'
-reject 'unknown form' "$tilly" check "$tmp/input.tly"
+program "$local_import" 'KFoo:widget_difference{"4",2};'
+reject 'kernel expects integer arguments' "$tilly" run "$tmp/input.tly"
+for symbol in widget_unsupported widget_inline_only widget_variadic widget_float \
+    widget_aggregate widget_callback widget_unprototyped; do
+    program "$local_import" "KFoo:$symbol{};"
+    reject "unknown form KFoo:$symbol" "$tilly" check "$tmp/input.tly"
+done
 program "$local_import" 'KFoo:widget_declaration_only{4};'
 reject 'unknown form' "$tilly" check "$tmp/input.tly"
 program "$local_import" 'KFoo:widget_nine{1,2,3,4,5,6,7,8,9};'
@@ -301,7 +370,23 @@ reject 'unknown form' "$tilly" check "$tmp/input.tly"
 program "$local_import" "$local_import"
 reject_case 'duplicate' "$tilly" check "$tmp/input.tly"
 program 'G:ImportKernel(KOther){example.math};'
-reject_case 'kernel' "$tilly" check "$tmp/input.tly"
+reject 'kernel import path must start with kernels.' "$tilly" check "$tmp/input.tly"
+program 'G:ImportKernel(KOther){kernels.vendor};'
+reject 'expected kernels.NAMESPACE.NAME' "$tilly" check "$tmp/input.tly"
+program 'G:ImportKernel(KOther){kernels.vendor..demo};'
+reject 'invalid qualified name' "$tilly" check "$tmp/input.tly"
+program 'G:ImportKernel(bad-alias){kernels.vendor.demo.ops_set};'
+reject 'invalid identifier bad-alias' "$tilly" check "$tmp/input.tly"
+program 'G:ImportKernel(Meta){kernels.vendor.demo.ops_set};'
+reject 'invalid or duplicate kernel import Meta' "$tilly" check "$tmp/input.tly"
+program 'G:Import(Text){std.text.string};' 'G:ImportKernel(Text){kernels.vendor.demo.ops_set};'
+reject 'invalid or duplicate kernel import Text' "$tilly" check "$tmp/input.tly"
+program "$local_import" 'G:Import(KFoo){std.text.string};'
+reject 'invalid or duplicate import KFoo' "$tilly" check "$tmp/input.tly"
+program 'G:ImportKernel(KOther){kernels.unknown.fallthrough};'
+reject 'kernel header not found' "$tilly" check "$tmp/input.tly"
+program 'G:ImportKernel(KOther){kernels.vendor.nofallback};'
+reject 'no-such-header.h' "$tilly" check "$tmp/input.tly"
 program "$local_import" 'KFoo:widget_hidden{4};'
 reject 'unknown form' "$tilly" check "$tmp/input.tly"
 program "$local_import" 'KFoo:leaked{4};'
@@ -318,6 +403,60 @@ G:Declare(Module){example.module};
 G:ImportKernel(KFoo){kernels.vendor.demo.ops_set};
 TLY
 reject_case 'program' env TILLY_KERNEL_PATH="$root:$other:$millstone" "$tilly" check "$tmp/module.tly"
+
+# Aliases share a single projection and loaded module within a run. A second
+# run must compile again and start with fresh C state.
+cat >"$tmp/project kernel" <<'SH'
+#!/bin/sh
+printf '%s\n' project >>"$TILLY_TEST_CALLS"
+exec "$TILLY_TEST_CEPHYR" "$@"
+SH
+cat >"$tmp/compile kernel" <<'SH'
+#!/bin/sh
+printf '%s\n' compile >>"$TILLY_TEST_CALLS"
+exec "$TILLY_TEST_CC" "$@"
+SH
+chmod +x "$tmp/project kernel" "$tmp/compile kernel"
+program
+i=1
+while [ "$i" -le 64 ]; do
+    printf 'G:ImportKernel(K%d){kernels.vendor.state};\n' "$i" >>"$tmp/input.tly"
+    i=$((i + 1))
+done
+cat >>"$tmp/input.tly" <<'TLY'
+Env:Let(name: delta){4};
+K1:widget_add{Env:Get{delta};};
+K64:widget_read{};
+K64:widget_add{K1:widget_read{};};
+K1:widget_read{};
+TLY
+for run in 1 2; do
+    log="$tmp/tool-calls-$run"
+    env TILLY_TEST_CALLS="$log" TILLY_TEST_CEPHYR="$cephyr" TILLY_TEST_CC="$cc" \
+        TILLY_CEPHYR="$tmp/project kernel" TILLY_KERNEL_CC="$tmp/compile kernel" \
+        "$tilly" run "$tmp/input.tly" >"$tmp/out"
+    expect_output 4 8
+    cp "$log" "$tmp/out"
+    expect_output project compile
+    expect_clean_workspace
+done
+printf '%s\n' 'G:ImportKernel(K65){kernels.vendor.state};' >>"$tmp/input.tly"
+reject 'excessive kernel imports' "$tilly" check "$tmp/input.tly"
+program 'K1:widget_read{};'
+reject 'unimported namespace K1' "$tilly" check "$tmp/input.tly"
+
+# Exactly 256 supported exports are callable; a 257th is an import error.
+i=1
+while [ "$i" -le 256 ]; do
+    printf 'static inline int widget_fn%d(void) { return %d; }\n' "$i" "$i"
+    i=$((i + 1))
+done >"$root/pack-many.inc"
+program 'G:ImportKernel(KMany){kernels.vendor.many};' \
+    'KMany:widget_fn1{};' 'KMany:widget_fn256{};'
+"$tilly" run "$tmp/input.tly" >"$tmp/out"
+expect_output 1 256
+printf '%s\n' 'static inline int widget_fn257(void) { return 257; }' >>"$root/pack-many.inc"
+reject 'too many kernel exports' "$tilly" check "$tmp/input.tly"
 
 # An identically-declared export reachable through two headers is one kernel.
 # A genuinely conflicting redeclaration is rejected by the C frontend first.
@@ -340,6 +479,8 @@ reject 'failed:' "$tilly" check "$tmp/input.tly"
 program "$local_import" 'KFoo:widget_difference{1,1};'
 reject_case 'TILLY_KERNEL_PATH' env TILLY_KERNEL_PATH= "$tilly" check "$tmp/input.tly"
 reject_case 'empty' env TILLY_KERNEL_PATH=":$root" "$tilly" check "$tmp/input.tly"
+reject 'empty directory in TILLY_KERNEL_PATH' env TILLY_KERNEL_PATH="$root:" "$tilly" check "$tmp/input.tly"
+reject 'not a kernel directory' env TILLY_KERNEL_PATH="$root/.tilly" "$tilly" check "$tmp/input.tly"
 mkdir "$tmp/invalid"
 reject '/.tilly:' env TILLY_KERNEL_PATH="$root:$tmp/invalid" "$tilly" check "$tmp/input.tly"
 printf '%s\n' 'return { version = 2, namespace = "invalid" }' >"$tmp/invalid/.tilly"
@@ -420,16 +561,20 @@ bad_check_case 'escape|outside|permitted|confined'
 program "$local_import" 'KFoo:widget_difference{1,1};'
 reject_case 'cephyr' env TILLY_CEPHYR="$tmp/no-cephyr" "$tilly" check "$tmp/input.tly"
 for value in 0 -1 nope 4000; do
-    reject_case 'TIMEOUT|tim(e|ed) ?out|timeout|time limit' \
+    reject 'TILLY_KERNEL_TIMEOUT must be an integer from 1 to 3600 seconds' \
         env TILLY_KERNEL_TIMEOUT="$value" "$tilly" run "$tmp/input.tly"
 done
-cat >"$tmp/slow-cc" <<'SH'
+cat >"$tmp/slow-tool" <<'SH'
 #!/bin/sh
 sleep 5
 SH
-chmod +x "$tmp/slow-cc"
-reject_case 'TIMEOUT|tim(e|ed) ?out|timeout|time limit' \
-    env TILLY_KERNEL_TIMEOUT=1 TILLY_KERNEL_CC="$tmp/slow-cc" "$tilly" run "$tmp/input.tly"
+chmod +x "$tmp/slow-tool"
+reject 'timed out after 1 seconds' \
+    env TILLY_KERNEL_TIMEOUT=1 TILLY_CEPHYR="$tmp/slow-tool" "$tilly" check "$tmp/input.tly"
+expect_clean_workspace
+reject 'timed out after 1 seconds' \
+    env TILLY_KERNEL_TIMEOUT=1 TILLY_KERNEL_CC="$tmp/slow-tool" "$tilly" run "$tmp/input.tly"
+expect_clean_workspace
 env TILLY_KERNEL_TIMEOUT=3600 "$tilly" run "$tmp/input.tly" >"$tmp/out"
 expect_line 0
 
@@ -448,9 +593,45 @@ G:Declare(Program, type: CLI, specs: YAML)
 };
 Expr:Eval{6 * 7};
 TLY
-env TILLY_KERNEL_PATH="$tmp/invalid" TILLY_ALLOW_NATIVE_KERNELS=0 \
-    "$tilly" run "$tmp/nokernel.tly" >"$tmp/out"
-expect_line 42
+for mode in check inspect run; do
+    env -u TILLY_ALLOW_NATIVE_KERNELS TILLY_KERNEL_PATH="$tmp/invalid" \
+        TILLY_CEPHYR="$tmp/no-cephyr" TILLY_KERNEL_CC="$tmp/no-compiler" \
+        "$tilly" "$mode" "$tmp/nokernel.tly" >"$tmp/out"
+done
+expect_output 42
+
+# If the host compiler sees a different C declaration, projection still
+# succeeds but the adapter must refuse to compile.
+cat >"$root/pack-mismatch.inc" <<'C'
+#ifdef TILLY_TEST_HOST
+static inline long widget_mismatch(long x) { return x; }
+#else
+static inline int widget_mismatch(int x) { return x; }
+#endif
+C
+cat >"$tmp/host-cc" <<'SH'
+#!/bin/sh
+exec "$TILLY_TEST_CC" -DTILLY_TEST_HOST "$@"
+SH
+chmod +x "$tmp/host-cc"
+program 'G:ImportKernel(KMismatch){kernels.vendor.mismatch};' 'KMismatch:widget_mismatch{1};'
+"$tilly" check "$tmp/input.tly" >"$tmp/out"
+expect_line OK
+reject 'Cephyr/host signature mismatch' env TILLY_TEST_CC="$cc" \
+    TILLY_KERNEL_CC="$tmp/host-cc" "$tilly" run "$tmp/input.tly"
+expect_clean_workspace
+
+# The function type and width still match with -funsigned-char. The bridge
+# must catch the difference before a signed Tilly argument changes value.
+cat >"$tmp/unsigned-char-cc" <<'SH'
+#!/bin/sh
+exec "$TILLY_TEST_CC" -funsigned-char "$@"
+SH
+chmod +x "$tmp/unsigned-char-cc"
+program "$local_import" 'KFoo:widget_char_echo{-1};'
+reject 'Cephyr/host signedness mismatch' env TILLY_TEST_CC="$cc" \
+    TILLY_KERNEL_CC="$tmp/unsigned-char-cc" "$tilly" run "$tmp/input.tly"
+expect_clean_workspace
 
 # A companion may be projected but must actually link at run time.
 printf '%s\n' 'int not_the_declared_function(void) { return 0; }' >"$tmp/library/operations.c"
@@ -458,3 +639,4 @@ program 'G:ImportKernel(KAlt){kernels.vendor.alternative};' 'KAlt:widget_compani
 "$tilly" check "$tmp/input.tly" >"$tmp/out"
 expect_line OK
 reject 'widget_companion' "$tilly" run "$tmp/input.tly"
+expect_clean_workspace
