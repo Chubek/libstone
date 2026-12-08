@@ -14,6 +14,7 @@ endif()
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
+add_subdirectory(preprocessor)
 option(CEPHYR_BUILD_TESTS "Build and register Cephyr tests" ON)
 option(CEPHYR_INSTALL_PYTHON "Install the in-process Python bindings" ON)
 option(CEPHYR_ENABLE_MOONSTONE "Enable optional Moonstone compiler integrations" OFF)
@@ -237,7 +238,7 @@ target_include_directories(cephyr_compiler SYSTEM PRIVATE
   "${cephyr_vendor}/valijson/include"
   "${CEPHYR_JSON_INCLUDE_DIR}"
   "${cephyr_satie}/include" "${cephyr_satie}/third_party/memtkx/include")
-target_link_libraries(cephyr_compiler PRIVATE cephyr_diagnostics cephyr_cparser cephyr_ucpp cephyr_tomlc99
+target_link_libraries(cephyr_compiler PRIVATE cephyr_diagnostics cephyr_cparser cephyr_ucpp cephyrpp_lib cephyr_tomlc99
   libstone_kaguya Blackstone::blackstone PkgConfig::CEPHYR_YAML ${CMAKE_DL_LIBS})
 if(TARGET Wetstone::wetstone)
   target_link_libraries(cephyr_compiler PRIVATE Wetstone::wetstone)
@@ -346,10 +347,8 @@ get_target_property(cephyr_blackstone_type Blackstone::blackstone TYPE)
 if(cephyr_blackstone_type STREQUAL "SHARED_LIBRARY")
   set(cephyr_test_blackstone_artifact "$<TARGET_SONAME_FILE:Blackstone::blackstone>")
 endif()
-if(CEPHYR_ENABLE_MOONSTONE OR cephyr_blackstone_type STREQUAL "SHARED_LIBRARY")
-  # Cephyr and its shared dependencies install beside one another.
-  set_property(TARGET cephyr_compiler PROPERTY INSTALL_RPATH "$ORIGIN")
-endif()
+# Cephyr and its shared dependencies install beside one another.
+set_property(TARGET cephyr_compiler PROPERTY INSTALL_RPATH "$ORIGIN")
 target_compile_definitions(cephyr_compiler PRIVATE
   AN_GENERIC_MIR_VERIFY=1
   CEPHYR_VERSION="${PROJECT_VERSION}"
@@ -414,10 +413,10 @@ if(CEPHYR_BUILD_TESTS)
     "${CMAKE_CURRENT_SOURCE_DIR}/hir/tests/test_qsynth_probe.py")
   set_tests_properties(cephyr.hir-qsynth PROPERTIES TIMEOUT 300)
   add_executable(cephyr-preprocess-test tests/preprocess.cpp src/preprocess.cpp)
-  target_link_libraries(cephyr-preprocess-test PRIVATE cephyr_diagnostics cephyr_ucpp)
+  target_link_libraries(cephyr-preprocess-test PRIVATE cephyr_diagnostics cephyr_ucpp cephyrpp_lib)
   add_test(NAME cephyr.preprocess COMMAND cephyr-preprocess-test)
   add_executable(cephyr-parser-test tests/parser.cpp src/parser.cpp src/preprocess.cpp)
-  target_link_libraries(cephyr-parser-test PRIVATE cephyr_diagnostics cephyr_ucpp cephyr_cparser)
+  target_link_libraries(cephyr-parser-test PRIVATE cephyr_diagnostics cephyr_ucpp cephyrpp_lib cephyr_cparser)
   add_test(NAME cephyr.parser COMMAND cephyr-parser-test)
   add_executable(cephyr-floating-literal-test tests/floating_literal.cpp)
   target_link_libraries(cephyr-floating-literal-test PRIVATE cephyr_literal_parser)

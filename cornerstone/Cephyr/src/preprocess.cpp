@@ -1,4 +1,5 @@
 #include <cephyr/preprocess.hpp>
+#include "cephyrpp.h"
 
 #include "sdk_internal.hpp"
 
@@ -908,10 +909,133 @@ Location Preprocessed::locate(unsigned line, unsigned column) const {
     return location;
 }
 
+// The imported lexer does not yet cover the driver's full C11 translation
+// phases, target-specific conditionals, or SDK pragma callbacks.
+static bool supported_by_native(std::string_view source, const PreprocessOptions &options) {
+    if (options.assembler || !options.forced_includes.empty() ||
+        source.find_first_of("\\%?\"'") != source.npos ||
+        source.find("//") != source.npos || source.find("/*") != source.npos ||
+        source.find("__STDC_") != source.npos || source.find("__VA_ARGS__") != source.npos ||
+        source.find("_Pragma") != source.npos ||
+        std::ranges::any_of(source, [](unsigned char ch) {
+            return ch >= 127 || (ch < 32 && ch != '\n' && ch != '\t');
+        }))
+        return false;
+
+    const auto decimal = [](std::string_view text) {
+        return !text.empty() && text.find_first_not_of("0123456789") == text.npos;
+    };
+    for (const auto &[define, macro] : options.macros) {
+        const auto equal = macro.find('=');
+        if (define && (macro.find('(') != macro.npos ||
+                       (equal != macro.npos && !decimal(std::string_view(macro).substr(equal + 1)))))
+            return false;
+    }
+
+    while (!source.empty()) {
+        const auto end = source.find('\n');
+        auto line = source.substr(0, end);
+        if (line.size() >= 512) return false;
+        if (const auto hash = line.find('#'); hash != line.npos) {
+            if (line.substr(0, hash).find_first_not_of(" \t") != line.npos) return false;
+            line.remove_prefix(hash + 1);
+            auto start = line.find_first_not_of(" \t");
+            if (start == line.npos) return false;
+            line.remove_prefix(start);
+            const auto space = line.find_first_of(" \t");
+            if (space == line.npos || line.substr(0, space) != "define") return false;
+            start = line.find_first_not_of(" \t", space);
+            if (start == line.npos) return false;
+            line.remove_prefix(start);
+            const auto name_end = line.find_first_of(" \t");
+            const auto name = line.substr(0, name_end);
+            if (name_end == line.npos || name.find_first_not_of(
+                    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_") != line.npos ||
+                std::isdigit(static_cast<unsigned char>(name.front()))) return false;
+            start = line.find_first_not_of(" \t", name_end);
+            if (start == line.npos ||
+                !decimal(line.substr(start, line.find_last_not_of(" \t") + 1 - start))) return false;
+        }
+        if (end == source.npos) break;
+        source.remove_prefix(end + 1);
+    }
+    return true;
+}
+
+static std::optional<Preprocessed> preprocess_native(
+    const std::string &source, const std::string &file, const PreprocessOptions &options,
+    const std::string &plugin_dir, Diagnostics &diagnostics) {
+    MemoryOutput capture;
+    if (!capture.stream) {
+        emit_host_error(diagnostics, "cephyr.preprocessor.io",
+                        "unable to create preprocessor output stream", file);
+        return std::nullopt;
+    }
+    auto native = cephyrpp_options_default(CEPHYRPP_LANG_C11);
+    native.handle_trigraphs = options.trigraphs;
+    native.discard_comments = !options.keep_comments;
+    native.freestanding = !options.hosted;
+    native.plugin_dir = plugin_dir.empty() ? nullptr : plugin_dir.c_str();
+    std::vector<std::string> paths;
+    for (const auto &path : options.include_dirs) paths.push_back(path.string());
+    for (const auto &path : options.system_include_dirs) paths.push_back(path.string());
+    std::vector<const char *> path_refs;
+    for (const auto &path : paths) path_refs.push_back(path.c_str());
+    native.include_paths = path_refs.data();
+    native.include_count = path_refs.size();
+    std::vector<cephyrpp_macro_option_t> macros;
+    for (const auto &[define, macro] : options.macros)
+        macros.push_back({define, macro.c_str()});
+    native.macros = macros.data();
+    native.macro_count = macros.size();
+    std::string input;
+    for (const auto &path : options.forced_includes)
+        input += "#include " + quote_directive_filename(resolve_forced_include(path, options).string()) + "\n";
+    if (!input.empty()) input += "#line 1\n";
+    input += source;
+    cephyrpp_result_t result{};
+    const auto status = cephyrpp_preprocess_string(input.c_str(), file.c_str(), capture.stream,
+                                                   &native, &result);
+    const int close_status = capture.close();
+    if (status)
+        diagnostics.error("cephyr.preprocessor.error",
+                          result.error_message ? result.error_message : cephyrpp_error_string(result.error),
+                          {file, line_number(result.error_line), 0});
+    cephyrpp_result_free(&result);
+    if (status) return std::nullopt;
+    if (close_status || !capture.bytes) {
+        emit_host_error(diagnostics, "cephyr.preprocessor.io", "unable to read preprocessor output", file);
+        return std::nullopt;
+    }
+    auto processed = read_preprocessed(std::string(capture.bytes, capture.size), file, diagnostics);
+    if (processed && !options.line_markers)
+        processed->output = processed->text;
+    return processed;
+}
+
 std::optional<Preprocessed> preprocess(const std::string &source,
                                        const std::string &file,
                                        const PreprocessOptions &options,
                                        Diagnostics &diagnostics) {
+    using Backend = PreprocessOptions::Backend;
+    auto backend = options.backend;
+    if (const char *env = std::getenv("CEPHYR_PP_BACKEND"); env && *env) {
+        const std::string_view name(env);
+        if (name == "native") backend = Backend::native;
+        else if (name == "ucpp") backend = Backend::ucpp;
+        else if (name == "auto") backend = Backend::automatic;
+        else {
+            emit_host_error(diagnostics, "cephyr.preprocessor.backend",
+                            "CEPHYR_PP_BACKEND must be auto, native, or ucpp", file);
+            return std::nullopt;
+        }
+    }
+    if (backend != Backend::ucpp) {
+        const char *plugin_override = std::getenv("CEPHYR_PP_PLUGIN_DIR");
+        const auto plugin_dir = plugin_override ? std::string(plugin_override) : options.plugin_dir.string();
+        if (backend == Backend::native || !plugin_dir.empty() || supported_by_native(source, options))
+            return preprocess_native(source, file, options, plugin_dir, diagnostics);
+    }
     const auto errors_before = diagnostics.error_count();
     std::unique_lock lock(ucpp_mutex());
     UcppDiagnosticContext diagnostic_context{&diagnostics, file, 0};

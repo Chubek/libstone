@@ -69,6 +69,10 @@ assemble = []
 link = []
 
 [preprocess]
+# auto prefers cephyrpp and uses the compatibility preprocessor for C11
+# constructs that cephyrpp does not yet cover. Override with CEPHYR_PP_BACKEND.
+backend = "auto"
+# plugin_dir = "pp-plugins" # relative to this file; CEPHYR_PP_PLUGIN_DIR overrides it
 include_dirs = []
 system_include_dirs = []
 forced_includes = []

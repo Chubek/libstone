@@ -230,7 +230,11 @@ host mappings become eligible.
 
 ### Compilation pipeline
 
-ucpp preprocesses C and `.S` inputs. cparser-iso11 parses the C translation
+Cephyr uses the linked `libcephyrpp.so` preprocessor for supported C inputs.
+Automatic mode retains ucpp for `.S`, SDK pragmas, and C11 preprocessing
+constructs the native engine does not yet cover. Select `native` or `ucpp`
+explicitly with `[preprocess].backend` in `Cephyr.toml` or the
+`CEPHYR_PP_BACKEND` environment variable. cparser-iso11 parses the C translation
 unit, Wetstone evaluates integer constant expressions and analyzes control
 flow, and Syren reports source diagnostics in text or SARIF. The compiler
 lowers the AST to typed native Archon MachineIR and invokes a generated native

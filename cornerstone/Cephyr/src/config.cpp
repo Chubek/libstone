@@ -527,8 +527,30 @@ bool read_preprocess(Config &config, const toml_table_t *table,
     bool valid = known_keys(
         table,
         {"include_dirs", "system_include_dirs", "forced_includes", "defines",
-         "undefines", "trigraphs", "keep_comments", "line_markers", "hosted"},
+         "undefines", "trigraphs", "keep_comments", "line_markers", "hosted",
+         "backend", "plugin_dir"},
         "preprocess", source, diagnostics);
+
+    if (auto value = string_value(table, "backend", "preprocess", source,
+                                  diagnostics, valid)) {
+        using Backend = PreprocessOptions::Backend;
+        if (*value == "auto") config.preprocess.backend = Backend::automatic;
+        else if (*value == "native") config.preprocess.backend = Backend::native;
+        else if (*value == "ucpp") config.preprocess.backend = Backend::ucpp;
+        else {
+            error(diagnostics, source, "cephyr.config.value",
+                  "preprocessor backend must be auto, native, or ucpp", "preprocess", "backend");
+            valid = false;
+        }
+    }
+    if (auto value = string_value(table, "plugin_dir", "preprocess", source,
+                                  diagnostics, valid)) {
+        if (validate_text(*value, "preprocess.plugin_dir", "preprocess", "plugin_dir",
+                          source, diagnostics))
+            config.preprocess.plugin_dir = resolve_path(base, *value);
+        else
+            valid = false;
+    }
 
     const auto paths = [&](std::string_view key,
                            std::vector<std::filesystem::path> &destination) {

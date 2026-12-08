@@ -13,6 +13,9 @@
 namespace cephyr {
 
 struct PreprocessOptions {
+    enum class Backend { automatic, native, ucpp };
+    Backend backend = Backend::automatic;
+    std::filesystem::path plugin_dir;
     std::vector<std::filesystem::path> include_dirs;
     std::vector<std::filesystem::path> system_include_dirs;
     std::vector<std::filesystem::path> forced_includes;
