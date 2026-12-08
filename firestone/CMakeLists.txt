@@ -6,7 +6,8 @@ include(CMakePackageConfigHelpers)
 option(FIRESTONE_BUILD_TESTS "Build Firestone tests" "${LIBSTONE_BUILD_TESTS}")
 option(FIRESTONE_BUILD_DSL_EXAMPLES "Build standalone LibDSL examples" OFF)
 option(FIRESTONE_BUILD_MULL "Build the LibDSL MuLL command-line tools" "${LIBSTONE_BUILD_TOOLS}")
-if(FIRESTONE_BUILD_TESTS)
+option(FIRESTONE_BUILD_SYNTH_TESTS "Build LibSynth tests" "${FIRESTONE_BUILD_TESTS}")
+if(FIRESTONE_BUILD_TESTS OR FIRESTONE_BUILD_SYNTH_TESTS)
   enable_testing()
 endif()
 
@@ -36,6 +37,7 @@ target_compile_features(firestone_dsl INTERFACE cxx_std_20)
 target_include_directories(firestone_dsl INTERFACE
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/libdsl>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/firestone/libdsl>)
+add_subdirectory(libsynth)
 if(FIRESTONE_BUILD_MULL)
   add_subdirectory(libdsl/mull)
 endif()
