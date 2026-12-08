@@ -16,7 +16,8 @@
 /// grammar tokens, statements or expressions. After parsing, each directive is
 /// associated by span with the innermost statement that contains it or the
 /// nearest statement that follows it (`Directive::statement_span`), so the
-/// `meta` macro layer can locate the declaration a directive annotates.
+/// `meta` macro layer can locate the declaration a directive annotates. Hosts
+/// can also read a leading directive without parsing the rest of the chunk.
 #include "ast.hpp"
 #include "diagnostic.hpp"
 #include "lexer.hpp"
@@ -26,6 +27,7 @@
 #include <cstddef>
 #include <deque>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -236,6 +238,15 @@ public:
         return chunk;
     }
 
+    /// Read a directive at byte zero without parsing the rest of the chunk.
+    static std::optional<Directive> leading_directive(std::string_view source, Limits limits = {}) {
+        Parser parser(source, limits);
+        Token token = parser.lexer_.next();
+        if (token.kind != TokenKind::directive_open || token.span.begin.offset != 0)
+            return std::nullopt;
+        return parser.read_directive(token.span.begin);
+    }
+
 private:
     static std::shared_ptr<const std::string> checked_source(std::string_view source, Limits limits) {
         // Check before taking ownership; the public Parser can outlive its input.
@@ -350,7 +361,7 @@ private:
         return token;
     }
 
-    /// A directive may carry a single string or a parenthesized name list.
+    /// A directive may carry a string or a name list with a trailing string.
     Directive read_directive(Position begin) {
         Directive directive;
         directive.name = expect_directive_token(TokenKind::name).text;
@@ -373,6 +384,11 @@ private:
                         token = lexer_.next();
                         if (token.kind != TokenKind::comma) break;
                         token = lexer_.next();
+                        if (token.kind == TokenKind::string) {
+                            directive.value = std::move(token.text);
+                            token = lexer_.next();
+                            break;
+                        }
                     }
                     if (token.kind != TokenKind::rparen) expected(TokenKind::rparen, token);
                 }

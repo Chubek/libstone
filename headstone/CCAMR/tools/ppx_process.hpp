@@ -2,7 +2,7 @@
 /// @file ppx_process.hpp
 /// @implstring Development-only PPX transport. **This is the only file in the
 /// tree that starts a process**, and it is never installed: it lives under
-/// `tools/` and is built only by optional CLI targets. It registers the
+/// `tools/` for the CLI and source-tree hosts that opt into it. It registers the
 /// `__ccamr.host.ppx.process` multi seam that `ccamr::stdlib::ppx::rewrite`
 /// looks for, so the installed header stays free of process APIs.
 ///

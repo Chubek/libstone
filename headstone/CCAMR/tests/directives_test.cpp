@@ -134,20 +134,28 @@ local foo = { 1 }
 }
 
 void test_string_values() {
-    constexpr std::string_view source = R"lua({!sink:"foobar.i"}
+    constexpr std::string_view source = R"lua({!CephyrExtension:(v1, "MyExtension")}
+{!sink:"foobar.i"}
 {!sink#parser:"a\"b\nc"}
 {!Empty:""}
 return 42
 )lua";
     const ccamr::Chunk chunk = ccamr::parse(source);
-    check(chunk.directives.size() == 3, "string directives are collected");
-    if (chunk.directives.size() != 3) return;
-    check(chunk.directives[0].value == "foobar.i" && chunk.directives[0].params.empty() &&
-              chunk.directives[0].has_statement,
+    check(chunk.directives.size() == 4, "string directives are collected");
+    if (chunk.directives.size() != 4) return;
+    check(chunk.directives[0].params == std::vector<std::string>{"v1"} &&
+              chunk.directives[0].value == "MyExtension",
+          "a trailing string is preserved beside identifier parameters");
+    const auto leading = ccamr::Parser::leading_directive(source);
+    check(leading && leading->value == "MyExtension" &&
+              !ccamr::Parser::leading_directive("\n{!CephyrExtension:(v1, \"MyExtension\")}"),
+          "the leading-directive reader requires byte zero");
+    check(chunk.directives[1].value == "foobar.i" && chunk.directives[1].params.empty() &&
+              chunk.directives[1].has_statement,
           "directives expose string values without changing parameters");
-    check(chunk.directives[1].target == "parser" && chunk.directives[1].value == "a\"b\nc",
+    check(chunk.directives[2].target == "parser" && chunk.directives[2].value == "a\"b\nc",
           "targeted string values decode Lua escapes");
-    check(chunk.directives[2].value == "", "an empty string is distinct from an absent value");
+    check(chunk.directives[3].value == "", "an empty string is distinct from an absent value");
 
 #ifdef CCAMR_DIRECTIVES_TEST_HAS_VM
     for (const auto format : {ccamr::sexpr::Format::sexpr, ccamr::sexpr::Format::json,

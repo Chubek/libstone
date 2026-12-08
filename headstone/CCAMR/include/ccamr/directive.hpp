@@ -1,7 +1,7 @@
 #pragma once
 /// @file directive.hpp
 /// @implstring Source metadata for CCAMR directives with optional identifier
-/// parameters or a string payload, plus lookup helpers shared by the parser, the AST
+/// parameters and a string payload, plus lookup helpers shared by the parser, the AST
 /// serializer and the `meta` procedural-macro layer.
 ///
 /// Directives are lexed as `directive_open` + ordinary tokens and removed from
@@ -15,7 +15,7 @@
 /// Grammar (deliberately small; whitespace and comments are skipped by the
 /// lexer, and parentheses do not nest):
 ///
-///     directive := '{!' Name [ '#' Name ] [ ':' (String | '(' [ Name { ',' Name } ] ')') ] '}'
+///     directive := '{!' Name [ '#' Name ] [ ':' (String | '(' [ Name { ',' Name } [ ',' String ] ] ')') ] '}'
 ///
 /// A second `{!` before the closing `}` is a syntax error, so directives cannot
 /// nest. `meta` owns execution of any transform a directive requests; this
@@ -46,7 +46,7 @@ struct Directive {
     /// directive trails its block with no following statement.
     Span statement_span{};
     bool has_statement = false;
-    /// String payload used in place of a parameter list, if present.
+    /// String payload, either on its own or after the last identifier parameter.
     std::optional<std::string> value{};
 };
 

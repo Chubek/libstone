@@ -2725,7 +2725,7 @@ inline bool directive_parts(const Node& node, DirectiveParts& out) {
             for (const Node* value : values) out.params.push_back(value->text);
         }
     }
-    return !out.value || out.params.empty();
+    return true;
 }
 
 inline std::string format_directive(const DirectiveParts& parts) {
@@ -2735,16 +2735,20 @@ inline std::string format_directive(const DirectiveParts& parts) {
         out += '#';
         out += parts.target;
     }
-    if (parts.value) {
-        out += ':';
-        out += lua_quote(*parts.value);
-    } else if (!parts.params.empty()) {
+    if (!parts.params.empty()) {
         out += ":(";
         for (std::size_t i = 0; i < parts.params.size(); ++i) {
             if (i != 0) out += ", ";
             out += parts.params[i];
         }
+        if (parts.value) {
+            out += ", ";
+            out += lua_quote(*parts.value);
+        }
         out += ')';
+    } else if (parts.value) {
+        out += ':';
+        out += lua_quote(*parts.value);
     }
     out += '}';
     return out;

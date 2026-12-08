@@ -14,8 +14,8 @@ added for that layer:
   `--output-mmap`, `--lib-path`, `--ppx` and `--directives`.
 
 Everything here is header-only and part of the installed interface. The two
-process/filesystem adapters (`tools/ppx_process.hpp`, `tools/native_library.hpp`)
-are development-only and never installed.
+optional host adapters (`tools/ppx_process.hpp`, `tools/native_library.hpp`)
+are available in the source tree and never installed.
 
 ## Serialization
 
@@ -99,7 +99,7 @@ write root covering the path.
 A directive is a non-executable annotation anywhere in the source:
 
 ```
-directive := '{!' Name [ '#' Name ] [ ':' (String | '(' [ Name { ',' Name } ] ')') ] '}'
+directive := '{!' Name [ '#' Name ] [ ':' (String | '(' [ Name { ',' Name } [ ',' String ] ] ')') ] '}'
 ```
 
 Examples: `{!Inline}`, `{!Macro#target}`, `{!Macro:(a, b)}`,
@@ -108,9 +108,10 @@ Examples: `{!Inline}`, `{!Macro#target}`, `{!Macro:(a, b)}`,
 The lexer emits `TokenKind::directive_open`; the parser removes the directive
 from the token stream and records it in `Chunk::directives` in source order as
 `ccamr::Directive{name, target, params, span, statement_span, has_statement, value}`.
-Use a parenthesized identifier list or a Lua string literal. The latter is
-decoded into the optional `value` field and the `(value "...")` AST child;
-`params` stays empty. A directive does not open a file or take any other
+Use a Lua string literal or a parenthesized identifier list with an optional
+trailing string, as in `{!CephyrExtension:(v1, "MyExtension")}`. The decoded
+string goes into the optional `value` field and the `(value "...")` AST child.
+A directive does not open a file or take any other
 action on its own. Directives are exported in every serialized format and both
 semantic modes, and `emit_source` re-emits them as `{!...}` lines.
 
