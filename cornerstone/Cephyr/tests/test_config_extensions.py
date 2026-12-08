@@ -47,16 +47,17 @@ class ConfigExtensions(unittest.TestCase):
         self.env = dict(os.environ, CEPHYR_CONFIG_TEST_MARKER=str(self.marker),
                         PRIVATE_TEST_ENV="not granted")
         self.env.pop("CEPHYR_CONFIG", None)
+        self.env.pop("CEPHYR_EXTENSION_PATH", None)
 
     def write_config(self, settings):
         path = self.project / "Cephyr.toml"
         path.write_text("[extensions]\n" + settings, encoding="utf-8")
         return path
 
-    def run_cephyr(self, *args, cwd=None):
+    def run_cephyr(self, *args, cwd=None, source="int original;\n"):
         return subprocess.run(
             [CEPHYR, *args, "-E", "-P", "-x", "c", "-"],
-            cwd=cwd or self.root, env=self.env, input="int original;\n",
+            cwd=cwd or self.root, env=self.env, input=source,
             capture_output=True, text=True, timeout=8,
         )
 
@@ -94,41 +95,38 @@ class ConfigExtensions(unittest.TestCase):
         check("from_cli", f"--config={cli_config}", cwd=unconfigured)
         check("original", cwd=unconfigured)
 
-    def test_config_relative_lua_order_and_separate_env(self):
+    def test_config_names_relative_paths_and_cli_order(self):
         cfg = self.write_config(
-            'lua = ["z-first.lua", "a-second.lua"]\n'
-            'lua_env = { BOTH = "configured", EMPTY = "" }\n'
+            'search_dirs = ["scripts"]\n'
+            'load = ["First", "a-second.ccamr"]\n'
         )
-        (self.project / "z-first.lua").write_text("""
-            local sdk = require('lcephyr')
-            assert(sdk.env.get('BOTH') == 'configured' and sdk.env.get('EMPTY') == '')
-            assert(sdk.env.get('CLI_ONLY') == nil and sdk.env.get('PRIVATE_TEST_ENV') == nil)
-            assert(os == nil and io == nil and package == nil)
-            sdk.on('desugar', 'first', function(ctx)
+        scripts = self.project / "scripts"
+        scripts.mkdir()
+        (scripts / "not-the-canonical-file-name").write_text("""{!CephyrExtension:(v1, "First")}
+            assert(not pcall(os.getenv, 'PRIVATE_TEST_ENV'))
+            local count = 0
+            cephyr.on('desugar', 'first', function(ctx)
                 assert(ctx.text == 'int original;\\n')
-                sdk.report('note', 'test.order', 'configured first')
+                count = count + 1
+                assert(count == 1)
+                cephyr.report('note', 'test.order', 'configured first')
+            end)
+            collectgarbage('collect')
+        """, encoding="utf-8")
+        (self.project / "a-second.ccamr").write_text("""{!CephyrExtension:(v1, "Second")}
+            cephyr.on('desugar', 'second', function(ctx)
+                assert(ctx.text == 'int original;\\n')
+                cephyr.report('note', 'test.order', 'configured second')
             end)
         """, encoding="utf-8")
-        (self.project / "a-second.lua").write_text("""
-            local sdk = require('lcephyr')
-            sdk.on('desugar', 'second', function(ctx)
+        (self.root / "cli.ccamr").write_text("""{!CephyrExtension:(v1, "Cli")}
+            cephyr.on('desugar', 'cli', function(ctx)
                 assert(ctx.text == 'int original;\\n')
-                sdk.report('note', 'test.order', 'configured second')
+                cephyr.report('note', 'test.order', 'command line third')
             end)
         """, encoding="utf-8")
-        (self.root / "cli.lua").write_text("""
-            local sdk = require('lcephyr')
-            assert(sdk.env.get('BOTH') == 'cli' and sdk.env.get('EMPTY') == nil)
-            assert(sdk.env.get('CLI_ONLY') == 'granted')
-            sdk.on('desugar', 'cli', function(ctx)
-                assert(ctx.text == 'int original;\\n')
-                sdk.report('note', 'test.order', 'command line third')
-            end)
-        """, encoding="utf-8")
-        result = self.run_cephyr(
-            "--config", cfg, "--lua-extension", "cli.lua",
-            "--lua-env=BOTH=cli", "--lua-env=CLI_ONLY=granted",
-        )
+        self.env["CEPHYR_EXTENSION_PATH"] = "unused"
+        result = self.run_cephyr("--config", cfg, "-CX=cli.ccamr")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertLess(result.stderr.index("configured first"), result.stderr.index("configured second"))
         self.assertLess(result.stderr.index("configured second"), result.stderr.index("command line third"))
@@ -138,21 +136,118 @@ class ConfigExtensions(unittest.TestCase):
         self.assertIn("configured second", result.stderr)
         self.assertNotIn("command line third", result.stderr)
 
+    def test_environment_path_and_duplicate_names(self):
+        scripts = self.root / "scripts"
+        scripts.mkdir()
+        self.env["CEPHYR_EXTENSION_PATH"] = ":missing:scripts:"
+        (self.root / "local.ccamr").write_text('{!CephyrExtension:(v1, "Local")}\n')
+        (scripts / "different.ccamr").write_text('{!CephyrExtension:(v1, "FromEnv")}\n')
+        result = self.run_cephyr("-CX", "FromEnv")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        result = self.run_cephyr("--extension=Local")
+        self.assertIn("not found in the extension search path", result.stderr)
+        result = self.run_cephyr("-CX", "FromEnv", "-CX", "./scripts/different.ccamr")
+        self.assertIn("duplicate CCAMR extension name 'FromEnv'", result.stderr)
+        (scripts / "duplicate").write_text('{!CephyrExtension:(v1, "FromEnv")}\n')
+        result = self.run_cephyr("--extension", "FromEnv")
+        self.assertIn("multiple extensions named 'FromEnv'", result.stderr)
+        (scripts / "with-dot").write_text('{!CephyrExtension:(v1, "With.ccamr")}\n')
+        result = self.run_cephyr("-CXWith.ccamr")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_header_required_even_for_direct_paths(self):
+        script = self.root / "invalid.ccamr"
+        for source in (
+            "return true",
+            '\n{!CephyrExtension:(v1, "Late")}',
+            '-- first\n{!CephyrExtension:(v1, "Late")}',
+            '{!CephyrExtension:(v2, "BadVersion")}',
+            '{!CephyrExtension:(v1)}',
+            '{!CephyrExtension:(v1, "")}',
+            '{!CephyrExtension#target:(v1, "Targeted")}',
+        ):
+            with self.subTest(source=source):
+                script.write_text(source)
+                result = self.run_cephyr("--extension", script)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("must begin with", result.stderr)
+        script.write_text('{!CephyrExtension:(v1, "Bad")}\n{!CephyrExtension:(v1, "Second")}')
+        result = self.run_cephyr("--extension", script)
+        self.assertIn("exactly one CephyrExtension", result.stderr)
+
+    def test_ccamr_compiler_directive_and_callback_error(self):
+        script = self.root / "directive.ccamr"
+        script.write_text('''{!CephyrExtension:(v1, "Answer")}
+            cephyr.directive("answer", function(ctx)
+                assert(ctx.stage == "directive" and ctx.directive_name == "answer")
+                local number = assert(math.tointeger(tonumber(ctx.text)), "invalid answer")
+                cephyr.define_integer("cephyr_answer", number)
+            end)
+        ''')
+        result = self.run_cephyr("--extension", script, source="#pragma cephyr answer 42\n")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("enum { cephyr_answer = 42 };", result.stdout)
+        result = self.run_cephyr("--extension", script, source="#pragma cephyr answer missing\n")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cephyr.extension.callback", result.stderr)
+        self.assertIn("invalid answer", result.stderr)
+
+    def test_ccamr_serialization_and_capabilities(self):
+        script = self.project / "serialize.ccamr"
+        script.write_text('''{!CephyrExtension:(v1, "Serialize")}
+            {!Build:(checked)}
+            local directives = meta.directives()
+            assert(directives[1].params[1] == "v1" and directives[1].value == "Serialize")
+            assert(directives[2].name == "Build")
+            local ast = meta.ast()
+            local body = ast.children[2]
+            local serialized = meta.serialize(ast)
+            assert(serialized:find("CephyrExtension", 1, true))
+            assert(meta.serialize(body):sub(1, 6) == "(block")
+            assert(meta.serialize(ast, {sink="file", path="artifacts/whole.sexpr"}) == #serialized)
+            local partial = meta.serialize(body, {format="json"})
+            assert(meta.serialize(body, {format="json", sink="mmap",
+                                        path="artifacts/part.json"}) == #partial)
+        ''')
+        (self.project / "artifacts").mkdir()
+        result = self.run_cephyr("--extension", script, cwd=self.project)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("io capability denied", result.stderr)
+        cfg = self.write_config('load = ["serialize.ccamr"]\nwrite_roots = ["artifacts"]\n')
+        result = self.run_cephyr("--config", cfg, cwd=self.project)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('(value "Serialize")', (self.project / "artifacts/whole.sexpr").read_text())
+        self.assertEqual(json.loads((self.project / "artifacts/part.json").read_text())[0], "block")
+
+    def test_external_ppx_requires_permission(self):
+        script = self.root / "ppx.ccamr"
+        python = json.dumps(sys.executable)
+        script.write_text('''{!CephyrExtension:(v1, "Transform")}
+            local original = meta.serialize("return 41")
+            local rewritten = ppx.rewrite(original, ''' + python + ''', "-c", [[
+import sys
+sys.stdout.write(sys.stdin.read().replace("(integer 41)", "(integer 42)"))
+]])
+            assert(meta.run_sexpr(rewritten) == 42)
+        ''')
+        result = self.run_cephyr("--extension", script)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("process capability denied", result.stderr)
+        result = self.run_cephyr("--extension", script, "--allow-extension-ppx")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_bad_config(self):
         for settings, message in (
-            ('lua = "script.lua"', "array of strings"),
+            ('load = "script.ccamr"', "array of strings"),
             ("native = [12]", "only strings"),
-            ('lua = [""]', "must not be empty"),
-            ('lua = ["-"]', "not standard input"),
-            ('lua = ["script.lua"]\nlua_env = ["A=B"]', "table of strings"),
-            ('lua = ["script.lua"]\nlua_env = { A = 1 }', "must be a string"),
-            ('lua = ["script.lua"]\nlua_env = { "BAD-NAME" = "x" }', "entry name"),
-            ('lua = ["script.lua"]\nlua_env = { VALUE = "\\u0000" }', "NUL"),
-            ('lua_env = { VALUE = "x" }', "requires at least one path"),
+            ('load = [""]', "must not be empty"),
+            ('load = ["-"]', "not standard input"),
+            ('search_dirs = ["\\u0000"]', "NUL"),
+            ('lua = ["script.lua"]', "unknown configuration key"),
+            ('lua_env = { VALUE = "x" }', "unknown configuration key"),
             ("allow_native_plugins = true", "unknown configuration key"),
             ("native = " + json.dumps(["plugin.so"] * 9), "too many paths"),
-            ("lua = " + json.dumps(["script.lua"] * 9), "too many paths"),
-            ('lua = ["script.lua"]\nlua_env = { A = "' + "x" * 4097 + '" }', "size limit"),
+            ("load = " + json.dumps(["script.ccamr"] * 9), "too many entries"),
         ):
             with self.subTest(message=message):
                 result = self.run_cephyr("--config", self.write_config(settings + "\n"))
@@ -160,11 +255,11 @@ class ConfigExtensions(unittest.TestCase):
                 self.assertIn(message, result.stderr)
                 self.assertEqual(result.stdout, "")
 
-    def test_combined_lua_limit(self):
-        cfg = self.write_config("lua = " + json.dumps(["script.lua"] * 8) + "\n")
-        result = self.run_cephyr("--config", cfg, "--lua-extension", "cli.lua")
+    def test_combined_extension_limit(self):
+        cfg = self.write_config("load = " + json.dumps(["script.ccamr"] * 8) + "\n")
+        result = self.run_cephyr("--config", cfg, "--extension", "cli.ccamr")
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn("too many Lua extensions across configuration and command line", result.stderr)
+        self.assertIn("too many CCAMR extensions across configuration and command line", result.stderr)
 
     def test_native_permission_checks_before_dlopen(self):
         self.use_plugin("z-first.so")
@@ -181,19 +276,18 @@ class ConfigExtensions(unittest.TestCase):
     def test_native_registration_order_and_local_visibility(self):
         self.use_plugin("z-first.so")
         self.use_plugin("a-second.so")
-        cfg = self.write_config('native = ["z-first.so", "a-second.so"]\nlua = ["check.lua"]\n')
-        (self.project / "check.lua").write_text("""
-            local sdk = require('lcephyr')
-            sdk.on('desugar', 'lua', function(ctx)
+        cfg = self.write_config('native = ["z-first.so", "a-second.so"]\nload = ["check.ccamr"]\n')
+        (self.project / "check.ccamr").write_text("""{!CephyrExtension:(v1, "Check")}
+            cephyr.on('desugar', 'check', function(ctx)
                 assert(ctx.text == 'int second_plugin;\\n#pragma GCC config_native_value\\n')
-                sdk.report('note', 'test.order', 'native then Lua')
+                cephyr.report('note', 'test.order', 'native then CCAMR')
             end)
         """, encoding="utf-8")
         result = self.run_cephyr("--config", cfg, "--allow-native-plugins")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn("int second_plugin;", result.stdout)
         self.assertIn("enum { native_value = 7 };", result.stdout)
-        self.assertIn("native then Lua", result.stderr)
+        self.assertIn("native then CCAMR", result.stderr)
 
     def test_native_loader_failures_and_conflicts(self):
         for name, message in (

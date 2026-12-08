@@ -203,7 +203,7 @@ add_library(cephyr_compiler SHARED
   src/preprocess.cpp src/parser.cpp src/syntax.cpp src/interface.cpp src/semantics.cpp src/lower.cpp
   src/lower_globals.cpp src/lower_expr.cpp src/lower_stmt.cpp src/mir_bridge.cpp src/backend.cpp src/sdk.cpp
   src/embedding.cpp src/moonstone_tools.cpp src/qml_rewrite.cpp src/blackstone_opt.cpp
-  extension/lua_extensions.cpp extension/native_plugins.cpp
+  extension/ccamr_extensions.cpp extension/native_plugins.cpp
   src/mir_verify.c "${cephyr_native}/MIRText.c" "${cephyr_native}/NativeVerify.c"
   "${cephyr_native}/Legalizer.c"
   "${cephyr_repo}/novostone/Datalog/Datalog.cpp" "${cephyr_satie}/src/SatieMemory.cpp")
@@ -239,7 +239,7 @@ target_include_directories(cephyr_compiler SYSTEM PRIVATE
   "${CEPHYR_JSON_INCLUDE_DIR}"
   "${cephyr_satie}/include" "${cephyr_satie}/third_party/memtkx/include")
 target_link_libraries(cephyr_compiler PRIVATE cephyr_diagnostics cephyr_cparser cephyr_ucpp cephyrpp_lib cephyr_tomlc99
-  libstone_kaguya Blackstone::blackstone PkgConfig::CEPHYR_YAML ${CMAKE_DL_LIBS})
+  libstone_kaguya Headstone::CCAMR Blackstone::blackstone PkgConfig::CEPHYR_YAML ${CMAKE_DL_LIBS})
 if(TARGET Wetstone::wetstone)
   target_link_libraries(cephyr_compiler PRIVATE Wetstone::wetstone)
 endif()
@@ -455,13 +455,6 @@ if(CEPHYR_BUILD_TESTS)
   set_target_properties(cephyr-sdk-test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS OFF)
   target_link_libraries(cephyr-sdk-test PRIVATE Cephyr::Cephyr)
   add_test(NAME cephyr.sdk COMMAND cephyr-sdk-test "${CMAKE_CURRENT_SOURCE_DIR}" "${cephyr_archon}")
-  add_executable(cephyr-lua-api-test tests/lua_extensions.c)
-  set_target_properties(cephyr-lua-api-test PROPERTIES C_STANDARD 11 C_STANDARD_REQUIRED YES C_EXTENSIONS OFF)
-  target_link_libraries(cephyr-lua-api-test PRIVATE Cephyr::Cephyr)
-  add_test(NAME cephyr.lua-api COMMAND cephyr-lua-api-test)
-  add_test(NAME cephyr.lua-driver COMMAND "${Python3_EXECUTABLE}" -B
-    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_lua_extensions.py" "$<TARGET_FILE:cephyr>")
-  set_tests_properties(cephyr.lua-api cephyr.lua-driver PROPERTIES TIMEOUT 30)
   add_test(NAME cephyr.config-extensions COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_config_extensions.py" "$<TARGET_FILE:cephyr>"
     "${CMAKE_C_COMPILER}")

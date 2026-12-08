@@ -42,9 +42,16 @@ struct CompileProfile {
 };
 
 struct ExtensionConfig {
-    std::vector<std::filesystem::path> lua;
+    static constexpr std::size_t max_scripts = 8;
+    std::vector<std::string> load;
+    std::filesystem::path base;
+    std::optional<std::vector<std::filesystem::path>> search_dirs;
     std::vector<std::filesystem::path> native;
-    std::map<std::string, std::string, std::less<>> lua_env;
+    std::vector<std::filesystem::path> read_roots;
+    std::vector<std::filesystem::path> write_roots;
+    bool allow_env = false;
+    bool allow_clock = false;
+    bool allow_modules = false;
 };
 
 struct Config {

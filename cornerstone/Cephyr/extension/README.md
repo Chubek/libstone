@@ -1,24 +1,19 @@
-# Cephyr Lua extensions
+# Cephyr CCAMR extensions
 
-Cephyr runs each request-supplied extension in a separate Lua state. A
-script's top-level code registers its callbacks; its globals and closures
-persist only for that compile. Native SDK registrations precede Lua
-registrations. Lua hooks run in script and registration order within each
-stage. A directive's exact target-triple selector takes precedence over a
-selector that matches all targets.
+Start the file at byte zero with a versioned extension directive. The quoted
+value is its case-sensitive canonical name, independent of the filename:
 
 ```lua
-local c = require("lcephyr")
+{!CephyrExtension:(v1, "BuildChecks")}
+local c = cephyr
 
 c.on("desugar", "observe_c", function(ctx)
-    if c.env.get("BUILD_MODE") == "checked" then
-        c.report("note", "build.checked", "Checking " .. ctx.input_name)
-    end
+    c.report("note", "build.checked", "Checking " .. ctx.input_name)
 end)
 
 c.directive("answer", function(ctx)
-    local n = tonumber(ctx.text)
-    if not n or math.type(n) ~= "integer" or n < 0 or n > 2147483647 then
+    local n = math.tointeger(tonumber(ctx.text))
+    if not n or n < 0 or n > 2147483647 then
         c.report("error", "answer.invalid", "Expected a nonnegative C int")
         return
     end
@@ -26,89 +21,65 @@ c.directive("answer", function(ctx)
 end)
 ```
 
-With that extension, a C source file can use:
+Save it as `scripts/build.ccamr`. Load it by name or by direct path:
+
+```sh
+CEPHYR_EXTENSION_PATH=scripts:/opt/project/extensions cephyr --extension BuildChecks -fsyntax-only answer.c
+cephyr -CX ./scripts/build.ccamr -fsyntax-only answer.c
+```
 
 ```c
 #pragma cephyr answer 42
 int answer(void) { return cephyr_answer; }
 ```
 
-Save the script as `build.lua` and load it explicitly:
+See [configuration](CONFIGURATION.md) for TOML, search order, and capability grants.
+Each selected extension gets its own CCAMR state; closures and globals persist
+through its callbacks for that compilation.
 
-```sh
-cephyr --lua-extension build.lua --lua-env BUILD_MODE=checked -fsyntax-only answer.c
+## Compiler callbacks
+
+- `cephyr.on(stage, name, callback [, target_triple])` registers a hook for
+  `"desugar"` (raw C), `"analyze"` (canonical MIR), or `"rewrite"` (MIR at
+  that point in the SDK pipeline). Hooks observe the input.
+- `cephyr.directive(name, callback [, target_triple])` registers a handler
+  for `#pragma cephyr NAME ...` or `#pragma GCC NAME ...`, including their
+  `_Pragma` forms. Registration is allowed during initial script execution.
+- Callbacks receive a snapshot with `stage`, `text`, `input_name`,
+  `target_triple`, `target_architecture`, `target_abi`, `mir_schema_version`,
+  and `flags`. Directive callbacks also get `directive_name`, `line`,
+  and `column`. A directive's `text` is its unexpanded argument text.
+- `cephyr.report(severity, code, message [, file [, line [, column]]])`
+  reports a `"note"`, `"warning"`, or `"error"` during a callback. Omitted
+  locations use the input path or pragma location.
+- `cephyr.define_integer(name, value)` emits a C enum constant from a directive
+  callback, at most once per invocation. Use a C identifier and an integer
+  between `0` and `2147483647`.
+
+Callback return values are ignored. A reported error or an uncaught extension
+error rejects the compilation.
+
+## Directives, PPX, and serialization
+
+CCAMR's `meta` and `ppx` libraries operate on extension source and syntax
+trees. `meta.ast()` and `meta.directives()` start with the loaded script;
+`meta.parse` can replace that working tree. Directives are metadata. Use
+`meta.expand_directives` to run procedural macros explicitly.
+
+```lua
+local script = meta.ast()
+local body = script.children[2]
+local document = meta.serialize(script, {format = "sexpr"}) -- memory buffer
+meta.serialize(script, {format = "json", sink = "file", path = "./out/script.json"})
+meta.serialize(body, {format = "bson", sink = "mmap", path = "./out/body.bson"})
 ```
 
-Both options can be repeated. `--lua-env` accepts only explicit `NAME=VALUE`
-grants; it never reads a name from the process environment. Scripts loaded
-with `--lua-extension` share those grants. Embedded callers can instead pass script
-bytes and grants via [`cephyr_request.lua`](../EMBEDDING.md). Projects can
-also [load scripts from `Cephyr.toml`](CONFIGURATION.md).
-The driver accepts up to eight scripts of 1 MiB each and 64 environment
-entries. Keys are ASCII identifiers, and values are at most 4 KiB each.
+Formats are `sexpr`, `json`, `yaml`, and `bson`. File sinks return the byte
+count and require a configured `write_roots` entry covering the destination.
+Output paths used by scripts are relative to the process working directory.
 
-## API
-
-- `c.env.get(name)` returns the explicitly supplied value or `nil`; an empty
-  supplied value is `""`. `c.env.list()` returns a sorted array of the supplied
-  names. Local edits to the array do not affect the allowlist. The compiler's
-  process environment is not read by the extension runtime.
-- `c.on(stage, name, callback [, target_triple])` registers a top-level
-  observer. Stages are `"desugar"` (raw C), `"analyze"` (canonical MIR), and
-  `"rewrite"` (MIR at that point in the SDK pipeline). Hook names are unique
-  and contain only ASCII letters, digits, `_`, `-`, or `.`. A `nil` or empty
-  selector matches all targets. Lua cannot replace hook text or register an
-  assembly backend.
-- `c.directive(name, callback [, target_triple])` registers a handler for
-  `#pragma cephyr NAME ...`, `#pragma GCC NAME ...`, or either `_Pragma`
-  equivalent. The name is an ASCII C identifier, and `ctx.text` is the
-  unexpanded argument text. Only one handler can match a specific
-  `(name, target_triple)` pair. An unclaimed `GCC` pragma does not call Lua.
-- Each callback receives a read-only snapshot `ctx` with `stage`, `text`,
-  `input_name`, `target_triple`, `target_architecture`, `target_abi`,
-  `mir_schema_version`, and `flags`. A directive also has `directive_name`,
-  `line`, and `column` (zero means unknown). Access the fields by name.
-- `c.report(severity, code, message [, file [, line [, column]]])` is available
-  inside callbacks. Severity is `"note"`, `"warning"`, or `"error"`. Codes
-  have the same syntax as hook names. Omit `file` for the input path and use
-  one-based coordinates, or zero/`nil` for unknown. For a directive, omitting
-  the file and coordinates uses the pragma location.
-- `c.define_integer(name, value)` may be used once during a directive
-  callback. It inserts only a compiler-formatted C `enum { name = value };`
-  declaration after preprocessing. The name must be an ASCII C identifier
-  and the value must be a Lua integer in `0..2147483647`. There is no arbitrary
-  text emission API.
-
-Hook and directive return values are ignored. Report an `"error"` diagnostic
-to reject compilation. A Lua runtime error also rejects compilation.
-
-## Sandbox
-
-No filesystem, process, or network functions are exposed. `require` only
-returns the built-in `lcephyr` module. There is no `package`, `io`, `os`,
-`debug`, `print`, `warn`, dynamic loading, coroutine, or Lua-side protected
-call. Only text chunks are accepted. Scripts cannot create or inspect
-metatables, or use `rawset`. `tostring` does not expose object addresses.
-
-The curated libraries include:
-
-- `string`: `byte`, `char`, `find`, `len`, `lower`, `rep`, `reverse`, `sub`,
-  `upper`. `find` is literal-only, accepts an optional starting index, and
-  limits the needle to 256 bytes. Patterns, binary dumping, and generic
-  formatting are unavailable.
-- `table`: `concat`, `insert`, `pack`, `remove`, `unpack`.
-- `math`: `abs`, `ceil`, `floor`, `huge`, `max`, `maxinteger`, `min`,
-  `mininteger`, `pi`, `tointeger`, `type`.
-
-Each script has a 32 MiB live Lua allocation cap and a cumulative budget of
-1 million Lua VM instructions, charged in blocks of 1,000 and with a minimum
-charge per invocation. There is also a cumulative two-second execution budget
-for loading and invoking each script; time spent in the compiler between
-callbacks does not count. The clock is checked at VM instruction checkpoints
-and after each protected invocation, so it is not an operating-system
-preemption guarantee for an individual native library operation. Budget
-exhaustion is a compilation error.
-
-The sandbox constrains the extension script, not the compiler as a whole.
-Compiler inputs, native SDK callbacks, target definitions, and build tools
-retain their normal trust requirements.
+Use `ppx.rewrite(document, executable, ...)` for an external PPX. Cephyr
+requires `--allow-extension-ppx` for this: the executable receives the AST on
+stdin and returns a validated serialized AST on stdout. In-process tools such
+as `ppx.parse`, `ppx.walk`, and `ppx.transform` are available without that flag.
+See the [CCAMR meta guide](../../../headstone/CCAMR/docs/meta.md) for the full API.

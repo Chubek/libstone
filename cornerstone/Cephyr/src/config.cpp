@@ -835,7 +835,10 @@ bool read_extensions(ExtensionConfig &extensions, const toml_table_t *table,
                      const std::filesystem::path &base, const SourceMap &source,
                      Diagnostics &diagnostics) {
     constexpr std::string_view section = "extensions";
-    bool valid = known_keys(table, {"lua", "native", "lua_env"}, section, source, diagnostics);
+    bool valid = known_keys(table, {"load", "search_dirs", "native", "read_roots",
+                                    "write_roots", "allow_env", "allow_clock", "allow_modules"},
+                            section, source, diagnostics);
+    extensions.base = base;
     const auto paths = [&](std::string_view key, std::size_t limit,
                            std::vector<std::filesystem::path> &destination) {
         auto values = string_array(table, key, section, source, diagnostics, valid);
@@ -864,46 +867,34 @@ bool read_extensions(ExtensionConfig &extensions, const toml_table_t *table,
             destination.push_back(resolve_path(base, value));
         }
     };
-    paths("lua", CEPHYR_LUA_MAX_SCRIPTS, extensions.lua);
+    if (has(table, "search_dirs"))
+        paths("search_dirs", 64, extensions.search_dirs.emplace());
     paths("native", CEPHYR_PLUGIN_MAX_FILES, extensions.native);
-    if (!has(table, "lua_env"))
-        return valid;
-
-    const auto *env = toml_table_in(table, "lua_env");
-    if (!env) {
-        error(diagnostics, source, "cephyr.config.type",
-              "configuration key 'extensions.lua_env' must be a table of strings", section, "lua_env");
-        return false;
-    }
-    std::map<std::string, std::string, std::less<>> checked;
-    constexpr std::string_view initial = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_";
-    constexpr std::string_view identifier = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_0123456789";
-    for (int i = 0; const char *key = toml_key_in(env, i); ++i) {
-        if (i == CEPHYR_LUA_MAX_ENV_ENTRIES) {
+    paths("read_roots", 64, extensions.read_roots);
+    paths("write_roots", 64, extensions.write_roots);
+    if (auto value = bool_value(table, "allow_env", section, source, diagnostics, valid))
+        extensions.allow_env = *value;
+    if (auto value = bool_value(table, "allow_clock", section, source, diagnostics, valid))
+        extensions.allow_clock = *value;
+    if (auto value = bool_value(table, "allow_modules", section, source, diagnostics, valid))
+        extensions.allow_modules = *value;
+    if (auto values = string_array(table, "load", section, source, diagnostics, valid)) {
+        if (values->size() > ExtensionConfig::max_scripts) {
             error(diagnostics, source, "cephyr.config.value",
-                  "too many entries in 'extensions.lua_env'", section, "lua_env");
+                  "too many entries in 'extensions.load'", section, "load");
             return false;
         }
-        const std::string_view name(key);
-        if (name.empty() || name.size() > CEPHYR_LUA_MAX_ENV_NAME_BYTES ||
-            initial.find(name.front()) == initial.npos ||
-            name.find_first_not_of(identifier) != name.npos) {
-            error(diagnostics, source, "cephyr.config.value",
-                  "invalid Lua environment entry name", section, "lua_env");
-            valid = false;
-            continue;
-        }
-        if (auto value = string_value(env, name, "extensions.lua_env", source, diagnostics, valid)) {
-            if (value->size() > CEPHYR_LUA_MAX_ENV_VALUE_BYTES) {
-                error(diagnostics, source, "cephyr.config.value",
-                      "Lua environment value exceeds the size limit", "extensions.lua_env", name);
+        for (const auto &value : *values) {
+            if (!validate_text(value, "extensions.load", section, "load", source, diagnostics))
                 valid = false;
-                continue;
+            if (value == "-") {
+                error(diagnostics, source, "cephyr.config.value",
+                      "'extensions.load' requires a name or path, not standard input", section, "load");
+                valid = false;
             }
-            checked.emplace(name, std::move(*value));
         }
+        extensions.load = std::move(*values);
     }
-    extensions.lua_env = std::move(checked);
     return valid;
 }
 
@@ -1137,12 +1128,6 @@ bool validate_config(const Config &config, const SourceMap &source,
     };
     validate_flags(config.assemble_flags, "assemble");
     validate_flags(config.link_flags, "link");
-    if (!config.extensions.lua_env.empty() && config.extensions.lua.empty()) {
-        error(diagnostics, source, "cephyr.config.value",
-              "'extensions.lua_env' requires at least one path in 'extensions.lua'",
-              "extensions", "lua_env");
-        valid = false;
-    }
     return valid;
 }
 

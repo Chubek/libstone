@@ -16,7 +16,6 @@ struct CompileOptions {
     const char *resource_root = nullptr;
     const char *archon_root = nullptr;
     const cephyr_sdk *sdk = nullptr;
-    const cephyr_lua_options *lua = nullptr;
 };
 
 class CompileResult {
@@ -67,7 +66,7 @@ private:
         }
         return invoke(cephyr_request{sizeof(cephyr_request), argv.size(), argv.data(),
                                     stdin_data.data(), stdin_data.size(), options.resource_root,
-                                    options.archon_root, options.sdk, options.lua});
+                                    options.archon_root, options.sdk, nullptr});
     }
 
     std::string_view view(const char *(*get)(const cephyr_result *, size_t *)) const noexcept {

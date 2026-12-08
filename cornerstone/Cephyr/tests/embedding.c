@@ -16,7 +16,7 @@ static int test_parse_c11(void)
     const char *const compile_args[] = {"-S", "-o", "-", "-x", "c11-ast-json", "-"};
     const char source[] = "int embedding_ast(void) { return VALUE; }\n";
     cephyr_request request = {
-        .struct_size = offsetof(cephyr_request, lua), /* legacy request prefix */
+        .struct_size = offsetof(cephyr_request, reserved), /* legacy request prefix */
         .argc = sizeof(args) / sizeof(*args), .argv = args,
         .stdin_data = source, .stdin_size = sizeof(source) - 1
     };
@@ -95,7 +95,7 @@ static int test_emit_mir(void)
     };
     const char source[] = "unsigned long embedding_mir(void) { return VALUE; }\n";
     cephyr_request request = {
-        .struct_size = offsetof(cephyr_request, lua), /* legacy request prefix */
+        .struct_size = offsetof(cephyr_request, reserved), /* legacy request prefix */
         .argc = sizeof(args) / sizeof(*args), .argv = args,
         .stdin_data = source, .stdin_size = sizeof(source) - 1
     };

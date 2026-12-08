@@ -5,34 +5,45 @@ The driver reads these optional settings from its selected `Cephyr.toml`
 
 ```toml
 [extensions]
-lua = ["extensions/constants.lua", "extensions/check.lua"]
-lua_env = { BUILD_MODE = "checked", EMPTY = "" }
+search_dirs = ["scripts", "/opt/project/extensions"]
+load = ["BuildChecks", "./scripts/constants.ccamr"]
+write_roots = ["out"]
 native = ["plugins/libproject.so"]
 ```
 
-Both lists take explicit file paths, not directories or library names to
-search for. Relative paths resolve against the directory of the selected
-configuration file, including a bare filename such as `"libproject.so"`.
-Omit a list or use `[]` to load none. Cephyr never discovers extensions by
-scanning a directory. Native plugin paths cannot contain `$`, which the
-dynamic linker can interpret as a variable.
+`load` and the repeatable `--extension` / `-CX` take canonical names or
+direct paths. A direct path can be absolute or contain `/` (use `./` for a
+local file). A bare `.ccamr` or `.lua` filename can also be used as a path
+if no canonical name matches. Both forms require the
+[`{!CephyrExtension:(v1, "Name")}` header](README.md) at the start of the file.
+Paths in TOML are relative to the selected configuration file; CLI paths
+are relative to the working directory.
 
-Lua scripts have the same capabilities and limits as
-[`--lua-extension`](README.md). The `lua_env` table requires at least one
-configured Lua script. Its values are literal strings (empty is valid) and
-the names must be ASCII identifiers matching `[A-Za-z_][A-Za-z0-9_]*`.
-Scripts never read the host environment through `lcephyr`; they see only
-the values explicitly supplied to them. The configured scripts share the
-TOML values, and the CLI scripts share only the `--lua-env` values. Neither
-group can see the other's values. Cephyr accepts up to eight Lua scripts
-across TOML and the command line, and up to 64 entries per environment
-(128 bytes per name, 4096 bytes per value).
+Name lookup scans each configured directory nonrecursively without executing
+its files. The first directory with a matching header wins; duplicate matches
+within that directory are an error. If `search_dirs` is omitted, Cephyr uses
+`CEPHYR_EXTENSION_PATH`, a colon-separated list relative to the working
+directory. Empty components are ignored. There is no built-in search directory.
+Up to eight scripts of 1 MiB each can be selected across TOML and CLI; each
+canonical name may be loaded once per compilation.
+
+Each script has CCAMR's default host capabilities unless granted here:
+
+- `read_roots` and `write_roots` grant file access through CCAMR, including
+  `meta.serialize` file and mmap sinks. Paths in these arrays resolve
+  relative to the configuration file.
+- `allow_env`, `allow_clock`, and `allow_modules` are booleans, defaulting to
+  `false`. They enable CCAMR environment access, the host clock, and module
+  loading respectively. File-based modules also need read roots.
+- `--allow-extension-ppx` grants external PPX execution. The PPX runs with the
+  compiler process's privileges and inherits its environment.
+
+Treat extension scripts and PPX programs as trusted build inputs. CCAMR
+capabilities govern library operations; they are not a sandbox.
 
 For each hook stage, the order is **request SDK, configured native plugins,
-configured Lua scripts, CLI Lua scripts**. Array order is preserved within a
-list and within a plugin's descriptor. An embedding request that supplies
-`cephyr_request.lua` uses that instead of file-based Lua options: combining
-it with configured Lua scripts or either driver Lua flag is an error.
+configured CCAMR extensions, CLI CCAMR extensions**. Array order is preserved
+within a list and within a plugin's descriptor.
 All registrations form one SDK pipeline, subject to its existing limits
 and conflict checks. Duplicate hook names, duplicate directive name/target
 pairs, or competing assembly hooks for the same target are errors, not
@@ -80,5 +91,6 @@ shared state must handle concurrent compile calls.
 The driver accepts up to eight native plugin paths. It uses `RTLD_NOW |
 RTLD_LOCAL` and holds each successful load open through compilation.
 `RTLD_LOCAL` limits symbol visibility; it is not a sandbox. The normal SDK
-limits (64 hooks and 64 directives total, including request and Lua
+limits (64 hooks and 64 directives total, including request and CCAMR
 registrations) apply to the combined pipeline.
+Native plugin paths are explicit and cannot contain `$`.

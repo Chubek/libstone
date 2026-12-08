@@ -85,14 +85,16 @@ line_markers = true
 # setting hosted = false therefore selects freestanding defaults as well.
 # hosted = true
 
-# Extensions load in array order; paths are relative to this configuration.
-# Lua is sandboxed and sees only the string values in lua_env. Native code
-# runs in the compiler process and requires explicit --allow-native-plugins.
-# See extension/CONFIGURATION.md for precedence, limits and the plugin ABI.
+# Extensions load in array order by canonical CCAMR name or explicit path.
+# If search_dirs is omitted, CEPHYR_EXTENSION_PATH supplies a colon-separated
+# list. Paths below are relative to this configuration.
+# See extension/CONFIGURATION.md for capability grants and the plugin ABI.
 # [extensions]
-# lua = ["extensions/build.lua"]
-# lua_env = { BUILD_MODE = "checked" }
-# native = ["plugins/libproject.so"]
+# search_dirs = ["scripts"]
+# load = ["BuildChecks", "./scripts/other.ccamr"]
+# read_roots = ["inputs"]
+# write_roots = ["out"]
+# native = ["plugins/libproject.so"] # requires --allow-native-plugins
 
 # SandSLAB shortens native AMD64 constants after lowering (default: off).
 # [sandslab]
