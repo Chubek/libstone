@@ -839,8 +839,8 @@ std::vector<Function> exports(std::string_view document, const Header &header) {
     return functions;
 }
 
-constexpr std::string_view extension = R"LUA(
-local c = require("lcephyr")
+constexpr std::string_view extension = R"LUA({!CephyrExtension:(v1, "TillyKernelInterface")}
+local c = cephyr
 c.directive("tilly_kernel_interface", function(ctx)
     if ctx.text ~= "1" then
         c.report("error", "tilly.kernel.version", "Expected Tilly kernel interface version 1")
@@ -934,7 +934,7 @@ struct Module {
 };
 std::shared_ptr<Module> import(const Header &header, bool check_only) {
     Temp temp;
-    const auto ext = temp.path / "kernel.lua";
+    const auto ext = temp.path / "kernel.ccamr";
     const auto input = temp.path / "interface.c";
     const auto output = temp.path / "interface.sexp";
     const auto log = temp.path / "diagnostics";
@@ -943,7 +943,7 @@ std::shared_ptr<Module> import(const Header &header, bool check_only) {
                  "typedef char tilly_kernel_extension_required[tilly_kernel_contract_v1 == 1 ? 1 : -1];\n" +
                  include(header));
     std::vector<std::string> cephyr{setting("TILLY_CEPHYR", "cephyr"), "--target=x86_64-linux-gnu",
-        "-std=c11", "--no-factir", "--lua-extension", ext.string(), "--emit-interface=sexp"};
+        "-std=c11", "--no-factir", "--extension", ext.string(), "--emit-interface=sexp"};
     include_args(cephyr, header);
     cephyr.insert(cephyr.end(), {input.string(), "-o", output.string()});
     tool(std::move(cephyr), log);
