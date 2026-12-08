@@ -1,0 +1,12 @@
+-- CCAMR manifest for the checked-out Millstone headers.
+-- library_root is relative to this directory; companions resolve under ../library.
+return {
+  version = 1,
+  namespace = "mulib",
+  prefix = "mulib-",
+  suffix = ".h",
+  underscores_to_hyphens = true,
+  implementation_prefix = "MULIB_IMPL_",
+  library_root = "../library",
+  inline = "wrap",
+}

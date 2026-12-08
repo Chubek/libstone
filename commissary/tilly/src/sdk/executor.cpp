@@ -1,6 +1,7 @@
 #include "internal.hpp"
 
 #include "host.hpp"
+#include "kernels.hpp"
 #include "meta.hpp"
 #include "system.hpp"
 #include "web.hpp"
@@ -481,6 +482,10 @@ tilly_status_t tilly_executor_run(tilly_executor_t *executor, const tilly_forms_
 
     try {
         tilly_meta::Active activation(meta);
+        // Kernel imports are execution-local. Check and inspect still project
+        // headers with Cephyr, but do not build or load native bridges.
+        tilly_kernels::Session kernels(state,
+            run->mode == TILLY_MODE_CHECK || run->mode == TILLY_MODE_INSPECT);
         MetaDirectives meta_directives{tilly_executor_directives(executor), {}};
         if (meta_directives.registry) meta_directives.install(meta.names());
         Value result = ccamr::run(state, chunk);

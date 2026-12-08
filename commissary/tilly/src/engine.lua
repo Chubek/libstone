@@ -73,7 +73,7 @@ local function bind_alias(name, path)
 end
 
 bind_alias("G", "std.system.core")
-tilly_directive_register_ops("G", "Declare,Import,Symbol,SymbolPack")
+tilly_directive_register_ops("G", "Declare,Import,ImportKernel,Symbol,SymbolPack")
 for name in tostring(preludes or ""):gmatch("[^,]+") do
   if defaults[name] then
     local path = tilly_resolve(name)
@@ -140,9 +140,14 @@ local function resolve(form)
     return
   end
   assert(aliases[ns], "unimported namespace " .. tostring(ns) .. " at byte " .. form.offset)
-  assert(tilly_directive_present(ns, op),
-         "unknown form " .. form.head .. " at byte " .. form.offset)
-  form.module = aliases[ns]
+  local module = aliases[ns]
+  -- Kernel operations are execution-local; never leave their names in the
+  -- reusable SDK directive registry.
+  local present
+  if module.kernel then present = module.forms[op]
+  else present = tilly_directive_present(ns, op) end
+  assert(present, "unknown form " .. form.head .. " at byte " .. form.offset)
+  form.module = module
   form.op = op
   local call = form.module == modules["std.imperative.proc"] and op == "Call"
   local types = modules["std.types.core"]
@@ -302,9 +307,74 @@ else
 end
 
 -- 5. Import and symbol declarations --------------------------------------
+-- The host returns one `symbol:arity,` entry per exported C function. Parse
+-- it strictly instead of letting a malformed list silently truncate exports.
+local function kernel_exports(name, fspec)
+  assert(type(fspec) == "string" and fspec ~= "", "empty kernel export list for " .. name)
+  local exports, arity = {}, {}
+  local pos = 1
+  while pos <= #fspec do
+    local symbol, count, consumed = fspec:sub(pos):match("^([%a_][%w_]*):(%d+),()")
+    assert(symbol, "malformed kernel export list for " .. name)
+    local value = tonumber(count)
+    assert(value and value >= 0 and value <= 8,
+           "kernel arity out of range for " .. name .. ": " .. symbol)
+    assert(not exports[symbol], "duplicate kernel export for " .. name .. ": " .. symbol)
+    exports[symbol], arity[symbol] = true, value
+    pos = pos + consumed - 1
+  end
+  return exports, arity
+end
+
 for _, form in ipairs(forms) do
   assert(form.head ~= "G:Declare", "duplicate G:Declare")
-  if form.head == "G:Import" then
+  if form.head == "G:ImportKernel" then
+    assert(kind == "Program", "G:ImportKernel requires a Program file")
+    local name = identifier(trim(form.args))
+    local path = qualified(trim(form.raw))
+    assert(path:match("^kernels%.") ~= nil, "kernel import path must start with kernels.")
+    assert(#form.kids == 0 and not aliases[name] and name ~= "Meta",
+           "invalid or duplicate kernel import " .. name)
+    local fspec = tilly_kernel_import(name, path)
+    local exports, arity = kernel_exports(name, fspec)
+    local module = {
+      forms = exports,
+      kernel = true,
+      children = true,
+      lower = function(f)
+        assert(#f.kids == 0 or trim(f.raw) == "", "mixed kernel arguments on " .. f.head)
+        local words = modules["std.types.core"].split(trim(f.raw))
+        local supplied = #f.kids > 0 and #f.kids or #words
+        assert(supplied == arity[f.op],
+               "kernel argument count mismatch on " .. f.head .. ": expected " ..
+               tostring(arity[f.op]) .. ", got " .. tostring(supplied))
+        return function(env)
+          local values = {}
+          if #f.kids > 0 then
+            for i, child in ipairs(f.kids) do
+              local value = child.evaluate(env)
+              assert(math.type(value) == "integer",
+                     "kernel expects integer arguments for " .. f.head ..
+                     " (argument " .. i .. ")")
+              values[i] = value
+            end
+          else
+            for i, word in ipairs(words) do
+              local key = trim(word)
+              local value = env[key]
+              if value == nil then value = decode(key) end
+              assert(math.type(value) == "integer",
+                     "kernel expects integer arguments for " .. f.head ..
+                     " (argument " .. i .. ")")
+              values[i] = value
+            end
+          end
+          return tilly_kernel_call(name, f.op, table.unpack(values, 1, arity[f.op]))
+        end
+      end,
+    }
+    aliases[name] = module
+  elseif form.head == "G:Import" then
     _, renamed = trim(form.args):match("^([%a_][%w_]*)%s+as%s+([%a_][%w_]*)$")
     local path = trim(form.raw)
     assert(path ~= "", "import requires a module path")

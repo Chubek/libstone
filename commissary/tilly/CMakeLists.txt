@@ -24,7 +24,7 @@ add_executable(tilly
   src/main.cpp src/manifest.cpp src/system.cpp src/web.cpp src/meta.cpp
   src/sdk/value.cpp src/sdk/diagnostics.cpp src/sdk/environ.cpp
   src/sdk/directive.cpp src/sdk/frontend.cpp src/sdk/loader.cpp
-  src/sdk/intrin.cpp src/sdk/ffi.cpp
+  src/sdk/intrin.cpp src/sdk/ffi.cpp src/sdk/kernels.cpp
   src/sdk/executor.cpp src/sdk/host.cpp src/sdk/sdk.cpp
   TillyAST.c TillyParser.c engine_source.cpp)
 set(TILLY_PRELUDES "Proc,Env,Type,Expr,SExpr,booleans,string,integer" CACHE STRING "Comma-separated Tilly preludes")
@@ -46,6 +46,24 @@ add_custom_command(OUTPUT bundle.cpp
 target_sources(tilly PRIVATE bundle.cpp)
 
 if(BUILD_TESTING)
+  set(TILLY_TEST_CEPHYR "" CACHE FILEPATH
+      "Cephyr executable for the opt-in tilly_kernels test (Linux x86-64); the cephyr target is used when it exists")
+  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+    if(TARGET cephyr)
+      add_test(NAME tilly_kernels COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/kernels.sh"
+        "$<TARGET_FILE:tilly>" "$<TARGET_FILE:cephyr>")
+    elseif(TILLY_TEST_CEPHYR)
+      add_test(NAME tilly_kernels COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/kernels.sh"
+        "$<TARGET_FILE:tilly>" "${TILLY_TEST_CEPHYR}")
+    endif()
+    if(TEST tilly_kernels)
+      # The test builds several small native bridges with the host compiler
+      # and one deliberately slow compiler invocation. Use the configured C
+      # compiler rather than relying on the test process's PATH.
+      set_tests_properties(tilly_kernels PROPERTIES TIMEOUT 300
+        ENVIRONMENT "CC=${CMAKE_C_COMPILER};AR=${CMAKE_AR}")
+    endif()
+  endif()
   add_test(NAME tilly_first_pass COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/run.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME tilly_stdlib COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/stdlib.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
   add_test(NAME tilly_sdk COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/sdk/run.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")

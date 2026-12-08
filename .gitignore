@@ -15,6 +15,7 @@ merged/
 
 # ComandCode
 .commandcode
+.opencode
 
 # Binutils
 binutils/

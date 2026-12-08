@@ -1,0 +1,11 @@
+-- Kernel roots and the trust flag are described in examples/kernels/README.md.
+G:Declare(Program, type: CLI, specs: YAML)
+{
+  $schema: "CLISpecs.schema.json@v1"
+  name: "Runtime kernels"
+};
+
+G:ImportKernel(KFoo){kernels.mulib.popcount};
+KFoo:mulib_popcount_u64{255};
+G:ImportKernel(KLocal){kernels.example.math};
+KLocal:increment{41};

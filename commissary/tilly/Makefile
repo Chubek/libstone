@@ -28,6 +28,8 @@ $(BUILD)/engine_source.o: src/engine.lua src/embed.pl
 	$(CXX) $(CXXFLAGS) -c $(BUILD)/engine_source.cpp -o $@
 $(BUILD)/sdk-%.o: src/sdk/%.cpp src/sdk/internal.hpp src/sdk/host.hpp src/meta.hpp $(BUILD)/TillyAST.h
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 -c $< -o $@
+$(BUILD)/sdk-kernels.o: src/sdk/kernels.hpp
+$(BUILD)/sdk-executor.o: src/sdk/kernels.hpp
 $(BUILD)/sdk-host.o: $(STONE)/firestone/liblr/PEG.hpp $(STONE)/firestone/liblr/EBNF.hpp
 $(BUILD)/main.o: src/main.cpp src/manifest.hpp $(BUILD)/TillyAST.h $(BUILD)/preludes.h
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 -include $(BUILD)/preludes.h -c src/main.cpp -o $@
@@ -39,7 +41,7 @@ $(BUILD)/meta.o: src/meta.cpp src/meta.hpp $(BUILD)/TillyAST.h
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -I$(STONE)/third_party/libshell/third_party/taskflow/3rd-party -std=c++20 -c $< -o $@
 $(BUILD)/web.o: src/web.cpp src/web.hpp $(BUILD)/TillyAST.h $(STONE)/third_party/cpp-httplib/httplib.h
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 -c src/web.cpp -o $@
-$(BUILD)/tilly: $(BUILD)/main.o $(BUILD)/manifest.o $(BUILD)/system.o $(BUILD)/web.o $(BUILD)/meta.o $(BUILD)/parser.o $(BUILD)/ast.o $(BUILD)/bundle.o $(BUILD)/engine_source.o $(BUILD)/sdk-value.o $(BUILD)/sdk-diagnostics.o $(BUILD)/sdk-environ.o $(BUILD)/sdk-directive.o $(BUILD)/sdk-frontend.o $(BUILD)/sdk-loader.o $(BUILD)/sdk-intrin.o $(BUILD)/sdk-ffi.o $(BUILD)/sdk-executor.o $(BUILD)/sdk-host.o $(BUILD)/sdk-sdk.o
+$(BUILD)/tilly: $(BUILD)/main.o $(BUILD)/manifest.o $(BUILD)/system.o $(BUILD)/web.o $(BUILD)/meta.o $(BUILD)/parser.o $(BUILD)/ast.o $(BUILD)/bundle.o $(BUILD)/engine_source.o $(BUILD)/sdk-value.o $(BUILD)/sdk-diagnostics.o $(BUILD)/sdk-environ.o $(BUILD)/sdk-directive.o $(BUILD)/sdk-frontend.o $(BUILD)/sdk-loader.o $(BUILD)/sdk-intrin.o $(BUILD)/sdk-ffi.o $(BUILD)/sdk-kernels.o $(BUILD)/sdk-executor.o $(BUILD)/sdk-host.o $(BUILD)/sdk-sdk.o
 	$(CXX) $(LDFLAGS) -o $@ $^ $(LDLIBS) -ldl -lyaml -pthread
 .PHONY: test-meta
 test: test-meta
@@ -69,3 +71,16 @@ test: test-closures
 test-closures: $(BUILD)/tilly $(BUILD)/closure_cells
 	sh tests/closures.sh $(BUILD)/tilly .
 	$(BUILD)/closure_cells std/imperative/closure.lua tests/closure_cells.lua
+
+# Opt-in kernel integration test: it needs a Cephyr executable and a host C
+# compiler, so it is not part of the default `test` target.
+CEPHYR ?= cephyr
+.PHONY: test-kernels
+test-kernels: $(BUILD)/tilly
+	@command -v "$(CC)" >/dev/null 2>&1 || { \
+		echo "test-kernels: host C compiler not found: $(CC)" >&2; \
+		echo "test-kernels: set CC=/path/to/cc" >&2; exit 1; }
+	@command -v "$(CEPHYR)" >/dev/null 2>&1 || { \
+		echo "test-kernels: Cephyr executable not found: $(CEPHYR)" >&2; \
+		echo "test-kernels: pass CEPHYR=/path/to/cephyr" >&2; exit 1; }
+	CC="$(CC)" AR="$(AR)" sh tests/kernels.sh $(BUILD)/tilly "$(CEPHYR)"
