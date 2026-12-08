@@ -20,7 +20,12 @@ add_custom_command(OUTPUT engine_source.cpp
   COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/src/embed.pl"
     tilly_engine_source "${CMAKE_CURRENT_SOURCE_DIR}/src/engine.lua" engine_source.cpp
   DEPENDS src/engine.lua src/embed.pl VERBATIM)
+add_custom_command(OUTPUT marble_schema.cpp
+  COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/src/embed.pl"
+    tilly_marble_schema "${CMAKE_CURRENT_SOURCE_DIR}/schemas/Marble.schema.json@v1" marble_schema.cpp
+  DEPENDS src/embed.pl schemas/Marble.schema.json@v1 VERBATIM)
 add_executable(tilly
+  src/marble.cpp src/marble_sha.c "${stone}/third_party/tomlc99/toml.c" marble_schema.cpp
   src/main.cpp src/manifest.cpp src/system.cpp src/web.cpp src/meta.cpp
   src/sdk/value.cpp src/sdk/diagnostics.cpp src/sdk/environ.cpp
   src/sdk/directive.cpp src/sdk/frontend.cpp src/sdk/loader.cpp
@@ -31,7 +36,7 @@ set(TILLY_PRELUDES "Proc,Env,Type,Expr,SExpr,booleans,string,integer" CACHE STRI
 target_compile_definitions(tilly PRIVATE TILLY_PRELUDES="${TILLY_PRELUDES}")
 target_compile_features(tilly PRIVATE cxx_std_20 c_std_11)
 target_link_libraries(tilly PRIVATE ${CMAKE_DL_LIBS} "${TILLY_YAML_LIBRARY}" Threads::Threads)
-target_include_directories(tilly PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/sdk" "${CMAKE_CURRENT_BINARY_DIR}" "${stone}/headstone/CCAMR/include" "${stone}/firestone/liblr" "${stone}/third_party/cpp-httplib" "${stone}/third_party/valijson/include" "${stone}/third_party/libshell/third_party/taskflow/3rd-party" "${TILLY_YAML_INCLUDE_DIR}")
+target_include_directories(tilly PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/sdk" "${CMAKE_CURRENT_BINARY_DIR}" "${stone}/headstone/CCAMR/include" "${stone}/firestone/liblr" "${stone}/third_party/cpp-httplib" "${stone}/third_party/valijson/include" "${stone}/third_party/libshell/third_party/taskflow/3rd-party" "${TILLY_YAML_INCLUDE_DIR}" "${stone}/third_party/tomlc99" "${stone}/millstone/kernels")
 set(modules symbols/booleans symbols/integer symbols/string std/parsers/peg std/ir/markup std/io/file std/io/path std/text/string std/imperative/proc
   std/expr/arithmetic std/data/sexpr std/system/core std/system/process std/system/fd std/types/core std/system/env std/system/dynamic
   std/web/http std/web/html std/web/json)
@@ -46,6 +51,7 @@ add_custom_command(OUTPUT bundle.cpp
 target_sources(tilly PRIVATE bundle.cpp)
 
 if(BUILD_TESTING)
+  add_test(NAME tilly_marble COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/marble.sh" "$<TARGET_FILE:tilly>")
   set(TILLY_TEST_CEPHYR "" CACHE FILEPATH
       "Cephyr executable for the opt-in tilly_kernels test (Linux x86-64); the cephyr target is used when it exists")
   if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")

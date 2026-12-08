@@ -24,6 +24,12 @@ A standalone CMake build is also configured here. From the repository root,
 select Tilly with `-DLIBSTONE_BUILD_TILLY=ON`; set
 `-DLIBSTONE_BUILD_COMPONENTS=OFF` for a Tilly-only build.
 
+## Marble project and package manager
+
+`tilly marble` initializes projects, resolves and locks local packages, and runs
+a project's Tilly entrypoint. Marble reads TOML, YAML, or JSON manifests. See
+[Marble](Marble.md) for the schema, examples, and command reference.
+
 ## Pipeline
 
 1. The repository's Aurocks and ASDL Perl generators compile `Tilly.g` and

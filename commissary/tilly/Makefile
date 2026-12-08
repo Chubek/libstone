@@ -31,9 +31,9 @@ $(BUILD)/sdk-%.o: src/sdk/%.cpp src/sdk/internal.hpp src/sdk/host.hpp src/meta.h
 $(BUILD)/sdk-kernels.o: src/sdk/kernels.hpp
 $(BUILD)/sdk-executor.o: src/sdk/kernels.hpp
 $(BUILD)/sdk-host.o: $(STONE)/firestone/liblr/PEG.hpp $(STONE)/firestone/liblr/EBNF.hpp
-$(BUILD)/main.o: src/main.cpp src/manifest.hpp $(BUILD)/TillyAST.h $(BUILD)/preludes.h
+$(BUILD)/main.o: src/main.cpp src/manifest.hpp src/marble.hpp $(BUILD)/TillyAST.h $(BUILD)/preludes.h
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 -include $(BUILD)/preludes.h -c src/main.cpp -o $@
-$(BUILD)/manifest.o: src/manifest.cpp src/manifest.hpp src/meta_syntax.hpp $(BUILD)/TillyAST.h
+$(BUILD)/manifest.o: src/manifest.cpp src/manifest.hpp src/manifest_data.hpp src/meta_syntax.hpp $(BUILD)/TillyAST.h
 	$(CXX) $(CXXFLAGS) $(INC) -I$(STONE)/third_party/valijson/include -I$(STONE)/third_party/libshell/third_party/taskflow/3rd-party -std=c++20 -c src/manifest.cpp -o $@
 $(BUILD)/system.o: src/system.cpp src/system.hpp src/meta.hpp $(BUILD)/TillyAST.h
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 -c src/system.cpp -o $@
@@ -41,7 +41,21 @@ $(BUILD)/meta.o: src/meta.cpp src/meta.hpp $(BUILD)/TillyAST.h
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -I$(STONE)/third_party/libshell/third_party/taskflow/3rd-party -std=c++20 -c $< -o $@
 $(BUILD)/web.o: src/web.cpp src/web.hpp $(BUILD)/TillyAST.h $(STONE)/third_party/cpp-httplib/httplib.h
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 -c src/web.cpp -o $@
-$(BUILD)/tilly: $(BUILD)/main.o $(BUILD)/manifest.o $(BUILD)/system.o $(BUILD)/web.o $(BUILD)/meta.o $(BUILD)/parser.o $(BUILD)/ast.o $(BUILD)/bundle.o $(BUILD)/engine_source.o $(BUILD)/sdk-value.o $(BUILD)/sdk-diagnostics.o $(BUILD)/sdk-environ.o $(BUILD)/sdk-directive.o $(BUILD)/sdk-frontend.o $(BUILD)/sdk-loader.o $(BUILD)/sdk-intrin.o $(BUILD)/sdk-ffi.o $(BUILD)/sdk-kernels.o $(BUILD)/sdk-executor.o $(BUILD)/sdk-host.o $(BUILD)/sdk-sdk.o
+MARBLE_INCLUDES = -I$(STONE)/third_party/tomlc99 -I$(STONE)/millstone/kernels -I$(STONE)/third_party/libshell/third_party/taskflow/3rd-party
+$(BUILD)/marble.o: src/marble.cpp src/marble.hpp src/manifest_data.hpp
+	mkdir -p $(BUILD)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(MARBLE_INCLUDES) -std=c++20 -c $< -o $@
+$(BUILD)/marble-sha.o: src/marble_sha.c $(STONE)/millstone/kernels/mulib-sha.h $(STONE)/millstone/kernels/detail/mulib-hash-core.h
+	mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(MARBLE_INCLUDES) -std=c11 -c $< -o $@
+$(BUILD)/marble-toml.o: $(STONE)/third_party/tomlc99/toml.c $(STONE)/third_party/tomlc99/toml.h
+	mkdir -p $(BUILD)
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -c $< -o $@
+$(BUILD)/marble-schema.o: schemas/Marble.schema.json@v1 src/embed.pl
+	mkdir -p $(BUILD)
+	perl src/embed.pl tilly_marble_schema $< $(BUILD)/marble_schema.cpp
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $(BUILD)/marble_schema.cpp -o $@
+$(BUILD)/tilly: $(BUILD)/marble.o $(BUILD)/marble-sha.o $(BUILD)/marble-toml.o $(BUILD)/marble-schema.o $(BUILD)/main.o $(BUILD)/manifest.o $(BUILD)/system.o $(BUILD)/web.o $(BUILD)/meta.o $(BUILD)/parser.o $(BUILD)/ast.o $(BUILD)/bundle.o $(BUILD)/engine_source.o $(BUILD)/sdk-value.o $(BUILD)/sdk-diagnostics.o $(BUILD)/sdk-environ.o $(BUILD)/sdk-directive.o $(BUILD)/sdk-frontend.o $(BUILD)/sdk-loader.o $(BUILD)/sdk-intrin.o $(BUILD)/sdk-ffi.o $(BUILD)/sdk-kernels.o $(BUILD)/sdk-executor.o $(BUILD)/sdk-host.o $(BUILD)/sdk-sdk.o
 	$(CXX) $(LDFLAGS) -o $@ $^ $(LDLIBS) -ldl -lyaml -pthread
 .PHONY: test-meta
 test: test-meta
@@ -84,3 +98,8 @@ test-kernels: $(BUILD)/tilly
 		echo "test-kernels: Cephyr executable not found: $(CEPHYR)" >&2; \
 		echo "test-kernels: pass CEPHYR=/path/to/cephyr" >&2; exit 1; }
 	CC="$(CC)" AR="$(AR)" sh tests/kernels.sh $(BUILD)/tilly "$(CEPHYR)"
+
+.PHONY: test-marble
+test: test-marble
+test-marble: $(BUILD)/tilly
+	sh tests/marble.sh "$(BUILD)/tilly"

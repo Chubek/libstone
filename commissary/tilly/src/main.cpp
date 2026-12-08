@@ -1,4 +1,5 @@
 #include "manifest.hpp"
+#include "marble.hpp"
 
 #include "tilly/TillySDK.h"
 
@@ -46,14 +47,15 @@ int usage() {
                  "       tilly inspect PROGRAM\n"
                  "       tilly run PROGRAM [PROCEDURE [ARG...]]\n"
                  "       tilly daemon PROGRAM LOGFILE\n"
+                 "       tilly marble COMMAND [ARG...]\n"
                  "       tilly version\n";
     return 2;
 }
 
-} // namespace
-
-int main(int argc, char **argv) {
+int run_cli(int argc, char **argv, const tilly_marble::Execution *project) {
     if (argc < 2) return usage();
+    if (!std::strcmp(argv[1], "marble"))
+        return tilly_marble::command(argc - 2, argv + 2, run_cli);
     if (!std::strcmp(argv[1], "version")) {
         std::cout << tilly_sdk_version_string() << '\n';
         return 0;
@@ -81,7 +83,7 @@ int main(int argc, char **argv) {
     for (int i = 4; i < argc; ++i) inputs.push_back(argv[i]);
 
     try {
-        std::string source = read_file(path);
+        std::string source = project ? project->source : read_file(path);
         if (source.find('\0') != std::string::npos)
             throw std::runtime_error("NUL in source");
         const std::string manifest = extract_manifest(source);
@@ -107,6 +109,16 @@ int main(int argc, char **argv) {
         if (!sdk) {
             std::cerr << path << ": cannot create Tilly SDK\n";
             return 1;
+        }
+        if (project) {
+            for (const auto &module : project->modules) {
+                if (tilly_loader_add_module(sdk->loader, span(module.name), span(module.source),
+                                            TILLY_MODULE_FORMS) != TILLY_OK) {
+                    print_diagnostics(sdk);
+                    tilly_sdk_destroy(sdk);
+                    return 1;
+                }
+            }
         }
         tilly_run_options_t options{};
         options.struct_size = sizeof(options);
@@ -134,3 +146,7 @@ int main(int argc, char **argv) {
         return 1;
     }
 }
+
+} // namespace
+
+int main(int argc, char **argv) { return run_cli(argc, argv, nullptr); }
