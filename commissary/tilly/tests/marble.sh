@@ -409,3 +409,81 @@ entrypoint = "Main.tly"
 EOF
     reject 'Marble.lock is stale' "$tilly" marble install --locked
 )
+
+# Separate environments must keep their own verified bytes, without falling
+# back to the working tree after an edit or a damaged installation.
+(
+    unset MARBLE_VENV
+    mkdir "$tmp/venv-app" "$tmp/venv-dep"
+    cd "$tmp/venv-app"
+    "$tilly" marble init snapshots >/dev/null
+    cat >>Marble.toml <<'TOML'
+[dependencies.numbers]
+path = "../venv-dep"
+version = "1.0.0"
+TOML
+    cat >../venv-dep/Marble.toml <<'TOML'
+"$schema" = "Marble.schema.json@v1"
+name = "numbers"
+version = "1.0.0"
+[modules]
+"pkg.number" = "Number.lua"
+TOML
+    cat >Main.tly <<'TILLY'
+G:Declare(Program, type: CLI, specs: YAML)
+{
+  $schema: "CLISpecs.schema.json@v1"
+  name: "Marble venv test"
+};
+G:Import(N){pkg.number};
+N:Number{};
+TILLY
+    number() {
+        printf 'return {forms = {Number = true}, lower = function() return function() return %s end end}\n' "$1" >../venv-dep/Number.lua
+    }
+    number 20
+    second="second's env"
+    "$tilly" marble venv
+    "$tilly" marble venv "$second"
+    reject 'venv path already exists' "$tilly" marble venv
+    reject 'venv snapshot is required' "$tilly" marble run --venv .venv
+    reject 'a regular Marble.lock is required' "$tilly" marble install --venv .venv
+    "$tilly" marble install
+    cp Marble.lock "$tmp/venv.lock"
+    "$tilly" marble install --venv .venv
+    cmp Marble.lock "$tmp/venv.lock"
+    "$tilly" marble install --locked --venv .venv
+
+    number 22
+    reject 'Marble.lock is stale' "$tilly" marble install --venv .venv
+    "$tilly" marble install
+    reject 'Marble venv snapshot is stale' "$tilly" marble install --locked --venv .venv
+    . "./$second/bin/activate"
+    test "$MARBLE_VENV" = "$PWD/$second"
+    "$tilly" marble install
+    "$tilly" marble run >"$tmp/out"
+    grep -xF 22 "$tmp/out"
+    "$tilly" marble run --venv .venv >"$tmp/out"
+    grep -xF 20 "$tmp/out"
+    deactivate
+    test -z "${MARBLE_VENV+x}"
+
+    ln -s .venv linked
+    reject 'not a Marble venv directory' "$tilly" marble run --venv linked/
+    (
+        cd "$tmp"
+        reject 'belongs to another project' "$tilly" marble run --venv venv-app/.venv
+    )
+
+    mv ../venv-dep ../missing-dep
+    rm Marble.lock Main.tly
+    "$tilly" marble run --venv .venv -- >"$tmp/out"
+    grep -xF 20 "$tmp/out"
+    "$tilly" marble run --venv "$second" >"$tmp/out"
+    grep -xF 22 "$tmp/out"
+    # Change one byte of the entrypoint payload without updating its hash.
+    sed 's/"entrypoint":"47/"entrypoint":"48/' .venv/snapshot.json >"$tmp/tampered"
+    cmp -s .venv/snapshot.json "$tmp/tampered" && exit 1
+    mv "$tmp/tampered" .venv/snapshot.json
+    reject 'source hash mismatch' "$tilly" marble run --venv .venv
+)

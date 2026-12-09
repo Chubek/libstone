@@ -654,3 +654,9 @@ matches its declaration.
 For the end-to-end CTest in a standalone Tilly build, configure with
 `-DTILLY_TEST_CEPHYR=/path/to/cephyr`. Or run
 `make test-kernels CEPHYR=/path/to/cephyr` from this directory.
+
+### Optional ArchVirt launcher
+
+Use the separate [tilly-vm launcher](vm/README.md) to run a freestanding guest ELF
+with native KVM, no guest networking or host shares, and no host fallback.
+It is independent of Marble packaging and does not run ordinary Linux binaries.

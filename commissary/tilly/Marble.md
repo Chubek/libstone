@@ -105,3 +105,38 @@ Marble does not change the opt-in or search rules for Tilly's native C kernels.
 
 `make test-marble` runs the focused integration test. CMake builds register it
 as `tilly_marble` in CTest.
+
+## Project-local virtual environments
+
+A Marble virtual environment pins the project's **declared Tilly entrypoint and
+form modules** in a private directory. It keeps a copy of the exact source bytes
+verified against your lockfile, including transitive local dependencies.
+
+```sh
+tilly marble install                          # review/create Marble.lock
+tilly marble venv                             # create .venv (or supply a directory)
+tilly marble install --venv .venv              # snapshot the locked sources
+tilly marble run --venv .venv                   # run the snapshot
+tilly marble install --locked --venv .venv      # verify snapshot matches live lock
+```
+
+As a shortcut in a POSIX-compatible shell, run `. .venv/bin/activate` from the
+project root. This sets `MARBLE_VENV` for `marble install` and `marble run` without
+modifying `PATH`. Use `deactivate` to leave it, or pass `--venv DIR` to pick
+another environment explicitly. In Fish, use the explicit flag. No activation
+is needed for CI. Plain `tilly run PROGRAM` is unchanged.
+
+Run these commands from the owning project root. Each environment is independent:
+updating one does not update another. Edits to your checkout do not affect a venv
+run, even if the original dependency directories are no longer available. To
+update, deactivate if needed, review the edit, run regular `marble install` to
+refresh the root lock and then `marble install --venv DIR` to replace that
+environment's snapshot. If verification fails, the previous snapshot is retained.
+Ignore the environment directory in Git and recreate it rather than relocating
+it to another checkout. The installed Tilly executable and bundled standard
+library are not copied.
+
+**This is package isolation, not a sandbox.** A venv does not pin arbitrary
+runtime files, environment variables, native kernels, or network access. The
+lock verifies source consistency; it does not authenticate a venv created by
+someone else. Run only trusted snapshots.

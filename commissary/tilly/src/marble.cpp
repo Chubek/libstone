@@ -18,6 +18,7 @@
 #include <stdexcept>
 #include <string_view>
 #include <system_error>
+#include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
 
@@ -342,11 +343,177 @@ void init(const fs::path &cwd, const std::string &name) {
     std::cout << "Created Marble.toml\n";
 }
 
+// A venv stores one atomic snapshot of the verified sources, not a second
+// resolver or a copy of the interpreter. Hex preserves non-UTF-8 source bytes.
+constexpr std::size_t snapshot_limit = 2 * total_limit + 3 * file_limit;
+constexpr const char *venv_variable = "MARBLE_VENV";
+
+std::string quote_sh(std::string_view value) {
+    std::string quoted = "'";
+    for (char c : value) {
+        if (c == '\'') quoted += "'\"'\"'";
+        else quoted += c;
+    }
+    return quoted + "'";
+}
+
+void mkdir_private(const fs::path &path) {
+    if (::mkdir(path.c_str(), 0700) != 0)
+        throw std::system_error(errno, std::generic_category(), "create " + path.string());
+}
+
+Json venv_config(const fs::path &root) {
+    return {{"venvVersion", 1}, {"projectRoot", root.string()}};
+}
+
+fs::path venv_path(fs::path path) {
+    while (path.has_relative_path() && path.filename().empty()) path = path.parent_path();
+    if (path.filename().empty() || path.filename() == "." || path.filename() == "..")
+        fail("expected a named Marble venv directory");
+    return fs::canonical(path.parent_path().empty() ? "." : path.parent_path()) / path.filename();
+}
+
+void create_venv(const fs::path &root, const fs::path &requested) {
+    const auto manifest = manifest_in(root);
+    if (manifest.empty()) fail("no Marble manifest in " + root.string());
+    (void)manifest_data(manifest);
+    const auto path = venv_path(requested);
+    if (present(path)) fail("venv path already exists: " + path.string());
+    mkdir_private(path);
+    try {
+        mkdir_private(path / "bin");
+        atomic_write(path / "bin/activate",
+            "# Source from a POSIX-compatible shell, then run deactivate to leave.\n"
+            "if [ \"${MARBLE_VENV+x}\" = x ]; then\n"
+            "    printf '%s\\n' 'Deactivate the current Marble venv first.' >&2\n"
+            "    return 1\n"
+            "fi\n"
+            "export MARBLE_VENV=" + quote_sh(path.string()) + "\n"
+            "deactivate() { unset MARBLE_VENV; unset -f deactivate; }\n", false);
+        atomic_write(path / "marble-venv.json", venv_config(root).dump() + '\n', false);
+    } catch (...) {
+        // Only remove paths created inside our new directory.
+        std::error_code ignored;
+        fs::remove(path / "bin/activate", ignored);
+        fs::remove(path / "bin", ignored);
+        fs::remove(path / "marble-venv.json", ignored);
+        fs::remove(path, ignored);
+        throw;
+    }
+    std::cout << "Created Marble venv " << path.string() << '\n';
+}
+
+fs::path open_venv(const fs::path &requested, const fs::path &root) {
+    const auto path = venv_path(requested);
+    if (!fs::is_directory(path) || fs::is_symlink(path))
+        fail("not a Marble venv directory: " + path.string());
+    const auto config = path / "marble-venv.json";
+    if (!fs::is_regular_file(config) || fs::is_symlink(config))
+        fail("not a Marble venv: " + path.string());
+    if (strict_json(read(config, manifest_limit)) != venv_config(root))
+        fail("Marble venv belongs to another project or has an unsupported format");
+    return path;
+}
+
+std::string hex_source(std::string_view bytes) {
+    static constexpr char hex[] = "0123456789abcdef";
+    std::string result;
+    result.reserve(bytes.size() * 2);
+    for (const unsigned char byte : bytes) {
+        result.push_back(hex[byte >> 4]);
+        result.push_back(hex[byte & 15]);
+    }
+    return result;
+}
+
+Json pack_venv(const Json &lock, const Execution &execution) {
+    auto modules = Json::object();
+    for (const auto &module : execution.modules)
+        modules[module.name] = hex_source(module.source);
+    return {{"snapshotVersion", 1}, {"lock", lock}, {"modules", std::move(modules)},
+            {"entrypoint", execution.entrypoint.empty() ? Json(nullptr)
+                                                        : Json(hex_source(execution.source))}};
+}
+
+Execution unpack_venv(const fs::path &path, const fs::path &root, const Json *expected_lock = nullptr) {
+    const auto file = path / "snapshot.json";
+    if (!fs::is_regular_file(file) || fs::is_symlink(file))
+        fail("a regular venv snapshot is required; run tilly marble install --venv DIR");
+    const auto data = strict_json(read(file, snapshot_limit));
+    if (data.at("snapshotVersion") != 1) fail("unsupported Marble venv snapshot");
+    const auto &lock = data.at("lock");
+    if (expected_lock && lock != *expected_lock)
+        fail("Marble venv snapshot is stale; run tilly marble install --venv DIR");
+    if (lock.at("lockVersion") != 1) fail("unsupported lock version in Marble venv");
+    const auto &packages = lock.at("packages");
+    const auto &payloads = data.at("modules");
+    if (!packages.is_object() || packages.size() > package_limit ||
+        !payloads.is_object() || payloads.size() > module_limit)
+        fail("invalid package or module catalogue in Marble venv");
+    const auto &project = packages.at(lock.at("project").get<std::string>());
+    if (project.at("path") != ".") fail("invalid project path in Marble venv");
+
+    std::size_t total = 0;
+    const auto decode = [&](const Json &value, const Json &record) {
+        const auto &hex = value.get_ref<const std::string &>();
+        if (hex.size() % 2 != 0 || hex.size() > 2 * file_limit)
+            fail("invalid source size in Marble venv");
+        total += hex.size() / 2;
+        if (total > total_limit) fail("venv source budget exceeded");
+        const auto digit = [](char c) -> unsigned {
+            if (c >= '0' && c <= '9') return c - '0';
+            if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+            fail("invalid source encoding in Marble venv");
+        };
+        std::string source;
+        source.reserve(hex.size() / 2);
+        for (std::size_t i = 0; i < hex.size(); i += 2)
+            source.push_back(static_cast<char>(16 * digit(hex[i]) + digit(hex[i + 1])));
+        if (source.find('\0') != source.npos || record.at("sha256") != sha256(source))
+            fail("source hash mismatch in Marble venv");
+        return source;
+    };
+
+    Execution execution;
+    if (project.contains("entrypoint")) {
+        const auto &record = project.at("entrypoint");
+        const auto entry = relative_path(record.at("path").get<std::string>(), false);
+        if (entry.extension() != ".tly") fail("invalid entrypoint path in Marble venv");
+        execution.entrypoint = (root / entry).string(); // diagnostic label, not a disk read
+        execution.source = decode(data.at("entrypoint"), record);
+    } else if (!data.at("entrypoint").is_null()) {
+        fail("unexpected entrypoint in Marble venv");
+    }
+    std::set<std::string> seen;
+    for (const auto &package : packages) {
+        const auto &modules = package.at("modules");
+        if (!modules.is_object()) fail("invalid module catalogue in Marble venv");
+        for (const auto &[name, record] : modules.items()) {
+            if (name.empty() || name.size() > 128 || name.starts_with("std.") ||
+                name.starts_with("symbols.") || !seen.insert(name).second)
+                fail("invalid or duplicate module in Marble venv: " + name);
+            execution.modules.push_back({name, decode(payloads.at(name), record)});
+        }
+    }
+    if (seen.size() != payloads.size()) fail("unexpected module payload in Marble venv");
+    return execution;
+}
+
+int launch(Execution &plan, int argc, char **argv, tilly_marble::Execute execute) {
+    if (plan.entrypoint.empty()) fail("the root package has no entrypoint");
+    char tilly[] = "tilly", run[] = "run";
+    std::vector<char *> args{tilly, run, plan.entrypoint.data()};
+    for (int i = 0; i < argc; ++i) args.push_back(argv[i]);
+    args.push_back(nullptr);
+    return execute(static_cast<int>(args.size() - 1), args.data(), &plan);
+}
+
 int usage() {
     std::cerr << "usage: tilly marble init NAME\n"
                  "       tilly marble check\n"
-                 "       tilly marble install [--locked]\n"
-                 "       tilly marble run [PROCEDURE [ARG...]]\n";
+                 "       tilly marble venv [DIR]\n"
+                 "       tilly marble install [--locked] [--venv DIR]\n"
+                 "       tilly marble run [--venv DIR] [--] [PROCEDURE [ARG...]]\n";
     return 2;
 }
 } // namespace
@@ -357,28 +524,68 @@ int tilly_marble::command(int argc, char **argv, Execute execute) {
         const std::string_view op(argv[0]);
         const auto root = fs::canonical(fs::current_path());
         if (op == "init" && argc == 2) { init(root, argv[1]); return 0; }
-        const bool running = op == "run";
-        const bool locked = op == "install" && argc == 2 && std::string_view(argv[1]) == "--locked";
-        if (!running && !locked && !((op == "check" || op == "install") && argc == 1))
+        if (op == "venv" && argc <= 2) {
+            create_venv(root, argc == 2 ? argv[1] : ".venv");
+            return 0;
+        }
+        const bool running = op == "run", installing = op == "install";
+        bool locked = false;
+        int pos = 1;
+        fs::path requested;
+        if (running || installing) {
+            while (pos < argc) {
+                const std::string_view option(argv[pos]);
+                if (option == "--venv" && requested.empty()) {
+                    if (pos + 1 >= argc || !*argv[pos + 1]) return usage();
+                    requested = argv[pos + 1];
+                    pos += 2;
+                } else if (option == "--locked" && installing && !locked) {
+                    locked = true;
+                    ++pos;
+                } else if (option == "--" && running) {
+                    ++pos;
+                    break;
+                } else {
+                    if (installing || option == "--venv") return usage();
+                    break;
+                }
+            }
+            if (requested.empty()) {
+                const auto *active = std::getenv(venv_variable);
+                if (active && *active) requested = active;
+            }
+        } else if (op != "check" || argc != 1) {
             return usage();
+        }
+        const auto env = requested.empty() ? fs::path{} : open_venv(requested, root);
+        if (running && !env.empty()) {
+            auto plan = unpack_venv(env, root);
+            return launch(plan, argc - pos, argv + pos, execute);
+        }
 
-        Resolver resolver(root, running);
+        Resolver resolver(root, running || (installing && !env.empty() && !locked));
         const auto graph = resolver.resolve();
         const auto lock = root / "Marble.lock";
-        if (running || locked) {
+        if (running || locked || !env.empty()) {
             if (!present(lock) || fs::is_symlink(lock))
-                fail("a regular Marble.lock is required; run tilly marble install");
+                fail("a regular Marble.lock is required; run tilly marble install outside the venv");
             if (strict_json(read(lock, file_limit)) != graph)
-                fail("Marble.lock is stale; review the changes and run tilly marble install");
+                fail("Marble.lock is stale; review changes and run tilly marble install outside the venv");
         }
-        if (running) {
-            auto &plan = resolver.execution();
-            if (plan.entrypoint.empty()) fail("the root package has no entrypoint");
-            char tilly[] = "tilly", run[] = "run";
-            std::vector<char *> args{tilly, run, plan.entrypoint.data()};
-            for (int i = 1; i < argc; ++i) args.push_back(argv[i]);
-            args.push_back(nullptr);
-            return execute(static_cast<int>(args.size() - 1), args.data(), &plan);
+        if (running)
+            return launch(resolver.execution(), argc - pos, argv + pos, execute);
+        if (!env.empty()) {
+            if (locked) {
+                (void)unpack_venv(env, root, &graph);
+                std::cout << "OK (" << graph.at("packages").size() << " packages in venv)\n";
+            } else {
+                const auto bytes = pack_venv(graph, resolver.execution()).dump();
+                if (bytes.size() >= snapshot_limit) fail("venv snapshot budget exceeded");
+                atomic_write(env / "snapshot.json", bytes + '\n', true);
+                std::cout << "Installed " << graph.at("packages").size() << " packages into "
+                          << env.string() << '\n';
+            }
+            return 0;
         }
         if (op == "install" && !locked) {
             atomic_write(lock, graph.dump(2) + '\n', true);
