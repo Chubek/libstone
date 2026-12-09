@@ -1,0 +1,984 @@
+From aee46e270767d4dbf60fcafe05eb24f0cb4cabab Mon Sep 17 00:00:00 2001
+From: Jeeves <noreply@openai.com>
+Date: Wed, 9 Dec 2026 15:19:50 +0200
+Subject: [PATCH] Rename commissary to Mortarstone
+
+Move Tilly and the SpellGen example together, keeping language and build interfaces unchanged. Update hand-maintained build paths, tests, shell tooling, and the subsystem inventory.
+---
+ .aux/plugins/fish/libstone-fish/README.md     |  2 +-
+ .../fish/libstone-fish/functions/stone.fish   |  4 +--
+ .../plugins/fish/libstone-fish/tests/smoke.sh |  6 ++---
+ CMakeLists.txt                                |  2 +-
+ MANIFEST.yaml                                 | 26 +++++++++++++++++++
+ README.md                                     |  6 +++++
+ .../libsynth/tests/header_contract.cmake      | 14 +++++-----
+ .../tilly/CMakeLists.txt                      |  0
+ {commissary => mortarstone}/tilly/Makefile    |  0
+ {commissary => mortarstone}/tilly/Marble.md   |  0
+ {commissary => mortarstone}/tilly/README.md   |  4 +--
+ {commissary => mortarstone}/tilly/Tilly.asdl  |  0
+ {commissary => mortarstone}/tilly/Tilly.g     |  0
+ .../tilly/examples/Closures.tly               |  0
+ .../tilly/examples/Environment.tly            |  0
+ .../tilly/examples/Heading.tly                |  0
+ .../tilly/examples/MD2HTML.tly                |  0
+ .../tilly/examples/Manifest.tly               |  0
+ .../tilly/examples/MetaVariables.tly          |  0
+ .../tilly/examples/Module.tly                 |  0
+ .../tilly/examples/Package.tly                |  0
+ .../tilly/examples/RuntimeKernels.tly         |  0
+ .../tilly/examples/Systems.tly                |  0
+ .../tilly/examples/TextAndPaths.tly           |  0
+ .../tilly/examples/Types.tly                  |  0
+ .../tilly/examples/Website.tly                |  0
+ .../tilly/examples/kernels/.tilly             |  0
+ .../tilly/examples/kernels/README.md          |  4 +--
+ .../tilly/examples/kernels/math.h             |  0
+ .../tilly/examples/website/index.html         |  0
+ .../tilly/examples/website/site.css           |  0
+ .../tilly/generate.cmake                      |  0
+ .../tilly/include/tilly/SDK.md                |  0
+ .../tilly/include/tilly/TillyCore.h           |  0
+ .../tilly/include/tilly/TillyDiagnostics.h    |  0
+ .../tilly/include/tilly/TillyDirective.h      |  0
+ .../tilly/include/tilly/TillyEnviron.h        |  0
+ .../tilly/include/tilly/TillyExecutor.h       |  0
+ .../tilly/include/tilly/TillyFFI.h            |  0
+ .../tilly/include/tilly/TillyFrontend.h       |  0
+ .../tilly/include/tilly/TillyIntrin.h         |  0
+ .../tilly/include/tilly/TillyLoader.h         |  0
+ .../tilly/include/tilly/TillySDK.h            |  0
+ .../tilly/schemas/CLISpecs.schema.json@v1     |  0
+ .../tilly/schemas/Marble.schema.json@v1       |  0
+ .../tilly/sdk/README.md                       |  0
+ .../tilly/src/bundle.pl                       |  0
+ .../tilly/src/embed.pl                        |  0
+ .../tilly/src/engine.lua                      |  0
+ .../tilly/src/main.cpp                        |  0
+ .../tilly/src/manifest.cpp                    |  0
+ .../tilly/src/manifest.hpp                    |  0
+ .../tilly/src/manifest_data.hpp               |  0
+ .../tilly/src/marble.cpp                      |  0
+ .../tilly/src/marble.hpp                      |  0
+ .../tilly/src/marble_sha.c                    |  0
+ .../tilly/src/meta.cpp                        |  0
+ .../tilly/src/meta.hpp                        |  0
+ .../tilly/src/meta_syntax.hpp                 |  0
+ .../tilly/src/sdk/CONTRACT.md                 |  0
+ .../tilly/src/sdk/diagnostics.cpp             |  0
+ .../tilly/src/sdk/directive.cpp               |  0
+ .../tilly/src/sdk/environ.cpp                 |  0
+ .../tilly/src/sdk/executor.cpp                |  0
+ .../tilly/src/sdk/ffi.cpp                     |  0
+ .../tilly/src/sdk/frontend.cpp                |  0
+ .../tilly/src/sdk/host.cpp                    |  0
+ .../tilly/src/sdk/host.hpp                    |  0
+ .../tilly/src/sdk/internal.hpp                |  0
+ .../tilly/src/sdk/intrin.cpp                  |  0
+ .../tilly/src/sdk/kernels.cpp                 |  0
+ .../tilly/src/sdk/kernels.hpp                 |  0
+ .../tilly/src/sdk/loader.cpp                  |  0
+ .../tilly/src/sdk/sdk.cpp                     |  0
+ .../tilly/src/sdk/value.cpp                   |  0
+ .../tilly/src/system.cpp                      |  0
+ .../tilly/src/system.hpp                      |  0
+ {commissary => mortarstone}/tilly/src/web.cpp |  0
+ {commissary => mortarstone}/tilly/src/web.hpp |  0
+ .../tilly/std/data/sexpr.lua                  |  0
+ .../tilly/std/expr/arithmetic.lua             |  0
+ .../tilly/std/imperative/closure.lua          |  0
+ .../tilly/std/imperative/proc.lua             |  0
+ .../tilly/std/io/file.lua                     |  0
+ .../tilly/std/io/path.lua                     |  0
+ .../tilly/std/ir/markup.lua                   |  0
+ .../tilly/std/parsers/peg.lua                 |  0
+ .../tilly/std/system/core.lua                 |  0
+ .../tilly/std/system/dynamic.lua              |  0
+ .../tilly/std/system/env.lua                  |  0
+ .../tilly/std/system/fd.lua                   |  0
+ .../tilly/std/system/process.lua              |  0
+ .../tilly/std/text/string.lua                 |  0
+ .../tilly/std/types/core.lua                  |  0
+ .../tilly/std/web/html.lua                    |  0
+ .../tilly/std/web/http.lua                    |  0
+ .../tilly/std/web/json.lua                    |  0
+ .../tilly/symbols/booleans.lua                |  0
+ .../tilly/symbols/integer.lua                 |  0
+ .../tilly/symbols/string.lua                  |  0
+ .../tilly/tests/closure_cells.cpp             |  0
+ .../tilly/tests/closure_cells.lua             |  0
+ .../tilly/tests/closures.sh                   |  0
+ .../tilly/tests/kernels.sh                    |  0
+ .../tilly/tests/marble.sh                     |  0
+ .../tilly/tests/meta.sh                       |  0
+ .../tilly/tests/run.sh                        |  0
+ .../tilly/tests/sdk/diagnostics.cpp           |  0
+ .../tilly/tests/sdk/directive.cpp             |  0
+ .../tilly/tests/sdk/environ.cpp               |  0
+ .../tilly/tests/sdk/ffi.cpp                   |  0
+ .../tilly/tests/sdk/frontend.cpp              |  2 +-
+ .../tilly/tests/sdk/intrin.cpp                |  0
+ .../tilly/tests/sdk/loader.cpp                |  0
+ .../tilly/tests/sdk/run.sh                    |  0
+ .../tilly/tests/sdk/value.cpp                 |  0
+ .../tilly/tests/stdlib.sh                     |  0
+ .../tilly/tests/web.py                        |  0
+ .../tilly/tools/blotter.py                    |  0
+ .../tilly/vm/.gitignore                       |  0
+ .../tilly/vm/README.md                        | 10 +++----
+ {commissary => mortarstone}/tilly/vm/guest.S  |  0
+ {commissary => mortarstone}/tilly/vm/guest.c  |  0
+ {commissary => mortarstone}/tilly/vm/guest.ld |  0
+ .../tilly/vm/launcher.cpp                     |  0
+ {commissary => mortarstone}/tilly/vm/test.sh  |  0
+ .../tilly/vm/test_api.cpp                     |  0
+ .../tilly/vm/test_kvm.sh                      |  0
+ 132 files changed, 56 insertions(+), 24 deletions(-)
+ rename {commissary => mortarstone}/tilly/CMakeLists.txt (100%)
+ rename {commissary => mortarstone}/tilly/Makefile (100%)
+ rename {commissary => mortarstone}/tilly/Marble.md (100%)
+ rename {commissary => mortarstone}/tilly/README.md (99%)
+ rename {commissary => mortarstone}/tilly/Tilly.asdl (100%)
+ rename {commissary => mortarstone}/tilly/Tilly.g (100%)
+ rename {commissary => mortarstone}/tilly/examples/Closures.tly (100%)
+ rename {commissary => mortarstone}/tilly/examples/Environment.tly (100%)
+ rename {commissary => mortarstone}/tilly/examples/Heading.tly (100%)
+ rename {commissary => mortarstone}/tilly/examples/MD2HTML.tly (100%)
+ rename {commissary => mortarstone}/tilly/examples/Manifest.tly (100%)
+ rename {commissary => mortarstone}/tilly/examples/MetaVariables.tly (100%)
+ rename {commissary => mortarstone}/tilly/examples/Module.tly (100%)
+ rename {commissary => mortarstone}/tilly/examples/Package.tly (100%)
+ rename {commissary => mortarstone}/tilly/examples/RuntimeKernels.tly (100%)
+ rename {commissary => mortarstone}/tilly/examples/Systems.tly (100%)
+ rename {commissary => mortarstone}/tilly/examples/TextAndPaths.tly (100%)
+ rename {commissary => mortarstone}/tilly/examples/Types.tly (100%)
+ rename {commissary => mortarstone}/tilly/examples/Website.tly (100%)
+ rename {commissary => mortarstone}/tilly/examples/kernels/.tilly (100%)
+ rename {commissary => mortarstone}/tilly/examples/kernels/README.md (86%)
+ rename {commissary => mortarstone}/tilly/examples/kernels/math.h (100%)
+ rename {commissary => mortarstone}/tilly/examples/website/index.html (100%)
+ rename {commissary => mortarstone}/tilly/examples/website/site.css (100%)
+ rename {commissary => mortarstone}/tilly/generate.cmake (100%)
+ rename {commissary => mortarstone}/tilly/include/tilly/SDK.md (100%)
+ rename {commissary => mortarstone}/tilly/include/tilly/TillyCore.h (100%)
+ rename {commissary => mortarstone}/tilly/include/tilly/TillyDiagnostics.h (100%)
+ rename {commissary => mortarstone}/tilly/include/tilly/TillyDirective.h (100%)
+ rename {commissary => mortarstone}/tilly/include/tilly/TillyEnviron.h (100%)
+ rename {commissary => mortarstone}/tilly/include/tilly/TillyExecutor.h (100%)
+ rename {commissary => mortarstone}/tilly/include/tilly/TillyFFI.h (100%)
+ rename {commissary => mortarstone}/tilly/include/tilly/TillyFrontend.h (100%)
+ rename {commissary => mortarstone}/tilly/include/tilly/TillyIntrin.h (100%)
+ rename {commissary => mortarstone}/tilly/include/tilly/TillyLoader.h (100%)
+ rename {commissary => mortarstone}/tilly/include/tilly/TillySDK.h (100%)
+ rename {commissary => mortarstone}/tilly/schemas/CLISpecs.schema.json@v1 (100%)
+ rename {commissary => mortarstone}/tilly/schemas/Marble.schema.json@v1 (100%)
+ rename {commissary => mortarstone}/tilly/sdk/README.md (100%)
+ rename {commissary => mortarstone}/tilly/src/bundle.pl (100%)
+ rename {commissary => mortarstone}/tilly/src/embed.pl (100%)
+ rename {commissary => mortarstone}/tilly/src/engine.lua (100%)
+ rename {commissary => mortarstone}/tilly/src/main.cpp (100%)
+ rename {commissary => mortarstone}/tilly/src/manifest.cpp (100%)
+ rename {commissary => mortarstone}/tilly/src/manifest.hpp (100%)
+ rename {commissary => mortarstone}/tilly/src/manifest_data.hpp (100%)
+ rename {commissary => mortarstone}/tilly/src/marble.cpp (100%)
+ rename {commissary => mortarstone}/tilly/src/marble.hpp (100%)
+ rename {commissary => mortarstone}/tilly/src/marble_sha.c (100%)
+ rename {commissary => mortarstone}/tilly/src/meta.cpp (100%)
+ rename {commissary => mortarstone}/tilly/src/meta.hpp (100%)
+ rename {commissary => mortarstone}/tilly/src/meta_syntax.hpp (100%)
+ rename {commissary => mortarstone}/tilly/src/sdk/CONTRACT.md (100%)
+ rename {commissary => mortarstone}/tilly/src/sdk/diagnostics.cpp (100%)
+ rename {commissary => mortarstone}/tilly/src/sdk/directive.cpp (100%)
+ rename {commissary => mortarstone}/tilly/src/sdk/environ.cpp (100%)
+ rename {commissary => mortarstone}/tilly/src/sdk/executor.cpp (100%)
+ rename {commissary => mortarstone}/tilly/src/sdk/ffi.cpp (100%)
+ rename {commissary => mortarstone}/tilly/src/sdk/frontend.cpp (100%)
+ rename {commissary => mortarstone}/tilly/src/sdk/host.cpp (100%)
+ rename {commissary => mortarstone}/tilly/src/sdk/host.hpp (100%)
+ rename {commissary => mortarstone}/tilly/src/sdk/internal.hpp (100%)
+ rename {commissary => mortarstone}/tilly/src/sdk/intrin.cpp (100%)
+ rename {commissary => mortarstone}/tilly/src/sdk/kernels.cpp (100%)
+ rename {commissary => mortarstone}/tilly/src/sdk/kernels.hpp (100%)
+ rename {commissary => mortarstone}/tilly/src/sdk/loader.cpp (100%)
+ rename {commissary => mortarstone}/tilly/src/sdk/sdk.cpp (100%)
+ rename {commissary => mortarstone}/tilly/src/sdk/value.cpp (100%)
+ rename {commissary => mortarstone}/tilly/src/system.cpp (100%)
+ rename {commissary => mortarstone}/tilly/src/system.hpp (100%)
+ rename {commissary => mortarstone}/tilly/src/web.cpp (100%)
+ rename {commissary => mortarstone}/tilly/src/web.hpp (100%)
+ rename {commissary => mortarstone}/tilly/std/data/sexpr.lua (100%)
+ rename {commissary => mortarstone}/tilly/std/expr/arithmetic.lua (100%)
+ rename {commissary => mortarstone}/tilly/std/imperative/closure.lua (100%)
+ rename {commissary => mortarstone}/tilly/std/imperative/proc.lua (100%)
+ rename {commissary => mortarstone}/tilly/std/io/file.lua (100%)
+ rename {commissary => mortarstone}/tilly/std/io/path.lua (100%)
+ rename {commissary => mortarstone}/tilly/std/ir/markup.lua (100%)
+ rename {commissary => mortarstone}/tilly/std/parsers/peg.lua (100%)
+ rename {commissary => mortarstone}/tilly/std/system/core.lua (100%)
+ rename {commissary => mortarstone}/tilly/std/system/dynamic.lua (100%)
+ rename {commissary => mortarstone}/tilly/std/system/env.lua (100%)
+ rename {commissary => mortarstone}/tilly/std/system/fd.lua (100%)
+ rename {commissary => mortarstone}/tilly/std/system/process.lua (100%)
+ rename {commissary => mortarstone}/tilly/std/text/string.lua (100%)
+ rename {commissary => mortarstone}/tilly/std/types/core.lua (100%)
+ rename {commissary => mortarstone}/tilly/std/web/html.lua (100%)
+ rename {commissary => mortarstone}/tilly/std/web/http.lua (100%)
+ rename {commissary => mortarstone}/tilly/std/web/json.lua (100%)
+ rename {commissary => mortarstone}/tilly/symbols/booleans.lua (100%)
+ rename {commissary => mortarstone}/tilly/symbols/integer.lua (100%)
+ rename {commissary => mortarstone}/tilly/symbols/string.lua (100%)
+ rename {commissary => mortarstone}/tilly/tests/closure_cells.cpp (100%)
+ rename {commissary => mortarstone}/tilly/tests/closure_cells.lua (100%)
+ rename {commissary => mortarstone}/tilly/tests/closures.sh (100%)
+ rename {commissary => mortarstone}/tilly/tests/kernels.sh (100%)
+ rename {commissary => mortarstone}/tilly/tests/marble.sh (100%)
+ rename {commissary => mortarstone}/tilly/tests/meta.sh (100%)
+ rename {commissary => mortarstone}/tilly/tests/run.sh (100%)
+ rename {commissary => mortarstone}/tilly/tests/sdk/diagnostics.cpp (100%)
+ rename {commissary => mortarstone}/tilly/tests/sdk/directive.cpp (100%)
+ rename {commissary => mortarstone}/tilly/tests/sdk/environ.cpp (100%)
+ rename {commissary => mortarstone}/tilly/tests/sdk/ffi.cpp (100%)
+ rename {commissary => mortarstone}/tilly/tests/sdk/frontend.cpp (99%)
+ rename {commissary => mortarstone}/tilly/tests/sdk/intrin.cpp (100%)
+ rename {commissary => mortarstone}/tilly/tests/sdk/loader.cpp (100%)
+ rename {commissary => mortarstone}/tilly/tests/sdk/run.sh (100%)
+ rename {commissary => mortarstone}/tilly/tests/sdk/value.cpp (100%)
+ rename {commissary => mortarstone}/tilly/tests/stdlib.sh (100%)
+ rename {commissary => mortarstone}/tilly/tests/web.py (100%)
+ rename {commissary => mortarstone}/tilly/tools/blotter.py (100%)
+ rename {commissary => mortarstone}/tilly/vm/.gitignore (100%)
+ rename {commissary => mortarstone}/tilly/vm/README.md (92%)
+ rename {commissary => mortarstone}/tilly/vm/guest.S (100%)
+ rename {commissary => mortarstone}/tilly/vm/guest.c (100%)
+ rename {commissary => mortarstone}/tilly/vm/guest.ld (100%)
+ rename {commissary => mortarstone}/tilly/vm/launcher.cpp (100%)
+ rename {commissary => mortarstone}/tilly/vm/test.sh (100%)
+ rename {commissary => mortarstone}/tilly/vm/test_api.cpp (100%)
+ rename {commissary => mortarstone}/tilly/vm/test_kvm.sh (100%)
+
+diff --git a/.aux/plugins/fish/libstone-fish/README.md b/.aux/plugins/fish/libstone-fish/README.md
+index 66beb2c66..f7ada2491 100644
+--- a/.aux/plugins/fish/libstone-fish/README.md
++++ b/.aux/plugins/fish/libstone-fish/README.md
+@@ -32,7 +32,7 @@ your own `config.fish` only if you want to pin a default checkout.
+ 
+ ```fish
+ stone cd Cephyr                              # changes your Fish working directory
+-stone cd Tilly                               # finds commissary/tilly
++stone cd Tilly                               # finds mortarstone/tilly
+ stone cd                                     # checkout root
+ stone components                             # discover checked-out paths
+ stone ls millstone/kernels                   # long listing, directories first
+diff --git a/.aux/plugins/fish/libstone-fish/functions/stone.fish b/.aux/plugins/fish/libstone-fish/functions/stone.fish
+index ce48e3be4..f364da602 100644
+--- a/.aux/plugins/fish/libstone-fish/functions/stone.fish
++++ b/.aux/plugins/fish/libstone-fish/functions/stone.fish
+@@ -16,7 +16,7 @@ function __stone_revroot -a dir
+ end
+ 
+ function __stone_is_root -a dir
+-    for marker in cornerstone firestone commissary
++    for marker in cornerstone firestone mortarstone
+         if not test -d "$dir/$marker"; and not __stone_git -C "$dir" cat-file -e "HEAD:$marker" 2>/dev/null
+             return 1
+         end
+@@ -69,7 +69,7 @@ end
+ function __stone_shelves -a root
+     for shelf in "$root"/*/
+         set -l name (path basename -- "$shelf")
+-        if string match -qi -- '*stone' "$name"; or test "$name" = commissary
++        if string match -qi -- '*stone' "$name"
+             printf '%s\n' "$shelf"
+         end
+     end
+diff --git a/.aux/plugins/fish/libstone-fish/tests/smoke.sh b/.aux/plugins/fish/libstone-fish/tests/smoke.sh
+index 8b2f73c00..0c135ffd5 100755
+--- a/.aux/plugins/fish/libstone-fish/tests/smoke.sh
++++ b/.aux/plugins/fish/libstone-fish/tests/smoke.sh
+@@ -6,7 +6,7 @@ tmp=$(mktemp -d)
+ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
+ root="$tmp/lib stone"
+ mkdir -p "$root"/cornerstone/Cephyr "$root"/firestone/libsynth "$root"/millstone/kernels \
+-    "$root"/commissary/tilly "$root"/headstone/CCAMR "$root"/firestone/libsynth/"old space" \
++    "$root"/mortarstone/tilly "$root"/headstone/CCAMR "$root"/firestone/libsynth/"old space" \
+     "$root"/firestone/libsynth/new "$tmp/incoming" "$tmp/home"
+ export XDG_CONFIG_HOME="$tmp/config" XDG_DATA_HOME="$tmp/data" HOME="$tmp/home"
+ export STONE_PLUGIN_TEST="$plugin" STONE_TEST_ROOT="$root"
+@@ -14,10 +14,10 @@ unset LIBSTONE_ROOT
+ git -C "$root" init -q
+ git -C "$root" config user.name FishTests
+ git -C "$root" config user.email fish-tests@example.test
+-printf '## Tilly\n' >"$root/commissary/tilly/README.md"
++printf '## Tilly\n' >"$root/mortarstone/tilly/README.md"
+ printf 'needle [literal]\n' >"$root/firestone/libsynth/a b.cpp"
+ printf 'hello\n' >"$root/headstone/CCAMR/README.md"
+-printf 'probe:\n\t@printf "build probe\\n"\n' >"$root/commissary/tilly/Makefile"
++printf 'probe:\n\t@printf "build probe\\n"\n' >"$root/mortarstone/tilly/Makefile"
+ printf 'placeholder' >"$root/cornerstone/Cephyr/README.md"
+ printf 'placeholder' >"$root/millstone/kernels/demo.h"
+ touch -d '2022-01-02T03:04:00' "$root/firestone/libsynth/new"
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index ca3b0e6c5..9c78d0cd6 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -67,5 +67,5 @@ endforeach()
+ 
+ option(LIBSTONE_BUILD_TILLY "Build the Tilly frontend and runner" OFF)
+ if(LIBSTONE_BUILD_TILLY)
+-  add_subdirectory(commissary/tilly)
++  add_subdirectory(mortarstone/tilly)
+ endif()
+diff --git a/MANIFEST.yaml b/MANIFEST.yaml
+index 753f7bd63..7ad580d58 100644
+--- a/MANIFEST.yaml
++++ b/MANIFEST.yaml
+@@ -775,6 +775,30 @@ subsystems:
+   - library/shiraz
+   - library/virtio-os
+   - library/virtio-guest
++- id: mortarstone
++  path: mortarstone/
++  summary: Tilly language tooling, the Marble project manager, and a SpellGen synthesis example.
++  tags:
++    scope: root
++    status: functional
++    principle: stable-boundaries
++    kind: toolchain
++    domain: [runtime, parsing, interoperability]
++  entrypoint: mortarstone/tilly/README.md
++  completion:
++    assessment: Tilly has a standalone Make build and an opt-in aggregate CMake target.
++    evidence:
++    - mortarstone/tilly/CMakeLists.txt
++    - mortarstone/tilly/tests/
++  usages:
++  - name: Build Tilly
++    description: Build the Tilly command-line tool from the repository root.
++    example: make -C mortarstone/tilly
++  docs:
++  - mortarstone/tilly/README.md
++  - mortarstone/tilly/Marble.md
++  components:
++  - tilly
+ - id: sandstone
+   path: sandstone/
+   summary: 'A retargetable assembler framework and architecture-tooling suite: SandAS with DSymspec profiles
+diff --git a/README.md b/README.md
+index 856d113cc..9e3f14d6d 100644
+--- a/README.md
++++ b/README.md
+@@ -95,6 +95,12 @@ up front in `tag_registry` (design principle, status, scope, kind and domain).
+ [scripts/README.md](scripts/README.md) for the tooling.
+ 
+ 
++## Mortarstone
++
++[Mortarstone](mortarstone/) houses the [Tilly language and Marble project manager](mortarstone/tilly/README.md)
++and the [SpellGen synthesis example](mortarstone/toolchest/spellgen-ls/README.md).
++Tilly is still built with `LIBSTONE_BUILD_TILLY=ON` or `make -C mortarstone/tilly`.
++
+ ## Building libstone
+ 
+ First off, note that some of libstone's tools are header-only C++ libraries. "Building"
+diff --git a/firestone/libsynth/tests/header_contract.cmake b/firestone/libsynth/tests/header_contract.cmake
+index bed21db55..5d67547ab 100644
+--- a/firestone/libsynth/tests/header_contract.cmake
++++ b/firestone/libsynth/tests/header_contract.cmake
+@@ -41,13 +41,13 @@ if(DEFINED LIBSTONE_SOURCE_DIR)
+   get_filename_component(_repo_root "${LIBSTONE_SOURCE_DIR}" ABSOLUTE)
+   foreach(_extra IN ITEMS
+       "${_repo_root}/firestone/tests/consumer/synth.cpp"
+-      "${_repo_root}/commissary/toolchest/spellgen-ls/CMakeLists.txt"
+-      "${_repo_root}/commissary/toolchest/spellgen-ls/README.md"
+-      "${_repo_root}/commissary/toolchest/spellgen-ls/ls.spell"
+-      "${_repo_root}/commissary/toolchest/spellgen-ls/mini-ls-backend.hpp"
+-      "${_repo_root}/commissary/toolchest/spellgen-ls/spellgen.cpp"
+-      "${_repo_root}/commissary/toolchest/spellgen-ls/header_probe.cpp"
+-      "${_repo_root}/commissary/toolchest/spellgen-ls/check_spellgen.cmake"
++      "${_repo_root}/mortarstone/toolchest/spellgen-ls/CMakeLists.txt"
++      "${_repo_root}/mortarstone/toolchest/spellgen-ls/README.md"
++      "${_repo_root}/mortarstone/toolchest/spellgen-ls/ls.spell"
++      "${_repo_root}/mortarstone/toolchest/spellgen-ls/mini-ls-backend.hpp"
++      "${_repo_root}/mortarstone/toolchest/spellgen-ls/spellgen.cpp"
++      "${_repo_root}/mortarstone/toolchest/spellgen-ls/header_probe.cpp"
++      "${_repo_root}/mortarstone/toolchest/spellgen-ls/check_spellgen.cmake"
+       "${_repo_root}/.github/workflows/libsynth.yml")
+     if(EXISTS "${_extra}")
+       list(APPEND _checked "${_extra}")
+diff --git a/commissary/tilly/CMakeLists.txt b/mortarstone/tilly/CMakeLists.txt
+similarity index 100%
+rename from commissary/tilly/CMakeLists.txt
+rename to mortarstone/tilly/CMakeLists.txt
+diff --git a/commissary/tilly/Makefile b/mortarstone/tilly/Makefile
+similarity index 100%
+rename from commissary/tilly/Makefile
+rename to mortarstone/tilly/Makefile
+diff --git a/commissary/tilly/Marble.md b/mortarstone/tilly/Marble.md
+similarity index 100%
+rename from commissary/tilly/Marble.md
+rename to mortarstone/tilly/Marble.md
+diff --git a/commissary/tilly/README.md b/mortarstone/tilly/README.md
+similarity index 99%
+rename from commissary/tilly/README.md
+rename to mortarstone/tilly/README.md
+index 5abded5fd..287942ec7 100644
+--- a/commissary/tilly/README.md
++++ b/mortarstone/tilly/README.md
+@@ -451,9 +451,9 @@ The checked-in example roots are described in
+ root:
+ 
+ ```sh
+-export TILLY_KERNEL_PATH="$PWD/millstone/kernels:$PWD/commissary/tilly/examples/kernels"
++export TILLY_KERNEL_PATH="$PWD/millstone/kernels:$PWD/mortarstone/tilly/examples/kernels"
+ TILLY_ALLOW_NATIVE_KERNELS=1 TILLY_CEPHYR=/path/to/cephyr \
+-  commissary/tilly/build/tilly run commissary/tilly/examples/RuntimeKernels.tly
++  mortarstone/tilly/build/tilly run mortarstone/tilly/examples/RuntimeKernels.tly
+ ```
+ 
+ ### Roots and search order
+diff --git a/commissary/tilly/Tilly.asdl b/mortarstone/tilly/Tilly.asdl
+similarity index 100%
+rename from commissary/tilly/Tilly.asdl
+rename to mortarstone/tilly/Tilly.asdl
+diff --git a/commissary/tilly/Tilly.g b/mortarstone/tilly/Tilly.g
+similarity index 100%
+rename from commissary/tilly/Tilly.g
+rename to mortarstone/tilly/Tilly.g
+diff --git a/commissary/tilly/examples/Closures.tly b/mortarstone/tilly/examples/Closures.tly
+similarity index 100%
+rename from commissary/tilly/examples/Closures.tly
+rename to mortarstone/tilly/examples/Closures.tly
+diff --git a/commissary/tilly/examples/Environment.tly b/mortarstone/tilly/examples/Environment.tly
+similarity index 100%
+rename from commissary/tilly/examples/Environment.tly
+rename to mortarstone/tilly/examples/Environment.tly
+diff --git a/commissary/tilly/examples/Heading.tly b/mortarstone/tilly/examples/Heading.tly
+similarity index 100%
+rename from commissary/tilly/examples/Heading.tly
+rename to mortarstone/tilly/examples/Heading.tly
+diff --git a/commissary/tilly/examples/MD2HTML.tly b/mortarstone/tilly/examples/MD2HTML.tly
+similarity index 100%
+rename from commissary/tilly/examples/MD2HTML.tly
+rename to mortarstone/tilly/examples/MD2HTML.tly
+diff --git a/commissary/tilly/examples/Manifest.tly b/mortarstone/tilly/examples/Manifest.tly
+similarity index 100%
+rename from commissary/tilly/examples/Manifest.tly
+rename to mortarstone/tilly/examples/Manifest.tly
+diff --git a/commissary/tilly/examples/MetaVariables.tly b/mortarstone/tilly/examples/MetaVariables.tly
+similarity index 100%
+rename from commissary/tilly/examples/MetaVariables.tly
+rename to mortarstone/tilly/examples/MetaVariables.tly
+diff --git a/commissary/tilly/examples/Module.tly b/mortarstone/tilly/examples/Module.tly
+similarity index 100%
+rename from commissary/tilly/examples/Module.tly
+rename to mortarstone/tilly/examples/Module.tly
+diff --git a/commissary/tilly/examples/Package.tly b/mortarstone/tilly/examples/Package.tly
+similarity index 100%
+rename from commissary/tilly/examples/Package.tly
+rename to mortarstone/tilly/examples/Package.tly
+diff --git a/commissary/tilly/examples/RuntimeKernels.tly b/mortarstone/tilly/examples/RuntimeKernels.tly
+similarity index 100%
+rename from commissary/tilly/examples/RuntimeKernels.tly
+rename to mortarstone/tilly/examples/RuntimeKernels.tly
+diff --git a/commissary/tilly/examples/Systems.tly b/mortarstone/tilly/examples/Systems.tly
+similarity index 100%
+rename from commissary/tilly/examples/Systems.tly
+rename to mortarstone/tilly/examples/Systems.tly
+diff --git a/commissary/tilly/examples/TextAndPaths.tly b/mortarstone/tilly/examples/TextAndPaths.tly
+similarity index 100%
+rename from commissary/tilly/examples/TextAndPaths.tly
+rename to mortarstone/tilly/examples/TextAndPaths.tly
+diff --git a/commissary/tilly/examples/Types.tly b/mortarstone/tilly/examples/Types.tly
+similarity index 100%
+rename from commissary/tilly/examples/Types.tly
+rename to mortarstone/tilly/examples/Types.tly
+diff --git a/commissary/tilly/examples/Website.tly b/mortarstone/tilly/examples/Website.tly
+similarity index 100%
+rename from commissary/tilly/examples/Website.tly
+rename to mortarstone/tilly/examples/Website.tly
+diff --git a/commissary/tilly/examples/kernels/.tilly b/mortarstone/tilly/examples/kernels/.tilly
+similarity index 100%
+rename from commissary/tilly/examples/kernels/.tilly
+rename to mortarstone/tilly/examples/kernels/.tilly
+diff --git a/commissary/tilly/examples/kernels/README.md b/mortarstone/tilly/examples/kernels/README.md
+similarity index 86%
+rename from commissary/tilly/examples/kernels/README.md
+rename to mortarstone/tilly/examples/kernels/README.md
+index 7dd7f1b4c..3f6423c29 100644
+--- a/commissary/tilly/examples/kernels/README.md
++++ b/mortarstone/tilly/examples/kernels/README.md
+@@ -16,9 +16,9 @@ The repository also ships the `millstone/kernels` root, which exposes the
+ From the libstone root:
+ 
+ ```sh
+-export TILLY_KERNEL_PATH="$PWD/commissary/tilly/examples/kernels:$PWD/millstone/kernels"
++export TILLY_KERNEL_PATH="$PWD/mortarstone/tilly/examples/kernels:$PWD/millstone/kernels"
+ TILLY_ALLOW_NATIVE_KERNELS=1 TILLY_CEPHYR=/path/to/cephyr \
+-  commissary/tilly/build/tilly run commissary/tilly/examples/RuntimeKernels.tly
++  mortarstone/tilly/build/tilly run mortarstone/tilly/examples/RuntimeKernels.tly
+ ```
+ 
+ The program prints `8` and then `42`. `check` and `inspect` still require
+diff --git a/commissary/tilly/examples/kernels/math.h b/mortarstone/tilly/examples/kernels/math.h
+similarity index 100%
+rename from commissary/tilly/examples/kernels/math.h
+rename to mortarstone/tilly/examples/kernels/math.h
+diff --git a/commissary/tilly/examples/website/index.html b/mortarstone/tilly/examples/website/index.html
+similarity index 100%
+rename from commissary/tilly/examples/website/index.html
+rename to mortarstone/tilly/examples/website/index.html
+diff --git a/commissary/tilly/examples/website/site.css b/mortarstone/tilly/examples/website/site.css
+similarity index 100%
+rename from commissary/tilly/examples/website/site.css
+rename to mortarstone/tilly/examples/website/site.css
+diff --git a/commissary/tilly/generate.cmake b/mortarstone/tilly/generate.cmake
+similarity index 100%
+rename from commissary/tilly/generate.cmake
+rename to mortarstone/tilly/generate.cmake
+diff --git a/commissary/tilly/include/tilly/SDK.md b/mortarstone/tilly/include/tilly/SDK.md
+similarity index 100%
+rename from commissary/tilly/include/tilly/SDK.md
+rename to mortarstone/tilly/include/tilly/SDK.md
+diff --git a/commissary/tilly/include/tilly/TillyCore.h b/mortarstone/tilly/include/tilly/TillyCore.h
+similarity index 100%
+rename from commissary/tilly/include/tilly/TillyCore.h
+rename to mortarstone/tilly/include/tilly/TillyCore.h
+diff --git a/commissary/tilly/include/tilly/TillyDiagnostics.h b/mortarstone/tilly/include/tilly/TillyDiagnostics.h
+similarity index 100%
+rename from commissary/tilly/include/tilly/TillyDiagnostics.h
+rename to mortarstone/tilly/include/tilly/TillyDiagnostics.h
+diff --git a/commissary/tilly/include/tilly/TillyDirective.h b/mortarstone/tilly/include/tilly/TillyDirective.h
+similarity index 100%
+rename from commissary/tilly/include/tilly/TillyDirective.h
+rename to mortarstone/tilly/include/tilly/TillyDirective.h
+diff --git a/commissary/tilly/include/tilly/TillyEnviron.h b/mortarstone/tilly/include/tilly/TillyEnviron.h
+similarity index 100%
+rename from commissary/tilly/include/tilly/TillyEnviron.h
+rename to mortarstone/tilly/include/tilly/TillyEnviron.h
+diff --git a/commissary/tilly/include/tilly/TillyExecutor.h b/mortarstone/tilly/include/tilly/TillyExecutor.h
+similarity index 100%
+rename from commissary/tilly/include/tilly/TillyExecutor.h
+rename to mortarstone/tilly/include/tilly/TillyExecutor.h
+diff --git a/commissary/tilly/include/tilly/TillyFFI.h b/mortarstone/tilly/include/tilly/TillyFFI.h
+similarity index 100%
+rename from commissary/tilly/include/tilly/TillyFFI.h
+rename to mortarstone/tilly/include/tilly/TillyFFI.h
+diff --git a/commissary/tilly/include/tilly/TillyFrontend.h b/mortarstone/tilly/include/tilly/TillyFrontend.h
+similarity index 100%
+rename from commissary/tilly/include/tilly/TillyFrontend.h
+rename to mortarstone/tilly/include/tilly/TillyFrontend.h
+diff --git a/commissary/tilly/include/tilly/TillyIntrin.h b/mortarstone/tilly/include/tilly/TillyIntrin.h
+similarity index 100%
+rename from commissary/tilly/include/tilly/TillyIntrin.h
+rename to mortarstone/tilly/include/tilly/TillyIntrin.h
+diff --git a/commissary/tilly/include/tilly/TillyLoader.h b/mortarstone/tilly/include/tilly/TillyLoader.h
+similarity index 100%
+rename from commissary/tilly/include/tilly/TillyLoader.h
+rename to mortarstone/tilly/include/tilly/TillyLoader.h
+diff --git a/commissary/tilly/include/tilly/TillySDK.h b/mortarstone/tilly/include/tilly/TillySDK.h
+similarity index 100%
+rename from commissary/tilly/include/tilly/TillySDK.h
+rename to mortarstone/tilly/include/tilly/TillySDK.h
+diff --git a/commissary/tilly/schemas/CLISpecs.schema.json@v1 b/mortarstone/tilly/schemas/CLISpecs.schema.json@v1
+similarity index 100%
+rename from commissary/tilly/schemas/CLISpecs.schema.json@v1
+rename to mortarstone/tilly/schemas/CLISpecs.schema.json@v1
+diff --git a/commissary/tilly/schemas/Marble.schema.json@v1 b/mortarstone/tilly/schemas/Marble.schema.json@v1
+similarity index 100%
+rename from commissary/tilly/schemas/Marble.schema.json@v1
+rename to mortarstone/tilly/schemas/Marble.schema.json@v1
+diff --git a/commissary/tilly/sdk/README.md b/mortarstone/tilly/sdk/README.md
+similarity index 100%
+rename from commissary/tilly/sdk/README.md
+rename to mortarstone/tilly/sdk/README.md
+diff --git a/commissary/tilly/src/bundle.pl b/mortarstone/tilly/src/bundle.pl
+similarity index 100%
+rename from commissary/tilly/src/bundle.pl
+rename to mortarstone/tilly/src/bundle.pl
+diff --git a/commissary/tilly/src/embed.pl b/mortarstone/tilly/src/embed.pl
+similarity index 100%
+rename from commissary/tilly/src/embed.pl
+rename to mortarstone/tilly/src/embed.pl
+diff --git a/commissary/tilly/src/engine.lua b/mortarstone/tilly/src/engine.lua
+similarity index 100%
+rename from commissary/tilly/src/engine.lua
+rename to mortarstone/tilly/src/engine.lua
+diff --git a/commissary/tilly/src/main.cpp b/mortarstone/tilly/src/main.cpp
+similarity index 100%
+rename from commissary/tilly/src/main.cpp
+rename to mortarstone/tilly/src/main.cpp
+diff --git a/commissary/tilly/src/manifest.cpp b/mortarstone/tilly/src/manifest.cpp
+similarity index 100%
+rename from commissary/tilly/src/manifest.cpp
+rename to mortarstone/tilly/src/manifest.cpp
+diff --git a/commissary/tilly/src/manifest.hpp b/mortarstone/tilly/src/manifest.hpp
+similarity index 100%
+rename from commissary/tilly/src/manifest.hpp
+rename to mortarstone/tilly/src/manifest.hpp
+diff --git a/commissary/tilly/src/manifest_data.hpp b/mortarstone/tilly/src/manifest_data.hpp
+similarity index 100%
+rename from commissary/tilly/src/manifest_data.hpp
+rename to mortarstone/tilly/src/manifest_data.hpp
+diff --git a/commissary/tilly/src/marble.cpp b/mortarstone/tilly/src/marble.cpp
+similarity index 100%
+rename from commissary/tilly/src/marble.cpp
+rename to mortarstone/tilly/src/marble.cpp
+diff --git a/commissary/tilly/src/marble.hpp b/mortarstone/tilly/src/marble.hpp
+similarity index 100%
+rename from commissary/tilly/src/marble.hpp
+rename to mortarstone/tilly/src/marble.hpp
+diff --git a/commissary/tilly/src/marble_sha.c b/mortarstone/tilly/src/marble_sha.c
+similarity index 100%
+rename from commissary/tilly/src/marble_sha.c
+rename to mortarstone/tilly/src/marble_sha.c
+diff --git a/commissary/tilly/src/meta.cpp b/mortarstone/tilly/src/meta.cpp
+similarity index 100%
+rename from commissary/tilly/src/meta.cpp
+rename to mortarstone/tilly/src/meta.cpp
+diff --git a/commissary/tilly/src/meta.hpp b/mortarstone/tilly/src/meta.hpp
+similarity index 100%
+rename from commissary/tilly/src/meta.hpp
+rename to mortarstone/tilly/src/meta.hpp
+diff --git a/commissary/tilly/src/meta_syntax.hpp b/mortarstone/tilly/src/meta_syntax.hpp
+similarity index 100%
+rename from commissary/tilly/src/meta_syntax.hpp
+rename to mortarstone/tilly/src/meta_syntax.hpp
+diff --git a/commissary/tilly/src/sdk/CONTRACT.md b/mortarstone/tilly/src/sdk/CONTRACT.md
+similarity index 100%
+rename from commissary/tilly/src/sdk/CONTRACT.md
+rename to mortarstone/tilly/src/sdk/CONTRACT.md
+diff --git a/commissary/tilly/src/sdk/diagnostics.cpp b/mortarstone/tilly/src/sdk/diagnostics.cpp
+similarity index 100%
+rename from commissary/tilly/src/sdk/diagnostics.cpp
+rename to mortarstone/tilly/src/sdk/diagnostics.cpp
+diff --git a/commissary/tilly/src/sdk/directive.cpp b/mortarstone/tilly/src/sdk/directive.cpp
+similarity index 100%
+rename from commissary/tilly/src/sdk/directive.cpp
+rename to mortarstone/tilly/src/sdk/directive.cpp
+diff --git a/commissary/tilly/src/sdk/environ.cpp b/mortarstone/tilly/src/sdk/environ.cpp
+similarity index 100%
+rename from commissary/tilly/src/sdk/environ.cpp
+rename to mortarstone/tilly/src/sdk/environ.cpp
+diff --git a/commissary/tilly/src/sdk/executor.cpp b/mortarstone/tilly/src/sdk/executor.cpp
+similarity index 100%
+rename from commissary/tilly/src/sdk/executor.cpp
+rename to mortarstone/tilly/src/sdk/executor.cpp
+diff --git a/commissary/tilly/src/sdk/ffi.cpp b/mortarstone/tilly/src/sdk/ffi.cpp
+similarity index 100%
+rename from commissary/tilly/src/sdk/ffi.cpp
+rename to mortarstone/tilly/src/sdk/ffi.cpp
+diff --git a/commissary/tilly/src/sdk/frontend.cpp b/mortarstone/tilly/src/sdk/frontend.cpp
+similarity index 100%
+rename from commissary/tilly/src/sdk/frontend.cpp
+rename to mortarstone/tilly/src/sdk/frontend.cpp
+diff --git a/commissary/tilly/src/sdk/host.cpp b/mortarstone/tilly/src/sdk/host.cpp
+similarity index 100%
+rename from commissary/tilly/src/sdk/host.cpp
+rename to mortarstone/tilly/src/sdk/host.cpp
+diff --git a/commissary/tilly/src/sdk/host.hpp b/mortarstone/tilly/src/sdk/host.hpp
+similarity index 100%
+rename from commissary/tilly/src/sdk/host.hpp
+rename to mortarstone/tilly/src/sdk/host.hpp
+diff --git a/commissary/tilly/src/sdk/internal.hpp b/mortarstone/tilly/src/sdk/internal.hpp
+similarity index 100%
+rename from commissary/tilly/src/sdk/internal.hpp
+rename to mortarstone/tilly/src/sdk/internal.hpp
+diff --git a/commissary/tilly/src/sdk/intrin.cpp b/mortarstone/tilly/src/sdk/intrin.cpp
+similarity index 100%
+rename from commissary/tilly/src/sdk/intrin.cpp
+rename to mortarstone/tilly/src/sdk/intrin.cpp
+diff --git a/commissary/tilly/src/sdk/kernels.cpp b/mortarstone/tilly/src/sdk/kernels.cpp
+similarity index 100%
+rename from commissary/tilly/src/sdk/kernels.cpp
+rename to mortarstone/tilly/src/sdk/kernels.cpp
+diff --git a/commissary/tilly/src/sdk/kernels.hpp b/mortarstone/tilly/src/sdk/kernels.hpp
+similarity index 100%
+rename from commissary/tilly/src/sdk/kernels.hpp
+rename to mortarstone/tilly/src/sdk/kernels.hpp
+diff --git a/commissary/tilly/src/sdk/loader.cpp b/mortarstone/tilly/src/sdk/loader.cpp
+similarity index 100%
+rename from commissary/tilly/src/sdk/loader.cpp
+rename to mortarstone/tilly/src/sdk/loader.cpp
+diff --git a/commissary/tilly/src/sdk/sdk.cpp b/mortarstone/tilly/src/sdk/sdk.cpp
+similarity index 100%
+rename from commissary/tilly/src/sdk/sdk.cpp
+rename to mortarstone/tilly/src/sdk/sdk.cpp
+diff --git a/commissary/tilly/src/sdk/value.cpp b/mortarstone/tilly/src/sdk/value.cpp
+similarity index 100%
+rename from commissary/tilly/src/sdk/value.cpp
+rename to mortarstone/tilly/src/sdk/value.cpp
+diff --git a/commissary/tilly/src/system.cpp b/mortarstone/tilly/src/system.cpp
+similarity index 100%
+rename from commissary/tilly/src/system.cpp
+rename to mortarstone/tilly/src/system.cpp
+diff --git a/commissary/tilly/src/system.hpp b/mortarstone/tilly/src/system.hpp
+similarity index 100%
+rename from commissary/tilly/src/system.hpp
+rename to mortarstone/tilly/src/system.hpp
+diff --git a/commissary/tilly/src/web.cpp b/mortarstone/tilly/src/web.cpp
+similarity index 100%
+rename from commissary/tilly/src/web.cpp
+rename to mortarstone/tilly/src/web.cpp
+diff --git a/commissary/tilly/src/web.hpp b/mortarstone/tilly/src/web.hpp
+similarity index 100%
+rename from commissary/tilly/src/web.hpp
+rename to mortarstone/tilly/src/web.hpp
+diff --git a/commissary/tilly/std/data/sexpr.lua b/mortarstone/tilly/std/data/sexpr.lua
+similarity index 100%
+rename from commissary/tilly/std/data/sexpr.lua
+rename to mortarstone/tilly/std/data/sexpr.lua
+diff --git a/commissary/tilly/std/expr/arithmetic.lua b/mortarstone/tilly/std/expr/arithmetic.lua
+similarity index 100%
+rename from commissary/tilly/std/expr/arithmetic.lua
+rename to mortarstone/tilly/std/expr/arithmetic.lua
+diff --git a/commissary/tilly/std/imperative/closure.lua b/mortarstone/tilly/std/imperative/closure.lua
+similarity index 100%
+rename from commissary/tilly/std/imperative/closure.lua
+rename to mortarstone/tilly/std/imperative/closure.lua
+diff --git a/commissary/tilly/std/imperative/proc.lua b/mortarstone/tilly/std/imperative/proc.lua
+similarity index 100%
+rename from commissary/tilly/std/imperative/proc.lua
+rename to mortarstone/tilly/std/imperative/proc.lua
+diff --git a/commissary/tilly/std/io/file.lua b/mortarstone/tilly/std/io/file.lua
+similarity index 100%
+rename from commissary/tilly/std/io/file.lua
+rename to mortarstone/tilly/std/io/file.lua
+diff --git a/commissary/tilly/std/io/path.lua b/mortarstone/tilly/std/io/path.lua
+similarity index 100%
+rename from commissary/tilly/std/io/path.lua
+rename to mortarstone/tilly/std/io/path.lua
+diff --git a/commissary/tilly/std/ir/markup.lua b/mortarstone/tilly/std/ir/markup.lua
+similarity index 100%
+rename from commissary/tilly/std/ir/markup.lua
+rename to mortarstone/tilly/std/ir/markup.lua
+diff --git a/commissary/tilly/std/parsers/peg.lua b/mortarstone/tilly/std/parsers/peg.lua
+similarity index 100%
+rename from commissary/tilly/std/parsers/peg.lua
+rename to mortarstone/tilly/std/parsers/peg.lua
+diff --git a/commissary/tilly/std/system/core.lua b/mortarstone/tilly/std/system/core.lua
+similarity index 100%
+rename from commissary/tilly/std/system/core.lua
+rename to mortarstone/tilly/std/system/core.lua
+diff --git a/commissary/tilly/std/system/dynamic.lua b/mortarstone/tilly/std/system/dynamic.lua
+similarity index 100%
+rename from commissary/tilly/std/system/dynamic.lua
+rename to mortarstone/tilly/std/system/dynamic.lua
+diff --git a/commissary/tilly/std/system/env.lua b/mortarstone/tilly/std/system/env.lua
+similarity index 100%
+rename from commissary/tilly/std/system/env.lua
+rename to mortarstone/tilly/std/system/env.lua
+diff --git a/commissary/tilly/std/system/fd.lua b/mortarstone/tilly/std/system/fd.lua
+similarity index 100%
+rename from commissary/tilly/std/system/fd.lua
+rename to mortarstone/tilly/std/system/fd.lua
+diff --git a/commissary/tilly/std/system/process.lua b/mortarstone/tilly/std/system/process.lua
+similarity index 100%
+rename from commissary/tilly/std/system/process.lua
+rename to mortarstone/tilly/std/system/process.lua
+diff --git a/commissary/tilly/std/text/string.lua b/mortarstone/tilly/std/text/string.lua
+similarity index 100%
+rename from commissary/tilly/std/text/string.lua
+rename to mortarstone/tilly/std/text/string.lua
+diff --git a/commissary/tilly/std/types/core.lua b/mortarstone/tilly/std/types/core.lua
+similarity index 100%
+rename from commissary/tilly/std/types/core.lua
+rename to mortarstone/tilly/std/types/core.lua
+diff --git a/commissary/tilly/std/web/html.lua b/mortarstone/tilly/std/web/html.lua
+similarity index 100%
+rename from commissary/tilly/std/web/html.lua
+rename to mortarstone/tilly/std/web/html.lua
+diff --git a/commissary/tilly/std/web/http.lua b/mortarstone/tilly/std/web/http.lua
+similarity index 100%
+rename from commissary/tilly/std/web/http.lua
+rename to mortarstone/tilly/std/web/http.lua
+diff --git a/commissary/tilly/std/web/json.lua b/mortarstone/tilly/std/web/json.lua
+similarity index 100%
+rename from commissary/tilly/std/web/json.lua
+rename to mortarstone/tilly/std/web/json.lua
+diff --git a/commissary/tilly/symbols/booleans.lua b/mortarstone/tilly/symbols/booleans.lua
+similarity index 100%
+rename from commissary/tilly/symbols/booleans.lua
+rename to mortarstone/tilly/symbols/booleans.lua
+diff --git a/commissary/tilly/symbols/integer.lua b/mortarstone/tilly/symbols/integer.lua
+similarity index 100%
+rename from commissary/tilly/symbols/integer.lua
+rename to mortarstone/tilly/symbols/integer.lua
+diff --git a/commissary/tilly/symbols/string.lua b/mortarstone/tilly/symbols/string.lua
+similarity index 100%
+rename from commissary/tilly/symbols/string.lua
+rename to mortarstone/tilly/symbols/string.lua
+diff --git a/commissary/tilly/tests/closure_cells.cpp b/mortarstone/tilly/tests/closure_cells.cpp
+similarity index 100%
+rename from commissary/tilly/tests/closure_cells.cpp
+rename to mortarstone/tilly/tests/closure_cells.cpp
+diff --git a/commissary/tilly/tests/closure_cells.lua b/mortarstone/tilly/tests/closure_cells.lua
+similarity index 100%
+rename from commissary/tilly/tests/closure_cells.lua
+rename to mortarstone/tilly/tests/closure_cells.lua
+diff --git a/commissary/tilly/tests/closures.sh b/mortarstone/tilly/tests/closures.sh
+similarity index 100%
+rename from commissary/tilly/tests/closures.sh
+rename to mortarstone/tilly/tests/closures.sh
+diff --git a/commissary/tilly/tests/kernels.sh b/mortarstone/tilly/tests/kernels.sh
+similarity index 100%
+rename from commissary/tilly/tests/kernels.sh
+rename to mortarstone/tilly/tests/kernels.sh
+diff --git a/commissary/tilly/tests/marble.sh b/mortarstone/tilly/tests/marble.sh
+similarity index 100%
+rename from commissary/tilly/tests/marble.sh
+rename to mortarstone/tilly/tests/marble.sh
+diff --git a/commissary/tilly/tests/meta.sh b/mortarstone/tilly/tests/meta.sh
+similarity index 100%
+rename from commissary/tilly/tests/meta.sh
+rename to mortarstone/tilly/tests/meta.sh
+diff --git a/commissary/tilly/tests/run.sh b/mortarstone/tilly/tests/run.sh
+similarity index 100%
+rename from commissary/tilly/tests/run.sh
+rename to mortarstone/tilly/tests/run.sh
+diff --git a/commissary/tilly/tests/sdk/diagnostics.cpp b/mortarstone/tilly/tests/sdk/diagnostics.cpp
+similarity index 100%
+rename from commissary/tilly/tests/sdk/diagnostics.cpp
+rename to mortarstone/tilly/tests/sdk/diagnostics.cpp
+diff --git a/commissary/tilly/tests/sdk/directive.cpp b/mortarstone/tilly/tests/sdk/directive.cpp
+similarity index 100%
+rename from commissary/tilly/tests/sdk/directive.cpp
+rename to mortarstone/tilly/tests/sdk/directive.cpp
+diff --git a/commissary/tilly/tests/sdk/environ.cpp b/mortarstone/tilly/tests/sdk/environ.cpp
+similarity index 100%
+rename from commissary/tilly/tests/sdk/environ.cpp
+rename to mortarstone/tilly/tests/sdk/environ.cpp
+diff --git a/commissary/tilly/tests/sdk/ffi.cpp b/mortarstone/tilly/tests/sdk/ffi.cpp
+similarity index 100%
+rename from commissary/tilly/tests/sdk/ffi.cpp
+rename to mortarstone/tilly/tests/sdk/ffi.cpp
+diff --git a/commissary/tilly/tests/sdk/frontend.cpp b/mortarstone/tilly/tests/sdk/frontend.cpp
+similarity index 99%
+rename from commissary/tilly/tests/sdk/frontend.cpp
+rename to mortarstone/tilly/tests/sdk/frontend.cpp
+index 7a49d315a..f00476dfd 100644
+--- a/commissary/tilly/tests/sdk/frontend.cpp
++++ b/mortarstone/tilly/tests/sdk/frontend.cpp
+@@ -62,7 +62,7 @@ std::string example_path(const char *name) {
+     const std::string candidates[] = {
+         std::string("examples/") + name,
+         std::string("../examples/") + name,
+-        std::string("commissary/tilly/examples/") + name,
++        std::string("mortarstone/tilly/examples/") + name,
+     };
+     for (const auto &path : candidates) {
+         std::ifstream probe(path, std::ios::binary);
+diff --git a/commissary/tilly/tests/sdk/intrin.cpp b/mortarstone/tilly/tests/sdk/intrin.cpp
+similarity index 100%
+rename from commissary/tilly/tests/sdk/intrin.cpp
+rename to mortarstone/tilly/tests/sdk/intrin.cpp
+diff --git a/commissary/tilly/tests/sdk/loader.cpp b/mortarstone/tilly/tests/sdk/loader.cpp
+similarity index 100%
+rename from commissary/tilly/tests/sdk/loader.cpp
+rename to mortarstone/tilly/tests/sdk/loader.cpp
+diff --git a/commissary/tilly/tests/sdk/run.sh b/mortarstone/tilly/tests/sdk/run.sh
+similarity index 100%
+rename from commissary/tilly/tests/sdk/run.sh
+rename to mortarstone/tilly/tests/sdk/run.sh
+diff --git a/commissary/tilly/tests/sdk/value.cpp b/mortarstone/tilly/tests/sdk/value.cpp
+similarity index 100%
+rename from commissary/tilly/tests/sdk/value.cpp
+rename to mortarstone/tilly/tests/sdk/value.cpp
+diff --git a/commissary/tilly/tests/stdlib.sh b/mortarstone/tilly/tests/stdlib.sh
+similarity index 100%
+rename from commissary/tilly/tests/stdlib.sh
+rename to mortarstone/tilly/tests/stdlib.sh
+diff --git a/commissary/tilly/tests/web.py b/mortarstone/tilly/tests/web.py
+similarity index 100%
+rename from commissary/tilly/tests/web.py
+rename to mortarstone/tilly/tests/web.py
+diff --git a/commissary/tilly/tools/blotter.py b/mortarstone/tilly/tools/blotter.py
+similarity index 100%
+rename from commissary/tilly/tools/blotter.py
+rename to mortarstone/tilly/tools/blotter.py
+diff --git a/commissary/tilly/vm/.gitignore b/mortarstone/tilly/vm/.gitignore
+similarity index 100%
+rename from commissary/tilly/vm/.gitignore
+rename to mortarstone/tilly/vm/.gitignore
+diff --git a/commissary/tilly/vm/README.md b/mortarstone/tilly/vm/README.md
+similarity index 92%
+rename from commissary/tilly/vm/README.md
+rename to mortarstone/tilly/vm/README.md
+index f79f075a7..26819d096 100644
+--- a/commissary/tilly/vm/README.md
++++ b/mortarstone/tilly/vm/README.md
+@@ -15,10 +15,10 @@ ArchVirt prefix is `/usr/local`; set `ARCHVIRT_PREFIX` (and, if needed,
+ 
+ From the libstone root:
+ 
+-    make -C commissary/tilly/vm ARCHVIRT_PREFIX="$HOME/.local"
++    make -C mortarstone/tilly/vm ARCHVIRT_PREFIX="$HOME/.local"
+     printf '20 22\n' > /tmp/tilly-vm-input
+-    commissary/tilly/vm/build/tilly-vm run \
+-      commissary/tilly/vm/build/add.elf \
++    mortarstone/tilly/vm/build/tilly-vm run \
++      mortarstone/tilly/vm/build/add.elf \
+       --input /tmp/tilly-vm-input --memory-mib 64 --timeout-ms 5000
+ 
+ On a host with working `/dev/kvm` this example prints `42` followed by a
+@@ -60,10 +60,10 @@ paths to the guest. The selected files cannot be symlinks.
+   worker and returns 124. Timeout includes ArchVirt initialization and run
+   time, not copying the caller's input files.
+ 
+-`make -C commissary/tilly/vm test` builds the example ELF and tests the
++`make -C mortarstone/tilly/vm test` builds the example ELF and tests the
+ real launcher process against an ArchVirt API test double. It exercises
+ the exact KVM configuration, descriptor staging and seals, stripped
+ environment, serial escaping, output limit, absent KVM error propagation
+ and timeout. It does not emulate or claim a VM boot.
+-`make -C commissary/tilly/vm test-kvm` links against the actual ArchVirt
++`make -C mortarstone/tilly/vm test-kvm` links against the actual ArchVirt
+ library and checks the guest output; it skips if `/dev/kvm` is inaccessible.
+diff --git a/commissary/tilly/vm/guest.S b/mortarstone/tilly/vm/guest.S
+similarity index 100%
+rename from commissary/tilly/vm/guest.S
+rename to mortarstone/tilly/vm/guest.S
+diff --git a/commissary/tilly/vm/guest.c b/mortarstone/tilly/vm/guest.c
+similarity index 100%
+rename from commissary/tilly/vm/guest.c
+rename to mortarstone/tilly/vm/guest.c
+diff --git a/commissary/tilly/vm/guest.ld b/mortarstone/tilly/vm/guest.ld
+similarity index 100%
+rename from commissary/tilly/vm/guest.ld
+rename to mortarstone/tilly/vm/guest.ld
+diff --git a/commissary/tilly/vm/launcher.cpp b/mortarstone/tilly/vm/launcher.cpp
+similarity index 100%
+rename from commissary/tilly/vm/launcher.cpp
+rename to mortarstone/tilly/vm/launcher.cpp
+diff --git a/commissary/tilly/vm/test.sh b/mortarstone/tilly/vm/test.sh
+similarity index 100%
+rename from commissary/tilly/vm/test.sh
+rename to mortarstone/tilly/vm/test.sh
+diff --git a/commissary/tilly/vm/test_api.cpp b/mortarstone/tilly/vm/test_api.cpp
+similarity index 100%
+rename from commissary/tilly/vm/test_api.cpp
+rename to mortarstone/tilly/vm/test_api.cpp
+diff --git a/commissary/tilly/vm/test_kvm.sh b/mortarstone/tilly/vm/test_kvm.sh
+similarity index 100%
+rename from commissary/tilly/vm/test_kvm.sh
+rename to mortarstone/tilly/vm/test_kvm.sh
+diff --git a/commissary/toolchest/spellgen-ls/README.md b/mortarstone/toolchest/spellgen-ls/README.md
+similarity index 100%
+rename from commissary/toolchest/spellgen-ls/README.md
+rename to mortarstone/toolchest/spellgen-ls/README.md
+diff --git a/commissary/toolchest/spellgen-ls/ls.spell b/mortarstone/toolchest/spellgen-ls/ls.spell
+similarity index 100%
+rename from commissary/toolchest/spellgen-ls/ls.spell
+rename to mortarstone/toolchest/spellgen-ls/ls.spell
+diff --git a/commissary/toolchest/spellgen-ls/mini-ls-backend.hpp b/mortarstone/toolchest/spellgen-ls/mini-ls-backend.hpp
+similarity index 100%
+rename from commissary/toolchest/spellgen-ls/mini-ls-backend.hpp
+rename to mortarstone/toolchest/spellgen-ls/mini-ls-backend.hpp
+diff --git a/commissary/toolchest/spellgen-ls/spellgen.cpp b/mortarstone/toolchest/spellgen-ls/spellgen.cpp
+similarity index 100%
+rename from commissary/toolchest/spellgen-ls/spellgen.cpp
+rename to mortarstone/toolchest/spellgen-ls/spellgen.cpp
+
+base-commit: cd0e1d338c6fd8070babceb7866ee4df8562cc26
+-- 
+2.56.1
+

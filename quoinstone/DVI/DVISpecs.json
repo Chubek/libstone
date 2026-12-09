@@ -1,0 +1,331 @@
+{
+  "format": "DeVice Independent (DVI)",
+  "formatId": 2,
+  "scope": "Classic DVI only. Engine extensions, other identification bytes, and driver-specific special payload languages are outside this specification.",
+  "sources": {
+    "tugboat": {
+      "path": "dvi/dvi-specs.txt",
+      "locator": "Device-Independent File Format, sections 1–8",
+      "role": "Historical format description. The local text is OCR; numeral and mnemonic readings were cross-checked."
+    },
+    "unofficial": {
+      "path": "dvi/dvi-unoffical.txt",
+      "locator": "Sections 1, 3 and 4 (architecture, opcode table and command descriptions)",
+      "role": "Readable DVItype-derived cross-check, including big-endian byte order."
+    },
+    "dviasm": {
+      "path": "dvi/hacking-dvi-files.txt",
+      "locator": "Jin-Hwan Cho, Hacking DVI files: Birth of DVIasm, sections 2–4",
+      "role": "Examples of coordinate and renderer conventions, font-dependent glyphs, and driver-specific specials. DVIasm text syntax is separate from the DVI wire format."
+    },
+    "texWeb": {
+      "path": "sources/tex-literate-source.txt",
+      "locator": "TeX: The Program, sections 583–591",
+      "role": "Primary cross-check for the historical text."
+    },
+    "dviType": {
+      "path": "texmf-dist/doc/generic/knuth-pdf/texware/dvitype.pdf",
+      "locator": "TeX Live distribution tree; DVItype sections 14–20, 27, 61–63, 75, 87, 89 and 102–106",
+      "role": "Reference decoder; resolves operand signedness and clarifies reader behavior."
+    },
+    "tex82C": {
+      "path": "TeX82.c",
+      "role": "Evidence for the TeX82 writer profile, not the full decoder instruction set."
+    }
+  },
+  "encoding": {
+    "byteBits": 8,
+    "byteOrder": "big-endian",
+    "signedRepresentation": "two's complement",
+    "opcodeBytes": 1,
+    "offsetOrigin": 0,
+    "operandTypes": {
+      "u8":  { "bytes": 1, "signed": false },
+      "u16": { "bytes": 2, "signed": false },
+      "u24": { "bytes": 3, "signed": false },
+      "i8":  { "bytes": 1, "signed": true },
+      "i16": { "bytes": 2, "signed": true },
+      "i24": { "bytes": 3, "signed": true },
+      "i32": { "bytes": 4, "signed": true },
+      "bytes": { "description": "Uninterpreted bytes unless the field specifies an encoding." }
+    },
+    "tableConventions": {
+      "opcodeRange": "Both endpoints are inclusive. Substitute the corresponding opcode-derived value for {i} in the mnemonic.",
+      "implicit": "Map from an operand name to the base opcode subtracted from the actual opcode. No bytes are consumed.",
+      "operands": "Ordered after the opcode. count repeats a fixed-width field. lengthFrom uses one earlier field; lengthSumOf adds the values of the named earlier fields.",
+      "appendOperands": "Append the referenced operand group after the opcode's own operands.",
+      "trailer": "Follows the fixed operands of post_post and consumes the remainder of the file."
+    }
+  },
+  "units": {
+    "metersPerUnit": "1e-7 * (num / den) * (mag / 1000)",
+    "unmagnifiedMetersPerUnit": "1e-7 * (num / den)",
+    "typicalTeXOriginOffsetInches": { "right": 1, "down": 1 },
+    "note": "The one-inch convention is a renderer choice for placing the DVI origin on paper, not a byte field. File dimensions are measured from the DVI origin; drivers may offer overrides."
+  },
+  "fileStructure": {
+    "order": [
+      { "command": "pre", "offset": 0 },
+      { "repeat": ["gap", "page"], "minimum": 1 },
+      { "part": "gap" },
+      { "command": "post" },
+      { "part": "gap" },
+      { "command": "post_post" }
+    ],
+    "gap": { "commands": ["nop", "fnt_def1", "fnt_def2", "fnt_def3", "fnt_def4"], "minimum": 0 },
+    "page": [
+      { "command": "bop" },
+      { "opcodeRanges": [[0, 138], [141, 246]], "minimum": 0 },
+      { "command": "eop" }
+    ],
+    "constraints": [
+      "Only insert whole commands at opcode boundaries, never into another command's operands.",
+      "Pages are in emission order; the ten bop counters need not be unique or increasing.",
+      "Each bop.p must be the byte offset of the immediately previous bop opcode, or -1 on the first page.",
+      "post.p must point to the final bop opcode; post_post.q must point to the post opcode.",
+      "post.num, post.den and post.mag must equal their preamble values. Both identification bytes must equal 2.",
+      "post.t is the number of bop commands; post.s reports the maximum stack depth required.",
+      "The final four or more bytes must all be 223 (0xDF). The general format does not require the file size to be a multiple of four."
+    ],
+    "readerCompatibility": [
+      "The supplied format descriptions specify one or more pages. DVItype's backward scan also has a no-page path for a negative post.p; this is reader behavior, not a TeX82 zero-page output file.",
+      "DVItype uses the low eight bits of a glyph code for its TFM width lookup. This is a DVItype convention, not a reduction of the on-wire glyph code."
+    ],
+    "randomAccess": [
+      "Scan backward from EOF over trailer bytes equal to 223; verify that there are at least four and the preceding byte is format ID 2.",
+      "Read the preceding four bytes as post_post.q and check that the byte before them is opcode 249.",
+      "Seek to q, verify opcode 248, then read the postamble and font definitions.",
+      "Follow post.p and successive bop.p links backward; verify opcode targets and decreasing offsets."
+    ]
+  },
+  "pageMachine": {
+    "position": { "horizontal": "h (positive right)", "vertical": "v (positive down)" },
+    "spacingRegisters": { "horizontal": ["w", "x"], "vertical": ["y", "z"] },
+    "distanceRegisterType": "i32",
+    "stackFrame": ["h", "v", "w", "x", "y", "z"],
+    "currentFontRegister": "f",
+    "initialState": { "h": 0, "v": 0, "w": 0, "x": 0, "y": 0, "z": 0, "stack": [], "f": null },
+    "rules": [
+      "bop resets page registers and the stack; the file-level font definitions persist.",
+      "f is not saved or restored by push or pop. A glyph command requires a selected font.",
+      "pop requires a nonempty stack. eop requires an empty stack.",
+      "DVI references external fonts. Glyph codes are font-relative, not Unicode code points; widths for set commands come from the selected font's metrics.",
+      "The reference point of a rule is its lower left corner, so its area extends rightward and upward. To match METAFONT rasterization at resolution alpha pixels per DVI unit, use local pixel coordinates 0 <= x < alpha * b and 0 <= y < alpha * a, with y measured upward."
+    ]
+  },
+  "operandGroups": {
+    "rule": [
+      { "name": "a", "type": "i32", "meaning": "Height." },
+      { "name": "b", "type": "i32", "meaning": "Width." }
+    ],
+    "fontDefinition": [
+      { "name": "c", "type": "bytes", "length": 4, "meaning": "TFM checksum bit pattern, in source byte order." },
+      { "name": "s", "type": "i32", "minimum": 1, "maximum": 134217727, "meaning": "Scaled (at) size in DVI units." },
+      { "name": "d", "type": "i32", "minimum": 1, "maximum": 134217727, "meaning": "Design size in unmagnified DVI units." },
+      { "name": "a", "type": "u8", "meaning": "Byte length of font area." },
+      { "name": "l", "type": "u8", "meaning": "Byte length of font name." },
+      { "name": "n", "type": "bytes", "lengthSumOf": ["a", "l"], "encoding": "ASCII", "meaning": "Area bytes followed by name bytes; no terminator or separator is inserted." }
+    ]
+  },
+  "fontDefinitions": {
+    "identifier": "k",
+    "fontAreaDefault": "a = 0 selects the local default font area.",
+    "effectiveScaleRelativeToDesign": "(mag / 1000) * (s / d)",
+    "constraints": [
+      "A used font must be defined once before its first selection and again, consistently, in the postamble.",
+      "Definition does not select the font; fnt_num and fnt commands select it.",
+      "The checksum should agree with the font metrics. DVItype reports a mismatch only if both checksums are nonzero."
+    ]
+  },
+  "operations": {
+    "set_char": "Typeset glyph c at (h,v) in font f; add its metric width to h, even if that width is zero or negative.",
+    "put_char": "Typeset glyph c at (h,v) in font f without changing the position.",
+    "set_rule": "If a > 0 and b > 0, draw a solid rule with height a and width b at (h,v). Always add b to h, even if no rule is drawn.",
+    "put_rule": "If a > 0 and b > 0, draw a solid rule with height a and width b at (h,v). Do not change the position.",
+    "nop": "Do nothing.",
+    "bop": "Begin a page and reset the page machine.",
+    "eop": "End the current page.",
+    "push": "Save (h,v,w,x,y,z) on the stack.",
+    "pop": "Restore (h,v,w,x,y,z) from the stack, without changing f.",
+    "right": "h += b",
+    "w0": "h += w",
+    "w": "w = b; h += b",
+    "x0": "h += x",
+    "x": "x = b; h += b",
+    "down": "v += a",
+    "y0": "v += y",
+    "y": "y = a; v += a",
+    "z0": "v += z",
+    "z": "z = a; v += a",
+    "select_font": "Select previously defined font k as f.",
+    "special": "Consume k bytes at the current page position. Payload interpretation and extra effects are driver-specific; skip an unrecognized payload without changing the core DVI state.",
+    "define_font": "Associate font number k with the supplied font definition.",
+    "pre": "Read the preamble at byte zero.",
+    "post": "Read the fixed postamble header, then zero or more font definitions and no-ops before post_post.",
+    "post_post": "Read the postamble pointer, format ID and end-of-file signature."
+  },
+  "opcodes": [
+    { "opcodeRange": [0, 127], "mnemonic": "set_char_{i}", "operation": "set_char", "implicit": { "c": 0 } },
+    { "opcode": 128, "mnemonic": "set1", "operation": "set_char", "operands": [{ "name": "c", "type": "u8" }] },
+    { "opcode": 129, "mnemonic": "set2", "operation": "set_char", "operands": [{ "name": "c", "type": "u16" }] },
+    { "opcode": 130, "mnemonic": "set3", "operation": "set_char", "operands": [{ "name": "c", "type": "u24" }] },
+    { "opcode": 131, "mnemonic": "set4", "operation": "set_char", "operands": [{ "name": "c", "type": "i32" }] },
+    { "opcode": 132, "mnemonic": "set_rule", "operation": "set_rule", "appendOperands": "rule" },
+    { "opcode": 133, "mnemonic": "put1", "operation": "put_char", "operands": [{ "name": "c", "type": "u8" }] },
+    { "opcode": 134, "mnemonic": "put2", "operation": "put_char", "operands": [{ "name": "c", "type": "u16" }] },
+    { "opcode": 135, "mnemonic": "put3", "operation": "put_char", "operands": [{ "name": "c", "type": "u24" }] },
+    { "opcode": 136, "mnemonic": "put4", "operation": "put_char", "operands": [{ "name": "c", "type": "i32" }] },
+    { "opcode": 137, "mnemonic": "put_rule", "operation": "put_rule", "appendOperands": "rule" },
+    { "opcode": 138, "mnemonic": "nop", "operation": "nop" },
+    {
+      "opcode": 139,
+      "mnemonic": "bop",
+      "operation": "bop",
+      "operands": [
+        { "name": "c", "type": "i32", "count": 10, "meaning": "Page counters c0 through c9 in order." },
+        { "name": "p", "type": "i32", "minimum": -1, "meaning": "Previous bop offset, or -1 if this is the first page." }
+      ]
+    },
+    { "opcode": 140, "mnemonic": "eop", "operation": "eop" },
+    { "opcode": 141, "mnemonic": "push", "operation": "push" },
+    { "opcode": 142, "mnemonic": "pop", "operation": "pop" },
+    { "opcode": 143, "mnemonic": "right1", "operation": "right", "operands": [{ "name": "b", "type": "i8" }] },
+    { "opcode": 144, "mnemonic": "right2", "operation": "right", "operands": [{ "name": "b", "type": "i16" }] },
+    { "opcode": 145, "mnemonic": "right3", "operation": "right", "operands": [{ "name": "b", "type": "i24" }] },
+    { "opcode": 146, "mnemonic": "right4", "operation": "right", "operands": [{ "name": "b", "type": "i32" }] },
+    { "opcode": 147, "mnemonic": "w0", "operation": "w0" },
+    { "opcode": 148, "mnemonic": "w1", "operation": "w", "operands": [{ "name": "b", "type": "i8" }] },
+    { "opcode": 149, "mnemonic": "w2", "operation": "w", "operands": [{ "name": "b", "type": "i16" }] },
+    { "opcode": 150, "mnemonic": "w3", "operation": "w", "operands": [{ "name": "b", "type": "i24" }] },
+    { "opcode": 151, "mnemonic": "w4", "operation": "w", "operands": [{ "name": "b", "type": "i32" }] },
+    { "opcode": 152, "mnemonic": "x0", "operation": "x0" },
+    { "opcode": 153, "mnemonic": "x1", "operation": "x", "operands": [{ "name": "b", "type": "i8" }] },
+    { "opcode": 154, "mnemonic": "x2", "operation": "x", "operands": [{ "name": "b", "type": "i16" }] },
+    { "opcode": 155, "mnemonic": "x3", "operation": "x", "operands": [{ "name": "b", "type": "i24" }] },
+    { "opcode": 156, "mnemonic": "x4", "operation": "x", "operands": [{ "name": "b", "type": "i32" }] },
+    { "opcode": 157, "mnemonic": "down1", "operation": "down", "operands": [{ "name": "a", "type": "i8" }] },
+    { "opcode": 158, "mnemonic": "down2", "operation": "down", "operands": [{ "name": "a", "type": "i16" }] },
+    { "opcode": 159, "mnemonic": "down3", "operation": "down", "operands": [{ "name": "a", "type": "i24" }] },
+    { "opcode": 160, "mnemonic": "down4", "operation": "down", "operands": [{ "name": "a", "type": "i32" }] },
+    { "opcode": 161, "mnemonic": "y0", "operation": "y0" },
+    { "opcode": 162, "mnemonic": "y1", "operation": "y", "operands": [{ "name": "a", "type": "i8" }] },
+    { "opcode": 163, "mnemonic": "y2", "operation": "y", "operands": [{ "name": "a", "type": "i16" }] },
+    { "opcode": 164, "mnemonic": "y3", "operation": "y", "operands": [{ "name": "a", "type": "i24" }] },
+    { "opcode": 165, "mnemonic": "y4", "operation": "y", "operands": [{ "name": "a", "type": "i32" }] },
+    { "opcode": 166, "mnemonic": "z0", "operation": "z0" },
+    { "opcode": 167, "mnemonic": "z1", "operation": "z", "operands": [{ "name": "a", "type": "i8" }] },
+    { "opcode": 168, "mnemonic": "z2", "operation": "z", "operands": [{ "name": "a", "type": "i16" }] },
+    { "opcode": 169, "mnemonic": "z3", "operation": "z", "operands": [{ "name": "a", "type": "i24" }] },
+    { "opcode": 170, "mnemonic": "z4", "operation": "z", "operands": [{ "name": "a", "type": "i32" }] },
+    { "opcodeRange": [171, 234], "mnemonic": "fnt_num_{i}", "operation": "select_font", "implicit": { "k": 171 } },
+    { "opcode": 235, "mnemonic": "fnt1", "operation": "select_font", "operands": [{ "name": "k", "type": "u8" }] },
+    { "opcode": 236, "mnemonic": "fnt2", "operation": "select_font", "operands": [{ "name": "k", "type": "u16" }] },
+    { "opcode": 237, "mnemonic": "fnt3", "operation": "select_font", "operands": [{ "name": "k", "type": "u24" }] },
+    { "opcode": 238, "mnemonic": "fnt4", "operation": "select_font", "operands": [{ "name": "k", "type": "i32" }] },
+    { "opcode": 239, "mnemonic": "xxx1", "operation": "special", "operands": [{ "name": "k", "type": "u8" }, { "name": "x", "type": "bytes", "lengthFrom": "k" }] },
+    { "opcode": 240, "mnemonic": "xxx2", "operation": "special", "operands": [{ "name": "k", "type": "u16" }, { "name": "x", "type": "bytes", "lengthFrom": "k" }] },
+    { "opcode": 241, "mnemonic": "xxx3", "operation": "special", "operands": [{ "name": "k", "type": "u24" }, { "name": "x", "type": "bytes", "lengthFrom": "k" }] },
+    { "opcode": 242, "mnemonic": "xxx4", "operation": "special", "operands": [{ "name": "k", "type": "i32", "minimum": 0 }, { "name": "x", "type": "bytes", "lengthFrom": "k" }] },
+    { "opcode": 243, "mnemonic": "fnt_def1", "operation": "define_font", "operands": [{ "name": "k", "type": "u8" }], "appendOperands": "fontDefinition" },
+    { "opcode": 244, "mnemonic": "fnt_def2", "operation": "define_font", "operands": [{ "name": "k", "type": "u16" }], "appendOperands": "fontDefinition" },
+    { "opcode": 245, "mnemonic": "fnt_def3", "operation": "define_font", "operands": [{ "name": "k", "type": "u24" }], "appendOperands": "fontDefinition" },
+    { "opcode": 246, "mnemonic": "fnt_def4", "operation": "define_font", "operands": [{ "name": "k", "type": "i32" }], "appendOperands": "fontDefinition" },
+    {
+      "opcode": 247,
+      "mnemonic": "pre",
+      "operation": "pre",
+      "operands": [
+        { "name": "i", "type": "u8", "const": 2 },
+        { "name": "num", "type": "i32", "minimum": 1, "meaning": "Unit numerator." },
+        { "name": "den", "type": "i32", "minimum": 1, "meaning": "Unit denominator." },
+        { "name": "mag", "type": "i32", "minimum": 1, "meaning": "Magnification times 1000." },
+        { "name": "k", "type": "u8", "meaning": "Comment length in bytes." },
+        { "name": "x", "type": "bytes", "lengthFrom": "k", "meaning": "Comment; not interpreted by the format." }
+      ]
+    },
+    {
+      "opcode": 248,
+      "mnemonic": "post",
+      "operation": "post",
+      "operands": [
+        { "name": "p", "type": "i32", "minimum": 0, "meaning": "Offset of the final bop opcode." },
+        { "name": "num", "type": "i32", "minimum": 1, "matches": "pre.num" },
+        { "name": "den", "type": "i32", "minimum": 1, "matches": "pre.den" },
+        { "name": "mag", "type": "i32", "minimum": 1, "matches": "pre.mag" },
+        { "name": "l", "type": "i32", "meaning": "Maximum page height plus depth, in DVI units." },
+        { "name": "u", "type": "i32", "meaning": "Maximum page width, in DVI units." },
+        { "name": "s", "type": "u16", "meaning": "Reported maximum stack depth." },
+        { "name": "t", "type": "u16", "meaning": "Page count." }
+      ]
+    },
+    {
+      "opcode": 249,
+      "mnemonic": "post_post",
+      "operation": "post_post",
+      "operands": [
+        { "name": "q", "type": "i32", "minimum": 0, "meaning": "Offset of the post opcode." },
+        { "name": "i", "type": "u8", "const": 2, "matches": "pre.i" }
+      ],
+      "trailer": { "byte": 223, "minimumCount": 4, "endsAt": "EOF" }
+    },
+    { "opcodeRange": [250, 255], "status": "undefined", "meaning": "Invalid as opcodes in classic DVI; there is no standard operand layout to skip." }
+  ],
+  "tex82Writer": {
+    "source": "tex82C",
+    "formatId": 2,
+    "numerator": 25400000,
+    "denominator": 473628672,
+    "defaultMagnification": 1000,
+    "magnificationRange": [1, 32768],
+    "scaledPointsPerTeXPoint": 65536,
+    "emittedOpcodeRanges": [
+      [0, 128], [132, 132], [137, 137], [139, 235], [239, 239], [242, 243], [247, 249]
+    ],
+    "preambleAndPages": {
+      "functions": ["preparemag", "shipout"],
+      "commentTemplate": " TeX output YYYY.MM.DD:HHMM",
+      "pageCounters": "\\count0 through \\count9",
+      "emptyJob": "The writer creates no DVI file when no page is shipped.",
+      "dimensions": "maxv is the maximum of zero and shipped box height + depth + vertical offset; maxh is the maximum of zero and box width + horizontal offset. These are box summaries, not a measured ink bounding box."
+    },
+    "charactersAndFonts": {
+      "functions": ["hlistout", "dvifontdef", "closefilesandterminate"],
+      "characterEncoding": "Emit the code itself for 0–127, or set1 followed by an 8-bit code for 128–255.",
+      "fontNumberMapping": "DVI font number = internal font index - 1.",
+      "fontSelection": "Use fnt_num for DVI font numbers 0–63 and fnt1 above that. This C snapshot sets fontmax to 75.",
+      "fontDefinitions": "Use fnt_def1 on first use and repeat used fonts in descending internal index order in the postamble."
+    },
+    "rules": {
+      "functions": ["hlistout", "vlistout"],
+      "horizontalListOpcode": 132,
+      "verticalListOpcode": 137,
+      "note": "Only emits rule opcodes for positive rule dimensions. In hlistout the comment beside byte 132 says put_rule, but the byte and horizontal advance implement set_rule."
+    },
+    "movement": {
+      "functions": ["movement", "prunemovements", "dvipop"],
+      "widthSelection": [
+        { "bytes": 1, "maximumAbsoluteValue": 127 },
+        { "bytes": 2, "maximumAbsoluteValue": 32767 },
+        { "bytes": 3, "maximumAbsoluteValue": 8388607 },
+        { "bytes": 4 }
+      ],
+      "reuse": "May rewrite a still-buffered right/down opcode to a same-width register-setting command and emit a later w0/x0/y0/z0; it can also reuse an already established register. These are encoding choices, not requirements.",
+      "stack": "Tracks box nesting, omits push at the outermost list, and may erase an immediately matched buffered push instead of emitting a pop. The reported maxpush can therefore exceed the stack depth reached in the final byte stream."
+    },
+    "specials": {
+      "functions": ["specialout"],
+      "encodings": [
+        { "opcode": 239, "payloadBytesLessThan": 256 },
+        { "opcode": 242, "payloadBytesAtLeast": 256 }
+      ],
+      "note": "First synchronizes the DVI position, then writes the serialized special token list."
+    },
+    "finish": {
+      "functions": ["dvifour", "dvi_out", "dviswap", "closefilesandterminate"],
+      "paddingByte": 223,
+      "paddingCountRange": [4, 7],
+      "fileLengthMultipleOf": 4,
+      "pageCountEncoding": "Writes the low 16 bits of totalpages; classic post.t has room for only 65535 pages."
+    }
+  }
+}
