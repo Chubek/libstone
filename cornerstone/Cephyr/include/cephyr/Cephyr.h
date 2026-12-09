@@ -47,8 +47,9 @@ unsigned cephyr_python_version(void);
  * independent of requests and later compilations. A failure can have output.
  *
  * Use -o - to capture assembly, MIR, a relocatable object (-c), or a shared
- * object (-shared); -E captures preprocessed text by default. Executable
- * capture is not supported. Calls can overlap on different threads, but
+ * object (-shared); -E captures preprocessed text by default. Use an explicit
+ * --target=wasm32-unknown-unknown with -o - to capture a Core Wasm module.
+ * Native executable capture is not supported. Calls can overlap on different threads, but
  * same-thread recursion is rejected.
  * Opt into QML through the same argv options and TOML profiles as the CLI.
  * Select CCAMR extensions through argv or Cephyr.toml, as with the CLI.

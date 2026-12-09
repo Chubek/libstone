@@ -708,6 +708,11 @@ CType expression_type(Node *node, const TypeContext &context) {
   case cparser::NK_POSTINCREMENT_EXPR:
     return increment_type(static_cast<cparser::PostincrementExprASTNode *>(node)->getExpr(), true);
   case cparser::NK_ADDR_EXPR: {
+    if (context.source.wasm32) {
+      context.diagnostics.error("cephyr.wasm.unsupported", "address-of is outside the Wasm integer profile",
+                                location(context.source, node));
+      return invalid_type();
+    }
     auto *operand = static_cast<cparser::AddrExprASTNode *>(node)->getExpr();
     auto type = type_of(operand);
     if (type.denotes_bit_field) {
@@ -800,7 +805,8 @@ CType expression_type(Node *node, const TypeContext &context) {
     return *signature.element;
   }
   case cparser::NK_SIZEOF_EXPR:
-    return layout_operand_type(node, context).valid() ? size_type() : invalid_type();
+    return layout_operand_type(node, context).valid() ?
+        (context.source.wasm32 ? integer_type(32, false) : size_type()) : invalid_type();
   case cparser::NK_ALIGNOF_EXPR:
   case cparser::NK_OFFSETOF_EXPR: {
     const auto size = layout_constant(node, context);
@@ -1990,7 +1996,8 @@ Expr lower_layout_constant(Function &function, Node *node) {
       return {size_type(), type.vla_size, std::nullopt};
     }
     const auto size = *size_of(type);
-    return {size_type(), function.constant(size, size_type()), size};
+    const auto result_type = function.unit.source.wasm32 ? integer_type(32, false) : size_type();
+    return {result_type, function.constant(size, result_type), size};
   }
   const auto result = layout_constant(node, context);
   if (!result)
@@ -2765,6 +2772,10 @@ Expr lower_expr(Function &function, Node *node) {
         true, node);
     break;
   case cparser::NK_ADDR_EXPR: {
+    if (function.unit.source.wasm32) {
+      function.error(node, "address-of is outside the Wasm integer profile", "cephyr.wasm.unsupported");
+      return invalid_expr();
+    }
     auto *address = static_cast<cparser::AddrExprASTNode *>(node);
     auto *operand = address->getExpr();
     if (!present(operand)) {

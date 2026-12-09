@@ -1,7 +1,10 @@
+include(cmake/GenerateCoreOpcodes.cmake)
+
 add_library(wasmutils STATIC WASM-Binutils.cpp WASM-Core.cpp WASM-Core-Opcodes.cpp
   WASM-Module.cpp WASM-Validate.cpp WASM-Link.cpp WASM-Object-Link.cpp
   WASM-Instance.cpp WASM-Operations.cpp WASM-SIMD.cpp WASM-Runtime.cpp WASM-CC.cpp
   WAT.cpp WAT-Module.cpp WAT-Print.cpp WIT.cpp WIT-C.cpp WIT-Canonical.cpp)
+wasmutils_generate_core_opcodes(wasmutils)
 target_link_libraries(wasmutils PUBLIC limestone_foundation)
 target_compile_features(wasmutils PUBLIC cxx_std_20)
 libstone_warnings(wasmutils)

@@ -2,6 +2,7 @@
 
 #include "declarations.hpp"
 #include "mir_bridge.hpp"
+#include "wasm_backend.hpp"
 
 #ifdef CEPHYR_WITH_MOONSTONE_ANALYSIS
 #include "moonstone_analysis.hpp"
@@ -1941,9 +1942,9 @@ void LoweredUnit::apply_elf_names(std::string &assembly) const
     assembly = std::move(output);
 }
 
-std::optional<LoweredUnit> lower(cparser::ASTNode *root, const Preprocessed &source,
+static std::optional<LoweredUnit> lower_impl(cparser::ASTNode *root, const Preprocessed &source,
                                  Diagnostics &diagnostics, bool hosted, detail::MoonstoneAnalysis *analysis,
-                                 bool optimize_mir, std::uint64_t mir_passes)
+                                 bool optimize_mir, std::uint64_t mir_passes, detail::WasmBackend *wasm)
 {
     using namespace detail;
     using namespace cparser;
@@ -1966,6 +1967,15 @@ std::optional<LoweredUnit> lower(cparser::ASTNode *root, const Preprocessed &sou
                 if (!present(decl.getBody()))
                     return;
                 auto *symbol = &entity;
+                if (wasm && (symbol->type.variadic || !symbol->type.prototype ||
+                             (!symbol->type.element->integer() &&
+                              symbol->type.element->kind != CType::Kind::void_) ||
+                             !std::all_of(symbol->type.params.begin(), symbol->type.params.end(),
+                                          [](const CType &t) { return t.integer(); }))) {
+                    unit.error(decl.getName(), "Wasm requires a fixed integer or void function signature",
+                               "cephyr.wasm.unsupported");
+                    return;
+                }
                 if (const auto error = record_abi_error(unit.source, symbol->type); !error.empty()) {
                     unit.error(decl.getName(), error, "cephyr.abi.aggregate");
                     return;
@@ -2002,6 +2012,10 @@ std::optional<LoweredUnit> lower(cparser::ASTNode *root, const Preprocessed &sou
                 if (symbol->inline_only)
                     return;
                 if (errors == diagnostics.error_count()) {
+                    if (wasm) {
+                        wasm->add(f);
+                        return;
+                    }
 #ifdef CEPHYR_WITH_MOONSTONE_ANALYSIS
                     if (analysis)
                         analysis->inspect(f);
@@ -2016,6 +2030,11 @@ std::optional<LoweredUnit> lower(cparser::ASTNode *root, const Preprocessed &sou
             },
             [&](Node *node, const std::string &, Symbol &symbol, unsigned) {
                 auto &decl = *static_cast<VarDeclASTNode *>(node);
+                if (wasm && symbol.definition) {
+                    unit.error(decl.getName(), "Wasm does not yet support file-scope objects",
+                               "cephyr.wasm.unsupported");
+                    return false;
+                }
                 return !present(decl.getInit()) || define_global(unit, symbol);
             },
         });
@@ -2055,6 +2074,10 @@ std::optional<LoweredUnit> lower(cparser::ASTNode *root, const Preprocessed &sou
                     else
                         unit.error(at, "external function signature is unsupported by the native backend");
                 }
+            } else if (wasm && (symbol.definition || symbol.used)) {
+                if (diagnostics.error_count() == before)
+                    unit.error(at, "Wasm does not yet support file-scope objects",
+                               "cephyr.wasm.unsupported");
             } else if (symbol.definition && !symbol.initialized) {
                 at = symbol.definition;
                 if (!symbol.internal && symbol.type.kind == CType::Kind::array &&
@@ -2067,6 +2090,14 @@ std::optional<LoweredUnit> lower(cparser::ASTNode *root, const Preprocessed &sou
         }
         if (diagnostics.error_count() != before)
             return std::nullopt;
+        if (wasm) {
+            if (!unit.globals.empty() || !unit.data_assembly.empty()) {
+                unit.error(at, "Wasm does not yet support static storage or string data",
+                           "cephyr.wasm.unsupported");
+                return std::nullopt;
+            }
+            return LoweredUnit{};
+        }
         if (functions.size() + imports.size() + unit.globals.size() > max_symbols)
             throw std::length_error("native backend module symbol limit exceeded");
 
@@ -2106,6 +2137,23 @@ std::optional<LoweredUnit> lower(cparser::ASTNode *root, const Preprocessed &sou
             unit.error(at, err.what(), "cephyr.frontend.internal");
     }
     return std::nullopt;
+}
+
+std::optional<LoweredUnit> lower(cparser::ASTNode *root, const Preprocessed &source,
+                                Diagnostics &diagnostics, bool hosted, detail::MoonstoneAnalysis *analysis,
+                                bool optimize_mir, std::uint64_t mir_passes)
+{
+    return lower_impl(root, source, diagnostics, hosted, analysis, optimize_mir, mir_passes, nullptr);
+}
+
+std::optional<std::string> detail::lower_wasm(cparser::ASTNode *root, const Preprocessed &source,
+                                            Diagnostics &diagnostics, bool wat)
+{
+    WasmBackend wasm;
+    if (!lower_impl(root, source, diagnostics, false, nullptr, false, 0, &wasm) ||
+        diagnostics.error_count())
+        return std::nullopt;
+    return wasm.finish(diagnostics, source.file, wat);
 }
 
 } // namespace cephyr

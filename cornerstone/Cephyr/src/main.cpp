@@ -1,6 +1,7 @@
 #include "sandslab_opt.hpp"
 #include "blackstone_opt.hpp"
 #include "driver.hpp"
+#include "wasm_backend.hpp"
 #include "driver_io.hpp"
 #include "embedding_internal.hpp"
 #include "interface.hpp"
@@ -112,6 +113,11 @@ struct Invocation {
     bool embedding() const { return !cli_output; }
 };
 
+bool wasm_target(std::string_view target)
+{
+    return target == "wasm32-unknown-unknown" || target == "wasm32";
+}
+
 constexpr std::string_view help_text = R"(Usage: cephyr [options] file...
 Compile C11 for an Archon target (default: x86_64-linux-gnu).
 
@@ -149,6 +155,8 @@ Compile C11 for an Archon target (default: x86_64-linux-gnu).
   --sysroot DIR             Set the target sysroot
   --stdlib MODE             cephyr, system, or none
   --target TRIPLE|auto      Select a Lua target or a supported native host target
+                            wasm32-unknown-unknown: freestanding Core WebAssembly
+                            (one C input; default a.wasm; -S writes WAT)
   --config FILE             Read FILE instead of ./Cephyr.toml
   --no-factir, --factir      Disable or enable verified FactIR (default: on)
   --blackstone, --no-blackstone  Toggle Blackstone MIR rewrite passes (default: on)
@@ -598,7 +606,7 @@ bool parse_options(std::size_t argc, const char *const *argv, bool embedding,
     if ((opts.stage == Stage::object || opts.stage == Stage::link) && opts.output == "-") {
         if (!embedding)
             diag.error("cephyr.option", "binary output to stdout is not supported");
-        else if (opts.stage == Stage::link && !opts.shared)
+        else if (opts.stage == Stage::link && !opts.shared && !wasm_target(opts.target))
             diag.error("cephyr.option", "capturing native output requires -c or -shared");
     }
     if (opts.shared && opts.static_link == true)
@@ -1496,6 +1504,94 @@ void resolve_target_environment(Config &config, Options &opts,
     opts.no_libraries = !config.environment.libraries;
 }
 
+bool compile_wasm(const Options &opts, const Config &config, Invocation &invocation,
+                  Diagnostics &diag, MoonstoneProfile *profile)
+{
+    if (opts.inputs.size() != 1 || (opts.inputs.front().language != Language::c &&
+                                    opts.inputs.front().language != Language::preprocessed)) {
+        diag.error("cephyr.wasm.input", "Wasm requires exactly one C or preprocessed C input");
+        return false;
+    }
+    if (opts.stage != Stage::link && opts.stage != Stage::assembly &&
+        opts.stage != Stage::preprocess && opts.stage != Stage::syntax && opts.stage != Stage::ast) {
+        diag.error("cephyr.wasm.stage",
+                   "Wasm supports final modules, -S WAT, -fsyntax-only, -E and --emit-ast; no relocatable objects or native IR");
+        return false;
+    }
+    if (opts.shared || opts.pic || opts.static_link == false || !opts.assembler_options.empty() || !opts.sysroot.empty() ||
+        (!opts.stdlib.empty() && opts.stdlib != "none") ||
+        opts.environment.mode == EnvironmentMode::hosted ||
+        !config.triple_script.empty() || !config.assembler.empty() || !config.linker.empty()) {
+        diag.error("cephyr.wasm.target", "Wasm is freestanding and does not use native tools, hosted headers, PIC or a sysroot");
+        return false;
+    }
+    if (invocation.request.sdk || !config.extensions.native.empty() ||
+        !config.extensions.load.empty() || !opts.extensions.empty() ||
+        !profile_name(opts, config).empty() || config.qml_profile ||
+        !opts.qml.passes.empty() || !opts.qml.files.empty() || opts.qml.fuel ||
+        !opts.qml.phase_fuel.empty() || !opts.factir_smtlib.empty() ||
+        !opts.factir_facts.empty() || opts.factir_enabled == true ||
+        opts.sandslab_enabled == true || opts.blackstone_enabled == true ||
+        opts.optimize_mir == true || config.moonstone ||
+        (!opts.optimization_level.empty() && opts.optimization_level != "-O0")) {
+        diag.error("cephyr.wasm.options", "native optimization, analysis and SDK extensions are not available for Wasm");
+        return false;
+    }
+    const auto &input = opts.inputs.front();
+    const auto name = input.unit ? input.name() : input.argument == "-" ? "<stdin>" : input.argument;
+    auto output = opts.output;
+    if (output.empty()) {
+        if (opts.stage == Stage::assembly) {
+            output = fs::path(input.argument).filename();
+            output = output == "-" ? fs::path("a.wat") : output.replace_extension(".wat");
+        } else {
+            output = opts.stage == Stage::link ? fs::path("a.wasm") : fs::path("-");
+        }
+    }
+    if (!opts.profile_output.empty() && opts.stage != Stage::syntax &&
+        (output == "-" ? opts.profile_output == "-" :
+                         opts.profile_output != "-" && same_file(output, opts.profile_output))) {
+        diag.error("cephyr.output", "Wasm output and profile output must be distinct");
+        return false;
+    }
+    auto source = measured(profile, "read_source", name, [&] { return read_input(input, invocation, diag); });
+    if (!source)
+        return false;
+    auto cpp = config.preprocess;
+    cpp.hosted = false;
+    cpp.plain_char_signed = true;
+    cpp.wchar_signed = true;
+    cpp.native_atomics = false;
+    for (const auto *macro : {"__CEPHYR__=1", "__wasm__=1", "__wasm32__=1",
+                              "__ILP32__=1", "__SIZEOF_INT__=4", "__SIZEOF_LONG__=4",
+                              "__SIZEOF_LONG_LONG__=8", "__SIZEOF_POINTER__=4"})
+        cpp.macros.emplace(cpp.macros.begin(), true, macro);
+    auto prep = measured(profile, "preprocess", name, [&] {
+        return input.language == Language::preprocessed ?
+            read_preprocessed(*source, name, diag) : preprocess(*source, name, cpp, diag);
+    });
+    if (!prep || diag.error_count())
+        return false;
+    prep->plain_char_signed = true;
+    prep->wchar_signed = true;
+    prep->wasm32 = true;
+    if (opts.stage == Stage::preprocess)
+        return publish_text(output, cpp.line_markers ? prep->output : prep->text, opts, invocation, diag);
+    auto parsed = measured(profile, "parse", name, [&] { return parse(*prep, diag); });
+    if (!parsed || diag.error_count())
+        return false;
+    if (opts.stage == Stage::ast) {
+        const auto text = syntax::emit(opts.ast_format, *parsed, *prep, diag);
+        return text && publish_text(output, *text, opts, invocation, diag);
+    }
+    if (opts.verbose)
+        diag.note("cephyr.target", "wasm32-unknown-unknown (freestanding integer profile)");
+    const auto result = measured(profile, "lower_wasm", name, [&] {
+        return detail::lower_wasm(parsed->root(), *prep, diag, opts.stage == Stage::assembly);
+    });
+    return result && (opts.stage == Stage::syntax || publish_text(output, *result, opts, invocation, diag));
+}
+
 bool compile(Options &opts, Invocation &invocation, SdkPipeline &request_sdk, Diagnostics &diag,
              MoonstoneProfile *profile)
 {
@@ -1505,6 +1601,8 @@ bool compile(Options &opts, Invocation &invocation, SdkPipeline &request_sdk, Di
     if (!loaded)
         return false;
     auto &config = *loaded;
+    if (config.target && wasm_target(*config.target))
+        return compile_wasm(opts, config, invocation, diag, profile);
     detail::MoonstoneAnalysis *analysis = nullptr;
 #ifdef CEPHYR_WITH_MOONSTONE_ANALYSIS
     std::optional<detail::MoonstoneAnalysis> analysis_storage;

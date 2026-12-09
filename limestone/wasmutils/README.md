@@ -123,11 +123,25 @@ build/wasmutils/wasm-disassemble --module input.wasm
 ```
 
 `--expression` and `--module` emit diagnostic listings, not WAT. Without a
-mode the CLI decodes a raw sequence without checking nesting. To refresh the
-checked-in inventory, download the dated W3C HTML linked above and run
-`python3 limestone/wasmutils/tools/generate_core_opcodes.py PATH_TO_HTML`.
-`--check` verifies it without writing. The normal build needs neither Python
-nor the spec download.
+mode the CLI decodes a raw sequence without checking nesting.
+
+CMake generates `WASM-Core-Opcodes.inc` in the build tree before compiling
+the opcode inventory. It uses Python 3.10+ and the local
+`tools/core2-opcodes.tsv` instruction index. The build never downloads the
+spec or reads a source-tree copy of the `.inc` file. Deleting the generated
+include or changing the index or generator makes the next build regenerate it.
+
+To refresh the index, save the pinned W3C HTML linked above and run,
+from the repository root:
+
+```sh
+python3 limestone/wasmutils/tools/generate_core2_opcodes.py --refresh-index PATH_TO_HTML
+```
+
+Add `--check` to verify the index without writing. An embedding CMake target
+that compiles `WASM-Core-Opcodes.cpp` directly should include
+`cmake/GenerateCoreOpcodes.cmake` and call
+`wasmutils_generate_core_opcodes(its_target)` in the target's CMake directory.
 
 ## ANSI C generation
 

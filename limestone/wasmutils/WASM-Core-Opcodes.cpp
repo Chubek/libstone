@@ -7,7 +7,7 @@ namespace limestone::wasmutils::core {
 namespace {
 
 constexpr OpcodeInfo inventory[] = {
-#include "WASM-Core-Opcodes.inc"
+#include <wasmutils-generated/WASM-Core-Opcodes.inc>
 };
 
 static_assert(std::size(inventory) == 437);

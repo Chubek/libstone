@@ -215,11 +215,11 @@ bool fits_literal(std::uint64_t value, const IntegerCandidate &candidate) {
 }
 
 std::vector<IntegerCandidate> literal_candidates(bool decimal,
-                                                 const LiteralSuffix &suffix) {
+                                                 const LiteralSuffix &suffix, bool wasm32) {
     const IntegerCandidate int_ = {32, true, int_rank};
     const IntegerCandidate uint_ = {32, false, int_rank};
-    const IntegerCandidate long_ = {64, true, long_rank};
-    const IntegerCandidate ulong_ = {64, false, long_rank};
+    const IntegerCandidate long_ = {wasm32 ? 32u : 64u, true, long_rank};
+    const IntegerCandidate ulong_ = {wasm32 ? 32u : 64u, false, long_rank};
     const IntegerCandidate long_long = {64, true, long_long_rank};
     const IntegerCandidate ulong_long = {64, false, long_long_rank};
 
@@ -302,7 +302,7 @@ std::optional<Constant> parse_integer_spelling(
                        "invalid integer literal suffix");
         return std::nullopt;
     }
-    for (const auto candidate : literal_candidates(decimal, *suffix)) {
+    for (const auto candidate : literal_candidates(decimal, *suffix, source.wasm32)) {
         if (fits_literal(value, candidate)) {
             CType type =
                 integer_type(candidate.bits, candidate.signed_, candidate.rank);
@@ -747,7 +747,8 @@ std::optional<CType> infer_integer_type(Node *node, const TypeContext &context,
     case cparser::NK_SIZEOF_EXPR:
     case cparser::NK_ALIGNOF_EXPR:
     case cparser::NK_OFFSETOF_EXPR:
-        return integer_type(64, false, long_rank);
+        return context.source.wasm32 ? integer_type(32, false, int_rank) :
+                                      integer_type(64, false, long_rank);
     default:
         return std::nullopt;
     }
@@ -1436,7 +1437,8 @@ CType read_type(Node *node, const TypeContext &context, bool allow_incomplete,
         return qualify_node(integer_type(1, false, bool_rank));
     case cparser::NK_INTEGRAL_TYPE: {
         auto *integer = static_cast<cparser::IntegralTypeASTNode *>(node);
-        const unsigned bytes = integer->getAlignment();
+        const unsigned bytes = source.wasm32 && integer->getRank() == long_rank ?
+                                   4u : integer->getAlignment();
         if (bytes == 0 || bytes > 8) {
             type_error(node, source, diagnostics,
                        "unsupported integer width in parser AST");
@@ -1462,6 +1464,10 @@ CType read_type(Node *node, const TypeContext &context, bool allow_incomplete,
         return qualify_node(type);
     }
     case cparser::NK_POINTER_TYPE: {
+        if (source.wasm32) {
+            type_error(node, source, diagnostics, "pointer declarators are outside the Wasm integer profile");
+            return {};
+        }
         auto *pointer = static_cast<cparser::PointerTypeASTNode *>(node);
         auto pointee_context = context;
         pointee_context.allow_vla = false; // VM pointer declarators are not supported.
@@ -2021,6 +2027,11 @@ CType layout_operand_type(Node *node, const TypeContext &context) {
     } else if (!alignment) {
         type = expression_type(operand, context);
     }
+    if (context.source.wasm32 && type.valid() && !type.integer()) {
+        constant_error(node, context.source, context.diagnostics,
+                       "Wasm only supports sizeof and _Alignof on integer types");
+        return {};
+    }
     if (type.denotes_bit_field) {
         constant_error(node, context.source, context.diagnostics, "sizeof cannot be applied to a bit-field");
         return {};
@@ -2035,14 +2046,22 @@ CType layout_operand_type(Node *node, const TypeContext &context) {
 }
 
 std::optional<Constant> layout_constant(Node *node, const TypeContext &context) {
-    if (node->getKind() == cparser::NK_OFFSETOF_EXPR)
+    if (node->getKind() == cparser::NK_OFFSETOF_EXPR) {
+        if (context.source.wasm32) {
+            constant_error(node, context.source, context.diagnostics,
+                           "Wasm does not yet support aggregate offsets");
+            return std::nullopt;
+        }
         return member_offset(node, context);
+    }
     const auto type = layout_operand_type(node, context);
     if (type.valid()) {
+        const auto size_type = context.source.wasm32 ? integer_type(32, false, int_rank) :
+                                                       integer_type(64, false, long_rank);
         if (node->getKind() == cparser::NK_ALIGNOF_EXPR)
-            return Constant{integer_type(64, false, long_rank), align_of(type)};
+            return Constant{size_type, align_of(type)};
         if (const auto size = size_of(type))
-            return Constant{integer_type(64, false, long_rank), *size};
+            return Constant{size_type, *size};
     }
     return std::nullopt;
 }

@@ -1005,6 +1005,12 @@ void lower_function_body(Function &function, Node *parameters, Node *body) {
             function.ret(abi_value(function, zero));
         } else if (result.kind == CType::Kind::void_) {
             function.ret();
+        } else if (function.unit.source.wasm32 && result.integer()) {
+            // C11 6.9.1p12: falling through is undefined only if the caller
+            // uses the result. Wasm still requires a value on normal return.
+            function.warn(body, "control reaches the end of a non-void function",
+                          "cephyr.return.fallthrough");
+            function.ret(function.constant(0, result));
         } else {
             function.warn(body,
                           "control reaches the end of a non-void function; "

@@ -458,3 +458,70 @@ they emit instructions (`CQO`/`IDIV`) that it does not support.
 - Each compilation obeys the native backend's MachineIR and frame limits.
   GNU driver extensions and later C standards are not emulated; run
   `cephyr --help` for supported flags.
+
+## WebAssembly
+
+The build generates the opcode table from the local wasmutils instruction
+index. It needs no network access or source-tree generated include.
+
+Cephyr can emit a finalized freestanding Core WebAssembly module directly
+through [Limestone wasmutils](../../limestone/wasmutils/README.md). Select
+`--target=wasm32-unknown-unknown` (or `--target=wasm32`). A single translation
+unit can export externally linked C functions; static helpers stay private.
+
+```sh
+printf '%s\n' 'int add(int a, int b) { return a + b; }' > add.c
+cephyr --target=wasm32-unknown-unknown add.c -o add.wasm
+cephyr --target=wasm32-unknown-unknown -S add.c -o add.wat
+node -e 'const m=new WebAssembly.Module(require("fs").readFileSync("add.wasm")); console.log(new WebAssembly.Instance(m).exports.add(20,22))'
+```
+
+This initial integer profile uses ILP32 for C integer types (`int` and
+`long` are 32-bit, `long long` is 64-bit). It supports automatic integer
+locals, fixed-signature functions (including direct calls and recursion),
+returns, C integer conversions and operations, and lowered branches/loops.
+Function arguments/results use Wasm `i32` up to 32 bits and `i64` above
+that (JavaScript `BigInt`). The driver defaults to `a.wasm`. `-S` uses the
+standard WAT printer; `-E`, `--emit-ast`, `-fsyntax-only`, and explicit
+include paths are available. No standard headers are added automatically.
+For binary capture from the embedding API, explicitly specify the Wasm
+target and `-o -`. The CLI expects a binary output file.
+
+The frontend lowers to Cephyr's typed control flow. The backend maps
+automatic nonescaping scalar slots to Wasm locals, translates CFG edges
+and parallel block-argument copies into a structured dispatcher, and
+validates before publishing. The native Archon/ELF pipeline is unchanged.
+There are no imports, start function, relocatable objects, cross-TU linking,
+WASI, libc, explicit pointers/linear memory, aggregates, global storage,
+floating-point, native plugins, or native optimization passes in this
+profile. Unsupported features are errors, never native fallbacks.
+
+A build intended for Wasm can set `-DCEPHYR_BUILD_NATIVE_RUNTIMES=OFF` to skip
+building native Linux CRT/libc archives and avoid the native cross-compilers.
+The ordinary default is still ON. This option does not turn off the
+existing native machine-code backends. Run the focused regression with
+`ctest --test-dir BUILD -R '^cephyr[.]wasm$' --output-on-failure`; it checks
+execution as well when CMake finds Node.
+
+### Freestanding C11 headers for Wasm
+
+No standard headers are added automatically on the Wasm target. A separate,
+header-only freestanding C11 set sized for the wasm32 **ILP32** model lives in
+[`stdlib/wasm`](stdlib/wasm/README.md); opt in by adding its `include/`
+directory with `-I` (explicit include paths are supported by the Wasm driver):
+
+```sh
+cephyr --target=wasm32 \
+  -I cornerstone/Cephyr/stdlib/wasm/include \
+  program.c -o program.wasm
+```
+
+For an installed compiler, point `-I` at the installed `stdlib/wasm/include`
+directory. These headers describe 32-bit `long`, `size_t`, `int32_t`, and
+`uint32_t`, and 64-bit `int64_t`/`uint64_t`; they are distinct from the bundled
+LP64 Linux headers and must not be used for the native targets. Only the
+integer typedef/limit facilities are usable: the Wasm profile still has no
+imports, libc, or pointers/linear memory. The `cephyr.wasm` CTest above checks
+header inclusion and target-correct ILP32 typedefs/limits, with Node runtime
+assertions when Node is available, and skips those checks when the header set
+is absent.

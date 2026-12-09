@@ -55,6 +55,8 @@ struct Preprocessed {
     std::string file;
     // Target property for semantic analysis, independent of user CPP macros.
     bool plain_char_signed = false;
+    // The freestanding WebAssembly integer profile uses ILP32, not Linux LP64.
+    bool wasm32 = false;
     // Set by the driver only for reviewed hardware floating-point ABI routes.
     bool native_scalar_fp = false;
     bool native_vla = false; // native provider supports dynamic stack frames

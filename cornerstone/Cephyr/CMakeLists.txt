@@ -213,6 +213,15 @@ set_target_properties(cephyr_literal_parser PROPERTIES POSITION_INDEPENDENT_CODE
 target_compile_definitions(cephyr_literal_parser PRIVATE CEPHYR_LITERAL_PARSER=1)
 target_link_libraries(cephyr_compiler PRIVATE cephyr_literal_parser)
 add_library(Cephyr::Cephyr ALIAS cephyr_compiler)
+# Use Limestone's in-process codec, validator, and WAT printer, without
+# pulling the entire Limestone project into a standalone Cephyr build.
+set(cephyr_wasmutils "${cephyr_repo}/limestone/wasmutils")
+target_sources(cephyr_compiler PRIVATE src/wasm_backend.cpp
+  "${cephyr_wasmutils}/WASM-Core.cpp" "${cephyr_wasmutils}/WASM-Core-Opcodes.cpp"
+  "${cephyr_wasmutils}/WASM-Module.cpp" "${cephyr_wasmutils}/WASM-Validate.cpp"
+  "${cephyr_wasmutils}/WASM-Binutils.cpp" "${cephyr_wasmutils}/WAT-Print.cpp")
+include("${cephyr_wasmutils}/cmake/GenerateCoreOpcodes.cmake")
+wasmutils_generate_core_opcodes(cephyr_compiler)
 target_sources(cephyr_compiler PRIVATE src/sandslab_opt.cpp "${CMAKE_CURRENT_BINARY_DIR}/sandslab_catalog.hpp")
 target_include_directories(cephyr_compiler PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
 target_link_libraries(cephyr_compiler PRIVATE Sandstone::sandslab)
@@ -399,6 +408,15 @@ install(FILES examples/sdk_desugar.c DESTINATION "${cephyr_data_dir}/examples")
 if(CEPHYR_BUILD_TESTS)
   add_test(NAME cephyr.sandslab COMMAND "${Python3_EXECUTABLE}" -B
     "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sandslab.py" "$<TARGET_FILE:cephyr>")
+  find_program(CEPHYR_NODE NAMES node nodejs)
+  set(cephyr_wasm_node_args)
+  if(CEPHYR_NODE)
+    list(APPEND cephyr_wasm_node_args --node "${CEPHYR_NODE}")
+  endif()
+  add_test(NAME cephyr.wasm
+    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_backend.py"
+      "$<TARGET_FILE:cephyr>" --library "$<TARGET_FILE:cephyr_compiler>"
+      --headers "${CMAKE_CURRENT_SOURCE_DIR}/stdlib/wasm/include" ${cephyr_wasm_node_args})
   add_executable(cephyr-diagnostics-test tests/diagnostics.cpp)
   target_link_libraries(cephyr-diagnostics-test PRIVATE cephyr_diagnostics)
   add_test(NAME cephyr.diagnostics COMMAND cephyr-diagnostics-test)
