@@ -1,15 +1,51 @@
 #include "HoleTypes.hpp"
+
+#include <cstddef>
+#include <optional>
+#include <span>
+#include <vector>
+
 using namespace libstone::firestone::synth;
+using namespace libstone::firestone::synth::grammar;
+
+namespace {
+struct TypeOf {
+    int operator()(int) const noexcept { return 0; }
+};
+struct TypeEqual {
+    bool operator()(int a, int b) const noexcept { return a == b; }
+};
+} // namespace
+
 int main() {
-    Grammar g({Sort::Int});
-    auto a = g.add_hole("A", Sort::Int), b = g.add_hole("B", Sort::Int);
-    auto x = Expr::input(0, Sort::Int), c = Expr::literal(std::int64_t{1});
-    g.add_leaf(a, x);
-    g.add_leaf(b, c);
-    g.add_rule(a, Op::Add, {a, b});
-    if (!derives(g, a, Expr::apply(Op::Add, {x, c})) ||
-        derives(g, a, Expr::apply(Op::Add, {c, x})) || derives(g, b, x)) return 1;
-    try { g.add_rule(a, Op::Lt, {a, b}); }
-    catch (const std::invalid_argument&) { return 0; }
-    return 2;
+    Grammar<int, int, TypeOf, TypeEqual> grammar(TypeOf{}, TypeEqual{}, 3);
+    const auto a = grammar.add_hole(0);
+    const auto b = grammar.add_hole(0);
+    const auto c = grammar.add_hole(0);
+    auto build = [](std::span<const int> children) -> int {
+        return children.empty() ? 0 : children.front();
+    };
+    grammar.add_production(a, {}, [](int value) -> std::optional<std::vector<int>> {
+        return value == 1 ? std::optional<std::vector<int>>{std::vector<int>{}}
+                          : std::nullopt;
+    }, build);
+    grammar.add_production(b, {}, [](int value) -> std::optional<std::vector<int>> {
+        return value == 2 ? std::optional<std::vector<int>>{std::vector<int>{}}
+                          : std::nullopt;
+    }, build);
+    grammar.add_production(c, {a, b}, [](int value) -> std::optional<std::vector<int>> {
+        return value == 3 ? std::optional<std::vector<int>>{std::vector<int>{1, 2}}
+                          : std::nullopt;
+    }, build);
+
+    const auto root = derives(grammar, c, 3, 2);
+    const auto leaf = derives(grammar, a, 1, 1);
+    const auto wrong = derives(grammar, a, 2, 1);
+    const auto too_shallow = derives(grammar, c, 3, 0);
+    return root.status == Verification::Accepted &&
+           leaf.status == Verification::Accepted &&
+           wrong.status == Verification::Refuted &&
+           too_shallow.status == Verification::Refuted &&
+           grammar.productions(c).size() == 1 &&
+           grammar.hole_count() == 3 ? 0 : 1;
 }

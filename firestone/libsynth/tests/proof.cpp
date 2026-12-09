@@ -1,15 +1,35 @@
 #include "ProofExtraction.hpp"
+
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
 using namespace libstone::firestone::synth;
+using namespace libstone::firestone::synth::proof;
+
 int main() {
-    Grammar g({Sort::Int});
-    auto a = g.add_hole("A", Sort::Int), b = g.add_hole("B", Sort::Int);
-    auto x = Expr::input(0, Sort::Int), c = Expr::literal(std::int64_t{1});
-    g.add_leaf(a,x); g.add_leaf(b,c); g.add_rule(a,Op::Add,{a,b});
-    auto t = Expr::apply(Op::Add,{x,c});
-    auto p = extract_derivation(g,a,t);
-    if (!p || !check_derivation(g,a,t,p) || extract_derivation(g,b,t)) return 1;
-    auto fake = std::make_shared<DerivationProof>(DerivationProof{a, 500, p->premises});
-    if (check_derivation(g,a,t,fake)) return 2;
-    auto swapped = Expr::apply(Op::Add,{c,x});
-    return check_derivation(g,a,swapped,p) ? 3 : 0;
+    const std::vector<int> steps{1, 2, 3};
+    const std::span<const int> view(steps.data(), steps.size());
+    const auto budget = Budget::bounded(10, 10, 8, 10, 0);
+    auto apply = [](int state, int step) -> std::optional<int> {
+        return step < 0 ? std::nullopt : std::optional<int>{state + step};
+    };
+    auto serialize = [](int step) { return std::to_string(step); };
+
+    const auto replayed = replay(0, view, apply, budget);
+    if (replayed.status != Verification::Accepted || !replayed.witness ||
+        *replayed.witness != 6 || replayed.evidence != Evidence::CheckedCertificate)
+        return 1;
+
+    const auto certificate = certify("steps", "replay", "sum", 0, view,
+                                     apply, serialize, budget);
+    if (certificate.status != Verification::Accepted || !certificate.witness ||
+        certificate.witness->payload.empty() ||
+        certificate.witness->checker != "replay") return 2;
+
+    const std::vector<int> bad{1, -1};
+    const auto rejected = replay(0, std::span<const int>(bad.data(), bad.size()),
+                                 apply, budget);
+    return rejected.status == Verification::Refuted ? 0 : 3;
 }

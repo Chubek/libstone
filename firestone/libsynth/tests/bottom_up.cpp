@@ -1,18 +1,43 @@
 #include "BottomUpEnumeration.hpp"
+
+#include <cstddef>
+#include <functional>
+#include <span>
+#include <vector>
+
 using namespace libstone::firestone::synth;
+using namespace libstone::firestone::synth::enumeration;
+
+namespace {
+struct Hash {
+    std::size_t operator()(int value) const noexcept {
+        return std::hash<int>{}(value);
+    }
+};
+struct Equal {
+    bool operator()(int a, int b) const noexcept { return a == b; }
+};
+} // namespace
+
 int main() {
-    Grammar g({Sort::Int});
-    auto n = g.add_hole("N", Sort::Int);
-    g.add_leaf(n, Expr::literal(std::int64_t{1}));
-    g.add_leaf(n, Expr::input(0, Sort::Int));
-    g.add_leaf(n, Expr::input(0, Sort::Int));
-    g.add_rule(n, Op::Add, {n, n});
-    std::vector<std::string> got;
-    auto result = enumerate_bottom_up(g, n, {3, 1000, 100}, [&](const Term& t) {
-        got.push_back(term_text(t)); return false;
-    });
-    if (got != std::vector<std::string>{"1", "i0", "(+ 1 1)", "(+ 1 i0)", "(+ i0 1)", "(+ i0 i0)"} ||
-        result.status != SearchStatus::Exhausted || result.retained != 6) return 1;
-    return enumerate_bottom_up(g, n, {5, 1, 100}, [](const Term&) { return false; }).status ==
-           SearchStatus::Limit ? 0 : 2;
+    const std::vector<int> seeds{0};
+    const std::span<const int> seed_view(seeds.data(), seeds.size());
+    auto cost = [](int) noexcept { return std::size_t{1}; };
+    auto expand = [](int value) -> std::vector<int> {
+        return value < 2 ? std::vector<int>{value + 1} : std::vector<int>{};
+    };
+    auto accept = [](int value) noexcept { return value == 2; };
+    const auto budget = Budget::bounded(10, 10, 2, 10, 0);
+
+    const auto found = first(seed_view, cost, expand, accept, budget, Hash{}, Equal{});
+    if (found.status != SearchStatus::Found || !found.candidate ||
+        *found.candidate != 2) return 1;
+
+    const auto collected = collect(seed_view, cost, expand, budget, Hash{}, Equal{});
+    if (collected.status != SearchStatus::Exhausted || !collected.candidate ||
+        collected.candidate->size() != 3 || collected.candidate->back() != 2) return 2;
+
+    const auto limited = first(seed_view, cost, expand, accept,
+                               Budget::bounded(0, 0, 0, 0, 0), Hash{}, Equal{});
+    return limited.status == SearchStatus::Limit ? 0 : 3;
 }

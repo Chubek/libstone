@@ -1,25 +1,41 @@
 #include "AttributeGrammar.hpp"
+
+#include <cstddef>
+#include <span>
+#include <vector>
+
 using namespace libstone::firestone::synth;
+using namespace libstone::firestone::synth::attributes;
+
+namespace {
+struct Node {
+    int value;
+    std::vector<Node> children;
+};
+} // namespace
+
 int main() {
-    auto x = Expr::input(2, Sort::Int);
-    auto t = Expr::apply(Op::Add, {x, x});
-    AttributeGrammar<int, int> equations{
-        [](const Expr&, const int& context, std::size_t slot, std::span<const int> left) {
-            return slot == 0 ? context + 1 : left[0] + 10;
-        },
-        [](const Expr& e, const int& context, std::span<const int> children) {
-            return e.op() == Op::Input ? context : 100 * children[0] + children[1];
-        }};
-    if (evaluate_attributes(equations, t, 3) != 414) return 1;
-    auto a = structural_attributes(t);
-    if (a.nodes != 3 || a.longest_path != 2 || a.max_input_extent != 3 ||
-        a.max_absolute_depth != 1) return 2;
-    AttributeGrammar<bool, bool> flags{
-        [](const Expr&, const bool& parent, std::size_t slot, std::span<const bool> left) {
-            return slot == 0 ? parent : !left[0];
-        },
-        [](const Expr&, const bool& inherited, std::span<const bool> children) {
-            return children.empty() ? inherited : children[0] && !children[1];
-        }};
-    return evaluate_attributes(flags, t, true) && !evaluate_attributes(flags, t, false) ? 0 : 3;
+    const Node root{1, {Node{2, {}}, Node{3, {}}}};
+    auto children = [](const Node& node) { return node.children; };
+    auto inherit = [](const Node&, int parent, std::size_t,
+                      std::span<const int> left) {
+        return parent + (left.empty() ? 0 : left.back());
+    };
+    auto synthesize = [](const Node& node, int inherited,
+                         std::span<const int> descendants) {
+        int result = inherited + node.value;
+        for (const auto value : descendants) result += value;
+        return result;
+    };
+
+    const auto evaluated = evaluate<Node, int, int>(root, 0, children, inherit,
+                                                     synthesize,
+                                                     Budget::bounded(20, 20, 8, 20, 0));
+    if (evaluated.status != SearchStatus::Found || !evaluated.candidate ||
+        *evaluated.candidate != 6) return 1;
+
+    const auto limited = evaluate<Node, int, int>(root, 0, children, inherit,
+                                                   synthesize,
+                                                   Budget::bounded(0, 0, 0, 0, 0));
+    return limited.status == SearchStatus::Limit ? 0 : 2;
 }

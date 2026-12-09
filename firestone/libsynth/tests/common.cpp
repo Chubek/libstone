@@ -1,24 +1,42 @@
-#include "Common.hpp"
-#include <iostream>
+#include "common.hpp"
+
+#include <cstddef>
+#include <functional>
+#include <optional>
+
 using namespace libstone::firestone::synth;
+
+namespace {
+struct Value { int number; };
+struct Hash {
+    std::size_t operator()(const Value& value) const noexcept {
+        return std::hash<int>{}(value.number);
+    }
+};
+struct Equal {
+    bool operator()(const Value& a, const Value& b) const noexcept {
+        return a.number == b.number;
+    }
+};
+} // namespace
+
 int main() {
-    auto x = Expr::input(0, Sort::Int);
-    auto max = Expr::literal(std::numeric_limits<std::int64_t>::max());
-    auto min = Expr::literal(std::numeric_limits<std::int64_t>::min());
-    auto one = Expr::literal(std::int64_t{1});
-    auto neg = Expr::literal(std::int64_t{-1});
-    auto over = Expr::apply(Op::Add, {max, one});
-    if (evaluate(over, {}) || evaluate(Expr::apply(Op::Sub, {min, one}), {}) ||
-        evaluate(Expr::apply(Op::Mul, {min, neg}), {})) return 1;
-    auto t = Expr::apply(Op::Ite, {Expr::literal(false), over, x});
-    if (!agrees(t, {{std::int64_t{21}}, std::int64_t{21}}) ||
-        t->size() != 6 || !well_typed(t, Signature{Sort::Int}) ||
-        well_typed(t, Signature{Sort::Bool}) || evaluate(t, Inputs{true}) ||
-        term_text(t) != "(ite false (+ 9223372036854775807 1) i0)") return 2;
-    Expr copy(*t);
-    Expr initialized_from_rvalue(std::move(copy));
-    if (copy.args().size() != 3 || initialized_from_rvalue.args().size() != 3) return 4;
-    try { (void)Expr::apply(Op::Add, {x, Expr::literal(false)}); }
-    catch (const std::invalid_argument&) { return 0; }
-    return 3;
+    auto meter = make_meter(Budget::bounded(2, 2, 2, 2, 0));
+    if (!meter.consume(Tick::Step, 1) || !meter.consume(Tick::Candidate, 2)) return 1;
+    if (meter.consume(Tick::Work, 3) || meter.status() != SearchStatus::Limit) return 2;
+
+    CandidateSet<Value, Hash, Equal> values(Hash{}, Equal{});
+    if (!values.insert(Value{1}) || values.insert(Value{1}) ||
+        !values.contains(Value{1}) || values.size() != 1) return 3;
+
+    if (status_name(SearchStatus::Limit) != "limit" ||
+        evidence_name(Evidence::Bounded) != "bounded" ||
+        combine_search(SearchStatus::Found, SearchStatus::Limit) != SearchStatus::Limit)
+        return 4;
+
+    const auto partial = make_outcome(meter, std::optional<int>{7},
+                                      Evidence::Bounded, "partial");
+    const auto empty = make_empty_outcome<int>(meter, Evidence::None, "empty");
+    return partial.status == SearchStatus::Limit && partial.candidate &&
+           *partial.candidate == 7 && !empty.candidate ? 0 : 5;
 }

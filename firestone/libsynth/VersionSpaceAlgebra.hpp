@@ -1,114 +1,105 @@
 #ifndef FIRESTONE_LIBSYNTH_VERSION_SPACE_ALGEBRA_HPP
 #define FIRESTONE_LIBSYNTH_VERSION_SPACE_ALGEBRA_HPP
-#include "BottomUpEnumeration.hpp"
-#include <map>
 
-namespace libstone::firestone::synth {
+// Materialized finite candidate spaces. Identity, membership and construction
+// are caller-owned; a bounded join may return a partial space under Limit.
 
-// An exact, explicitly materialized finite version space. Equality is
-// syntactic; observation filters are applied only to the requested space.
-class VersionSpace {
-    Signature sig_;
-    Sort sort_;
-    std::map<std::string, Term> terms_;
-    void compatible(const VersionSpace& other) const {
-        if (sig_ != other.sig_ || sort_ != other.sort_)
-            throw std::invalid_argument("incompatible version spaces");
-    }
+#include "common.hpp"
+
+#include <cstddef>
+#include <optional>
+#include <span>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+namespace libstone::firestone::synth::vsa {
+
+template<class Candidate, class Hash, class Equal>
+class Space {
+    Hash hash_;
+    Equal equal_;
+    std::vector<Candidate> elements_;
+    std::unordered_set<Candidate, Hash, Equal> set_;
+
 public:
-    VersionSpace(Signature sig, Sort sort) : sig_(std::move(sig)), sort_(sort) {
-        if (!valid_sort(sort_) || !std::all_of(sig_.begin(), sig_.end(), valid_sort))
-            throw std::invalid_argument("invalid version space signature");
+    Space(Hash hash, Equal equal)
+        : hash_(std::move(hash)), equal_(std::move(equal)),
+          set_(0, hash_, equal_) {}
+
+    bool insert(const Candidate& candidate) {
+        if (!set_.insert(candidate).second) return false;
+        elements_.push_back(candidate);
+        return true;
     }
-    const Signature& signature() const noexcept { return sig_; }
-    Sort sort() const noexcept { return sort_; }
-    const std::map<std::string, Term>& terms() const noexcept { return terms_; }
-    bool insert(Term t) {
-        if (!t || t->sort() != sort_ || !well_typed(t, sig_))
-            throw std::invalid_argument("invalid version space member");
-        auto key = term_text(t);
-        return terms_.emplace(std::move(key), std::move(t)).second;
+    bool contains(const Candidate& candidate) const {
+        return set_.find(candidate) != set_.end();
     }
-    VersionSpace unite(const VersionSpace& other) const {
-        compatible(other);
-        auto result = *this;
-        result.terms_.insert(other.terms_.begin(), other.terms_.end());
+    std::size_t size() const noexcept { return elements_.size(); }
+    const std::vector<Candidate>& elements() const noexcept { return elements_; }
+
+    Space unite(const Space& other) const {
+        Space result(hash_, equal_);
+        for (const auto& element : elements_) result.insert(element);
+        for (const auto& element : other.elements_) result.insert(element);
         return result;
     }
-    VersionSpace intersect(const VersionSpace& other) const {
-        compatible(other);
-        VersionSpace result(sig_, sort_);
-        for (const auto& [key, t] : terms_)
-            if (other.terms_.contains(key)) result.terms_.emplace(key, t);
+    Space intersect(const Space& other) const {
+        Space result(hash_, equal_);
+        for (const auto& element : elements_)
+            if (other.contains(element)) result.insert(element);
         return result;
     }
-    VersionSpace subtract(const VersionSpace& other) const {
-        compatible(other);
-        VersionSpace result(sig_, sort_);
-        for (const auto& [key, t] : terms_)
-            if (!other.terms_.contains(key)) result.terms_.emplace(key, t);
+    Space subtract(const Space& other) const {
+        Space result(hash_, equal_);
+        for (const auto& element : elements_)
+            if (!other.contains(element)) result.insert(element);
         return result;
     }
-    VersionSpace observe(std::span<const Example> rows) const {
-        for (const auto& e : rows)
-            if (!conforms(e.inputs, sig_) || sort_of(e.output) != sort_)
-                throw std::invalid_argument("invalid version space observation");
-        VersionSpace result(sig_, sort_);
-        for (const auto& [key, t] : terms_)
-            if (std::all_of(rows.begin(), rows.end(), [&](const auto& e){ return agrees(t, e); }))
-                result.terms_.emplace(key, t);
+    template<class Predicate>
+    Space filter(Predicate predicate) const {
+        Space result(hash_, equal_);
+        for (const auto& element : elements_)
+            if (predicate(element)) result.insert(element);
         return result;
     }
 };
 
-struct VersionSpaceResult {
-    VersionSpace space;
-    EnumerationReport report; // Limit may leave a partial space.
-};
+template<class Candidate, class Hash, class Equal, class Build>
+Outcome<Space<Candidate, Hash, Equal>>
+join(std::span<const Space<Candidate, Hash, Equal>> operands, Build build,
+     Budget budget, Hash hash, Equal equal) {
+    auto meter = make_meter(budget);
+    Space<Candidate, Hash, Equal> result(hash, equal);
+    std::vector<Candidate> chosen;
 
-inline VersionSpaceResult enumerate_space(const Grammar& g, HoleId root, SearchBudget budget = {}) {
-    VersionSpace out(g.signature(), g.hole(root).sort);
-    auto report = enumerate_bottom_up(g, root, budget, [&](const Term& t){ out.insert(t); return false; });
-    return {std::move(out), report};
-}
-
-// Join constructs every well-typed application of op over the argument spaces
-// within max_size. It returns an explicit Limit rather than silently truncating.
-inline VersionSpaceResult join_spaces(Op op, std::span<const VersionSpace> args,
-                                      SearchBudget budget = {}) {
-    detail::validate_budget(budget);
-    if (args.empty() || args.size() > Expr::max_arity) throw std::invalid_argument("invalid join arity");
-    Signature sorts;
-    for (const auto& a : args) {
-        if (a.signature() != args.front().signature()) throw std::invalid_argument("join signature mismatch");
-        sorts.push_back(a.sort());
-    }
-    const auto sort = result_sort(op, sorts);
-    if (!sort) throw std::invalid_argument("ill-typed version space join");
-    VersionSpace out(args.front().signature(), *sort);
-    detail::SearchMeter meter{budget, {}};
-    std::vector<Term> chosen;
-    auto visit = [&](auto&& recurse, std::size_t n) -> bool {
-        if (!meter.tick()) return false;
-        if (chosen.size() == args.size()) {
-            if (!meter.retain()) return false;
-            out.insert(Expr::apply(op, chosen));
+    auto product = [&](auto&& self, std::size_t index) -> bool {
+        if (!meter.consume(Tick::Step, 1)) return false;
+        if (index == operands.size()) {
+            if (!meter.consume(Tick::Work, 1)) return false;
+            auto candidate = build(std::span<const Candidate>(chosen.data(), chosen.size()));
+            if (candidate) {
+                if (!meter.consume(Tick::Candidate, 1)) return false;
+                result.insert(*candidate);
+            }
             return true;
         }
-        for (const auto& [key, t] : args[chosen.size()].terms()) {
-            (void)key;
-            if (!meter.tick()) return false;
-            if (t->size() > budget.max_size - n || t->depth() == Expr::max_depth) continue;
-            chosen.push_back(t);
-            const auto ok = recurse(recurse, n + t->size());
+        if (operands[index].size() == 0) return true;
+        for (const auto& element : operands[index].elements()) {
+            chosen.push_back(element);
+            const bool ok = self(self, index + 1);
             chosen.pop_back();
             if (!ok) return false;
         }
         return true;
     };
-    if (budget.max_size) visit(visit, 1);
-    return {std::move(out), meter.report};
+
+    const bool complete = product(product, 0);
+    return Outcome<Space<Candidate, Hash, Equal>>{
+        meter.status(), std::optional<Space<Candidate, Hash, Equal>>{std::move(result)},
+        meter.trace(), Evidence::Bounded,
+        complete ? "finite join completed" : "join stopped at explicit budget"};
 }
 
-} // namespace libstone::firestone::synth
-#endif
+} // namespace libstone::firestone::synth::vsa
+#endif // FIRESTONE_LIBSYNTH_VERSION_SPACE_ALGEBRA_HPP

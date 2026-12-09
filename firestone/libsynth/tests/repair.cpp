@@ -1,23 +1,44 @@
 #include "ProgramRepair.hpp"
+
+#include <cstddef>
+#include <functional>
+#include <optional>
+#include <span>
+#include <vector>
+
 using namespace libstone::firestone::synth;
+using namespace libstone::firestone::synth::repair;
+
+namespace {
+struct Hash {
+    std::size_t operator()(int value) const noexcept {
+        return std::hash<int>{}(value);
+    }
+};
+struct Equal {
+    bool operator()(int a, int b) const noexcept { return a == b; }
+};
+} // namespace
+
 int main() {
-    Grammar g({Sort::Int});
-    auto constants = g.add_hole("K", Sort::Int);
-    auto zero = Expr::literal(std::int64_t{0}), one = Expr::literal(std::int64_t{1});
-    auto two = Expr::literal(std::int64_t{2}), input = Expr::input(0, Sort::Int);
-    g.add_leaf(constants,zero); g.add_leaf(constants,one); g.add_leaf(constants,two);
-    auto original = Expr::apply(Op::Add,{input,two});
-    std::vector<Example> tests{{{std::int64_t{2}},std::int64_t{3}},{{std::int64_t{-1}},std::int64_t{0}}};
-    std::vector<RepairSite> sites{{{1},constants},{{},constants}};
-    auto r = repair_program(g, original, sites, tests);
-    if (r.status != SearchStatus::Found || r.cost != 1 || r.edited != TermPath{1} ||
-        term_text(r.term) != "(+ i0 1)" || term_text(original) != "(+ i0 2)") return 1;
-    auto p = repair_program(g, original, sites, tests, {1, 100, 2});
-    if (p.status != SearchStatus::Limit || !agrees_all(p.term, tests)) return 2;
-    auto same = repair_program(g,r.term,sites,tests);
-    if (same.status != SearchStatus::Found || same.edited || same.work) return 3;
-    auto typed = repair_program(g, original, sites, tests, {}, Strategy::TypeDirected);
-    if (typed.status != SearchStatus::Found || typed.edited != r.edited ||
-        term_text(typed.term) != term_text(r.term)) return 4;
-    return 0;
+    const int original = 1;
+    const std::vector<int> patches{0, 1, 2};
+    auto apply = [](int value, int patch) -> std::optional<int> {
+        return value + patch;
+    };
+    auto validate = [](int value) noexcept {
+        return value == 3 ? Verification::Accepted : Verification::Refuted;
+    };
+    auto cost = [](int) noexcept { return std::size_t{1}; };
+
+    const auto repaired = first<int, int>(original,
+        std::span<const int>(patches.data(), patches.size()), apply, validate, cost,
+        Budget::bounded(20, 20, 2, 20, 0), Hash{}, Equal{});
+    if (repaired.status != SearchStatus::Found || !repaired.candidate ||
+        *repaired.candidate != 3 || original != 1) return 1;
+
+    const auto limited = first<int, int>(original,
+        std::span<const int>(patches.data(), patches.size()), apply, validate, cost,
+        Budget::bounded(0, 0, 0, 0, 0), Hash{}, Equal{});
+    return limited.status == SearchStatus::Limit ? 0 : 2;
 }

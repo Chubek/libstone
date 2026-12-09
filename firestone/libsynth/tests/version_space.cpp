@@ -1,26 +1,50 @@
 #include "VersionSpaceAlgebra.hpp"
-#include <array>
-using namespace libstone::firestone::synth;
-int main() {
-    Signature sig{Sort::Int};
-    VersionSpace a(sig, Sort::Int), b(sig, Sort::Int);
-    auto x = Expr::input(0, Sort::Int), one = Expr::literal(std::int64_t{1});
-    a.insert(x); a.insert(one); b.insert(x);
-    if (a.unite(b).terms().size() != 2 || a.intersect(b).terms().size() != 1) return 1;
-    auto remaining = a.subtract(b);
-    if (remaining.terms().size() != 1 || !remaining.terms().contains("1") ||
-        !b.subtract(a).terms().empty()) return 4;
-    auto join = join_spaces(Op::Add, std::array{a,b});
-    std::vector<Example> rows{{{std::int64_t{5}}, std::int64_t{6}}};
-    if (join.report.status != SearchStatus::Exhausted || join.space.terms().size() != 2 ||
-        !join.space.observe(rows).terms().contains("(+ 1 i0)")) return 2;
-    auto limited = join_spaces(Op::Add, std::array{a,b}, {3, 100, 1});
-    if (limited.report.status != SearchStatus::Limit || limited.space.terms().size() != 1) return 3;
 
-    VersionSpace booleans({}, Sort::Bool);
-    auto deep = Expr::literal(true);
-    while (deep->depth() < Expr::max_depth) deep = Expr::apply(Op::Not, {deep});
-    booleans.insert(deep);
-    auto too_deep = join_spaces(Op::Not, std::array{booleans}, {Expr::max_depth + 1, 100, 10});
-    return too_deep.report.status == SearchStatus::Exhausted && too_deep.space.terms().empty() ? 0 : 5;
+#include <array>
+#include <cstddef>
+#include <functional>
+#include <optional>
+#include <span>
+#include <vector>
+
+using namespace libstone::firestone::synth;
+using namespace libstone::firestone::synth::vsa;
+
+namespace {
+struct Hash {
+    std::size_t operator()(int value) const noexcept {
+        return std::hash<int>{}(value);
+    }
+};
+struct Equal {
+    bool operator()(int a, int b) const noexcept { return a == b; }
+};
+using IntSpace = vsa::Space<int, Hash, Equal>;
+} // namespace
+
+int main() {
+    IntSpace a(Hash{}, Equal{}), b(Hash{}, Equal{});
+    a.insert(1); a.insert(2);
+    b.insert(2); b.insert(3);
+    if (a.unite(b).size() != 3 || a.intersect(b).size() != 1 ||
+        a.subtract(b).size() != 1) return 1;
+    if (a.filter([](int value) { return value == 2; }).size() != 1) return 2;
+
+    std::array<IntSpace, 2> operands{a, IntSpace(Hash{}, Equal{})};
+    operands[1].insert(10); operands[1].insert(20);
+    auto build = [](std::span<const int> values) -> std::optional<int> {
+        int sum = 0;
+        for (const auto value : values) sum += value;
+        return sum;
+    };
+    const auto joined = join<int, Hash, Equal>(
+        std::span<const IntSpace>(operands.data(), operands.size()), build,
+        Budget::bounded(50, 50, 4, 50, 0), Hash{}, Equal{});
+    if (joined.status != SearchStatus::Exhausted || !joined.candidate ||
+        joined.candidate->size() != 4) return 3;
+
+    const auto limited = join<int, Hash, Equal>(
+        std::span<const IntSpace>(operands.data(), operands.size()), build,
+        Budget::bounded(1, 1, 1, 1, 0), Hash{}, Equal{});
+    return limited.status == SearchStatus::Limit ? 0 : 4;
 }

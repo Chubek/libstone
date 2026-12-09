@@ -1,87 +1,73 @@
 #ifndef FIRESTONE_LIBSYNTH_PROGRAM_REPAIR_HPP
 #define FIRESTONE_LIBSYNTH_PROGRAM_REPAIR_HPP
-#include "InductiveSynth.hpp"
-#include <tuple>
 
-namespace libstone::firestone::synth {
+// Bounded lowest-cost patch selection. Sites, patches, validation, cost and
+// candidate identity are caller-owned; the original candidate is never changed.
 
-using TermPath = std::vector<std::size_t>;
-struct RepairSite { TermPath path; HoleId replacements; };
-struct RepairResult {
-    SearchStatus status = SearchStatus::Exhausted;
-    Term term; // Under Limit, a non-null term is a valid but not necessarily best repair.
-    std::optional<TermPath> edited; // Empty path denotes the root; nullopt means unchanged.
-    std::size_t cost = 0;
-    std::size_t work = 0;
-};
+#include "common.hpp"
 
-namespace detail {
-inline Term subtree(const Term& root, std::span<const std::size_t> path) {
-    Term term = root;
-    for (auto k : path) {
-        if (k >= term->args().size()) throw std::invalid_argument("repair path goes outside the term");
-        term = term->args()[k];
+#include <cstddef>
+#include <limits>
+#include <optional>
+#include <span>
+#include <utility>
+
+namespace libstone::firestone::synth::repair {
+
+template<class Candidate, class Patch, class Apply, class Validate,
+         class Cost, class Hash, class Equal>
+Outcome<Candidate> first(const Candidate& original,
+                         std::span<const Patch> patches, Apply apply,
+                         Validate validate, Cost cost, Budget budget,
+                         Hash hash, Equal equal) {
+    auto meter = make_meter(budget);
+    CandidateSet<Candidate, Hash, Equal> seen(hash, equal);
+    std::optional<Candidate> best;
+    std::size_t best_cost = std::numeric_limits<std::size_t>::max();
+    bool undecided = false;
+    bool unsupported = false;
+
+    for (const auto& patch : patches) {
+        if (!meter.consume(Tick::Step, 1)) break;
+        auto patched = apply(original, patch);
+        if (!patched) continue;
+        const auto candidate_cost = cost(*patched);
+        if (!meter.consume(Tick::Candidate, candidate_cost)) break;
+        if (!seen.insert(*patched)) continue;
+        const auto verdict = validate(*patched);
+        if (verdict == Verification::Accepted &&
+            (!best || candidate_cost < best_cost)) {
+            best = std::move(*patched);
+            best_cost = candidate_cost;
+            continue;
+        }
+        switch (verdict) {
+        case Verification::Accepted: break;
+        case Verification::Refuted: break;
+        case Verification::Undecided: undecided = true; break;
+        case Verification::Unsupported: unsupported = true; break;
+        case Verification::Limit: meter.mark(SearchStatus::Limit); break;
+        case Verification::Error: meter.mark(SearchStatus::Error); break;
+        case Verification::Cancelled: meter.mark(SearchStatus::Cancelled); break;
+        }
+        if (meter.status() == SearchStatus::Limit ||
+            meter.status() == SearchStatus::Error ||
+            meter.status() == SearchStatus::Cancelled) break;
     }
-    return term;
-}
-inline Term replace_subtree(const Term& t, std::span<const std::size_t> path, const Term& replacement) {
-    if (path.empty()) return replacement;
-    auto args = t->args();
-    args[path.front()] = replace_subtree(args[path.front()], path.subspan(1), replacement);
-    return Expr::apply(t->op(), std::move(args));
-}
-inline std::size_t repair_cost(const Term& a, const Term& b) {
-    if (a == b) return 0;
-    if (a->op() != b->op() || a->sort() != b->sort()) return std::max(a->size(), b->size());
-    if (a->op() == Op::Constant) return a->value() != b->value();
-    if (a->op() == Op::Input) return a->input_index() != b->input_index();
-    std::size_t sum = 0;
-    for (std::size_t i = 0; i < a->args().size(); ++i) sum += repair_cost(a->args()[i], b->args()[i]);
-    return sum;
-}
-} // namespace detail
 
-// Search single-site substitutions. Ranking: structural edit cost, total result
-// size, then caller site and grammar enumeration order. The shared budget is
-// charged across sites; tests should include both failures and regressions.
-inline RepairResult repair_program(const Grammar& g, const Term& original,
-                                   std::span<const RepairSite> sites,
-                                   std::span<const Example> tests, SearchBudget budget = {},
-                                   Strategy strategy = Strategy::BottomUp) {
-    detail::validate_budget(budget);
-    detail::validate_strategy(strategy);
-    if (!original || !well_typed(original, g.signature()) || tests.empty())
-        throw std::invalid_argument("repair needs a typed original and tests");
-    for (const auto& test : tests)
-        if (!conforms(test.inputs, g.signature()) || sort_of(test.output) != original->sort())
-            throw std::invalid_argument("invalid repair test");
-    for (const auto& site : sites)
-        if (detail::subtree(original, site.path)->sort() != g.hole(site.replacements).sort)
-            throw std::invalid_argument("repair site sort mismatch");
-    if (agrees_all(original, tests)) return {SearchStatus::Found, original, {}, 0, 0};
-
-    RepairResult out;
-    for (const auto& site : sites) {
-        const auto old = detail::subtree(original, site.path);
-        const auto patch = enumerate_candidates(g, site.replacements, budget, strategy, [&](const Term& repl) {
-            const auto cost = detail::repair_cost(old, repl);
-            const auto size = original->size() - old->size() + repl->size();
-            if (!cost || size > Expr::max_nodes || site.path.size() + repl->depth() > Expr::max_depth ||
-                (out.term && std::tuple{cost, size} >= std::tuple{out.cost, out.term->size()}))
-                return false;
-            auto modified = detail::replace_subtree(original, site.path, repl);
-            if (agrees_all(modified, tests)) {
-                out.term = std::move(modified); out.edited = site.path; out.cost = cost;
-            }
-            return false;
-        });
-        out.work += patch.work;
-        budget.max_work -= patch.work;
-        budget.max_terms -= patch.retained;
-        if (patch.status == SearchStatus::Limit) { out.status = SearchStatus::Limit; return out; }
+    if (best) {
+        meter.mark_found();
+        return make_outcome(meter, std::optional<Candidate>{std::move(*best)},
+                            Evidence::Bounded, "lowest-cost accepted patch");
     }
-    if (out.term) out.status = SearchStatus::Found;
-    return out;
+    if (meter.status() == SearchStatus::Exhausted) {
+        if (unsupported) meter.mark(SearchStatus::Unsupported);
+        else if (undecided) meter.mark(SearchStatus::Unknown);
+    }
+    return make_empty_outcome<Candidate>(meter, Evidence::None,
+        meter.status() == SearchStatus::Exhausted ? "finite patch space exhausted"
+                                                  : "no accepted patch");
 }
-} // namespace libstone::firestone::synth
-#endif
+
+} // namespace libstone::firestone::synth::repair
+#endif // FIRESTONE_LIBSYNTH_PROGRAM_REPAIR_HPP
