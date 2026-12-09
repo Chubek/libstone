@@ -1,0 +1,296 @@
+#!/usr/bin/env python3
+"""Stage trusted QMR inputs, invoke the Tilly compiler, then run Millstone Mune."""
+import argparse
+import json
+import math
+import os
+from pathlib import Path
+import re
+import selectors
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import time
+
+PACKAGE = Path(__file__).resolve().parent
+MAX_SOURCE = 256 * 1024
+MAX_BUNDLE = 1024 * 1024
+MAX_DATA = 128 * 1024
+MAX_CODE = 1024 * 1024
+MAX_OUTPUT = 1024 * 1024
+MAX_TEMPLATES = 128
+MAX_ENTRIES = 4096
+MAX_DEPTH = 24
+
+
+class QmrError(Exception):
+    pass
+
+
+def read_limited(fd, limit):
+    with os.fdopen(fd, "rb") as f:
+        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
+            raise QmrError("input must be a regular file")
+        data = f.read(limit + 1)
+    if len(data) > limit:
+        raise QmrError(f"input exceeds {limit} bytes")
+    return data
+
+
+def absolute(path):
+    return Path(os.path.abspath(path))
+
+
+def source_key(path):
+    text = path.as_posix()
+    if any(part in {"", ".", ".."} for part in text.split("/")) or any(
+        ord(c) < 32 or ord(c) == 127 or c == "\\" for c in text
+    ):
+        raise QmrError("invalid root-relative template name")
+    encoded = text.encode("utf-8")
+    if len(encoded) > 1024:
+        raise QmrError("template name exceeds 1024 bytes")
+    return encoded
+
+
+def bundle(args):
+    file = absolute(args.template)
+    root = absolute(args.root) if args.root else file.parent
+    try:
+        main_path = file.relative_to(root)
+        main = source_key(main_path)
+    except ValueError as exc:
+        raise QmrError("template is outside --root") from exc
+    # Open inside each walked directory without following a swapped-in symlink.
+    # The caller selects the trusted root; nested links are never staged.
+    sources, total, visited = {}, 0, 0
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
+    resolved = root.resolve(strict=True)
+    for dirname, dirs, names, fd in os.fwalk(resolved, follow_symlinks=False):
+        rel = Path(dirname).relative_to(resolved)
+        visited += 1 + len(dirs) + len(names)
+        if visited > MAX_ENTRIES or len(rel.parts) > MAX_DEPTH:
+            raise QmrError("template tree traversal limit exceeded")
+        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
+        for name in sorted(names):
+            # The entry point may have any suffix; staged include files use .qmr.
+            path = rel / name
+            if path != main_path and (
+                name.startswith(".") or path.suffix != ".qmr"
+            ):
+                continue
+            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+            if not stat.S_ISREG(info.st_mode):
+                continue
+            key = source_key(path)
+            body = read_limited(os.open(name, flags, dir_fd=fd), MAX_SOURCE)
+            if b"\0" in body:
+                raise QmrError(f"{path}: NUL is unsupported in a template")
+            total += len(key) + len(body) + 32
+            if total > MAX_BUNDLE - 2048 or len(sources) == MAX_TEMPLATES:
+                raise QmrError("template bundle limit exceeded")
+            sources[key] = body
+    if main not in sources:
+        raise QmrError("template is absent, a symlink, or outside the staged root")
+    records = [b"QMRB1\n", args.codec.encode(), b"\n",
+               str(args.max_output).encode(), b"\n", main, b"\n"]
+    for key, body in sorted(sources.items()):
+        records.extend((key, b"\n", str(len(body)).encode(), b"\n", body, b"\n"))
+    return b"".join(records), sources
+
+
+def pairs_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise QmrError("duplicate key in --data JSON")
+        result[key] = value
+    return result
+
+
+def nonfinite(_):
+    raise QmrError("nonfinite number in --data JSON")
+
+
+# Emit one source line; user input never becomes executable Lua syntax.
+def quote(value):
+    return '"' + "".join(chr(b) if 32 <= b < 127 and b not in (34, 92)
+                         else "\\%03d" % b for b in value.encode("utf-8")) + '"'
+
+
+def literal(value, depth=0, remaining=None):
+    if remaining is None:
+        remaining = [16384]
+    remaining[0] -= 1
+    if depth > 32 or remaining[0] < 0:
+        raise QmrError("context depth or value limit exceeded")
+    if value is None:
+        return "nil"
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if isinstance(value, str):
+        return quote(value)
+    if isinstance(value, int):
+        if not -(2 ** 63) <= value < 2 ** 63:
+            raise QmrError("integer outside the signed 64-bit range")
+        # No positive signed literal can represent the magnitude of INT64_MIN.
+        return "(-9223372036854775807-1)" if value == -(2 ** 63) else str(value)
+    if isinstance(value, float):
+        if not math.isfinite(value):
+            raise QmrError("nonfinite number in --data JSON")
+        return repr(value)
+    if isinstance(value, list):
+        values = (f"[{i}]={literal(x, depth + 1, remaining)}"
+                  for i, x in enumerate(value, 1))
+    else:
+        values = (f"[{quote(k)}]={literal(x, depth + 1, remaining)}"
+                  for k, x in value.items())
+    return "{" + ",".join(values) + "}"
+
+
+def context(args):
+    data = {}
+    if args.data:
+        raw = read_limited(os.open(args.data, os.O_RDONLY | os.O_NONBLOCK), MAX_DATA)
+        data = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs_object,
+                          parse_constant=nonfinite)
+        if not isinstance(data, dict):
+            raise QmrError("--data JSON root must be an object")
+    for item in args.define:
+        key, sep, value = item.partition("=")
+        if not sep or not key:
+            raise QmrError("--define requires KEY=VALUE")
+        data[key] = value
+    line = ("-- QMR generated source\ndata = " + literal(data) + "\n").encode("ascii")
+    if len(line) > MAX_DATA * 4:
+        raise QmrError("serialized data exceeds the context limit")
+    return line
+
+
+def find_tool(name):
+    result = shutil.which(os.fspath(name))
+    if result is None:
+        raise QmrError(f"missing executable: {name}")
+    return absolute(result)
+
+
+def child(argv, cwd, out_limit, name):
+    """Bound both output streams and the wall time; do not invoke a shell."""
+    env = os.environ.copy()
+    for key in ("MARBLE_VENV", "TILLY_ALLOW_NATIVE_KERNELS", "TILLY_KERNEL_PATH"):
+        env.pop(key, None)
+    deadline = time.monotonic() + 20
+    buffers = [bytearray(), bytearray()]
+    with subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+        try:
+            with selectors.DefaultSelector() as sel:
+                sel.register(proc.stdout, selectors.EVENT_READ, 0)
+                sel.register(proc.stderr, selectors.EVENT_READ, 1)
+                while sel.get_map():
+                    duration = deadline - time.monotonic()
+                    if duration <= 0 or not (ready := sel.select(duration)):
+                        raise QmrError(f"{name} timed out")
+                    for key, _ in ready:
+                        chunk = os.read(key.fd, 65536)
+                        if not chunk:
+                            sel.unregister(key.fd)
+                            continue
+                        b = buffers[key.data]
+                        if len(b) + len(chunk) > (out_limit if key.data == 0 else 65536):
+                            raise QmrError(f"{name} exceeded its output limit")
+                        b.extend(chunk)
+            code = proc.wait(timeout=max(0.001, deadline - time.monotonic()))
+        except BaseException:
+            proc.kill()
+            raise
+    return code, bytes(buffers[0]), buffers[1].decode("utf-8", "replace").strip()
+
+
+def compiled(packet, staged):
+    magic, sep, rest = packet.partition(b"\n")
+    length, sep2, rest = rest.partition(b"\n")
+    if magic != b"QMRP1" or not sep or not sep2 or not re.fullmatch(rb"[0-9]{1,8}", length):
+        raise QmrError("invalid compiler response")
+    n = int(length)
+    if not 0 < n <= MAX_CODE or len(rest) <= n or rest[n:n+1] != b"\n":
+        raise QmrError("invalid generated Lua length")
+    positions = {}
+    for record in rest[n+1:].split(b"\n"):
+        if not record:
+            continue
+        try:
+            generated, name, line, col = record.split(b"\t")
+            if name not in staged:
+                raise ValueError
+            numbers = tuple(int(v) for v in (generated, line, col))
+            if not all(v > 0 for v in numbers) or numbers[0] in positions:
+                raise ValueError
+            positions[numbers[0]] = (name.decode("utf-8"), numbers[1], numbers[2])
+        except ValueError as exc:
+            raise QmrError("invalid compiler source map") from exc
+    return rest[:n], positions
+
+
+def diagnostic(stderr, positions):
+    match = re.fullmatch(r"qmr-mune: ([^:\n]+):(\d+):(\d+): (.*)", stderr, re.S)
+    if not match:
+        return stderr or "Mune runner failed"
+    phase, generated, _, msg = match.groups()
+    # Host prepends a fixed comment and exactly one data line. Do not assign
+    # errors in that prelude to unrelated template source.
+    pos = positions.get(int(generated) - 2)
+    if pos:
+        path, line, column = pos
+        return f"{path}:{line}:{column}: QMR_{phase.upper()}: {msg}"
+    return stderr
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("template", type=Path)
+    parser.add_argument("--root", type=Path)
+    parser.add_argument("--data", type=Path)
+    parser.add_argument("--define", action="append", default=[], metavar="KEY=VALUE")
+    parser.add_argument("--codec", choices=("html", "xml", "json", "plain"), default="html")
+    parser.add_argument("--no-escape", action="store_const", const="plain", dest="codec")
+    parser.add_argument("--check", action="store_true", help="render without displaying output")
+    parser.add_argument("--max-output", type=int, default=MAX_OUTPUT, metavar="BYTES")
+    parser.add_argument("--tilly", default=os.environ.get("QMR_TILLY", "tilly"))
+    parser.add_argument("--mune-runner", default=os.environ.get(
+        "QMR_MUNE_RUNNER", PACKAGE / "runtime" / "build" / "qmr-mune-runner"
+    ))
+    args = parser.parse_args()
+    if not 1 <= args.max_output <= MAX_OUTPUT:
+        parser.error(f"--max-output must be 1..{MAX_OUTPUT}")
+    try:
+        tilly = find_tool(args.tilly)
+        runner = find_tool(args.mune_runner)
+        data = context(args)
+        packet, staged = bundle(args)
+        with tempfile.TemporaryDirectory(prefix="qmr-tilly-") as work:
+            folder = Path(work)
+            request, source = folder / "bundle.qmrb", folder / "compiled.lua"
+            request.write_bytes(packet)
+            code, out, err = child([tilly, "marble", "run", "compile", request],
+                                   PACKAGE / "core", 3 * MAX_CODE, "Tilly compiler")
+            if code:
+                raise QmrError(err or "Tilly compiler failed")
+            lua, positions = compiled(out, staged)
+            if len(data) + len(lua) > MAX_CODE:
+                raise QmrError("generated Lua plus data exceeds the source limit")
+            source.write_bytes(data + lua)
+            code, output, err = child([runner, source], folder, args.max_output, "Mune runner")
+            if code:
+                raise QmrError(diagnostic(err, positions))
+        sys.stdout.buffer.write(b"OK\n" if args.check else output)
+        return 0
+    except (QmrError, OSError, ValueError, RecursionError, subprocess.TimeoutExpired) as exc:
+        print(f"qmr: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,6 @@
+{
+  "title": {{ data.title }},
+  "active": {{ data.active }},
+  "missing": {{ data.missing }},
+  "items": [{% for i, item in ipairs(data.items) do %}{% if i > 1 then %}, {% end %}{"name": {{ item.name }}, "count": {{ item.count }}}{% end %}]
+}

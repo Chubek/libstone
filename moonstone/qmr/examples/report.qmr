@@ -1,0 +1,5 @@
+{% local owner = data.owner -%}
+Report: {{ data.title }}
+Status: {% if data.active then %}active{% else %}paused{% end %}
+{% for _, item in ipairs(data.items) do %}- {{ item.name }}: {{ item.count }}
+{% end %}Owner: {{ owner.name }}

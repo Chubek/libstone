@@ -1,0 +1,5 @@
+{% local text = '<Ada & "Bob">' -%}
+<p>Escaped: {{ text }}</p>
+<p>Trusted: {{ qmr.safe_html("<strong>Author-owned markup</strong>") }}</p>
+<p>Raw: {{{ "<em>Author-owned markup</em>" }}}</p>
+<a href="/search?q={{ qmr.escape_url('QMR & Lua') }}&amp;page=1">Search</a>

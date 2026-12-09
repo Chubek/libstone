@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<catalog title="{{ data.title }}">
+{% for _, item in ipairs(data.items) do %}  <item count="{{ item.count }}">{{ item.name }}</item>
+{% end %}</catalog>
