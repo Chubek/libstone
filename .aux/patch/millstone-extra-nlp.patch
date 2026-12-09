@@ -1,0 +1,1915 @@
+diff --git a/millstone/kernels/mulib-agglomerative.h b/millstone/kernels/mulib-agglomerative.h
+new file mode 100644
+index 0000000..a4f2f19
+--- /dev/null
++++ b/millstone/kernels/mulib-agglomerative.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_AGGLOMERATIVE_H
++#define MULIB_AGGLOMERATIVE_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: vectors, params (optional estimator options). Output is JSON. */
++static inline int mulib_agglomerative_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from sklearn.cluster import AgglomerativeClustering\n"
++        "result = AgglomerativeClustering(**r.get('params',{})).fit_predict(r['vectors']).tolist()\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-alliteration.h b/millstone/kernels/mulib-alliteration.h
+new file mode 100644
+index 0000000..1f85e05
+--- /dev/null
++++ b/millstone/kernels/mulib-alliteration.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_ALLITERATION_H
++#define MULIB_ALLITERATION_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: onsets (phonological units). Output is JSON. */
++static inline int mulib_alliteration_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from collections import Counter\n"
++        "result = dict((s,n) for s,n in Counter(r['onsets']).items() if s and n>1)\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-assonance.h b/millstone/kernels/mulib-assonance.h
+new file mode 100644
+index 0000000..4eb738f
+--- /dev/null
++++ b/millstone/kernels/mulib-assonance.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_ASSONANCE_H
++#define MULIB_ASSONANCE_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: vowels (phonological units). Output is JSON. */
++static inline int mulib_assonance_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from collections import Counter\n"
++        "result = dict((s,n) for s,n in Counter(r['vowels']).items() if s and n>1)\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-attention.h b/millstone/kernels/mulib-attention.h
+new file mode 100644
+index 0000000..0f09bf9
+--- /dev/null
++++ b/millstone/kernels/mulib-attention.h
+@@ -0,0 +1,19 @@
++#ifndef MULIB_ATTENTION_H
++#define MULIB_ATTENTION_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: q,k,v (row matrices). Output is JSON. */
++static inline int mulib_attention_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "import numpy as np\n"
++        "from scipy.special import softmax\n"
++        "q,k,v=(np.asarray(r[x]) for x in ('q','k','v'))\n"
++        "result = (softmax(q@k.T / k.shape[1]**0.5,axis=-1)@v).tolist()\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-bert.h b/millstone/kernels/mulib-bert.h
+new file mode 100644
+index 0000000..375a9a6
+--- /dev/null
++++ b/millstone/kernels/mulib-bert.h
+@@ -0,0 +1,21 @@
++#ifndef MULIB_BERT_H
++#define MULIB_BERT_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: model (Hugging Face identifier), text. Output is JSON. */
++static inline int mulib_bert_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "import torch\n"
++        "from transformers import AutoTokenizer,BertModel\n"
++        "model=BertModel.from_pretrained(r['model']).eval()\n"
++        "inputs=AutoTokenizer.from_pretrained(r['model'])(r['text'],return_tensors='pt')\n"
++        "with torch.inference_mode():\n"
++        "    result=model(**inputs).last_hidden_state.tolist()\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-bertscore.h b/millstone/kernels/mulib-bertscore.h
+new file mode 100644
+index 0000000..8f42938
+--- /dev/null
++++ b/millstone/kernels/mulib-bertscore.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_BERTSCORE_H
++#define MULIB_BERTSCORE_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: candidates, references, language. Output is JSON. */
++static inline int mulib_bertscore_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from bert_score import score\n"
++        "result = [v.tolist() for v in score(r['candidates'],r['references'],lang=r['language'])]\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-bleu.h b/millstone/kernels/mulib-bleu.h
+new file mode 100644
+index 0000000..c8d4faf
+--- /dev/null
++++ b/millstone/kernels/mulib-bleu.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_BLEU_H
++#define MULIB_BLEU_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: hypotheses, references (one list per reference corpus). Output is JSON. */
++static inline int mulib_bleu_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from sacrebleu.metrics import BLEU\n"
++        "result = BLEU().corpus_score(r['hypotheses'],r['references']).score\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-bpe.h b/millstone/kernels/mulib-bpe.h
+new file mode 100644
+index 0000000..2193ffe
+--- /dev/null
++++ b/millstone/kernels/mulib-bpe.h
+@@ -0,0 +1,20 @@
++#ifndef MULIB_BPE_H
++#define MULIB_BPE_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: model (tokenizer JSON path), text. Output is JSON. */
++static inline int mulib_bpe_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from tokenizers import Tokenizer\n"
++        "t = Tokenizer.from_file(r['model'])\n"
++        "if type(t.model).__name__.lower() != 'bpe':\n"
++        "    raise ValueError('incompatible tokenizer')\n"
++        "result = t.encode(r['text']).ids\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-chrf.h b/millstone/kernels/mulib-chrf.h
+new file mode 100644
+index 0000000..f2a897f
+--- /dev/null
++++ b/millstone/kernels/mulib-chrf.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_CHRF_H
++#define MULIB_CHRF_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: hypotheses, references (one list per reference corpus). Output is JSON. */
++static inline int mulib_chrf_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from sacrebleu.metrics import CHRF\n"
++        "result = CHRF().corpus_score(r['hypotheses'],r['references']).score\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-cky.h b/millstone/kernels/mulib-cky.h
+new file mode 100644
+index 0000000..b78a836
+--- /dev/null
++++ b/millstone/kernels/mulib-cky.h
+@@ -0,0 +1,22 @@
++#ifndef MULIB_CKY_H
++#define MULIB_CKY_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: tokens, lexical (token -> categories), binary ([parent,left,right]), start. Output is JSON. */
++static inline int mulib_cky_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "tokens = r['tokens']\n"
++        "chart = {(i,i+1):set(r['lexical'].get(t,[])) for i,t in enumerate(tokens)}\n"
++        "for width in range(2,len(tokens)+1):\n"
++        "    for i in range(len(tokens)-width+1):\n"
++        "        j = i+width\n"
++        "        chart[i,j] = {p for k in range(i+1,j) for p,a,b in r['binary'] if a in chart[i,k] and b in chart[k,j]}\n"
++        "result = r['start'] in chart.get((0,len(tokens)),set())\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-consonance.h b/millstone/kernels/mulib-consonance.h
+new file mode 100644
+index 0000000..b875b53
+--- /dev/null
++++ b/millstone/kernels/mulib-consonance.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_CONSONANCE_H
++#define MULIB_CONSONANCE_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: consonants (phonological units). Output is JSON. */
++static inline int mulib_consonance_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from collections import Counter\n"
++        "result = dict((s,n) for s,n in Counter(r['consonants']).items() if s and n>1)\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-crf.h b/millstone/kernels/mulib-crf.h
+new file mode 100644
+index 0000000..6f2e705
+--- /dev/null
++++ b/millstone/kernels/mulib-crf.h
+@@ -0,0 +1,19 @@
++#ifndef MULIB_CRF_H
++#define MULIB_CRF_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: model (CRFsuite file), features (per-token dicts). Output is JSON. */
++static inline int mulib_crf_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "import pycrfsuite\n"
++        "tagger = pycrfsuite.Tagger()\n"
++        "tagger.open(r['model'])\n"
++        "result = tagger.tag(r['features'])\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-dbscan.h b/millstone/kernels/mulib-dbscan.h
+new file mode 100644
+index 0000000..d692f65
+--- /dev/null
++++ b/millstone/kernels/mulib-dbscan.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_DBSCAN_H
++#define MULIB_DBSCAN_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: vectors, params (optional estimator options). Output is JSON. */
++static inline int mulib_dbscan_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from sklearn.cluster import DBSCAN\n"
++        "result = DBSCAN(**r.get('params',{})).fit_predict(r['vectors']).tolist()\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-decode-beam.h b/millstone/kernels/mulib-decode-beam.h
+new file mode 100644
+index 0000000..d44a701
+--- /dev/null
++++ b/millstone/kernels/mulib-decode-beam.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_DECODE_BEAM_H
++#define MULIB_DECODE_BEAM_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: extensions (candidate objects with cumulative score), width. Output is JSON. */
++static inline int mulib_decode_beam_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "import heapq\n"
++        "result = heapq.nlargest(r['width'],r['extensions'],key=lambda x:x['score'])\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-decode-constrained.h b/millstone/kernels/mulib-decode-constrained.h
+new file mode 100644
+index 0000000..34fc137
+--- /dev/null
++++ b/millstone/kernels/mulib-decode-constrained.h
+@@ -0,0 +1,16 @@
++#ifndef MULIB_DECODE_CONSTRAINED_H
++#define MULIB_DECODE_CONSTRAINED_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: scores, allowed (token indices). Output is JSON. */
++static inline int mulib_decode_constrained_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "result = max(r['allowed'],key=lambda i:r['scores'][i])\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-decode-core.h b/millstone/kernels/mulib-decode-core.h
+new file mode 100644
+index 0000000..337c616
+--- /dev/null
++++ b/millstone/kernels/mulib-decode-core.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_DECODE_CORE_H
++#define MULIB_DECODE_CORE_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: logits (one step). Output is JSON. */
++static inline int mulib_decode_core_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from scipy.special import log_softmax\n"
++        "result = log_softmax(r['logits']).tolist()\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-decode-greedy.h b/millstone/kernels/mulib-decode-greedy.h
+new file mode 100644
+index 0000000..501a62a
+--- /dev/null
++++ b/millstone/kernels/mulib-decode-greedy.h
+@@ -0,0 +1,16 @@
++#ifndef MULIB_DECODE_GREEDY_H
++#define MULIB_DECODE_GREEDY_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: scores (rows per step). Output is JSON. */
++static inline int mulib_decode_greedy_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "result = [max(range(len(row)),key=row.__getitem__) for row in r['scores']]\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-decode-rerank.h b/millstone/kernels/mulib-decode-rerank.h
+new file mode 100644
+index 0000000..bb13f3a
+--- /dev/null
++++ b/millstone/kernels/mulib-decode-rerank.h
+@@ -0,0 +1,16 @@
++#ifndef MULIB_DECODE_RERANK_H
++#define MULIB_DECODE_RERANK_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: candidates (objects with feature vectors), weights. Output is JSON. */
++static inline int mulib_decode_rerank_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "result = sorted(r['candidates'],key=lambda c:sum(a*b for a,b in zip(c['features'],r['weights'],strict=True)),reverse=True)\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-decode-sample.h b/millstone/kernels/mulib-decode-sample.h
+new file mode 100644
+index 0000000..9e488a7
+--- /dev/null
++++ b/millstone/kernels/mulib-decode-sample.h
+@@ -0,0 +1,19 @@
++#ifndef MULIB_DECODE_SAMPLE_H
++#define MULIB_DECODE_SAMPLE_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: logits, seed. Output is JSON. */
++static inline int mulib_decode_sample_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "import numpy as np\n"
++        "from scipy.special import softmax\n"
++        "probs=softmax(r['logits'])\n"
++        "result = int(np.random.default_rng(r['seed']).choice(len(probs),p=probs))\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-dependency-parser.h b/millstone/kernels/mulib-dependency-parser.h
+new file mode 100644
+index 0000000..0baa1d3
+--- /dev/null
++++ b/millstone/kernels/mulib-dependency-parser.h
+@@ -0,0 +1,18 @@
++#ifndef MULIB_DEPENDENCY_PARSER_H
++#define MULIB_DEPENDENCY_PARSER_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: model (installed spaCy pipeline), text. Output is JSON. */
++static inline int mulib_dependency_parser_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "import spacy\n"
++        "doc = spacy.load(r['model'])(r['text'])\n"
++        "result = [[t.head.i,t.dep_] for t in doc]\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-embed-align.h b/millstone/kernels/mulib-embed-align.h
+new file mode 100644
+index 0000000..38c5755
+--- /dev/null
++++ b/millstone/kernels/mulib-embed-align.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_EMBED_ALIGN_H
++#define MULIB_EMBED_ALIGN_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: vectors, rotation. Output is JSON. */
++static inline int mulib_embed_align_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "import numpy as np\n"
++        "result = (np.asarray(r['vectors']) @ r['rotation']).tolist()\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-embedding.h b/millstone/kernels/mulib-embedding.h
+new file mode 100644
+index 0000000..19d5a64
+--- /dev/null
++++ b/millstone/kernels/mulib-embedding.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_EMBEDDING_H
++#define MULIB_EMBEDDING_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: model (SentenceTransformer), texts. Output is JSON. */
++static inline int mulib_embedding_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from sentence_transformers import SentenceTransformer\n"
++        "result = SentenceTransformer(r['model']).encode(r['texts']).tolist()\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-g2p.h b/millstone/kernels/mulib-g2p.h
+new file mode 100644
+index 0000000..e9375bd
+--- /dev/null
++++ b/millstone/kernels/mulib-g2p.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_G2P_H
++#define MULIB_G2P_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: language (eSpeak code), text. Output is JSON. */
++static inline int mulib_g2p_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from phonemizer import phonemize\n"
++        "result = phonemize(r['text'],language=r['language'],backend='espeak',strip=True)\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-gmm.h b/millstone/kernels/mulib-gmm.h
+new file mode 100644
+index 0000000..e7f496f
+--- /dev/null
++++ b/millstone/kernels/mulib-gmm.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_GMM_H
++#define MULIB_GMM_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: vectors, params (optional estimator options). Output is JSON. */
++static inline int mulib_gmm_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from sklearn.mixture import GaussianMixture\n"
++        "result = GaussianMixture(**r.get('params',{})).fit_predict(r['vectors']).tolist()\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-hnsw.h b/millstone/kernels/mulib-hnsw.h
+new file mode 100644
+index 0000000..d54b7fa
+--- /dev/null
++++ b/millstone/kernels/mulib-hnsw.h
+@@ -0,0 +1,23 @@
++#ifndef MULIB_HNSW_H
++#define MULIB_HNSW_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: vectors,queries,k. Output is JSON. */
++static inline int mulib_hnsw_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "import hnswlib, numpy as np\n"
++        "x=np.asarray(r['vectors'],dtype=np.float32)\n"
++        "index=hnswlib.Index(space='l2',dim=x.shape[1])\n"
++        "index.init_index(max_elements=len(x))\n"
++        "index.add_items(x)\n"
++        "index.set_ef(max(50,r['k']))\n"
++        "ids,dist=index.knn_query(r['queries'],k=r['k'])\n"
++        "result=dict(ids=ids.tolist(),squared_l2=dist.tolist())\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-ibm-model.h b/millstone/kernels/mulib-ibm-model.h
+new file mode 100644
+index 0000000..4f097bf
+--- /dev/null
++++ b/millstone/kernels/mulib-ibm-model.h
+@@ -0,0 +1,19 @@
++#ifndef MULIB_IBM_MODEL_H
++#define MULIB_IBM_MODEL_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: parallel (pairs of token lists), iterations. Output is JSON. */
++static inline int mulib_ibm_model_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from nltk.translate import AlignedSent,IBMModel1\n"
++        "corpus=[AlignedSent(a,b) for a,b in r['parallel']]\n"
++        "model=IBMModel1(corpus,r['iterations'])\n"
++        "result = [sorted([list(p) for p in s.alignment],key=lambda p:p[0]) for s in corpus]\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-ipa.h b/millstone/kernels/mulib-ipa.h
+new file mode 100644
+index 0000000..ef1bfb8
+--- /dev/null
++++ b/millstone/kernels/mulib-ipa.h
+@@ -0,0 +1,19 @@
++#ifndef MULIB_IPA_H
++#define MULIB_IPA_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: text (IPA transcription). Output is JSON. */
++static inline int mulib_ipa_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from ipatok import tokenise\n"
++        "class segments:\n"
++        "    tokenize_ipa = staticmethod(tokenise)\n"
++        "result = list(segments.tokenize_ipa(r['text']))\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-kmeans.h b/millstone/kernels/mulib-kmeans.h
+new file mode 100644
+index 0000000..f3eb4b7
+--- /dev/null
++++ b/millstone/kernels/mulib-kmeans.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_KMEANS_H
++#define MULIB_KMEANS_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: vectors, params (optional estimator options). Output is JSON. */
++static inline int mulib_kmeans_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from sklearn.cluster import KMeans\n"
++        "result = KMeans(**r.get('params',{})).fit_predict(r['vectors']).tolist()\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-kmedoids.h b/millstone/kernels/mulib-kmedoids.h
+new file mode 100644
+index 0000000..aed33ff
+--- /dev/null
++++ b/millstone/kernels/mulib-kmedoids.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_KMEDOIDS_H
++#define MULIB_KMEDOIDS_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: vectors, params (optional estimator options). Output is JSON. */
++static inline int mulib_kmedoids_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from sklearn_extra.cluster import KMedoids\n"
++        "result = KMedoids(**r.get('params',{})).fit_predict(r['vectors']).tolist()\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-langid.h b/millstone/kernels/mulib-langid.h
+new file mode 100644
+index 0000000..c6094c9
+--- /dev/null
++++ b/millstone/kernels/mulib-langid.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_LANGID_H
++#define MULIB_LANGID_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: text. Output is JSON. */
++static inline int mulib_langid_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "import langid\n"
++        "result = langid.classify(r['text'])\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-lemmatizer.h b/millstone/kernels/mulib-lemmatizer.h
+new file mode 100644
+index 0000000..704f464
+--- /dev/null
++++ b/millstone/kernels/mulib-lemmatizer.h
+@@ -0,0 +1,18 @@
++#ifndef MULIB_LEMMATIZER_H
++#define MULIB_LEMMATIZER_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: model (installed spaCy pipeline), text. Output is JSON. */
++static inline int mulib_lemmatizer_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "import spacy\n"
++        "doc = spacy.load(r['model'])(r['text'])\n"
++        "result = [t.lemma_ for t in doc]\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-metaphor.h b/millstone/kernels/mulib-metaphor.h
+new file mode 100644
+index 0000000..4e49185
+--- /dev/null
++++ b/millstone/kernels/mulib-metaphor.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_METAPHOR_H
++#define MULIB_METAPHOR_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: model (metaphor token classifier), text. Output is JSON. */
++static inline int mulib_metaphor_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from transformers import pipeline\n"
++        "result = pipeline('token-classification',model=r['model'],aggregation_strategy='simple')(r['text'])\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-meter.h b/millstone/kernels/mulib-meter.h
+new file mode 100644
+index 0000000..ab90020
+--- /dev/null
++++ b/millstone/kernels/mulib-meter.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_METER_H
++#define MULIB_METER_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: pattern, observed (stress or quantity sequences). Output is JSON. */
++static inline int mulib_meter_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from rapidfuzz.distance import Levenshtein\n"
++        "result = Levenshtein.distance(r['pattern'],r['observed'])\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-morphology.h b/millstone/kernels/mulib-morphology.h
+new file mode 100644
+index 0000000..2028d9e
+--- /dev/null
++++ b/millstone/kernels/mulib-morphology.h
+@@ -0,0 +1,18 @@
++#ifndef MULIB_MORPHOLOGY_H
++#define MULIB_MORPHOLOGY_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: model (installed spaCy pipeline), text. Output is JSON. */
++static inline int mulib_morphology_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "import spacy\n"
++        "doc = spacy.load(r['model'])(r['text'])\n"
++        "result = [t.morph.to_dict() for t in doc]\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-ngram.h b/millstone/kernels/mulib-ngram.h
+new file mode 100644
+index 0000000..a8253e1
+--- /dev/null
++++ b/millstone/kernels/mulib-ngram.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_NGRAM_H
++#define MULIB_NGRAM_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: tokens, n (positive). Output is JSON. */
++static inline int mulib_ngram_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from nltk import ngrams\n"
++        "result = list(ngrams(r['tokens'],r['n']))\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-nlp-core.h b/millstone/kernels/mulib-nlp-core.h
+new file mode 100644
+index 0000000..70cc8cb
+--- /dev/null
++++ b/millstone/kernels/mulib-nlp-core.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_NLP_CORE_H
++#define MULIB_NLP_CORE_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: text (UTF-8 character to byte boundary map). Output is JSON. */
++static inline int mulib_nlp_core_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from itertools import accumulate\n"
++        "result = list(accumulate((len(c.encode('utf8')) for c in r['text']),initial=0))\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-optics.h b/millstone/kernels/mulib-optics.h
+new file mode 100644
+index 0000000..10ededc
+--- /dev/null
++++ b/millstone/kernels/mulib-optics.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_OPTICS_H
++#define MULIB_OPTICS_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: vectors, params (optional estimator options). Output is JSON. */
++static inline int mulib_optics_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from sklearn.cluster import OPTICS\n"
++        "result = OPTICS(**r.get('params',{})).fit_predict(r['vectors']).tolist()\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-paraphrase.h b/millstone/kernels/mulib-paraphrase.h
+new file mode 100644
+index 0000000..eb69bea
+--- /dev/null
++++ b/millstone/kernels/mulib-paraphrase.h
+@@ -0,0 +1,20 @@
++#ifndef MULIB_PARAPHRASE_H
++#define MULIB_PARAPHRASE_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: model (task-specific encoder-decoder), text, options (optional generation parameters). Output is JSON. */
++static inline int mulib_paraphrase_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from transformers import AutoTokenizer,AutoModelForSeq2SeqLM\n"
++        "tok=AutoTokenizer.from_pretrained(r['model'])\n"
++        "model=AutoModelForSeq2SeqLM.from_pretrained(r['model']).eval()\n"
++        "out=model.generate(**tok(r['text'],return_tensors='pt'),**r.get('options',{}))\n"
++        "result=tok.batch_decode(out,skip_special_tokens=True)\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-pca.h b/millstone/kernels/mulib-pca.h
+new file mode 100644
+index 0000000..151eff3
+--- /dev/null
++++ b/millstone/kernels/mulib-pca.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_PCA_H
++#define MULIB_PCA_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: vectors, params (optional estimator options). Output is JSON. */
++static inline int mulib_pca_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from sklearn.decomposition import PCA\n"
++        "result = PCA(**r.get('params',{})).fit_transform(r['vectors']).tolist()\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-pcfg.h b/millstone/kernels/mulib-pcfg.h
+new file mode 100644
+index 0000000..49a8237
+--- /dev/null
++++ b/millstone/kernels/mulib-pcfg.h
+@@ -0,0 +1,18 @@
++#ifndef MULIB_PCFG_H
++#define MULIB_PCFG_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: grammar (NLTK PCFG), tokens. Output is JSON. */
++static inline int mulib_pcfg_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from nltk import PCFG\n"
++        "from nltk.parse import ViterbiParser\n"
++        "result =  [str(t) for t in ViterbiParser(PCFG.fromstring(r['grammar'])).parse(r['tokens'])]\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-phoneme.h b/millstone/kernels/mulib-phoneme.h
+new file mode 100644
+index 0000000..952f000
+--- /dev/null
++++ b/millstone/kernels/mulib-phoneme.h
+@@ -0,0 +1,16 @@
++#ifndef MULIB_PHONEME_H
++#define MULIB_PHONEME_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: phones, inventory. Output is JSON. */
++static inline int mulib_phoneme_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "result = [r['inventory'].index(p) for p in r['phones']]\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-phrase-table.h b/millstone/kernels/mulib-phrase-table.h
+new file mode 100644
+index 0000000..100d352
+--- /dev/null
++++ b/millstone/kernels/mulib-phrase-table.h
+@@ -0,0 +1,18 @@
++#ifndef MULIB_PHRASE_TABLE_H
++#define MULIB_PHRASE_TABLE_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: pairs (aligned source/target phrase strings), source. Output is JSON. */
++static inline int mulib_phrase_table_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from collections import Counter\n"
++        "counts=Counter(b for a,b in r['pairs'] if a==r['source'])\n"
++        "result = dict((t,n/sum(counts.values())) for t,n in counts.items())\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-poem-constraints.h b/millstone/kernels/mulib-poem-constraints.h
+new file mode 100644
+index 0000000..49dd94b
+--- /dev/null
++++ b/millstone/kernels/mulib-poem-constraints.h
+@@ -0,0 +1,16 @@
++#ifndef MULIB_POEM_CONSTRAINTS_H
++#define MULIB_POEM_CONSTRAINTS_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: lines (objects), required (expected field values). Output is JSON. */
++static inline int mulib_poem_constraints_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "result = [i for i,line in enumerate(r['lines']) if any(line.get(k)!=v for k,v in r['required'].items())]\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-poem-ir.h b/millstone/kernels/mulib-poem-ir.h
+new file mode 100644
+index 0000000..bcdfa21
+--- /dev/null
++++ b/millstone/kernels/mulib-poem-ir.h
+@@ -0,0 +1,16 @@
++#ifndef MULIB_POEM_IR_H
++#define MULIB_POEM_IR_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: stanzas (lists of line strings). Output is JSON. */
++static inline int mulib_poem_ir_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "result = [[dict(stanza=i,line=j,text=t) for j,t in enumerate(s)] for i,s in enumerate(r['stanzas'])]\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-poem-rewrite.h b/millstone/kernels/mulib-poem-rewrite.h
+new file mode 100644
+index 0000000..20cdcca
+--- /dev/null
++++ b/millstone/kernels/mulib-poem-rewrite.h
+@@ -0,0 +1,19 @@
++#ifndef MULIB_POEM_REWRITE_H
++#define MULIB_POEM_REWRITE_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: stanzas, edits (stanza index, line index, replacement). Output is JSON. */
++static inline int mulib_poem_rewrite_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "ss=[list(s) for s in r['stanzas']]\n"
++        "for i,j,text in r['edits']:\n"
++        "    ss[i][j]=text\n"
++        "result = ss\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-poem-translate.h b/millstone/kernels/mulib-poem-translate.h
+new file mode 100644
+index 0000000..4dfc059
+--- /dev/null
++++ b/millstone/kernels/mulib-poem-translate.h
+@@ -0,0 +1,20 @@
++#ifndef MULIB_POEM_TRANSLATE_H
++#define MULIB_POEM_TRANSLATE_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: model (task-specific encoder-decoder), text, options (optional generation parameters). Output is JSON. */
++static inline int mulib_poem_translate_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from transformers import AutoTokenizer,AutoModelForSeq2SeqLM\n"
++        "tok=AutoTokenizer.from_pretrained(r['model'])\n"
++        "model=AutoModelForSeq2SeqLM.from_pretrained(r['model']).eval()\n"
++        "out=model.generate(**tok(r['text'],return_tensors='pt'),**r.get('options',{}))\n"
++        "result=tok.batch_decode(out,skip_special_tokens=True)\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-poetic-distance.h b/millstone/kernels/mulib-poetic-distance.h
+new file mode 100644
+index 0000000..cfc1318
+--- /dev/null
++++ b/millstone/kernels/mulib-poetic-distance.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_POETIC_DISTANCE_H
++#define MULIB_POETIC_DISTANCE_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: left,right (feature vectors), weights. Output is JSON. */
++static inline int mulib_poetic_distance_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "import numpy as np\n"
++        "result = float(np.linalg.norm((np.asarray(r['left'])-r['right'])*np.sqrt(r['weights'])))\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-pos.h b/millstone/kernels/mulib-pos.h
+new file mode 100644
+index 0000000..4644c43
+--- /dev/null
++++ b/millstone/kernels/mulib-pos.h
+@@ -0,0 +1,18 @@
++#ifndef MULIB_POS_H
++#define MULIB_POS_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: model (installed spaCy pipeline), text. Output is JSON. */
++static inline int mulib_pos_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "import spacy\n"
++        "doc = spacy.load(r['model'])(r['text'])\n"
++        "result = [t.pos_ for t in doc]\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-procrustes.h b/millstone/kernels/mulib-procrustes.h
+new file mode 100644
+index 0000000..fbac0ef
+--- /dev/null
++++ b/millstone/kernels/mulib-procrustes.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_PROCRUSTES_H
++#define MULIB_PROCRUSTES_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: source,target (paired matrices). Output is JSON. */
++static inline int mulib_procrustes_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from scipy.linalg import orthogonal_procrustes\n"
++        "result = orthogonal_procrustes(r['source'],r['target'])[0].tolist()\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-pronunciation.h b/millstone/kernels/mulib-pronunciation.h
+new file mode 100644
+index 0000000..75209f1
+--- /dev/null
++++ b/millstone/kernels/mulib-pronunciation.h
+@@ -0,0 +1,16 @@
++#ifndef MULIB_PRONUNCIATION_H
++#define MULIB_PRONUNCIATION_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: lexicon (word -> pronunciation alternatives), word. Output is JSON. */
++static inline int mulib_pronunciation_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "result = r['lexicon'].get(r['word'],[])\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-prosody.h b/millstone/kernels/mulib-prosody.h
+new file mode 100644
+index 0000000..2c34c37
+--- /dev/null
++++ b/millstone/kernels/mulib-prosody.h
+@@ -0,0 +1,16 @@
++#ifndef MULIB_PROSODY_H
++#define MULIB_PROSODY_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: syllables (objects with stress and weight). Output is JSON. */
++static inline int mulib_prosody_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "result = dict(stresses=[s['stress'] for s in r['syllables']],weights=[s['weight'] for s in r['syllables']])\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-rhetoric.h b/millstone/kernels/mulib-rhetoric.h
+new file mode 100644
+index 0000000..ab46830
+--- /dev/null
++++ b/millstone/kernels/mulib-rhetoric.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_RHETORIC_H
++#define MULIB_RHETORIC_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: lines (token lists). Output is JSON. */
++static inline int mulib_rhetoric_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "ls=r['lines'] # adjacent-line anaphora candidates\n"
++        "result = [i for i in range(1,len(ls)) if ls[i] and ls[i-1] and ls[i][0]==ls[i-1][0]]\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-rhyme-index.h b/millstone/kernels/mulib-rhyme-index.h
+new file mode 100644
+index 0000000..323a406
+--- /dev/null
++++ b/millstone/kernels/mulib-rhyme-index.h
+@@ -0,0 +1,20 @@
++#ifndef MULIB_RHYME_INDEX_H
++#define MULIB_RHYME_INDEX_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: entries (word and tail string objects). Output is JSON. */
++static inline int mulib_rhyme_index_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from collections import defaultdict\n"
++        "index=defaultdict(list)\n"
++        "for e in r['entries']:\n"
++        "    index[e['tail']].append(e['word'])\n"
++        "result = dict(index)\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-rhyme-scheme.h b/millstone/kernels/mulib-rhyme-scheme.h
+new file mode 100644
+index 0000000..e9fa58f
+--- /dev/null
++++ b/millstone/kernels/mulib-rhyme-scheme.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_RHYME_SCHEME_H
++#define MULIB_RHYME_SCHEME_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: tails (rhyme keys per line). Output is JSON. */
++static inline int mulib_rhyme_scheme_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "classes={t:i for i,t in enumerate(dict.fromkeys(r['tails']))}\n"
++        "result = [classes[t] for t in r['tails']]\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-rhyme.h b/millstone/kernels/mulib-rhyme.h
+new file mode 100644
+index 0000000..f7aac51
+--- /dev/null
++++ b/millstone/kernels/mulib-rhyme.h
+@@ -0,0 +1,16 @@
++#ifndef MULIB_RHYME_H
++#define MULIB_RHYME_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: left,right (phoneme lists starting at final stressed vowel). Output is JSON. */
++static inline int mulib_rhyme_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "result = bool(r['left']) and r['left']==r['right']\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-scansion.h b/millstone/kernels/mulib-scansion.h
+new file mode 100644
+index 0000000..c220806
+--- /dev/null
++++ b/millstone/kernels/mulib-scansion.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_SCANSION_H
++#define MULIB_SCANSION_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: observed, patterns (meter name -> pattern). Output is JSON. */
++static inline int mulib_scansion_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from rapidfuzz.distance import Levenshtein\n"
++        "result = sorted([[k,Levenshtein.distance(v,r['observed'])] for k,v in r['patterns'].items()],key=lambda x:x[1])\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-sentencebreak.h b/millstone/kernels/mulib-sentencebreak.h
+new file mode 100644
+index 0000000..ecb8bd9
+--- /dev/null
++++ b/millstone/kernels/mulib-sentencebreak.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_SENTENCEBREAK_H
++#define MULIB_SENTENCEBREAK_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: text, language (NLTK punkt data). Output is JSON. */
++static inline int mulib_sentencebreak_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "import nltk\n"
++        "result = nltk.sent_tokenize(r['text'], language=r['language'])\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-sentencepiece.h b/millstone/kernels/mulib-sentencepiece.h
+new file mode 100644
+index 0000000..a34daf0
+--- /dev/null
++++ b/millstone/kernels/mulib-sentencepiece.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_SENTENCEPIECE_H
++#define MULIB_SENTENCEPIECE_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: model (path), text. Output is JSON. */
++static inline int mulib_sentencepiece_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "import sentencepiece as sp\n"
++        "result = sp.SentencePieceProcessor(model_file=r['model']).encode(r['text'])\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-seq2seq.h b/millstone/kernels/mulib-seq2seq.h
+new file mode 100644
+index 0000000..43f38d6
+--- /dev/null
++++ b/millstone/kernels/mulib-seq2seq.h
+@@ -0,0 +1,20 @@
++#ifndef MULIB_SEQ2SEQ_H
++#define MULIB_SEQ2SEQ_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: model (task-specific encoder-decoder), text, options (optional generation parameters). Output is JSON. */
++static inline int mulib_seq2seq_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from transformers import AutoTokenizer,AutoModelForSeq2SeqLM\n"
++        "tok=AutoTokenizer.from_pretrained(r['model'])\n"
++        "model=AutoModelForSeq2SeqLM.from_pretrained(r['model']).eval()\n"
++        "out=model.generate(**tok(r['text'],return_tensors='pt'),**r.get('options',{}))\n"
++        "result=tok.batch_decode(out,skip_special_tokens=True)\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-silhouette.h b/millstone/kernels/mulib-silhouette.h
+new file mode 100644
+index 0000000..0899db1
+--- /dev/null
++++ b/millstone/kernels/mulib-silhouette.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_SILHOUETTE_H
++#define MULIB_SILHOUETTE_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: vectors, labels. Output is JSON. */
++static inline int mulib_silhouette_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from sklearn.metrics import silhouette_score\n"
++        "result = float(silhouette_score(r['vectors'],r['labels']))\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-slant-rhyme.h b/millstone/kernels/mulib-slant-rhyme.h
+new file mode 100644
+index 0000000..9507021
+--- /dev/null
++++ b/millstone/kernels/mulib-slant-rhyme.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_SLANT_RHYME_H
++#define MULIB_SLANT_RHYME_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: left,right (rhyme-tail sequences). Output is JSON. */
++static inline int mulib_slant_rhyme_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from rapidfuzz.distance import Levenshtein\n"
++        "result = 1-Levenshtein.normalized_distance(r['left'],r['right'])\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-spectral-cluster.h b/millstone/kernels/mulib-spectral-cluster.h
+new file mode 100644
+index 0000000..395c345
+--- /dev/null
++++ b/millstone/kernels/mulib-spectral-cluster.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_SPECTRAL_CLUSTER_H
++#define MULIB_SPECTRAL_CLUSTER_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: vectors, params (optional estimator options). Output is JSON. */
++static inline int mulib_spectral_cluster_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from sklearn.cluster import SpectralClustering\n"
++        "result = SpectralClustering(**r.get('params',{})).fit_predict(r['vectors']).tolist()\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-stanza.h b/millstone/kernels/mulib-stanza.h
+new file mode 100644
+index 0000000..1cfebe4
+--- /dev/null
++++ b/millstone/kernels/mulib-stanza.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_STANZA_H
++#define MULIB_STANZA_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: text. Output is JSON. */
++static inline int mulib_stanza_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "import re\n"
++        "result =  [s.splitlines() for s in re.split(r'\\n[ \\t]*\\n+',r['text'].strip()) if s]\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-stemmer.h b/millstone/kernels/mulib-stemmer.h
+new file mode 100644
+index 0000000..3ff2fec
+--- /dev/null
++++ b/millstone/kernels/mulib-stemmer.h
+@@ -0,0 +1,18 @@
++#ifndef MULIB_STEMMER_H
++#define MULIB_STEMMER_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: language, tokens. Output is JSON. */
++static inline int mulib_stemmer_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from nltk.stem.snowball import SnowballStemmer\n"
++        "stem = SnowballStemmer(r['language'])\n"
++        "result = [stem.stem(t) for t in r['tokens']]\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-stress.h b/millstone/kernels/mulib-stress.h
+new file mode 100644
+index 0000000..eda6f81
+--- /dev/null
++++ b/millstone/kernels/mulib-stress.h
+@@ -0,0 +1,16 @@
++#ifndef MULIB_STRESS_H
++#define MULIB_STRESS_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: phones (ARPAbet). Output is JSON. */
++static inline int mulib_stress_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "result = [int(p[-1]) for p in r['phones'] if p and p[-1] in '012']\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-stylometry.h b/millstone/kernels/mulib-stylometry.h
+new file mode 100644
+index 0000000..3eb99b0
+--- /dev/null
++++ b/millstone/kernels/mulib-stylometry.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_STYLOMETRY_H
++#define MULIB_STYLOMETRY_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: tokens. Output is JSON. */
++static inline int mulib_stylometry_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "ts=r['tokens']\n"
++        "result = dict(tokens=len(ts),types=len(set(ts)),mean_length=sum(map(len,ts))/len(ts) if ts else 0)\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-svd.h b/millstone/kernels/mulib-svd.h
+new file mode 100644
+index 0000000..b16f35b
+--- /dev/null
++++ b/millstone/kernels/mulib-svd.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_SVD_H
++#define MULIB_SVD_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: matrix. Output is JSON. */
++static inline int mulib_svd_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "import numpy as np\n"
++        "result = [a.tolist() for a in np.linalg.svd(r['matrix'],full_matrices=False)]\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-syllabify.h b/millstone/kernels/mulib-syllabify.h
+new file mode 100644
+index 0000000..4208cb2
+--- /dev/null
++++ b/millstone/kernels/mulib-syllabify.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_SYLLABIFY_H
++#define MULIB_SYLLABIFY_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: word, vowels (string), sonority (ordered character groups, vowels first). Output is JSON. */
++static inline int mulib_syllabify_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from nltk.tokenize import SyllableTokenizer\n"
++        "result = SyllableTokenizer(sonority_hierarchy=r['sonority']).tokenize(r['word'])\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-tensor.h b/millstone/kernels/mulib-tensor.h
+new file mode 100644
+index 0000000..7f98896
+--- /dev/null
++++ b/millstone/kernels/mulib-tensor.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_TENSOR_H
++#define MULIB_TENSOR_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: left, right (conformable matrices). Output is JSON. */
++static inline int mulib_tensor_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "import numpy as np\n"
++        "result = np.matmul(r['left'],r['right']).tolist()\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-tfidf.h b/millstone/kernels/mulib-tfidf.h
+index 8ec2878..299632b 100644
+--- a/millstone/kernels/mulib-tfidf.h
++++ b/millstone/kernels/mulib-tfidf.h
+@@ -48,3 +48,22 @@ extern "C"
+ }
+ #endif
+ #endif
++#ifndef MULIB_TFIDF_BATCH_H
++#define MULIB_TFIDF_BATCH_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: documents (strings). Output is JSON. */
++static inline int mulib_tfidf_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from sklearn.feature_extraction.text import TfidfVectorizer\n"
++        "v=TfidfVectorizer()\n"
++        "x=v.fit_transform(r['documents'])\n"
++        "result = dict(terms=v.get_feature_names_out().tolist(),weights=x.toarray().tolist())\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-transformer.h b/millstone/kernels/mulib-transformer.h
+new file mode 100644
+index 0000000..cbf3d48
+--- /dev/null
++++ b/millstone/kernels/mulib-transformer.h
+@@ -0,0 +1,21 @@
++#ifndef MULIB_TRANSFORMER_H
++#define MULIB_TRANSFORMER_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: model (Hugging Face identifier), text. Output is JSON. */
++static inline int mulib_transformer_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "import torch\n"
++        "from transformers import AutoTokenizer,AutoModel\n"
++        "model=AutoModel.from_pretrained(r['model']).eval()\n"
++        "inputs=AutoTokenizer.from_pretrained(r['model'])(r['text'],return_tensors='pt')\n"
++        "with torch.inference_mode():\n"
++        "    result=model(**inputs).last_hidden_state.tolist()\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-translation.h b/millstone/kernels/mulib-translation.h
+new file mode 100644
+index 0000000..0e7bcf0
+--- /dev/null
++++ b/millstone/kernels/mulib-translation.h
+@@ -0,0 +1,20 @@
++#ifndef MULIB_TRANSLATION_H
++#define MULIB_TRANSLATION_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: model (task-specific encoder-decoder), text, options (optional generation parameters). Output is JSON. */
++static inline int mulib_translation_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from transformers import AutoTokenizer,AutoModelForSeq2SeqLM\n"
++        "tok=AutoTokenizer.from_pretrained(r['model'])\n"
++        "model=AutoModelForSeq2SeqLM.from_pretrained(r['model']).eval()\n"
++        "out=model.generate(**tok(r['text'],return_tensors='pt'),**r.get('options',{}))\n"
++        "result=tok.batch_decode(out,skip_special_tokens=True)\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-tsne.h b/millstone/kernels/mulib-tsne.h
+new file mode 100644
+index 0000000..d23c720
+--- /dev/null
++++ b/millstone/kernels/mulib-tsne.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_TSNE_H
++#define MULIB_TSNE_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: vectors, params (optional estimator options). Output is JSON. */
++static inline int mulib_tsne_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from sklearn.manifold import TSNE\n"
++        "result = TSNE(**r.get('params',{})).fit_transform(r['vectors']).tolist()\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-umap.h b/millstone/kernels/mulib-umap.h
+new file mode 100644
+index 0000000..3171eec
+--- /dev/null
++++ b/millstone/kernels/mulib-umap.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_UMAP_H
++#define MULIB_UMAP_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: vectors, params (optional estimator options). Output is JSON. */
++static inline int mulib_umap_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from umap import UMAP\n"
++        "result = UMAP(**r.get('params',{})).fit_transform(r['vectors']).tolist()\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-unicode-normalize.h b/millstone/kernels/mulib-unicode-normalize.h
+new file mode 100644
+index 0000000..d5a934d
+--- /dev/null
++++ b/millstone/kernels/mulib-unicode-normalize.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_UNICODE_NORMALIZE_H
++#define MULIB_UNICODE_NORMALIZE_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: text, form (NFC/NFKC/NFD/NFKD). Output is JSON. */
++static inline int mulib_unicode_normalize_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "import unicodedata\n"
++        "result = unicodedata.normalize(r['form'],r['text'])\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-verseform.h b/millstone/kernels/mulib-verseform.h
+new file mode 100644
+index 0000000..9c1e1eb
+--- /dev/null
++++ b/millstone/kernels/mulib-verseform.h
+@@ -0,0 +1,16 @@
++#ifndef MULIB_VERSEFORM_H
++#define MULIB_VERSEFORM_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: scheme, forms (name -> scheme). Output is JSON. */
++static inline int mulib_verseform_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "result = [k for k,v in r['forms'].items() if v==r['scheme']]\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-wfst.h b/millstone/kernels/mulib-wfst.h
+new file mode 100644
+index 0000000..d5d7993
+--- /dev/null
++++ b/millstone/kernels/mulib-wfst.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_WFST_H
++#define MULIB_WFST_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: fst (compiled Pynini file), text. Output is JSON. */
++static inline int mulib_wfst_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "import pynini\n"
++        "result = pynini.shortestpath(pynini.compose(pynini.accep(r['text']),pynini.Fst.read(r['fst']))).string()\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-word2vec.h b/millstone/kernels/mulib-word2vec.h
+new file mode 100644
+index 0000000..c01da56
+--- /dev/null
++++ b/millstone/kernels/mulib-word2vec.h
+@@ -0,0 +1,18 @@
++#ifndef MULIB_WORD2VEC_H
++#define MULIB_WORD2VEC_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: model (KeyedVectors file), words. Output is JSON. */
++static inline int mulib_word2vec_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from gensim.models import KeyedVectors\n"
++        "v=KeyedVectors.load(r['model'],mmap='r')\n"
++        "result = [v[w].tolist() for w in r['words']]\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-wordalign.h b/millstone/kernels/mulib-wordalign.h
+new file mode 100644
+index 0000000..dff1a61
+--- /dev/null
++++ b/millstone/kernels/mulib-wordalign.h
+@@ -0,0 +1,16 @@
++#ifndef MULIB_WORDALIGN_H
++#define MULIB_WORDALIGN_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: similarities (source rows by target columns). Output is JSON. */
++static inline int mulib_wordalign_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "result = [max(range(len(row)),key=row.__getitem__) for row in r['similarities']]\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-wordbreak.h b/millstone/kernels/mulib-wordbreak.h
+new file mode 100644
+index 0000000..337bea6
+--- /dev/null
++++ b/millstone/kernels/mulib-wordbreak.h
+@@ -0,0 +1,17 @@
++#ifndef MULIB_WORDBREAK_H
++#define MULIB_WORDBREAK_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: text. Output is JSON. */
++static inline int mulib_wordbreak_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "import regex\n"
++        "result = regex.findall(r'(?V1)\\b\\w+(?:\\u200c\\w+)*\\b',r['text'],regex.WORD)\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
+diff --git a/millstone/kernels/mulib-wordpiece.h b/millstone/kernels/mulib-wordpiece.h
+new file mode 100644
+index 0000000..0bf419f
+--- /dev/null
++++ b/millstone/kernels/mulib-wordpiece.h
+@@ -0,0 +1,20 @@
++#ifndef MULIB_WORDPIECE_H
++#define MULIB_WORDPIECE_H
++#include "mulib-nlp-process.h"
++
++/* JSON request fields: model (tokenizer JSON path), text. Output is JSON. */
++static inline int mulib_wordpiece_run(int input, int output)
++{
++    static char program[] =
++        "import json, sys\n"
++        "r=json.load(sys.stdin)\n"
++        "from tokenizers import Tokenizer\n"
++        "t = Tokenizer.from_file(r['model'])\n"
++        "if type(t.model).__name__.lower() != 'wordpiece':\n"
++        "    raise ValueError('incompatible tokenizer')\n"
++        "result = t.encode(r['text']).ids\n"
++        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
++    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
++    return mulib_nlp_process(args, input, output);
++}
++#endif
