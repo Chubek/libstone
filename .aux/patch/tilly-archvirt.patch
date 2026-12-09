@@ -1,0 +1,750 @@
+From e290ae45d1dc6bc28f7dc253876b33bb741675d9 Mon Sep 17 00:00:00 2001
+From: Jeeves <jeeves@openai.com>
+Date: Wed, 9 Dec 2026 03:17:07 +0200
+Subject: [PATCH] Add an optional ArchVirt KVM guest launcher for Tilly
+
+---
+ commissary/tilly/README.md       |   6 +
+ commissary/tilly/vm/.gitignore   |   1 +
+ commissary/tilly/vm/Makefile     |  32 +++
+ commissary/tilly/vm/README.md    |  69 ++++++
+ commissary/tilly/vm/guest.S      |  11 +
+ commissary/tilly/vm/guest.c      |  38 ++++
+ commissary/tilly/vm/guest.ld     |   9 +
+ commissary/tilly/vm/launcher.cpp | 364 +++++++++++++++++++++++++++++++
+ commissary/tilly/vm/test.sh      |  31 +++
+ commissary/tilly/vm/test_api.cpp |  75 +++++++
+ commissary/tilly/vm/test_kvm.sh  |  14 ++
+ 11 files changed, 650 insertions(+)
+ create mode 100644 commissary/tilly/vm/.gitignore
+ create mode 100644 commissary/tilly/vm/Makefile
+ create mode 100644 commissary/tilly/vm/README.md
+ create mode 100644 commissary/tilly/vm/guest.S
+ create mode 100644 commissary/tilly/vm/guest.c
+ create mode 100644 commissary/tilly/vm/guest.ld
+ create mode 100644 commissary/tilly/vm/launcher.cpp
+ create mode 100644 commissary/tilly/vm/test.sh
+ create mode 100644 commissary/tilly/vm/test_api.cpp
+ create mode 100644 commissary/tilly/vm/test_kvm.sh
+
+diff --git a/commissary/tilly/README.md b/commissary/tilly/README.md
+index 7541c5c..5abded5 100644
+--- a/commissary/tilly/README.md
++++ b/commissary/tilly/README.md
+@@ -654,3 +654,9 @@ matches its declaration.
+ For the end-to-end CTest in a standalone Tilly build, configure with
+ `-DTILLY_TEST_CEPHYR=/path/to/cephyr`. Or run
+ `make test-kernels CEPHYR=/path/to/cephyr` from this directory.
++
++### Optional ArchVirt launcher
++
++Use the separate [tilly-vm launcher](vm/README.md) to run a freestanding guest ELF
++with native KVM, no guest networking or host shares, and no host fallback.
++It is independent of Marble packaging and does not run ordinary Linux binaries.
+diff --git a/commissary/tilly/vm/.gitignore b/commissary/tilly/vm/.gitignore
+new file mode 100644
+index 0000000..84c048a
+--- /dev/null
++++ b/commissary/tilly/vm/.gitignore
+@@ -0,0 +1 @@
++/build/
+diff --git a/commissary/tilly/vm/Makefile b/commissary/tilly/vm/Makefile
+new file mode 100644
+index 0000000..3581200
+--- /dev/null
++++ b/commissary/tilly/vm/Makefile
+@@ -0,0 +1,32 @@
++# Optional standalone launcher; Tilly's ordinary build has no ArchVirt dependency.
++CXX = c++
++CC = cc
++ARCHVIRT_PREFIX = /usr/local
++ARCHVIRT_INCLUDE = $(ARCHVIRT_PREFIX)/include
++ARCHVIRT_LIBDIR = $(ARCHVIRT_PREFIX)/lib
++BUILD = build
++
++all: $(BUILD)/tilly-vm $(BUILD)/add.elf
++
++$(BUILD)/tilly-vm: launcher.cpp
++	mkdir -p $(BUILD)
++	$(CXX) $(CPPFLAGS) -I$(ARCHVIRT_INCLUDE) $(CXXFLAGS) -std=c++20 -Wall -Wextra -Wpedantic launcher.cpp \
++	  $(LDFLAGS) -L$(ARCHVIRT_LIBDIR) -Wl,-rpath,$(ARCHVIRT_LIBDIR) -ldomvirt $(LDLIBS) -o $@
++
++$(BUILD)/add.elf: guest.S guest.c guest.ld
++	mkdir -p $(BUILD)
++	$(CC) -I../../../cornerstone/ArchVirt/include -O2 -mno-red-zone -mgeneral-regs-only -ffreestanding \
++	  -fno-stack-protector -fno-pie -nostdlib -static -no-pie -Wl,--build-id=none,-T,guest.ld \
++	  guest.S guest.c -o $@
++
++$(BUILD)/test-launcher: launcher.cpp test_api.cpp
++	mkdir -p $(BUILD)
++	$(CXX) $(CPPFLAGS) -I../../../cornerstone/ArchVirt/include $(CXXFLAGS) \
++	  -std=c++20 -Wall -Wextra -Wpedantic launcher.cpp test_api.cpp $(LDFLAGS) $(LDLIBS) -o $@
++
++.PHONY: all test test-kvm
++test: $(BUILD)/test-launcher $(BUILD)/add.elf
++	sh test.sh $(BUILD)/test-launcher $(BUILD)/add.elf
++
++test-kvm: all
++	sh test_kvm.sh $(BUILD)/tilly-vm $(BUILD)/add.elf || [ "$$?" -eq 77 ]
+diff --git a/commissary/tilly/vm/README.md b/commissary/tilly/vm/README.md
+new file mode 100644
+index 0000000..f79f075
+--- /dev/null
++++ b/commissary/tilly/vm/README.md
+@@ -0,0 +1,69 @@
++# Tilly's optional ArchVirt launcher
++
++`tilly-vm` launches freestanding guest programs using the ArchVirt C API.
++It is separate from `tilly run` and `tilly marble run`. There is deliberately
++no fallback to ordinary host execution, and Marble's package environment is
++not a VM or an isolation boundary.
++
++## Build and try
++
++Use Linux x86-64, a C/C++20 toolchain, and a working ArchVirt installation
++(see [ArchVirt build instructions](../../../cornerstone/ArchVirt/README.md)).
++The installed C ABI is named `libdomvirt` for compatibility. The default
++ArchVirt prefix is `/usr/local`; set `ARCHVIRT_PREFIX` (and, if needed,
++`ARCHVIRT_INCLUDE` or `ARCHVIRT_LIBDIR`) to match your installation.
++
++From the libstone root:
++
++    make -C commissary/tilly/vm ARCHVIRT_PREFIX="$HOME/.local"
++    printf '20 22\n' > /tmp/tilly-vm-input
++    commissary/tilly/vm/build/tilly-vm run \
++      commissary/tilly/vm/build/add.elf \
++      --input /tmp/tilly-vm-input --memory-mib 64 --timeout-ms 5000
++
++On a host with working `/dev/kvm` this example prints `42` followed by a
++newline. `add.elf` actually adds its input numbers in the guest; the host
++does not interpret the input or translate a host command. `--input` is
++optional. The launcher accepts up to 16 MiB of guest ELF and up to 1 MiB
++of input data, both copied from regular files. It does not expose host
++paths to the guest. The selected files cannot be symlinks.
++
++## Guest and isolation contract
++
++- Only the native `x86_64` KVM backend is requested. No automatic backend,
++  software emulation, BIOS disk, embedded Domix/firmware, host shell, host
++  terminal input, control socket, network device, or filesystem sharing
++  is configured. KVM initialization failures stop the launch.
++- The worker gets sealed copies of the guest ELF and optional input in
++  anonymous descriptors; before initialization it clears its environment,
++  closes inherited descriptors, redirects its standard streams to
++  `/dev/null`, and sets `no_new_privs`. This does not sandbox ArchVirt's host
++  process itself. Use a trusted ArchVirt installation, and consider a
++  separate OS-level sandbox for programs exposed to hostile users.
++- The executable must implement the
++  [ArchVirt direct-boot ABI](../../../cornerstone/ArchVirt/include/archvirt_boot.h).
++  A normal Linux executable or a `.tly` Marble project is **not** a guest ELF.
++  ArchVirt's bundled Domix does not provide the Linux/CCAMR/Tilly runtime
++  needed to run such binaries. To run Tilly code in this VM, supply a
++  freestanding guest runtime or a separately compiled Tilly guest binary.
++  There is no host-side loading of Marble modules or conversion via a shell.
++- ArchVirt starts the guest with `ArchVirtBootInfo*` in `RDI`. The input copy
++  is in guest RAM at `image_base`/`image_size` when present. The example uses
++  byte writes to `serial_base` and `HLT` to end execution. The linker script
++  uses the x86-64 profile's `0x200000` identity-mapped kernel region.
++- On successful halt stdout is buffered, escaped serial output (newlines,
++  tabs, and printable ASCII remain readable; backslashes and other bytes
++  are escaped). Guest bytes cannot supply the worker's success status or
++  terminal escape sequences. More than 64 KiB of output is an error. A
++  clean halt returns the launcher's status 0, not a Linux process exit
++  code. A worker/VM error returns 1; wall-clock timeout terminates the
++  worker and returns 124. Timeout includes ArchVirt initialization and run
++  time, not copying the caller's input files.
++
++`make -C commissary/tilly/vm test` builds the example ELF and tests the
++real launcher process against an ArchVirt API test double. It exercises
++the exact KVM configuration, descriptor staging and seals, stripped
++environment, serial escaping, output limit, absent KVM error propagation
++and timeout. It does not emulate or claim a VM boot.
++`make -C commissary/tilly/vm test-kvm` links against the actual ArchVirt
++library and checks the guest output; it skips if `/dev/kvm` is inaccessible.
+diff --git a/commissary/tilly/vm/guest.S b/commissary/tilly/vm/guest.S
+new file mode 100644
+index 0000000..24cb25d
+--- /dev/null
++++ b/commissary/tilly/vm/guest.S
+@@ -0,0 +1,11 @@
++.section .text.boot,"ax",@progbits
++.global _start
++.type _start,@function
++_start:
++    cli
++    cld
++    and $-16, %rsp
++    call guest_main
++    hlt
++.size _start, .-_start
++.section .note.GNU-stack,"",@progbits
+diff --git a/commissary/tilly/vm/guest.c b/commissary/tilly/vm/guest.c
+new file mode 100644
+index 0000000..50041d2
+--- /dev/null
++++ b/commissary/tilly/vm/guest.c
+@@ -0,0 +1,38 @@
++#include "archvirt_boot.h"
++
++static void byte(uint16_t port, uint8_t c) {
++    __asm__ volatile ("outb %0, %1" : : "a"(c), "Nd"(port));
++}
++
++static int decimal(const uint8_t *input, uint64_t size, uint64_t *at, unsigned *out) {
++    unsigned v = 0, n = 0;
++    while (*at < size && input[*at] >= '0' && input[*at] <= '9') {
++        if (n++ == 3) return 0;
++        v = v * 10 + (unsigned)(input[(*at)++] - '0');
++    }
++    *out = v;
++    return n != 0;
++}
++
++void guest_main(const struct ArchVirtBootInfo *boot) {
++    if (boot->magic != ARCHVIRT_BOOT_MAGIC || boot->version != 1 || boot->architecture != 62)
++        return;
++    const uint16_t port = (uint16_t)boot->serial_base;
++    const uint8_t *input = (const uint8_t *)(uintptr_t)boot->image_base;
++    const uint64_t size = boot->image_size;
++    uint64_t at = 0;
++    unsigned a = 0, b = 0;
++    if (size > 8 || !input || !decimal(input, size, &at, &a) || at == size ||
++        input[at++] != ' ' || !decimal(input, size, &at, &b) ||
++        (at != size && (at + 1 != size || input[at] != '\n'))) {
++        const char *error = "expected two decimal integers\n";
++        while (*error) byte(port, (uint8_t)*error++);
++        return;
++    }
++    unsigned sum = a + b;
++    uint8_t digits[4];
++    unsigned count = 0;
++    do { digits[count++] = '0' + sum % 10; sum /= 10; } while (sum);
++    while (count) byte(port, digits[--count]);
++    byte(port, '\n');
++}
+diff --git a/commissary/tilly/vm/guest.ld b/commissary/tilly/vm/guest.ld
+new file mode 100644
+index 0000000..9679d07
+--- /dev/null
++++ b/commissary/tilly/vm/guest.ld
+@@ -0,0 +1,9 @@
++ENTRY(_start)
++PHDRS { guest PT_LOAD FLAGS(5); }
++SECTIONS {
++    . = 0x200000;
++    .text : { *(.text.boot) *(.text*) *(.rodata*) } :guest
++    .data : { *(.data*) } :guest
++    .bss : { *(.bss*) *(COMMON) } :guest
++    /DISCARD/ : { *(.note*) *(.eh_frame*) *(.comment*) }
++}
+diff --git a/commissary/tilly/vm/launcher.cpp b/commissary/tilly/vm/launcher.cpp
+new file mode 100644
+index 0000000..91c94a6
+--- /dev/null
++++ b/commissary/tilly/vm/launcher.cpp
+@@ -0,0 +1,364 @@
++#include "archvirt.h"
++
++#include <algorithm>
++#include <array>
++#include <cerrno>
++#include <charconv>
++#include <chrono>
++#include <cstdint>
++#include <cstdlib>
++#include <cstring>
++#include <iostream>
++#include <optional>
++#include <stdexcept>
++#include <string>
++#include <string_view>
++#include <system_error>
++#include <vector>
++
++#include <dirent.h>
++#include <fcntl.h>
++#include <poll.h>
++#include <signal.h>
++#include <sys/mman.h>
++#include <sys/prctl.h>
++#include <sys/resource.h>
++#include <sys/stat.h>
++#include <sys/wait.h>
++#include <unistd.h>
++
++namespace {
++
++constexpr size_t guest_limit = 16 * 1024 * 1024;
++constexpr size_t input_limit = 1024 * 1024;
++constexpr size_t serial_limit = 64 * 1024;
++using Clock = std::chrono::steady_clock;
++
++struct Fd {
++    int value;
++    explicit Fd(int fd) noexcept : value(fd) {}
++    Fd(const Fd&) = delete;
++    Fd& operator=(const Fd&) = delete;
++    Fd(Fd&& f) noexcept : value(f.value) { f.value = -1; }
++    ~Fd() { close(); }
++    void close() noexcept { if (value >= 0) { ::close(value); value = -1; } }
++};
++
++[[noreturn]] void fail(const char* operation) {
++    throw std::system_error(errno, std::generic_category(), operation);
++}
++
++void write_all(int fd, const void* input, size_t size) {
++    const auto* data = static_cast<const char*>(input);
++    while (size) {
++        const auto n = ::write(fd, data, size);
++        if (n < 0 && errno == EINTR) continue;
++        if (n < 0) fail("write");
++        if (n == 0) throw std::runtime_error("short write");
++        data += n;
++        size -= static_cast<size_t>(n);
++    }
++}
++
++Fd stage(const std::string& path, const char* name, size_t limit, bool allow_empty) {
++    Fd source(open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
++    if (source.value < 0) fail("open input file (symlinks are not accepted)");
++    struct stat status{};
++    if (fstat(source.value, &status) < 0) fail("stat input");
++    if (!S_ISREG(status.st_mode) || status.st_size < 0 ||
++        static_cast<uintmax_t>(status.st_size) > limit)
++        throw std::runtime_error("input must be a regular file within the size limit: " + path);
++    Fd sink(memfd_create(name, MFD_ALLOW_SEALING | MFD_CLOEXEC));
++    if (sink.value < 0) fail("create private guest input");
++    std::array<char, 8192> block{};
++    size_t total = 0;
++    for (;;) {
++        const auto n = ::read(source.value, block.data(), block.size());
++        if (n < 0 && errno == EINTR) continue;
++        if (n < 0) fail("read input");
++        if (!n) break;
++        if (static_cast<size_t>(n) > limit - total)
++            throw std::runtime_error("input exceeds size limit: " + path);
++        write_all(sink.value, block.data(), static_cast<size_t>(n));
++        total += static_cast<size_t>(n);
++    }
++    if (total == 0 && !allow_empty) throw std::runtime_error("empty guest ELF");
++    if (fcntl(sink.value, F_ADD_SEALS,
++              F_SEAL_WRITE | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL) < 0)
++        fail("seal private guest input");
++    return sink;
++}
++
++struct Options {
++    std::string kernel;
++    std::optional<std::string> input;
++    uint64_t memory = 64;
++    uint64_t milliseconds = 5000;
++};
++uint64_t number(std::string_view text, uint64_t low, uint64_t high) {
++    uint64_t value = 0;
++    const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), value);
++    if (ec != std::errc{} || end != text.data() + text.size() || value < low || value > high)
++        throw std::runtime_error("out-of-range numeric option: " + std::string(text));
++    return value;
++}
++Options args(int argc, char** argv) {
++    if (argc < 3 || std::string_view(argv[1]) != "run" || std::string_view(argv[2]).starts_with("-"))
++        throw std::runtime_error("expected run GUEST.elf");
++    Options o;
++    o.kernel = argv[2];
++    bool memory_seen = false, time_seen = false;
++    for (int i = 3; i < argc; ++i) {
++        const std::string_view key = argv[i];
++        const auto next = [&]() -> std::string_view {
++            if (++i == argc) throw std::runtime_error("missing option value");
++            return argv[i];
++        };
++        if (key == "--input" && !o.input) o.input = next();
++        else if (key == "--memory-mib" && !memory_seen) {
++            memory_seen = true;
++            o.memory = number(next(), 40, 1024);
++        } else if (key == "--timeout-ms" && !time_seen) {
++            time_seen = true;
++            o.milliseconds = number(next(), 1, 300000);
++        } else {
++            throw std::runtime_error("unknown or duplicate option: " + std::string(key));
++        }
++    }
++    return o;
++}
++
++void quarantine_fds(int kernel, int input, int channel) {
++    // Replace conventional streams (including the terminal input) and close
++    // extra descriptors supplied by the invoking process. Never give the
++    // guest a host terminal, file bridge, disk, or networking callback.
++    Fd null(open("/dev/null", O_RDWR | O_CLOEXEC));
++    if (null.value < 0) fail("open /dev/null");
++    for (int i = 0; i != 3; ++i) if (null.value != i && dup2(null.value, i) < 0) fail("redirect worker stdio");
++    if (null.value < 3) null.value = -1; // The original stream may have been closed.
++    null.close();
++
++    auto* directory = opendir("/proc/self/fd");
++    if (!directory) fail("enumerate worker descriptors");
++    const auto fd = dirfd(directory);
++    for (;;) {
++        errno = 0;
++        auto* entry = readdir(directory);
++        if (!entry) {
++            const int error = errno;
++            closedir(directory);
++            if (error) throw std::system_error(error, std::generic_category(), "list worker descriptors");
++            break;
++        }
++        const std::string_view name = entry->d_name;
++        int n = -1;
++        const auto [end, err] = std::from_chars(name.data(), name.data() + name.size(), n);
++        if (err == std::errc{} && end == name.data() + name.size() && n >= 3 &&
++            n != kernel && n != input && n != channel && n != fd) ::close(n);
++    }
++}
++
++struct Console {
++    std::array<uint8_t, serial_limit> bytes{};
++    size_t count = 0;
++    bool overflow = false;
++};
++uint8_t serial(void* data, int writing, uint8_t byte) {
++    auto& output = *static_cast<Console*>(data);
++    if (!writing) return 0; // No host stdin or serial input forwarding.
++    if (output.count >= output.bytes.size()) output.overflow = true;
++    else output.bytes[output.count++] = byte;
++    return 0;
++}
++
++void invoke(int kernel, int input, const Options& opts, Console& console) {
++    const auto path_to = [](int fd) { return "/proc/self/fd/" + std::to_string(fd); };
++    const auto kernel_path = path_to(kernel);
++    const auto input_path = input >= 0 ? path_to(input) : std::string{};
++    ArchVirtConfig config{};
++    config.struct_size = sizeof(config);
++    config.machine = "x86_64";
++    config.backend = "kvm";  // Never "auto"; absence of KVM is a hard failure.
++    config.kernel_path = kernel_path.c_str();
++    config.image_path = input >= 0 ? input_path.c_str() : nullptr;
++    config.memory_mb = opts.memory;
++    // The ArchVirt DomIOS direct-boot ABI is emitted regardless of these
++    // flags. Zero opts out of bundled Domix and host-side firmware Lua.
++    config.flags = 0;
++
++    auto* v = archvirt_create();
++    if (!v) throw std::runtime_error("cannot allocate ArchVirt handle");
++    struct Handle {
++        void* v;
++        ~Handle() { archvirt_destroy(v); }
++    } handle{v};
++    const auto check = [v](int status, const char* operation) {
++        if (status != 0) throw std::runtime_error(std::string(operation) + ": " + archvirt_last_error(v));
++    };
++    check(archvirt_set_serial(v, serial, &console), "ArchVirt serial setup failed");
++    check(archvirt_initialize(v, &config), "ArchVirt native KVM initialization failed");
++    check(archvirt_start(v), "ArchVirt start failed");
++    check(archvirt_wait(v), "ArchVirt execution failed");
++    if (console.overflow) throw std::runtime_error("guest serial output exceeds 64 KiB");
++}
++
++[[noreturn]] void worker(int channel, int kernel, int input, const Options& opts, pid_t parent) {
++    try {
++        if (prctl(PR_SET_PDEATHSIG, SIGKILL) < 0) fail("worker parent-death signal");
++        if (getppid() != parent) _exit(1);
++        if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) < 0) fail("worker no-new-privileges");
++        const rlimit no_core{0, 0};
++        if (setrlimit(RLIMIT_CORE, &no_core) < 0) fail("worker core limit");
++        if (clearenv() != 0) fail("clear worker environment");
++        if (chdir("/") < 0) fail("reset worker directory");
++        quarantine_fds(kernel, input, channel);
++
++        Console output;
++        invoke(kernel, input, opts, output);
++        const char success = 'O';
++        write_all(channel, &success, 1);
++        write_all(channel, output.bytes.data(), output.count);
++    } catch (const std::exception& e) {
++        // Child's channel is distinct from its standard streams. Status is
++        // host-generated; guest serial bytes never control the framing.
++        try {
++            const char failure = 'E';
++            write_all(channel, &failure, 1);
++            const std::string_view what(e.what());
++            write_all(channel, what.data(), std::min(what.size(), serial_limit));
++        } catch (...) {
++            _exit(1);
++        }
++    } catch (...) {
++        _exit(1);
++    }
++    _exit(0);
++}
++
++struct Child {
++    pid_t pid;
++    ~Child() {
++        if (pid > 0) {
++            kill(pid, SIGKILL);
++            while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
++        }
++    }
++    int reap() {
++        if (pid <= 0) return 0;
++        int status = 0;
++        pid_t ret;
++        do { ret = waitpid(pid, &status, WNOHANG); }
++        while (ret < 0 && errno == EINTR);
++        if (ret < 0) fail("wait for VM worker");
++        if (!ret) return -1;
++        pid = -1;
++        return status;
++    }
++};
++
++struct Timeout {};
++std::string capture(int fd, Child& child, Clock::time_point deadline) {
++    std::string packet;
++    std::array<char, 8192> block{};
++    for (;;) {
++        const auto now = Clock::now();
++        if (now >= deadline) throw Timeout{};
++        const auto ms = std::chrono::ceil<std::chrono::milliseconds>(deadline - now).count();
++        pollfd pipe{fd, POLLIN, 0};
++        const auto ready = poll(&pipe, 1, static_cast<int>(ms));
++        if (ready < 0 && errno == EINTR) continue;
++        if (ready < 0) fail("poll VM worker");
++        if (!ready) throw Timeout{};
++        if (pipe.revents & (POLLERR | POLLNVAL)) throw std::runtime_error("VM launch channel failed");
++        const auto len = ::read(fd, block.data(), block.size());
++        if (len < 0 && errno == EINTR) continue;
++        if (len < 0) fail("read VM worker");
++        if (len == 0) break;
++        if (static_cast<size_t>(len) > serial_limit + 1 - packet.size())
++            throw std::runtime_error("invalid VM worker output");
++        packet.append(block.data(), static_cast<size_t>(len));
++    }
++    // EOF can race the final transition to zombie. Keep the same deadline
++    // while waiting for the worker rather than doing an unbounded join here.
++    int status;
++    while ((status = child.reap()) < 0) {
++        if (Clock::now() >= deadline) throw Timeout{};
++        (void)poll(nullptr, 0, 1);
++    }
++    if (!WIFEXITED(status) || WEXITSTATUS(status) != 0 || packet.empty())
++        throw std::runtime_error("VM worker terminated unexpectedly");
++    return packet;
++}
++
++void escaped(std::ostream& out, std::string_view text) {
++    constexpr char digits[] = "0123456789abcdef";
++    for (const unsigned char c : text) {
++        if (c == '\\') out << "\\\\";
++        else if (c == '\n' || c == '\t' || (c >= 32 && c <= 126)) out << static_cast<char>(c);
++        else out << "\\x" << digits[c >> 4] << digits[c & 15];
++    }
++}
++
++void preserve_stdio() {
++    // Reserve standard descriptor numbers before opening guest files or
++    // pipes, so closing a conventional stream cannot alias a protected FD.
++    for (int i = 0; i != 3; ++i) {
++        if (fcntl(i, F_GETFD) != -1) continue;
++        if (errno != EBADF) fail("inspect standard descriptor");
++        Fd null(open("/dev/null", O_RDWR));
++        if (null.value < 0) fail("reserve standard descriptor");
++        if (null.value == i) null.value = -1;
++        else if (dup2(null.value, i) < 0) fail("reserve standard descriptor");
++    }
++}
++
++int run(const Options& opts) {
++    preserve_stdio();
++    const auto kernel = stage(opts.kernel, "tilly-guest-elf", guest_limit, false);
++    std::optional<Fd> input;
++    if (opts.input) input.emplace(stage(*opts.input, "tilly-guest-input", input_limit, true));
++    int endpoints[2];
++    if (pipe2(endpoints, O_CLOEXEC) < 0) fail("open VM worker channel");
++    Fd inbound(endpoints[0]), outbound(endpoints[1]);
++    const auto deadline = Clock::now() + std::chrono::milliseconds(opts.milliseconds);
++    const auto parent = getpid();
++    Child child{fork()};
++    if (child.pid < 0) fail("fork VM worker");
++    if (child.pid == 0) {
++        inbound.close();
++        worker(outbound.value, kernel.value, input ? input->value : -1, opts, parent);
++    }
++    outbound.close();
++    const auto result = capture(inbound.value, child, deadline);
++    if (result.front() == 'E') {
++        std::cerr << "tilly-vm: ";
++        escaped(std::cerr, std::string_view(result).substr(1));
++        std::cerr << '\n';
++        return 1;
++    }
++    if (result.front() != 'O') throw std::runtime_error("invalid VM worker response");
++    escaped(std::cout, std::string_view(result).substr(1));
++    std::cout.flush();
++    return std::cout ? 0 : 1;
++}
++
++void usage(std::ostream& out) {
++    out << "usage: tilly-vm run GUEST.elf [--input FILE] [--memory-mib 40..1024]"
++           " [--timeout-ms 1..300000]\n";
++}
++} // namespace
++
++int main(int argc, char** argv) {
++    if (argc == 2 && std::string_view(argv[1]) == "--help") { usage(std::cout); return 0; }
++    try {
++        return run(args(argc, argv));
++    } catch (const Timeout&) {
++        std::cerr << "tilly-vm: guest exceeded the wall-clock timeout\n";
++        return 124;
++    } catch (const std::exception& e) {
++        std::cerr << "tilly-vm: ";
++        escaped(std::cerr, e.what());
++        std::cerr << '\n';
++        return 1;
++    }
++}
+diff --git a/commissary/tilly/vm/test.sh b/commissary/tilly/vm/test.sh
+new file mode 100644
+index 0000000..44dd277
+--- /dev/null
++++ b/commissary/tilly/vm/test.sh
+@@ -0,0 +1,31 @@
++#!/bin/sh
++set -eu
++launcher=$1
++guest=$2
++tmp=$(mktemp -d)
++trap 'rm -rf "$tmp"' EXIT HUP INT TERM
++printf '20 22\n' > "$tmp/add"
++printf 'stall\n' > "$tmp/stall"
++printf 'overflow\n' > "$tmp/overflow"
++
++DOMVIRT_OS=/must-not-be-opened "$launcher" run "$guest" --input "$tmp/add" 9</dev/null > "$tmp/out"
++test "$(cat "$tmp/out")" = '42\x1b'
++if "$launcher" run "$guest" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
++grep -q 'native KVM initialization failed: test KVM unavailable' "$tmp/err"
++test ! -s "$tmp/out"
++rc=0
++"$launcher" run "$guest" --input "$tmp/stall" --timeout-ms 100 > "$tmp/out" 2> "$tmp/err" || rc=$?
++test "$rc" -eq 124
++grep -q 'wall-clock timeout' "$tmp/err"
++test ! -s "$tmp/out"
++if "$launcher" run "$guest" --input "$tmp/overflow" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
++grep -q 'serial output exceeds' "$tmp/err"
++test ! -s "$tmp/out"
++if "$launcher" run "$guest" --backend software > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
++grep -q 'unknown or duplicate option' "$tmp/err"
++ln -s "$guest" "$tmp/link"
++if "$launcher" run "$tmp/link" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
++grep -q 'symlinks are not accepted' "$tmp/err"
++mkfifo "$tmp/fifo"
++if "$launcher" run "$guest" --input "$tmp/fifo" > "$tmp/out" 2> "$tmp/err"; then exit 1; fi
++grep -q 'regular file' "$tmp/err"
+diff --git a/commissary/tilly/vm/test_api.cpp b/commissary/tilly/vm/test_api.cpp
+new file mode 100644
+index 0000000..ac9e131
+--- /dev/null
++++ b/commissary/tilly/vm/test_api.cpp
+@@ -0,0 +1,75 @@
++// Test double only for the process boundary and ArchVirt ABI wiring. Never
++// linked into tilly-vm; native VM execution is a separate integration test.
++#include "archvirt.h"
++
++#include <cerrno>
++#include <cstdlib>
++#include <cstring>
++#include <fcntl.h>
++#include <fstream>
++#include <new>
++#include <string>
++#include <unistd.h>
++
++namespace {
++struct State {
++    ArchVirtSerial send{};
++    void* user{};
++    bool overflow{}, stall{};
++    const char* error = "test harness ABI mismatch";
++};
++}
++
++extern "C" {
++void* archvirt_create() { return new (std::nothrow) State; }
++void archvirt_destroy(void* vm) { delete static_cast<State*>(vm); }
++const char* archvirt_last_error(void* vm) { return static_cast<State*>(vm)->error; }
++int archvirt_set_serial(void* vm, ArchVirtSerial send, void* user) {
++    auto& s = *static_cast<State*>(vm);
++    s.send = send;
++    s.user = user;
++    return 0;
++}
++int archvirt_initialize(void* vm, const ArchVirtConfig* c) {
++    auto& s = *static_cast<State*>(vm);
++    if (!c || c->struct_size != sizeof(*c) || std::strcmp(c->backend, "kvm") ||
++        std::strcmp(c->machine, "x86_64") || c->flags || c->instruction_limit ||
++        c->archml_path || c->firmware_path || c->cmdline || c->memory_mb != 64 ||
++        std::getenv("DOMVIRT_OS") || ::fcntl(9, F_GETFD) != -1) return -1;
++    const auto sealed = [](const char* path) {
++        const int fd = open(path, O_RDONLY);
++        if (fd < 0) return false;
++        const int seals = fcntl(fd, F_GET_SEALS);
++        close(fd);
++        return seals >= 0 && (seals & (F_SEAL_WRITE | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL)) ==
++            (F_SEAL_WRITE | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_SEAL);
++    };
++    if (!sealed(c->kernel_path) || !s.send || s.send(s.user, 0, 0xff) != 0) return -1;
++    std::ifstream elf(c->kernel_path, std::ios::binary);
++    char id[4]{};
++    elf.read(id, 4);
++    if (!elf || std::memcmp(id, "\177ELF", 4)) return -1;
++    if (!c->image_path) {
++        s.error = "test KVM unavailable";
++        return -1;
++    }
++    if (!sealed(c->image_path)) return -1;
++    std::ifstream input(c->image_path);
++    std::string mode;
++    std::getline(input, mode);
++    s.stall = mode == "stall";
++    s.overflow = mode == "overflow";
++    return (s.stall || s.overflow || mode == "20 22") ? 0 : -1;
++}
++int archvirt_start(void*) { return 0; }
++int archvirt_wait(void* vm) {
++    auto& s = *static_cast<State*>(vm);
++    if (s.stall) for (;;) pause();
++    if (s.overflow) {
++        for (size_t i = 0; i <= 65536; ++i) s.send(s.user, 1, 'x');
++    } else {
++        for (const unsigned char c : std::string("42\x1b\n")) s.send(s.user, 1, c);
++    }
++    return 0;
++}
++}
+diff --git a/commissary/tilly/vm/test_kvm.sh b/commissary/tilly/vm/test_kvm.sh
+new file mode 100644
+index 0000000..62c3259
+--- /dev/null
++++ b/commissary/tilly/vm/test_kvm.sh
+@@ -0,0 +1,14 @@
++#!/bin/sh
++set -eu
++if ! test -r /dev/kvm || ! test -w /dev/kvm; then
++  printf '%s\n' 'SKIP: /dev/kvm is not accessible; no guest was run' >&2
++  exit 77
++fi
++launcher=$1
++guest=$2
++tmp=$(mktemp -d)
++trap 'rm -rf "$tmp"' EXIT HUP INT TERM
++printf '20 22\n' > "$tmp/add"
++"$launcher" run "$guest" --input "$tmp/add" > "$tmp/output"
++printf '42\n' > "$tmp/expected"
++cmp "$tmp/expected" "$tmp/output"
+-- 
+2.56.1
+

@@ -1,0 +1,1402 @@
+From 886f0d4b2298d3675f4ed5b3e318bd55ef02d6c1 Mon Sep 17 00:00:00 2001
+From: Jeeves <noreply@openai.com>
+Date: Wed, 9 Dec 2026 02:47:33 +0200
+Subject: [PATCH] Firestone LibSynth: align checked solver semantics, validate
+ witnesses, and meter search
+
+---
+ .github/workflows/libsynth.yml                |  50 ++++
+ firestone/libsynth/BottomUpEnumeration.hpp    |  22 +-
+ firestone/libsynth/CEGIS.hpp                  |   8 +
+ firestone/libsynth/CMakeLists.txt             |  23 ++
+ firestone/libsynth/Common.hpp                 |  39 ++-
+ firestone/libsynth/InductiveSynth.hpp         |   2 +-
+ firestone/libsynth/README.md                  |  65 ++++-
+ firestone/libsynth/RefinementCalc.hpp         |   2 +-
+ firestone/libsynth/SyGuS.hpp                  | 168 +++++++++--
+ firestone/libsynth/SymbolicRefinement.hpp     | 261 ++++++++++++++----
+ firestone/libsynth/TypeDirectedSynthesis.hpp  |  13 +-
+ .../libsynth/examples/search_benchmark.cpp    |  25 ++
+ firestone/libsynth/examples/solver_probe.cpp  | 114 ++++++++
+ firestone/libsynth/tests/hardening.cpp        |  57 ++++
+ .../libsynth/tests/solver_integration.py      |  96 +++++++
+ firestone/libsynth/tests/sygus.cpp            |  18 +-
+ 16 files changed, 855 insertions(+), 108 deletions(-)
+ create mode 100644 .github/workflows/libsynth.yml
+ create mode 100644 firestone/libsynth/examples/search_benchmark.cpp
+ create mode 100644 firestone/libsynth/examples/solver_probe.cpp
+ create mode 100644 firestone/libsynth/tests/hardening.cpp
+ create mode 100644 firestone/libsynth/tests/solver_integration.py
+
+diff --git a/.github/workflows/libsynth.yml b/.github/workflows/libsynth.yml
+new file mode 100644
+index 000000000..a90571dc7
+--- /dev/null
++++ b/.github/workflows/libsynth.yml
+@@ -0,0 +1,50 @@
++name: LibSynth
++on:
++  pull_request:
++    paths:
++      - 'firestone/**'
++      - 'cmake/**'
++      - 'CMakeLists.txt'
++      - '.github/workflows/libsynth.yml'
++  push:
++    branches: [main, master]
++    paths:
++      - 'firestone/**'
++      - 'cmake/**'
++      - 'CMakeLists.txt'
++      - '.github/workflows/libsynth.yml'
++  workflow_dispatch:
++
++permissions:
++  contents: read
++
++jobs:
++  solver-conformance:
++    runs-on: ubuntu-24.04
++    timeout-minutes: 15
++    steps:
++      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
++        with:
++          persist-credentials: false
++          submodules: false
++          sparse-checkout: |
++            cmake
++            firestone
++      - name: Install solvers
++        run: |
++          sudo apt-get update
++          sudo apt-get install -y --no-install-recommends build-essential cmake python3 z3 cvc5
++          z3 --version
++          cvc5 --version
++      - name: Configure focused build
++        run: |
++          cmake -S . -B build/libsynth -DCMAKE_BUILD_TYPE=Release \
++            -DLIBSTONE_BUILD_COMPONENTS=OFF -DLIBSTONE_BUILD_FIRESTONE=ON \
++            -DLIBSTONE_BUILD_TESTS=OFF -DLIBSTONE_BUILD_TOOLS=OFF \
++            -DFIRESTONE_BUILD_SYNTH_TESTS=ON -DFIRESTONE_SYNTH_SOLVER_TESTS=ON \
++            -DFIRESTONE_BUILD_SYNTH_BENCHMARK=ON
++      - name: Build and verify solver conformance
++        run: |
++          cmake --build build/libsynth --parallel 2
++          ctest --test-dir build/libsynth -R '^firestone\.synth\.' --output-on-failure --no-tests=error
++          build/libsynth/firestone/libsynth/firestone_synth_benchmark
+diff --git a/firestone/libsynth/BottomUpEnumeration.hpp b/firestone/libsynth/BottomUpEnumeration.hpp
+index 74f02e445..95d461a47 100644
+--- a/firestone/libsynth/BottomUpEnumeration.hpp
++++ b/firestone/libsynth/BottomUpEnumeration.hpp
+@@ -2,6 +2,7 @@
+ #define FIRESTONE_LIBSYNTH_BOTTOM_UP_ENUMERATION_HPP
+ #include "HoleTypes.hpp"
+ #include <unordered_set>
++#include <chrono>
+ 
+ namespace libstone::firestone::synth {
+ 
+@@ -9,6 +10,8 @@ struct SearchBudget {
+     std::size_t max_size = 7; // Tree nodes, not distinct DAG nodes.
+     std::size_t max_work = 100000;
+     std::size_t max_terms = 10000; // Retained terms across all nonterminals.
++    std::size_t max_solver_calls = 256;
++    std::optional<std::chrono::steady_clock::time_point> deadline = std::nullopt;
+ };
+ struct EnumerationReport {
+     SearchStatus status = SearchStatus::Exhausted;
+@@ -25,10 +28,18 @@ inline bool can_apply(std::span<const Term> args) {
+     return std::none_of(args.begin(), args.end(),
+                         [](const Term& t) { return t->depth() == Expr::max_depth; });
+ }
++inline bool deadline_elapsed(const SearchBudget& budget) {
++    return budget.deadline && std::chrono::steady_clock::now() >= *budget.deadline;
++}
+ struct SearchMeter {
+     SearchBudget budget;
+     EnumerationReport report;
++    bool poll() {
++        if (deadline_elapsed(budget)) { report.status = SearchStatus::Limit; return false; }
++        return true;
++    }
+     bool tick() {
++        if (!poll()) return false;
+         if (report.work == budget.max_work) { report.status = SearchStatus::Limit; return false; }
+         ++report.work;
+         return true;
+@@ -49,6 +60,7 @@ EnumerationReport enumerate_bottom_up(const Grammar& g, HoleId root, SearchBudge
+     (void)g.hole(root);
+     detail::validate_budget(budget);
+     detail::SearchMeter meter{budget, {}};
++    if (!meter.poll()) return meter.report;
+     const auto analysis = detail::analyze_grammar(g, root, budget.max_size, [&] { return meter.tick(); });
+     if (!analysis || analysis->rules[root].empty()) return meter.report;
+     using Terms = std::vector<Term>;
+@@ -56,13 +68,17 @@ EnumerationReport enumerate_bottom_up(const Grammar& g, HoleId root, SearchBudge
+     for (std::size_t size = 1; size <= budget.max_size; ++size) {
+         for (HoleId id = 0; id < g.holes().size(); ++id) {
+             if (size < analysis->minimum[id] || size > analysis->maximum[id]) continue;
+-            std::unordered_set<std::string> seen;
++            std::unordered_set<Term, TermHash, TermEqual> seen;
+             auto emit = [&](Term t) {
+                 if (!meter.tick()) return false;
+-                if (!seen.insert(term_text(t)).second) return true;
++                if (!seen.insert(t).second) return true;
+                 if (!meter.retain()) return false;
+                 table[id][size].push_back(t);
+-                if (id == root && visit(t)) { meter.report.status = SearchStatus::Found; return false; }
++                if (id == root) {
++                    const bool stop = visit(t);
++                    if (!meter.poll()) return false;
++                    if (stop) { meter.report.status = SearchStatus::Found; return false; }
++                }
+                 return true;
+             };
+             for (auto index : analysis->rules[id]) {
+diff --git a/firestone/libsynth/CEGIS.hpp b/firestone/libsynth/CEGIS.hpp
+index b48b223e0..93f931ea9 100644
+--- a/firestone/libsynth/CEGIS.hpp
++++ b/firestone/libsynth/CEGIS.hpp
+@@ -8,6 +8,7 @@ namespace libstone::firestone::synth {
+ struct OracleAnswer {
+     Verification status;
+     std::optional<Example> counterexample;
++    bool limited = false; // Oracle resource exhaustion, not a logical answer.
+ };
+ struct CegisResult {
+     SearchResult search;
+@@ -36,6 +37,12 @@ CegisResult cegis(const Grammar& g, HoleId root, std::span<const Example> seed,
+         if (out.oracle_calls == oracle_budget) { limited = true; return true; }
+         ++out.oracle_calls;
+         auto reply = oracle(term);
++        if (reply.limited) {
++            if (reply.status != Verification::Unknown || reply.counterexample)
++                throw std::invalid_argument("invalid limited oracle answer");
++            limited = true;
++            return true;
++        }
+         if (reply.status != Verification::Counterexample) {
+             if (reply.counterexample) throw std::invalid_argument("unexpected oracle witness");
+             if (reply.status == Verification::Valid) { out.search.term = term; return true; }
+@@ -54,6 +61,7 @@ CegisResult cegis(const Grammar& g, HoleId root, std::span<const Example> seed,
+     });
+     out.search.work = report.work;
+     out.search.status = limited ? SearchStatus::Limit : report.status;
++    if (out.search.status != SearchStatus::Found) out.search.term.reset();
+     if (out.search.status == SearchStatus::Exhausted &&
+         std::any_of(undecided.begin(), undecided.end(), [&](const Term& t) {
+             return agrees_all(t, out.counterexamples);
+diff --git a/firestone/libsynth/CMakeLists.txt b/firestone/libsynth/CMakeLists.txt
+index 5dbe833b0..b0a68db4a 100644
+--- a/firestone/libsynth/CMakeLists.txt
++++ b/firestone/libsynth/CMakeLists.txt
+@@ -24,3 +24,26 @@ if(FIRESTONE_BUILD_SYNTH_TESTS)
+     set_tests_properties(firestone.synth.${suite} PROPERTIES TIMEOUT 20)
+   endforeach()
+ endif()
++
++option(FIRESTONE_BUILD_SYNTH_BENCHMARK "Build the LibSynth search benchmark" OFF)
++if(FIRESTONE_BUILD_SYNTH_BENCHMARK)
++  add_executable(firestone_synth_benchmark examples/search_benchmark.cpp)
++  target_link_libraries(firestone_synth_benchmark PRIVATE Firestone::synth)
++endif()
++
++option(FIRESTONE_SYNTH_SOLVER_TESTS "Run real-solver LibSynth tests (requires Z3 and cvc5)" OFF)
++if(FIRESTONE_SYNTH_SOLVER_TESTS)
++  if(NOT FIRESTONE_BUILD_SYNTH_TESTS)
++    message(FATAL_ERROR "FIRESTONE_SYNTH_SOLVER_TESTS requires FIRESTONE_BUILD_SYNTH_TESTS")
++  endif()
++  find_package(Python3 REQUIRED COMPONENTS Interpreter)
++  find_program(FIRESTONE_SYNTH_Z3 NAMES z3 REQUIRED)
++  find_program(FIRESTONE_SYNTH_CVC5 NAMES cvc5 REQUIRED)
++  add_executable(firestone_synth_solver_probe examples/solver_probe.cpp)
++  target_link_libraries(firestone_synth_solver_probe PRIVATE Firestone::synth)
++  set_target_properties(firestone_synth_solver_probe PROPERTIES CXX_EXTENSIONS OFF)
++  add_test(NAME firestone.synth.real_solvers COMMAND "${Python3_EXECUTABLE}"
++    "${CMAKE_CURRENT_SOURCE_DIR}/tests/solver_integration.py"
++    "$<TARGET_FILE:firestone_synth_solver_probe>" "${FIRESTONE_SYNTH_Z3}" "${FIRESTONE_SYNTH_CVC5}")
++  set_tests_properties(firestone.synth.real_solvers PROPERTIES TIMEOUT 60)
++endif()
+diff --git a/firestone/libsynth/Common.hpp b/firestone/libsynth/Common.hpp
+index d483bab6d..945e890bf 100644
+--- a/firestone/libsynth/Common.hpp
++++ b/firestone/libsynth/Common.hpp
+@@ -85,10 +85,25 @@ class Expr final {
+     std::size_t index_;
+     std::vector<Term> args_;
+     std::size_t size_, depth_;
++    std::uint64_t structural_key_;
++
++    static std::uint64_t mix(std::uint64_t h, std::uint64_t v) noexcept {
++        h ^= v + UINT64_C(0x9e3779b97f4a7c15) + (h << 6) + (h >> 2);
++        return (h ^ (h >> 27)) * UINT64_C(0x94d049bb133111eb);
++    }
++    std::uint64_t compute_key() const noexcept {
++        auto h = mix(static_cast<std::uint64_t>(op_), static_cast<std::uint64_t>(sort_));
++        if (op_ == Op::Constant)
++            return mix(h, sort_ == Sort::Int ? static_cast<std::uint64_t>(std::get<std::int64_t>(value_))
++                                              : static_cast<std::uint64_t>(std::get<bool>(value_)));
++        if (op_ == Op::Input) return mix(h, index_);
++        for (const auto& a : args_) h = mix(h, a->structural_key());
++        return h;
++    }
+     Expr(Op op, Sort sort, Value val, std::size_t idx, std::vector<Term> args,
+          std::size_t size, std::size_t depth)
+         : op_(op), sort_(sort), value_(val), index_(idx), args_(std::move(args)),
+-          size_(size), depth_(depth) {}
++          size_(size), depth_(depth), structural_key_(compute_key()) {}
+ public:
+     // Rvalue construction copies so both expressions keep their typed operands.
+     Expr(const Expr&) = default;
+@@ -125,6 +140,27 @@ public:
+     const std::vector<Term>& args() const noexcept { return args_; }
+     std::size_t size() const noexcept { return size_; }
+     std::size_t depth() const noexcept { return depth_; }
++    // A structural fingerprint, not a proof of equality or a persistent ID.
++    std::uint64_t structural_key() const noexcept { return structural_key_; }
++};
++
++struct TermHash {
++    std::size_t operator()(const Term& term) const noexcept {
++        return term ? static_cast<std::size_t>(term->structural_key()) : 0;
++    }
++};
++struct TermEqual {
++    bool operator()(const Term& a, const Term& b) const noexcept {
++        if (a == b) return true;
++        if (!a || !b || a->structural_key() != b->structural_key() ||
++            a->op() != b->op() || a->sort() != b->sort() || a->size() != b->size() ||
++            a->args().size() != b->args().size()) return false;
++        if (a->op() == Op::Constant) return a->value() == b->value();
++        if (a->op() == Op::Input) return a->input_index() == b->input_index();
++        for (std::size_t i = 0; i < a->args().size(); ++i)
++            if (!(*this)(a->args()[i], b->args()[i])) return false;
++        return true;
++    }
+ };
+ 
+ inline bool well_typed(const Term& t, std::span<const Sort> sig) {
+@@ -206,6 +242,7 @@ struct SearchResult {
+     SearchStatus status = SearchStatus::Exhausted;
+     Term term;
+     std::size_t work = 0;
++    std::size_t solver_calls = 0; // Actual SMT calls in symbolic synthesis.
+ };
+ 
+ } // namespace libstone::firestone::synth
+diff --git a/firestone/libsynth/InductiveSynth.hpp b/firestone/libsynth/InductiveSynth.hpp
+index 77ef089a6..a003bb56d 100644
+--- a/firestone/libsynth/InductiveSynth.hpp
++++ b/firestone/libsynth/InductiveSynth.hpp
+@@ -27,7 +27,7 @@ inline SearchResult synthesize_examples(const Grammar& g, HoleId root, std::span
+         solution = t;
+         return true;
+     });
+-    return {report.status, solution, report.work};
++    return {report.status, report.status == SearchStatus::Found ? std::move(solution) : Term{}, report.work};
+ }
+ 
+ } // namespace libstone::firestone::synth
+diff --git a/firestone/libsynth/README.md b/firestone/libsynth/README.md
+index 223eff208..2e67fa055 100644
+--- a/firestone/libsynth/README.md
++++ b/firestone/libsynth/README.md
+@@ -47,7 +47,7 @@ prose, and parse failures carry source line numbers.
+ | `BottomUpEnumeration.hpp` | `enumerate_bottom_up` with a visitor in increasing tree size |
+ | `TypeDirectedSynthesis.hpp` | `enumerate_typed` and `synthesize_typed` expand only needed goals; `enumerate_candidates` dispatches by strategy |
+ | `RefinementCalc.hpp` | `verify_refinement` checks a pre/postcondition on a finite Cartesian domain; `synthesize_refinement` searches a grammar for a term that satisfies it |
+-| `SymbolicRefinement.hpp` | `export_refinement_smt`, `verify_symbolic_refinement`, and `synthesize_symbolic_refinement` check contracts over all typed inputs using a caller-supplied SMT solver |
++| `SymbolicRefinement.hpp` | Export/check contracts, extract evaluator-checked input witnesses, or use `symbolic_reference_oracle` with CEGIS |
+ | `InductiveSynth.hpp` | `synthesize_examples` for input/output observations, using either search strategy |
+ | `CEGIS.hpp` | `cegis` accepts a caller's verification oracle and learns from witnesses; `finite_reference_oracle` is one implementation |
+ | `DecisionTree.hpp` | `learn_decision_tree` builds an if-then-else tree from caller-supplied predicates and leaves |
+@@ -68,8 +68,15 @@ prose, and parse failures carry source line numbers.
+   grammar analysis and enumeration work, and retained terms. Expression depth
+   has an independent limit of `Expr::max_depth` (128). Both strategies skip productions
+   that cannot appear in a root term within the size bound.
+-  It does not impose a time limit on caller predicates, oracle callbacks, or
+-  the cost of reviewing a caller-supplied example set. `Exhausted` means no
++  Search can also have an absolute `steady_clock` deadline. Enumeration polls
++  between work units and after a candidate callback; symbolic search counts
++  each solver query separately and reports it as `SearchResult::solver_calls`.
++  The default symbolic cap is 256 calls; set `max_solver_calls` to change it.
++  A symbolic reference oracle takes its own budget for its entire lifetime;
++  CEGIS also has a separate candidate-oracle budget. Deadlines do not interrupt
++  a blocking callback: configure an appropriate timeout in the transport.
++  Enumerators deduplicate by cached structural fingerprint with structural
++  equality on collisions, not by formatting terms. `Exhausted` means no
+   candidate in the searched fragment and bounds, not an unbounded impossibility
+   proof. `Limit` means a resource limit blocked completion. `Unknown` is an
+   undecided oracle/solver result, never evidence of success.
+@@ -91,20 +98,44 @@ prose, and parse failures carry source line numbers.
+   violation query and, when present, an unsatisfiable undefined-predicate query.
+   Solver timeouts should return `SmtStatus::Unknown`. Symbolic synthesis still
+   searches the supplied grammar within the selected search budget.
+-- SyGuS uses SMT mathematical `Int`, not checked machine arithmetic. Every
+-  imported candidate must belong to the supplied grammar and pass the supplied
+-  examples under LibSynth's evaluator. This is not a guarantee of
+-  equivalence outside those examples. The library does not spawn a solver;
+-  feed the export to a SyGuS 2 solver and hand the reply back to
+-  `import_sygus`. Export omits productions that cannot contribute to a
+-  start term within LibSynth's node limit. The reader accepts a single
+-  prefix `define-fun` for `target`; it does not support full SMT-LIB syntax (`let`, quoted symbols,
+-  helper definitions, or solver-specific rewrites outside the grammar).
++- Default SyGuS export pairs signed 64-bit/Boolean values with a definedness
++  bit (BV65/BV2). It uses the same checked operation formulas as symbolic
++  refinement, so overflow and lazy branches behave like the evaluator. Example
++  arguments and outputs carry a true definedness bit. This is a bounded-language
++  bridge, not a proof over all inputs: imported candidates are decoded, checked
++  against the grammar and expression limits, and replayed on every example.
++  Use `SygusSemantics::MathematicalInt` explicitly on **both** export and import
++  for the old mathematical-integer wire format. That format can propose
++  candidates that fail checked evaluation.
++- Checked SyGuS replies must preserve helper applications and literal widths.
++  The importer handles prefix definitions with `#b` and indexed bit-vector
++  literals, but rejects unsupported normalizations such as `let`, helper
++  inlining, and out-of-grammar rewrites rather than accepting an approximation.
+ - Version spaces are materialized (not compressed) and may be partial when
+   enumeration hits `Limit`. Repair may return a passing best-so-far result
+   under `Limit`. Program repair is over the explicit sites and substitutions,
+   not source-language editing.
+ 
++## Pass real models to CEGIS
++
++Use `symbolic_reference_oracle(signature, reference, solver, budget)` with
++`cegis`. The transport accepts a complete SMT-LIB query through
++`(check-sat)` and the input-symbol names. After a `sat` reply, request
++`(get-value (...))` on that solver session only if names are present.
++Return `SmtModelAnswer` with values in the requested order, interpreting
++64-bit bit-vectors as signed two's-complement and Booleans as Booleans.
++LibSynth replays every witness against the evaluator and rejects a missing,
++ill-typed, or non-refuting model. `verify_symbolic_refinement_with_witness`
++applies that same rule to a contract check.
++
++A partial reference can refute a candidate at an input where the reference is
++defined; it cannot establish full equivalence. Solver timeouts should be
++reported as `Unknown`, while exhausting the library's call budget reports
++`Limit`. The library starts no external processes. The test driver
++[`examples/solver_probe.cpp`](examples/solver_probe.cpp) demonstrates a
++Boolean guard learned with two real witnesses. It is not a dependency on
++XenuSynth or a change to that project's integer semantics.
++
+ ## Run the focused tests
+ 
+ From the repository root:
+@@ -120,3 +151,13 @@ ctest --test-dir build/libsynth -R '^firestone\.synth\.' --output-on-failure
+ 
+ Installing Firestone also installs these headers and exports
+ `Firestone::synth` for projects using `find_package(Firestone CONFIG REQUIRED)`.
++
++### Optional real-solver checks and benchmark
++
++Configure the focused build with `-DFIRESTONE_SYNTH_SOLVER_TESTS=ON` and
++`-DFIRESTONE_BUILD_SYNTH_BENCHMARK=ON` to include Z3/cvc5 integration and
++the standalone benchmark. Make sure both solver binaries are on `PATH`
++(or set `FIRESTONE_SYNTH_Z3` and `FIRESTONE_SYNTH_CVC5` to their paths).
++Rerun the same build and CTest commands. Run
++`build/libsynth/firestone/libsynth/firestone_synth_benchmark` to compare
++candidate and retained counts, abstract work, and elapsed time.
+diff --git a/firestone/libsynth/RefinementCalc.hpp b/firestone/libsynth/RefinementCalc.hpp
+index f2908ea6f..bc9ea110d 100644
+--- a/firestone/libsynth/RefinementCalc.hpp
++++ b/firestone/libsynth/RefinementCalc.hpp
+@@ -127,7 +127,7 @@ SearchResult search_refinement(const Grammar& grammar, HoleId root, SearchBudget
+     });
+     const auto status = report.status == SearchStatus::Exhausted && unknown
+                       ? SearchStatus::Unknown : report.status;
+-    return {status, std::move(solution), report.work};
++    return {status, status == SearchStatus::Found ? std::move(solution) : Term{}, report.work};
+ }
+ } // namespace detail
+ 
+diff --git a/firestone/libsynth/SyGuS.hpp b/firestone/libsynth/SyGuS.hpp
+index 5dc851398..1ad9502c0 100644
+--- a/firestone/libsynth/SyGuS.hpp
++++ b/firestone/libsynth/SyGuS.hpp
+@@ -1,24 +1,80 @@
+ #ifndef FIRESTONE_LIBSYNTH_SYGUS_HPP
+ #define FIRESTONE_LIBSYNTH_SYGUS_HPP
+-#include "InductiveSynth.hpp"
++#include "SymbolicRefinement.hpp"
++#include <bit>
+ #include <charconv>
+ #include <locale>
+ #include <sstream>
+ 
+ namespace libstone::firestone::synth {
+ 
++enum class SygusSemantics { Checked, MathematicalInt };
++
+ namespace detail {
+-inline std::string sygus_sort(Sort s) { return s == Sort::Int ? "Int" : "Bool"; }
+-inline std::string sygus_value(Value v) {
++inline bool checked(SygusSemantics semantics) {
++    switch (semantics) {
++    case SygusSemantics::Checked: return true;
++    case SygusSemantics::MathematicalInt: return false;
++    }
++    throw std::invalid_argument("invalid SyGuS semantics");
++}
++inline std::string sygus_sort(Sort s, bool packed) {
++    if (packed) return s == Sort::Int ? "(_ BitVec 65)" : "(_ BitVec 2)";
++    return s == Sort::Int ? "Int" : "Bool";
++}
++inline std::string checked_op_name(Op op, Sort flavor) {
++    switch (op) {
++    case Op::Add: return "ls_add";
++    case Op::Sub: return "ls_sub";
++    case Op::Mul: return "ls_mul";
++    case Op::Eq: return flavor == Sort::Int ? "ls_int_eq" : "ls_bool_eq";
++    case Op::Lt: return "ls_lt";
++    case Op::Le: return "ls_le";
++    case Op::Not: return "ls_not";
++    case Op::And: return "ls_and";
++    case Op::Or: return "ls_or";
++    case Op::Ite: return flavor == Sort::Int ? "ls_int_ite" : "ls_bool_ite";
++    default: throw std::invalid_argument("invalid SyGuS operator");
++    }
++}
++inline Sort checked_op_flavor(Op op, std::span<const Sort> args) {
++    return op == Op::Ite ? args[1] : args[0];
++}
++inline std::string checked_op_definition(Op op, std::span<const Sort> sorts, Sort result) {
++    auto def = "(define-fun " + checked_op_name(op, checked_op_flavor(op, sorts)) + " (";
++    std::vector<SmtTerm> args;
++    for (std::size_t i = 0; i < sorts.size(); ++i) {
++        const auto name = "a" + std::to_string(i);
++        const auto integer = sorts[i] == Sort::Int;
++        def += (i ? " (" : "(") + name + " " + sygus_sort(sorts[i], true) + ")";
++        const auto val = smt_call(integer ? "(_ extract 63 0)" : "(_ extract 0 0)", {name});
++        const auto tag = smt_call(integer ? "(_ extract 64 64)" : "(_ extract 1 1)", {name});
++        args.push_back({integer ? val : smt_call("=", {val, "#b1"}), smt_call("=", {tag, "#b1"})});
++    }
++    auto term = encode_smt_operation(op, args, [](const std::string& value) { return value; });
++    const auto tag = smt_call("ite", {term.defined, "#b1", "#b0"});
++    const auto val = result == Sort::Int ? term.value : smt_call("ite", {term.value, "#b1", "#b0"});
++    return def + ") " + sygus_sort(result, true) + " " + smt_call("concat", {tag, val}) + ")\n";
++}
++inline std::string sygus_value(Value v, bool packed) {
++    if (packed) {
++        if (const auto* b = std::get_if<bool>(&v)) return *b ? "#b11" : "#b10";
++        auto bits = static_cast<std::uint64_t>(std::get<std::int64_t>(v));
++        std::string literal = "#b1";
++        for (int i = 63; i >= 0; --i) literal += ((bits >> i) & 1) ? '1' : '0';
++        return literal;
++    }
+     auto s = value_text(v);
+     return s.front() == '-' ? "(- " + s.substr(1) + ")" : s;
+ }
+ inline std::string sygus_input(std::size_t i) { return "x" + std::to_string(i); }
+ } // namespace detail
+ 
+-// SyGuS 2: integer operators here use mathematical Int. Imported candidates
+-// are checked with LibSynth's signed, checked arithmetic on supplied examples.
+-inline std::string export_sygus(const Grammar& g, HoleId root, std::span<const Example> rows) {
++// The default encodes the definedness bit with every value (BV65 / BV2).
++// MathematicalInt is an explicit legacy wire mode, not equivalent to evaluation.
++inline std::string export_sygus(const Grammar& g, HoleId root, std::span<const Example> rows,
++                                SygusSemantics semantics = SygusSemantics::Checked) {
++    const auto packed = detail::checked(semantics);
+     validate_examples(g, root, rows);
+     const auto analysis = detail::analyze_grammar(g, root, Expr::max_nodes, [] { return true; });
+     if (analysis->rules[root].empty())
+@@ -38,22 +94,38 @@ inline std::string export_sygus(const Grammar& g, HoleId root, std::span<const E
+     }
+     std::ostringstream s;
+     s.imbue(std::locale::classic());
+-    s << "(set-logic " << (nonlinear ? "NIA" : "LIA") << ")\n(synth-fun target (";
++    s << "(set-logic " << (packed ? "BV" : nonlinear ? "NIA" : "LIA") << ")\n";
++    if (packed) {
++        std::unordered_set<std::string> seen;
++        for (auto h : order) for (auto i : analysis->rules[h]) {
++            const auto& r = g.hole(h).rules[i];
++            if (r.leaf) continue;
++            Signature args;
++            for (auto k : r.operands) args.push_back(g.hole(k).sort);
++            if (seen.insert(detail::checked_op_name(r.op, detail::checked_op_flavor(r.op, args))).second)
++                s << detail::checked_op_definition(r.op, args, g.hole(h).sort);
++        }
++    }
++    s << "(synth-fun target (";
+     for (std::size_t i = 0; i < g.signature().size(); ++i)
+-        s << (i ? " " : "") << '(' << detail::sygus_input(i) << ' ' << detail::sygus_sort(g.signature()[i]) << ')';
+-    s << ") " << detail::sygus_sort(g.hole(root).sort) << "\n  (";
+-    for (auto h : order) s << " (N" << h << ' ' << detail::sygus_sort(g.hole(h).sort) << ')';
++        s << (i ? " " : "") << '(' << detail::sygus_input(i) << ' ' << detail::sygus_sort(g.signature()[i], packed) << ')';
++    s << ") " << detail::sygus_sort(g.hole(root).sort, packed) << "\n  (";
++    for (auto h : order) s << " (N" << h << ' ' << detail::sygus_sort(g.hole(h).sort, packed) << ')';
+     s << " )\n  (";
+     for (auto h : order) {
+-        s << " (N" << h << ' ' << detail::sygus_sort(g.hole(h).sort) << " (";
++        s << " (N" << h << ' ' << detail::sygus_sort(g.hole(h).sort, packed) << " (";
+         for (auto index : analysis->rules[h]) {
+             const auto& r = g.hole(h).rules[index];
+             s << ' ';
+             if (r.leaf) {
+                 if (r.leaf->op() == Op::Input) s << detail::sygus_input(r.leaf->input_index());
+-                else s << detail::sygus_value(r.leaf->value());
++                else s << detail::sygus_value(r.leaf->value(), packed);
+             } else {
+-                s << '(' << spelling(r.op);
++                s << '(';
++                if (packed) {
++                    const auto k = r.op == Op::Ite ? 1u : 0u;
++                    s << detail::checked_op_name(r.op, g.hole(r.operands[k]).sort);
++                } else s << spelling(r.op);
+                 for (auto k : r.operands) s << " N" << k;
+                 s << ')';
+             }
+@@ -66,10 +138,10 @@ inline std::string export_sygus(const Grammar& g, HoleId root, std::span<const E
+         if (e.inputs.empty()) s << "target";
+         else {
+             s << "(target";
+-            for (auto v : e.inputs) s << ' ' << detail::sygus_value(v);
++            for (auto v : e.inputs) s << ' ' << detail::sygus_value(v, packed);
+             s << ')';
+         }
+-        s << ' ' << detail::sygus_value(e.output) << "))\n";
++        s << ' ' << detail::sygus_value(e.output, packed) << "))\n";
+     }
+     return s.str() + "(check-synth)\n";
+ }
+@@ -110,18 +182,52 @@ public:
+             throw std::invalid_argument("invalid or out-of-range SyGuS numeral");
+         return value;
+     }
++    void require_sort(Sort sort, bool packed) {
++        if (!packed) { require(sygus_sort(sort, false)); return; }
++        require("("); require("_"); require("BitVec");
++        require(sort == Sort::Int ? "65" : "2"); require(")");
++    }
++    static Term binary_value(std::string_view b) {
++        if ((b.size() != 2 && b.size() != 65) || b.front() != '1' ||
++            !std::all_of(b.begin(), b.end(), [](char c) { return c == '0' || c == '1'; }))
++            throw std::invalid_argument("invalid or undefined packed SyGuS literal");
++        if (b.size() == 2) return Expr::literal(b[1] == '1');
++        std::uint64_t bits = 0;
++        for (char c : b.substr(1)) bits = (bits << 1) | static_cast<unsigned>(c - '0');
++        return Expr::literal(std::bit_cast<std::int64_t>(bits));
++    }
++    static Term indexed_value(std::string_view numeral, std::string_view width) {
++        if (!numeral.starts_with("bv")) throw std::invalid_argument("invalid SyGuS bit-vector numeral");
++        numeral.remove_prefix(2);
++        if (width == "2" && (numeral == "2" || numeral == "3"))
++            return Expr::literal(numeral == "3");
++        // Checked integers encode an unsigned integer in [2^64,2^65-1].
++        if (width != "65" || !SygusReader::numeral(numeral) || numeral.size() != 20 ||
++            numeral < "18446744073709551616" || numeral > "36893488147419103231")
++            throw std::invalid_argument("invalid or undefined packed SyGuS literal");
++        std::uint64_t bits = 0;
++        for (char c : numeral) bits = bits * 10 + static_cast<unsigned>(c - '0');
++        return Expr::literal(std::bit_cast<std::int64_t>(bits));
++    }
+     Term term(const std::map<std::string_view, Term>& bindings, std::size_t depth,
+-              std::size_t& count) {
++              std::size_t& count, bool packed) {
+         if (depth > Expr::max_depth || count == Expr::max_nodes)
+             throw std::length_error("solver term too large");
+         ++count;
+         const auto tok = token();
+-        if (tok == "true" || tok == "false") return Expr::literal(tok == "true");
+-        if (numeral(tok)) return Expr::literal(integer(tok));
++        if (!packed && (tok == "true" || tok == "false")) return Expr::literal(tok == "true");
++        if (!packed && numeral(tok)) return Expr::literal(integer(tok));
+         if (auto i = bindings.find(tok); i != bindings.end()) return i->second;
++        if (packed && tok.starts_with("#b")) return binary_value(tok.substr(2));
+         if (tok != "(") throw std::invalid_argument("unsupported SyGuS term");
+         const auto name = token();
+-        if (name == "-" && numeral(peek())) {
++        if (packed && name == "_") {
++            const auto literal = token();
++            const auto width = token();
++            require(")");
++            return indexed_value(literal, width);
++        }
++        if (!packed && name == "-" && numeral(peek())) {
+             auto number = token();
+             if (peek() == ")") {
+                 require(")");
+@@ -132,16 +238,25 @@ public:
+                 throw std::length_error("solver term too large");
+             ++count;
+             auto left = Expr::literal(integer(number));
+-            auto right = term(bindings, depth + 1, count);
++            auto right = term(bindings, depth + 1, count, packed);
+             require(")");
+             return Expr::apply(Op::Sub, {left, right});
+         }
+         for (auto op : {Op::Add, Op::Sub, Op::Mul, Op::Eq, Op::Lt, Op::Le, Op::Not, Op::And, Op::Or, Op::Ite}) {
+-            if (spelling(op) != name) continue;
++            if (packed) {
++                if (checked_op_name(op, Sort::Int) != name && checked_op_name(op, Sort::Bool) != name)
++                    continue;
++            } else if (spelling(op) != name) continue;
+             std::vector<Term> args;
+             while (peek() != ")" && args.size() < Expr::max_arity)
+-                args.push_back(term(bindings, depth + 1, count));
++                args.push_back(term(bindings, depth + 1, count, packed));
+             require(")");
++            if (packed) {
++                Signature sorts;
++                for (const auto& arg : args) sorts.push_back(arg->sort());
++                if (!result_sort(op, sorts) || checked_op_name(op, checked_op_flavor(op, sorts)) != name)
++                    throw std::invalid_argument("ill-typed packed SyGuS operator");
++            }
+             return Expr::apply(op, std::move(args));
+         }
+         throw std::invalid_argument("unsupported SyGuS operator");
+@@ -154,7 +269,8 @@ struct SygusResult { SearchStatus status; Term term; };
+ // Supports one target, a bare define-fun or the usual one-item result list.
+ // Rejects unsupported solver normalizations and verifies grammar membership.
+ inline SygusResult import_sygus(const Grammar& g, HoleId root, std::span<const Example> rows,
+-                                std::string_view reply) {
++                                std::string_view reply, SygusSemantics semantics = SygusSemantics::Checked) {
++    const auto packed = detail::checked(semantics);
+     validate_examples(g, root, rows);
+     detail::SygusReader r(reply);
+     auto first = r.token();
+@@ -178,12 +294,12 @@ inline SygusResult import_sygus(const Grammar& g, HoleId root, std::span<const E
+             name == "true" || name == "false" ||
+             !bindings.emplace(name, Expr::input(i, g.signature()[i])).second)
+             throw std::invalid_argument("unsupported or duplicate SyGuS parameter");
+-        r.require(detail::sygus_sort(g.signature()[i]));
++        r.require_sort(g.signature()[i], packed);
+         r.require(")");
+     }
+-    r.require(")"); r.require(detail::sygus_sort(g.hole(root).sort));
++    r.require(")"); r.require_sort(g.hole(root).sort, packed);
+     std::size_t count = 0;
+-    auto t = r.term(bindings, 1, count);
++    auto t = r.term(bindings, 1, count, packed);
+     r.require(")");
+     if (wrapped) r.require(")");
+     r.require("");
+diff --git a/firestone/libsynth/SymbolicRefinement.hpp b/firestone/libsynth/SymbolicRefinement.hpp
+index 3c1cf3cfa..a70d6570e 100644
+--- a/firestone/libsynth/SymbolicRefinement.hpp
++++ b/firestone/libsynth/SymbolicRefinement.hpp
+@@ -1,7 +1,7 @@
+ #ifndef FIRESTONE_LIBSYNTH_SYMBOLIC_REFINEMENT_HPP
+ #define FIRESTONE_LIBSYNTH_SYMBOLIC_REFINEMENT_HPP
+ 
+-#include "RefinementCalc.hpp"
++#include "CEGIS.hpp"
+ #include <initializer_list>
+ 
+ namespace libstone::firestone::synth {
+@@ -13,6 +13,13 @@ struct SymbolicQueries {
+     std::string undefined_predicates; // Empty if neither predicate is present.
+ };
+ 
++// Solver adapters must return input values in requested symbol order, decoding
++// signed bit-vectors and Booleans. Sat without a requested model is not a witness.
++struct SmtModelAnswer {
++    SmtStatus status = SmtStatus::Unknown;
++    std::optional<Inputs> inputs = std::nullopt;
++};
++
+ namespace detail {
+ struct SmtTerm {
+     std::string value;
+@@ -29,6 +36,55 @@ inline std::string smt_call(std::string_view op, std::initializer_list<std::stri
+     return result + ')';
+ }
+ 
++// One definition of checked operations, shared by symbolic and SyGuS export.
++template<class Bind>
++inline SmtTerm encode_smt_operation(Op op, std::span<const SmtTerm> args, Bind&& bind_integer) {
++    const auto& a = args[0];
++    const auto& b = args.size() > 1 ? args[1] : a;
++    const auto& c = args.size() > 2 ? args[2] : a;
++    std::string value, defined;
++    if (op == Op::Not) {
++        value = smt_call("not", {a.value});
++        defined = a.defined;
++    } else {
++        defined = smt_call("and", {a.defined, b.defined});
++        switch (op) {
++        case Op::Ite: {
++            value = smt_call("ite", {a.value, b.value, c.value});
++            defined = smt_call("and", {a.defined,
++                                       smt_call("ite", {a.value, b.defined, c.defined})});
++            break;
++        }
++        case Op::And:
++        case Op::Or: {
++            value = smt_call(spelling(op), {a.value, b.value});
++            const auto skip = op == Op::And ? smt_call("not", {a.value}) : a.value;
++            defined = smt_call("and", {a.defined, smt_call("or", {skip, b.defined})});
++            break;
++        }
++        case Op::Eq: value = smt_call("=", {a.value, b.value}); break;
++        case Op::Lt: value = smt_call("bvslt", {a.value, b.value}); break;
++        case Op::Le: value = smt_call("bvsle", {a.value, b.value}); break;
++        case Op::Add:
++        case Op::Sub:
++        case Op::Mul: {
++            const std::string_view operation =
++                op == Op::Add ? "bvadd" : op == Op::Sub ? "bvsub" : "bvmul";
++            const std::string_view extend = op == Op::Mul ? "(_ sign_extend 64)"
++                                                          : "(_ sign_extend 1)";
++            const auto wide = smt_call(operation, {smt_call(extend, {a.value}),
++                                                   smt_call(extend, {b.value})});
++            value = bind_integer(smt_call("(_ extract 63 0)", {wide}));
++            const auto fits = smt_call("=", {wide, smt_call(extend, {value})});
++            defined = smt_call("and", {defined, fits});
++            break;
++        }
++        default: throw std::logic_error("unexpected LibSynth expression operator");
++        }
++    }
++    return {std::move(value), std::move(defined)};
++}
++
+ class RefinementSmtWriter {
+     std::string script_ = "(set-logic QF_BV)\n";
+     std::size_t next_ = 0;
+@@ -70,63 +126,25 @@ public:
+             }
+             if (auto found = memo.find(t.get()); found != memo.end()) return found->second;
+ 
+-            const auto& args = t->args();
+-            const auto a = recurse(recurse, args[0]);
+-            std::string value, defined;
+-            if (op == Op::Not) {
+-                value = smt_call("not", {a.value});
+-                defined = a.defined;
+-            } else {
+-                const auto b = recurse(recurse, args[1]);
+-                defined = smt_call("and", {a.defined, b.defined});
+-                switch (op) {
+-                case Op::Ite: {
+-                    const auto c = recurse(recurse, args[2]);
+-                    value = smt_call("ite", {a.value, b.value, c.value});
+-                    defined = smt_call("and", {a.defined,
+-                                               smt_call("ite", {a.value, b.defined, c.defined})});
+-                    break;
+-                }
+-                case Op::And:
+-                case Op::Or: {
+-                    value = smt_call(spelling(op), {a.value, b.value});
+-                    const auto skip = op == Op::And ? smt_call("not", {a.value}) : a.value;
+-                    defined = smt_call("and", {a.defined, smt_call("or", {skip, b.defined})});
+-                    break;
+-                }
+-                case Op::Eq: value = smt_call("=", {a.value, b.value}); break;
+-                case Op::Lt: value = smt_call("bvslt", {a.value, b.value}); break;
+-                case Op::Le: value = smt_call("bvsle", {a.value, b.value}); break;
+-                case Op::Add:
+-                case Op::Sub:
+-                case Op::Mul: {
+-                    const std::string_view operation =
+-                        op == Op::Add ? "bvadd" : op == Op::Sub ? "bvsub" : "bvmul";
+-                    const std::string_view extend = op == Op::Mul ? "(_ sign_extend 64)"
+-                                                                  : "(_ sign_extend 1)";
+-                    const auto wide = smt_call(operation, {smt_call(extend, {a.value}),
+-                                                           smt_call(extend, {b.value})});
+-                    value = bind(Sort::Int, smt_call("(_ extract 63 0)", {wide}));
+-                    const auto fits = smt_call("=", {wide, smt_call(extend, {value})});
+-                    defined = smt_call("and", {defined, fits});
+-                    break;
+-                }
+-                default: throw std::logic_error("unexpected LibSynth expression operator");
+-                }
+-            }
+-            if (op != Op::Add && op != Op::Sub && op != Op::Mul) value = bind(t->sort(), value);
+-            auto encoded = SmtTerm{std::move(value), bind(Sort::Bool, defined)};
+-            return memo.emplace(t.get(), std::move(encoded)).first->second;
++            std::vector<SmtTerm> args;
++            args.reserve(t->args().size());
++            for (const auto& a : t->args()) args.push_back(recurse(recurse, a));
++            auto result = encode_smt_operation(op, args, [&](const std::string& value) {
++                return bind(Sort::Int, value);
++            });
++            if (op != Op::Add && op != Op::Sub && op != Op::Mul) result.value = bind(t->sort(), result.value);
++            result.defined = bind(Sort::Bool, result.defined);
++            return memo.emplace(t.get(), std::move(result)).first->second;
+         };
+         return visit(visit, root);
+     }
+ 
+-    std::string query(std::string_view assertion) const {
+-        return script_ + smt_call("assert", {assertion}) + "\n(check-sat)\n";
++    std::string query(std::string_view assertion, bool model = false) const {
++        return (model ? "(set-option :produce-models true)\n" : "") + script_ + smt_call("assert", {assertion}) + "\n(check-sat)\n";
+     }
+ };
+ 
+-inline SymbolicQueries refinement_queries(const Contract& contract, const Term& candidate) {
++inline SymbolicQueries refinement_queries(const Contract& contract, const Term& candidate, bool model = false) {
+     RefinementSmtWriter writer(contract.inputs);
+     const SmtTerm truth{"true", "true"};
+     const auto pre = contract.requires_term ? writer.encode(contract.requires_term) : truth;
+@@ -139,7 +157,7 @@ inline SymbolicQueries refinement_queries(const Contract& contract, const Term&
+     const auto failed_post = smt_call("and", {result_defined, post.defined,
+                                              smt_call("not", {post.value})});
+     const auto violation = smt_call("or", {failed_result, failed_post});
+-    SymbolicQueries out{writer.query(violation), {}};
++    SymbolicQueries out{writer.query(violation, model), {}};
+     if (contract.requires_term || contract.ensures_term) {
+         const auto undefined = smt_call("or", {smt_call("not", {pre.defined}),
+                                               smt_call("and", {result_defined,
+@@ -165,6 +183,43 @@ Verification solve_refinement(const SymbolicQueries& queries, Solver& solver) {
+     }
+     throw std::invalid_argument("invalid SMT solver status");
+ }
++struct SolverMeter {
++    SearchBudget budget;
++    std::size_t calls = 0;
++    bool limited = false;
++
++    bool begin() {
++        if (deadline_elapsed(budget) || calls == budget.max_solver_calls) {
++            limited = true;
++            return false;
++        }
++        ++calls;
++        return true;
++    }
++    bool done() {
++        if (deadline_elapsed(budget)) limited = true;
++        return !limited;
++    }
++};
++
++inline std::vector<std::string> input_symbols(std::size_t count) {
++    std::vector<std::string> names;
++    for (std::size_t i = 0; i < count; ++i) names.push_back("x" + std::to_string(i));
++    return names;
++}
++inline Inputs checked_model(const SmtModelAnswer& answer, std::span<const Sort> signature) {
++    if (!answer.inputs && signature.empty()) return {};
++    if (!answer.inputs || !conforms(*answer.inputs, signature))
++        throw std::invalid_argument("solver did not return a well-typed input model");
++    return *answer.inputs;
++}
++inline void validate_model_status(const SmtModelAnswer& answer) {
++    if (answer.status != SmtStatus::Sat && answer.status != SmtStatus::Unsat &&
++        answer.status != SmtStatus::Unknown)
++        throw std::invalid_argument("invalid SMT solver status");
++    if (answer.status != SmtStatus::Sat && answer.inputs)
++        throw std::invalid_argument("model supplied for a non-satisfiable status");
++}
+ } // namespace detail
+ 
+ // Each query is a self-contained SMT-LIB script. A model for the first query
+@@ -182,15 +237,113 @@ Verification verify_symbolic_refinement(const Contract& contract, const Term& ca
+     return detail::solve_refinement(export_refinement_smt(contract, candidate), solver);
+ }
+ 
++// Rich variant of verify_symbolic_refinement. Solver gets an SMT-LIB query
++// through check-sat, plus the names to request via get-value only on sat.
++template<class Solver>
++VerificationResult verify_symbolic_refinement_with_witness(const Contract& contract,
++                                                            const Term& candidate, Solver&& solver) {
++    (void)validate_contract(contract);
++    if (!candidate || candidate->sort() != contract.output || !well_typed(candidate, contract.inputs))
++        throw std::invalid_argument("invalid contract candidate");
++    const auto queries = detail::refinement_queries(contract, candidate, true);
++    const auto names = detail::input_symbols(contract.inputs.size());
++    const auto answer = solver(std::string_view(queries.violations), std::span<const std::string>(names));
++    detail::validate_model_status(answer);
++    if (answer.status == SmtStatus::Sat) {
++        const auto inputs = detail::checked_model(answer, contract.inputs);
++        FiniteDomain singleton;
++        for (auto v : inputs) singleton.push_back({v});
++        auto result = verify_refinement(contract, candidate, singleton, 1);
++        if (result.status != Verification::Counterexample)
++            throw std::invalid_argument("solver input model does not refute the candidate");
++        return result;
++    }
++    if (answer.status == SmtStatus::Unknown)
++        return {Verification::Unknown, Violation::None, 0, 0, std::nullopt};
++    if (!queries.undefined_predicates.empty()) {
++        const auto undefined = solver(std::string_view(queries.undefined_predicates),
++                                      std::span<const std::string>{});
++        detail::validate_model_status(undefined);
++        if (undefined.status != SmtStatus::Unsat)
++            return {Verification::Unknown, Violation::None, 0, 0, std::nullopt};
++    }
++    return {Verification::Valid, Violation::None, 0, 0, std::nullopt};
++}
++
++// A symbolic, checked analogue of finite_reference_oracle suitable for CEGIS.
++// If the reference is partial, a defined input can still refute a candidate,
++// but equivalence to a reference with any undefined input is Unknown.
++template<class Solver>
++auto symbolic_reference_oracle(Signature signature, Term reference, Solver&& solver,
++                               SearchBudget budget = {}) {
++    if (signature.size() > 128 ||
++        !std::all_of(signature.begin(), signature.end(), valid_sort) ||
++        !reference || !well_typed(reference, signature))
++        throw std::invalid_argument("invalid symbolic reference");
++    return [signature = std::move(signature), reference = std::move(reference),
++            solver = std::forward<Solver>(solver), meter = detail::SolverMeter{budget}]
++           (const Term& candidate) mutable -> OracleAnswer {
++        if (!candidate || candidate->sort() != reference->sort() ||
++            !well_typed(candidate, signature))
++            throw std::invalid_argument("invalid symbolic oracle candidate");
++        if (!meter.done()) return {Verification::Unknown, {}, true};
++        detail::RefinementSmtWriter writer(signature);
++        const auto expected = writer.encode(reference);
++        const auto actual = writer.encode(candidate);
++        const auto false_result = detail::smt_call("or", {
++            detail::smt_call("not", {actual.defined}),
++            detail::smt_call("distinct", {expected.value, actual.value})});
++        const auto query = writer.query(detail::smt_call("and", {expected.defined, false_result}), true);
++        const auto names = detail::input_symbols(signature.size());
++        if (!meter.begin()) return {Verification::Unknown, {}, true};
++        const auto answer = solver(std::string_view(query), std::span<const std::string>(names));
++        if (!meter.done()) return {Verification::Unknown, {}, true};
++        detail::validate_model_status(answer);
++        if (answer.status == SmtStatus::Sat) {
++            auto inputs = detail::checked_model(answer, signature);
++            auto value = evaluate(reference, inputs);
++            if (!value || evaluate(candidate, inputs) == value)
++                throw std::invalid_argument("solver input model does not refute the candidate");
++            return {Verification::Counterexample, Example{std::move(inputs), *value}};
++        }
++        if (answer.status == SmtStatus::Unknown) return {Verification::Unknown, {}};
++        if (expected.defined == "true") return {Verification::Valid, {}};
++        if (!meter.begin()) return {Verification::Unknown, {}, true};
++        const auto partial = writer.query(detail::smt_call("not", {expected.defined}));
++        const auto definedness = solver(std::string_view(partial), std::span<const std::string>{});
++        if (!meter.done()) return {Verification::Unknown, {}, true};
++        detail::validate_model_status(definedness);
++        return {definedness.status == SmtStatus::Unsat ? Verification::Valid : Verification::Unknown, {}};
++    };
++}
++
+ template<class Solver>
+ SearchResult synthesize_symbolic_refinement(const Grammar& grammar, HoleId root,
+                                              const Contract& contract, Solver&& solver,
+                                              SearchBudget budget = {},
+                                              Strategy strategy = Strategy::BottomUp) {
+     detail::validate_refinement_grammar(grammar, root, contract);
+-    return detail::search_refinement(grammar, root, budget, strategy, [&](const Term& term) {
+-        return detail::solve_refinement(detail::refinement_queries(contract, term), solver);
++    detail::SolverMeter meter{budget};
++    auto counted = [&](std::string_view query) {
++        if (!meter.begin()) return SmtStatus::Unknown;
++        const auto answer = solver(query);
++        return meter.done() ? answer : SmtStatus::Unknown;
++    };
++    SearchResult out;
++    bool unknown = false;
++    const auto report = enumerate_candidates(grammar, root, budget, strategy, [&](const Term& term) {
++        const auto status = detail::solve_refinement(detail::refinement_queries(contract, term), counted);
++        if (meter.limited) return true;
++        if (status == Verification::Valid) { out.term = term; return true; }
++        unknown |= status == Verification::Unknown;
++        return false;
+     });
++    out.work = report.work;
++    out.solver_calls = meter.calls;
++    out.status = meter.limited ? SearchStatus::Limit : report.status;
++    if (out.status == SearchStatus::Exhausted && unknown) out.status = SearchStatus::Unknown;
++    if (out.status != SearchStatus::Found) out.term.reset();
++    return out;
+ }
+ 
+ } // namespace libstone::firestone::synth
+diff --git a/firestone/libsynth/TypeDirectedSynthesis.hpp b/firestone/libsynth/TypeDirectedSynthesis.hpp
+index e26bb7e59..90012a66e 100644
+--- a/firestone/libsynth/TypeDirectedSynthesis.hpp
++++ b/firestone/libsynth/TypeDirectedSynthesis.hpp
+@@ -15,6 +15,7 @@ EnumerationReport enumerate_typed(const Grammar& g, HoleId root, SearchBudget bu
+     (void)g.hole(root);
+     detail::validate_budget(budget);
+     detail::SearchMeter meter{budget, {}};
++    if (!meter.poll()) return meter.report;
+     const auto analysis = detail::analyze_grammar(g, root, budget.max_size, [&] { return meter.tick(); });
+     if (!analysis || analysis->rules[root].empty()) return meter.report;
+     const auto& minimum = analysis->minimum;
+@@ -33,12 +34,16 @@ EnumerationReport enumerate_typed(const Grammar& g, HoleId root, SearchBudget bu
+         auto [cell, created] = cache[h].try_emplace(goal);
+         auto& terms = cell->second;
+         if (!created || n < minimum[h] || !height) return &terms;
+-        std::unordered_set<std::string> seen;
++        std::unordered_set<Term, TermHash, TermEqual> seen;
+         auto emit = [&](Term t) {
+             if (!meter.tick()) return false;
+-            if (!seen.insert(term_text(t)).second) return true;
++            if (!seen.insert(t).second) return true;
+             if (!meter.retain()) return false;
+-            if (is_root && visit(t)) { meter.report.status = SearchStatus::Found; return false; }
++            if (is_root) {
++                const bool stop = visit(t);
++                if (!meter.poll()) return false;
++                if (stop) { meter.report.status = SearchStatus::Found; return false; }
++            }
+             terms.push_back(std::move(t));
+             return true;
+         };
+@@ -98,7 +103,7 @@ SearchResult synthesize_typed(const Grammar& g, HoleId root, SearchBudget budget
+         answer = term;
+         return true;
+     });
+-    return {report.status, std::move(answer), report.work};
++    return {report.status, report.status == SearchStatus::Found ? std::move(answer) : Term{}, report.work};
+ }
+ 
+ namespace detail {
+diff --git a/firestone/libsynth/examples/search_benchmark.cpp b/firestone/libsynth/examples/search_benchmark.cpp
+new file mode 100644
+index 000000000..854972a0f
+--- /dev/null
++++ b/firestone/libsynth/examples/search_benchmark.cpp
+@@ -0,0 +1,25 @@
++#include "LibSynth.hpp"
++#include <chrono>
++#include <iostream>
++using namespace libstone::firestone::synth;
++
++int main() {
++    const auto problem = parse_natural_problem(
++        "Given Int x, Bool y.\nReturn Int.\nUse constants -1, 0, true.\n"
++        "Allow add, less, if, not.\nFor 2, true, expect 2.");
++    std::size_t counts[2]{};
++    for (auto strategy : {Strategy::BottomUp, Strategy::TypeDirected}) {
++        const auto typed = strategy == Strategy::TypeDirected;
++        auto& candidates = counts[typed];
++        const auto start = std::chrono::steady_clock::now();
++        auto report = enumerate_candidates(problem.grammar,problem.root,{7,200000,10000},strategy,
++                                            [&](const Term&) { ++candidates; return false; });
++        const auto elapsed = std::chrono::duration_cast<std::chrono::microseconds>(
++            std::chrono::steady_clock::now() - start);
++        if (report.status != SearchStatus::Exhausted) return 1;
++        std::cout << (typed ? "type-directed" : "bottom-up")
++                  << " candidates=" << candidates << " retained=" << report.retained
++                  << " work=" << report.work << " microseconds=" << elapsed.count() << '\n';
++    }
++    return counts[0] == counts[1] && counts[0] != 0 ? 0 : 2;
++}
+diff --git a/firestone/libsynth/examples/solver_probe.cpp b/firestone/libsynth/examples/solver_probe.cpp
+new file mode 100644
+index 000000000..9a469c596
+--- /dev/null
++++ b/firestone/libsynth/examples/solver_probe.cpp
+@@ -0,0 +1,114 @@
++#include "LibSynth.hpp"
++#include <iostream>
++#include <iterator>
++#include <sstream>
++
++using namespace libstone::firestone::synth;
++using I = std::int64_t;
++
++// Test driver only. A supervising test supplies a solver transport; the
++// library never starts an external solver or opens a process itself.
++static SmtModelAnswer wire(std::string_view query, std::span<const std::string> input_names) {
++    std::cout << "QUERY";
++    for (const auto& name : input_names) std::cout << ' ' << name;
++    std::cout << '\n' << query << "END_QUERY\n" << std::flush;
++    std::string line, status;
++    if (!std::getline(std::cin,line)) throw std::runtime_error("solver harness disconnected");
++    std::istringstream input(line);
++    input >> status;
++    if (status == "unknown") return {SmtStatus::Unknown};
++    if (status == "unsat") return {SmtStatus::Unsat};
++    if (status != "sat") throw std::runtime_error("invalid test harness reply");
++    if (input_names.empty()) return {SmtStatus::Sat};
++    Inputs values;
++    for (std::size_t i = 0; i < input_names.size(); ++i) {
++        char kind = 0;
++        if (!(input >> kind)) throw std::runtime_error("missing test model");
++        if (kind == 'i') {
++            I x = 0;
++            if (!(input >> x)) throw std::runtime_error("bad model integer");
++            values.emplace_back(x);
++        } else if (kind == 'b') {
++            int b = -1;
++            if (!(input >> b) || (b != 0 && b != 1)) throw std::runtime_error("bad model Boolean");
++            values.emplace_back(b == 1);
++        } else throw std::runtime_error("bad model kind");
++    }
++    return {SmtStatus::Sat,std::move(values)};
++}
++
++static int verify_and_learn() {
++    // Standalone Boolean guard pilot: prune false and true with real witnesses.
++    Grammar grammar({Sort::Bool,Sort::Bool});
++    const auto root=grammar.add_hole("Guard",Sort::Bool);
++    const auto lhs=grammar.add_hole("Left",Sort::Bool), rhs=grammar.add_hole("NotRhs",Sort::Bool);
++    const auto raw=grammar.add_hole("Right",Sort::Bool);
++    const auto a=Expr::input(0,Sort::Bool), b=Expr::input(1,Sort::Bool);
++    const auto reference=Expr::apply(Op::And,{a,Expr::apply(Op::Not,{b})});
++    grammar.add_leaf(root,Expr::literal(false)); grammar.add_leaf(root,Expr::literal(true));
++    grammar.add_leaf(lhs,a); grammar.add_leaf(raw,b);
++    grammar.add_rule(rhs,Op::Not,{raw}); grammar.add_rule(root,Op::And,{lhs,rhs});
++    auto oracle=symbolic_reference_oracle(grammar.signature(),reference,wire);
++    auto result=cegis(grammar,root,{},oracle,{4,1000,100});
++    if (result.search.status!=SearchStatus::Found || !TermEqual{}(result.search.term,reference) ||
++        result.oracle_calls!=3 || result.counterexamples.size()!=2) return 1;
++
++    auto x = Expr::input(0,Sort::Int);
++    auto max = Expr::literal(std::numeric_limits<I>::max());
++    auto inc = Expr::apply(Op::Add,{x,Expr::literal(I{1})});
++    Contract contract{{Sort::Int},Sort::Int,{},{}};
++    auto refuted = verify_symbolic_refinement_with_witness(contract,inc,wire);
++    if (refuted.status!=Verification::Counterexample || refuted.reason!=Violation::UndefinedResult ||
++        refuted.witness!=Inputs{max->value()}) return 2;
++    contract.requires_term=Expr::apply(Op::Lt,{x,max});
++    if (verify_symbolic_refinement_with_witness(contract,inc,wire).status!=Verification::Valid) return 3;
++    auto partial = symbolic_reference_oracle({Sort::Int},inc,wire);
++    if (partial(inc).status!=Verification::Unknown) return 4;
++    std::cout << "OK\n" << std::flush;
++    return 0;
++}
++
++static int sygus_example(std::string_view scenario, std::string_view action) {
++    if (scenario == "positive") {
++        auto p = parse_natural_problem(
++            "Given Int x.\nReturn Int.\nUse constants 1.\nAllow add.\nFor 2, expect 3.\nFor -3, expect -2.");
++        if (action == "export") { std::cout << export_sygus(p.grammar,p.root,p.examples); return 0; }
++        std::string reply((std::istreambuf_iterator<char>(std::cin)),{});
++        auto result = import_sygus(p.grammar,p.root,p.examples,reply);
++        if (result.status!=SearchStatus::Found || result.term->op()!=Op::Add) return 5;
++        return 0;
++    }
++    const auto one = Expr::literal(I{1}), top = Expr::literal(std::numeric_limits<I>::max());
++    if (scenario == "overflow") {
++        Grammar g({Sort::Int});
++        const auto root=g.add_hole("Root",Sort::Int), inner=g.add_hole("Inner",Sort::Int);
++        const auto value=g.add_hole("X",Sort::Int), unit=g.add_hole("One",Sort::Int);
++        g.add_leaf(value,Expr::input(0,Sort::Int)); g.add_leaf(unit,one);
++        g.add_rule(inner,Op::Add,{value,unit}); g.add_rule(root,Op::Sub,{inner,unit});
++        const std::vector<Example> rows{{{top->value()},top->value()}};
++        if (action=="math") std::cout << export_sygus(g,root,rows,SygusSemantics::MathematicalInt);
++        else if (action=="export") std::cout << export_sygus(g,root,rows);
++        else return 6;
++        return 0;
++    }
++    if (scenario == "lazy") {
++        Grammar g;
++        const auto root=g.add_hole("Root",Sort::Int), bad=g.add_hole("Bad",Sort::Int);
++        const auto unit=g.add_hole("Unit",Sort::Int), hi=g.add_hole("Hi",Sort::Int);
++        const auto flag=g.add_hole("Flag",Sort::Bool);
++        g.add_leaf(unit,one); g.add_leaf(hi,top); g.add_leaf(flag,Expr::literal(false));
++        g.add_rule(bad,Op::Add,{hi,unit}); g.add_rule(root,Op::Ite,{flag,bad,unit});
++        const std::vector<Example> rows{{{},one->value()}};
++        if (action=="export") { std::cout << export_sygus(g,root,rows); return 0; }
++        std::string reply((std::istreambuf_iterator<char>(std::cin)),{});
++        auto result=import_sygus(g,root,rows,reply);
++        return result.status==SearchStatus::Found && result.term->op()==Op::Ite ? 0 : 7;
++    }
++    return 8;
++}
++
++int main(int argc, char** argv) {
++    if (argc==2 && std::string_view(argv[1])=="symbolic") return verify_and_learn();
++    if (argc==3) return sygus_example(argv[1],argv[2]);
++    return 9;
++}
+diff --git a/firestone/libsynth/tests/hardening.cpp b/firestone/libsynth/tests/hardening.cpp
+new file mode 100644
+index 000000000..4fa0938ba
+--- /dev/null
++++ b/firestone/libsynth/tests/hardening.cpp
+@@ -0,0 +1,57 @@
++#include "LibSynth.hpp"
++using namespace libstone::firestone::synth;
++int main() {
++    using I = std::int64_t;
++    auto x = Expr::input(0, Sort::Int);
++    auto a = Expr::literal(I{1}), b = Expr::literal(I{1});
++    auto left = Expr::apply(Op::Add, {x,a}), same = Expr::apply(Op::Add, {x,b});
++    if (left == same || !TermEqual{}(left, same) || left->structural_key() != same->structural_key() ||
++        TermEqual{}(left, Expr::apply(Op::Add,{a,x}))) return 1;
++
++    Grammar g({Sort::Int});
++    const auto root = g.add_hole("E",Sort::Int);
++    g.add_leaf(root,a); g.add_leaf(root,b); g.add_leaf(root,x);
++    for (auto strategy : {Strategy::BottomUp, Strategy::TypeDirected}) {
++        auto r = enumerate_candidates(g,root,{1,100,100},strategy,[](const Term&){return false;});
++        if (r.status != SearchStatus::Exhausted || r.retained != 2) return 2;
++        SearchBudget deadline{1,100,100};
++        deadline.deadline = std::chrono::steady_clock::time_point::min();
++        r = enumerate_candidates(g,root,deadline,strategy,[](const Term&){return true;});
++        if (r.status != SearchStatus::Limit || r.work != 0) return 3;
++    }
++
++    auto contract = Contract{{Sort::Int},Sort::Int,{},Expr::literal(true)};
++    std::size_t calls = 0;
++    SearchBudget cap{1,100,100};
++    cap.max_solver_calls = 1;
++    auto limited = synthesize_symbolic_refinement(g,root,contract,[&](std::string_view) {
++        ++calls;
++        return SmtStatus::Unsat;
++    },cap);
++    if (limited.status != SearchStatus::Limit || limited.term || calls != 1 || limited.solver_calls != 1)
++        return 4;
++    cap.max_solver_calls = 0;
++    auto capped = symbolic_reference_oracle(g.signature(),x,[&](auto,auto) {
++        ++calls;
++        return SmtModelAnswer{SmtStatus::Unknown};
++    },cap);
++    if (cegis(g,root,{},capped).search.status != SearchStatus::Limit || calls != 1) return 5;
++
++    if (!export_sygus(g,root,{}).starts_with("(set-logic BV)\n")) return 6;
++    auto parsed = import_sygus(g,root,{},
++        "(define-fun target ((x0 (_ BitVec 65))) (_ BitVec 65) (_ bv18446744073709551617 65))");
++    if (parsed.term->value() != Value{I{1}}) return 7;
++    try {
++        (void)import_sygus(g,root,{},
++            "(define-fun target ((x0 (_ BitVec 65))) (_ BitVec 65) (_ bv1 65))");
++        return 8;
++    } catch (const std::invalid_argument&) {}
++    try {
++        auto stale = symbolic_reference_oracle(g.signature(),x,[](auto,auto) {
++            return SmtModelAnswer{SmtStatus::Sat,Inputs{I{1}}}; // 1 does not refute constant 1.
++        });
++        (void)stale(a);
++        return 9;
++    } catch (const std::invalid_argument&) {}
++    return 0;
++}
+diff --git a/firestone/libsynth/tests/solver_integration.py b/firestone/libsynth/tests/solver_integration.py
+new file mode 100644
+index 000000000..b3bca38ba
+--- /dev/null
++++ b/firestone/libsynth/tests/solver_integration.py
+@@ -0,0 +1,96 @@
++"""Hermetic real-solver checks. No shell, network, or Python solver package."""
++import re
++import subprocess
++import sys
++
++probe, z3, cvc5 = sys.argv[1:]
++
++
++def run(command, data=None):
++    return subprocess.run(command, input=data, text=True, capture_output=True,
++                          timeout=12, check=True).stdout
++
++
++def read_value(result, name):
++    atom = r"(true|false|#x[0-9a-fA-F]+|#b[01]+|\(_ bv[0-9]+ 64\))"
++    value = re.search(r"\(" + re.escape(name) + r"\s+" + atom + r"\)", result)
++    if value is None:
++        raise AssertionError(f"unreadable solver binding for {name}: {result}")
++    token = value[1]
++    if token == "true" or token == "false":
++        return "b " + str(int(token == "true"))
++    if token.startswith("#x"):
++        bits = int(token[2:], 16)
++    elif token.startswith("#b"):
++        bits = int(token[2:], 2)
++    else:
++        bits = int(token.split()[1][2:])
++    return "i " + str(bits - (1 << 64) if bits >= (1 << 63) else bits)
++
++
++def solve(script, names):
++    with subprocess.Popen([z3, "-in", "-T:5"], text=True, stdin=subprocess.PIPE,
++                          stdout=subprocess.PIPE) as solver:
++        solver.stdin.write(script)
++        solver.stdin.flush()
++        status = solver.stdout.readline().strip()
++        if status not in {"sat", "unsat", "unknown"}:
++            raise AssertionError(f"unexpected Z3 response: {status!r}")
++        model = []
++        if status == "sat" and names:
++            solver.stdin.write("(get-value (" + " ".join(names) + "))\n")
++            solver.stdin.flush()
++            # Z3 uses several lines for a model containing multiple values.
++            result = solver.stdout.readline().strip()
++            while result and result.count("(") > result.count(")"):
++                line = solver.stdout.readline()
++                if not line:
++                    raise AssertionError("Z3 ended before completing get-value")
++                result += " " + line.strip()
++            model = [read_value(result, name) for name in names]
++        solver.stdin.write("(exit)\n")
++        solver.stdin.flush()
++        if solver.wait(timeout=6):
++            raise AssertionError("Z3 exited unsuccessfully")
++    return " ".join([status] + model)
++
++
++with subprocess.Popen([probe, "symbolic"], text=True, stdin=subprocess.PIPE,
++                      stdout=subprocess.PIPE) as client:
++    while True:
++        line = client.stdout.readline().strip()
++        if line == "OK":
++            break
++        if not (line == "QUERY" or line.startswith("QUERY ")):
++            raise AssertionError(f"unexpected integration driver response: {line!r}")
++        script = []
++        for source in client.stdout:
++            if source.strip() == "END_QUERY":
++                break
++            script.append(source)
++        answer = solve("".join(script), line.split()[1:])
++        client.stdin.write(answer + "\n")
++        client.stdin.flush()
++    if client.wait(timeout=6):
++        raise AssertionError("CEGIS/refinement integration driver failed")
++
++for scenario in ["positive", "lazy"]:
++    problem = run([probe, scenario, "export"])
++    solution = run([cvc5, "--lang=sygus2", "--tlimit=8000"], problem)
++    assert "define-fun target" in solution, solution
++    run([probe, scenario, "import"], solution)
++
++# The legacy integer answer exists; the only checked term overflows instead.
++legacy = run([probe, "overflow", "math"])
++assert "define-fun target" in run([cvc5, "--lang=sygus2", "--tlimit=8000"], legacy)
++checked = run([probe, "overflow", "export"])
++status = run([cvc5, "--lang=sygus2", "--tlimit=8000"], checked).strip()
++assert status in {"infeasible", "fail"}, status
++# Some cvc5 versions report generic "fail". Independently prove the
++# one permitted program cannot satisfy the packed equality.
++prelude = checked.split("(synth-fun target", 1)[0].replace("(set-logic BV)", "(set-logic QF_BV)")
++top = "#b10" + "1" * 63
++one = "#b1" + "0" * 63 + "1"
++mismatch = f"(assert (= (ls_sub (ls_add {top} {one}) {one}) {top}))\n(check-sat)\n"
++assert run([z3, "-in", "-T:5"], prelude + mismatch).strip() == "unsat"
++print("Real Z3 witnesses and Boolean CEGIS; cvc5 checked/lazy/overflow round trips passed")
+diff --git a/firestone/libsynth/tests/sygus.cpp b/firestone/libsynth/tests/sygus.cpp
+index 3fb27578f..5900b973e 100644
+--- a/firestone/libsynth/tests/sygus.cpp
++++ b/firestone/libsynth/tests/sygus.cpp
+@@ -1,5 +1,11 @@
+ #include "SyGuS.hpp"
+ using namespace libstone::firestone::synth;
++auto export_math(const Grammar& g, HoleId h, std::span<const Example> rows) {
++    return export_sygus(g, h, rows, SygusSemantics::MathematicalInt);
++}
++auto import_math(const Grammar& g, HoleId h, std::span<const Example> rows, std::string_view reply) {
++    return import_sygus(g, h, rows, reply, SygusSemantics::MathematicalInt);
++}
+ int main() {
+     Grammar g({Sort::Int});
+     auto n = g.add_hole("Not emitted!", Sort::Int);
+@@ -11,18 +17,18 @@ int main() {
+     const auto expected = "(set-logic LIA)\n(synth-fun target ((x0 Int)) Int\n  ( (N0 Int) )\n"
+                           "  ( (N0 Int ( x0 (- 1) (+ N0 N0) )) ))\n"
+                           "(constraint (= (target 3) 2))\n(check-synth)\n";
+-    if (export_sygus(g, n, rows) != expected) return 1;
+-    auto r = import_sygus(g, n, rows, "((define-fun target ((arg Int)) Int (+ arg (- 1))))\n; comment");
++    if (export_math(g, n, rows) != expected) return 1;
++    auto r = import_math(g, n, rows, "((define-fun target ((arg Int)) Int (+ arg (- 1))))\n; comment");
+     if (r.status != SearchStatus::Found || term_text(r.term) != "(+ i0 -1)") return 2;
+-    if (import_sygus(g,n,rows,"infeasible").status != SearchStatus::Unknown) return 3;
+-    try { (void)import_sygus(g,n,rows,"(define-fun target ((x0 Int)) Int (- x0 1))"); }
++    if (import_math(g,n,rows,"infeasible").status != SearchStatus::Unknown) return 3;
++    try { (void)import_math(g,n,rows,"(define-fun target ((x0 Int)) Int (- x0 1))"); }
+     catch (const std::invalid_argument&) {
+         Grammar k;
+         auto id = k.add_hole("Min", Sort::Int);
+         k.add_leaf(id,Expr::literal(std::numeric_limits<std::int64_t>::min()));
+-        auto m = import_sygus(k,id,{},"((define-fun target () Int (- 9223372036854775808)))");
++        auto m = import_math(k,id,{},"((define-fun target () Int (- 9223372036854775808)))");
+         if (m.status != SearchStatus::Found) return 5;
+-        return export_sygus(k,id,std::vector<Example>{{{},std::numeric_limits<std::int64_t>::min()}})
++        return export_math(k,id,std::vector<Example>{{{},std::numeric_limits<std::int64_t>::min()}})
+             .find("(constraint (= target (- 9223372036854775808)))") == std::string::npos ? 6 : 0;
+     }
+     return 4;
+-- 
+2.56.1
+
