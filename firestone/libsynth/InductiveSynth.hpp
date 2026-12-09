@@ -10,100 +10,131 @@
 #include <span>
 #include <utility>
 
-namespace libstone::firestone::synth::induction {
+namespace libstone::firestone::synth::induction
+{
 
-template<class Candidate, class Example, class Agrees>
-Check<Candidate> validate(const Candidate& candidate,
-                          std::span<const Example> examples,
-                          Agrees agrees, Budget budget) {
-    auto meter = make_meter(budget);
-    bool undecided = false;
-    for (const auto& example : examples) {
-        if (!meter.consume(Tick::Step, 1))
-            return make_check<Candidate>(Verification::Limit, std::nullopt,
-                                         meter.trace(), Evidence::None,
-                                         "validation step budget reached");
-        const auto verdict = agrees(candidate, example);
-        switch (verdict) {
-        case Verification::Accepted: continue;
+template <class Candidate, class Example, class Agrees>
+Check<Candidate>
+validate (const Candidate &candidate, std::span<const Example> examples,
+          Agrees agrees, Budget budget)
+{
+  auto meter = make_meter (budget);
+  bool undecided = false;
+  for (const auto &example : examples)
+    {
+      if (!meter.consume (Tick::Step, 1))
+        return make_check<Candidate> (Verification::Limit, std::nullopt,
+                                      meter.trace (), Evidence::None,
+                                      "validation step budget reached");
+      const auto verdict = agrees (candidate, example);
+      switch (verdict)
+        {
+        case Verification::Accepted:
+          continue;
         case Verification::Refuted:
-            return make_check<Candidate>(Verification::Refuted,
-                std::optional<Candidate>{candidate}, meter.trace(), Evidence::Bounded,
-                "observation refuted candidate");
-        case Verification::Undecided: undecided = true; continue;
+          return make_check<Candidate> (Verification::Refuted,
+                                        std::optional<Candidate>{ candidate },
+                                        meter.trace (), Evidence::Bounded,
+                                        "observation refuted candidate");
+        case Verification::Undecided:
+          undecided = true;
+          continue;
         case Verification::Unsupported:
-            return make_check<Candidate>(Verification::Unsupported, std::nullopt,
-                                         meter.trace(), Evidence::None,
-                                         "observation unsupported");
+          return make_check<Candidate> (
+              Verification::Unsupported, std::nullopt, meter.trace (),
+              Evidence::None, "observation unsupported");
         case Verification::Limit:
-            return make_check<Candidate>(Verification::Limit, std::nullopt,
-                                         meter.trace(), Evidence::None,
-                                         "validator reported limit");
+          return make_check<Candidate> (Verification::Limit, std::nullopt,
+                                        meter.trace (), Evidence::None,
+                                        "validator reported limit");
         case Verification::Error:
-            return make_check<Candidate>(Verification::Error, std::nullopt,
-                                         meter.trace(), Evidence::None,
-                                         "validator reported error");
+          return make_check<Candidate> (Verification::Error, std::nullopt,
+                                        meter.trace (), Evidence::None,
+                                        "validator reported error");
         case Verification::Cancelled:
-            return make_check<Candidate>(Verification::Cancelled, std::nullopt,
-                                         meter.trace(), Evidence::None,
-                                         "validator reported cancellation");
+          return make_check<Candidate> (Verification::Cancelled, std::nullopt,
+                                        meter.trace (), Evidence::None,
+                                        "validator reported cancellation");
         }
     }
-    if (undecided)
-        return make_check<Candidate>(Verification::Undecided, std::nullopt,
-                                     meter.trace(), Evidence::None,
-                                     "at least one observation undecided");
-    return make_check<Candidate>(Verification::Accepted,
-        std::optional<Candidate>{candidate}, meter.trace(), Evidence::Bounded,
-        "bounded observations accepted");
+  if (undecided)
+    return make_check<Candidate> (Verification::Undecided, std::nullopt,
+                                  meter.trace (), Evidence::None,
+                                  "at least one observation undecided");
+  return make_check<Candidate> (
+      Verification::Accepted, std::optional<Candidate>{ candidate },
+      meter.trace (), Evidence::Bounded, "bounded observations accepted");
 }
 
-template<class Candidate, class Example, class Agrees>
-Outcome<Candidate> find(std::span<const Candidate> candidates,
-                        std::span<const Example> examples,
-                        Agrees agrees, Budget budget) {
-    auto meter = make_meter(budget);
-    bool undecided = false;
-    bool unsupported = false;
-    for (const auto& candidate : candidates) {
-        if (!meter.consume(Tick::Candidate, 1))
-            return make_empty_outcome<Candidate>(meter, Evidence::None,
-                                                 "candidate budget reached");
-        bool accepted = true;
-        for (const auto& example : examples) {
-            if (!meter.consume(Tick::Step, 1))
-                return make_empty_outcome<Candidate>(meter, Evidence::None,
-                                                     "validation step budget reached");
-            const auto verdict = agrees(candidate, example);
-            if (verdict == Verification::Accepted) continue;
-            accepted = false;
-            switch (verdict) {
-            case Verification::Refuted: break;
-            case Verification::Undecided: undecided = true; break;
-            case Verification::Unsupported: unsupported = true; break;
-            case Verification::Limit: meter.mark(SearchStatus::Limit); break;
-            case Verification::Error: meter.mark(SearchStatus::Error); break;
-            case Verification::Cancelled: meter.mark(SearchStatus::Cancelled); break;
-            case Verification::Accepted: break;
+template <class Candidate, class Example, class Agrees>
+Outcome<Candidate>
+find (std::span<const Candidate> candidates, std::span<const Example> examples,
+      Agrees agrees, Budget budget)
+{
+  auto meter = make_meter (budget);
+  bool undecided = false;
+  bool unsupported = false;
+  for (const auto &candidate : candidates)
+    {
+      if (!meter.consume (Tick::Candidate, 1))
+        return make_empty_outcome<Candidate> (meter, Evidence::None,
+                                              "candidate budget reached");
+      bool accepted = true;
+      for (const auto &example : examples)
+        {
+          if (!meter.consume (Tick::Step, 1))
+            return make_empty_outcome<Candidate> (
+                meter, Evidence::None, "validation step budget reached");
+          const auto verdict = agrees (candidate, example);
+          if (verdict == Verification::Accepted)
+            continue;
+          accepted = false;
+          switch (verdict)
+            {
+            case Verification::Refuted:
+              break;
+            case Verification::Undecided:
+              undecided = true;
+              break;
+            case Verification::Unsupported:
+              unsupported = true;
+              break;
+            case Verification::Limit:
+              meter.mark (SearchStatus::Limit);
+              break;
+            case Verification::Error:
+              meter.mark (SearchStatus::Error);
+              break;
+            case Verification::Cancelled:
+              meter.mark (SearchStatus::Cancelled);
+              break;
+            case Verification::Accepted:
+              break;
             }
-            if (meter.status() == SearchStatus::Limit ||
-                meter.status() == SearchStatus::Error ||
-                meter.status() == SearchStatus::Cancelled)
-                return make_empty_outcome<Candidate>(meter, Evidence::None,
-                                                     "validator stopped search");
-            break;
+          if (meter.status () == SearchStatus::Limit
+              || meter.status () == SearchStatus::Error
+              || meter.status () == SearchStatus::Cancelled)
+            return make_empty_outcome<Candidate> (meter, Evidence::None,
+                                                  "validator stopped search");
+          break;
         }
-        if (accepted) {
-            meter.mark_found();
-            return make_outcome(meter, std::optional<Candidate>{candidate},
-                                Evidence::Bounded, "bounded observations accepted");
+      if (accepted)
+        {
+          meter.mark_found ();
+          return make_outcome (meter, std::optional<Candidate>{ candidate },
+                               Evidence::Bounded,
+                               "bounded observations accepted");
         }
     }
-    if (unsupported) meter.mark(SearchStatus::Unsupported);
-    else if (undecided) meter.mark(SearchStatus::Unknown);
-    return make_empty_outcome<Candidate>(meter, Evidence::None,
-        meter.status() == SearchStatus::Exhausted ? "finite candidates exhausted"
-                                                  : "no bounded candidate accepted");
+  if (unsupported)
+    meter.mark (SearchStatus::Unsupported);
+  else if (undecided)
+    meter.mark (SearchStatus::Unknown);
+  return make_empty_outcome<Candidate> (meter, Evidence::None,
+                                        meter.status ()
+                                                == SearchStatus::Exhausted
+                                            ? "finite candidates exhausted"
+                                            : "no bounded candidate accepted");
 }
 
 } // namespace libstone::firestone::synth::induction

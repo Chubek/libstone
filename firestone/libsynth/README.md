@@ -81,6 +81,16 @@ unsupported query is never `Sat`, `Unsat`, `Valid`, `Accepted`, or `Found`.
 | SMT `unsat` without a checked certificate | `SolverClaim` at most, scoped to the caller's encoding; never `CheckedCertificate`. |
 | SyGuS `infeasible` | `ClaimedInfeasible`, not a proof of impossibility. |
 | SyGuS `fail` | `Fail`, not `Exhausted` or impossibility. |
+
+For bounded in-process synthesis, include `<smtlib2/sygus.hpp>` and pass
+`sygus_wire::render(request)` to `smtlib2::sygus::solve`. Its typed result
+reports a replayed solution, finite grammar exhaustion, a limit, or an
+unsupported request. To use the ordinary wire acceptance path, pass
+`smtlib2::sygus::render(result)` to `sygus_wire::accept` with your own candidate
+decoder and validator. That path intentionally treats an `infeasible` string
+as a claim, even when the typed result was stronger. See
+[SMTLIB2's SyGuS scope](../../headstone/SMTLIB2/README.md#optional-sygus-synthesis)
+for supported requests and limits. No transport is selected by default.
 | Grammar derivation replay succeeds | Narrow `CheckedCertificate` for that replay, never semantic equivalence. |
 | C++ backend in the companion `spellgen-ls` generator | Only when the caller explicitly asks for it; LibSynth itself never emits C++. |
 

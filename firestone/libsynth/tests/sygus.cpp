@@ -1,4 +1,5 @@
 #include "SyGuS.hpp"
+#include <smtlib2/sygus.hpp>
 
 #include <optional>
 #include <string>
@@ -36,6 +37,35 @@ int main() {
         Budget::bounded(20, 20, 2, 20, 0), provenance);
     const auto failed = accept<int>("fail", decode, validate,
         Budget::bounded(20, 20, 2, 20, 0), provenance);
-    return infeasible.status == SearchStatus::Unknown &&
-           failed.status == SearchStatus::Unknown ? 0 : 7;
+    if (infeasible.status != SearchStatus::Unknown ||
+        failed.status != SearchStatus::Unknown) return 7;
+
+    const Request examples{"2.1", "BV", "packed-results", "",
+        "(synth-fun target ((a (_ BitVec 2))) (_ BitVec 2)"
+        " ((N (_ BitVec 2))) ((N (_ BitVec 2) (a #b01))))",
+        "(constraint (= (target #b00) #b01))"
+        "(constraint (= (target #b11) #b01))", "", ""};
+    const auto result = smtlib2::sygus::solve(render(examples));
+    if (result.status != smtlib2::sygus::Status::solution || result.candidates != 2)
+        return 8;
+    const auto decode_body = [](const std::string& text) -> std::optional<std::string> {
+        const auto forms = smtlib2::parse(text);
+        if (forms.size() != 1 || forms[0].children.size() != 5 ||
+            forms[0].children[0].atom != "define-fun" ||
+            forms[0].children[1].atom != "target") return std::nullopt;
+        return smtlib2::print(forms[0].children[4]);
+    };
+    const auto verify_body = [](const std::string& body) {
+        return body == "#b01" ? Verification::Accepted : Verification::Refuted;
+    };
+    const auto witnessed = accept<std::string>(smtlib2::sygus::render(result), decode_body,
+        verify_body, Budget::bounded(20, 20, 2, 20, 0), provenance);
+    if (witnessed.status != SearchStatus::Found || witnessed.candidate != "#b01") return 9;
+    smtlib2::sygus::SearchLimits limits;
+    limits.max_terms = 1;
+    const auto limited = smtlib2::sygus::solve(render(examples), limits);
+    const auto declined = accept<std::string>(smtlib2::sygus::render(limited), decode_body,
+        verify_body, Budget::bounded(20, 20, 2, 20, 0), provenance);
+    return limited.status == smtlib2::sygus::Status::unknown &&
+           declined.status == SearchStatus::Unknown && !declined.candidate ? 0 : 10;
 }

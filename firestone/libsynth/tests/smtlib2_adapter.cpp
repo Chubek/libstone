@@ -4,6 +4,7 @@
 
 #include <cstddef>
 #include <functional>
+#include <sstream>
 #include <span>
 #include <string>
 #include <string_view>
@@ -95,9 +96,51 @@ const std::string unknown_script =
     "(assert (or (= x 1) (= y 2)))\n"
     "(check-sat)\n";
 
+struct Query {
+    std::string_view script;
+    std::string_view names;
+};
+
+namespace checked_arithmetic {
+#include "../../../headstone/SMTLIB2/tests/libsynth_queries.inc"
+} // namespace checked_arithmetic
+
+bool check_arithmetic_corpus() {
+    using namespace checked_arithmetic;
+    smtlib2::SatLimits budget;
+    budget.max_work = 10'000'000;
+    const session::SessionTransport transport{session::Limits{budget, 256, {}}};
+    for (const Query* query : {&add, &square, &add_at_max, &guarded_ite,
+                               &guarded_ground_square, &short_and, &short_or,
+                               &signed_lt, &signed_le, &signed_le_equal}) {
+        std::vector<std::string> names;
+        std::istringstream input{std::string(query->names)};
+        for (std::string name; input >> name;) names.push_back(name);
+        if (names.empty()) return false;
+        const auto reply = transport.execute(query->script, names, {});
+        if (reply.status != synth::SmtStatus::Sat || !reply.model_complete
+            || reply.model.size() != names.size()) return false;
+        for (std::size_t i = 0; i < names.size(); ++i)
+            if (reply.model[i].name != names[i] || reply.model[i].raw_value.empty())
+                return false;
+    }
+    for (const Query* query : {&guarded_ite_safe, &guarded_ite_defined}) {
+        const auto reply = transport.execute(query->script, {});
+        if (reply.status != synth::SmtStatus::Unsat || reply.model_complete
+            || !reply.model.empty()) return false;
+    }
+    budget.max_work = 1;
+    const session::SessionTransport limited{session::Limits{budget, 256, {}}};
+    const std::vector<std::string> names{"x0"};
+    const auto reply = limited.execute(add_at_max.script, names, {});
+    return reply.status == synth::SmtStatus::Unknown && !reply.model_complete
+        && reply.model.empty();
+}
+
 } // namespace
 
 int main() {
+    if (!check_arithmetic_corpus()) return 100;
     static_assert(!std::is_default_constructible_v<session::Limits>);
     static_assert(!std::is_default_constructible_v<session::SessionTransport>);
 
