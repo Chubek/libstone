@@ -293,6 +293,39 @@ void per_command_limits_and_solver_unknown() {
     require(later.peek() == '(' && output.str() == "unknown\n", "exited session read more input");
 }
 
+void wire_unknown_diagnostics() {
+    constexpr auto recover = ProtocolErrorPolicy::report_and_continue;
+    Session bv(1);
+    std::istringstream input("(set-logic QF_BV)(declare-const x (_ BitVec 2))"
+                             "(push 1)(assert (= x #b10))(check-sat)(get-info :reason-unknown)");
+    std::ostringstream output;
+    run_protocol(bv, input, output, {}, recover);
+    require(output.str() == "unknown\n(:reason-unknown \"BV search bit limit\")\n",
+            "BV unknown reason changed on the wire");
+    require(bv.last_unknown_diagnostic() &&
+            bv.last_unknown_diagnostic()->category == UnknownCategory::resource_limit &&
+            bv.last_unknown_diagnostic()->wire_reason == "\"BV search bit limit\"",
+            "BV wire and typed diagnostics disagree");
+    std::istringstream later("(pop 1)(get-info :reason-unknown)(check-sat)");
+    std::ostringstream after;
+    run_protocol(bv, later, after, {}, recover);
+    const auto replies = parse(after.str());
+    require(replies.size() == 2 && is_wire_error(replies[0]) && replies[1].atom == "sat" &&
+            !bv.last_unknown_diagnostic(), "pop did not invalidate the current unknown reason");
+
+    Session lia(SyntaxMode::smtlib26);
+    std::istringstream unsupported("(set-logic QF_LIA)(declare-const x Int)"
+                                   "(assert (or (= x 1) (= x 2)))"
+                                   "(check-sat)(get-info :reason-unknown)");
+    std::ostringstream incomplete;
+    run_protocol(lia, unsupported, incomplete, {}, recover);
+    require(incomplete.str() == "unknown\n(:reason-unknown incomplete)\n" &&
+            lia.last_unknown_diagnostic() &&
+            lia.last_unknown_diagnostic()->category == UnknownCategory::unsupported &&
+            lia.last_unknown_diagnostic()->wire_reason == "incomplete",
+            "unsupported check confused with a wire error or budget exhaustion");
+}
+
 void one_command_exit_is_a_clean_boundary() {
     Session session;
     std::istringstream input("(exit extra)(exit)not-a-command");
@@ -788,6 +821,7 @@ int main() {
         effective_depth_stops_unfinished_frame();
         token_boundaries_and_exception_masked_eof();
         per_command_limits_and_solver_unknown();
+        wire_unknown_diagnostics();
         one_command_exit_is_a_clean_boundary();
         transport_errors_are_not_wire_errors();
         framing_matches_direct_execution();

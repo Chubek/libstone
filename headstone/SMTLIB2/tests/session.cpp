@@ -609,19 +609,13 @@ void model_definitions_are_complete_and_capture_free() {
 
 // Rebuild the CNF and certificate from a solver-specific proof response and
 // check it with the independent checker, exactly as a consumer would.
-struct ParsedProof {
-    std::size_t variables;
-    std::vector<std::vector<int>> clauses;
-    UnsatCertificate certificate;
-};
-
-ParsedProof parse_proof(const std::string& text) {
+CnfRefutation parse_proof(const std::string& text) {
     const auto root = parse(text).front();
     assert(root.is_list && root.children.size() == 2 && root.children[0].atom == "proof");
     const auto& ref = root.children[1];
     assert(ref.is_list && ref.children.size() == 4 && ref.children[0].atom == "cnf-refutation");
     assert(ref.children[1].children.size() == 2 && ref.children[1].children[0].atom == "variables");
-    ParsedProof out;
+    CnfRefutation out;
     out.variables = static_cast<std::size_t>(std::stoul(ref.children[1].children[1].atom));
     assert(ref.children[2].children[0].atom == "clauses");
     for (std::size_t i = 1; i < ref.children[2].children.size(); ++i) {
@@ -701,7 +695,9 @@ void conformance_queries() {
     assert(unsat[2].kind == ResponseKind::proof);
     assert(std::get<ProofResponse>(unsat[2].payload).independently_checked);
     const auto proof = parse_proof(unsat[2].text);
-    assert(check_unsat_certificate(proof.variables, proof.clauses, proof.certificate));
+    assert(check_unsat_certificate(proof));
+    const auto replay = BoolSolver().check_certified_ex({"p", "q"}, parse("p (and q p) (not p)"));
+    assert(replay.variables == proof.variables && replay.clauses == proof.clauses);
     // Malformed inputs are rejected: an empty tree, and literals outside the
     // declared variable range.
     const UnsatCertificate empty;
@@ -1210,7 +1206,149 @@ void inline_definitions_commit_in_postorder() {
     assert(rejects(bitvectors, "(get-value ((use-x #b0)))").category() == ErrorCategory::semantic);
 }
 
+void typed_unknown_diagnostics() {
+    Session limited(0);
+    limited.execute("(declare-const p Bool)(check-sat)");
+    const auto& boolean = limited.last_unknown_diagnostic().value();
+    assert(boolean.category == UnknownCategory::resource_limit);
+    assert(boolean.budget == UnknownBudget::boolean_variables && boolean.limit == 0);
+
+    Session bv(1);
+    const auto replies = bv.execute("(set-logic QF_BV)(declare-const x (_ BitVec 2))"
+                                    "(push 1)(assert (= x #b10))(check-sat)(get-info :reason-unknown)");
+    assert(std::get<CheckResult>(replies[0].payload) == CheckResult::unknown);
+    const auto bv_reason = bv.last_unknown_diagnostic().value();
+    assert(bv_reason.category == UnknownCategory::resource_limit);
+    assert(bv_reason.budget == UnknownBudget::referenced_bits && bv_reason.limit == 1);
+    assert(bv_reason.backend_reason == "BV search bit limit");
+    assert(bv_reason.wire_reason == std::get<InfoResponse>(replies[1].payload).value);
+    assert(bv_reason.backend_reason == bv.last_bv_result()->reason);
+    assert(rejects(bv, "(assert (= x #b0))").category() == ErrorCategory::semantic);
+    assert(bv.last_unknown_diagnostic()->backend_reason == bv_reason.backend_reason);
+    assert(bv.execute("(check-sat)(get-info :reason-unknown)").back().text == replies[1].text);
+    bv.execute("(pop 1)");
+    assert(!bv.last_unknown_diagnostic());
+    assert(rejects(bv, "(get-info :reason-unknown)").category() == ErrorCategory::semantic);
+    assert(bv.execute("(check-sat)").back().text == "sat");
+    assert(!bv.last_unknown_diagnostic());
+
+    assert(bv.execute("(check-sat-assuming ((= x #b00)))").back().text == "unknown");
+    assert(bv.last_unknown_diagnostic());
+    assert(rejects(bv, "(check-sat extra)").category() == ErrorCategory::syntax);
+    assert(bv.last_unknown_diagnostic());
+    assert(bv.execute("(check-sat-assuming ())").back().text == "sat");
+    assert(!bv.last_unknown_diagnostic());
+
+    SatLimits gates;
+    gates.max_bv_gates = 0;
+    Session gated_bv(64, gates);
+    gated_bv.execute("(set-logic QF_BV)(declare-const x (_ BitVec 17))"
+                     "(assert (= x (_ bv0 17)))(check-sat)");
+    assert(gated_bv.last_unknown_diagnostic()->category == UnknownCategory::resource_limit);
+    assert(gated_bv.last_unknown_diagnostic()->budget == UnknownBudget::bv_gates);
+    assert(gated_bv.last_unknown_diagnostic()->limit == 0);
+
+    Session lia;
+    lia.execute("(set-logic QF_LIA)(declare-const x Int)"
+                "(assert (or (= x 1) (= x 2)))(check-sat)");
+    assert(lia.last_unknown_diagnostic()->category == UnknownCategory::unsupported);
+    assert(lia.last_unknown_diagnostic()->budget == UnknownBudget::none);
+    assert(lia.execute("(get-info :reason-unknown)").back().text == "(:reason-unknown incomplete)");
+    lia.execute("(reset)");
+    assert(!lia.last_unknown_diagnostic());
+    lia.execute("(set-logic QF_LIA)(declare-const x Int)(assert (distinct x 0))(check-sat)");
+    assert(lia.last_unknown_diagnostic()->category == UnknownCategory::incomplete);
+
+    SatLimits limits;
+    limits.max_work = 0;
+    Session bounded(64, limits);
+    bounded.execute("(set-logic QF_LIA)(assert true)(check-sat)");
+    assert(bounded.last_unknown_diagnostic()->category == UnknownCategory::resource_limit);
+    assert(bounded.last_unknown_diagnostic()->budget == UnknownBudget::lia_work);
+    assert(bounded.last_unknown_diagnostic()->limit == 0);
+    bounded.execute("(reset-assertions)");
+    assert(!bounded.last_unknown_diagnostic());
+
+    Session proof_lia(SyntaxMode::smtlib26);
+    proof_lia.execute("(set-option :produce-proofs true)(set-logic QF_LIA)(declare-const x Int)"
+                      "(assert (> x 0))(assert (< x 0))(check-sat)");
+    assert(proof_lia.last_unknown_diagnostic()->category == UnknownCategory::unsupported);
+    assert(proof_lia.last_unknown_diagnostic()->budget == UnknownBudget::none);
+
+    limits.max_work = 8; // sufficient for the unit conflict, not its refutation tree
+    Session proof_limit(64, limits, LogicMode::require_explicit, SyntaxMode::smtlib26);
+    const std::string contradiction = "(set-logic QF_UF)(assert false)(check-sat)";
+    assert(proof_limit.execute(contradiction).back().text == "unsat");
+    const auto unproved = proof_limit.execute("(reset)(set-option :produce-proofs true)" + contradiction);
+    assert(unproved.back().text == "unknown");
+    assert(proof_limit.last_unknown_diagnostic()->category == UnknownCategory::resource_limit);
+    assert(proof_limit.last_unknown_diagnostic()->budget == UnknownBudget::proof_work);
+    assert(rejects(proof_limit, "(get-proof)").category() == ErrorCategory::semantic);
+}
+
+void checked_arithmetic_models() {
+    const std::string script =
+        "(set-option :produce-models true)(set-logic QF_BV)"
+        "(declare-const negative Bool)(declare-const x (_ BitVec 64))(declare-const y (_ BitVec 64))"
+        "(define-fun t0 () (_ BitVec 65) (bvadd ((_ sign_extend 1) x) (_ bv1 65)))"
+        "(define-fun t1 () (_ BitVec 128) (bvmul ((_ sign_extend 64) x) (_ bv3 128)))"
+        "(assert (= x (_ bv18446744073709551614 64)))(assert (= y (_ bv3 64)))"
+        "(assert (= negative (bvslt x y)))(assert (ite negative (bvsgt y x) false))"
+        "(assert (= ((_ extract 63 0) t0) (_ bv18446744073709551615 64)))"
+        "(assert (= ((_ extract 63 0) t1) (_ bv18446744073709551610 64)))(check-sat)";
+    std::string first_model;
+    for (int run = 0; run < 2; ++run) {
+        Session bv(129);
+        assert(bv.execute(script).back().text == "sat");
+        const auto narrow = bv.execute("(get-value (negative x y))").back();
+        const auto& values = std::get<BVValuesResponse>(narrow.payload).bindings;
+        assert(values.size() == 3 && values[0].first.atom == "negative");
+        assert(values[0].second.width == 0 && values[0].second.value == 1);
+        assert(values[1].first.atom == "x" && values[1].second.width == 64 &&
+               values[1].second.value == UINT64_C(18446744073709551614));
+        assert(values[2].first.atom == "y" && values[2].second.width == 64 && values[2].second.value == 3);
+        const auto wide = bv.execute("(get-value (t0 t1))").back();
+        const auto& intermediates = std::get<WideBVValuesResponse>(wide.payload).bindings;
+        assert(intermediates[0].second.width == 65 && intermediates[0].second.value == (Integer(1) << 65) - 1);
+        assert(intermediates[1].second.width == 128 && intermediates[1].second.value == (Integer(1) << 128) - 6);
+        if (run == 0) first_model = narrow.text + wide.text;
+        else assert(first_model == narrow.text + wide.text);
+    }
+}
+
+void proof_replays_conflicting_component() {
+    // ALL partitions this conjunction. The BV conflict proves UNSAT even
+    // though the arithmetic disjunction has no supported LIA translation.
+    const std::string script =
+        "(set-option :produce-proofs true)(set-logic ALL)"
+        "(declare-const x (_ BitVec 17))(declare-const unused (_ BitVec 300))"
+        "(declare-const i Int)(assert (and (or (= i 0) (= i 1))"
+        "(bvslt x (_ bv0 17)) (bvsge x (_ bv0 17))))(check-sat)(get-proof)";
+    std::string first_proof;
+    for (int run = 0; run < 2; ++run) {
+        Session session(SyntaxMode::smtlib26);
+        const auto replies = session.execute(script);
+        assert(replies.front().text == "unsat");
+        const auto& proof = std::get<ProofResponse>(replies.back().payload);
+        assert(proof.independently_checked && proof.cnf && check_unsat_certificate(*proof.cnf));
+        const auto wire = parse_proof(replies.back().text);
+        assert(wire.variables == proof.cnf->variables && wire.clauses == proof.cnf->clauses);
+        assert(wire.certificate.preorder == proof.cnf->certificate.preorder);
+        // Replay the actual conflicting inputs in their search order (the
+        // stack visits the conjunction from right to left).
+        const auto replay = bv_solver::check_certified({{"x", 17}},
+            parse("(bvsge x (_ bv0 17)) (bvslt x (_ bv0 17))"), BoolSolver::default_max_variables);
+        assert(replay.variables == wire.variables && replay.clauses == wire.clauses);
+        assert(!check_unsat_certificate(wire.variables, {}, wire.certificate));
+        if (run == 0) first_proof = replies.back().text;
+        else assert(first_proof == replies.back().text);
+    }
+}
+
 int main() {
+    typed_unknown_diagnostics();
+    checked_arithmetic_models();
+    proof_replays_conflicting_component();
     protocol_phase_and_response_audit();
     bv_definitions_response_and_named_audit();
     finite_lia();

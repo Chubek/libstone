@@ -30,7 +30,7 @@ namespace smtlib2::bv_solver {
 /// admits only Bool and BitVec sorts: `bv2nat` returns Int and `(_ int2bv w)`
 /// takes Int, so both conversions stay unsupported and do not compose with
 /// the separate bounded QF_LIA fragment. Small searches use exhaustive
-/// enumeration; wider searches use bounded bit-blasting and Boolean DPLL.
+/// enumeration; wider searches use bounded bit-blasting and deterministic CDCL.
 /// Both validate SAT witnesses against the source. Simultaneous `let` binds
 /// strictly typed Bool/BV expressions and supports lexical shadowing. Search
 /// and construction exhaustion produce unknown. The caller's max_bits remains
@@ -45,8 +45,9 @@ namespace smtlib2::bv_solver {
 /// multi-word bit-blasting handles any width up to the configured size limit,
 /// a width above that limit is an `unsupported` Error (never a truncated
 /// value), and exhausted size/work budgets return `unknown` (never a fabricated
-/// sat/unsat). Very wide arithmetic needs a large max_work (BitBlast::solve
-/// gives the DPLL half the remaining budget), hence the generous default. SAT
+/// sat/unsat). SatLimits overloads additionally cap source depth, gates and
+/// CNF size. SAT search spends from the same structural budget as construction
+/// and source replay, optionally capped further by SatLimits::max_work. SAT
 /// models are always validated against the source. wide_max_width (128) and
 /// wide_hard_max_width are the legacy cap and the internal unsigned-cast
 /// ceiling respectively. The legacy uint64_t API remains limited to widths 1..64.
@@ -65,6 +66,14 @@ struct WideLimits {
     std::size_t max_work  = 1000000000;  // construction + search work budget (wide checks need room)
 };
 inline constexpr WideLimits wide_default_limits{};
+
+// Optional per-check measurements, including source replay but not proof work.
+struct WorkStatistics {
+    std::size_t work = 0;
+    std::size_t gates = 0;
+    std::size_t cnf_variables = 0;
+    std::size_t cnf_literals = 0;
+};
 // Internal ceiling that keeps the `unsigned` compile cap safe to compute; a
 // width beyond it is always unsupported or budget-exhausted, never truncated.
 inline constexpr std::size_t wide_hard_max_width = std::size_t{1} << 20;
@@ -517,7 +526,9 @@ using LocalPrograms = std::map<std::string, LocalProgram>;
 inline unsigned compile(const SExpr& e, const Environment& env, Program& p,
                         unsigned depth = 0, sat_detail::WorkBudget* work = nullptr,
                         const LocalPrograms* locals = nullptr, unsigned cap = 64,
-                        bool emit_code = true) {
+                        bool emit_code = true, std::size_t max_depth = sat_detail::safe_depth) {
+    if (depth > max_depth)
+        throw Error(e.span, "BV depth limit", ErrorCategory::resource_limit);
     if (depth > 256)
         throw Error(e.span, "BV expression limit exceeded", ErrorCategory::resource_limit);
     if (work && !work->spend())
@@ -535,9 +546,10 @@ inline unsigned compile(const SExpr& e, const Environment& env, Program& p,
             const auto found = locals->find(bool_symbol(e));
             if (found != locals->end()) {
                 if (!e.children.empty()) throw Error(e.span, "BV atom has children", ErrorCategory::syntax);
-                if (found->second.program.size() > 65536 - p.size() ||
-                    (work && !work->spend(found->second.program.size())))
+                if (found->second.program.size() > 65536 - p.size())
                     throw Error(e.span, "BV expression limit exceeded", ErrorCategory::resource_limit);
+                if (work && !work->spend(found->second.program.size()))
+                    throw Error(e.span, "BV work limit", ErrorCategory::resource_limit);
                 p.insert(p.end(), found->second.program.begin(), found->second.program.end());
                 return found->second.width;
             }
@@ -564,19 +576,19 @@ inline unsigned compile(const SExpr& e, const Environment& env, Program& p,
                 throw fragment_error(binding.span, "cannot bind theory symbol: " + name);
             if (additions.count(name)) throw fragment_error(binding.span, "duplicate let binding: " + name);
             LocalProgram local;
-            local.width = compile(binding.children[1], env, local.program, depth + 1, work, locals, cap, emit_code);
+            local.width = compile(binding.children[1], env, local.program, depth + 1, work, locals, cap, emit_code, max_depth);
             if (work && !work->spend(local.program.size()))
                 throw Error(binding.span, "BV work limit", ErrorCategory::resource_limit);
             additions.emplace(std::move(name), std::move(local));
         }
         for (auto& entry : additions) nested.insert_or_assign(entry.first, std::move(entry.second));
-        return compile(e.children[2], env, p, depth + 1, work, &nested, cap, emit_code);
+        return compile(e.children[2], env, p, depth + 1, work, &nested, cap, emit_code, max_depth);
     }
     auto resolved = resolve(e, cap);
     std::vector<unsigned> widths;
     widths.reserve(resolved.arity);
     for (unsigned i = 1; i <= resolved.arity; ++i)
-        widths.push_back(compile(e.children[i], env, p, depth + 1, work, locals, cap, emit_code));
+        widths.push_back(compile(e.children[i], env, p, depth + 1, work, locals, cap, emit_code, max_depth));
     const auto out = checked_width(resolved, widths, e, cap);
     if (resolved.op == Op::constant) emit({Op::constant, 0, out, resolved.value, {}, resolved.wide_value});
     else emit({resolved.op, resolved.arity, out, resolved.param, {}});
@@ -763,17 +775,21 @@ inline bool blast(const Program& p, BitBlast& b) {
     std::vector<Word> stack;
     for (const auto& i : p) {
         const auto size = i.width ? i.width : 1;
+        if (!b.spend(size)) return false;
         if (i.op == Op::constant || i.op == Op::variable) {
             Word w;
             for (unsigned bit = 0; bit < size; ++bit)
                 w.push_back(i.op == Op::constant ? (i.wide_data.test_bit(bit) ? 1 : -1)
                                                 : b.input(i.name, bit));
+            if (!b.ok()) return false;
             stack.push_back(std::move(w));
             continue;
         }
         if (i.arity > stack.size()) return false;
         const auto base = stack.size() - i.arity;
-        std::vector<Word> a(stack.begin() + static_cast<std::ptrdiff_t>(base), stack.end());
+        std::vector<Word> a;
+        a.reserve(i.arity);
+        for (auto j = base; j < stack.size(); ++j) a.push_back(std::move(stack[j]));
         stack.resize(base);
         Word out;
         switch (i.op) {
@@ -847,9 +863,10 @@ inline bool blast(const Program& p, BitBlast& b) {
         }
         case Op::eq: case Op::ne: {
             auto v = 1;
-            for (std::size_t j = 1; j < a.size(); ++j) {
+            for (std::size_t j = 1; j < a.size() && v != -1 && b.ok(); ++j) {
                 if (i.op == Op::eq) v = b.land(v, b.equal(a[0], a[j]));
-                else for (std::size_t k = 0; k < j; ++k) v = b.land(v, -b.equal(a[k], a[j]));
+                else for (std::size_t k = 0; k < j && v != -1 && b.ok(); ++k)
+                    v = b.land(v, -b.equal(a[k], a[j]));
             }
             out = {v}; break;
         }
@@ -897,6 +914,30 @@ inline std::string literal_wide(unsigned width, const Integer& n) {
     return text;
 }
 namespace detail {
+inline SatLimits bv_sat_limits(std::size_t max_work) {
+    SatLimits limits;
+    limits.max_work = max_work;
+    return limits;
+}
+
+// Returns null only when the projected model satisfies every source assertion.
+inline const char* replay_wide(const BitBlast& bb, const std::vector<signed char>& values,
+                               const Environment& env, const std::vector<SExpr>& assertions,
+                               WideModel& model, sat_detail::WorkBudget& work, unsigned cap) {
+    for (const auto& entry : bb.inputs()) {
+        if (!work.spend()) return "BV work limit";
+        const auto id = BitBlast::index(entry.second);
+        if (id >= values.size() || !values[id]) return "invalid BV witness";
+        if (values[id] > 0) model.at(entry.first.first) += Integer(1) << entry.first.second;
+    }
+    for (const auto& term : assertions) {
+        WideValue checked;
+        if (!evaluate_wide(term, env, model, checked, work, nullptr, cap)) return "BV work limit";
+        if (checked.width || checked.value != Integer(1)) return "invalid BV witness";
+    }
+    return nullptr;
+}
+
 // Generalized wide check backing the arbitrary-width API. `cap` is the largest
 // permitted width of any single bit-vector: a width above it raises an
 // `unsupported` Error, while exhausted size/work budgets (or the bounded Boolean
@@ -904,9 +945,20 @@ namespace detail {
 inline WideResult check_wide_impl(const Environment& env,
                                   const std::vector<SExpr>& assertions,
                                   unsigned cap,
-                                  std::size_t max_bits, std::size_t max_work) {
+                                  std::size_t max_bits, std::size_t max_work,
+                                  SatLimits limits, WorkStatistics* stats = nullptr) {
     const auto exhausted = [] { return WideResult{CheckResult::unknown, {}, "BV work limit"}; };
     sat_detail::WorkBudget work{max_work};
+    BitBlast bb(work, limits);
+    struct Measure {
+        WorkStatistics* stats;
+        const BitBlast& bb;
+        const sat_detail::WorkBudget& work;
+        std::size_t initial_work;
+        ~Measure() {
+            if (stats) *stats = {initial_work - work.remaining, bb.gates(), bb.variables(), bb.literals()};
+        }
+    } measure{stats, bb, work, max_work};
     WideModel model;
     for (const auto& entry : env) {
         if (!work.spend()) return exhausted();
@@ -920,7 +972,7 @@ inline WideResult check_wide_impl(const Environment& env,
     for (const auto& term : assertions) {
         auto& p = programs.emplace_back();
         unsigned root;
-        try { root = compile(term, env, p, 0, &work, nullptr, cap); }
+        try { root = compile(term, env, p, 0, &work, nullptr, cap, true, limits.max_depth); }
         catch (const Error& e) {
             if (e.category() != ErrorCategory::resource_limit) throw;
             return {CheckResult::unknown, {}, e.what()};
@@ -934,22 +986,13 @@ inline WideResult check_wide_impl(const Environment& env,
         if (count > max_bits - bits) return {CheckResult::unknown, {}, "BV search bit limit"};
         bits += count;
     }
-    BitBlast bb(work);
-    for (const auto& p : programs) if (!blast(p, bb)) return exhausted();
-    const auto result = bb.solve();
-    if (result.status == CheckResult::unknown) return exhausted();
-    if (result.status == CheckResult::unsat) return {CheckResult::unsat, {}, {}};
-    for (const auto& entry : bb.inputs()) {
-        if (!work.spend()) return exhausted();
-        const auto it = result.model.find(BitBlast::name(entry.second));
-        if (it == result.model.end()) return {CheckResult::unknown, {}, "invalid BV witness"};
-        if (it->second) model.at(entry.first.first) += Integer(1) << entry.first.second;
-    }
-    for (const auto& term : assertions) {
-        WideValue checked;
-        if (!evaluate_wide(term, env, model, checked, work, nullptr, cap)) return exhausted();
-        if (checked.width || checked.value != Integer(1)) return {CheckResult::unknown, {}, "invalid BV witness"};
-    }
+    for (const auto& p : programs) if (!blast(p, bb)) return {CheckResult::unknown, {}, bb.reason()};
+    std::vector<signed char> values;
+    const auto status = bb.solve(values);
+    if (status == CheckResult::unknown) return exhausted();
+    if (status == CheckResult::unsat) return {CheckResult::unsat, {}, {}};
+    if (const auto* reason = replay_wide(bb, values, env, assertions, model, work, cap))
+        return {CheckResult::unknown, {}, reason};
     return {CheckResult::sat, std::move(model), {}};
 }
 } // namespace detail
@@ -992,59 +1035,25 @@ inline std::string literal_arbitrary(unsigned width, const Integer& n,
     return text;
 }
 inline WideResult check_arbitrary(const Environment& env, const std::vector<SExpr>& assertions,
-                                  const WideLimits& limits = wide_default_limits) {
+                                  const WideLimits& limits, SatLimits sat_limits,
+                                  WorkStatistics* stats = nullptr) {
     return detail::check_wide_impl(env, assertions, detail::wide_cap(limits.max_width),
-                                   limits.max_bits, limits.max_work);
+                                   limits.max_bits, limits.max_work, sat_limits, stats);
+}
+
+inline WideResult check_arbitrary(const Environment& env, const std::vector<SExpr>& assertions,
+                                  const WideLimits& limits = wide_default_limits) {
+    return check_arbitrary(env, assertions, limits, detail::bv_sat_limits(limits.max_work));
+}
+
+inline WideResult check_wide(const Environment& env, const std::vector<SExpr>& assertions,
+                             std::size_t max_bits, std::size_t max_work, SatLimits limits) {
+    return check_arbitrary(env, assertions, {wide_max_width, max_bits, max_work}, limits);
 }
 
 inline WideResult check_wide(const Environment& env, const std::vector<SExpr>& assertions,
                              std::size_t max_bits = 128, std::size_t max_work = 10000000) {
-    const auto exhausted = [] { return WideResult{CheckResult::unknown, {}, "BV work limit"}; };
-    sat_detail::WorkBudget work{max_work};
-    WideModel model;
-    for (const auto& entry : env) {
-        if (!work.spend()) return exhausted();
-        if (entry.second > wide_max_width)
-            throw Error({}, "BV width exceeds 128 bits", ErrorCategory::unsupported);
-        if (builtin(entry.first)) throw Error({}, "invalid BV declaration", ErrorCategory::semantic);
-        model.emplace(entry.first, Integer{});
-    }
-    std::vector<detail::Program> programs;
-    std::map<std::string, unsigned> referenced;
-    for (const auto& term : assertions) {
-        auto& p = programs.emplace_back();
-        unsigned root;
-        try { root = detail::compile(term, env, p, 0, &work, nullptr, wide_max_width); }
-        catch (const Error& e) {
-            if (e.category() != ErrorCategory::resource_limit) throw;
-            return {CheckResult::unknown, {}, e.what()};
-        }
-        if (root) throw Error(term.span, "assertion must have Bool sort", ErrorCategory::semantic);
-        for (const auto& i : p) if (i.op == detail::Op::variable) referenced.emplace(i.name, i.width);
-    }
-    std::size_t bits = 0;
-    for (const auto& entry : referenced) {
-        const auto count = entry.second ? entry.second : 1;
-        if (count > max_bits - bits) return {CheckResult::unknown, {}, "BV search bit limit"};
-        bits += count;
-    }
-    detail::BitBlast blast(work);
-    for (const auto& p : programs) if (!detail::blast(p, blast)) return exhausted();
-    const auto result = blast.solve();
-    if (result.status == CheckResult::unknown) return exhausted();
-    if (result.status == CheckResult::unsat) return {CheckResult::unsat, {}, {}};
-    for (const auto& entry : blast.inputs()) {
-        if (!work.spend()) return exhausted();
-        const auto it = result.model.find(detail::BitBlast::name(entry.second));
-        if (it == result.model.end()) return {CheckResult::unknown, {}, "invalid BV witness"};
-        if (it->second) model.at(entry.first.first) += Integer(1) << entry.first.second;
-    }
-    for (const auto& term : assertions) {
-        detail::WideValue checked;
-        if (!detail::evaluate_wide(term, env, model, checked, work)) return exhausted();
-        if (checked.width || checked.value != Integer(1)) return {CheckResult::unknown, {}, "invalid BV witness"};
-    }
-    return {CheckResult::sat, std::move(model), {}};
+    return check_arbitrary(env, assertions, {wide_max_width, max_bits, max_work});
 }
 inline unsigned width(const SExpr& term, const Environment& env) {
     detail::Program p;
@@ -1066,23 +1075,25 @@ inline std::string literal(unsigned width, std::uint64_t n) {
 // Separate proof search: a missing certificate is never evidence of UNSAT.
 inline CertifiedBoolResult check_certified(const Environment& env,
                                             const std::vector<SExpr>& assertions,
-                                            std::size_t max_bits = 16,
-                                            std::size_t max_work = 10000000,
-                                            std::size_t proof_work = 10000000,
-                                            unsigned width_cap = 64) {
+                                            std::size_t max_bits,
+                                            std::size_t max_work,
+                                            std::size_t proof_work,
+                                            unsigned width_cap, SatLimits limits) {
     width_cap = detail::wide_cap(width_cap);
     sat_detail::WorkBudget work{max_work};
+    WideModel model;
     for (const auto& entry : env) {
         if (!work.spend()) return {};
         if (entry.second > width_cap || builtin(entry.first))
             throw Error({}, "invalid BV declaration", ErrorCategory::semantic);
+        model.emplace(entry.first, Integer{});
     }
     std::vector<detail::Program> programs;
     std::map<std::string, unsigned> referenced;
     for (const auto& term : assertions) {
         auto& program = programs.emplace_back();
         unsigned root;
-        try { root = detail::compile(term, env, program, 0, &work, nullptr, width_cap); }
+        try { root = detail::compile(term, env, program, 0, &work, nullptr, width_cap, true, limits.max_depth); }
         catch (const Error& e) {
             if (e.category() != ErrorCategory::resource_limit) throw;
             return {};
@@ -1098,14 +1109,35 @@ inline CertifiedBoolResult check_certified(const Environment& env,
         if (count > max_bits - bits) return {};
         bits += count;
     }
-    detail::BitBlast blast(work);
+    detail::BitBlast blast(work, limits);
     for (const auto& program : programs)
         if (!detail::blast(program, blast)) return {};
-    return blast.certify(proof_work);
+    std::vector<signed char> values;
+    auto out = blast.certify(proof_work, values);
+    if (out.result.status != CheckResult::sat) return out;
+    if (detail::replay_wide(blast, values, env, assertions, model, work, width_cap)) return {};
+    // Preserve the certified API's Boolean model representation on SAT.
+    for (std::size_t id = 1; id < values.size(); ++id) {
+        const auto bit = static_cast<int>(id + 1);
+        if (!blast.named(bit)) continue;
+        if (!work.spend()) return {};
+        out.result.model.emplace(detail::BitBlast::name(bit), values[id] > 0);
+    }
+    return out;
+}
+
+inline CertifiedBoolResult check_certified(const Environment& env,
+                                            const std::vector<SExpr>& assertions,
+                                            std::size_t max_bits = 16,
+                                            std::size_t max_work = 10000000,
+                                            std::size_t proof_work = 10000000,
+                                            unsigned width_cap = 64) {
+    return check_certified(env, assertions, max_bits, max_work, proof_work, width_cap,
+                           detail::bv_sat_limits(max_work));
 }
 
 inline Result check(const Environment& env, const std::vector<SExpr>& assertions,
-                    std::size_t max_bits = 16, std::size_t max_work = 10000000) {
+                    std::size_t max_bits, std::size_t max_work, SatLimits limits) {
     const auto exhausted = [] { return Result{CheckResult::unknown, {}, "BV work limit"}; };
     sat_detail::WorkBudget work{max_work};
     Model model;
@@ -1120,7 +1152,7 @@ inline Result check(const Environment& env, const std::vector<SExpr>& assertions
         auto& p = programs.emplace_back();
         unsigned root = 0;
         try {
-            root = detail::compile(term, env, p, 0, &work);
+            root = detail::compile(term, env, p, 0, &work, nullptr, 64, true, limits.max_depth);
         } catch (const Error& e) {
             if (e.category() != ErrorCategory::resource_limit) throw;
             return {CheckResult::unknown, {}, e.what()};
@@ -1137,17 +1169,18 @@ inline Result check(const Environment& env, const std::vector<SExpr>& assertions
         bits += count;
     }
     if (bits > 16) {
-        detail::BitBlast blast(work);
+        detail::BitBlast blast(work, limits);
         for (const auto& p : programs)
-            if (!detail::blast(p, blast)) return exhausted();
-        const auto result = blast.solve();
-        if (result.status == CheckResult::unknown) return exhausted();
-        if (result.status == CheckResult::unsat) return {CheckResult::unsat, {}, {}};
+            if (!detail::blast(p, blast)) return {CheckResult::unknown, {}, blast.reason()};
+        std::vector<signed char> values;
+        const auto status = blast.solve(values);
+        if (status == CheckResult::unknown) return exhausted();
+        if (status == CheckResult::unsat) return {CheckResult::unsat, {}, {}};
         for (const auto& entry : blast.inputs()) {
             if (!work.spend()) return exhausted();
-            const auto it = result.model.find(detail::BitBlast::name(entry.second));
-            if (it == result.model.end()) return {CheckResult::unknown, {}, "invalid BV witness"};
-            if (it->second) model.at(entry.first.first) |= std::uint64_t{1} << entry.first.second;
+            const auto id = detail::BitBlast::index(entry.second);
+            if (id >= values.size() || !values[id]) return {CheckResult::unknown, {}, "invalid BV witness"};
+            if (values[id] > 0) model.at(entry.first.first) |= std::uint64_t{1} << entry.first.second;
         }
         for (const auto& term : assertions) {
             detail::TypedValue checked;
@@ -1181,5 +1214,9 @@ inline Result check(const Environment& env, const std::vector<SExpr>& assertions
         }
     }
     return {CheckResult::unsat, {}, {}};
+}
+inline Result check(const Environment& env, const std::vector<SExpr>& assertions,
+                    std::size_t max_bits = 16, std::size_t max_work = 10000000) {
+    return check(env, assertions, max_bits, max_work, detail::bv_sat_limits(max_work));
 }
 } // namespace smtlib2::bv_solver

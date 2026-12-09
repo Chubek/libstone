@@ -25,6 +25,50 @@ int main() {
 }
 ```
 
+## Optional SyGuS synthesis
+
+Include `<smtlib2/sygus.hpp>` for a separate, one-shot subset of
+[SyGuS 2.1](https://sygus-org.github.io/assets/pdf/SyGuS-IF_2.1.pdf):
+
+```cpp
+#include <smtlib2/sygus.hpp>
+#include <iostream>
+
+int main() {
+    const auto answer = smtlib2::sygus::solve(R"(
+        (set-logic LIA)
+        (synth-fun target ((x Int)) Int
+            ((N Int)) ((N Int (x 1 (+ N N)))))
+        (constraint (= (target 2) 3))
+        (constraint (= (target 7) 8))
+        (check-synth)
+    )");
+    std::cout << smtlib2::sygus::render(answer) << '\n';
+}
+```
+
+This returns `((define-fun target ((x Int)) Int (+ x 1)))`. The API accepts
+one `synth-fun` with an explicit two-list grammar, earlier nonrecursive
+helpers, and scalar terms in `BV`, `LIA`, or `NIA`. It supports ground
+examples (including nonlinear integer examples and the historical LibSynth
+BV65/BV2 definedness encodings) and exhaustively checks declared Bool/BV
+variables up to `SearchLimits::max_universal_bits` (8 by default, hard cap 16).
+It does not prove universally quantified Int constraints. Grammar templates
+`(Constant S)` and `(Variable S)`, implicit grammars, multiple targets,
+invariants, assumptions, and term binders are unsupported.
+
+Search enumerates distinct terms by derivation height. A `solution` comes
+from the grammar and has passed every replay. `infeasible` requires grammar
+closure and a checked counterexample for every candidate; hitting a bound
+instead returns `unknown`. Unsupported input returns `unsupported`, and
+malformed or ill-sorted input throws a categorized `smtlib2::Error` with a
+source span. The typed result retains a reason and search counters. This is
+not a full SyGuS solver, does not run an external process, and does not add
+SyGuS commands to `smtlib2::Session` or the C, Python, or Lua bindings.
+See the [SyGuS test corpus](tests/sygus_corpus.md) for reproduction and limits.
+
+## SMT-LIB reader and execution
+
 The bounded S-expression reader validates SMT-LIB 2.6 token categories,
 preserves token spelling and byte-based source locations, and normalizes
 whitespace when printing. By default, strings, quoted symbols and comments
@@ -116,16 +160,20 @@ other theory are unsupported. Use `get-model`, `get-value`, or the C++
 `last_bv_result()` (machine-word backend) or `last_wide_bv_result()` (wide backend).
 
 For at most 16 referenced bits, `bv_solver::check` uses exhaustive
-enumeration; above that it bit-blasts the type-checked tape into Boolean
-gates and calls the bounded DPLL backend, validating every SAT witness
-against the original terms. The C++ API accepts an explicit `max_bits` cap;
-bit-blasting is bounded by the shared structural work budget and a 65 535-gate
-limit. `Session` bounds referenced bits by `max_variables` and switches to the
+enumeration; above that it bit-blasts the type-checked tape into shared CNF
+and uses bounded, deterministic CDCL. Every SAT witness is replayed against
+the original terms. `SatLimits` bounds structural work, generated gates, input
+CNF variables and literals, and source depth; the separate `max_bits` cap bounds
+referenced inputs. `Session` uses `max_variables` for that cap and switches to the
 arbitrary-width backend for wide declarations or wide intermediate results.
 Value/model replies with any width above 64 carry `WideBVValuesResponse` or
 `WideBVModelResponse` with exact `Integer` values. Narrow replies retain the
-original payload types. Any exhausted construction or
-search budget gives `unknown`, never `unsat`.
+original payload types. Exhausted construction or search yields `unknown`,
+never `unsat`. `Session::last_unknown_diagnostic()` exposes a category, the
+budget when the backend identifies it, and the reason used by
+`get-info :reason-unknown`. A checked CNF refutation certifies the encoded
+formula, not the soundness of source lowering. See [COMPLETE.md](COMPLETE.md)
+for the checked-arithmetic regression and its limits.
 
 The session supports Boolean declarations and nonrecursive definitions,
 simultaneous `let`, scoped assertions, arbitrary Boolean assumption terms,

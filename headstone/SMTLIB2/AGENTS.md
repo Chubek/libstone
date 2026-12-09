@@ -29,6 +29,17 @@ execution path has been validated.
   units, per-session ownership, deterministic results, and useful source spans.
   Do not create global mutable solver state. Validate before mutating a command.
 
+## SyGuS boundary
+
+The opt-in `<smtlib2/sygus.hpp>` API parses a separate single-target SyGuS 2.1
+subset and enumerates its explicitly typed grammar. A candidate is a solution
+only after source replay of all constraints. Ground Bool, BV and bounded
+exact Int evaluation do not use the SAT backend as evidence; universal
+Bool/BV uses exhaustive finite valuations, not a sampled test. Never report
+`infeasible` from a truncated search or return a candidate after `unknown`.
+Keep SyGuS commands out of SMT-LIB `Session` and preserve default linear
+arithmetic behavior there.
+
 ## Present behavior and known gaps
 
 SMT-LIB 2.6 is the target specification for syntax and protocol, specifically
@@ -66,9 +77,10 @@ least two arguments.
 `solver.hpp` provides bounded DPLL with model validation and a separate
 truth-table reference, plus opt-in `check_certified` refutations checked by
 `certificate.hpp`'s independent CNF checker and a `BooleanTheoryPlugin`
-contract that no solver invokes. `incremental_sat.hpp` adds bounded sufficient
-(not minimal) assumption cores. There are no learned clauses, theory
-propagation or DPLL(T) execution; a missing or exhausted certificate is never
+contract not invoked by the legacy `BoolSolver`. `incremental_sat.hpp` adds
+bounded sufficient (not minimal) assumption cores. The legacy Boolean path
+has no learned clauses or theory propagation; the separate CDCL and theory
+plugin APIs are described below. A missing or exhausted certificate is never
 a proof. `Session` keeps an incremental assertion stack and reuses active
 Boolean encodings, not search state. Queries are gated individually by
 `:produce-assertions`, `:produce-unsat-assumptions`, `:produce-models`,
@@ -124,8 +136,11 @@ and standalone BV APIs use `N mod 2^w`. `#b` and `#x` keep their exact digit-cou
 width. `bv2nat` and `(_ int2bv w)` stay unsupported because they return or
 take `Int`, while this QF_BV tape admits only `Bool` and `BitVec`; the separate
 bounded QF_LIA fragment is not composed with QF_BV. For up to 16 referenced bits it
-enumerates; above that, `bv_solver::check` bit-blasts into Boolean gates and
-uses the bounded DPLL backend, validating witnesses against the source. The
+enumerates; above that, `bv_solver::check` emits shared CNF and runs bounded,
+deterministic CDCL. The work, gate, CNF-variable, CNF-literal and depth
+limits remain explicit; witnesses are replayed against the source. The
+separate proof checker checks the encoded CNF, not the translation. A current
+`unknown` has a typed diagnostic and a matching `:reason-unknown` reply. The
 legacy extended API accepts widths up to 128; `Session` uses the arbitrary-width
 API up to 4096 bits and caps referenced input bits by `max_variables`.
 QF_BV recursion, quantifiers, the remaining indexed operators and other

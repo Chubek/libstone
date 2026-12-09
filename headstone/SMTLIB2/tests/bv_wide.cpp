@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <string>
+#include <tuple>
 #include <vector>
 
 using smtlib2::BitVector;
@@ -280,10 +281,8 @@ static void limits_and_unknown() {
         assert(r.status == CheckResult::unknown);
         assert(r.status != CheckResult::unsat);
     }
-    // A width within max_width but whose circuit exceeds the bounded Boolean
-    // backend's gate ceiling is inconclusive (unknown), never a fabricated
-    // sat/unsat. A 512-bit array multiplier needs far more than 65535 gates;
-    // even with pinned operands the symbolic circuit is built in full.
+    // A width within max_width can still exhaust the configurable CNF/gate
+    // budget. The symbolic circuit is built even with pinned operands.
     {
         const bv_solver::Environment env{{"x", 512}, {"y", 512}};
         const auto as = parse("(= x (_ bv3 512)) (= y (_ bv5 512)) "
@@ -299,6 +298,92 @@ static void limits_and_unknown() {
         const auto r = bv_solver::check_arbitrary({}, parse("(= (_ bv1 4096) (_ bv1 4096))"));
         assert(r.status == CheckResult::sat);
     }
+}
+
+static void configurable_circuit_limits() {
+    const bv_solver::Environment env{{"x", 256}, {"y", 256}};
+    const auto terms = parse("(= x (_ bv3 256)) (= y (_ bv5 256)) "
+                             "(= (bvmul x y) (_ bv15 256))");
+    const bv_solver::WideLimits outer{4096, 512, 10'000'000};
+    smtlib2::SatLimits limits;
+    bv_solver::WorkStatistics used;
+    const auto sat = bv_solver::check_arbitrary(env, terms, outer, limits, &used);
+    assert(sat.status == CheckResult::sat && sat.model.at("x") == Integer(3)
+           && sat.model.at("y") == Integer(5));
+    assert(used.gates > 65535 && used.work < outer.max_work);
+    for (const auto& t : terms) assert(bv_solver::value_arbitrary(t, env, sat.model) == Integer(1));
+
+    const auto exhausted = [&](const char* reason) {
+        const auto result = bv_solver::check_arbitrary(env, terms, outer, limits);
+        assert(result.status == CheckResult::unknown && result.reason == reason && result.model.empty());
+    };
+    limits.max_bv_gates = 65535;
+    exhausted("BV gate limit");
+    limits.max_bv_gates = used.gates;
+    limits.max_cnf_variables = used.cnf_variables - 1;
+    exhausted("BV CNF variable limit");
+    limits.max_cnf_variables = used.cnf_variables;
+    limits.max_cnf_literals = used.cnf_literals - 1;
+    exhausted("BV CNF literal limit");
+    limits.max_cnf_literals = used.cnf_literals;
+    limits.max_depth = 1;
+    exhausted("BV depth limit");
+    limits.max_depth = 2;
+    limits.max_work = 0;
+    exhausted("BV work limit");
+    limits.max_work = used.work;
+    assert(bv_solver::check_arbitrary(env, terms, outer, limits).model == sat.model);
+    // Search alone is not sufficient: the final source replay must fit too.
+    const auto starved_replay = bv_solver::check_arbitrary(env, terms,
+        {outer.max_width, outer.max_bits, used.work - 1}, limits);
+    assert(starved_replay.status == CheckResult::unknown && starved_replay.model.empty()
+           && starved_replay.reason == "BV work limit");
+}
+
+static void checked_arithmetic_circuits() {
+    const bv_solver::Environment env{{"x", 64}};
+    const bv_solver::WideLimits outer{4096, 64, 10'000'000};
+    const smtlib2::SatLimits limits;
+    const std::string add = "(bvadd ((_ sign_extend 1) x) ((_ bv1 65)))";
+    const std::string sq = "(bvmul ((_ sign_extend 64) x) ((_ sign_extend 64) x))";
+    for (const auto& [expr, extend, wide_bit] :
+         {std::make_tuple(add, 1, 63), std::make_tuple(sq, 64, 126)}) {
+        const auto overflow = "(distinct " + expr + " ((_ sign_extend " + std::to_string(extend) +
+            ") ((_ extract 63 0) " + expr + ")))";
+        bv_solver::WorkStatistics single, twice;
+        const auto sat = bv_solver::check_arbitrary(env, parse(overflow), outer, limits, &single);
+        assert(sat.status == CheckResult::sat);
+        const auto again = bv_solver::check_arbitrary(env, parse(overflow + " " + overflow), outer, limits, &twice);
+        assert(again.status == CheckResult::sat && again.model == sat.model);
+        assert(twice.gates == single.gates && twice.cnf_literals == single.cnf_literals + 1);
+        assert(bv_solver::value_arbitrary(parse(overflow)[0], env, sat.model) == Integer(1));
+        // Evaluate the intermediates at a known overflowing input as well.
+        const auto x = (Integer(1) << 63) - Integer(extend == 1 ? 1 : 0);
+        assert(bv_solver::value_arbitrary(parse(expr)[0], env, {{"x", x}}) == (Integer(1) << wide_bit));
+    }
+
+    // Force multiplication through CNF even for tiny widths. Enumerate signed
+    // 4-bit inputs, then check both modular product and signed fit at width 8.
+    const bv_solver::Environment small{{"x", 4}, {"y", 4}};
+    for (int i = -8; i < 8; ++i) for (int j = -8; j < 8; ++j) {
+        const auto bind = "(= x " + binlit(4, Integer((i + 16) % 16)) + ") (= y " +
+                          binlit(4, Integer((j + 16) % 16)) + ") ";
+        const auto product = "(bvmul ((_ sign_extend 4) x) ((_ sign_extend 4) " +
+                             std::string(i == j ? "x" : "y") + "))";
+        const auto expect = "(= " + product + " " + binlit(8, Integer((i * j + 256) % 256)) + ")";
+        const auto fit = "(= " + product + " ((_ sign_extend 4) ((_ extract 3 0) " + product + ")))";
+        const auto assertion = "(and " + expect + " " +
+                               (i * j >= -8 && i * j < 8 ? fit : "(not " + fit + ")") + ")";
+        assert(bv_solver::check_arbitrary(small, parse(bind + assertion)).status == CheckResult::sat);
+        assert(bv_solver::check_arbitrary(small, parse(bind + "(not " + assertion + ")")).status == CheckResult::unsat);
+    }
+
+    const auto contradiction = parse("(= x (_ bv3 64)) (distinct x (_ bv3 64))");
+    const auto cert = bv_solver::check_certified(env, contradiction, 64, outer.max_work, 10000000, 64, limits);
+    assert(cert.result.status == CheckResult::unsat && cert.certificate);
+    assert(smtlib2::check_unsat_certificate(cert.variables, cert.clauses, *cert.certificate));
+    const auto no_proof = bv_solver::check_certified(env, contradiction, 64, outer.max_work, 0, 64, limits);
+    assert(no_proof.result.status == CheckResult::unsat && !no_proof.certificate);
 }
 
 // Regression: all legacy behavior for widths <= 128 is unchanged, and the
@@ -340,7 +425,7 @@ static void regression_le128() {
 
 int main() {
     regression_le128();
-    // A generous explicit work budget keeps the bit-blasted DPLL decidable at
+    // A generous explicit work budget keeps the bit-blasted CDCL decidable at
     // 512 bits. Small budgets are exercised separately (they must return
     // unknown, never a fabricated sat/unsat).
     const bv_solver::WideLimits lim{4096, 16384, 1000000000};
@@ -357,6 +442,8 @@ int main() {
         assert(r.model.at("x") == r.model.at("y"));
     }
     limits_and_unknown();
+    configurable_circuit_limits();
+    checked_arithmetic_circuits();
     std::puts("bv_wide: ok");
     return 0;
 }

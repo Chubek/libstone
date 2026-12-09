@@ -26,6 +26,11 @@ end-to-end theory coverage and decision completeness remain limited.
 §6 records which deviations have been closed since this matrix was first
 published and which remain open.
 
+The optional [`smtlib2::sygus::solve`](README.md#optional-sygus-synthesis)
+entry point implements a bounded subset of SyGuS 2.1 as a separate protocol.
+It does not extend SMT-LIB `Session`, change the matrix below, or imply
+full SyGuS conformance.
+
 ## 1. Command matrix
 
 Legend: **S** = executed with the stated preconditions; **P** = parsed into
@@ -113,7 +118,7 @@ compatibility default. It is not the full required option interface.
 | `:assertion-stack-levels` | Numeral equal to the number of levels besides the first assertion level. |
 | `:smt-lib-version` | `2.6` — implementation-specific keyword answer, retained deliberately. |
 | `:status` | The value set by `set-info :status`; a semantic error if unset. Implementation-specific keyword answer. |
-| `:reason-unknown` | Requires a current `unknown` result; otherwise a semantic error. |
+| `:reason-unknown` | Requires a current `unknown` result; otherwise a semantic error. Uses the same reason as the C++ `Session::last_unknown_diagnostic()`. |
 | `:all-statistics` | `(:assertion-count n)` after a current check, including `unknown` (sat mode). |
 
 The seven standard flags are all recognized; `:smt-lib-version` and `:status`
@@ -221,7 +226,9 @@ exposes a borrowed diagnostic; direct `Session::execute` throws — see D9.
 - **D7 — proof availability.** Strict mode precomputes the requested proof
   before reporting `unsat` after an assumption-free check. Failure to produce
   a checked certificate yields `unknown`. Compatibility mode still attempts
-  proof generation on demand and can report `unsupported`.
+  proof generation on demand and can report `unsupported`. The typed CNF
+  proof payload exposes the clauses and certificate for independent replay;
+  the checker does not verify lowering from source constraints.
 - **D8 — `unknown`** is distinct from errors. Exhausted budgets, unsupported
   combinations and incomplete proof searches never become `unsat`. This is a
   guarantee, not an open gap.
@@ -257,7 +264,9 @@ exposes a borrowed diagnostic; direct `Session::execute` throws — see D9.
   labels. Execution of recursive commands with inline labels is unsupported.
 - **D19 — width caps, composition and bindings.** `Session` supports widths
   1–4096 including intermediate results and exact model queries. The direct
-  `check_arbitrary` API exposes configurable width and work limits. Standalone
+  `check_arbitrary` API exposes configurable width and work limits. The BV
+  backend uses shared CNF and bounded CDCL with explicit gate, CNF, and depth
+  limits; the frozen LibSynth corpus is decisive under its documented budget. Standalone
   procedures for Reals/arrays/datatypes/FP/strings/quantifiers now exist but
   are not composed into `check-sat`. XBind still has no emitter for targets
   other than Lua; a hand-written (not generated) Python `ctypes` binding is

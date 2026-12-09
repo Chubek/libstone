@@ -23,6 +23,14 @@ struct UnsatCertificate {
     std::vector<int> preorder;
 };
 
+// Transport the exact CNF checked with a refutation. This is not a proof of
+// its source translation; a relying consumer must trust or replay that step.
+struct CnfRefutation {
+    std::size_t variables = 0;
+    std::vector<std::vector<int>> clauses;
+    UnsatCertificate certificate;
+};
+
 // Exhausted checker budget and malformed or false proofs all return false.
 // This iterative checker handles hostile IDs, malformed trees and deep paths.
 inline bool check_unsat_certificate(std::size_t variables,
@@ -79,6 +87,11 @@ inline bool check_unsat_certificate(std::size_t variables,
         stack.back().second = true;
         values[stack.back().variable] = 1;
     }
+}
+
+inline bool check_unsat_certificate(const CnfRefutation& proof,
+                                    std::size_t max_work = 10000000) {
+    return check_unsat_certificate(proof.variables, proof.clauses, proof.certificate, max_work);
 }
 
 } // namespace smtlib2

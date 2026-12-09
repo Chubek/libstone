@@ -922,7 +922,10 @@ void wide_session_queries() {
     assert(std::get<BVValuesResponse>(val.payload).bindings[0].second.value == 1);
 }
 
+#include "libsynth_corpus.hpp"
+
 int main() {
+    libsynth_corpus::exercise();
     wide_session_queries();
     exhaustive_small_values();
     search_and_budget();

@@ -1,9 +1,11 @@
 #pragma once
 #include "ast.hpp"
 #include "bv_solver.hpp"
+#include "certificate.hpp"
+#include "deep_lia.hpp"
+#include "diagnostic.hpp"
 #include "elaboration.hpp"
 #include "incremental_sat.hpp"
-#include "deep_lia.hpp"
 #include "logic.hpp"
 #include <algorithm>
 #include <array>
@@ -21,6 +23,8 @@
 #include <vector>
 
 namespace smtlib2 {
+namespace sygus::detail { class Verifier; }
+
 // The extended bound is for the iterative LIA reader only. An explicit Limits
 // argument still sets an upper bound, including when it is below 512.
 inline Limits session_reader_limits() noexcept {
@@ -50,7 +54,11 @@ struct InfoResponse { std::string keyword; std::string value; };
 struct EchoResponse { std::string value; };
 struct AssignmentResponse { std::vector<std::pair<std::string, bool>> bindings; };
 struct UnsatCoreResponse { std::vector<std::string> names; };
-struct ProofResponse { std::string proof; bool independently_checked = false; };
+struct ProofResponse {
+    std::string proof;
+    bool independently_checked = false; // checks the refutation, not the source translation
+    std::optional<CnfRefutation> cnf = {}; // present for a propositional refutation
+};
 struct BVBinding { unsigned width; std::uint64_t value; }; // width 0 denotes Bool
 struct BVModelResponse { std::map<std::string, BVBinding> bindings; };
 struct BVValuesResponse { std::vector<std::pair<SExpr, BVBinding>> bindings; };
@@ -117,8 +125,13 @@ struct Response {
 /// `get-assertions`; their labels drive `get-assignment` and
 /// `get-unsat-core`. `get-proof` emits a solver-specific CNF refutation only
 /// when an independently checked certificate exists, including for QF_BV.
-/// The checker verifies the emitted CNF, not its translation from source terms;
-/// strict proof-producing checks cache a checked proof or report unknown.
+/// CNF proofs replay the active normalized assertions (or the conflicting ALL
+/// component) through the same encoder; small BV checks use enumeration, so
+/// their proof uses a separate bit-blast of the same compiled terms. The checker
+/// verifies the emitted CNF, not the correctness of its source translation.
+/// Strict proof-producing checks cache a checked proof or report unknown.
+/// `last_unknown_diagnostic` is present only for a current unknown result;
+/// `:reason-unknown` renders its wire value. Failed commands leave it intact.
 /// `logic_registry` describes
 /// the accepted executable fragments; their type checkers reject all other
 /// sorts and terms. Omitted logic uses the legacy unchecked Boolean default;
@@ -136,7 +149,7 @@ struct Response {
 /// Direct execution returns responses and throws errors. General theories and full logic coverage are
 /// unsupported. QF_LIA accepts conjunctions of affine comparisons over Int
 /// constants with finite bounds inferred from single-variable comparisons. It
-/// invokes a per-check BooleanTheoryPlugin on the conjunction. Unbounded
+/// uses the same finite-box solver and checkers as the LIA plugin. Unbounded
 /// coordinates can contribute to a validated SAT witness; exhaustion of a
 /// guessed box gives unknown unless inferred bounds contradict each other.
 /// Other Boolean combinations are validated but incomplete and unsupported
@@ -236,12 +249,16 @@ public:
     const SolveResult& last_result() const noexcept { return last_.result; }
     const std::optional<bv_solver::Result>& last_bv_result() const noexcept { return last_.bv; }
     const std::optional<bv_solver::WideResult>& last_wide_bv_result() const noexcept { return last_.wide_bv; }
+    const std::optional<UnknownDiagnostic>& last_unknown_diagnostic() const noexcept {
+        return last_.unknown;
+    }
     bool exited() const noexcept { return phase_ == Phase::exited; }
     std::size_t encoded_assertion_count() const noexcept {
         return solver_ ? solver_->encoded_assertion_count() : 0;
     }
 
 private:
+    friend class sygus::detail::Verifier;
     enum class Phase { configuring, active, exited };
     struct NamedTerm { std::string name; SExpr term; };
     struct Assertion {
@@ -271,6 +288,7 @@ private:
         unsigned result = 0;
         SExpr body; // prior definitions already expanded
     };
+    enum class ProofComponent { none, boolean, bitvector, arithmetic };
     struct LastCheck {
         SolveResult result;
         BoolModel assignment_model;                 // kept even when :produce-models is false
@@ -281,6 +299,8 @@ private:
         std::optional<bv_solver::Result> bv;
         std::optional<bv_solver::WideResult> wide_bv;
         std::optional<Response> proof;
+        ProofComponent proof_component = ProofComponent::none;
+        std::optional<UnknownDiagnostic> unknown;
         std::map<std::string, Integer> integers;
         CheckResult status() const noexcept { return wide_bv ? wide_bv->status : bv ? bv->status : result.status; }
     };
@@ -521,6 +541,8 @@ private:
         last_.bv.reset();
         last_.wide_bv.reset();
         last_.proof.reset();
+        last_.proof_component = ProofComponent::none;
+        last_.unknown.reset();
         last_.assignment_model.clear();
         last_.bv_assignment_model.clear();
         last_.integers.clear();
@@ -902,7 +924,7 @@ private:
         const bool wide_declaration = std::any_of(env.begin(), env.end(),
             [](const auto& entry) { return entry.second > 64; });
         if (!wide_declaration) {
-            try { return bv_solver::check(env, terms, max_variables_, limits_.max_work); }
+            try { return bv_solver::check(env, terms, max_variables_, limits_.max_work, limits_); }
             catch (const Error& e) {
                 // A ground literal or intermediate result can require the wide tape
                 // even when every declared input fits in a machine word.
@@ -910,7 +932,38 @@ private:
             }
         }
         return bv_solver::check_arbitrary(env, terms,
-            {bv_solver::wide_default_limits.max_width, max_variables_, limits_.max_work});
+            {bv_solver::wide_default_limits.max_width, max_variables_, limits_.max_work}, limits_);
+    }
+    UnknownDiagnostic bv_unknown(const std::string& reason, bool wire_string) const {
+        // Compatibility adapter for the current BV API, which only supplies
+        // text. Do not guess a limit for an unrecognized backend reason.
+        UnknownDiagnostic diagnostic(UnknownCategory::incomplete, UnknownBudget::none, {}, reason);
+        if (reason == "BV search bit limit")
+            diagnostic = UnknownDiagnostic(UnknownCategory::resource_limit, UnknownBudget::referenced_bits,
+                                           max_variables_, reason);
+        else if (reason == "BV work limit")
+            diagnostic = UnknownDiagnostic(UnknownCategory::resource_limit, UnknownBudget::bv_work, limits_.max_work, reason);
+        else if (reason == "BV gate limit")
+            diagnostic = UnknownDiagnostic(UnknownCategory::resource_limit, UnknownBudget::bv_gates, limits_.max_bv_gates, reason);
+        else if (reason == "BV CNF variable limit")
+            diagnostic = UnknownDiagnostic(UnknownCategory::resource_limit, UnknownBudget::cnf_variables, limits_.max_cnf_variables, reason);
+        else if (reason == "BV CNF literal limit")
+            diagnostic = UnknownDiagnostic(UnknownCategory::resource_limit, UnknownBudget::cnf_literals, limits_.max_cnf_literals, reason);
+        else if (reason == "BV depth limit")
+            diagnostic = UnknownDiagnostic(UnknownCategory::resource_limit, UnknownBudget::bv_depth, {}, reason);
+        else if (reason == "BV expression limit exceeded")
+            diagnostic = UnknownDiagnostic(UnknownCategory::resource_limit, UnknownBudget::bv_expression, {}, reason);
+        else if (reason == "invalid BV witness")
+            diagnostic.category = UnknownCategory::validation_failed;
+        if (wire_string) {
+            diagnostic.wire_reason = '"';
+            for (const auto c : reason) {
+                diagnostic.wire_reason += c;
+                if (c == '"') diagnostic.wire_reason += c;
+            }
+            diagnostic.wire_reason += '"';
+        }
+        return diagnostic;
     }
     // QF_LIA and ALL share the same sorted terms in assertions and model queries.
     // A positive width is a bit-vector, zero is Bool, and -1 is Int.
@@ -1047,7 +1100,10 @@ private:
         out.scalar = evaluate_scalar(out.term, args);
         return out;
     }
-    ScalarValue evaluate_scalar(const SExpr& e, const std::vector<ScalarValue>& args) const {
+    // The SyGuS source replay supplies a nonzero magnitude cap to opt into
+    // exact nonlinear Int arithmetic. Ordinary Session calls remain linear.
+    ScalarValue evaluate_scalar(const SExpr& e, const std::vector<ScalarValue>& args,
+                                std::size_t exact_integer_bits = 0, bool sort_only = false) const {
         const auto& head = e.children.front();
         const auto name = ints::op(head);
         auto require = [&](bool ok) {
@@ -1090,7 +1146,8 @@ private:
             return {0, b};
         } else if (name == "+" || name == "-" || name == "*") {
             require(all(-1) && (name == "-" || n >= 2));
-            if (name == "*" && !(n == 2 && (ints::integer_literal(e.children[1]) || ints::integer_literal(e.children[2]))))
+            if (name == "*" && !exact_integer_bits &&
+                !(n == 2 && (ints::integer_literal(e.children[1]) || ints::integer_literal(e.children[2]))))
                 throw Error(e.span, "only multiplication by an integer coefficient is supported", syntax_mode_ == SyntaxMode::smtlib26 && !bv_logic_ ? ErrorCategory::semantic : ErrorCategory::unsupported);
             Integer v = args.front().value;
             if (n == 1) v = -v;
@@ -1098,6 +1155,10 @@ private:
                 if (name == "-") v -= args[i].value;
                 else if (name == "+") v += args[i].value;
                 else v *= args[i].value;
+                // Operands are already bounded; even a rejected product has
+                // at most twice the cap's bit count.
+                if (exact_integer_bits && v.bit_length() > exact_integer_bits)
+                    throw Error(e.span, "SyGuS Integer magnitude limit", ErrorCategory::resource_limit);
             }
             return {-1, std::move(v)};
         } else if (name == "<" || name == "<=" || name == ">" || name == ">=") {
@@ -1117,7 +1178,8 @@ private:
                                                 scalar_text(args[i]), e.span);
             }
             concrete = inline_bv(concrete);
-            return {static_cast<int>(bv_width(concrete, {})), bv_value(concrete, {}, {})};
+            const auto width = static_cast<int>(bv_width(concrete, {}));
+            return {width, sort_only ? Integer{} : bv_value(concrete, {}, {})};
         } else throw Error(e.span, "operator outside executable arithmetic: " + name,
                            syntax_mode_ == SyntaxMode::smtlib26 && !bv_logic_ ? ErrorCategory::semantic : ErrorCategory::unsupported);
     }
@@ -1153,16 +1215,12 @@ private:
             return incomplete;
         }
     }
-    CheckResult solve_profile(const std::vector<SExpr>& terms, ProfileModel& model) const {
-        for (const auto& c : profile_constants_) model.emplace(c.first, 0);
-        try { return solve_profile_terms(terms, model); }
-        catch (const Error& e) {
-            if (e.category() != ErrorCategory::resource_limit) throw;
-            return CheckResult::unknown;
-        }
-    }
-    CheckResult solve_profile_terms(const std::vector<SExpr>& terms, ProfileModel& model) const {
+    struct ProfileParts {
         std::vector<SExpr> arithmetic, bitvectors;
+        bv_solver::Environment bv_inputs;
+    };
+    ProfileParts profile_parts(const std::vector<SExpr>& terms) const {
+        ProfileParts parts;
         std::vector<const SExpr*> pending;
         for (const auto& t : terms) pending.push_back(&t);
         while (!pending.empty()) {
@@ -1173,44 +1231,79 @@ private:
                 continue;
             }
             const auto typed = profile_term(t);
-            if (bv_logic_ && !typed.uses_int) bitvectors.push_back(inline_bv(t));
-            else if (!typed.uses_bv) arithmetic.push_back(t);
+            if (bv_logic_ && !typed.uses_int) parts.bitvectors.push_back(inline_bv(t));
+            else if (!typed.uses_bv) parts.arithmetic.push_back(t);
         }
-        bool complete = true;
-        if (!arithmetic.empty()) {
-            ints::Plugin plugin(profile_arithmetic(arithmetic), limits_.max_work);
-            plugin.assign(1, 0);
-            std::vector<int> explanation;
-            auto result = plugin.check(explanation);
-            if (result == TheoryCheck::conflict && explanation == std::vector<int>{-1}) return CheckResult::unsat;
-            complete = result == TheoryCheck::consistent && plugin.construct_model();
-            if (complete) {
-                for (std::size_t i = 0; i < plugin.problem().names.size(); ++i) {
-                    const auto& name = plugin.problem().names[i];
-                    const auto& value = plugin.result().model[i];
-                    model[name] = profile_constants_.at(name) == 0 ? Integer(value == 1) : value;
+        // Do not overwrite an arithmetic witness for a Bool variable that
+        // never occurs in the BV component with the BV solver's default.
+        for (const auto& t : parts.bitvectors) pending.push_back(&t);
+        while (!pending.empty()) {
+            const auto& t = *pending.back();
+            pending.pop_back();
+            if (!t.is_list) {
+                const auto found = bv_environment_.find(ints::op(t));
+                if (found != bv_environment_.end()) parts.bv_inputs.insert(*found);
+            } else if (!form(t, "_")) {
+                for (std::size_t i = 1; i < t.children.size(); ++i) pending.push_back(&t.children[i]);
+            }
+        }
+        return parts;
+    }
+    UnknownDiagnostic lia_limit(std::string reason) const {
+        return UnknownDiagnostic(UnknownCategory::resource_limit, UnknownBudget::lia_work,
+                                 limits_.max_work, std::move(reason));
+    }
+    CheckResult solve_profile(const std::vector<SExpr>& terms, ProfileModel& model,
+                              ProofComponent& component, std::optional<UnknownDiagnostic>& unknown) const {
+        for (const auto& c : profile_constants_) model.emplace(c.first, 0);
+        try { return solve_profile_terms(terms, model, component, unknown); }
+        catch (const Error& e) {
+            if (e.category() != ErrorCategory::resource_limit) throw;
+            unknown.emplace(UnknownCategory::resource_limit, UnknownBudget::term_expansion,
+                            std::nullopt, e.what());
+            return CheckResult::unknown;
+        }
+    }
+    CheckResult solve_profile_terms(const std::vector<SExpr>& terms, ProfileModel& model,
+                                    ProofComponent& component, std::optional<UnknownDiagnostic>& unknown) const {
+        const auto parts = profile_parts(terms);
+        if (!parts.arithmetic.empty()) {
+            const auto problem = profile_arithmetic(parts.arithmetic);
+            if (problem.budget_exhausted) unknown = lia_limit("LIA translation work limit");
+            else if (!problem.complete)
+                unknown.emplace(UnknownCategory::unsupported, UnknownBudget::none, std::nullopt,
+                                "outside the LIA conjunction fragment");
+            else {
+                const auto solved = solve_lia(problem.box, limits_.max_work);
+                if (solved.status == CheckResult::unsat) {
+                    if (problem.guessed_bounds && !problem.contradictory_bounds)
+                        unknown.emplace(UnknownCategory::incomplete, UnknownBudget::none, std::nullopt,
+                                        "LIA search exhausted only a guessed box");
+                    else if (check_lia_certificate(problem.box, solved.certificate, limits_.max_work)) {
+                        component = ProofComponent::arithmetic;
+                        return CheckResult::unsat;
+                    } else unknown = lia_limit("LIA certificate check work limit");
+                } else if (solved.status == CheckResult::unknown) unknown = lia_limit("LIA search work limit");
+                else if (!check_lia_model(problem.box, solved.model, limits_.max_work))
+                    unknown = lia_limit("LIA model check work limit");
+                else {
+                    for (std::size_t i = 0; i < problem.names.size(); ++i) {
+                        const auto& name = problem.names[i];
+                        const auto& value = solved.model[i];
+                        model[name] = profile_constants_.at(name) == 0 ? Integer(value == 1) : value;
+                    }
                 }
             }
         }
-        if (!bitvectors.empty()) {
-            // Do not overwrite an arithmetic witness for a Bool variable that
-            // never occurs in the BV component with the BV solver's default.
-            bv_solver::Environment inputs;
-            for (const auto& t : bitvectors) pending.push_back(&t);
-            while (!pending.empty()) {
-                const auto& t = *pending.back();
-                pending.pop_back();
-                if (!t.is_list) {
-                    const auto found = bv_environment_.find(ints::op(t));
-                    if (found != bv_environment_.end()) inputs.insert(*found);
-                } else if (!form(t, "_")) {
-                    for (std::size_t i = 1; i < t.children.size(); ++i) pending.push_back(&t.children[i]);
-                }
+        if (!parts.bitvectors.empty()) {
+            auto solved = solve_bv(parts.bitvectors, parts.bv_inputs);
+            const auto status = std::visit([](const auto& r) { return r.status; }, solved);
+            if (status == CheckResult::unsat) {
+                component = ProofComponent::bitvector;
+                return status;
             }
-            auto solved = solve_bv(bitvectors, inputs);
-            auto status = std::visit([](const auto& r) { return r.status; }, solved);
-            if (status == CheckResult::unsat) return status;
-            complete &= status == CheckResult::sat;
+            if (status == CheckResult::unknown && !unknown)
+                unknown = std::visit([&](const auto& r) { return bv_unknown(r.reason, false); }, solved);
             if (auto* r = std::get_if<bv_solver::Result>(&solved)) {
                 for (const auto& binding : r->model) model[binding.first] = Integer(std::to_string(binding.second));
             } else {
@@ -1220,19 +1313,29 @@ private:
         }
         // Independent components can share Bool symbols. Never claim SAT for
         // incompatible witnesses; also check every cross-theory residual.
-        if (!complete) return CheckResult::unknown;
-        for (const auto& term : terms)
-            if (profile_term(term, model).scalar.value == 0) return CheckResult::unknown;
+        if (unknown) return CheckResult::unknown;
+        for (const auto& term : terms) {
+            if (profile_term(term, model).scalar.value != 0) continue;
+            unknown.emplace(bv_logic_ ? UnknownCategory::incomplete : UnknownCategory::validation_failed,
+                            UnknownBudget::none, std::nullopt, "no validated joint source witness");
+            return CheckResult::unknown;
+        }
         return CheckResult::sat;
     }
     Reply check(std::vector<SExpr> literals = {}) {
         Reply checked_proof;
+        ProofComponent component = ProofComponent::none;
+        std::optional<UnknownDiagnostic> unknown;
         const auto with_required_proof = [&](CheckResult result) {
             if (syntax_mode_ != SyntaxMode::smtlib26 || !options_.produce_proofs
                 || !literals.empty() || result != CheckResult::unsat) return result;
-            try { checked_proof = build_proof({}); }
+            try { checked_proof = build_proof({}, component, &unknown); }
             catch (const Error& e) {
                 if (e.category() != ErrorCategory::unsupported && e.category() != ErrorCategory::resource_limit) throw;
+                if (!unknown) unknown.emplace(e.category() == ErrorCategory::unsupported
+                    ? UnknownCategory::unsupported : UnknownCategory::resource_limit,
+                    e.category() == ErrorCategory::unsupported ? UnknownBudget::none : UnknownBudget::proof_work,
+                    std::nullopt, e.what());
                 return CheckResult::unknown;
             }
             return result;
@@ -1243,6 +1346,9 @@ private:
             last_.proof_assumptions = std::move(proof_terms);
             last_.current = true;
             last_.proof = std::move(checked_proof);
+            last_.proof_component = status == CheckResult::unsat ? component : ProofComponent::none;
+            if (status == CheckResult::unknown) last_.unknown = std::move(unknown);
+            else last_.unknown.reset();
             phase_ = Phase::active;
             start_mode_ = false;
         };
@@ -1259,11 +1365,15 @@ private:
             }
             terms.insert(terms.end(), executable.begin(), executable.end());
             ProfileModel model;
-            auto status = solve_profile(terms, model);
+            auto status = solve_profile(terms, model, component, unknown);
             // Checked deep assertions were not lowered. An independent conflict
             // suffices, but a model of only the remaining assertions does not.
             if (status == CheckResult::sat && std::any_of(frames_.begin(), frames_.end(),
-                    [](const Frame& f) { return f.deep_assertions != 0; })) status = CheckResult::unknown;
+                    [](const Frame& f) { return f.deep_assertions != 0; })) {
+                status = CheckResult::unknown;
+                unknown.emplace(UnknownCategory::unsupported, UnknownBudget::none, std::nullopt,
+                                "deep LIA assertions are not solved");
+            }
             status = with_required_proof(status);
             if (!options_.produce_models && !options_.produce_assignments) model.clear();
             auto response = check_reply(status);
@@ -1288,8 +1398,14 @@ private:
                 for (const auto& a : f.assertions) terms.push_back(a.term);
             auto solved = solve_bv(terms, bv_environment_);
             const auto status = std::visit([&](auto& r) {
+                if (r.status == CheckResult::unsat) component = ProofComponent::bitvector;
+                if (r.status == CheckResult::unknown) unknown = bv_unknown(r.reason, true);
                 const auto outcome = with_required_proof(r.status);
-                if (outcome != r.status) r.reason = "proof limit";
+                if (outcome != r.status) {
+                    r.reason = unknown->category == UnknownCategory::resource_limit
+                        ? "proof limit" : unknown->backend_reason;
+                    unknown->wire_reason = bv_unknown(r.reason, true).wire_reason;
+                }
                 r.status = outcome;
                 return outcome;
             }, solved);
@@ -1316,6 +1432,8 @@ private:
         for (const auto& literal : literals)
             executable.push_back(normalize(strip_all_annotations(literal)));
         if (uncertified_recursive_) {
+            unknown.emplace(UnknownCategory::resource_limit, UnknownBudget::term_expansion,
+                            std::nullopt, "recursive unfolding limit");
             auto response = check_reply(CheckResult::unknown);
             last_.result = {CheckResult::unknown, {}};
             last_.assignment_model.clear();
@@ -1325,10 +1443,7 @@ private:
         terms = executable;
         std::optional<IncrementalBoolSolver> fresh;
         if (!solver_) {
-            std::vector<std::string> variables;
-            for (const auto& entry : environment_)
-                if (!entry.second.body && entry.second.parameters.empty()) variables.push_back(entry.first);
-            fresh.emplace(variables, limits_, max_variables_);
+            fresh.emplace(boolean_variables(), limits_, max_variables_);
             for (std::size_t i = 0; i < frames_.size(); ++i) {
                 if (i) fresh->push();
                 for (const auto& a : frames_[i].assertions) fresh->assert_formula(a.term);
@@ -1339,7 +1454,22 @@ private:
         // the commit after that encoding becomes visible.
         std::array<Reply, 3> replies{check_reply(CheckResult::sat), check_reply(CheckResult::unsat),
                                      check_reply(CheckResult::unknown)};
-        auto solved = (fresh ? *fresh : *solver_).check(terms);
+        auto& solver = fresh ? *fresh : *solver_;
+        auto solved = solver.check(terms);
+        if (solved.status == CheckResult::unsat) component = ProofComponent::boolean;
+        if (solved.status == CheckResult::unknown) {
+            std::size_t active = 0;
+            for (const auto& frame : frames_) active += frame.assertions.size();
+            // The incremental API does not expose a sublimit or distinguish
+            // assumption encoding, search, and witness checking failures.
+            const auto variables = static_cast<std::size_t>(std::count_if(environment_.begin(), environment_.end(),
+                [](const auto& entry) { return !entry.second.body && entry.second.parameters.empty(); }));
+            if (variables > max_variables_)
+                unknown.emplace(UnknownCategory::resource_limit, UnknownBudget::boolean_variables, max_variables_);
+            else unknown.emplace(UnknownCategory::resource_limit,
+                solver.encoded_assertion_count() < active || variables > limits_.max_cnf_variables
+                    ? UnknownBudget::boolean_encoding : UnknownBudget::boolean_check);
+        }
         const auto status = solved.status = with_required_proof(solved.status);
         BoolModel query_model;
         if (status == CheckResult::sat && (options_.produce_assignments || options_.produce_models))
@@ -1356,6 +1486,12 @@ private:
     }
     static constexpr std::size_t max_core_rechecks = 64;
 
+    std::vector<std::string> boolean_variables() const {
+        std::vector<std::string> variables;
+        for (const auto& entry : environment_)
+            if (!entry.second.body && entry.second.parameters.empty()) variables.push_back(entry.first);
+        return variables;
+    }
     std::vector<SExpr> assertion_terms() const {
         std::vector<SExpr> out;
         for (const auto& frame : frames_)
@@ -1370,14 +1506,13 @@ private:
         terms.insert(terms.end(), assumptions.begin(), assumptions.end());
         if (lia_logic_) {
             ProfileModel model;
-            return solve_profile(terms, model) == CheckResult::unsat;
+            ProofComponent component = ProofComponent::none;
+            std::optional<UnknownDiagnostic> unknown;
+            return solve_profile(terms, model, component, unknown) == CheckResult::unsat;
         }
         if (bv_logic_)
             return std::visit([](const auto& r) { return r.status == CheckResult::unsat; }, solve_bv(terms, bv_environment_));
-        std::vector<std::string> variables;
-        for (const auto& entry : environment_)
-            if (!entry.second.body && entry.second.parameters.empty()) variables.push_back(entry.first);
-        return BoolSolver(max_variables_, limits_).check(variables, terms).status == CheckResult::unsat;
+        return BoolSolver(max_variables_, limits_).check(boolean_variables(), terms).status == CheckResult::unsat;
     }
     static SExpr model_definition_body(const SExpr& term, const BoolModel& bindings) {
         auto result = term;
@@ -1523,8 +1658,7 @@ private:
             if (!last_.current || last_.status() != CheckResult::unknown)
                 throw Error(key.span, "reason-unknown requires a current unknown result",
                             ErrorCategory::semantic);
-            if (last_.wide_bv) value = "\"" + last_.wide_bv->reason + "\"";
-            else value = last_.bv ? "\"" + last_.bv->reason + "\"" : "incomplete";
+            value = last_.unknown->wire_reason;
         } else throw Error(key.span, "unsupported info keyword: " + key.spelling,
                            ErrorCategory::unsupported);
         return Response{"(" + key.spelling + " " + value + ")", ResponseKind::info,
@@ -2374,21 +2508,23 @@ private:
         if (!last_.proof_assumptions.empty())
             throw Error(span, "get-proof requires a check with no assumptions", ErrorCategory::semantic);
         if (last_.proof) return last_.proof;
-        return build_proof(span);
+        return build_proof(span, last_.proof_component);
     }
-    Reply build_proof(Span span) const {
-        auto assertions = assertion_terms();
-        const bool pure_bv = lia_logic_ && bv_logic_ && std::none_of(assertions.begin(), assertions.end(),
-            [&](const SExpr& term) { return profile_term(term).uses_int; });
-        if (lia_logic_ && !pure_bv) {
-            ints::Plugin plugin(profile_arithmetic(assertions), limits_.max_work);
-            plugin.assign(1, 0);
-            std::vector<int> explanation;
-            if (plugin.check(explanation) != TheoryCheck::conflict || explanation != std::vector<int>{-1})
-                throw Error(span, "no independently checkable QF_LIA refutation is available", ErrorCategory::unsupported);
-            if (plugin.problem().contradictory_bounds)
+    Reply build_proof(Span span, ProofComponent component,
+                      std::optional<UnknownDiagnostic>* unknown = nullptr) const {
+        if (component == ProofComponent::none)
+            throw Error(span, "no conflicting component is available for proof replay", ErrorCategory::unsupported);
+        const auto assertions = assertion_terms();
+        const auto parts = lia_logic_ ? profile_parts(assertions) : ProfileParts{};
+        if (component == ProofComponent::arithmetic) {
+            const auto problem = profile_arithmetic(parts.arithmetic);
+            if (problem.contradictory_bounds)
                 throw Error(span, "contradictory bound derivation proof is unavailable", ErrorCategory::unsupported);
-            const auto& p = plugin.problem().box;
+            const auto& p = problem.box;
+            const auto solved = solve_lia(p, limits_.max_work);
+            if (!problem.complete || problem.guessed_bounds || solved.status != CheckResult::unsat ||
+                !check_lia_certificate(p, solved.certificate, limits_.max_work))
+                throw Error(span, "no independently checkable QF_LIA refutation is available", ErrorCategory::unsupported);
             std::string text = "(proof (lia-enumeration (bounds";
             for (const auto& bound : p.bounds)
                 text += " (" + int_literal(bound.lower) + " " + int_literal(bound.upper) + ")";
@@ -2409,25 +2545,33 @@ private:
                 text += ") " + int_literal(c.constant) + ")";
             }
             text += ") (violated";
-            for (auto index : plugin.result().certificate.violated) text += " " + std::to_string(index);
+            for (auto index : solved.certificate.violated) text += " " + std::to_string(index);
             text += ")))";
             return Response{text, ResponseKind::proof, ProofResponse{text, true}};
         }
-        std::vector<std::string> variables;
-        for (const auto& entry : environment_)
-            if (!entry.second.body && entry.second.parameters.empty()) variables.push_back(entry.first);
-        if (pure_bv) for (auto& term : assertions) term = inline_bv(term);
-        const auto certified = bv_logic_
-            ? bv_solver::check_certified(bv_environment_, assertions,
+        auto certified = component == ProofComponent::bitvector
+            ? bv_solver::check_certified(lia_logic_ ? parts.bv_inputs : bv_environment_,
+                                         lia_logic_ ? parts.bitvectors : assertions,
                                          max_variables_, limits_.max_work, limits_.max_work,
-                                         bv_solver::wide_default_limits.max_width)
+                                         bv_solver::wide_default_limits.max_width, limits_)
             : BoolSolver(max_variables_, limits_)
-                  .check_certified_ex(variables, assertions, limits_.max_work);
-        if (certified.result.status != CheckResult::unsat || !certified.certificate
-            || !check_unsat_certificate(certified.variables, certified.clauses,
-                                        *certified.certificate, limits_.max_work))
+                  .check_certified_ex(boolean_variables(), assertions, limits_.max_work);
+        if (certified.result.status != CheckResult::unsat || !certified.certificate ||
+            !check_unsat_certificate(certified.variables, certified.clauses,
+                                     *certified.certificate, limits_.max_work)) {
+            if (unknown) {
+                if (certified.result.status == CheckResult::sat)
+                    unknown->emplace(UnknownCategory::validation_failed, UnknownBudget::none,
+                                     std::nullopt, "proof replay found SAT");
+                else
+                    // This API does not separate proof generation work from
+                    // re-encoding/search/checker limits during proof replay.
+                    unknown->emplace(UnknownCategory::resource_limit, UnknownBudget::proof_work,
+                                     std::nullopt, "no checked refutation within proof replay limits");
+            }
             throw Error(span, "no independently checkable UNSAT proof is available",
                         ErrorCategory::unsupported);
+        }
         // Solver-specific, self-contained refutation. Each clause is a list of
         // (variable sign) pairs; the preorder tree uses 0 for a conflict leaf
         // and a positive variable ID for a decision. A consumer can rebuild
@@ -2448,7 +2592,8 @@ private:
         for (const auto node : certified.certificate->preorder)
             text += " " + std::to_string(node);
         text += ")))";
-        ProofResponse payload{text, true};
+        ProofResponse payload{text, true, CnfRefutation{certified.variables, std::move(certified.clauses),
+                                                       std::move(*certified.certificate)}};
         return Response{std::move(text), ResponseKind::proof, std::move(payload)};
     }
     Reply run(CommandSyntax command) {

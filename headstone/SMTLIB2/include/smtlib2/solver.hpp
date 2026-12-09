@@ -66,6 +66,8 @@ struct SatLimits {
     std::size_t max_work = 10000000;
     // Counts nested applications; additionally capped at 512 for stack safety.
     std::size_t max_depth = 512;
+    // BV-only: number of distinct non-input gates before CNF search.
+    std::size_t max_bv_gates = 262144;
 };
 
 /// @implstring A generic, ordered, non-owning registry of BooleanTheoryPlugin
@@ -167,7 +169,7 @@ struct WorkBudget {
 
 // Pure-Boolean CDCL SAT search over a clause database `clauses` that already
 // includes the assertion/root unit clauses. Variable IDs are 1..variables.
-// Implements unit propagation to a fixpoint, 1-UIP conflict analysis producing
+// Implements two-watched-literal propagation, 1-UIP conflict analysis producing
 // an asserting learned clause, non-chronological backjumping (explicit
 // backtracking), and a deterministic decision heuristic (lowest unassigned
 // variable, false first) matching the reference enumerator's variable order.
@@ -178,9 +180,16 @@ struct WorkBudget {
 inline CheckResult cdcl_search(const std::vector<std::vector<int>>& clauses,
                                std::size_t variables, WorkBudget& work,
                                std::vector<signed char>& value) {
+    if ((!work.remaining && (variables || !clauses.empty())) ||
+        variables > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+        return CheckResult::unknown;
     const std::size_t kNoReason = std::numeric_limits<std::size_t>::max();
     value.assign(variables + 1, 0);
-    std::vector<std::vector<int>> db = clauses;             // learned clauses appended
+    std::vector<std::vector<int>> db;                       // learned clauses appended
+    std::vector<std::vector<std::size_t>> watches(2 * variables);
+    std::vector<std::size_t> marked(2 * variables, kNoReason);
+    std::vector<char> seen(variables + 1, 0);
+    std::size_t head = 0, next = 1;
     std::vector<int> lvl(variables + 1, 0);                 // decision level per var
     std::vector<std::size_t> reason(variables + 1, kNoReason);
     std::vector<int> trail;                                 // assigned literals, in order
@@ -191,6 +200,8 @@ inline CheckResult cdcl_search(const std::vector<std::vector<int>>& clauses,
                                                 : static_cast<std::int64_t>(lit));
     };
     auto lit_true = [&](int lit) { return value[var(lit)] == (lit > 0 ? 1 : -1); };
+    auto lit_false = [&](int lit) { return lit_true(-lit); };
+    auto key = [&](int lit) { return 2 * (var(lit) - 1) + (lit < 0); };
     auto dlevel = [&]() -> std::size_t { return trail_lim.size() - 1; };
 
     auto enqueue = [&](int lit, std::size_t rsn) {
@@ -202,11 +213,44 @@ inline CheckResult cdcl_search(const std::vector<std::vector<int>>& clauses,
     };
 
     auto backtrack_to = [&](std::size_t level) {
-        if (level >= dlevel()) return;
         const std::size_t target = trail_lim[level + 1];
-        while (trail.size() > target) { value[var(trail.back())] = 0; trail.pop_back(); }
+        while (trail.size() > target) {
+            if (!work.spend()) return false;
+            const auto v = var(trail.back());
+            value[v] = 0;
+            next = std::min(next, v);
+            trail.pop_back();
+        }
+        head = target;
         trail_lim.resize(level + 1);
+        return true;
     };
+
+    auto watch = [&](std::size_t ci) {
+        const auto& c = db[ci];
+        if (c.size() >= 2) {
+            watches[key(c[0])].push_back(ci);
+            watches[key(c[1])].push_back(ci);
+        }
+    };
+    for (const auto& source : clauses) {
+        if (!work.spend()) return CheckResult::unknown;
+        const auto ci = db.size();
+        auto& c = db.emplace_back();
+        for (const int lit : source) {
+            if (!work.spend() || !lit || var(lit) > variables) return CheckResult::unknown;
+            // A repeated literal must not occupy both watches.
+            const auto k = key(lit);
+            if (marked[k] == ci) continue;
+            marked[k] = ci;
+            c.push_back(lit);
+        }
+        if (c.empty()) return CheckResult::unsat;
+        if (c.size() == 1) {
+            if (lit_false(c[0])) return CheckResult::unsat;
+            if (!lit_true(c[0])) enqueue(c[0], ci);
+        } else watch(ci);
+    }
 
     // 1-UIP analysis of a clause `conflict` falsified by the trail. Produces
     // `learned` with the asserting literal (negated UIP) at index 0 and the
@@ -215,7 +259,6 @@ inline CheckResult cdcl_search(const std::vector<std::vector<int>>& clauses,
                        std::vector<int>& learned, std::size_t& level) -> bool {
         learned.clear();
         learned.push_back(0);
-        std::vector<char> seen(variables + 1, 0);
         int path = 0;
         int p = 0;
         std::size_t index = trail.size();
@@ -223,6 +266,7 @@ inline CheckResult cdcl_search(const std::vector<std::vector<int>>& clauses,
         for (;;) {
             if (!work.spend()) return false;
             for (int q : *c) {
+                if (!work.spend()) return false;
                 if (p != 0 && q == p) continue;            // skip implied literal
                 const std::size_t v = var(q);
                 if (seen[v] || lvl[v] == 0) continue;
@@ -231,7 +275,11 @@ inline CheckResult cdcl_search(const std::vector<std::vector<int>>& clauses,
                 else learned.push_back(q);
             }
             bool found = false;
-            while (index > 0) { --index; if (seen[var(trail[index])]) { found = true; break; } }
+            while (index > 0) {
+                if (!work.spend()) return false;
+                --index;
+                if (seen[var(trail[index])]) { found = true; break; }
+            }
             if (!found) return false;                       // defensive
             p = trail[index];
             seen[var(p)] = 0;
@@ -244,51 +292,63 @@ inline CheckResult cdcl_search(const std::vector<std::vector<int>>& clauses,
         learned[0] = -p;
         level = 0;
         for (std::size_t i = 1; i < learned.size(); ++i) {
+            if (!work.spend()) return false;
+            seen[var(learned[i])] = 0;
             const std::size_t l = static_cast<std::size_t>(lvl[var(learned[i])]);
-            if (l > level) level = l;
+            // Watch the asserting literal and one from the backjump level.
+            if (l > level) { level = l; std::swap(learned[1], learned[i]); }
         }
         return true;
     };
 
     for (;;) {
         const std::vector<int>* confl = nullptr;
-        bool exhausted = false, changed = true;
-        while (changed && !confl) {
-            changed = false;
-            for (std::size_t ci = 0; ci < db.size(); ++ci) {
-                if (!work.spend()) { exhausted = true; break; }
-                const auto& c = db[ci];
-                bool satisfied = false;
-                int unassigned = 0, unit = 0;
-                for (int lit : c) {
-                    if (!work.spend()) { exhausted = true; break; }
-                    if (lit_true(lit)) { satisfied = true; break; }
-                    if (value[var(lit)] == 0) { ++unassigned; unit = lit; }
+        while (head < trail.size() && !confl) {
+            if (!work.spend()) return CheckResult::unknown;
+            const int falsified = -trail[head++];
+            auto& watching = watches[key(falsified)];
+            for (std::size_t i = 0; i < watching.size();) {
+                if (!work.spend()) return CheckResult::unknown;
+                const auto ci = watching[i];
+                auto& c = db[ci];
+                if (c[0] == falsified) std::swap(c[0], c[1]);
+                const int other = c[0];
+                if (lit_true(other)) { ++i; continue; }
+                std::size_t j = 2;
+                for (; j < c.size(); ++j) {
+                    if (!work.spend()) return CheckResult::unknown;
+                    if (!lit_false(c[j])) break;
                 }
-                if (exhausted) break;
-                if (satisfied) continue;
-                if (unassigned == 0) { confl = &db[ci]; break; } // falsified
-                if (unassigned == 1) { enqueue(unit, ci); changed = true; }
+                if (j < c.size()) {
+                    std::swap(c[1], c[j]);
+                    watches[key(c[1])].push_back(ci);
+                    watching[i] = watching.back();
+                    watching.pop_back();
+                } else {
+                    if (lit_false(other)) { confl = &c; break; }
+                    enqueue(other, ci);
+                    ++i;
+                }
             }
         }
-        if (exhausted) return CheckResult::unknown;
         if (confl) {
             if (dlevel() == 0) return CheckResult::unsat;
             std::vector<int> learned;
             std::size_t back_level = 0;
             if (!analyze(*confl, learned, back_level)) return CheckResult::unknown;
-            backtrack_to(back_level);
+            if (!backtrack_to(back_level)) return CheckResult::unknown;
             const std::size_t idx = db.size();
             db.push_back(std::move(learned));
+            watch(idx);
             enqueue(db[idx][0], idx);
             continue;
         }
-        std::size_t next = 0;
-        for (std::size_t v = 1; v <= variables; ++v) {
+        while (next <= variables && value[next] != 0) {
             if (!work.spend()) return CheckResult::unknown;
-            if (value[v] == 0) { next = v; break; }
+            ++next;
         }
-        if (next == 0) return CheckResult::sat;            // complete assignment
+        if (next > variables) return CheckResult::sat;    // complete assignment
+        if (!work.spend()) return CheckResult::unknown;
         trail_lim.push_back(trail.size());
         enqueue(-static_cast<int>(next), kNoReason);        // decide, false first
     }
@@ -525,8 +585,8 @@ public:
                                                    : -static_cast<int>(v), 0);
             }
             auto is_false = [&](int lit) {
-                const std::size_t v = static_cast<std::size_t>(lit < 0 ? -lit : lit);
-                return values[v] == (lit > 0 ? -1 : 1);
+                const auto v = static_cast<std::size_t>(lit < 0 ? -static_cast<std::int64_t>(lit) : lit);
+                return v && v <= n && values[v] == (lit > 0 ? -1 : 1);
             };
             std::vector<int> explanation;
             const TheoryCheck tc = registry.check(explanation, is_false);
@@ -534,8 +594,7 @@ public:
             if (tc == TheoryCheck::conflict) {
                 bool valid = !explanation.empty();
                 for (int lit : explanation)
-                    if (!lit || static_cast<std::size_t>(lit < 0 ? -lit : lit) > n
-                        || !is_false(lit)) { valid = false; break; }
+                    if (!is_false(lit)) { valid = false; break; }
                 if (!valid) return {};                    // never trust malformed
                 clauses.push_back(explanation);
                 continue;                                 // re-solve with the lemma
@@ -615,7 +674,20 @@ public:
     // BoolSolver::check_certified keeps using certificate(); new APIs use this.
     std::optional<UnsatCertificate> certificate_ex(const std::vector<Literal>& roots,
                                                 std::size_t max_work) const {
-        std::vector<signed char> values(variable(variables_) + 1, 0);
+        for (auto lit : roots) {
+            if (!max_work || !lit || lit > variables_ || lit < -variables_) return {};
+            --max_work;
+        }
+        return certificate_ex_cnf(variable_count(), certificate_clauses(roots), max_work);
+    }
+
+    // Internal proof search over an already validated CNF, including roots.
+    // Used by direct BV encoding; it does not depend on the CDCL trail.
+    static std::optional<UnsatCertificate> certificate_ex_cnf(
+        std::size_t variables, const std::vector<std::vector<int>>& clauses,
+        std::size_t max_work) {
+        if (!max_work) return {};
+        std::vector<signed char> values(variables + 1, 0);
         UnsatCertificate proof;
         struct Frame { Literal var; bool second; };
         std::vector<Frame> stack;
@@ -630,10 +702,6 @@ public:
             if (v == 0) return 0;
             return lit > 0 ? v : -v;
         };
-        // One combined clause set: definitional clauses plus assertion units.
-        const std::vector<std::vector<int>> clauses = certificate_clauses(roots);
-        for (auto lit : roots)
-            if (!spend() || !lit || lit > variables_ || lit < -variables_) return {};
         for (;;) {
             if (!spend()) return {};
             bool conflict = false;

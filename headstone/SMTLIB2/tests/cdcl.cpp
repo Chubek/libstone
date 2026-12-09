@@ -430,6 +430,53 @@ void cdcl_correctness_and_differential() {
     assert(sats > 100 && unsats > 100);
 }
 
+// Exercise the direct CNF interface used by BV, including non-canonical
+// clauses with duplicate literals and both polarities of one variable.
+void watched_cnf_differential() {
+    using CNF = std::vector<std::vector<int>>;
+    constexpr unsigned n = 6;
+    Formulas random;
+    for (unsigned test = 0; test < 2000; ++test) {
+        CNF cnf;
+        for (auto count = random.draw(32); count; --count) {
+            auto& clause = cnf.emplace_back();
+            for (auto size = 1 + random.draw(5); size; --size) {
+                const auto v = static_cast<int>(1 + random.draw(n));
+                clause.push_back(random.draw(5) < 2 ? -v : v);
+            }
+        }
+        const auto satisfies = [&](const auto& is_true) {
+            for (const auto& c : cnf)
+                if (std::none_of(c.begin(), c.end(), is_true)) return false;
+            return true;
+        };
+        auto var = [](int l) { return l < 0 ? -l : l; };
+        bool possible = false;
+        for (unsigned bits = 0; bits < (1u << n) && !possible; ++bits)
+            possible = satisfies([&](int l) { return bool(bits & (1u << (var(l) - 1))) == (l > 0); });
+        sat_detail::WorkBudget work{100000};
+        std::vector<signed char> assignment;
+        const auto status = sat_detail::cdcl_search(cnf, n, work, assignment);
+        assert(status == (possible ? CheckResult::sat : CheckResult::unsat));
+        if (possible) assert(satisfies([&](int l) { return assignment[var(l)] == (l > 0 ? 1 : -1); }));
+    }
+
+    // Reverse the clause order relative to propagation order. A full-scan
+    // fixpoint would require quadratic work even though there are no decisions.
+    constexpr int depth = 4096;
+    CNF chain;
+    for (int v = depth; v > 1; --v) chain.push_back({1-v, v});
+    chain.push_back({1});
+    std::vector<signed char> assignment;
+    sat_detail::WorkBudget low{100}, high{depth * 12};
+    assert(sat_detail::cdcl_search(chain, depth, low, assignment) == CheckResult::unknown);
+    assert(sat_detail::cdcl_search(chain, depth, high, assignment) == CheckResult::sat);
+    assert(assignment.back() == 1);
+    chain.push_back({-depth});
+    high = {depth * 12};
+    assert(sat_detail::cdcl_search(chain, depth, high, assignment) == CheckResult::unsat);
+}
+
 // ---------------------------------------------------------------------------
 // Regression: existing BoolSolver / IncrementalBoolSolver behavior unchanged.
 // ---------------------------------------------------------------------------
@@ -585,6 +632,7 @@ int main() {
     registry_container_and_combination();
     plugin_integration();
     cdcl_correctness_and_differential();
+    watched_cnf_differential();
     regression_existing_behavior();
     certificate_acceptance_and_rejection();
     certificate_availability_d7();

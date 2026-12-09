@@ -1,4 +1,4 @@
-# Generated bindings
+# Optional bindings
 
 `lua/smtlib2_lua.cpp` is the unmodified output of XBind's `--emit-lua` for
 `SMTLIB2.xbind`. `lua/domluabind/capi.h` is the unmodified DomLuaBind C API
@@ -8,9 +8,9 @@ Libstone revision `0de393116d800389818e03ae96fa35526e2ab92c` of
 headers and library, and the optional SMTLIB2 C ABI translation unit. These
 are optional binding build dependencies, not dependencies of the C++ library.
 
-XBind implements **only** the Lua emitter. Python and the other listed targets
-are specification inventories; there is no Python emitter and no Python
-binding is shipped. Lua session handles are unmanaged lightuserdata: destroy
+XBind implements **only** the Lua emitter. The wrapper in `python/smtlib2.py`
+is handwritten, not generated: it uses Python's `ctypes` over the same optional
+C ABI. Lua session handles are unmanaged lightuserdata: destroy
 each created session exactly once and never use a handle or its aliases after
 destruction. Returned C strings are copied into Lua strings. The generated
 glue validates argument count, pointer types and embedded NULs, but cannot
@@ -36,6 +36,12 @@ c++ -std=c++20 -shared -fPIC -Iheadstone/SMTLIB2/include \
 LUA_CPATH='/tmp/smtlib2-lua/?.so' lua5.4 headstone/SMTLIB2/bindings/lua/test.lua
 ```
 
-The binding test is opt-in and not part of CTest; it requires the optional
-Lua SDK. The generated source contains exact C signature assertions. XBind
-requests C++20 for the binding; the core C++ library remains C++17 header-only.
+The Lua test is opt-in and not part of CTest; it requires the optional Lua
+SDK. The generated source contains exact C signature assertions. XBind requests
+C++20 for the Lua binding; the core C++ library remains C++17 header-only.
+
+Neither binding is required by the C++ library. The C ABI and language
+bindings do not expose the [optional C++ SyGuS API](../README.md#optional-sygus-synthesis).
+Their SMT-LIB `Session` does not accept SyGuS logics (`BV`, `LIA`, `NIA`) or
+`synth-fun` and `check-synth`. SMTLIB2 neither locates nor launches any
+external solver.
