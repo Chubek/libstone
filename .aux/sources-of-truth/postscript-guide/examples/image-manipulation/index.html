@@ -1,0 +1,2381 @@
+
+
+<!DOCTYPE html>
+
+<html lang="en-US">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=Edge">
+
+  <link rel="stylesheet" href="../../assets/css/just-the-docs-default.css">
+
+  <link rel="stylesheet" href="../../assets/css/just-the-docs-head-nav.css" id="jtd-head-nav-stylesheet">
+
+  <style id="jtd-nav-activation">
+  
+
+    .site-nav > ul.nav-list:first-child > li > a,
+    
+    .site-nav > ul.nav-list:first-child > li > ul > li:not(:nth-child(5)) > a,
+    .site-nav > ul.nav-list:first-child > li > ul > li > ul > li a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:not(:first-child) a,
+    .site-nav li.external a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:first-child > li:nth-child(7) > ul > li:nth-child(5) > a {
+      font-weight: 600;
+      text-decoration: none;
+    }.site-nav > ul.nav-list:first-child > li:nth-child(7) > button svg,
+    .site-nav > ul.nav-list:first-child > li:nth-child(7) > ul > li:nth-child(5) > button svg {
+      transform: rotate(-90deg);
+    }.site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(7) > ul.nav-list,
+    .site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(7) > ul.nav-list > li.nav-list-item:nth-child(5) > ul.nav-list {
+      display: block;
+    }
+  </style>
+
+  
+
+  
+    <script src="../../assets/js/vendor/lunr.min.js"></script>
+  
+
+  <script src="../../assets/js/just-the-docs.js"></script>
+
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  
+
+
+
+  <!-- Begin Jekyll SEO tag v2.9.1 -->
+<title>Image Manipulation | Claricle PostScript Language Guide</title>
+<meta name="generator" content="Jekyll v4.4.1" />
+<meta property="og:title" content="Image Manipulation" />
+<meta property="og:locale" content="en_US" />
+<meta name="description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<meta name="twitter:description" property="og:description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<link rel="canonical" href="index.html" />
+<meta property="og:url" content="https://www.claricle.org/postscript-guide/examples/image-manipulation/" />
+<meta property="og:site_name" content="Claricle PostScript Language Guide" />
+<meta property="og:type" content="website" />
+<meta name="twitter:card" content="summary" />
+<meta name="twitter:title" content="Image Manipulation" />
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebPage","description":"Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples","headline":"Image Manipulation","publisher":{"@type":"Organization","logo":{"@type":"ImageObject","url":"https://www.claricle.org/postscript-guide/assets/images/logo.svg"}},"url":"https://www.claricle.org/postscript-guide/examples/image-manipulation/"}</script>
+<!-- End Jekyll SEO tag -->
+
+
+  <!-- Favicon links for better browser support -->
+<link rel="icon" type="image/png" sizes="32x32" href="../../assets/images/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="../../assets/images/favicon-16x16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="../../assets/images/apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="../../assets/images/logo.svg">
+
+</head>
+
+<body>
+  <a class="skip-to-main" href="index.html#main-content">Skip to main content</a>
+  <svg xmlns="http://www.w3.org/2000/svg" class="d-none">
+  <symbol id="svg-link" viewBox="0 0 24 24">
+  <title>Link</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-link">
+    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+  </svg>
+</symbol>
+
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+  <title>Menu</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-menu">
+    <line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line>
+  </svg>
+</symbol>
+
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+  <title>Expand</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-chevron-right">
+    <polyline points="9 18 15 12 9 6"></polyline>
+  </svg>
+</symbol>
+
+  <!-- Feather. MIT License: https://github.com/feathericons/feather/blob/master/LICENSE -->
+<symbol id="svg-external-link" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-external-link">
+  <title id="svg-external-link-title">(external link)</title>
+  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line>
+</symbol>
+
+  
+    <symbol id="svg-doc" viewBox="0 0 24 24">
+  <title>Document</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-file">
+    <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline>
+  </svg>
+</symbol>
+
+    <symbol id="svg-search" viewBox="0 0 24 24">
+  <title>Search</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-search">
+    <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+  </svg>
+</symbol>
+
+  
+  
+    <!-- Bootstrap Icons. MIT License: https://github.com/twbs/icons/blob/main/LICENSE.md -->
+<symbol id="svg-copy" viewBox="0 0 16 16">
+  <title>Copy</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard" viewBox="0 0 16 16">
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1h1a1 1 0 0 1 1 1V14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1h1v-1z"/>
+    <path d="M9.5 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3zm-3-1A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3z"/>
+  </svg>
+</symbol>
+<symbol id="svg-copied" viewBox="0 0 16 16">
+  <title>Copied</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard-check-fill" viewBox="0 0 16 16">
+    <path d="M6.5 0A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3Zm3 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3Z"/>
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1A2.5 2.5 0 0 1 9.5 5h-3A2.5 2.5 0 0 1 4 2.5v-1Zm6.854 7.354-3 3a.5.5 0 0 1-.708 0l-1.5-1.5a.5.5 0 0 1 .708-.708L7.5 10.793l2.646-2.647a.5.5 0 0 1 .708.708Z"/>
+  </svg>
+</symbol>
+
+  
+</svg>
+
+  
+    <header class="side-bar">
+  <div class="site-header">
+    <a href="../../index.html" class="site-title lh-tight">
+  <div class="site-logo" role="img" aria-label="Claricle PostScript Language Guide"></div>
+
+</a>
+    <button id="menu-button" class="site-button btn-reset" aria-label="Menu" aria-expanded="false">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-menu"></use></svg>
+    </button>
+  </div>
+
+  <nav aria-label="Main" id="site-nav" class="site-nav">
+  
+  
+    <ul class="nav-list"><li class="nav-list-item"><a href="../../index.html" class="nav-list-link">Home</a></li><li class="nav-list-item"><a href="../../introduction/index.html" class="nav-list-link">Introduction</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Language Syntax submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../syntax/index.html" class="nav-list-link">Language Syntax</a><ul class="nav-list"><li class="nav-list-item"><a href="../../syntax/objects/index.html" class="nav-list-link">Objects</a></li><li class="nav-list-item"><a href="../../syntax/tokens/index.html" class="nav-list-link">Tokens</a></li><li class="nav-list-item"><a href="../../syntax/operators/index.html" class="nav-list-link">Operators</a></li><li class="nav-list-item"><a href="../../syntax/procedures/index.html" class="nav-list-link">Procedures</a></li><li class="nav-list-item"><a href="../../syntax/arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../../syntax/dictionaries/index.html" class="nav-list-link">Dictionaries</a></li><li class="nav-list-item"><a href="../../syntax/strings/index.html" class="nav-list-link">Strings</a></li><li class="nav-list-item"><a href="../../syntax/data-types/index.html" class="nav-list-link">Data Types</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="PostScript Levels submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../levels/index.html" class="nav-list-link">PostScript Levels</a><ul class="nav-list"><li class="nav-list-item"><a href="../../levels/level-1/index.html" class="nav-list-link">PostScript Level 1</a></li><li class="nav-list-item"><a href="../../levels/level-2/index.html" class="nav-list-link">PostScript Level 2</a></li><li class="nav-list-item"><a href="../../levels/level-3/index.html" class="nav-list-link">PostScript Level 3</a></li><li class="nav-list-item"><a href="../../levels/comparison/index.html" class="nav-list-link">Version Comparison</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Usage Guides submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../usage/index.html" class="nav-list-link">Usage Guides</a><ul class="nav-list"><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Basic Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../usage/basic/index.html" class="nav-list-link">Basic Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../../usage/basic/stack-operations/index.html" class="nav-list-link">Stack Operations</a></li><li class="nav-list-item"><a href="../../usage/basic/coordinate-systems/index.html" class="nav-list-link">Coordinate Systems</a></li><li class="nav-list-item"><a href="../../usage/basic/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../usage/basic/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../usage/basic/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../usage/basic/arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../../usage/basic/composite-objects/index.html" class="nav-list-link">Composite Objects</a></li><li class="nav-list-item"><a href="../../usage/basic/procedures/index.html" class="nav-list-link">Procedures</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Advanced Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../usage/advanced/index.html" class="nav-list-link">Advanced Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../../usage/advanced/fonts-text/index.html" class="nav-list-link">Fonts and Text</a></li><li class="nav-list-item"><a href="../../usage/advanced/color-spaces/index.html" class="nav-list-link">Color Spaces</a></li><li class="nav-list-item"><a href="../../usage/advanced/patterns/index.html" class="nav-list-link">Patterns</a></li><li class="nav-list-item"><a href="../../usage/advanced/forms/index.html" class="nav-list-link">Forms</a></li><li class="nav-list-item"><a href="../../usage/advanced/images/index.html" class="nav-list-link">Images</a></li><li class="nav-list-item"><a href="../../usage/advanced/device-control/index.html" class="nav-list-link">Device Control</a></li><li class="nav-list-item"><a href="../../usage/advanced/file-operations/index.html" class="nav-list-link">File Operations</a></li><li class="nav-list-item"><a href="../../usage/advanced/error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../../usage/advanced/resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><a href="../../usage/debugging/index.html" class="nav-list-link">Debugging</a></li><li class="nav-list-item"><a href="../../usage/error-handling/index.html" class="nav-list-link">Error Handling</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Commands submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../commands/index.html" class="nav-list-link">Commands</a><ul class="nav-list"><li class="nav-list-item"><a href="../../commands/stack-manipulation/index.html" class="nav-list-link">Stack Manipulation</a></li><li class="nav-list-item"><a href="../../commands/arithmetic-math/index.html" class="nav-list-link">Arithmetic and Math</a></li><li class="nav-list-item"><a href="../../commands/array-string/index.html" class="nav-list-link">Array and String Operations</a></li><li class="nav-list-item"><a href="../../commands/dictionary/index.html" class="nav-list-link">Dictionary Operations</a></li><li class="nav-list-item"><a href="../../commands/relational-boolean/index.html" class="nav-list-link">Relational and Boolean</a></li><li class="nav-list-item"><a href="../../commands/control-flow/index.html" class="nav-list-link">Control Flow</a></li><li class="nav-list-item"><a href="../../commands/vm/index.html" class="nav-list-link">Virtual Memory</a></li><li class="nav-list-item"><a href="../../commands/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../commands/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../commands/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../commands/font-text/index.html" class="nav-list-link">Font and Text</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Command Reference submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../commands/references/index.html" class="nav-list-link">Command Reference</a><ul class="nav-list"><li class="nav-list-item"><a href="../../commands/references/add/index.html" class="nav-list-link">add</a></li><li class="nav-list-item"><a href="../../commands/references/array/index.html" class="nav-list-link">array</a></li><li class="nav-list-item"><a href="../../commands/references/dict/index.html" class="nav-list-link">dict</a></li><li class="nav-list-item"><a href="../../commands/references/eq/index.html" class="nav-list-link">eq</a></li><li class="nav-list-item"><a href="../../commands/references/fill/index.html" class="nav-list-link">fill</a></li><li class="nav-list-item"><a href="../../commands/references/findfont/index.html" class="nav-list-link">findfont</a></li><li class="nav-list-item"><a href="../../commands/references/gsave/index.html" class="nav-list-link">gsave</a></li><li class="nav-list-item"><a href="../../commands/references/if/index.html" class="nav-list-link">if</a></li><li class="nav-list-item"><a href="../../commands/references/moveto/index.html" class="nav-list-link">moveto</a></li><li class="nav-list-item"><a href="../../commands/references/pop/index.html" class="nav-list-link">pop</a></li><li class="nav-list-item"><a href="../../commands/references/showpage/index.html" class="nav-list-link">showpage</a></li><li class="nav-list-item"><a href="../../commands/references/translate/index.html" class="nav-list-link">translate</a></li><li class="nav-list-item"><a href="../../commands/references/begin/index.html" class="nav-list-link">begin</a></li><li class="nav-list-item"><a href="../../commands/references/brackets/index.html" class="nav-list-link">`[` ... `]` (Array Brackets)</a></li><li class="nav-list-item"><a href="../../commands/references/copypage/index.html" class="nav-list-link">copypage</a></li><li class="nav-list-item"><a href="../../commands/references/eofill/index.html" class="nav-list-link">eofill</a></li><li class="nav-list-item"><a href="../../commands/references/exch/index.html" class="nav-list-link">exch</a></li><li class="nav-list-item"><a href="../../commands/references/grestore/index.html" class="nav-list-link">grestore</a></li><li class="nav-list-item"><a href="../../commands/references/ifelse/index.html" class="nav-list-link">ifelse</a></li><li class="nav-list-item"><a href="../../commands/references/ne/index.html" class="nav-list-link">ne</a></li><li class="nav-list-item"><a href="../../commands/references/rmoveto/index.html" class="nav-list-link">rmoveto</a></li><li class="nav-list-item"><a href="../../commands/references/scale/index.html" class="nav-list-link">scale</a></li><li class="nav-list-item"><a href="../../commands/references/scalefont/index.html" class="nav-list-link">scalefont</a></li><li class="nav-list-item"><a href="../../commands/references/sethsbcolor/index.html" class="nav-list-link">sethsbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/sub/index.html" class="nav-list-link">sub</a></li><li class="nav-list-item"><a href="../../commands/references/dup/index.html" class="nav-list-link">dup</a></li><li class="nav-list-item"><a href="../../commands/references/end/index.html" class="nav-list-link">end</a></li><li class="nav-list-item"><a href="../../commands/references/for/index.html" class="nav-list-link">for</a></li><li class="nav-list-item"><a href="../../commands/references/ge/index.html" class="nav-list-link">ge</a></li><li class="nav-list-item"><a href="../../commands/references/lineto/index.html" class="nav-list-link">lineto</a></li><li class="nav-list-item"><a href="../../commands/references/makefont/index.html" class="nav-list-link">makefont</a></li><li class="nav-list-item"><a href="../../commands/references/mul/index.html" class="nav-list-link">mul</a></li><li class="nav-list-item"><a href="../../commands/references/nulldevice/index.html" class="nav-list-link">nulldevice</a></li><li class="nav-list-item"><a href="../../commands/references/rotate/index.html" class="nav-list-link">rotate</a></li><li class="nav-list-item"><a href="../../commands/references/setgray/index.html" class="nav-list-link">setgray</a></li><li class="nav-list-item"><a href="../../commands/references/ufill/index.html" class="nav-list-link">ufill</a></li><li class="nav-list-item"><a href="../../commands/references/aload/index.html" class="nav-list-link">aload</a></li><li class="nav-list-item"><a href="../../commands/references/concat/index.html" class="nav-list-link">concat</a></li><li class="nav-list-item"><a href="../../commands/references/copy/index.html" class="nav-list-link">copy</a></li><li class="nav-list-item"><a href="../../commands/references/def/index.html" class="nav-list-link">def</a></li><li class="nav-list-item"><a href="../../commands/references/div/index.html" class="nav-list-link">div</a></li><li class="nav-list-item"><a href="../../commands/references/gt/index.html" class="nav-list-link">gt</a></li><li class="nav-list-item"><a href="../../commands/references/repeat/index.html" class="nav-list-link">repeat</a></li><li class="nav-list-item"><a href="../../commands/references/rlineto/index.html" class="nav-list-link">rlineto</a></li><li class="nav-list-item"><a href="../../commands/references/setfont/index.html" class="nav-list-link">setfont</a></li><li class="nav-list-item"><a href="../../commands/references/setlinewidth/index.html" class="nav-list-link">setlinewidth</a></li><li class="nav-list-item"><a href="../../commands/references/ueofill/index.html" class="nav-list-link">ueofill</a></li><li class="nav-list-item"><a href="../../commands/references/astore/index.html" class="nav-list-link">astore</a></li><li class="nav-list-item"><a href="../../commands/references/currentfont/index.html" class="nav-list-link">currentfont</a></li><li class="nav-list-item"><a href="../../commands/references/curveto/index.html" class="nav-list-link">curveto</a></li><li class="nav-list-item"><a href="../../commands/references/idiv/index.html" class="nav-list-link">idiv</a></li><li class="nav-list-item"><a href="../../commands/references/le/index.html" class="nav-list-link">le</a></li><li class="nav-list-item"><a href="../../commands/references/load/index.html" class="nav-list-link">load</a></li><li class="nav-list-item"><a href="../../commands/references/loop/index.html" class="nav-list-link">loop</a></li><li class="nav-list-item"><a href="../../commands/references/matrix/index.html" class="nav-list-link">matrix</a></li><li class="nav-list-item"><a href="../../commands/references/psindex/index.html" class="nav-list-link">index</a></li><li class="nav-list-item"><a href="../../commands/references/setrgbcolor/index.html" class="nav-list-link">setrgbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/stroke/index.html" class="nav-list-link">stroke</a></li><li class="nav-list-item"><a href="../../commands/references/definefont/index.html" class="nav-list-link">definefont</a></li><li class="nav-list-item"><a href="../../commands/references/exit/index.html" class="nav-list-link">exit</a></li><li class="nav-list-item"><a href="../../commands/references/get/index.html" class="nav-list-link">get</a></li><li class="nav-list-item"><a href="../../commands/references/identmatrix/index.html" class="nav-list-link">identmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/lt/index.html" class="nav-list-link">lt</a></li><li class="nav-list-item"><a href="../../commands/references/mod/index.html" class="nav-list-link">mod</a></li><li class="nav-list-item"><a href="../../commands/references/rcurveto/index.html" class="nav-list-link">rcurveto</a></li><li class="nav-list-item"><a href="../../commands/references/roll/index.html" class="nav-list-link">roll</a></li><li class="nav-list-item"><a href="../../commands/references/setlinecap/index.html" class="nav-list-link">setlinecap</a></li><li class="nav-list-item"><a href="../../commands/references/store/index.html" class="nav-list-link">store</a></li><li class="nav-list-item"><a href="../../commands/references/strokepath/index.html" class="nav-list-link">strokepath</a></li><li class="nav-list-item"><a href="../../commands/references/abs/index.html" class="nav-list-link">abs</a></li><li class="nav-list-item"><a href="../../commands/references/and/index.html" class="nav-list-link">and</a></li><li class="nav-list-item"><a href="../../commands/references/arc/index.html" class="nav-list-link">arc</a></li><li class="nav-list-item"><a href="../../commands/references/count/index.html" class="nav-list-link">count</a></li><li class="nav-list-item"><a href="../../commands/references/defaultmatrix/index.html" class="nav-list-link">defaultmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/known/index.html" class="nav-list-link">known</a></li><li class="nav-list-item"><a href="../../commands/references/put/index.html" class="nav-list-link">put</a></li><li class="nav-list-item"><a href="../../commands/references/setlinejoin/index.html" class="nav-list-link">setlinejoin</a></li><li class="nav-list-item"><a href="../../commands/references/stop/index.html" class="nav-list-link">stop</a></li><li class="nav-list-item"><a href="../../commands/references/undefinefont/index.html" class="nav-list-link">undefinefont</a></li><li class="nav-list-item"><a href="../../commands/references/ustroke/index.html" class="nav-list-link">ustroke</a></li><li class="nav-list-item"><a href="../../commands/references/arcn/index.html" class="nav-list-link">arcn</a></li><li class="nav-list-item"><a href="../../commands/references/clear/index.html" class="nav-list-link">clear</a></li><li class="nav-list-item"><a href="../../commands/references/currentmatrix/index.html" class="nav-list-link">currentmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/length/index.html" class="nav-list-link">length</a></li><li class="nav-list-item"><a href="../../commands/references/neg/index.html" class="nav-list-link">neg</a></li><li class="nav-list-item"><a href="../../commands/references/or/index.html" class="nav-list-link">or</a></li><li class="nav-list-item"><a href="../../commands/references/setcmykcolor/index.html" class="nav-list-link">setcmykcolor</a></li><li class="nav-list-item"><a href="../../commands/references/show/index.html" class="nav-list-link">show</a></li><li class="nav-list-item"><a href="../../commands/references/stopped/index.html" class="nav-list-link">stopped</a></li><li class="nav-list-item"><a href="../../commands/references/ustrokepath/index.html" class="nav-list-link">ustrokepath</a></li><li class="nav-list-item"><a href="../../commands/references/where/index.html" class="nav-list-link">where</a></li><li class="nav-list-item"><a href="../../commands/references/arct/index.html" class="nav-list-link">arct</a></li><li class="nav-list-item"><a href="../../commands/references/ashow/index.html" class="nav-list-link">ashow</a></li><li class="nav-list-item"><a href="../../commands/references/ceiling/index.html" class="nav-list-link">ceiling</a></li><li class="nav-list-item"><a href="../../commands/references/clip/index.html" class="nav-list-link">clip</a></li><li class="nav-list-item"><a href="../../commands/references/getinterval/index.html" class="nav-list-link">getinterval</a></li><li class="nav-list-item"><a href="../../commands/references/grestoreall/index.html" class="nav-list-link">grestoreall</a></li><li class="nav-list-item"><a href="../../commands/references/mark/index.html" class="nav-list-link">mark</a></li><li class="nav-list-item"><a href="../../commands/references/quit/index.html" class="nav-list-link">quit</a></li><li class="nav-list-item"><a href="../../commands/references/setmatrix/index.html" class="nav-list-link">setmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/undef/index.html" class="nav-list-link">undef</a></li><li class="nav-list-item"><a href="../../commands/references/xor/index.html" class="nav-list-link">xor</a></li><li class="nav-list-item"><a href="../../commands/references/arcto/index.html" class="nav-list-link">arcto</a></li><li class="nav-list-item"><a href="../../commands/references/cleartomark/index.html" class="nav-list-link">cleartomark</a></li><li class="nav-list-item"><a href="../../commands/references/currentdict/index.html" class="nav-list-link">currentdict</a></li><li class="nav-list-item"><a href="../../commands/references/eoclip/index.html" class="nav-list-link">eoclip</a></li><li class="nav-list-item"><a href="../../commands/references/exec/index.html" class="nav-list-link">exec</a></li><li class="nav-list-item"><a href="../../commands/references/floor/index.html" class="nav-list-link">floor</a></li><li class="nav-list-item"><a href="../../commands/references/gstate/index.html" class="nav-list-link">gstate</a></li><li class="nav-list-item"><a href="../../commands/references/initmatrix/index.html" class="nav-list-link">initmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/not/index.html" class="nav-list-link">not</a></li><li class="nav-list-item"><a href="../../commands/references/putinterval/index.html" class="nav-list-link">putinterval</a></li><li class="nav-list-item"><a href="../../commands/references/widthshow/index.html" class="nav-list-link">widthshow</a></li><li class="nav-list-item"><a href="../../commands/references/awidthshow/index.html" class="nav-list-link">awidthshow</a></li><li class="nav-list-item"><a href="../../commands/references/clippath/index.html" class="nav-list-link">clippath</a></li><li class="nav-list-item"><a href="../../commands/references/closepath/index.html" class="nav-list-link">closepath</a></li><li class="nav-list-item"><a href="../../commands/references/concatmatrix/index.html" class="nav-list-link">concatmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/countdictstack/index.html" class="nav-list-link">countdictstack</a></li><li class="nav-list-item"><a href="../../commands/references/counttomark/index.html" class="nav-list-link">counttomark</a></li><li class="nav-list-item"><a href="../../commands/references/forall/index.html" class="nav-list-link">forall</a></li><li class="nav-list-item"><a href="../../commands/references/round/index.html" class="nav-list-link">round</a></li><li class="nav-list-item"><a href="../../commands/references/setgstate/index.html" class="nav-list-link">setgstate</a></li><li class="nav-list-item"><a href="../../commands/references/true/index.html" class="nav-list-link">true</a></li><li class="nav-list-item"><a href="../../commands/references/currentgstate/index.html" class="nav-list-link">currentgstate</a></li><li class="nav-list-item"><a href="../../commands/references/dictstack/index.html" class="nav-list-link">dictstack</a></li><li class="nav-list-item"><a href="../../commands/references/false/index.html" class="nav-list-link">false</a></li><li class="nav-list-item"><a href="../../commands/references/invertmatrix/index.html" class="nav-list-link">invertmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/kshow/index.html" class="nav-list-link">kshow</a></li><li class="nav-list-item"><a href="../../commands/references/newpath/index.html" class="nav-list-link">newpath</a></li><li class="nav-list-item"><a href="../../commands/references/packedarray/index.html" class="nav-list-link">packedarray</a></li><li class="nav-list-item"><a href="../../commands/references/rectfill/index.html" class="nav-list-link">rectfill</a></li><li class="nav-list-item"><a href="../../commands/references/truncate/index.html" class="nav-list-link">truncate</a></li><li class="nav-list-item"><a href="../../commands/references/cshow/index.html" class="nav-list-link">cshow</a></li><li class="nav-list-item"><a href="../../commands/references/currentpoint/index.html" class="nav-list-link">currentpoint</a></li><li class="nav-list-item"><a href="../../commands/references/maxlength/index.html" class="nav-list-link">maxlength</a></li><li class="nav-list-item"><a href="../../commands/references/rectstroke/index.html" class="nav-list-link">rectstroke</a></li><li class="nav-list-item"><a href="../../commands/references/setdash/index.html" class="nav-list-link">setdash</a></li><li class="nav-list-item"><a href="../../commands/references/sqrt/index.html" class="nav-list-link">sqrt</a></li><li class="nav-list-item"><a href="../../commands/references/string/index.html" class="nav-list-link">string</a></li><li class="nav-list-item"><a href="../../commands/references/transform/index.html" class="nav-list-link">transform</a></li><li class="nav-list-item"><a href="../../commands/references/anchorsearch/index.html" class="nav-list-link">anchorsearch</a></li><li class="nav-list-item"><a href="../../commands/references/currentdash/index.html" class="nav-list-link">currentdash</a></li><li class="nav-list-item"><a href="../../commands/references/exp/index.html" class="nav-list-link">exp</a></li><li class="nav-list-item"><a href="../../commands/references/itransform/index.html" class="nav-list-link">itransform</a></li><li class="nav-list-item"><a href="../../commands/references/rectclip/index.html" class="nav-list-link">rectclip</a></li><li class="nav-list-item"><a href="../../commands/references/stringwidth/index.html" class="nav-list-link">stringwidth</a></li><li class="nav-list-item"><a href="../../commands/references/xyshow/index.html" class="nav-list-link">xyshow</a></li><li class="nav-list-item"><a href="../../commands/references/charpath/index.html" class="nav-list-link">charpath</a></li><li class="nav-list-item"><a href="../../commands/references/dtransform/index.html" class="nav-list-link">dtransform</a></li><li class="nav-list-item"><a href="../../commands/references/ln/index.html" class="nav-list-link">ln</a></li><li class="nav-list-item"><a href="../../commands/references/search/index.html" class="nav-list-link">search</a></li><li class="nav-list-item"><a href="../../commands/references/setmiterlimit/index.html" class="nav-list-link">setmiterlimit</a></li><li class="nav-list-item"><a href="../../commands/references/currentlinewidth/index.html" class="nav-list-link">currentlinewidth</a></li><li class="nav-list-item"><a href="../../commands/references/idtransform/index.html" class="nav-list-link">idtransform</a></li><li class="nav-list-item"><a href="../../commands/references/log/index.html" class="nav-list-link">log</a></li><li class="nav-list-item"><a href="../../commands/references/token/index.html" class="nav-list-link">token</a></li><li class="nav-list-item"><a href="../../commands/references/currentlinecap/index.html" class="nav-list-link">currentlinecap</a></li><li class="nav-list-item"><a href="../../commands/references/cvs/index.html" class="nav-list-link">cvs</a></li><li class="nav-list-item"><a href="../../commands/references/sin/index.html" class="nav-list-link">sin</a></li><li class="nav-list-item"><a href="../../commands/references/cos/index.html" class="nav-list-link">cos</a></li><li class="nav-list-item"><a href="../../commands/references/currentlinejoin/index.html" class="nav-list-link">currentlinejoin</a></li><li class="nav-list-item"><a href="../../commands/references/cvn/index.html" class="nav-list-link">cvn</a></li><li class="nav-list-item"><a href="../../commands/references/atan/index.html" class="nav-list-link">atan</a></li><li class="nav-list-item"><a href="../../commands/references/currentmiterlimit/index.html" class="nav-list-link">currentmiterlimit</a></li><li class="nav-list-item"><a href="../../commands/references/cvi/index.html" class="nav-list-link">cvi</a></li><li class="nav-list-item"><a href="../../commands/references/bitshift/index.html" class="nav-list-link">bitshift</a></li><li class="nav-list-item"><a href="../../commands/references/currentgray/index.html" class="nav-list-link">currentgray</a></li><li class="nav-list-item"><a href="../../commands/references/cvr/index.html" class="nav-list-link">cvr</a></li><li class="nav-list-item"><a href="../../commands/references/currentrgbcolor/index.html" class="nav-list-link">currentrgbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/cvlit/index.html" class="nav-list-link">cvlit</a></li><li class="nav-list-item"><a href="../../commands/references/rand/index.html" class="nav-list-link">rand</a></li><li class="nav-list-item"><a href="../../commands/references/currentcmykcolor/index.html" class="nav-list-link">currentcmykcolor</a></li><li class="nav-list-item"><a href="../../commands/references/cvx/index.html" class="nav-list-link">cvx</a></li><li class="nav-list-item"><a href="../../commands/references/srand/index.html" class="nav-list-link">srand</a></li><li class="nav-list-item"><a href="../../commands/references/currenthsbcolor/index.html" class="nav-list-link">currenthsbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/rrand/index.html" class="nav-list-link">rrand</a></li><li class="nav-list-item"><a href="../../commands/references/type/index.html" class="nav-list-link">type</a></li><li class="nav-list-item"><a href="../../commands/references/xcheck/index.html" class="nav-list-link">xcheck</a></li><li class="nav-list-item"><a href="../../commands/references/rcheck/index.html" class="nav-list-link">rcheck</a></li><li class="nav-list-item"><a href="../../commands/references/wcheck/index.html" class="nav-list-link">wcheck</a></li><li class="nav-list-item"><a href="../../commands/references/currentglobal/index.html" class="nav-list-link">currentglobal</a></li><li class="nav-list-item"><a href="../../commands/references/currentpagedevice/index.html" class="nav-list-link">currentpagedevice</a></li><li class="nav-list-item"><a href="../../commands/references/filter/index.html" class="nav-list-link">filter</a></li><li class="nav-list-item"><a href="../../commands/references/makepattern/index.html" class="nav-list-link">makepattern</a></li><li class="nav-list-item"><a href="../../commands/references/setblackgeneration/index.html" class="nav-list-link">setblackgeneration</a></li><li class="nav-list-item"><a href="../../commands/references/setcolor/index.html" class="nav-list-link">setcolor</a></li><li class="nav-list-item"><a href="../../commands/references/setcolorspace/index.html" class="nav-list-link">setcolorspace</a></li><li class="nav-list-item"><a href="../../commands/references/setglobal/index.html" class="nav-list-link">setglobal</a></li><li class="nav-list-item"><a href="../../commands/references/sethalftone/index.html" class="nav-list-link">sethalftone</a></li><li class="nav-list-item"><a href="../../commands/references/setpacking/index.html" class="nav-list-link">setpacking</a></li><li class="nav-list-item"><a href="../../commands/references/setpagedevice/index.html" class="nav-list-link">setpagedevice</a></li><li class="nav-list-item"><a href="../../commands/references/setpattern/index.html" class="nav-list-link">setpattern</a></li><li class="nav-list-item"><a href="../../commands/references/setsmoothness/index.html" class="nav-list-link">setsmoothness</a></li><li class="nav-list-item"><a href="../../commands/references/setundercolorremoval/index.html" class="nav-list-link">setundercolorremoval</a></li><li class="nav-list-item"><a href="../../commands/references/shfill/index.html" class="nav-list-link">shfill</a></li></ul></li><li class="nav-list-item"><a href="../../commands/color/index.html" class="nav-list-link">Color</a></li><li class="nav-list-item"><a href="../../commands/transformations/index.html" class="nav-list-link">Coordinate Transformations</a></li><li class="nav-list-item"><a href="../../commands/device-output/index.html" class="nav-list-link">Device Output</a></li><li class="nav-list-item"><a href="../../commands/error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../../commands/file-io/index.html" class="nav-list-link">File Io</a></li><li class="nav-list-item"><a href="../../commands/image/index.html" class="nav-list-link">Image</a></li><li class="nav-list-item"><a href="../../commands/resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Practical Examples submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../index.html" class="nav-list-link">Practical Examples</a><ul class="nav-list"><li class="nav-list-item"><a href="../hello-world/index.html" class="nav-list-link">Hello World</a></li><li class="nav-list-item"><a href="../drawing-shapes/index.html" class="nav-list-link">Drawing Shapes</a></li><li class="nav-list-item"><a href="../text-layout/index.html" class="nav-list-link">Text Layout</a></li><li class="nav-list-item"><a href="../color-gradients/index.html" class="nav-list-link">Color Gradients</a></li><li class="nav-list-item"><a href="index.html" class="nav-list-link">Image Manipulation</a></li><li class="nav-list-item"><a href="../pdf-generation/index.html" class="nav-list-link">PDF Generation</a></li></ul></li><li class="nav-list-item"><a href="../../glossary/index.html" class="nav-list-link">Glossary</a></li></ul>
+  
+</nav>
+
+
+<div class="d-md-block d-none site-footer">
+  
+  
+    This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+  
+  </div>
+</header>
+
+  
+  <div class="main" id="top">
+    <div id="main-header" class="main-header">
+  
+    
+
+<div class="search" role="search">
+  <div class="search-input-wrap">
+    <input type="text" id="search-input" class="search-input" tabindex="0" placeholder="Search Claricle PostScript Language Guide" autocomplete="off">
+    <label for="search-input" class="search-label">
+      <span class="sr-only">Search Claricle PostScript Language Guide</span>
+      <svg viewBox="0 0 24 24" class="search-icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+    </label>
+  </div>
+  <div id="search-results" class="search-results"></div>
+</div>
+
+  
+  
+  
+    <nav aria-label="Auxiliary" class="aux-nav">
+  <ul class="aux-nav-list">
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Source
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide/issues" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Report Issues
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://www.adobe.com/jp/print/postscript/pdfs/PLRM.pdf" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Adobe PostScript Language Reference Manual
+        </a>
+      </li>
+    
+  </ul>
+</nav>
+
+  
+</div>
+
+    <div class="main-content-wrap">
+      <nav aria-label="Breadcrumb" class="breadcrumb-nav">
+  <ol class="breadcrumb-nav-list">
+    <li class="breadcrumb-nav-list-item"><a href="../index.html">Practical Examples</a></li>
+    <li class="breadcrumb-nav-list-item"><span>Image Manipulation</span></li>
+  </ol>
+</nav>
+
+
+      <div id="main-content" class="main-content">
+        <main>
+          
+            <div id="toc" class="toc">
+<div id="toctitle">Table of Contents</div>
+<ul class="sectlevel1">
+<li><a href="index.html#image-manipulation">1. Image Manipulation</a>
+<ul class="sectlevel2">
+<li><a href="index.html#introduction">1.1. Introduction</a></li>
+<li><a href="index.html#basic-image-display">1.2. Basic Image Display</a>
+<ul class="sectlevel3">
+<li><a href="index.html#code">1.2.1. Code</a></li>
+<li><a href="index.html#expected-output">1.2.2. Expected Output</a></li>
+<li><a href="index.html#image-format-basics">1.2.3. Image Format Basics</a></li>
+</ul>
+</li>
+<li><a href="index.html#image-transformations">1.3. Image Transformations</a>
+<ul class="sectlevel3">
+<li><a href="index.html#code-2">1.3.1. Code</a></li>
+<li><a href="index.html#expected-output-2">1.3.2. Expected Output</a></li>
+<li><a href="index.html#transformation-order">1.3.3. Transformation Order</a></li>
+</ul>
+</li>
+<li><a href="index.html#image-clipping-and-masking">1.4. Image Clipping and Masking</a>
+<ul class="sectlevel3">
+<li><a href="index.html#code-3">1.4.1. Code</a></li>
+<li><a href="index.html#expected-output-3">1.4.2. Expected Output</a></li>
+<li><a href="index.html#masking-types">1.4.3. Masking Types</a></li>
+</ul>
+</li>
+<li><a href="index.html#image-filters-and-effects">1.5. Image Filters and Effects</a>
+<ul class="sectlevel3">
+<li><a href="index.html#code-4">1.5.1. Code</a></li>
+<li><a href="index.html#expected-output-4">1.5.2. Expected Output</a></li>
+<li><a href="index.html#effect-techniques">1.5.3. Effect Techniques</a></li>
+</ul>
+</li>
+<li><a href="index.html#combining-images-with-graphics">1.6. Combining Images with Graphics</a>
+<ul class="sectlevel3">
+<li><a href="index.html#code-5">1.6.1. Code</a></li>
+<li><a href="index.html#expected-output-5">1.6.2. Expected Output</a></li>
+<li><a href="index.html#integration-techniques">1.6.3. Integration Techniques</a></li>
+</ul>
+</li>
+<li><a href="index.html#performance-optimization">1.7. Performance Optimization</a>
+<ul class="sectlevel3">
+<li><a href="index.html#code-6">1.7.1. Code</a></li>
+<li><a href="index.html#optimization-strategies">1.7.2. Optimization Strategies</a></li>
+</ul>
+</li>
+<li><a href="index.html#troubleshooting">1.8. Troubleshooting</a>
+<ul class="sectlevel3">
+<li><a href="index.html#common-issues">1.8.1. Common Issues</a></li>
+</ul>
+</li>
+<li><a href="index.html#performance-tips">1.9. Performance Tips</a></li>
+<li><a href="index.html#see-also">1.10. See Also</a></li>
+</ul>
+</li>
+</ul>
+</div>
+<div class="sect1">
+<h2 id="image-manipulation">
+  
+  
+    <a href="index.html#image-manipulation" class="anchor-heading" aria-labelledby="image-manipulation"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#image-manipulation"></a>1. Image Manipulation
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="paragraph">
+<p>Working with raster images in PostScript: embedding, transforming, and applying effects.</p>
+</div>
+<div class="sect2">
+<h3 id="introduction">
+  
+  
+    <a href="index.html#introduction" class="anchor-heading" aria-labelledby="introduction"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#introduction"></a>1.1. Introduction
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>PostScript can incorporate raster images alongside vector graphics. This guide covers image embedding formats, transformations, masking, and image processing techniques. PostScript supports various image types including grayscale, RGB, and indexed color.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="basic-image-display">
+  
+  
+    <a href="index.html#basic-image-display" class="anchor-heading" aria-labelledby="basic-image-display"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#basic-image-display"></a>1.2. Basic Image Display
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Displaying a simple bitmap image using the image operator.</p>
+</div>
+<div class="sect3">
+<h4 id="code">
+  
+  
+    <a href="index.html#code" class="anchor-heading" aria-labelledby="code"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#code"></a>1.2.1. Code
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="cp">%!PS-Adobe-3.0</span>
+
+<span class="c1">% Simple 8x8 grayscale image</span>
+<span class="nv">/imagedata</span> <span class="p">&lt;</span>                            <span class="c1">% Hexadecimal image data </span><i class="conum" data-value="1"></i><b>(1)</b>
+  <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span>
+  <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span>
+  <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span>
+  <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span>
+  <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span>
+  <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span>
+  <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span>
+  <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span>
+<span class="p">&gt;</span> <span class="nb">def</span>
+
+<span class="c1">% Position and scale</span>
+<span class="mf">100</span> <span class="mf">650</span> <span class="nb">translate</span>                       <span class="c1">% Position the image </span><i class="conum" data-value="2"></i><b>(2)</b>
+<span class="mf">80</span> <span class="mf">80</span> <span class="nb">scale</span>                             <span class="c1">% Scale to 80x80 points </span><i class="conum" data-value="3"></i><b>(3)</b>
+
+<span class="c1">% Display image</span>
+<span class="mf">8</span> <span class="mf">8</span>                                     <span class="c1">% Width and height in pixels </span><i class="conum" data-value="4"></i><b>(4)</b>
+<span class="mf">8</span>                                       <span class="c1">% Bits per component </span><i class="conum" data-value="5"></i><b>(5)</b>
+<span class="p">[</span><span class="mf">8</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-8</span> <span class="mf">0</span> <span class="mf">8</span><span class="p">]</span>                          <span class="c1">% Transformation matrix </span><i class="conum" data-value="6"></i><b>(6)</b>
+<span class="p">{</span><span class="nf">imagedata</span><span class="p">}</span>                             <span class="c1">% Data source procedure </span><i class="conum" data-value="7"></i><b>(7)</b>
+<span class="nf">image</span>                                   <span class="c1">% Render the image </span><i class="conum" data-value="8"></i><b>(8)</b>
+
+<span class="c1">% Larger example with pattern</span>
+<span class="nb">gsave</span>
+  <span class="mf">200</span> <span class="mf">650</span> <span class="nb">translate</span>
+  <span class="mf">120</span> <span class="mf">120</span> <span class="nb">scale</span>
+
+  <span class="c1">% Create 16x16 checkerboard pattern</span>
+  <span class="mf">16</span> <span class="mf">16</span> <span class="mf">8</span>
+  <span class="p">[</span><span class="mf">16</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-16</span> <span class="mf">0</span> <span class="mf">16</span><span class="p">]</span>
+  <span class="p">{</span>
+    <span class="p">&lt;</span>
+      <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span>
+      <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span>
+      <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span>
+      <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span>
+      <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span>
+      <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span>
+      <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span>
+      <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span>
+      <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span>
+      <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span>
+      <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span>
+      <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span>
+      <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span>
+      <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span>
+      <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span>
+      <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span>
+    <span class="p">&gt;</span>
+  <span class="p">}</span>
+  <span class="nf">image</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% RGB color image (small 4x4)</span>
+<span class="nb">gsave</span>
+  <span class="mf">400</span> <span class="mf">650</span> <span class="nb">translate</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">scale</span>
+
+  <span class="mf">4</span> <span class="mf">4</span> <span class="mf">8</span>                                 <span class="c1">% 4x4 pixels, 8 bits per component</span>
+  <span class="p">[</span><span class="mf">4</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-4</span> <span class="mf">0</span> <span class="mf">4</span><span class="p">]</span>
+  <span class="p">{</span>
+    <span class="p">&lt;</span>
+      <span class="nf">FF0000</span> <span class="nf">00FF00</span> <span class="nf">0000FF</span> <span class="nf">FFFF00</span>        <span class="c1">% Red, Green, Blue, Yellow </span><i class="conum" data-value="9"></i><b>(9)</b>
+      <span class="nf">00FFFF</span> <span class="nf">FF00FF</span> <span class="mf">808080</span> <span class="nf">FFFFFF</span>        <span class="c1">% Cyan, Magenta, Gray, White</span>
+      <span class="mf">000000</span> <span class="nf">FF8000</span> <span class="nf">8000FF</span> <span class="nf">00FF80</span>        <span class="c1">% Black, Orange, Purple, Lime</span>
+      <span class="nf">FF0080</span> <span class="nf">0080FF</span> <span class="nf">80FF00</span> <span class="nf">8080FF</span>        <span class="c1">% Pink, Sky, Yellow-green, Lavender</span>
+    <span class="p">&gt;</span>
+  <span class="p">}</span>
+  <span class="kc">false</span> <span class="mf">3</span>                               <span class="c1">% RGB image (3 components) </span><i class="conum" data-value="10"></i><b>(10)</b>
+  <span class="nf">colorimage</span>                            <span class="c1">% Render color image </span><i class="conum" data-value="11"></i><b>(11)</b>
+<span class="nb">grestore</span>
+
+<span class="err">showpage</span></code></pre>
+</div>
+</div>
+<div class="colist arabic">
+<div class="table-wrapper"><table>
+<tr>
+<td><i class="conum" data-value="1"></i><b>1</b></td>
+<td>Image data in hexadecimal format (00=black, FF=white)</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="2"></i><b>2</b></td>
+<td>Use <a href="../../commands/references/translate/index.html"><code>translate</code></a> to position image</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="3"></i><b>3</b></td>
+<td>Use <a href="../../commands/references/scale/index.html"><code>scale</code></a> to size image in points</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="4"></i><b>4</b></td>
+<td>Image dimensions in pixels (width height)</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="5"></i><b>5</b></td>
+<td>Bits per color component (typically 8 for 256 levels)</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="6"></i><b>6</b></td>
+<td>Image transformation matrix [a b c d tx ty]</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="7"></i><b>7</b></td>
+<td>Procedure that returns image data when called</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="8"></i><b>8</b></td>
+<td>Use <code>image</code> operator to render grayscale image</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="9"></i><b>9</b></td>
+<td>RGB data: each pixel is 3 bytes (RRGGBB in hex)</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="10"></i><b>10</b></td>
+<td><code>false</code> = RGB (not CMYK), <code>3</code> = 3 components</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="11"></i><b>11</b></td>
+<td>Use <code>colorimage</code> for RGB/CMYK images</td>
+</tr>
+</table></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="expected-output">
+  
+  
+    <a href="index.html#expected-output" class="anchor-heading" aria-labelledby="expected-output"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#expected-output"></a>1.2.2. Expected Output
+  
+  
+</h4>
+    
+<div class="ulist">
+<ul>
+<li>
+<p>8×8 grayscale image scaled to 80×80 points (smiley face pattern)</p>
+</li>
+<li>
+<p>16×16 checkerboard pattern scaled to 120×120 points</p>
+</li>
+<li>
+<p>4×4 RGB color image scaled to 100×100 points</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="image-format-basics">
+  
+  
+    <a href="index.html#image-format-basics" class="anchor-heading" aria-labelledby="image-format-basics"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#image-format-basics"></a>1.2.3. Image Format Basics
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p><strong>Grayscale image</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Use <code>image</code> operator</p>
+</li>
+<li>
+<p>Each pixel is 1 byte (00-FF)</p>
+</li>
+<li>
+<p>8 bits per sample is most common</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>RGB color image</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Use <code>colorimage</code> operator</p>
+</li>
+<li>
+<p>Each pixel is 3 bytes (RGB)</p>
+</li>
+<li>
+<p>Specify <code>false 3</code> for RGB mode</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Transformation matrix</strong> <code>[a b c d tx ty]</code>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Maps unit square to image space</p>
+</li>
+<li>
+<p>Typically <code>[width 0 0 -height 0 height]</code></p>
+</li>
+<li>
+<p>Negative height flips Y-axis (images are top-down)</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="image-transformations">
+  
+  
+    <a href="index.html#image-transformations" class="anchor-heading" aria-labelledby="image-transformations"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#image-transformations"></a>1.3. Image Transformations
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Scaling, rotating, and skewing images using CTM.</p>
+</div>
+<div class="sect3">
+<h4 id="code-2">
+  
+  
+    <a href="index.html#code-2" class="anchor-heading" aria-labelledby="code-2"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#code-2"></a>1.3.1. Code
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="cp">%!PS-Adobe-3.0</span>
+
+<span class="c1">% Define a simple test image (8x8 gradient)</span>
+<span class="nv">/testimage</span> <span class="p">{</span>
+  <span class="mf">8</span> <span class="mf">8</span> <span class="mf">8</span>
+  <span class="p">[</span><span class="mf">8</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-8</span> <span class="mf">0</span> <span class="mf">8</span><span class="p">]</span>
+  <span class="p">{</span>
+    <span class="p">&lt;</span>
+      <span class="mf">00</span> <span class="mf">20</span> <span class="mf">40</span> <span class="mf">60</span> <span class="mf">80</span> <span class="nf">A0</span> <span class="nf">C0</span> <span class="nf">E0</span>
+      <span class="mf">10</span> <span class="mf">30</span> <span class="mf">50</span> <span class="mf">70</span> <span class="mf">90</span> <span class="nf">B0</span> <span class="nf">D0</span> <span class="nf">F0</span>
+      <span class="mf">20</span> <span class="mf">40</span> <span class="mf">60</span> <span class="mf">80</span> <span class="nf">A0</span> <span class="nf">C0</span> <span class="nf">E0</span> <span class="nf">FF</span>
+      <span class="mf">30</span> <span class="mf">50</span> <span class="mf">70</span> <span class="mf">90</span> <span class="nf">B0</span> <span class="nf">D0</span> <span class="nf">F0</span> <span class="nf">FF</span>
+      <span class="mf">40</span> <span class="mf">60</span> <span class="mf">80</span> <span class="nf">A0</span> <span class="nf">C0</span> <span class="nf">E0</span> <span class="nf">FF</span> <span class="nf">FF</span>
+      <span class="mf">50</span> <span class="mf">70</span> <span class="mf">90</span> <span class="nf">B0</span> <span class="nf">D0</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span>
+      <span class="mf">60</span> <span class="mf">80</span> <span class="nf">A0</span> <span class="nf">C0</span> <span class="nf">E0</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span>
+      <span class="mf">70</span> <span class="mf">90</span> <span class="nf">B0</span> <span class="nf">D0</span> <span class="nf">F0</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span>
+    <span class="p">&gt;</span>
+  <span class="p">}</span>
+  <span class="nf">image</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Original size</span>
+<span class="nb">gsave</span>
+  <span class="mf">50</span> <span class="mf">700</span> <span class="nb">translate</span>
+  <span class="mf">60</span> <span class="mf">60</span> <span class="nb">scale</span>                           <span class="c1">% 60x60 points</span>
+  <span class="nf">testimage</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Scaled larger</span>
+<span class="nb">gsave</span>
+  <span class="mf">150</span> <span class="mf">700</span> <span class="nb">translate</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">scale</span>                         <span class="c1">% 100x100 points </span><i class="conum" data-value="1"></i><b>(1)</b>
+  <span class="nf">testimage</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Scaled with different aspect ratio</span>
+<span class="nb">gsave</span>
+  <span class="mf">300</span> <span class="mf">700</span> <span class="nb">translate</span>
+  <span class="mf">120</span> <span class="mf">60</span> <span class="nb">scale</span>                          <span class="c1">% Wide </span><i class="conum" data-value="2"></i><b>(2)</b>
+  <span class="nf">testimage</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Rotated 45 degrees</span>
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">550</span> <span class="nb">translate</span>
+  <span class="mf">45</span> <span class="nb">rotate</span>                             <span class="c1">% Rotate before scaling </span><i class="conum" data-value="3"></i><b>(3)</b>
+  <span class="mf">60</span> <span class="mf">60</span> <span class="nb">scale</span>
+  <span class="nf">testimage</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Rotated 90 degrees</span>
+<span class="nb">gsave</span>
+  <span class="mf">250</span> <span class="mf">550</span> <span class="nb">translate</span>
+  <span class="mf">90</span> <span class="nb">rotate</span>
+  <span class="mf">60</span> <span class="mf">60</span> <span class="nb">scale</span>
+  <span class="nf">testimage</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Skewed (shear transformation)</span>
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">400</span> <span class="nb">translate</span>
+  <span class="mf">60</span> <span class="mf">60</span> <span class="nb">scale</span>
+  <span class="mf">1</span> <span class="mf">0.5</span> <span class="mf">0</span> <span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nb">concat</span>                  <span class="c1">% Shear matrix </span><i class="conum" data-value="4"></i><b>(4)</b>
+  <span class="nf">testimage</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Reflected (mirrored horizontally)</span>
+<span class="nb">gsave</span>
+  <span class="mf">300</span> <span class="mf">400</span> <span class="nb">translate</span>
+  <span class="mf">-60</span> <span class="mf">60</span> <span class="nb">scale</span>                          <span class="c1">% Negative X scale </span><i class="conum" data-value="5"></i><b>(5)</b>
+  <span class="nf">testimage</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Reflected vertically</span>
+<span class="nb">gsave</span>
+  <span class="mf">450</span> <span class="mf">400</span> <span class="nb">translate</span>
+  <span class="mf">60</span> <span class="mf">-60</span> <span class="nb">scale</span>                          <span class="c1">% Negative Y scale</span>
+  <span class="nf">testimage</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Combined transformations</span>
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">250</span> <span class="nb">translate</span>
+  <span class="mf">30</span> <span class="nb">rotate</span>                             <span class="c1">% Rotate 30°</span>
+  <span class="mf">80</span> <span class="mf">60</span> <span class="nb">scale</span>                           <span class="c1">% Non-uniform scale</span>
+  <span class="nf">testimage</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Perspective-like effect (not true perspective)</span>
+<span class="nb">gsave</span>
+  <span class="mf">300</span> <span class="mf">250</span> <span class="nb">translate</span>
+  <span class="p">[</span><span class="mf">1</span> <span class="mf">0</span> <span class="mf">0.3</span> <span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span><span class="p">]</span> <span class="nb">concat</span>                <span class="c1">% Skew Y based on X </span><i class="conum" data-value="6"></i><b>(6)</b>
+  <span class="mf">60</span> <span class="mf">80</span> <span class="nb">scale</span>
+  <span class="nf">testimage</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Multiple copies with transformations</span>
+<span class="nv">/y</span> <span class="mf">100</span> <span class="nb">def</span>
+<span class="mf">0</span> <span class="mf">1</span> <span class="mf">5</span> <span class="p">{</span>
+  <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nb">gsave</span>
+    <span class="mf">100</span> <span class="nf">i</span> <span class="mf">80</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="nf">y</span> <span class="nb">translate</span>
+    <span class="nf">i</span> <span class="mf">15</span> <span class="nb">mul</span> <span class="nb">rotate</span>                     <span class="c1">% Increasing rotation</span>
+    <span class="mf">50</span> <span class="mf">50</span> <span class="nb">scale</span>
+    <span class="nf">testimage</span>
+  <span class="nb">grestore</span>
+<span class="p">}</span> <span class="kr">for</span>
+
+<span class="err">showpage</span></code></pre>
+</div>
+</div>
+<div class="colist arabic">
+<div class="table-wrapper"><table>
+<tr>
+<td><i class="conum" data-value="1"></i><b>1</b></td>
+<td>Larger scale increases image size</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="2"></i><b>2</b></td>
+<td>Different X and Y scales change aspect ratio</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="3"></i><b>3</b></td>
+<td>Rotate coordinate system before scaling</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="4"></i><b>4</b></td>
+<td>Use <a href="../../commands/references/concat/index.html"><code>concat</code></a> to apply custom matrix</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="5"></i><b>5</b></td>
+<td>Negative scale values flip/mirror the image</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="6"></i><b>6</b></td>
+<td>Shear matrix creates pseudo-perspective</td>
+</tr>
+</table></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="expected-output-2">
+  
+  
+    <a href="index.html#expected-output-2" class="anchor-heading" aria-labelledby="expected-output-2"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#expected-output-2"></a>1.3.2. Expected Output
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Demonstration of various image transformations:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Original size reference</p>
+</li>
+<li>
+<p>Scaled larger</p>
+</li>
+<li>
+<p>Stretched horizontally</p>
+</li>
+<li>
+<p>Rotated 45° and 90°</p>
+</li>
+<li>
+<p>Skewed/sheared</p>
+</li>
+<li>
+<p>Mirrored horizontally and vertically</p>
+</li>
+<li>
+<p>Combined rotation and scaling</p>
+</li>
+<li>
+<p>Pseudo-perspective effect</p>
+</li>
+<li>
+<p>Series of images with progressive rotation</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="transformation-order">
+  
+  
+    <a href="index.html#transformation-order" class="anchor-heading" aria-labelledby="transformation-order"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#transformation-order"></a>1.3.3. Transformation Order
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Apply transformations in this order for predictable results:</p>
+</div>
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><code>translate</code> - Position</p>
+</li>
+<li>
+<p><code>rotate</code> - Rotate</p>
+</li>
+<li>
+<p><code>scale</code> - Size</p>
+</li>
+<li>
+<p><code>image</code> - Render</p>
+</li>
+</ol>
+</div>
+<div class="paragraph">
+<p>Transformations affect the coordinate system, not the image itself.</p>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="image-clipping-and-masking">
+  
+  
+    <a href="index.html#image-clipping-and-masking" class="anchor-heading" aria-labelledby="image-clipping-and-masking"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#image-clipping-and-masking"></a>1.4. Image Clipping and Masking
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Using images as masks and clipping images to shapes.</p>
+</div>
+<div class="sect3">
+<h4 id="code-3">
+  
+  
+    <a href="index.html#code-3" class="anchor-heading" aria-labelledby="code-3"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#code-3"></a>1.4.1. Code
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="cp">%!PS-Adobe-3.0</span>
+
+<span class="c1">% Test image for demonstrations</span>
+<span class="nv">/gradient</span> <span class="p">{</span>
+  <span class="mf">16</span> <span class="mf">16</span> <span class="mf">8</span>
+  <span class="p">[</span><span class="mf">16</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-16</span> <span class="mf">0</span> <span class="mf">16</span><span class="p">]</span>
+  <span class="p">{</span>
+    <span class="p">&lt;</span>
+      <span class="mf">00</span> <span class="mf">11</span> <span class="mf">22</span> <span class="mf">33</span> <span class="mf">44</span> <span class="mf">55</span> <span class="mf">66</span> <span class="mf">77</span> <span class="mf">88</span> <span class="mf">99</span> <span class="nf">AA</span> <span class="nf">BB</span> <span class="nf">CC</span> <span class="nf">DD</span> <span class="nf">EE</span> <span class="nf">FF</span>
+      <span class="mf">00</span> <span class="mf">11</span> <span class="mf">22</span> <span class="mf">33</span> <span class="mf">44</span> <span class="mf">55</span> <span class="mf">66</span> <span class="mf">77</span> <span class="mf">88</span> <span class="mf">99</span> <span class="nf">AA</span> <span class="nf">BB</span> <span class="nf">CC</span> <span class="nf">DD</span> <span class="nf">EE</span> <span class="nf">FF</span>
+      <span class="mf">10</span> <span class="mf">21</span> <span class="mf">32</span> <span class="mf">43</span> <span class="mf">54</span> <span class="mf">65</span> <span class="mf">76</span> <span class="mf">87</span> <span class="mf">98</span> <span class="nf">A9</span> <span class="nf">BA</span> <span class="nf">CB</span> <span class="nf">DC</span> <span class="nf">ED</span> <span class="nf">FE</span> <span class="nf">FF</span>
+      <span class="mf">10</span> <span class="mf">21</span> <span class="mf">32</span> <span class="mf">43</span> <span class="mf">54</span> <span class="mf">65</span> <span class="mf">76</span> <span class="mf">87</span> <span class="mf">98</span> <span class="nf">A9</span> <span class="nf">BA</span> <span class="nf">CB</span> <span class="nf">DC</span> <span class="nf">ED</span> <span class="nf">FE</span> <span class="nf">FF</span>
+      <span class="mf">20</span> <span class="mf">31</span> <span class="mf">42</span> <span class="mf">53</span> <span class="mf">64</span> <span class="mf">75</span> <span class="mf">86</span> <span class="mf">97</span> <span class="nf">A8</span> <span class="nf">B9</span> <span class="nf">CA</span> <span class="nf">DB</span> <span class="nf">EC</span> <span class="nf">FD</span> <span class="nf">FF</span> <span class="nf">FF</span>
+      <span class="mf">20</span> <span class="mf">31</span> <span class="mf">42</span> <span class="mf">53</span> <span class="mf">64</span> <span class="mf">75</span> <span class="mf">86</span> <span class="mf">97</span> <span class="nf">A8</span> <span class="nf">B9</span> <span class="nf">CA</span> <span class="nf">DB</span> <span class="nf">EC</span> <span class="nf">FD</span> <span class="nf">FF</span> <span class="nf">FF</span>
+      <span class="mf">30</span> <span class="mf">41</span> <span class="mf">52</span> <span class="mf">63</span> <span class="mf">74</span> <span class="mf">85</span> <span class="mf">96</span> <span class="nf">A7</span> <span class="nf">B8</span> <span class="nf">C9</span> <span class="nf">DA</span> <span class="nf">EB</span> <span class="nf">FC</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span>
+      <span class="mf">30</span> <span class="mf">41</span> <span class="mf">52</span> <span class="mf">63</span> <span class="mf">74</span> <span class="mf">85</span> <span class="mf">96</span> <span class="nf">A7</span> <span class="nf">B8</span> <span class="nf">C9</span> <span class="nf">DA</span> <span class="nf">EB</span> <span class="nf">FC</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span>
+      <span class="mf">40</span> <span class="mf">51</span> <span class="mf">62</span> <span class="mf">73</span> <span class="mf">84</span> <span class="mf">95</span> <span class="nf">A6</span> <span class="nf">B7</span> <span class="nf">C8</span> <span class="nf">D9</span> <span class="nf">EA</span> <span class="nf">FB</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span>
+      <span class="mf">40</span> <span class="mf">51</span> <span class="mf">62</span> <span class="mf">73</span> <span class="mf">84</span> <span class="mf">95</span> <span class="nf">A6</span> <span class="nf">B7</span> <span class="nf">C8</span> <span class="nf">D9</span> <span class="nf">EA</span> <span class="nf">FB</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span>
+      <span class="mf">50</span> <span class="mf">61</span> <span class="mf">72</span> <span class="mf">83</span> <span class="mf">94</span> <span class="nf">A5</span> <span class="nf">B6</span> <span class="nf">C7</span> <span class="nf">D8</span> <span class="nf">E9</span> <span class="nf">FA</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span>
+      <span class="mf">50</span> <span class="mf">61</span> <span class="mf">72</span> <span class="mf">83</span> <span class="mf">94</span> <span class="nf">A5</span> <span class="nf">B6</span> <span class="nf">C7</span> <span class="nf">D8</span> <span class="nf">E9</span> <span class="nf">FA</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span>
+      <span class="mf">60</span> <span class="mf">71</span> <span class="mf">82</span> <span class="mf">93</span> <span class="nf">A4</span> <span class="nf">B5</span> <span class="nf">C6</span> <span class="nf">D7</span> <span class="nf">E8</span> <span class="nf">F9</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span>
+      <span class="mf">60</span> <span class="mf">71</span> <span class="mf">82</span> <span class="mf">93</span> <span class="nf">A4</span> <span class="nf">B5</span> <span class="nf">C6</span> <span class="nf">D7</span> <span class="nf">E8</span> <span class="nf">F9</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span>
+      <span class="mf">70</span> <span class="mf">81</span> <span class="mf">92</span> <span class="nf">A3</span> <span class="nf">B4</span> <span class="nf">C5</span> <span class="nf">D6</span> <span class="nf">E7</span> <span class="nf">F8</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span>
+      <span class="mf">70</span> <span class="mf">81</span> <span class="mf">92</span> <span class="nf">A3</span> <span class="nf">B4</span> <span class="nf">C5</span> <span class="nf">D6</span> <span class="nf">E7</span> <span class="nf">F8</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span>
+    <span class="p">&gt;</span>
+  <span class="p">}</span>
+  <span class="nf">image</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Image clipped to circle</span>
+<span class="nb">gsave</span>
+  <span class="mf">150</span> <span class="mf">650</span> <span class="nb">translate</span>
+
+  <span class="c1">% Create circular clipping path</span>
+  <span class="nb">newpath</span>
+  <span class="mf">0</span> <span class="mf">0</span> <span class="mf">50</span> <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span>
+  <span class="nb">clip</span>                                  <span class="c1">% Clip to circle </span><i class="conum" data-value="1"></i><b>(1)</b>
+
+  <span class="c1">% Draw image</span>
+  <span class="mf">-50</span> <span class="mf">-50</span> <span class="nb">translate</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">scale</span>
+  <span class="nf">gradient</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Image clipped to star</span>
+<span class="nb">gsave</span>
+  <span class="mf">350</span> <span class="mf">650</span> <span class="nb">translate</span>
+
+  <span class="c1">% Create star clipping path</span>
+  <span class="nb">newpath</span>
+  <span class="mf">0</span> <span class="mf">60</span> <span class="nb">moveto</span>
+  <span class="mf">1</span> <span class="mf">1</span> <span class="mf">5</span> <span class="p">{</span>
+    <span class="nb">pop</span>
+    <span class="mf">144</span> <span class="nb">rotate</span>
+    <span class="mf">0</span> <span class="mf">60</span> <span class="nb">lineto</span>
+  <span class="p">}</span> <span class="kr">for</span>
+  <span class="nb">closepath</span>
+  <span class="nb">clip</span>
+
+  <span class="c1">% Draw image</span>
+  <span class="mf">-60</span> <span class="mf">-60</span> <span class="nb">translate</span>
+  <span class="mf">120</span> <span class="mf">120</span> <span class="nb">scale</span>
+  <span class="nf">gradient</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Image as mask (ImageType 1, Level 2+)</span>
+<span class="cs">%%LanguageLevel: 2</span>
+
+<span class="c1">% Mask defines transparency</span>
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">450</span> <span class="nb">translate</span>
+
+  <span class="c1">% Fill background color</span>
+  <span class="mf">0.2</span> <span class="mf">0.6</span> <span class="mf">1</span> <span class="nb">setrgbcolor</span>
+  <span class="mf">-50</span> <span class="mf">-50</span> <span class="mf">100</span> <span class="mf">100</span> <span class="nf">rectfill</span>
+
+  <span class="c1">% Use image as mask</span>
+  <span class="p">&lt;&lt;</span>
+    <span class="nv">/ImageType</span> <span class="mf">1</span>
+    <span class="nv">/Width</span> <span class="mf">8</span>
+    <span class="nv">/Height</span> <span class="mf">8</span>
+    <span class="nv">/ImageMatrix</span> <span class="p">[</span><span class="mf">8</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-8</span> <span class="mf">0</span> <span class="mf">8</span><span class="p">]</span>
+    <span class="nv">/BitsPerComponent</span> <span class="mf">8</span>
+    <span class="nv">/Decode</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>                       <span class="c1">% Value range </span><i class="conum" data-value="2"></i><b>(2)</b>
+    <span class="nv">/DataSource</span> <span class="p">&lt;</span>
+      <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span>
+      <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span>
+      <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span>
+      <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span>
+      <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span>
+      <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span>
+      <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span>
+      <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span>
+    <span class="p">&gt;</span>
+  <span class="p">&gt;&gt;</span>
+
+  <span class="c1">% Set color for masked area</span>
+  <span class="mf">1</span> <span class="mf">0.8</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>                   <span class="c1">% Yellow</span>
+
+  <span class="c1">% Apply mask</span>
+  <span class="mf">80</span> <span class="mf">80</span> <span class="nb">scale</span>
+  <span class="nf">imagemask</span>                             <span class="c1">% Render as mask </span><i class="conum" data-value="3"></i><b>(3)</b>
+<span class="nb">grestore</span>
+
+<span class="c1">% Soft mask (Level 3, gradual transparency)</span>
+<span class="cs">%%LanguageLevel: 3</span>
+
+<span class="nb">gsave</span>
+  <span class="mf">300</span> <span class="mf">450</span> <span class="nb">translate</span>
+
+  <span class="c1">% Background</span>
+  <span class="mf">1</span> <span class="mf">0.5</span> <span class="mf">0.5</span> <span class="nb">setrgbcolor</span>
+  <span class="mf">-60</span> <span class="mf">-60</span> <span class="mf">120</span> <span class="mf">120</span> <span class="nf">rectfill</span>
+
+  <span class="c1">% Create soft mask (gradient opacity)</span>
+  <span class="p">&lt;&lt;</span>
+    <span class="nv">/ImageType</span> <span class="mf">1</span>
+    <span class="nv">/Width</span> <span class="mf">16</span>
+    <span class="nv">/Height</span> <span class="mf">16</span>
+    <span class="nv">/ImageMatrix</span> <span class="p">[</span><span class="mf">16</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-16</span> <span class="mf">0</span> <span class="mf">16</span><span class="p">]</span>
+    <span class="nv">/BitsPerComponent</span> <span class="mf">8</span>
+    <span class="nv">/Decode</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+    <span class="nv">/DataSource</span> <span class="p">&lt;</span>
+      <span class="nf">FF</span> <span class="nf">EE</span> <span class="nf">DD</span> <span class="nf">CC</span> <span class="nf">BB</span> <span class="nf">AA</span> <span class="mf">99</span> <span class="mf">88</span> <span class="mf">77</span> <span class="mf">66</span> <span class="mf">55</span> <span class="mf">44</span> <span class="mf">33</span> <span class="mf">22</span> <span class="mf">11</span> <span class="mf">00</span>
+      <span class="nf">FF</span> <span class="nf">EE</span> <span class="nf">DD</span> <span class="nf">CC</span> <span class="nf">BB</span> <span class="nf">AA</span> <span class="mf">99</span> <span class="mf">88</span> <span class="mf">77</span> <span class="mf">66</span> <span class="mf">55</span> <span class="mf">44</span> <span class="mf">33</span> <span class="mf">22</span> <span class="mf">11</span> <span class="mf">00</span>
+      <span class="nf">EE</span> <span class="nf">DD</span> <span class="nf">CC</span> <span class="nf">BB</span> <span class="nf">AA</span> <span class="mf">99</span> <span class="mf">88</span> <span class="mf">77</span> <span class="mf">66</span> <span class="mf">55</span> <span class="mf">44</span> <span class="mf">33</span> <span class="mf">22</span> <span class="mf">11</span> <span class="mf">00</span> <span class="mf">00</span>
+      <span class="nf">DD</span> <span class="nf">CC</span> <span class="nf">BB</span> <span class="nf">AA</span> <span class="mf">99</span> <span class="mf">88</span> <span class="mf">77</span> <span class="mf">66</span> <span class="mf">55</span> <span class="mf">44</span> <span class="mf">33</span> <span class="mf">22</span> <span class="mf">11</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span>
+      <span class="nf">CC</span> <span class="nf">BB</span> <span class="nf">AA</span> <span class="mf">99</span> <span class="mf">88</span> <span class="mf">77</span> <span class="mf">66</span> <span class="mf">55</span> <span class="mf">44</span> <span class="mf">33</span> <span class="mf">22</span> <span class="mf">11</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span>
+      <span class="nf">BB</span> <span class="nf">AA</span> <span class="mf">99</span> <span class="mf">88</span> <span class="mf">77</span> <span class="mf">66</span> <span class="mf">55</span> <span class="mf">44</span> <span class="mf">33</span> <span class="mf">22</span> <span class="mf">11</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span>
+      <span class="nf">AA</span> <span class="mf">99</span> <span class="mf">88</span> <span class="mf">77</span> <span class="mf">66</span> <span class="mf">55</span> <span class="mf">44</span> <span class="mf">33</span> <span class="mf">22</span> <span class="mf">11</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span>
+      <span class="mf">99</span> <span class="mf">88</span> <span class="mf">77</span> <span class="mf">66</span> <span class="mf">55</span> <span class="mf">44</span> <span class="mf">33</span> <span class="mf">22</span> <span class="mf">11</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span>
+      <span class="mf">88</span> <span class="mf">77</span> <span class="mf">66</span> <span class="mf">55</span> <span class="mf">44</span> <span class="mf">33</span> <span class="mf">22</span> <span class="mf">11</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span>
+      <span class="mf">77</span> <span class="mf">66</span> <span class="mf">55</span> <span class="mf">44</span> <span class="mf">33</span> <span class="mf">22</span> <span class="mf">11</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span>
+      <span class="mf">66</span> <span class="mf">55</span> <span class="mf">44</span> <span class="mf">33</span> <span class="mf">22</span> <span class="mf">11</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span>
+      <span class="mf">55</span> <span class="mf">44</span> <span class="mf">33</span> <span class="mf">22</span> <span class="mf">11</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span>
+      <span class="mf">44</span> <span class="mf">33</span> <span class="mf">22</span> <span class="mf">11</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span>
+      <span class="mf">33</span> <span class="mf">22</span> <span class="mf">11</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span>
+      <span class="mf">22</span> <span class="mf">11</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span>
+      <span class="mf">11</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span>
+    <span class="p">&gt;</span>
+  <span class="p">&gt;&gt;</span> <span class="nf">.setshapealpha</span>                     <span class="c1">% Set as opacity mask </span><i class="conum" data-value="4"></i><b>(4)</b>
+
+  <span class="c1">% Draw image with soft mask</span>
+  <span class="mf">0</span> <span class="mf">1</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>
+  <span class="mf">-60</span> <span class="mf">-60</span> <span class="nb">translate</span>
+  <span class="mf">120</span> <span class="mf">120</span> <span class="nb">scale</span>
+  <span class="nf">gradient</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Image with knockout (Level 3)</span>
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">250</span> <span class="nb">translate</span>
+
+  <span class="c1">% Background pattern</span>
+  <span class="mf">0</span> <span class="mf">5</span> <span class="mf">100</span> <span class="p">{</span>
+    <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nf">i</span> <span class="mf">10</span> <span class="nb">mod</span> <span class="mf">5</span> <span class="kr">lt</span> <span class="p">{</span>
+      <span class="mf">0.8</span> <span class="nb">setgray</span>
+    <span class="p">}</span> <span class="p">{</span>
+      <span class="mf">0.3</span> <span class="nb">setgray</span>
+    <span class="p">}</span> <span class="kr">ifelse</span>
+    <span class="nf">i</span> <span class="mf">0</span> <span class="mf">5</span> <span class="mf">100</span> <span class="nf">rectfill</span>
+  <span class="p">}</span> <span class="kr">for</span>
+
+  <span class="c1">% Knockout image (replaces background)</span>
+  <span class="mf">0</span> <span class="mf">0</span> <span class="nb">translate</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">scale</span>
+  <span class="nf">gradient</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Stencil mask (binary transparency)</span>
+<span class="nb">gsave</span>
+  <span class="mf">300</span> <span class="mf">250</span> <span class="nb">translate</span>
+
+  <span class="c1">% Background gradient</span>
+  <span class="mf">0</span> <span class="mf">1</span> <span class="mf">99</span> <span class="p">{</span>
+    <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nf">i</span> <span class="mf">100</span> <span class="nb">div</span> <span class="mf">0.5</span> <span class="nb">add</span> <span class="mf">0.2</span> <span class="mf">0.2</span> <span class="nb">setrgbcolor</span>
+    <span class="nf">i</span> <span class="mf">0</span> <span class="mf">1</span> <span class="mf">100</span> <span class="nf">rectfill</span>
+  <span class="p">}</span> <span class="kr">for</span>
+
+  <span class="c1">% Stencil pattern</span>
+  <span class="p">&lt;&lt;</span>
+    <span class="nv">/ImageType</span> <span class="mf">1</span>
+    <span class="nv">/Width</span> <span class="mf">10</span>
+    <span class="nv">/Height</span> <span class="mf">10</span>
+    <span class="nv">/ImageMatrix</span> <span class="p">[</span><span class="mf">10</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-10</span> <span class="mf">0</span> <span class="mf">10</span><span class="p">]</span>
+    <span class="nv">/BitsPerComponent</span> <span class="mf">1</span>                 <span class="c1">% Binary: 0 or 1 </span><i class="conum" data-value="5"></i><b>(5)</b>
+    <span class="nv">/Decode</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">0</span><span class="p">]</span>                       <span class="c1">% Inverted </span><i class="conum" data-value="6"></i><b>(6)</b>
+    <span class="nv">/DataSource</span> <span class="p">&lt;</span>
+      <span class="nf">AA</span> <span class="mf">55</span> <span class="nf">AA</span> <span class="mf">55</span> <span class="nf">AA</span> <span class="mf">55</span> <span class="nf">AA</span> <span class="mf">55</span> <span class="nf">AA</span> <span class="mf">55</span>    <span class="c1">% Checkerboard in binary</span>
+    <span class="p">&gt;</span>
+  <span class="p">&gt;&gt;</span>
+
+  <span class="mf">0</span> <span class="nb">setgray</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">scale</span>
+  <span class="nf">imagemask</span>
+<span class="nb">grestore</span>
+
+<span class="err">showpage</span></code></pre>
+</div>
+</div>
+<div class="colist arabic">
+<div class="table-wrapper"><table>
+<tr>
+<td><i class="conum" data-value="1"></i><b>1</b></td>
+<td>Use <a href="../../commands/references/clip/index.html"><code>clip</code></a> to restrict image to shape</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="2"></i><b>2</b></td>
+<td>Decode specifies how to interpret pixel values</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="3"></i><b>3</b></td>
+<td>Use <code>imagemask</code> to render 1-bit images as masks</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="4"></i><b>4</b></td>
+<td><code>.setshapealpha</code> applies soft mask (Level 3)</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="5"></i><b>5</b></td>
+<td>1 bit per component for binary masks</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="6"></i><b>6</b></td>
+<td>Decode [1 0] inverts: 1=transparent, 0=opaque</td>
+</tr>
+</table></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="expected-output-3">
+  
+  
+    <a href="index.html#expected-output-3" class="anchor-heading" aria-labelledby="expected-output-3"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#expected-output-3"></a>1.4.2. Expected Output
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Various masking techniques:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Image clipped to circular shape</p>
+</li>
+<li>
+<p>Image clipped to star shape</p>
+</li>
+<li>
+<p>Binary mask (smiley face shape)</p>
+</li>
+<li>
+<p>Soft mask with gradient transparency (Level 3)</p>
+</li>
+<li>
+<p>Image with knockout background</p>
+</li>
+<li>
+<p>Stencil mask with checkerboard pattern</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="masking-types">
+  
+  
+    <a href="index.html#masking-types" class="anchor-heading" aria-labelledby="masking-types"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#masking-types"></a>1.4.3. Masking Types
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p><strong>Clipping</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Use <code>clip</code> to restrict drawing area</p>
+</li>
+<li>
+<p>Applies to all subsequent operations</p>
+</li>
+<li>
+<p>Released with <code>grestore</code></p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Image mask</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>1-bit image defines transparency</p>
+</li>
+<li>
+<p>Black = opaque, white = transparent</p>
+</li>
+<li>
+<p>Use <code>imagemask</code> operator</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Soft mask</strong> (Level 3):</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Grayscale image defines opacity</p>
+</li>
+<li>
+<p>00 = transparent, FF = opaque</p>
+</li>
+<li>
+<p>Use <code>.setshapealpha</code></p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="image-filters-and-effects">
+  
+  
+    <a href="index.html#image-filters-and-effects" class="anchor-heading" aria-labelledby="image-filters-and-effects"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#image-filters-and-effects"></a>1.5. Image Filters and Effects
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Applying visual effects to images through PostScript operations.</p>
+</div>
+<div class="sect3">
+<h4 id="code-4">
+  
+  
+    <a href="index.html#code-4" class="anchor-heading" aria-labelledby="code-4"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#code-4"></a>1.5.1. Code
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="cp">%!PS-Adobe-3.0</span>
+
+<span class="c1">% Sample RGB image for effects</span>
+<span class="nv">/colorimg</span> <span class="p">{</span>
+  <span class="mf">8</span> <span class="mf">8</span> <span class="mf">8</span>
+  <span class="p">[</span><span class="mf">8</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-8</span> <span class="mf">0</span> <span class="mf">8</span><span class="p">]</span>
+  <span class="p">{</span>
+    <span class="p">&lt;</span>
+      <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="nf">FF8800</span> <span class="nf">FF8800</span> <span class="nf">FFFF00</span> <span class="nf">FFFF00</span> <span class="nf">88FF00</span> <span class="nf">88FF00</span>
+      <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="nf">FF8800</span> <span class="nf">FF8800</span> <span class="nf">FFFF00</span> <span class="nf">FFFF00</span> <span class="nf">88FF00</span> <span class="nf">88FF00</span>
+      <span class="nf">FF0088</span> <span class="nf">FF0088</span> <span class="nf">FF8888</span> <span class="nf">FF8888</span> <span class="nf">FFFF88</span> <span class="nf">FFFF88</span> <span class="nf">88FF88</span> <span class="nf">88FF88</span>
+      <span class="nf">FF0088</span> <span class="nf">FF0088</span> <span class="nf">FF8888</span> <span class="nf">FF8888</span> <span class="nf">FFFF88</span> <span class="nf">FFFF88</span> <span class="nf">88FF88</span> <span class="nf">88FF88</span>
+      <span class="nf">FF00FF</span> <span class="nf">FF00FF</span> <span class="nf">FF88FF</span> <span class="nf">FF88FF</span> <span class="nf">FFFFFF</span> <span class="nf">FFFFFF</span> <span class="nf">88FFFF</span> <span class="nf">88FFFF</span>
+      <span class="nf">FF00FF</span> <span class="nf">FF00FF</span> <span class="nf">FF88FF</span> <span class="nf">FF88FF</span> <span class="nf">FFFFFF</span> <span class="nf">FFFFFF</span> <span class="nf">88FFFF</span> <span class="nf">88FFFF</span>
+      <span class="nf">8800FF</span> <span class="nf">8800FF</span> <span class="nf">8888FF</span> <span class="nf">8888FF</span> <span class="nf">88FFFF</span> <span class="nf">88FFFF</span> <span class="nf">00FFFF</span> <span class="nf">00FFFF</span>
+      <span class="nf">8800FF</span> <span class="nf">8800FF</span> <span class="nf">8888FF</span> <span class="nf">8888FF</span> <span class="nf">88FFFF</span> <span class="nf">88FFFF</span> <span class="nf">00FFFF</span> <span class="nf">00FFFF</span>
+    <span class="p">&gt;</span>
+  <span class="p">}</span>
+  <span class="kc">false</span> <span class="mf">3</span> <span class="nf">colorimage</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Original</span>
+<span class="nb">gsave</span>
+  <span class="mf">50</span> <span class="mf">700</span> <span class="nb">translate</span>
+  <span class="mf">60</span> <span class="mf">60</span> <span class="nb">scale</span>
+  <span class="nf">colorimg</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Inverted colors (negative)</span>
+<span class="nb">gsave</span>
+  <span class="mf">150</span> <span class="mf">700</span> <span class="nb">translate</span>
+  <span class="mf">60</span> <span class="mf">60</span> <span class="nb">scale</span>
+
+  <span class="c1">% Use transfer function to invert </span><i class="conum" data-value="1"></i><b>(1)</b>
+  <span class="p">{</span><span class="mf">1</span> <span class="nb">exch</span> <span class="nb">sub</span><span class="p">}</span> <span class="nf">settransfer</span>              <span class="c1">% Invert grayscale </span><i class="conum" data-value="2"></i><b>(2)</b>
+  <span class="nf">colorimg</span>
+  <span class="p">{}</span> <span class="nf">settransfer</span>                        <span class="c1">% Reset</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Brightness adjustment</span>
+<span class="nb">gsave</span>
+  <span class="mf">250</span> <span class="mf">700</span> <span class="nb">translate</span>
+  <span class="mf">60</span> <span class="mf">60</span> <span class="nb">scale</span>
+
+  <span class="c1">% Increase brightness</span>
+  <span class="p">{</span><span class="mf">0.3</span> <span class="nb">add</span><span class="p">}</span> <span class="nf">settransfer</span>                 <span class="c1">% Add 0.3 to all values </span><i class="conum" data-value="3"></i><b>(3)</b>
+  <span class="nf">colorimg</span>
+  <span class="p">{}</span> <span class="nf">settransfer</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Contrast adjustment</span>
+<span class="nb">gsave</span>
+  <span class="mf">350</span> <span class="mf">700</span> <span class="nb">translate</span>
+  <span class="mf">60</span> <span class="mf">60</span> <span class="nb">scale</span>
+
+  <span class="c1">% Increase contrast</span>
+  <span class="p">{</span><span class="mf">0.5</span> <span class="nb">sub</span> <span class="mf">2</span> <span class="nb">mul</span> <span class="mf">0.5</span> <span class="nb">add</span><span class="p">}</span> <span class="nf">settransfer</span>   <span class="c1">% Expand around midpoint </span><i class="conum" data-value="4"></i><b>(4)</b>
+  <span class="nf">colorimg</span>
+  <span class="p">{}</span> <span class="nf">settransfer</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Threshold (posterize)</span>
+<span class="nb">gsave</span>
+  <span class="mf">450</span> <span class="mf">700</span> <span class="nb">translate</span>
+  <span class="mf">60</span> <span class="mf">60</span> <span class="nb">scale</span>
+
+  <span class="c1">% Binary threshold at 0.5</span>
+  <span class="p">{</span><span class="mf">0.5</span> <span class="kr">gt</span> <span class="p">{</span><span class="mf">1</span><span class="p">}</span> <span class="p">{</span><span class="mf">0</span><span class="p">}</span> <span class="kr">ifelse</span><span class="p">}</span> <span class="nf">settransfer</span>   <span class="c1">% </span><i class="conum" data-value="5"></i><b>(5)</b>
+  <span class="nf">colorimg</span>
+  <span class="p">{}</span> <span class="nf">settransfer</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Grayscale conversion</span>
+<span class="nb">gsave</span>
+  <span class="mf">50</span> <span class="mf">600</span> <span class="nb">translate</span>
+  <span class="mf">60</span> <span class="mf">60</span> <span class="nb">scale</span>
+
+  <span class="c1">% Convert to grayscale (manual)</span>
+  <span class="mf">8</span> <span class="mf">8</span> <span class="mf">8</span>
+  <span class="p">[</span><span class="mf">8</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-8</span> <span class="mf">0</span> <span class="mf">8</span><span class="p">]</span>
+  <span class="p">{</span>
+    <span class="p">&lt;</span>
+      <span class="mf">40</span> <span class="mf">40</span> <span class="mf">58</span> <span class="mf">58</span> <span class="mf">88</span> <span class="mf">88</span> <span class="mf">98</span> <span class="mf">98</span>
+      <span class="mf">40</span> <span class="mf">40</span> <span class="mf">58</span> <span class="mf">58</span> <span class="mf">88</span> <span class="mf">88</span> <span class="mf">98</span> <span class="mf">98</span>
+      <span class="mf">50</span> <span class="mf">50</span> <span class="mf">68</span> <span class="mf">68</span> <span class="mf">98</span> <span class="mf">98</span> <span class="nf">A8</span> <span class="nf">A8</span>
+      <span class="mf">50</span> <span class="mf">50</span> <span class="mf">68</span> <span class="mf">68</span> <span class="mf">98</span> <span class="mf">98</span> <span class="nf">A8</span> <span class="nf">A8</span>
+      <span class="mf">78</span> <span class="mf">78</span> <span class="mf">90</span> <span class="mf">90</span> <span class="nf">C0</span> <span class="nf">C0</span> <span class="nf">D0</span> <span class="nf">D0</span>
+      <span class="mf">78</span> <span class="mf">78</span> <span class="mf">90</span> <span class="mf">90</span> <span class="nf">C0</span> <span class="nf">C0</span> <span class="nf">D0</span> <span class="nf">D0</span>
+      <span class="mf">60</span> <span class="mf">60</span> <span class="mf">78</span> <span class="mf">78</span> <span class="nf">A8</span> <span class="nf">A8</span> <span class="nf">A0</span> <span class="nf">A0</span>
+      <span class="mf">60</span> <span class="mf">60</span> <span class="mf">78</span> <span class="mf">78</span> <span class="nf">A8</span> <span class="nf">A8</span> <span class="nf">A0</span> <span class="nf">A0</span>
+    <span class="p">&gt;</span>
+  <span class="p">}</span>
+  <span class="nf">image</span>                                 <span class="c1">% Grayscale version </span><i class="conum" data-value="6"></i><b>(6)</b>
+<span class="nb">grestore</span>
+
+<span class="c1">% Sepia tone</span>
+<span class="nb">gsave</span>
+  <span class="mf">150</span> <span class="mf">600</span> <span class="nb">translate</span>
+
+  <span class="c1">% Apply sepia color overlay</span>
+  <span class="mf">0.9</span> <span class="mf">0.7</span> <span class="mf">0.4</span> <span class="nb">setrgbcolor</span>               <span class="c1">% Sepia tint </span><i class="conum" data-value="7"></i><b>(7)</b>
+  <span class="mf">0</span> <span class="mf">0</span> <span class="mf">60</span> <span class="mf">60</span> <span class="nf">rectfill</span>
+
+  <span class="c1">% Blend with image</span>
+  <span class="mf">.5</span> <span class="nf">.setopacityalpha</span>                   <span class="c1">% 50% opacity</span>
+  <span class="mf">60</span> <span class="mf">60</span> <span class="nb">scale</span>
+  <span class="nf">colorimg</span>
+  <span class="mf">1</span> <span class="nf">.setopacityalpha</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Color channel extraction (red only)</span>
+<span class="nb">gsave</span>
+  <span class="mf">250</span> <span class="mf">600</span> <span class="nb">translate</span>
+  <span class="mf">60</span> <span class="mf">60</span> <span class="nb">scale</span>
+
+  <span class="mf">8</span> <span class="mf">8</span> <span class="mf">8</span>
+  <span class="p">[</span><span class="mf">8</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-8</span> <span class="mf">0</span> <span class="mf">8</span><span class="p">]</span>
+  <span class="p">{</span>
+    <span class="p">&lt;</span>
+      <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="mf">000000</span> <span class="mf">000000</span>
+      <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="mf">000000</span> <span class="mf">000000</span>
+      <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="mf">000000</span> <span class="mf">000000</span>
+      <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="mf">000000</span> <span class="mf">000000</span>
+      <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="mf">000000</span> <span class="mf">000000</span>
+      <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="nf">FF0000</span> <span class="mf">000000</span> <span class="mf">000000</span>
+      <span class="mf">000000</span> <span class="mf">000000</span> <span class="mf">000000</span> <span class="mf">000000</span> <span class="mf">000000</span> <span class="mf">000000</span> <span class="mf">000000</span> <span class="mf">000000</span>
+      <span class="mf">000000</span> <span class="mf">000000</span> <span class="mf">000000</span> <span class="mf">000000</span> <span class="mf">000000</span> <span class="mf">000000</span> <span class="mf">000000</span> <span class="mf">000000</span>
+    <span class="p">&gt;</span>
+  <span class="p">}</span>
+  <span class="kc">false</span> <span class="mf">3</span> <span class="nf">colorimage</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Pixelated effect (scale down then up)</span>
+<span class="nb">gsave</span>
+  <span class="mf">350</span> <span class="mf">600</span> <span class="nb">translate</span>
+
+  <span class="c1">% Scale up without interpolation</span>
+  <span class="mf">120</span> <span class="mf">120</span> <span class="nb">scale</span>                         <span class="c1">% Large scale </span><i class="conum" data-value="8"></i><b>(8)</b>
+
+  <span class="mf">4</span> <span class="mf">4</span> <span class="mf">8</span>                                 <span class="c1">% Small 4x4 image</span>
+  <span class="p">[</span><span class="mf">4</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-4</span> <span class="mf">0</span> <span class="mf">4</span><span class="p">]</span>
+  <span class="p">{</span>
+    <span class="p">&lt;</span>
+      <span class="nf">FF4400</span> <span class="nf">FFAA00</span> <span class="nf">44FF00</span> <span class="nf">00FFAA</span>
+      <span class="nf">FF00AA</span> <span class="nf">FFAAAA</span> <span class="nf">44FFAA</span> <span class="nf">00FFFF</span>
+      <span class="nf">AA00FF</span> <span class="nf">AAAAFF</span> <span class="nf">0000FF</span> <span class="nf">00AAFF</span>
+      <span class="nf">4400AA</span> <span class="nf">44AAAA</span> <span class="nf">0000AA</span> <span class="nf">00AA44</span>
+    <span class="p">&gt;</span>
+  <span class="p">}</span>
+  <span class="kc">false</span> <span class="mf">3</span> <span class="nf">colorimage</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Tiled/repeated image</span>
+<span class="nb">gsave</span>
+  <span class="mf">50</span> <span class="mf">400</span> <span class="nb">translate</span>
+
+  <span class="c1">% Tile 3x3</span>
+  <span class="mf">0</span> <span class="mf">1</span> <span class="mf">2</span> <span class="p">{</span>
+    <span class="nv">/row</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="mf">0</span> <span class="mf">1</span> <span class="mf">2</span> <span class="p">{</span>
+      <span class="nv">/col</span> <span class="nb">exch</span> <span class="nb">def</span>
+      <span class="nb">gsave</span>
+        <span class="nf">col</span> <span class="mf">70</span> <span class="nb">mul</span> <span class="nf">row</span> <span class="mf">70</span> <span class="nb">mul</span> <span class="nb">translate</span>
+        <span class="mf">60</span> <span class="mf">60</span> <span class="nb">scale</span>
+        <span class="nf">colorimg</span>
+      <span class="nb">grestore</span>
+    <span class="p">}</span> <span class="kr">for</span>
+  <span class="p">}</span> <span class="kr">for</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Blend two images</span>
+<span class="nb">gsave</span>
+  <span class="mf">250</span> <span class="mf">400</span> <span class="nb">translate</span>
+
+  <span class="c1">% First image</span>
+  <span class="mf">60</span> <span class="mf">60</span> <span class="nb">scale</span>
+  <span class="nf">colorimg</span>
+
+  <span class="c1">% Second image with transparency</span>
+  <span class="mf">.5</span> <span class="nf">.setopacityalpha</span>
+  <span class="mf">-60</span> <span class="mf">-60</span> <span class="nb">translate</span>
+  <span class="mf">60</span> <span class="mf">60</span> <span class="nb">scale</span>
+
+  <span class="c1">% Different pattern</span>
+  <span class="mf">8</span> <span class="mf">8</span> <span class="mf">8</span>
+  <span class="p">[</span><span class="mf">8</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-8</span> <span class="mf">0</span> <span class="mf">8</span><span class="p">]</span>
+  <span class="p">{</span>
+    <span class="p">&lt;</span>
+      <span class="nf">0000FF</span> <span class="nf">0088FF</span> <span class="nf">00FFFF</span> <span class="nf">00FF88</span> <span class="nf">00FF00</span> <span class="nf">88FF00</span> <span class="nf">FFFF00</span> <span class="nf">FF8800</span>
+      <span class="nf">0088FF</span> <span class="nf">0088FF</span> <span class="nf">00FFFF</span> <span class="nf">00FF88</span> <span class="nf">88FF00</span> <span class="nf">88FF00</span> <span class="nf">FFFF00</span> <span class="nf">FF8800</span>
+      <span class="nf">00FFFF</span> <span class="nf">00FFFF</span> <span class="nf">88FFFF</span> <span class="nf">00FF88</span> <span class="nf">FFFF00</span> <span class="nf">FFFF00</span> <span class="nf">FFFF88</span> <span class="nf">FF8800</span>
+      <span class="nf">00FF88</span> <span class="nf">00FF88</span> <span class="nf">88FFFF</span> <span class="nf">88FF88</span> <span class="nf">FFFF00</span> <span class="nf">FFFF00</span> <span class="nf">FFFF88</span> <span class="nf">FF8888</span>
+      <span class="nf">00FF00</span> <span class="nf">88FF00</span> <span class="nf">FFFF00</span> <span class="nf">FFFF00</span> <span class="nf">FFFF88</span> <span class="nf">FFFF88</span> <span class="nf">FF8888</span> <span class="nf">FF8888</span>
+      <span class="nf">88FF00</span> <span class="nf">88FF00</span> <span class="nf">FFFF00</span> <span class="nf">FFFF00</span> <span class="nf">FFFF88</span> <span class="nf">FFFF88</span> <span class="nf">FF8888</span> <span class="nf">FF0088</span>
+      <span class="nf">FFFF00</span> <span class="nf">FFFF00</span> <span class="nf">FFFF88</span> <span class="nf">FFFF88</span> <span class="nf">FF8888</span> <span class="nf">FF8888</span> <span class="nf">FF0088</span> <span class="nf">FF0088</span>
+      <span class="nf">FF8800</span> <span class="nf">FF8800</span> <span class="nf">FF8888</span> <span class="nf">FF8888</span> <span class="nf">FF8888</span> <span class="nf">FF0088</span> <span class="nf">FF0088</span> <span class="nf">FF00FF</span>
+    <span class="p">&gt;</span>
+  <span class="p">}</span>
+  <span class="kc">false</span> <span class="mf">3</span> <span class="nf">colorimage</span>
+
+  <span class="mf">1</span> <span class="nf">.setopacityalpha</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Edge detection simulation</span>
+<span class="nb">gsave</span>
+  <span class="mf">400</span> <span class="mf">400</span> <span class="nb">translate</span>
+
+  <span class="c1">% High contrast version</span>
+  <span class="p">{</span><span class="mf">0.5</span> <span class="nb">sub</span> <span class="mf">5</span> <span class="nb">mul</span> <span class="mf">0.5</span> <span class="nb">add</span><span class="p">}</span> <span class="nf">settransfer</span>
+  <span class="mf">60</span> <span class="mf">60</span> <span class="nb">scale</span>
+  <span class="nf">colorimg</span>
+  <span class="p">{}</span> <span class="nf">settransfer</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Color replacement</span>
+<span class="nb">gsave</span>
+  <span class="mf">50</span> <span class="mf">250</span> <span class="nb">translate</span>
+  <span class="mf">60</span> <span class="mf">60</span> <span class="nb">scale</span>
+
+  <span class="c1">% Replace certain colors</span>
+  <span class="mf">8</span> <span class="mf">8</span> <span class="mf">8</span>
+  <span class="p">[</span><span class="mf">8</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-8</span> <span class="mf">0</span> <span class="mf">8</span><span class="p">]</span>
+  <span class="p">{</span>
+    <span class="p">&lt;</span>
+      <span class="nf">0000FF</span> <span class="nf">0000FF</span> <span class="nf">0088FF</span> <span class="nf">0088FF</span> <span class="nf">00FFFF</span> <span class="nf">00FFFF</span> <span class="nf">00FF88</span> <span class="nf">00FF88</span>
+      <span class="nf">0000FF</span> <span class="nf">0000FF</span> <span class="nf">0088FF</span> <span class="nf">0088FF</span> <span class="nf">00FFFF</span> <span class="nf">00FFFF</span> <span class="nf">00FF88</span> <span class="nf">00FF88</span>
+      <span class="nf">00FF00</span> <span class="nf">00FF00</span> <span class="nf">0088FF</span> <span class="nf">0088FF</span> <span class="nf">00FFFF</span> <span class="nf">00FFFF</span> <span class="nf">00FF88</span> <span class="nf">00FF88</span>
+      <span class="nf">00FF00</span> <span class="nf">00FF00</span> <span class="nf">0088FF</span> <span class="nf">0088FF</span> <span class="nf">00FFFF</span> <span class="nf">00FFFF</span> <span class="nf">00FF88</span> <span class="nf">00FF88</span>
+      <span class="nf">00FF00</span> <span class="nf">00FF00</span> <span class="nf">00FF00</span> <span class="nf">00FF00</span> <span class="nf">00FFFF</span> <span class="nf">00FFFF</span> <span class="nf">00FF88</span> <span class="nf">00FF88</span>
+      <span class="nf">00FF00</span> <span class="nf">00FF00</span> <span class="nf">00FF00</span> <span class="nf">00FF00</span> <span class="nf">00FFFF</span> <span class="nf">00FFFF</span> <span class="nf">00FF88</span> <span class="nf">00FF88</span>
+      <span class="nf">8800FF</span> <span class="nf">8800FF</span> <span class="nf">8888FF</span> <span class="nf">8888FF</span> <span class="nf">88FFFF</span> <span class="nf">88FFFF</span> <span class="nf">00FFFF</span> <span class="nf">00FFFF</span>
+      <span class="nf">8800FF</span> <span class="nf">8800FF</span> <span class="nf">8888FF</span> <span class="nf">8888FF</span> <span class="nf">88FFFF</span> <span class="nf">88FFFF</span> <span class="nf">00FFFF</span> <span class="nf">00FFFF</span>
+    <span class="p">&gt;</span>
+  <span class="p">}</span>
+  <span class="kc">false</span> <span class="mf">3</span> <span class="nf">colorimage</span>
+<span class="nb">grestore</span>
+
+<span class="err">showpage</span></code></pre>
+</div>
+</div>
+<div class="colist arabic">
+<div class="table-wrapper"><table>
+<tr>
+<td><i class="conum" data-value="1"></i><b>1</b></td>
+<td>Transfer functions modify pixel values</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="2"></i><b>2</b></td>
+<td>Use <code>settransfer</code> to apply function to all pixels</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="3"></i><b>3</b></td>
+<td>Add constant to brighten image</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="4"></i><b>4</b></td>
+<td>Multiply around midpoint for contrast</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="5"></i><b>5</b></td>
+<td>Threshold creates binary (black/white) effect</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="6"></i><b>6</b></td>
+<td>Convert RGB to grayscale by extracting luminance</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="7"></i><b>7</b></td>
+<td>Overlay color tint for sepia effect</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="8"></i><b>8</b></td>
+<td>Large scale without interpolation creates pixelated look</td>
+</tr>
+</table></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="expected-output-4">
+  
+  
+    <a href="index.html#expected-output-4" class="anchor-heading" aria-labelledby="expected-output-4"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#expected-output-4"></a>1.5.2. Expected Output
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Various image effects:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Original image</p>
+</li>
+<li>
+<p>Inverted (negative) colors</p>
+</li>
+<li>
+<p>Brightened version</p>
+</li>
+<li>
+<p>Increased contrast</p>
+</li>
+<li>
+<p>Binary threshold</p>
+</li>
+<li>
+<p>Grayscale conversion</p>
+</li>
+<li>
+<p>Sepia tone</p>
+</li>
+<li>
+<p>Red channel extraction</p>
+</li>
+<li>
+<p>Pixelated effect</p>
+</li>
+<li>
+<p>Tiled pattern</p>
+</li>
+<li>
+<p>Blended images</p>
+</li>
+<li>
+<p>High contrast (edge detection simulation)</p>
+</li>
+<li>
+<p>Color replacement</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="effect-techniques">
+  
+  
+    <a href="index.html#effect-techniques" class="anchor-heading" aria-labelledby="effect-techniques"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#effect-techniques"></a>1.5.3. Effect Techniques
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p><strong>Transfer functions</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Modify pixel values mathematically</p>
+</li>
+<li>
+<p>Apply to all subsequent images</p>
+</li>
+<li>
+<p>Reset with <code>{} settransfer</code></p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Color manipulation</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Extract individual channels</p>
+</li>
+<li>
+<p>Apply tints with overlays</p>
+</li>
+<li>
+<p>Blend with transparency (Level 3)</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Geometric effects</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Tile by repeating in loop</p>
+</li>
+<li>
+<p>Pixelate by scaling small image</p>
+</li>
+<li>
+<p>Distort with transformations</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="combining-images-with-graphics">
+  
+  
+    <a href="index.html#combining-images-with-graphics" class="anchor-heading" aria-labelledby="combining-images-with-graphics"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#combining-images-with-graphics"></a>1.6. Combining Images with Graphics
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Integrating raster images with vector graphics.</p>
+</div>
+<div class="sect3">
+<h4 id="code-5">
+  
+  
+    <a href="index.html#code-5" class="anchor-heading" aria-labelledby="code-5"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#code-5"></a>1.6.1. Code
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="cp">%!PS-Adobe-3.0</span>
+
+<span class="c1">% Define test image</span>
+<span class="nv">/photo</span> <span class="p">{</span>
+  <span class="mf">16</span> <span class="mf">16</span> <span class="mf">8</span>
+  <span class="p">[</span><span class="mf">16</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-16</span> <span class="mf">0</span> <span class="mf">16</span><span class="p">]</span>
+  <span class="p">{</span>
+    <span class="p">&lt;</span>
+      <span class="mf">808080</span> <span class="mf">888888</span> <span class="mf">909090</span> <span class="mf">989898</span> <span class="nf">A0A0A0</span> <span class="nf">A8A8A8</span> <span class="nf">B0B0B0</span> <span class="nf">B8B8B8</span>
+      <span class="nf">C0C0C0</span> <span class="nf">C8C8C8</span> <span class="nf">D0D0D0</span> <span class="nf">D8D8D8</span> <span class="nf">E0E0E0</span> <span class="nf">E8E8E8</span> <span class="nf">F0F0F0</span> <span class="nf">F8F8F8</span>
+      <span class="mf">707070</span> <span class="mf">787878</span> <span class="mf">808080</span> <span class="mf">888888</span> <span class="mf">909090</span> <span class="mf">989898</span> <span class="nf">A0A0A0</span> <span class="nf">A8A8A8</span>
+      <span class="nf">B0B0B0</span> <span class="nf">B8B8B8</span> <span class="nf">C0C0C0</span> <span class="nf">C8C8C8</span> <span class="nf">D0D0D0</span> <span class="nf">D8D8D8</span> <span class="nf">E0E0E0</span> <span class="nf">E8E8E8</span>
+      <span class="mf">606060</span> <span class="mf">686868</span> <span class="mf">707070</span> <span class="mf">787878</span> <span class="mf">808080</span> <span class="mf">888888</span> <span class="mf">909090</span> <span class="mf">989898</span>
+      <span class="nf">A0A0A0</span> <span class="nf">A8A8A8</span> <span class="nf">B0B0B0</span> <span class="nf">B8B8B8</span> <span class="nf">C0C0C0</span> <span class="nf">C8C8C8</span> <span class="nf">D0D0D0</span> <span class="nf">D8D8D8</span>
+      <span class="mf">505050</span> <span class="mf">585858</span> <span class="mf">606060</span> <span class="mf">686868</span> <span class="mf">707070</span> <span class="mf">787878</span> <span class="mf">808080</span> <span class="mf">888888</span>
+      <span class="mf">909090</span> <span class="mf">989898</span> <span class="nf">A0A0A0</span> <span class="nf">A8A8A8</span> <span class="nf">B0B0B0</span> <span class="nf">B8B8B8</span> <span class="nf">C0C0C0</span> <span class="nf">C8C8C8</span>
+      <span class="mf">404040</span> <span class="mf">484848</span> <span class="mf">505050</span> <span class="mf">585858</span> <span class="mf">606060</span> <span class="mf">686868</span> <span class="mf">707070</span> <span class="mf">787878</span>
+      <span class="mf">808080</span> <span class="mf">888888</span> <span class="mf">909090</span> <span class="mf">989898</span> <span class="nf">A0A0A0</span> <span class="nf">A8A8A8</span> <span class="nf">B0B0B0</span> <span class="nf">B8B8B8</span>
+      <span class="mf">303030</span> <span class="mf">383838</span> <span class="mf">404040</span> <span class="mf">484848</span> <span class="mf">505050</span> <span class="mf">585858</span> <span class="mf">606060</span> <span class="mf">686868</span>
+      <span class="mf">707070</span> <span class="mf">787878</span> <span class="mf">808080</span> <span class="mf">888888</span> <span class="mf">909090</span> <span class="mf">989898</span> <span class="nf">A0A0A0</span> <span class="nf">A8A8A8</span>
+      <span class="mf">202020</span> <span class="mf">282828</span> <span class="mf">303030</span> <span class="mf">383838</span> <span class="mf">404040</span> <span class="mf">484848</span> <span class="mf">505050</span> <span class="mf">585858</span>
+      <span class="mf">606060</span> <span class="mf">686868</span> <span class="mf">707070</span> <span class="mf">787878</span> <span class="mf">808080</span> <span class="mf">888888</span> <span class="mf">909090</span> <span class="mf">989898</span>
+      <span class="mf">101010</span> <span class="mf">181818</span> <span class="mf">202020</span> <span class="mf">282828</span> <span class="mf">303030</span> <span class="mf">383838</span> <span class="mf">404040</span> <span class="mf">484848</span>
+      <span class="mf">505050</span> <span class="mf">585858</span> <span class="mf">606060</span> <span class="mf">686868</span> <span class="mf">707070</span> <span class="mf">787878</span> <span class="mf">808080</span> <span class="mf">888888</span>
+      <span class="mf">000000</span> <span class="mf">080808</span> <span class="mf">101010</span> <span class="mf">181818</span> <span class="mf">202020</span> <span class="mf">282828</span> <span class="mf">303030</span> <span class="mf">383838</span>
+      <span class="mf">404040</span> <span class="mf">484848</span> <span class="mf">505050</span> <span class="mf">585858</span> <span class="mf">606060</span> <span class="mf">686868</span> <span class="mf">707070</span> <span class="mf">787878</span>
+      <span class="mf">101010</span> <span class="mf">181818</span> <span class="mf">202020</span> <span class="mf">282828</span> <span class="mf">303030</span> <span class="mf">383838</span> <span class="mf">404040</span> <span class="mf">484848</span>
+      <span class="mf">505050</span> <span class="mf">585858</span> <span class="mf">606060</span> <span class="mf">686868</span> <span class="mf">707070</span> <span class="mf">787878</span> <span class="mf">808080</span> <span class="mf">888888</span>
+      <span class="mf">202020</span> <span class="mf">282828</span> <span class="mf">303030</span> <span class="mf">383838</span> <span class="mf">404040</span> <span class="mf">484848</span> <span class="mf">505050</span> <span class="mf">585858</span>
+      <span class="mf">606060</span> <span class="mf">686868</span> <span class="mf">707070</span> <span class="mf">787878</span> <span class="mf">808080</span> <span class="mf">888888</span> <span class="mf">909090</span> <span class="mf">989898</span>
+      <span class="mf">303030</span> <span class="mf">383838</span> <span class="mf">404040</span> <span class="mf">484848</span> <span class="mf">505050</span> <span class="mf">585858</span> <span class="mf">606060</span> <span class="mf">686868</span>
+      <span class="mf">707070</span> <span class="mf">787878</span> <span class="mf">808080</span> <span class="mf">888888</span> <span class="mf">909090</span> <span class="mf">989898</span> <span class="nf">A0A0A0</span> <span class="nf">A8A8A8</span>
+      <span class="mf">404040</span> <span class="mf">484848</span> <span class="mf">505050</span> <span class="mf">585858</span> <span class="mf">606060</span> <span class="mf">686868</span> <span class="mf">707070</span> <span class="mf">787878</span>
+      <span class="mf">808080</span> <span class="mf">888888</span> <span class="mf">909090</span> <span class="mf">989898</span> <span class="nf">A0A0A0</span> <span class="nf">A8A8A8</span> <span class="nf">B0B0B0</span> <span class="nf">B8B8B8</span>
+      <span class="mf">505050</span> <span class="mf">585858</span> <span class="mf">606060</span> <span class="mf">686868</span> <span class="mf">707070</span> <span class="mf">787878</span> <span class="mf">808080</span> <span class="mf">888888</span>
+      <span class="mf">909090</span> <span class="mf">989898</span> <span class="nf">A0A0A0</span> <span class="nf">A8A8A8</span> <span class="nf">B0B0B0</span> <span class="nf">B8B8B8</span> <span class="nf">C0C0C0</span> <span class="nf">C8C8C8</span>
+      <span class="mf">606060</span> <span class="mf">686868</span> <span class="mf">707070</span> <span class="mf">787878</span> <span class="mf">808080</span> <span class="mf">888888</span> <span class="mf">909090</span> <span class="mf">989898</span>
+      <span class="nf">A0A0A0</span> <span class="nf">A8A8A8</span> <span class="nf">B0B0B0</span> <span class="nf">B8B8B8</span> <span class="nf">C0C0C0</span> <span class="nf">C8C8C8</span> <span class="nf">D0D0D0</span> <span class="nf">D8D8D8</span>
+      <span class="mf">707070</span> <span class="mf">787878</span> <span class="mf">808080</span> <span class="mf">888888</span> <span class="mf">909090</span> <span class="mf">989898</span> <span class="nf">A0A0A0</span> <span class="nf">A8A8A8</span>
+      <span class="nf">B0B0B0</span> <span class="nf">B8B8B8</span> <span class="nf">C0C0C0</span> <span class="nf">C8C8C8</span> <span class="nf">D0D0D0</span> <span class="nf">D8D8D8</span> <span class="nf">E0E0E0</span> <span class="nf">E8E8E8</span>
+    <span class="p">&gt;</span>
+  <span class="p">}</span>
+  <span class="kc">false</span> <span class="mf">3</span> <span class="nf">colorimage</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Image with border</span>
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">650</span> <span class="nb">translate</span>
+
+  <span class="c1">% Draw image</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">scale</span>
+  <span class="nf">photo</span>
+
+  <span class="c1">% Add vector border</span>
+  <span class="mf">0</span> <span class="nb">setgray</span>
+  <span class="mf">3</span> <span class="nb">setlinewidth</span>
+  <span class="nb">newpath</span>
+  <span class="mf">0</span> <span class="mf">0</span> <span class="nb">moveto</span>
+  <span class="mf">1</span> <span class="mf">0</span> <span class="nb">lineto</span>
+  <span class="mf">1</span> <span class="mf">1</span> <span class="nb">lineto</span>
+  <span class="mf">0</span> <span class="mf">1</span> <span class="nb">lineto</span>
+  <span class="nb">closepath</span>
+  <span class="nb">stroke</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Image with caption</span>
+<span class="nb">gsave</span>
+  <span class="mf">250</span> <span class="mf">650</span> <span class="nb">translate</span>
+
+  <span class="c1">% Image</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">scale</span>
+  <span class="nf">photo</span>
+
+  <span class="c1">% Caption below</span>
+  <span class="nv">/Times-Italic</span> <span class="nb">findfont</span> <span class="mf">10</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+  <span class="mf">0</span> <span class="nb">setgray</span>
+  <span class="mf">0</span> <span class="mf">-0.15</span> <span class="nb">moveto</span>
+  <span class="s">(Photo Caption)</span> <span class="nb">show</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Image in shaped frame</span>
+<span class="nb">gsave</span>
+  <span class="mf">450</span> <span class="mf">650</span> <span class="nb">translate</span>
+
+  <span class="c1">% Frame shape (rounded rectangle)</span>
+  <span class="nb">newpath</span>
+  <span class="mf">-55</span> <span class="mf">-55</span> <span class="nb">moveto</span>
+  <span class="mf">110</span> <span class="mf">0</span> <span class="nb">rlineto</span>
+  <span class="mf">0</span> <span class="mf">110</span> <span class="nb">rlineto</span>
+  <span class="mf">-110</span> <span class="mf">0</span> <span class="nb">rlineto</span>
+  <span class="nb">closepath</span>
+
+  <span class="nb">gsave</span>
+    <span class="nb">clip</span>
+    <span class="mf">-50</span> <span class="mf">-50</span> <span class="nb">translate</span>
+    <span class="mf">100</span> <span class="mf">100</span> <span class="nb">scale</span>
+    <span class="nf">photo</span>
+  <span class="nb">grestore</span>
+
+  <span class="c1">% Frame outline</span>
+  <span class="mf">0</span> <span class="nb">setgray</span>
+  <span class="mf">4</span> <span class="nb">setlinewidth</span>
+  <span class="nb">stroke</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Image as part of composite</span>
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">450</span> <span class="nb">translate</span>
+
+  <span class="c1">% Background shape</span>
+  <span class="mf">0.8</span> <span class="mf">0.9</span> <span class="mf">1</span> <span class="nb">setrgbcolor</span>
+  <span class="nb">newpath</span>
+  <span class="mf">-20</span> <span class="mf">-20</span> <span class="mf">140</span> <span class="mf">140</span> <span class="mf">20</span> <span class="mf">20</span> <span class="nf">roundbox</span>
+  <span class="nb">fill</span>
+
+  <span class="c1">% Image</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">scale</span>
+  <span class="nf">photo</span>
+
+  <span class="c1">% Overlay graphics</span>
+  <span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>
+  <span class="mf">0.2</span> <span class="nb">setlinewidth</span>
+  <span class="nb">newpath</span>
+  <span class="mf">0.2</span> <span class="mf">0.2</span> <span class="nb">moveto</span>
+  <span class="mf">0.8</span> <span class="mf">0.8</span> <span class="nb">lineto</span>
+  <span class="mf">0.2</span> <span class="mf">0.8</span> <span class="nb">moveto</span>
+  <span class="mf">0.8</span> <span class="mf">0.2</span> <span class="nb">lineto</span>
+  <span class="nb">stroke</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Define roundbox (needed for above)</span>
+<span class="nv">/roundbox</span> <span class="p">{</span>
+  <span class="nv">/r</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/h</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/w</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/y</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/x</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nb">newpath</span>
+  <span class="nf">x</span> <span class="nf">r</span> <span class="nb">add</span> <span class="nf">y</span> <span class="nb">moveto</span>
+  <span class="nf">x</span> <span class="nf">w</span> <span class="nb">add</span> <span class="nf">r</span> <span class="nb">sub</span> <span class="nf">y</span> <span class="nb">lineto</span>
+  <span class="nf">x</span> <span class="nf">w</span> <span class="nb">add</span> <span class="nf">y</span> <span class="nf">r</span> <span class="nb">add</span> <span class="nf">r</span> <span class="mf">-90</span> <span class="mf">0</span> <span class="nb">arcn</span>
+  <span class="nf">x</span> <span class="nf">w</span> <span class="nb">add</span> <span class="nf">y</span> <span class="nf">h</span> <span class="nb">add</span> <span class="nf">r</span> <span class="nb">sub</span> <span class="nb">lineto</span>
+  <span class="nf">x</span> <span class="nf">w</span> <span class="nb">add</span> <span class="nf">r</span> <span class="nb">sub</span> <span class="nf">y</span> <span class="nf">h</span> <span class="nb">add</span> <span class="nf">r</span> <span class="mf">0</span> <span class="mf">90</span> <span class="nb">arcn</span>
+  <span class="nf">x</span> <span class="nf">r</span> <span class="nb">add</span> <span class="nf">y</span> <span class="nf">h</span> <span class="nb">add</span> <span class="nb">lineto</span>
+  <span class="nf">x</span> <span class="nf">y</span> <span class="nf">h</span> <span class="nb">add</span> <span class="nf">r</span> <span class="nb">sub</span> <span class="nf">r</span> <span class="mf">90</span> <span class="mf">180</span> <span class="nb">arcn</span>
+  <span class="nf">x</span> <span class="nf">y</span> <span class="nf">r</span> <span class="nb">add</span> <span class="nb">lineto</span>
+  <span class="nf">x</span> <span class="nf">r</span> <span class="nb">add</span> <span class="nf">y</span> <span class="nf">r</span> <span class="mf">180</span> <span class="mf">270</span> <span class="nb">arcn</span>
+  <span class="nb">closepath</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Photo gallery layout</span>
+<span class="nv">/photos</span> <span class="p">[</span>
+  <span class="p">{</span> <span class="nf">photo</span> <span class="p">}</span>
+  <span class="p">{</span> <span class="nf">photo</span> <span class="p">}</span>
+  <span class="p">{</span> <span class="nf">photo</span> <span class="p">}</span>
+  <span class="p">{</span> <span class="nf">photo</span> <span class="p">}</span>
+<span class="p">]</span> <span class="nb">def</span>
+
+<span class="nb">gsave</span>
+  <span class="mf">300</span> <span class="mf">450</span> <span class="nb">translate</span>
+
+  <span class="mf">0</span> <span class="mf">1</span> <span class="mf">3</span> <span class="p">{</span>
+    <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nb">gsave</span>
+      <span class="nf">i</span> <span class="mf">2</span> <span class="nb">mod</span> <span class="mf">110</span> <span class="nb">mul</span> <span class="nf">i</span> <span class="mf">2</span> <span class="nb">idiv</span> <span class="mf">110</span> <span class="nb">mul</span> <span class="nb">translate</span>
+
+      <span class="c1">% White mat</span>
+      <span class="mf">0.95</span> <span class="nb">setgray</span>
+      <span class="mf">-5</span> <span class="mf">-5</span> <span class="mf">110</span> <span class="mf">110</span> <span class="nf">rectfill</span>
+
+      <span class="c1">% Photo</span>
+      <span class="mf">100</span> <span class="mf">100</span> <span class="nb">scale</span>
+      <span class="nf">photos</span> <span class="nf">i</span> <span class="nb">get</span> <span class="nb">exec</span>
+
+      <span class="c1">% Border</span>
+      <span class="mf">0</span> <span class="nb">setgray</span>
+      <span class="mf">1</span> <span class="nb">setlinewidth</span>
+      <span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span> <span class="mf">1</span> <span class="nf">rectstroke</span>
+    <span class="nb">grestore</span>
+  <span class="p">}</span> <span class="kr">for</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Image with text overlay</span>
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">200</span> <span class="nb">translate</span>
+
+  <span class="c1">% Image</span>
+  <span class="mf">150</span> <span class="mf">100</span> <span class="nb">scale</span>
+  <span class="nf">photo</span>
+
+  <span class="c1">% Semi-transparent text background</span>
+  <span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>
+  <span class="mf">.5</span> <span class="nf">.setopacityalpha</span>
+  <span class="mf">0</span> <span class="mf">0.7</span> <span class="mf">1</span> <span class="mf">0.2</span> <span class="nf">rectfill</span>
+  <span class="mf">1</span> <span class="nf">.setopacityalpha</span>
+
+  <span class="c1">% White text</span>
+  <span class="mf">1</span> <span class="mf">1</span> <span class="mf">1</span> <span class="nb">setrgbcolor</span>
+  <span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">0.1</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+  <span class="mf">0.05</span> <span class="mf">0.75</span> <span class="nb">moveto</span>
+  <span class="s">(IMAGE TITLE)</span> <span class="nb">show</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Collage effect</span>
+<span class="nb">gsave</span>
+  <span class="mf">350</span> <span class="mf">200</span> <span class="nb">translate</span>
+
+  <span class="c1">% Multiple overlapping images at angles</span>
+  <span class="mf">0</span> <span class="mf">1</span> <span class="mf">2</span> <span class="p">{</span>
+    <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nb">gsave</span>
+      <span class="nf">i</span> <span class="mf">15</span> <span class="nb">mul</span> <span class="nb">rotate</span>
+      <span class="nf">i</span> <span class="mf">10</span> <span class="nb">mul</span> <span class="nf">i</span> <span class="mf">5</span> <span class="nb">mul</span> <span class="nb">translate</span>
+      <span class="mf">80</span> <span class="mf">80</span> <span class="nb">scale</span>
+      <span class="nf">photo</span>
+
+      <span class="c1">% White border</span>
+      <span class="mf">1</span> <span class="nb">setgray</span>
+      <span class="mf">4</span> <span class="nb">setlinewidth</span>
+      <span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span> <span class="mf">1</span> <span class="nf">rectstroke</span>
+    <span class="nb">grestore</span>
+  <span class="p">}</span> <span class="kr">for</span>
+<span class="nb">grestore</span>
+
+<span class="err">showpage</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="expected-output-5">
+  
+  
+    <a href="index.html#expected-output-5" class="anchor-heading" aria-labelledby="expected-output-5"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#expected-output-5"></a>1.6.2. Expected Output
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Images combined with vector graphics:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Image with decorative border</p>
+</li>
+<li>
+<p>Image with text caption</p>
+</li>
+<li>
+<p>Image in rounded frame</p>
+</li>
+<li>
+<p>Image in colored background with crosshairs</p>
+</li>
+<li>
+<p>2×2 photo gallery with white mats</p>
+</li>
+<li>
+<p>Image with semi-transparent text overlay</p>
+</li>
+<li>
+<p>Collage of rotated, overlapping images</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="integration-techniques">
+  
+  
+    <a href="index.html#integration-techniques" class="anchor-heading" aria-labelledby="integration-techniques"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#integration-techniques"></a>1.6.3. Integration Techniques
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p><strong>Framing</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Draw image first</p>
+</li>
+<li>
+<p>Add vector border on top</p>
+</li>
+<li>
+<p>Use clipping for shaped frames</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Captions</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Position text relative to image</p>
+</li>
+<li>
+<p>Use coordinate system for consistent placement</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Overlays</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Layer graphics over images</p>
+</li>
+<li>
+<p>Use transparency for subtle effects (Level 3)</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Galleries</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Use loops for repeated layouts</p>
+</li>
+<li>
+<p>Calculate positions programmatically</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="performance-optimization">
+  
+  
+    <a href="index.html#performance-optimization" class="anchor-heading" aria-labelledby="performance-optimization"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#performance-optimization"></a>1.7. Performance Optimization
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Techniques for efficient image handling.</p>
+</div>
+<div class="sect3">
+<h4 id="code-6">
+  
+  
+    <a href="index.html#code-6" class="anchor-heading" aria-labelledby="code-6"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#code-6"></a>1.7.1. Code
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="cp">%!PS-Adobe-3.0</span>
+
+<span class="c1">% OPTIMIZATION 1: Reuse image data</span>
+<span class="nv">/imagedata</span> <span class="p">&lt;</span>
+  <span class="mf">00</span> <span class="mf">20</span> <span class="mf">40</span> <span class="mf">60</span> <span class="mf">80</span> <span class="nf">A0</span> <span class="nf">C0</span> <span class="nf">E0</span>
+  <span class="mf">10</span> <span class="mf">30</span> <span class="mf">50</span> <span class="mf">70</span> <span class="mf">90</span> <span class="nf">B0</span> <span class="nf">D0</span> <span class="nf">F0</span>
+  <span class="mf">20</span> <span class="mf">40</span> <span class="mf">60</span> <span class="mf">80</span> <span class="nf">A0</span> <span class="nf">C0</span> <span class="nf">E0</span> <span class="nf">FF</span>
+  <span class="mf">30</span> <span class="mf">50</span> <span class="mf">70</span> <span class="mf">90</span> <span class="nf">B0</span> <span class="nf">D0</span> <span class="nf">F0</span> <span class="nf">FF</span>
+  <span class="mf">40</span> <span class="mf">60</span> <span class="mf">80</span> <span class="nf">A0</span> <span class="nf">C0</span> <span class="nf">E0</span> <span class="nf">FF</span> <span class="nf">FF</span>
+  <span class="mf">50</span> <span class="mf">70</span> <span class="mf">90</span> <span class="nf">B0</span> <span class="nf">D0</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span>
+  <span class="mf">60</span> <span class="mf">80</span> <span class="nf">A0</span> <span class="nf">C0</span> <span class="nf">E0</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span>
+  <span class="mf">70</span> <span class="mf">90</span> <span class="nf">B0</span> <span class="nf">D0</span> <span class="nf">F0</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span>
+<span class="p">&gt;</span> <span class="nb">def</span>
+
+<span class="nv">/showimg</span> <span class="p">{</span>                              <span class="c1">% Reusable procedure </span><i class="conum" data-value="1"></i><b>(1)</b>
+  <span class="mf">8</span> <span class="mf">8</span> <span class="mf">8</span>
+  <span class="p">[</span><span class="mf">8</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-8</span> <span class="mf">0</span> <span class="mf">8</span><span class="p">]</span>
+  <span class="p">{</span><span class="nf">imagedata</span><span class="p">}</span>                           <span class="c1">% Shared data </span><i class="conum" data-value="2"></i><b>(2)</b>
+  <span class="nf">image</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Use multiple times efficiently</span>
+<span class="mf">0</span> <span class="mf">1</span> <span class="mf">4</span> <span class="p">{</span>
+  <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nb">gsave</span>
+    <span class="mf">100</span> <span class="nf">i</span> <span class="mf">80</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="mf">600</span> <span class="nb">translate</span>
+    <span class="mf">60</span> <span class="mf">60</span> <span class="nb">scale</span>
+    <span class="nf">showimg</span>                             <span class="c1">% Call procedure </span><i class="conum" data-value="3"></i><b>(3)</b>
+  <span class="nb">grestore</span>
+<span class="p">}</span> <span class="kr">for</span>
+
+<span class="c1">% OPTIMIZATION 2: Appropriate resolution</span>
+<span class="c1">% Don't use high-res image for small display</span>
+
+<span class="c1">% Low-res for thumbnail (4x4)</span>
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">500</span> <span class="nb">translate</span>
+  <span class="mf">40</span> <span class="mf">40</span> <span class="nb">scale</span>
+
+  <span class="mf">4</span> <span class="mf">4</span> <span class="mf">8</span>
+  <span class="p">[</span><span class="mf">4</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-4</span> <span class="mf">0</span> <span class="mf">4</span><span class="p">]</span>
+  <span class="p">{&lt;</span> <span class="mf">40</span> <span class="mf">80</span> <span class="nf">C0</span> <span class="nf">FF</span> <span class="mf">60</span> <span class="nf">A0</span> <span class="nf">E0</span> <span class="nf">FF</span> <span class="mf">80</span> <span class="nf">C0</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">A0</span> <span class="nf">E0</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="p">&gt;}</span>
+  <span class="nf">image</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Medium-res for normal size (8x8)</span>
+<span class="nb">gsave</span>
+  <span class="mf">200</span> <span class="mf">500</span> <span class="nb">translate</span>
+  <span class="mf">80</span> <span class="mf">80</span> <span class="nb">scale</span>
+  <span class="nf">showimg</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% OPTIMIZATION 3: Compression (Level 2+)</span>
+<span class="cs">%%LanguageLevel: 2</span>
+
+<span class="c1">% Use ASCII85 encoding for smaller file size</span>
+<span class="nb">gsave</span>
+  <span class="mf">350</span> <span class="mf">500</span> <span class="nb">translate</span>
+  <span class="mf">60</span> <span class="mf">60</span> <span class="nb">scale</span>
+
+  <span class="mf">8</span> <span class="mf">8</span> <span class="mf">8</span>
+  <span class="p">[</span><span class="mf">8</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-8</span> <span class="mf">0</span> <span class="mf">8</span><span class="p">]</span>
+  <span class="nf">currentfile</span> <span class="nv">/ASCII85Decode</span> <span class="nf">filter</span>       <span class="c1">% Decode filter </span><i class="conum" data-value="4"></i><b>(4)</b>
+  <span class="nf">image</span>
+  <span class="nf">Gar8O$j,</span><span class="p">&lt;</span><span class="nf">6!!&amp;7j!!&amp;5&amp;!!&amp;,e!!</span><span class="c1">%tc!!%kZ!!%bQ!!%YG!!%P&gt; </span><i class="conum" data-value="5"></i><b>(5)</b>
+  <span class="nf">!!&amp;-7!!&amp;5</span><span class="err">)</span><span class="nf">!!&amp;</span><span class="p">&lt;</span><span class="nf">r!!&amp;Dk!!&amp;Ld!!&amp;T</span><span class="p">[</span><span class="nf">!!</span><span class="c1">%cR!!%kN!!%sE</span>
+  <span class="nf">~</span><span class="p">&gt;</span>                                      <span class="c1">% End marker </span><i class="conum" data-value="6"></i><b>(6)</b>
+<span class="nb">grestore</span>
+
+<span class="c1">% OPTIMIZATION 4: On-demand loading</span>
+<span class="c1">% Store image in procedure, call only when needed</span>
+
+<span class="nv">/bigimage</span> <span class="p">{</span>                             <span class="c1">% Lazy loading </span><i class="conum" data-value="7"></i><b>(7)</b>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">scale</span>
+  <span class="mf">16</span> <span class="mf">16</span> <span class="mf">8</span>
+  <span class="p">[</span><span class="mf">16</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-16</span> <span class="mf">0</span> <span class="mf">16</span><span class="p">]</span>
+  <span class="p">{</span>
+    <span class="nf">currentfile</span> <span class="nv">/ASCIIHexDecode</span> <span class="nf">filter</span>
+    <span class="mf">128</span> <span class="nf">string</span> <span class="nf">readstring</span> <span class="nb">pop</span>
+  <span class="p">}</span>
+  <span class="nf">image</span>
+  <span class="c1">% ... image data would follow ...</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Only load if condition met</span>
+<span class="kc">true</span> <span class="p">{</span>                                  <span class="c1">% Conditional display </span><i class="conum" data-value="8"></i><b>(8)</b>
+  <span class="nb">gsave</span>
+    <span class="mf">100</span> <span class="mf">350</span> <span class="nb">translate</span>
+    <span class="c1">% bigimage  % Uncomment to actually load</span>
+  <span class="nb">grestore</span>
+<span class="p">}</span> <span class="kr">if</span>
+
+<span class="c1">% OPTIMIZATION 5: Caching (implementation-dependent)</span>
+<span class="c1">% Many interpreters cache image data automatically</span>
+
+<span class="err">showpage</span></code></pre>
+</div>
+</div>
+<div class="colist arabic">
+<div class="table-wrapper"><table>
+<tr>
+<td><i class="conum" data-value="1"></i><b>1</b></td>
+<td>Define reusable image procedure</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="2"></i><b>2</b></td>
+<td>Reference shared data string</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="3"></i><b>3</b></td>
+<td>Call procedure multiple times without duplicating data</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="4"></i><b>4</b></td>
+<td>ASCII85 encoding provides ~25% compression</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="5"></i><b>5</b></td>
+<td>Encoded image data (much shorter than hex)</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="6"></i><b>6</b></td>
+<td><code>~&gt;</code> marks end of ASCII85 data</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="7"></i><b>7</b></td>
+<td>Lazy loading: define but don&#8217;t execute until needed</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="8"></i><b>8</b></td>
+<td>Conditional display based on logic</td>
+</tr>
+</table></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="optimization-strategies">
+  
+  
+    <a href="index.html#optimization-strategies" class="anchor-heading" aria-labelledby="optimization-strategies"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#optimization-strategies"></a>1.7.2. Optimization Strategies
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p><strong>Data Reuse</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Define image data once in variable</p>
+</li>
+<li>
+<p>Reference from multiple procedures</p>
+</li>
+<li>
+<p>Saves memory and file size</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Appropriate Resolution</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Use lower resolution for thumbnails</p>
+</li>
+<li>
+<p>Match image size to display size</p>
+</li>
+<li>
+<p>Reduces processing time</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Compression</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>ASCII85Decode for text efficiency</p>
+</li>
+<li>
+<p>LZWDecode or FlateDecode for better compression (Level 2+)</p>
+</li>
+<li>
+<p>RunLengthDecode for simple patterns</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Lazy Loading</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Define images in procedures</p>
+</li>
+<li>
+<p>Execute only when actually needed</p>
+</li>
+<li>
+<p>Useful for conditional content</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="troubleshooting">
+  
+  
+    <a href="index.html#troubleshooting" class="anchor-heading" aria-labelledby="troubleshooting"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#troubleshooting"></a>1.8. Troubleshooting
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="common-issues">
+  
+  
+    <a href="index.html#common-issues" class="anchor-heading" aria-labelledby="common-issues"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#common-issues"></a>1.8.1. Common Issues
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p><strong>Image not appearing</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Check transformation matrix orientation</p>
+</li>
+<li>
+<p>Verify image data format (hex must be valid)</p>
+</li>
+<li>
+<p>Ensure <code>image</code> or <code>colorimage</code> is called</p>
+</li>
+<li>
+<p>Check scale isn&#8217;t zero or negative</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Wrong colors</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Verify bits per component (usually 8)</p>
+</li>
+<li>
+<p>Check colorimage parameters: <code>false 3</code> for RGB</p>
+</li>
+<li>
+<p>Ensure hex data has correct number of bytes</p>
+</li>
+<li>
+<p>RGB needs 3 bytes per pixel, grayscale needs 1</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Image upside down</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Matrix should be <code>[w 0 0 -h 0 h]</code> for top-down images</p>
+</li>
+<li>
+<p>Negative height flips Y-axis</p>
+</li>
+<li>
+<p>Adjust matrix if image appears inverted</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Image distorted</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Check width×height match data size</p>
+</li>
+<li>
+<p>Verify transformation matrix values</p>
+</li>
+<li>
+<p>Ensure scale is applied before image</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Masking not working</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Level 2+ required for advanced masking</p>
+</li>
+<li>
+<p>Check ImageType dictionary structure</p>
+</li>
+<li>
+<p>Verify Decode array values</p>
+</li>
+<li>
+<p>Binary masks need 1 bit per component</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="performance-tips">
+  
+  
+    <a href="index.html#performance-tips" class="anchor-heading" aria-labelledby="performance-tips"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#performance-tips"></a>1.9. Performance Tips
+  
+  
+</h3>
+    
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Minimize image data</strong>: Use appropriate resolution</p>
+</li>
+<li>
+<p><strong>Reuse procedures</strong>: Define once, call multiple times</p>
+</li>
+<li>
+<p><strong>Use compression</strong>: ASCII85 or LZW encoding (Level 2+)</p>
+</li>
+<li>
+<p><strong>Cache strategically</strong>: Let interpreter cache when beneficial</p>
+</li>
+<li>
+<p><strong>Optimize transformations</strong>: Combine matrix operations</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
+<h3 id="see-also">
+  
+  
+    <a href="index.html#see-also" class="anchor-heading" aria-labelledby="see-also"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#see-also"></a>1.10. See Also
+  
+  
+</h3>
+    
+<div class="ulist">
+<ul>
+<li>
+<p><a href="../drawing-shapes/index.html">Drawing Shapes</a> - Clipping paths for images</p>
+</li>
+<li>
+<p><a href="../color-gradients/index.html">Color Gradients</a> - Color manipulation</p>
+</li>
+<li>
+<p><a href="../pdf-generation/index.html">PDF Generation</a> - Images in PDF</p>
+</li>
+<li>
+<p><a href="../../levels/level-2/index.html">Level 2</a> - Advanced image features</p>
+</li>
+<li>
+<p><a href="../../levels/level-3/index.html">Level 3</a> - Transparency and soft masks</p>
+</li>
+<li>
+<p><a href="../index.html">More Examples</a></p>
+</li>
+<li>
+<p><a href="../../commands/index.html">Command Reference</a></p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+
+          
+
+          
+            
+          
+        </main>
+        
+<hr>
+<footer>
+  
+    <p><a href="index.html#top" id="back-to-top">Back to top</a></p>
+  
+
+  <p class="text-small mb-0">Copyright &copy; 2025 Ribose. PostScript is a trademark of Adobe. Distributed under the <a href="https://github.com/claricle/postscript-guide/blob/main/LICENSE">MIT License</a>.</p>
+
+  <div class="d-md-none mt-4 fs-2">
+    
+    
+      This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+    
+  </div>
+</footer>
+
+      </div>
+    </div>
+    
+      
+<button id="search-button" class="search-button btn-reset" aria-label="Focus on search">
+  <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+</button>
+
+
+<div class="search-overlay"></div>
+
+    
+  </div>
+
+  
+</body>
+</html>
+

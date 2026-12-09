@@ -1,0 +1,1594 @@
+Generalized Augmented Transition Network Grammars
+For G e n e r a t i o n From S e m a n t i c N e t w o r k s 1
+S t u a r t C. S h a p i r o
+D e p a r t m e n t of C o m p u t e r Science
+State University of N e w York at Buffalo
+Amherst, N e w York 14226
+The augmented transition network (ATN) is a formalism for writing parsing grammars
+that has been much used in Artificial Intelligence and Computational Linguistics. A few
+researchers have also used ATNs for writing grammars for generating sentences. Previously, however, either generation ATNs did not have the same semantics as parsing ATNs, or
+they required an auxiliary mechanism to determine the syntactic structure of the sentence
+to be generated. This paper reports a generalization of the ATN formalism that allows
+ATN grammars to be written to parse labelled directed graphs. Specifically, an ATN
+grammar can be written to parse a semantic network and generate a surface string as its
+analysis. An example is given of a combined parsing-generating grammar that parses
+surface sentences, builds and queries a semantic network knowledge representation, and
+generates surface sentences in response.
+
+1. Introduction
+A u g m e n t e d transition n e t w o r k ( A T N ) g r a m m a r s
+have, since their d e v e l o p m e n t by Woods 1970,1973,
+b e c o m e the most used m e t h o d of describing g r a m m a r s
+for natural language u n d e r s t a n d i n g and question answering systems. The advantages of the A T N notation
+have b e e n summarized as " 1 ) perspicuity, 2) generative power, 3) efficiency of r e p r e s e n t a t i o n , 4) the
+ability to capture linguistic regularities and generalities, and 5) efficiency of o p e r a t i o n " [Bates 1978, p.
+191].
+The usual m e t h o d of utilizing an A T N g r a m m a r in
+a natural language system is to provide an interpreter
+that can take any A T N g r a m m a r , a lexicon, and a
+sentence-as data, and produce either a parse of a sentence or a message that the sentence does not c o n f o r m
+to the grammar. The input sentence is assumed to be
+a linear sequence of symbols, while the parse is usually
+a tree (often represented by a LISP S-expression) or
+some " k n o w l e d g e r e p r e s e n t a t i o n " such as a semantic
+network. Compilers have b e e n written [Burton 1976;
+Burton and W o o d s 1976] that take an A T N g r a m m a r
+1 This paper is a revised and expanded version of one given
+at the 17th Annual Meeting of the Association for Computational
+Linguistics. The work reported here was supported in part by the
+National Science F o u n d a t i o n under G r a n t s M C S 7 8 - 0 2 2 7 4 and
+MCS80-06314.
+
+as input and p r o d u c e a specialized parser for that
+grammar, but in this p a p e r we assume that an interpreter is being used.
+Several m e t h o d s have b e e n described for using
+A T N g r a m m a r s for sentence generation. One m e t h o d
+[Bates 1978, p. 235] is to replace the usual interpreter
+by a g e n e r a t i o n i n t e r p r e t e r that can take an A T N
+g r a m m a r written for parsing and use it to p r o d u c e
+r a n d o m sentences conforming to the grammar. This is
+useful for testing and debugging the grammar.
+Simmons 1973 uses a standard A T N interpreter to
+generate sentences f r o m a semantic network. In this
+method, an A T N register is initialized to hold a node
+of the semantic network and the input to the g r a m m a r
+is a linear string of symbols providing a p a t t e r n of the
+s e n t e n c e to be generated.
+F o r example, the input
+string might be ( C A 1 - L O C U S V A C T T H E M E ) ,
+where C A 1 - L O C U S and T H E M E are labels of arcs
+emanating f r o m the semantic node, and V A C T stands
+for " a c t i v e v e r b . " This p a t t e r n m e a n s that the sentence to be generated is to begin with a string denoting the C A 1 - L O C U S , then have the active f o r m of the
+verb, and end with a string d e n o t i n g the T H E M E .
+The m e t h o d also assumes that s e m a n t i c nodes have
+such syntactic information stored with t h e m as n u m b e r
+and definiteness of nominals, and tense, aspect, mood,
+and voice of propositions.
+
+Copyright 1982 by the Association for Computational Linguistics.
+
+Permission to copy without fee all or part of this material is granted
+provided that the copies are not made for direct commercial advantage and the Journal reference and this copyright notice are included on
+the first page. To copy otherwise, or to republish, requires a fee a n d / o r specific permission.
+
+0362-613X/82/010012-14501.00
+12
+
+American Journal of Computational Linguistics,
+
+V o l u m e 8, N u m b e r 1,
+
+J a n u a r y - M a r c h 1982
+
+Stuart C. Shapiro
+
+Generalized Augmented Transition N e t w o r k Grammars
+
+Shapiro 1979 also generates sentences f r o m a semantic network. In this method, input to the g r a m m a r
+is the semantic network itself (starting at some node).
+That is, instead of successive symbols of a linear sentence pattern being scanned as the A T N g r a m m a r is
+t r a v e r s e d by the interpreter, different nodes of the
+semantic network are scanned. The g r a m m a r controls
+the syntax of the generated sentence, but bases specific decisions on the structural properties of the semantic network and on the information contained therein.
+The original goal in Shapiro 1975 was that a single
+A T N interpreter could be used b o t h for standard A T N
+parsing and for generation. H o w e v e r , a special interpreter was written for generation g r a m m a r s ; indeed,
+the semantics of the A T N formalism given in that
+paper, though based on the standard A T N formalism,
+were inconsistent enough with the standard notation
+that a single interpreter could not be used. F o r example, standard A T N s use a register n a m e d " * " to hold
+the input symbol (word) currently being scanned. U n like other registers, whose values are set explicitly by
+actions on the A T N arcs, the * register is manipulated
+directly by the A T N interpreter. In Shapiro 1975 the *
+register was used to hold the string being generated
+rather than the input symbol being scanned. The int e r p r e t e r written for Shapiro 1975 also m a n i p u l a t e d
+the * register directly, but in a m a n n e r inconsistent
+with standard A T N interpreters.
+This paper reports the results of work carried out
+to r e m o v e the inconsistencies m e n t i o n e d above. A
+generalization of the A T N formalism has n o w b e e n
+derived that supplies consistent semantics (and so
+allows a single interpreter to be used) for b o t h parsing
+and generating grammars. In fact, one g r a m m a r can
+include both parsing and generating s u b - n e t w o r k s that
+can call each other. F o r example, an A T N g r a m m a r
+can be constructed so that the " p a r s e " of a natural
+language question is the natural language s t a t e m e n t
+that answers it, interaction with r e p r e s e n t a t i o n and
+inference routines being done on arcs along the way.
+The new formalism is a strict generalization in the
+sense that it interprets all old A T N g r a m m a r s as having the same semantics (carrying out the same actions
+and producing the same parses) as before.
+The generalized A T N f o r m a l i s m can be used to
+write g r a m m a r s for parsing labelled directed graphs.
+In this paper, however, we only discuss its use in parsing two particular kinds of labelled di-graphs. One is
+the kind that is generally called a semantic network.
+We consider parsing a semantic n e t w o r k , as viewed
+from some node, into a particular linear symbol structure that constitutes a surface string of English. The
+other kind of labelled di-graph is a linear graph all of
+whose arcs have the same label and whose nodes are
+successive words in a surface sentence. This kind of
+di-graph is so special that a subset of the generalized
+American Journal of Computational Linguistics,
+
+A T N formalism, n a m e l y the original formalism, has
+built-in facilities for traversing its arcs.
+Since m a n y people have i m p l e m e n t e d their o w n
+A T N interpreters, this p a p e r is written to describe the
+extension to be made to any A T N interpreter to allow
+it to interpret generation g r a m m a r s as well as parsing
+grammars. A key ingredient in such an extension is a
+systematic t r e a t m e n t of the input b u f f e r and the *
+register. This is explained in Section 4, which is essentially a description of a set of p r o g r a m assertions for
+A T N interpreters.
+2. G e n e r a t i o n f r o m a S e m a n t i c N e t w o r k
+view
+
+- Brief O v e r -
+
+In our view, each node of a semantic network represents a concept. The goal of the generator is, given
+a node, to express the c o n c e p t r e p r e s e n t e d by that
+node in a natural language surface string. The syntactic category of the surface string is determined by the
+grammar, which can analyze the structure of the semantic n e t w o r k connected to the node. In order to
+express the concept, it is often necessary to include in
+the string substrings that express the concepts represented b y adjacent nodes. F o r example, if a node
+r e p r e s e n t s a p r o p o s i t i o n to be expressed as a statement, part of the s t a t e m e n t m a y be a noun phrase
+expressing the concept r e p r e s e n t e d by the node connected to the original node by an A G E N T case arc.
+This can be done by a recursive call to a section of the
+g r a m m a r in charge of building n o u n phrases.
+This
+section will be passed the a d j a c e n t node. W h e n it
+finishes, the original s t a t e m e n t section of the g r a m m a r
+will continue adding additional substrings to the growing statement.
+In A T N g r a m m a r s written for parsing, a recursive
+push does not change the input symbol being e x a m ined, but w h e n the original level continues, parsing
+normally continues at a different symbol. In the generation a p p r o a c h we use, a recursive push normally
+involves a change in the semantic node being examined, and the original level continues with the original
+node. This difference is a m a j o r motivation of some
+of the generalizations to the A T N formalism discussed
+below. The other m a j o r motivation is that, in parsing
+a string of symbols, the " n e x t " symbol is defined by
+the system, but in " p a r s i n g " a network, " n e x t " must
+be specified in the grammar.
+3. T h e G e n e r a l i z a t i o n
+
+The following sub-sections show the generalized
+syntax of the A T N formalism, and assume a knowledge of the standard formalism (Bates 1978 is an excellent introduction).
+Syntactic structures already
+familiar to A T N users but not discussed here remain
+unchanged. Parentheses and terms in upper case letters are terminal symbols. L o w e r case terms in angle
+
+Volume 8, Number 1,
+
+January-March 1982
+
+13
+
+S t u a r t C. Shapiro
+
+Generalized Augmented Transition Network Grammars
+
+brackets are non-terminals. Terms enclosed in square
+brackets are optional. Terms followed by "..." may
+occur zero or more times in succession.
+3.1 T e r m i n a l A c t i o n s
+
+Successful traversal of an A T N arc might or might
+not consume an input symbol. When parsing, such
+consumption normally occurs; when generating it normally does not, but if it does, the next symbol
+(semantic node) must be specified. To allow for these
+choices, we have returned to the technique of Woods
+1970 of having two terminal actions, TO and JUMP,
+and have added an optional second argument to TO.
+The syntax is:
+(TO < s t a t e > [<form>])
+(JUMP <state>)
+
+Both cause the parser to enter the given state. J U M P
+never consumes the input symbol; TO always does. If
+the < f o r m > is absent in the TO action, the next symbol to be scanned will be the next one in the input
+buffer. If < f o r m > is present, its value will be the
+next symbol to be scanned. All traditional A T N arcs
+except J U M P and POP end with a terminal action.
+The explanation given in Burton 1976 for the replacement of the J U M P terminal action by the J U M P
+arc was that, "since POP, P U S H and VIR arcs never
+advance the input, to decide whether or not an arc
+advanced the input required knowledge of both the arc
+type and termination action. The introduction of the
+J U M P arc ... means that the input advancement is a
+function of the arc type alone." That our reintroduction of the J U M P terminal action does not bring back
+the confusion is explained in Section 4.
+3.2 A r c s
+
+We retain a J U M P arc as well as a J U M P terminal
+action. The J U M P arc provides a place to make an
+arbitrary test and perform some actions without consuming an input symbol. For symmetry, we introduce
+a TO arc:
+(TO
+
+(<state> [<form>])
+<action>... )
+
+<test>
+
+If < t e s t > is successful, the < a c t i o n > s are performed
+and transfer is made to < s t a t e > . The input symbol is
+consumed. The next symbol to be scanned is the value of < f o r m > if it is present, or the next symbol in
+the input buffer if < f o r m > is missing.
+Neither the J U M P arc nor the TO arc are really
+required if the TST arc is retained (Bates 1978, however, does not mention it), since they are equivalent to
+the TST arc with the J U M P or TO terminal action,
+respectively. However, they require less typing and
+provide clearer documentation. They are used in the
+example in Section 6.
+14
+
+The PUSH arc makes two assumptions: 1) the first
+symbol to be scanned in the subnetwork is the current
+contents of the * register; 2) the current input symbol
+will be consumed by the subnetwork, so the contents
+of * can be replaced by the value returned by the subnetwork. We need an arc that causes a recursive call
+to a subnetwork, but makes neither of these two assumptions, so we introduce the C A L L arc:
+(CALL < s t a t e > < f o r m > < t e s t >
+< p r e a c t i o n or a c t i o n > . . .
+<register> <action>...
+<terminal action> )
+
+where < p r e a c t i o n or a c t i o n > is < p r e a c t i o n > or
+<action>.
+If the < t e s t > is successful, all the
+< a c t i o n > s of < p r e a c t i o n or a c t i o n > are p e r f o r m e d
+and a recursive push is made to the state < s t a t e >
+where the next symbol to be scanned is the value of
+<form>
+and
+registers
+are
+initialized
+by the
+< p r e a c t i o n > s . If the subnetwork succeeds, its value is
+placed into < r e g i s t e r > and the < a c t i o n > s and
+<terminal a c t i o n > are performed.
+Just as the normal TO terminal action is the generalized TO terminal action without the optional form,
+the P U S H arc (which we retain) is equivalent to the
+following C A L L arc:
+(CALL < s t a t e > * < t e s t > < p r e a c t i o n > . . .
+• <action>... <terminal action>
+
+)
+
+3.3 F o r m s
+
+The generalized TO terminal action, the generalized
+TO arc, and the C A L L arc all include a form whose
+value is to be the next symbol to be scanned. If this
+next symbol is a semantic network node, the primary
+way of identifying it is as the node at the end of a
+directed arc with a given label from a given node. This
+identification mechanism requires a new form:
+(GETA < a r c >
+
+[<node
+
+form>])
+
+where < n o d e f o r m > is a form that evaluates to a semantic node. If absent, < n o d e f o r m > defaults to *
+The value of G E T A is the node at the end of the arc
+labelled < a r c > from the specified node, or a list of
+such nodes if there are more than one.
+3.4 T e s t s , P r e a c t i o n s , a n d A c t i o n s
+
+The generalization of the A T N formalism to one
+that allows for writing grammars which generate surface strings from semantic networks, yet can be interpreted by the same interpreter which handles parsing
+grammars, requires no changes other than the ones
+described above. Specifically, no new tests, preactions, or actions are required. Of course each implementation of an A T N interpreter contains slight differences in the set of tests and actions implemented beyond the basic ones.
+
+A m e r i c a n J o u r n a l of Computational Linguistics,
+
+V o l u m e 8, N u m b e r 1,
+
+J a n u a r y - M a r c h 1982
+
+S t u a r t C. Shapiro
+
+Generalized Augmented Transition Network Grammars
+
+4. The Input Buffer
+
+Input to the A T N parser can be thought of as being
+the contents of a stack, called the input buffer. If the
+input is a string of words, the first word will be at the
+top of the input buffer and successive words will be in
+successively deeper positions of the input buffer. If
+the input is a graph, the input buffer might contain
+only a single node of the graph.
+Adequate treatment of the * register is crucial for
+the correct operation of a grammar interpreter that
+does both parsing and generation. This is dealt with in
+the present section.
+On entering an arc, the * register is set to the top
+element of the input buffer, which must not be empty.
+The only exceptions to this are the CAT, VIR, and
+POP arcs. On a C A T arc, * is the root form of the
+top element of the input buffer. (Since the C A T arc is
+treated as a " b u n d l e " of arcs, one for each sense of
+the word being scanned, and is the only arc so treated,
+it is the only arc on which ( G E T F < f e a t u r e > *) is
+guaranteed to be well-defined.) V I R sets * to an element of the H O L D register. POP leaves * undefined
+since * is always the element to be accounted for by
+the current arc, and a POP arc is not trying to account
+for any element. The input buffer is not changed between the time a P U S H arc is entered and the time an
+arc emanating from the state pushed to is entered, so
+the contents of * on the latter arc will be the same as
+on the former. A C A L L arc is allowed to specify the
+contents of * on the arcs of the called state. This is
+accomplished by replacing the top element of the input
+buffer by that value before transfer to the called state.
+If the value is a list of elements, we push each element
+individually onto the input buffer. This makes it particularly easy to loop through a set of nodes, each of
+which will contribute the same syntactic form to the
+growing sentence (such as a string of adjectives).
+While on an arc (except for POP), i.e. during evaluation of the test and the acts, the contents of * and
+the top element of the input buffer remain the same.
+This requires special processing for VIR, PUSH, and
+C A L L arcs. Since a VIR arc gets the value of * from
+H O L D , rather than from the input buffer, after setting
+• the VIR arc pushes the contents of * onto the input
+buffer. The net effect is to replace the held constituent in a new position in the string. When a P U S H arc
+resumes, and the lower level has successfully returned
+a value, the value is placed into * and also pushed
+onto the input buffer. The net effect of this is to replace a sub-string by its analysis. When a C A L L resumes, and the lower level has successfully returned a
+value, the value is placed into the specified register,
+and the contents of * is pushed onto the input buffer.
+(Recall that it was replaced before the transfer. See
+the previous paragraph.) The specified register might
+American Journal of Computational Linguistics,
+
+or might not be *. In either case the contents of * and
+the top of the input buffer are the same.
+There are two possible terminal acts, J U M P and
+TO. J U M P does not affect the input buffer, so the
+contents of * will be the same on the successor arcs
+(except for P O P and VIR) as at the end of the current
+arc. TO pops the input buffer, but if provided with an
+optional form, also pushes the value of that form onto
+the input buffer.
+POPping from the top level is only legal if the input buffer is empty. POPping from any level should
+mean that a constituent has been accounted for. Accounting for a constituent should entail removing it
+from the input buffer. From this we conclude that
+every path within a level from an initial state to a P O P
+arc must contain at least one TO transfer, and in most
+cases, it is proper to transfer TO rather than to J U M P
+to a state that has a P O P arc emanating from it. TO
+will be the terminal act for most V I R and P U S H arcs.
+In any A T N interpreter having the operational
+characteristics given in this section, a d v a n c e m e n t of
+the input is a function of the terminal action alone, in
+the sense that, at any state J U M P e d to, the top of the
+input buffer will be the last value of *, and, at any
+state jumped TO, it will not be.
+5. The Lexicon
+
+Parsing and generating require a lexicon - a file of
+words giving their syntactic categories and lexical features, as well as the inflectional forms of irregularly
+inflected words. Parsing and generating require different information, yet we wish to avoid duplication as
+much as possible. This section discusses how a lexicon
+might be organized when it is to be used both for
+parsing and for generation. Figure 1 shows the lexicon used for the example in Section 6.
+During parsing, morphological analysis is performed. The analyzer is given an inflected form and
+must segment it, find the root in the lexicon, and modify the lexical entry of the root according to its analysis of the original form. Irregularly inflected forms,
+such as " s e e n " in Figure 1, must have their own entries in the lexicon. A n entry in the lexicon may be
+lexically ambiguous, such as " s a w " in Figure 1, so
+each entry must be associated with a list of one or
+more lexical feature lists.
+E a c h such list, whether
+stored in the lexicon or constructed by the morphological analyzer, must include a syntactic category and a
+root, as well as other features needed by the grammar.
+The lexical routines we use supply certain default features if they are not supplied explicitly. These are as
+follows: the root is the lexeme itself; nouns have
+( N U M . S I N G ) ; verbs have ( T E N S E . PRES).
+In
+Figure 1, BE and D O G get default features, while the
+entries for SAW override several of them.
+
+Volume 8, Number 1,
+
+January-March 1982
+
+15
+
+S t u a r t C. Shapiro
+
+Generalized Augmented Transition Network Grammars
+
+(A
+
+CTGY
+
+DET
+
+))
+
+(BE
+
+CTGY
+
+(DOG
+
+CTGY
+
+(IS
+LUCY
+SAW
+
+CTGY
+
+v))
+N))
+v)
+
+ROOT
+
+CTGY
+
+NPR
+
+))
+
+CTGY
+
+ROOT
+
+. SAWI))
+
+ROOT
+
+. SEE)
+
+ROOT
+
+. SAW)))
+
+PAST
+ROOT
+
+SAWI
+
+CTGY
+
+SEE
+
+CTGY
+
+SEEN
+
+CTGY
+
+N)
+V)
+N)
+V)
+V)
+
+SWEET
+
+CTGY
+
+imJ
+
+))
+
+(WAS
+
+CTGY
+
+v)
+
+ROOT
+
+(YOUNG
+
+CTGY
+
+ADJ
+
+))
+
+CTGY
+
+. BE)
+
+(NUM.
+
+SING)
+
+(TENSE
+
+(TENSE
+
+. PAST)
+
+)
+
+. SAW)
+
+(PASTP
+
+. SEEN)
+
+)
+
+. SEE)
+
+(TENSE
+
+. PASTP
+
+. BE)
+
+(NUM.
+
+SING)
+
+. PRES)))
+
+(PPRT
+
+(TENSE
+
+. T)))
+
+. PAST)))
+
+Figure 1. Example Lexicon.
+
+In the semantic network, some nodes are associated
+with lexical entries.
+In Figure 3, nodes S W E E T ,
+Y O U N G , L U C Y , BE, SEE, and S A W l are. During
+generation, these entries, along with other information
+f r o m the semantic network, are used by a morphological synthesizer to construct an inflected word. We
+assume that all such entries are u n a m b i g u o u s roots,
+and so contain only a single lexical feature list. This
+feature list must contain any irregularly inflected
+forms. For example, the feature list for " s e e " in Figure 1 lists " s a w " as its past tense and " s e e n " as its
+past participle.
+SAW1 r e p r e s e n t s the u n a m b i g u o u s
+sense of " s a w " as a noun. It is used in that way in
+Figure 3. In Figure 1, SAW1 is given as the R O O T of
+the noun sense of SAW, but for purposes of m o r p h o logical synthesis, the R O O T of SAW1 is given as
+SAW.
+In summary, a single lexicon m a y be used for b o t h
+parsing and generating under the following conditions.
+The entry of an u n a m b i g u o u s root can be used for
+b o t h parsing and generating if its one lexical feature
+list contains features required for b o t h operations. An
+ambiguous lexical entry (such as SAW) will only be
+used during parsing. Each of its lexical feature lists
+must contain a unique but arbitrary " r o o t " (SEE and
+SAW1) for connection to the semantic network and
+for holding the lexical information required for generation. E v e r y lexical feature list used for generating
+must contain the proper natural language spelling of its
+root (SAW for SAW1) as well as any irregularly inflected forms. Lexical entries for irregularly inflected
+forms will only be used during parsing. In the lexicon
+of Figure 1, the entries for A, D O G , L U C Y , SEE,
+S W E E T , and Y O U N G are used during b o t h parsing
+and generation. Those for BE, IS, SAW, SEEN, and
+WAS are only used during parsing. The e n t r y for
+SAW1 is only used during generation. Our m o r p h o logical synthesizer recognizes " b e " as a special case,
+16
+
+and c o m p u t e s its inflected forms without referring to
+the lexicon.
+F o r the purposes of this paper, it should be irrelevant w h e t h e r the " r o o t " c o n n e c t e d to the s e m a n t i c
+network is an actual surface word like " g i v e " , a deeper s e m e m e such as that underlying b o t h " g i v e " and
+" t a k e " , or a primitive such as " A T R A N S " .
+6. Example
+In this section, we discuss an example of natural
+language interaction (in a small f r a g m e n t of English)
+using an A T N parsing-generating g r a m m a r and SNePS,
+the Semantic N e t w o r k Processing System [Shapiro
+1979]. The purpose of the example is to d e m o n s t r a t e
+the use of the generalized A T N formalism for writing
+a parsing-generating g r a m m a r for which the " p a r s e " of
+an input sentence is a g e n e r a t e d s e n t e n c e response,
+using a knowledge r e p r e s e n t a t i o n and reasoning system as the sentence is processed. Both the f r a g m e n t
+of English and the s e m a n t i c n e t w o r k r e p r e s e n t a t i o n
+technique have b e e n k e p t simple to avoid obscuring
+the use of the generalized A T N formalism.
+Figure 2 shows an example interaction using SNePSUL, the SNePS User Language. The numbers in the
+left margin are for r e f e r e n c e in this section.
+The
+string " * * " is the S N e P S U L prompt. The rest of each
+line so m a r k e d is the user's input. The following line
+is the result returned by SNePSUL. The last line of
+each interaction is the C P U time in milliseconds t a k e n
+by the interaction. (The system is running as compiled
+LISP on a C D C C Y B E R 1 7 0 / 7 3 0 . The A T N grammar is interpreted.) Figure 3 shows the semantic network built as a result of the sentences in Figure 2.
+The first i n t e r a c t i o n creates a new s e m a n t i c network node, shown as B1 in Figure 3, to represent the
+instant of time " n o w " . The symbol " # " represents a
+S N e P S U L function to create this node and make it the
+value of the variable N O W . F r o m then on, the ex-
+
+A m e r i c a n J o u r n a l of Computational Linguistics,
+
+V o l u m e 8, N u m b e r 1,
+
+J a n u a r y - M a r c h 1982
+
+Stuart C. Shapiro
+
+Generalized Augmented Transition N e t w o r k Grammars
+
+** # N O W
+(BI)
+4 MSECS
+
+(1)
+
+**
+
+(: Y O U N G
+
+LUCY
+
+(I U N D E R S T A N D
+
+SAW
+
+THAT
+
+A
+
+SAW)
+
+YOUNG
+
+LUCY
+
+SAW
+
+A
+
+SAW)
+
+LUCY
+
+IS
+
+SWEET)
+
+2481MSECS
+(2)
+
+**
+
+(: W H O
+
+(YOUNG
+875
+(3)
+
+SAW
+
+LUCY
+
+A
+
+SAW)
+
+SAW
+
+A SAW)
+
+MSECS
+
+** (:
+L U C Y IS
+(I U N D E R S T A N D
+397
+
+SWEET)
+THAT YOUNG
+
+MSECS
+
+(4) **
+
+(: W H A T W A S S E E N
+(A S A W W A S S E E N B Y
+
+862
+
+BY LUCY)
+SWEET YOUNG
+
+LUCY)
+
+MSECS
+
+Figure 2. Example interaction.
+
+ETM
+
+NOW
+
+I
+
+I
+
+14
+
+BEFORE
+
+BEFORE
+
+x
+
+Figure 3. The semantic network built by the example interaction.
+p r e s s i o n * N O W e v a l u a t e s to B1. W e will see * N O W
+used o n s o m e arcs of the grammar.
+T h e rest o f the user i n p u t s are calls to the S N e P S U L f u n c t i o n ":". This f u n c t i o n p a s s e s its a r g u m e n t
+list to the parser as the input buffer. T h e parser starts
+American Journal of Computational Linguistics,
+
+in state S. T h e f o r m p o p p e d b y t h e t o p l e v e l A T N
+g r a m m a r is returned as t h e v a l u e o f t h e call to :, and is
+t h e n printed as m e n t i o n e d a b o v e . T h u s , t h e line f o l l o w i n g t h e call to : m a y b e v i e w e d as t h e " p a r s e " of
+t h e s e n t e n c e p a s s e d to :.
+
+Volume 8, Number 1,
+
+January-March 1982
+
+17
+
+S t u a r t C. Shapiro
+
+Generalized Augmented Transition Network Grammars
+
+We will trace the first example sentence through
+the A T N grammar, referring to the other example
+sentences at various points. The parse starts in state S
+(Figure 4) with the input buffer being ( Y O U N G
+L U C Y SAW A SAW). The one arc out of state S
+pushes to state SP, which is the beginning of a network that parses a sentence. The first arc out of state
+SP recognizes that inputs (2) and (4) are questions.
+In these cases the register T Y P E is set to Q both on
+this level (by the SETR action) and on the top level
+(by the L I F T R action). The register SUBJ is also set
+to % X , which is a free variable in SNePSUL. In the
+cases of sentences (1) and (3), however, the second
+arc from SP is taken. This is a P U S H to the network
+beginning at state NPP, which will parse a noun
+phrase.
+Register T Y P E is initialized to D (for
+"declarative") at the lower level by SENDR. When
+the noun phrase is parsed, the T Y P E register is set to
+D at this and the top level, and the SUBJ register is
+set to the parse of the noun phrase.
+At state NPP (Figure 5) the J U M P arc is followed
+since the * register is Y O U N G rather than A. At state
+N P D E T , the C A T ADJ arc is followed and a semantic
+node representing the concept of Y O U N G is put in
+the H O L D register for later use. The S N e P S U L form
+( F I N D O R B U I L D L E X ( ^ ( G E T R *))) finds in the
+network a node with a L E X arc to Y O U N G (the contents of the * register) or builds such a node if one
+d o e s not exist, and returns that node as the value of
+the form. In this case, node M1 of Figure 3 is built
+and placed in H O L D .
+The parser then loops TO
+N P D E T with the input buffer being ( L U C Y SAW A
+SAW). This time, the * register contains L U C Y , so
+the fourth arc is followed. This time the S N e P S U L
+form builds nodes M2, M3, and M4 of Figure 3, and
+places M4 in the register NH. Node M4 represents
+someone named L U C Y . Node M3 represents the proposition that this person is named L U C Y . Node M2
+represents the name L U C Y . (When this arc is taken
+while parsing L U C Y in sentences (3) and (4), these
+semantic nodes will be found.) The parser then transfers TO state N P A at which the modifying properties
+are removed from the H O L D register and asserted to
+
+(S
+
+(SP
+
+; Parse
+
+a sentence
+
+(PUSH
+
+(JUMP
+
+SP T
+
+and
+
+generate
+
+hold of the concept stored in NH. In this case, there
+is only one property, and node M5 is built. Node M4,
+representing s o m e o n e who is n a m e d L U C Y and is
+Y O U N G is popped to the P U S H arc emanating from
+state SP, and is placed in the SUBJ register as mentioned earlier. The parser then transfers T O state V
+with an input buffer of (SAW A SAW).
+The C A T arc from state V (Figure 6) wants a word
+of category V. The first word in the input buffer is
+SAW, which is t w o - w a y s lexically ambiguous (see
+Figure 1), so we can think of the C A T arc as being
+two arcs, on one of which * contains the singular of
+the N o u n SAW1, and on the other of which * contains
+the past tense of the Verb SEE. The second of these
+arcs can be followed, setting the register VB to node
+M6, and the register TNS to PAST. The parser than
+goes TO state C O M P L with input buffer (A SAW).
+At C O M P L , neither C A T arc can be followed, so the
+parser J U M P s to state SV. The first C A T arc is followed in sentence 4, while the second C A T arc is followed in sentence 3.
+At state SV (Figure 7), a semantic network temporal structure is built for events. Each event is given a
+starting time and an ending time. Present tense is
+interpreted to mean that the present time, the value of
+• N O W , is after the starting time and before the ending
+time. Past tense is interpreted to mean that the ending
+time is before *NOW. In this case, the tense is past,
+so the third arc is taken and builds nodes M7 and M8.
+M7 is made the S N e P S U L value of *ETM, and M8 is
+placed in the A T N register STM. For simplicity in this
+example, the first arc ignores the tense of questions.
+Control then passes to state O.
+The first arc of state O (Figure 8) recognizes the
+beginning of a " b y " prepositional phrase in a passive
+sentence. This arc will be followed in the case of
+sentence 4 to the state P A G where the object of BY
+will replace the previous contents of the SUBJ register.
+In the case of sentence (1), the second arc will be
+taken, which is a P U S H to state N P P with input buffer, (A SAW).
+a response.
+
+RESPOND)))
+
+; Parse a sentence.
+(WRD (WHO WHAT)
+; If
+
+it
+
+starts
+
+with
+
+"Who"
+
+or
+
+"What",
+
+it's
+
+a question.
+
+T (SETR T Y P E 'Q) ( L I F T R TYPE)
+(SETR S U B J ZX) (TO V))
+(PUSH N P P ; A s t a t e m e n t s t a r t s w i t h a N o u n P h r a s e -- its
+T
+
+(SENDR
+
+TYPE
+
+'m)(SETR
+
+TYPE
+
+'D)
+
+(LIFTR
+
+TYPE)
+
+(SETR
+
+subject.
+SUBJ
+
+*)
+
+(TO V)))
+Figure 4. A T N G r a m m a r .
+18
+
+A m e r i c a n J o u r n a l of Computational Linguistics,
+
+V o l u m e 8, N u m b e r 1,
+
+J a n u a r y - M a r c h 1982
+
+Stuart C. Shapiro
+
+Generalized Augmented Transition N e t w o r k Grammars
+
+At state NPP (Figure 5), the first arc is taken, setting register I N D E F to T, and transferring TO state
+N P D E T with input buffer (SAW). The second arc is
+taken from N P D E T interpreting SAW as a noun, the
+singular form of SAW1. A semantic node is found or
+built (in this case M9 is built) to represent the class of
+
+S A W l s , M l l is built to represent a new SAW1, and
+M 1 0 is built to assert that M l l is a SAW1. In the case
+of a question, such as sentence (2), the third arc finds
+all k n o w n S A W l s using the S N e P S U L function D E D U C E , so that whatever can be inferred to be a
+SAW1 is found.
+In either case the S A W I ( s ) are
+
+(NPP ; Parse a noun phrase.
+(WRD A T (SETR INDEF T) (TO N P D E T
+(JUMP N P D E T T))
+(NPDET ; Parse a NP after the d e t e r m i n e r .
+(CAT ADJ T ; Hold a d j e c t i v e s for later.
+(HOLD 'ADJ ( F I N D O R B U I L D LEX ( A ( G E T R *)))) (TO NPDET))
+(CAT N (AND (GETR INDEF) (EQ (GETR TYPE) 'D))
+; "a N" means some m e m b e r of the class Noun,
+(SETR NH ; but not n e c e s s a r i l y any one a l r e a d y known.
+(BUILD M E M B E R (BUILD CLASS (FINDORBUILD LEX ( A ( G E T R *))))))
+(TO mPi))
+(CAT m (AND (GETR INDEE) (EQ (GETR TYPE) 'Q))
+; "a N" in a q u e s t i o n refers to an a l r e a d y k n o w n Noun.
+(SETR NH
+(FIND M E M B E R (DEDUCE M E M B E R ZY CLASS (TBUILD LEX ( A ( G E T R *))))))
+(TO NPA))
+(CAT N P R T ; A p r o p e r noun is s o m e o n e ' s name.
+(SETR NH (FINDORBUILD N A M E D (FINDORBUILD N A M E (FINDORBUILD LEX ( A ( G E T R *))))))
+(TO NPA))
+(NPA ; R e m o v e all h e l d a d j e c t i v e s and b u i l d W H I C H - A D J p r o p o s i t i o n s .
+(VIR ADJ T
+(FINDORBUILD W H I C H (A (GETR NH)) ADJ (A (GETR *)))
+(TO mmi))
+(POP NH T))
+Figure 5. ATN Grammar (continued).
+
+(V (CAT V T ; The next w o r d m u s t be a verb.
+(SETR VB (FINDORBUILD LEX ( A ( G E T R *))))
+(TO COMPL)))
+
+(SETR TNS
+
+(GETF TENSE))
+
+(COMPL ; C o n s i d e r the w o r d a f t e r the verb.
+(CAT V (AND (GETF PPRT) (OVERLAP (GETR VB) (GETA LEX- 'BE)))
+; It m u s t be a p a s s i v e sentence.
+(SETR OBJ (GETR SUBJ)) (SETR SUBJ NIL) (SETR VC 'PASS)
+(SETR VB (FINDORBUILD LEX ( A ( G E T R *)))) (TO SV))
+(CAT ADJ (OVERLAP (GETR VB) (GETA LEX- 'BE))
+; a p r e d i c a t e adjective.
+(SETR ADJ (FINDORBUILD LEX (A (GETR *)))) (TO SVC))
+(JUMP SV T))
+Figure 6. ATN Grammar (continued).
+
+American Journal of Computational Linguistics,
+
+Volume 8, Number 1,
+
+January-March 1982
+
+19
+
+Stuart C. Shapiro
+
+Generalized Augmented Transition N e t w o r k Grammars
+
+placed in register N H , and the parser transfers TO
+state N P A with an empty input buffer, and the value
+of N H is popped back to the P U S H arc from state O
+or P A G where it b e c o m e s the value of the * register
+and the first (and only) item on the input buffer. After setting the SUBJ or OBJ register, these P U S H arcs
+LIFTR the proper voice to the V C register on the top
+A T N level and transfer TO state SVO (Figure 9).
+W h e n dealing with sentence (1), the first POP arc
+at state SVO builds node M 1 2 and pops it to the top
+level. The second POP arc finds M 1 2 for both sentences (2) and (4). In the case of sentence (3), the
+C A T A D J arc is f o l l o w e d from state C O M P L to state
+SVC, on the first arc of which node M15 is built. The
+second arc from SVC is not used in these examples.
+
+The pop from state S V O or S V C returns to the
+P U S H arc from state S which J U M P s to the state R E S P O N D with the input buffer containing either the
+node built to represent an input statement or the node
+that represents the answer to an input question. In
+our example, this is node M 1 2 for inputs (1), (2), and
+(4), and n o d e M 1 5 for input (3).
+R e m e m b e r that
+nodes M 1 4 and M 1 5 do not exist until sentence (3) is
+analyzed.
+The state R E S P O N D (Figure 10) is the initial state
+of the generation network. In this n e t w o r k the register S T R I N G is used to collect the surface s e n t e n c e
+being built. The only difference b e t w e e n the t w o arcs
+in state R E S P O N D is that the first, responding to
+input statements, starts the output sentence with the
+
+(SV ; Start b u i l d i n g the t e m p o r a l structure.
+J U M P O (EQ (GETR TYPE) 'Q)) ; Ignore the tense of a q u e s t i o n .
+J U M P O (EQ (GETR TNS) 'PRES)
+; P r e s e n t m e a n s s t a r t i n g b e f o r e and e n d i n g a f t e r now.
+(SETR STM (BUILD B E F O R E *NOW B E F O R E (BUILD A F T E R *NOW) : ETM)))
+J U M P O (EQ (GETR TNS) 'PAST)
+; Past m e a n s s t a r t i n g and e n d i n g b e f o r e now.
+(SETR STM (BUILD B E F O R E (BUILD B E F O R E *NOW) = ETM))))
+Figure 7. ATN Grammar (continued).
+
+(O ; Parse w h a t follows the v e r b group.
+(WRD BY (EQ (GETR VC) 'PASS) ; P a s s i v e s e n t e n c e s have
+(TO PAG))
+(PUSH NPP T ; A < t i v e s e n t e n c e s have an o b j e c t NP.
+(SENDR TYPE) (SETR OBJ *) (LIFTR VC) (TO SVO)))
+(PAG
+
+"by NP".
+
+(PUSH NPP T ; Parse the s u b j e c t NP of a p a s s i v e sentence.
+(SENDR TYPE) (SETR SUBJ *) (LIFTR VC) (TO SVO)))
+Figure 8. ATN Grammar (continued).
+
+(SVO ; R e t u r n a s e m a n t i c node.
+(POP (BUILD A G E N T ( ^ ( G E T R SUBJ)) V E R B ( A ( G E T R VB))
+O B J E C T ( ^ ( G E T R OBJ))
+STIME ( A ( G E T R STM)) E T I M E *ETM)
+(EQ (GETR TYPE) 'D)) ; An A g e n t - V e r b - O b j e c t statement.
+(POP (DEDUCE A G E N T ( A ( G E T R SUBJ)) V E R B ( ^ ( G E T R VB))
+O B J E C T ( ^ ( G E T R OBJ)))
+(EQ (GETR TYPE) 'Q))) ; An A g e n t - V e r b - O b j e c t q u e s t i o n .
+(SVC
+
+(POP
+(POP
+
+(EVAL (BUILDQ ( F I N D O R B U I L D W H I C H + A D J +) SUBJ ADJ))
+(EQ (GETR TYPE) 'D)) ; A N o u n - b e - A d j statement.
+(DEDUCE W H I C H ( A ( G E T R SUBJ)) ADJ ( A ( G E T R ADJ)))
+(EQ (GETR TYPE) 'Q))) ; A N o u n - b e - A d j q u e s t i o n .
+Figure 9. ATN Grammar (continued).
+
+20
+
+American Journal of Computational Linguistics,
+
+Volume 8, Number 1,
+
+January-March 1982
+
+Stuart C. Shapiro
+
+Generalized A u g m e n t e d Transition N e t w o r k Grammars
+
+(RESPOND
+; G e n e r a t e the r e s p o n s e
+(JUMP G (EQ (GETR TYPE)
+
+represented
+'D)
+
+by the
+
+semantic
+
+; The i n p u t was a s t a t e m e n t r e p r e s e n t e d by
+(SETR S T R I N G ' (I U N D E R S T A N D T H A T ) ) )
+(JUMP G (EQ (GETR TYPE) 'Q)))
+; The i n p u t was a q u e s t i o n a n s w e r e d by *.
+
+node
+
+in * .
+
+*.
+
+Figure 10. ATN Grammar (continued).
+
+phrase I U N D E R S T A N D T H A T .
+Then both arcs
+JUMP to state G. We follow the generation process
+assuming that the input buffer is now (M12).
+In state G (Figure 11), the node representing the
+statement to be generated is analyzed to decide what
+kind of sentence will be produced. The first arc, for a
+passive version of M12, sets the SUBJ register to M11
+(the saw), the OBJ register to M4 (Lucy), and the
+P R E P register to the word BY.
+(Note the use of
+G E T A , defined in Section 3.3.) The second arc, for
+an active version of M12, sets SUBJ to M4, OBJ to
+M l l , and leaves P R E P empty. It also makes sure VC
+is set to ACT, since active voice is the default if VC is
+empty. The third arc is for generating sentences for
+nodes such as M15. In that case it sets SUBJ to M4,
+OBJ to M14 (the property SWEET), VC to A C T , and
+leaves P R E P empty. All three arcs then J U M P to
+state GS.
+The C A L L arc at state GS (Figure 12) sets the
+N U M B R register to SING or PL to determine whether
+the subject and verb of the sentence will be singular or
+plural, respectively. It does this by C A L L i n g the network beginning at state N U M B R , sending it the contents of the SUBJ register, and placing the form returned by the lower network into the N U M B R register. Let us assume we are generating an active version
+of M12. In that case when state N U M B R (Figure 12)
+is reached, the input buffer will be (M4), and when
+
+the parser returns to the C A L L arc the input buffer
+will again be (M12).
+At state N U M B R , the semantic network attached
+to the node in the * register is examined to determine
+if it represents a (singular) individual or a (plural)
+class of individuals. The first arc decides on PL if the
+node has a SUB-, SUP-, or C L A S S - are emanating
+from it. These arcs are the converses of SUB, SUP,
+and CLASS arcs, respectively. The first would occur
+if the node represented the subset of some class. The
+second would occur if the node represented the superset of some class. The third would occur if the node
+represented a class with at least one member. In our
+example, the only semantic node that would be recognized by this arc as representing a class would be M9.
+The second arc from state N U M B R decides on SING
+if none of the three mentioned arcs emanate from the
+node in *, and in our case this is the successful arc.
+The decision is made by placing SING or PL in the
+N U M B R register, and transferring TO state N U M B R 1 .
+There the input buffer is empty and the contents of
+N U M B R is popped to the C A L L arc in the state GS
+as discussed above. The last thing the C A L L arc in
+state GS does is set the D O N E register to the node in
+• This register is used to remember the node being
+expressed in the main clause of the sentence so that it
+is not also used to form a subordinate clause or description. For example, we would not want to generate " L u c y , who saw a saw, saw a saw." This is used
+
+(G ; G e n e r a t e
+
+a s e n t e n c e to e x p r e s s the s e m a n t i c n o d e in * .
+(JUMP GS (AND (GETA O B J E C T ) ( O V E R L A P (GETR VC) 'PASS))
+; A p a s s i v e s e n t e n c e is " O B J E C T V E R B by A G E N T " .
+(SETR S U B J (GETA O B J E C T ) )
+(SETR O B J (GETA A G E N T ) )
+(SETR P R E P 'BY))
+(JUMP GS (AND (GETA AGENT) ( D I S J O I N T (GETR VC) 'PASS))
+; An a c t i v e s e n t e n c e is " A G E N T V E R B O B J E C T " .
+(SETR S U B J (GETA A G E N T ) ) (SETR OBJ (GETA O B J E C T ) )
+(SETR VC 'ACT))
+(JUMP GS (GETA WHICH) (SETR S U B J (GETA W H I C H ) )
+; A W H I C H - A D J s e n t e n c e is " W H I C H be ADJ".
+(SETR O B J (GETA ADJ)) (SETR VC 'ACT)))
+Figure 1 h ATN Grammar (continued).
+
+American Journal of C o m p u t a t i o n a l Linguistics,
+
+Volume 8, Number 1,
+
+January-March 1982
+
+21
+
+Stuart C. Shapiro
+
+Generalized A u g m e n t e d Transition N e t w o r k Grammars
+
+effectively in the response to statement 3 to prevent
+the response from being "I U N D E R S T A N D T H A T
+SWEET Y O U N G L U C Y IS SWEET". We will see
+where D O N E is used in the A T N network shortly.
+The parser then JUMPs to state GS1, where NP is
+C A L L e d with input buffer (M4), D O N E set to M12,
+and N U M B R set to SING.
+State NP (Figure 13) is the beginning of a network
+that generates a noun phrase to describe the concept
+represented by the semantic node in the * register (in
+this case, M4). The first arc just uses the node at the
+end of the L E X arc if one exists, as it does for nodes
+M1, M2, etc. W R D I Z E is a LISP function that does
+
+(GS
+
+morphological synthesis for nouns. Its first argument
+must be SING or PL, and its second argument must be
+a non-ambiguous lexeme in the lexicon. N o u n s whose
+singular or plural forms are irregular must have them
+explicitly noted in the lexical feature list. The regular
+rule is to use the R O O T form as the singular, and to
+pluralize according to rules built into W R D I Z E that
+operate on the R O O T form. For example, the singular of SAW1 is its R O O T , SAW, and its plural is
+SAWS.
+The second arc in the state NP uses a proper name
+to describe *, if it has one, and if the proposition that
+this name is *'s name is not the point of the main
+
+; Set the N U M B R r e g i s t e r to the n u m b e r of the s u b j e c t ,
+; a n d the D O N E r e g i s t e r to the p r o p o s i t i o n of the m a i n
+(CALL N U M B R S U B J T N U M B R (SETR D O N E *) (JUMP GSl)))
+
+(GSI
+
+(CALL NP S U B J T ; G e n e r a t e a NP to e x p r e s s
+( S E N D R DONE) (SENDR N U M B R ) R E G
+(ADDR S T R I N G REG) (JUMP SVB)))
+
+the
+
+clause.
+
+subject.
+
+(NUMBR
+; The p r o p e r n u m b e r is PL for a class, S I N G for an i n d i v i d u a l .
+(TO (NUMBRI) (OR (GETA SUB-) (GETA SUP-) (GETA C L A S S - ) )
+(SETR N U M B R 'PL))
+(TO (NUMBRI) (NOT (OR (GETA SUB-) (GETA SUP-) (GETA C L A S S - ) ) )
+(SETR N U M B R 'SING)))
+(NUMBRI
+
+(POP N U M B R
+
+T))
+
+; Return
+
+the
+
+number.
+
+Figure 12. ATN Grammar (Continued).
+
+(NP
+
+; G e n e r a t e a NP to e x p r e s s *.
+(TO (END) (GETA LEX)
+; J u s t use the w o r d at the end of the L E X arc if p r e s e n t .
+(SETR S T R I N G ( W R D I Z E (GETR NUMBR)
+(GETA L E X ) ) ) )
+(CALL A D J S (GETA W H I C H - ) ; If it has a name,
+(AND (GETA N A M E D - )
+( D I S J O I N T (GETA N A M E D - ) DONE))
+( S E N D R DONE) R E G
+(ADDR S T R I N G REG) ; a d d an a d j e c t i v e s t r i n g ,
+(TO N P G A (GETA N A M E (GETA N A M E D - ) ) ) ) ; a n d c o n s i d e r its name.
+(CALL A D J S (GETA W H I C H - ) ; If it has a class,
+(AND (GETA M E M B E R - )
+( D I S J O I N T (GETA M E M B E R - ) DONE))
+(SENDR DONE) R E G
+; a d d 'A a n d an a d j e c t i v e s t r i n g ,
+(ADDR S T R I N G 'A REG) ; a n d c o n s i d e r its class.
+(TO N P G A (GETA C L A S S (GETA M E M B E R - ) ) ) ) )
+
+(NPGA ; G e n e r a t e a n o u n p h r a s e for the n a m e or class.
+(PUSH NP T (SENDR DONE) (ADDR S T R I N G *) (TO END)))
+(END
+
+(POP S T R I N G
+
+T))
+
+; Return
+
+the
+
+string
+
+that
+
+has
+
+been
+
+built.
+
+Figure 13. ATN Grammar (continued).
+22
+
+American Journal of Computational Linguistics,
+
+V o l u m e 8, Number 1,
+
+January-March 1982
+
+S t u a r t C. Shapiro
+
+Generalized Augmented Transition N e t w o r k Grammars
+
+clause. The third arc uses the phrase " a < c l a s s > " if *
+is k n o w n to be a m e m b e r of some class, and if that
+fact is not the main clause of the sentence. Both arcs
+first call ADJS to f o r m an adjective string to be included in the noun phrase.
+The n e t w o r k starting at A D J S (Figure 14) is
+C A L L e d to generate a string of adjectives. F o r this
+purpose, it is " p a s s e d " the set of p r o p e r t y assertion
+nodes, and its D O N E register is set. Let us consider
+the four cases in which a noun phrase is being generated to describe M4. In sentences (1) and (2), the input
+b u f f e r at state ADJS is (M5) and D O N E contains
+(M12). In sentence (3), the input buffer is (M15 M5)
+and D O N E is (M15). In sentence (4), the input buffer is (M15 M5) and D O N E contains (M12).
+The
+C A L L arc in state ADJS calls the NP network to generate a description of the p r o p e r t y at the end of the
+A D J arc from the node in * (the first node in the input buffer) as long as the node in * is not also in
+DONE.
+It adds this description to the register
+S T R I N G and loops b a c k T O A D J S , consuming the
+node in * from the input buffer. We have already
+seen how the NP network will generate S W E E T for
+M14 and Y O U N G for M1. The second arc in state
+A D J S c o n s u m e s the first node in the input b u f f e r
+without generating a description for its property. The
+third arc POPs back to the C A L L i n g arc, returning the
+constructed adjective string in S T R I N G . If we view
+the A T N as a non-deterministic machine, the result of
+the ADJS network is a string of zero or more of the
+adjectives that describe the individual of the noun
+phrase, but not the adjective, if any, in the predicate
+of the higher clause. Viewed deterministically, since
+most A T N interpreters try arcs in strict order, the
+network will generate a string of all appropriate adjectives.
+Returning to our main example of sentence (1), the
+string Y O U N G is P O P p e d into the R E G register on
+the first C A L L arc in state NP, where it is added to
+the end of the register S T R I N G (previously empty).
+The parser then jumps T O state N P G A , and, because
+of the form in the terminal action, the input buffer is
+changed f r o m (M4) to (M2).
+At state N P G A , the
+parser P U S H e s to state NP where, as we have seen,
+L U C Y will be generated and P O P p e d back into the *
+register. This is added to S T R I N G , forming ( Y O U N G
+L U C Y ) , and the parser goes T O state E N D , emptying
+
+the input buffer. At E N D , the contents of S T R I N G ,
+( Y O U N G L U C Y ) is P O P p e d to the register R E G in
+the C A L L arc of state GS1 (Figure 12), and added to
+the top level of S T R I N G , which is now (I U N D E R STAND THAT YOUNG LUCY).
+The parser then
+J U M P s to state SVB with the input buffer restored to
+(M12).
+At state SVB (Figure 15), the n e t w o r k beginning at
+state P R E D is C A L L e d . At that level the input buffer
+is (M12), * contains M12, N U M B R contains SING,
+VC contains A C T (PASS in the case of sentence 4),
+and VB contains SEE. Notice that if the main p r o p o sition node has no V E R B arc, BE is placed in VB.
+This is the situation in the case of sentence (3), reflecting the theory that in copulative sentences BE is
+only a d u m m y verb used to carry tense, mood, and
+aspect.
+The arcs at state P R E D (Figure 15) determine and
+place in the T E N S E register the tense of the sentence
+being generated. F o r simplicity in this example, we
+only consider simple present, past, and future. This is
+one of the most interesting sections of this generation
+g r a m m a r , b e c a u s e it is a g r a m m a r that analyzes
+(parses) a piece of the semantic network. The first
+C A L L arc of state P R E D calls a network that recognizes the temporal structure indicating past tense. The
+second C A L L arc calls a n e t w o r k that recognizes the
+temporal structure indicating future tense. The third,
+TO, arc chooses present tense as the default. The
+C A L L arcs pass to the lower network the appropriate
+semantic temporal nodes. Since past tense is indicated
+by the action ending before * N O W , the first arc passes the node at the end of the E T I M E arc from the
+proposition node. Since future tense is indicated by
+the action starting after * N O W , the second arc passes
+the node at the end of the S T I M E arc. In our case,
+the tense will be past, so we turn to the P A S T subnetwork (Figure 16).
+The first are in state PAST transfers T O state PAST E N D , which simply P O P s the a t o m P A S T if the contents of * O V E R L A P s the value of *NOW, that is, if
+the * register contains the semantic node representing
+now. If it doesn't, the second arc in P R E D replaces
+the first node in the input buffer by the node(s) representing times k n o w n to be after it, and loops back to
+P R E D . This s u b - n e t w o r k can only succeed, returning
+
+(ADJS
+; G e n e r a t e a s t r i n g of a d j e c t i v e s , one for e a c h W H I C H - A D J
+(CALL NP (GETA ADJ) ( D I S J O I N T * DONE) ( S E N D R DONE) *
+(ADDR S T R I N G *) (TO ADJS))
+(TO (ADJS) T)
+(POP S T R I N G T))
+
+node
+
+in *.
+
+Figure 14. ATN Grammar (continued).
+
+American Journal of Computational Linguistics,
+
+V o l u m e 8, N u m b e r 1,
+
+J a n u a r y - M a r c h 1982
+
+23
+
+Stuart C. Shapiro
+
+(SVB
+
+Generalized Augmented Transition Network Grammars
+
+(CALL P R E D * T
+; G e n e r a t e a v e r b group.
+
+Use
+
+"be"
+
+if no o t h e r verb.
+
+(SENDR NUMBR) (SENDR VC)
+(SENDR VB (OR (GETA LEX (GETA VERB)) 'BE))
+REG (ADDR S T R I N G REG) (JUMP SUROBJ)))
+(SUROBJ
+
+(CALL NP OBJ OBJ
+; G e n e r a t e a NP to e x p r e s s the OBJ if t h e r e is one.
+(SENDR DONE) * (ADDR S T R I N G P R E P *) (TO END))
+(TO
+
+(END)
+
+T))
+
+(PRED ; F i g u r e out the p r o p e r tense.
+(CALL P A S T (GETA ETIME) T T E N S E (TO GENVB))
+; P a s t tense d e p e n d s on e n d i n g time.
+(CALL F U T R (GETA STIME) T T E N S E (TO GENVB))
+; F u t u r e t e n s e d e p e n d s on s t a r t i n g time.
+(TO (GENVB) T (SETR T E N S E 'PRES))) ; P r e s e n t tense
+
+is the default.
+
+(GENVB ; R e t u r n the v e r b group.
+(POP (VERBIZE (GETR NUMBR) (GETR TENSE)
+
+(GETR VB))
+
+(GETR VC)
+
+T))
+
+Figure 15. ATN Grammar (continued).
+
+(PAST ; If we can get to *NOW by B E F O R E arcs,
+(TO (PASTEND) (OVERLAP * *NOW))
+(TO (PAST (GETA BEFORE)) T))
+(PASTEND (POP 'PAST T))
+
+it is p a s t
+
+tense.
+
+(FUTR ; If we can get to *NOW by A F T E R arcs,
+(TO (FUTREND) (OVERLAP * *NOW))
+(TO (FUTR (GETA AFTER)) T))
+(FUTREND (POP 'FUTR T))
+
+it is f u t u r e tense.
+
+Figure 16. ATN Grammar (continued).
+
+PAST, if there is a path of B E F O R E arcs from the
+node representing the ending time of the action to
+*NOW. If there isn't, the sub-network will eventually
+block, causing the C A L L PAST arc in state P R E D to
+fail. The F U T R sub-network works in a similar fashion. Similar s u b - n e t w o r k s can easily be written to
+recognize the temporal structure of future perfect
+( " L u c y will have seen a saw."), which is a path of
+B E F O R E arcs followed by a path of A F T E R arcs
+from the ending time to now, and the temporal structures of other tenses.
+In our example, the C A L L P A S T arc succeeds,
+T E N S E is set to PAST, and the parser transfers TO
+state G E N V B (Figure 15), where the appropriate verb
+group is generated and P O P p e d to the C A L L arc in
+state SVB. The verb group is constructed by V E R BIZE, which is a LISP function that does morphologi24
+
+cal synthesis on verbs. Its arguments are the number,
+tense, voice, and verb to be used.
+Back on the C A L L arc in state SVB (Figure 15),
+the verb group P O P p e d into the register R E G is added
+to the S T R I N G , which is now (I U N D E R S T A N D
+T H A T Y O U N G L U C Y SAW), and the parser J U M P s
+to state SUROBJ. There, the NP sub-network (Figure
+13) is C A L L e d to generate a noun phrase for the contents of OBJ ( M l l ) .
+Since M l l has neither a L E X
+arc nor a name, but does have a class, the third arc is
+used, and (A SAW) is generated and POPped. This
+n o u n phrase is added to S T R I N G preceded by the
+contents of P R E D , which is e m p t y in sentences (1),
+(2), and (3), but which contains BY in sentence (4).
+The C A L L arc then transfers TO state E N D , emptying
+the input buffer at the top level. The P O P arc at state
+E N D POPs the contents of S T R I N G , which is finally
+printed by the system, and the interaction is complete.
+
+American Journal of C o m p u t a t i o n a l Linguistics,
+
+Volume 8, Number 1,
+
+January-March 1982
+
+Stuart C. Shapiro
+
+Generalized Augmented Transition Network Grammars
+
+7. C o n c l u s i o n s
+
+References
+
+A generalization of the ATN formalism has been
+presented which allows grammars to be written for
+generating surface sentences from semantic networks.
+The generalization has involved: adding an optional
+argument to the TO terminal act; reintroducing the
+JUMP terminal act; introducing a T O arc similar to
+the JUMP arc; introducing a C A L L arc that is a generalization of the P U S H arc; introducing a G E T A
+form; clarifying the management of the input buffer.
+The benefits of these few changes are that parsing and
+generating grammars may be written in the same familiar notation, may be interpreted (or compiled) by a
+single program, and may use each other in the same
+parser-generator network grammar.
+
+Bates, M. 1978 The theory and practice of augmented transition
+network grammars. In Bole, L., Ed., Natural Language Communication with Computers. Springer Verlag, Berlin: 191-259.
+Burton, R.R. 1976 Semantic grammar: an engineering technique
+for constructing natural language understanding systems. BBN
+Report No. 3453, Bolt Beranek and Newman, Inc., Cambridge,
+MA., December.
+Burton, R.R. and Woods, W.A. 1976 A compiling system for
+augmented transition networks. Preprints of COLING 76: The
+International Conference on Computational Linguistics, Ottawa
+(June).
+Shapiro, S.C. 1975 Generation as parsing from a network into a
+linear string. AJCL Microfiche 33, 45-62.
+Shapiro, S.C. 1979 The SNePS semantic network processing
+system. In Findler, N.V., Ed., Associative Networks: Representation and Use of Knowledge by Computers. Academic Press, New
+York, 179-203.
+Simmons, R.F. 1973 Semantic networks: their computation and
+use for understanding English sentences. In Schank, R.C. and
+Colby, K.M., Ed., Computer Models of Thought and Language.
+W. H. Freeman and Co., San Francisco: 63-113.
+Woods, W.A. 1970 Transition network grammars for natural
+language analysis. CACM 13, 10 (October) 591-606.
+Woods, W.A. 1973 An experimental parsing system for transition
+network grammars.
+In Rustin, R., Ed., Natural Language
+Processing. Algorithmics Press, New York: 111-154.
+
+Acknowledgments
+
+The help provided by the following people with the
+A T N parsing and generating interpreters and compiler,
+the morphological analyzer and synthesizer, and moving the software across several LISP dialects is greatly
+appreciated:
+Stan Kwasny, John Lowrance, Darrel
+Joy, Don McKay, Chuck Arnold, Ritch Fritzson, Gerard Donlon. Associate editor Michael M c C o r d and
+the reviewers provided valuable comments on earlier
+drafts of this paper.
+
+American Journal of Computational Linguistics,
+
+Stuart C. Shapiro is an associate professor in the
+Department of Computer Science at the State University
+of New York at Buffalo. He received the Ph.D. degree
+in computer sciences f r o m the University o f Wisconsin in
+1971.
+
+Volume 8, Number 1,
+
+January-March 1982
+
+25
+
+

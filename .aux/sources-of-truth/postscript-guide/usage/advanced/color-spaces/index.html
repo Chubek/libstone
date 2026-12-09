@@ -1,0 +1,1784 @@
+
+
+<!DOCTYPE html>
+
+<html lang="en-US">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=Edge">
+
+  <link rel="stylesheet" href="../../../assets/css/just-the-docs-default.css">
+
+  <link rel="stylesheet" href="../../../assets/css/just-the-docs-head-nav.css" id="jtd-head-nav-stylesheet">
+
+  <style id="jtd-nav-activation">
+  
+
+    .site-nav > ul.nav-list:first-child > li > a,
+    .site-nav > ul.nav-list:first-child > li > ul > li > a,
+    
+    .site-nav > ul.nav-list:first-child > li > ul > li > ul > li:not(:nth-child(2)) > a,
+    .site-nav > ul.nav-list:first-child > li > ul > li > ul > li > ul > li a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:not(:first-child) a,
+    .site-nav li.external a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:first-child > li:nth-child(5) > ul > li:nth-child(2) > ul > li:nth-child(2) > a {
+      font-weight: 600;
+      text-decoration: none;
+    }.site-nav > ul.nav-list:first-child > li:nth-child(5) > button svg,
+    .site-nav > ul.nav-list:first-child > li:nth-child(5) > ul > li:nth-child(2) > button svg,
+    .site-nav > ul.nav-list:first-child > li:nth-child(5) > ul > li:nth-child(2) > ul > li:nth-child(2) > button svg {
+      transform: rotate(-90deg);
+    }.site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(5) > ul.nav-list,
+    .site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(5) > ul.nav-list > li.nav-list-item:nth-child(2) > ul.nav-list,
+    .site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(5) > ul.nav-list > li.nav-list-item:nth-child(2) > ul.nav-list > li.nav-list-item:nth-child(2) > ul.nav-list {
+      display: block;
+    }
+  </style>
+
+  
+
+  
+    <script src="../../../assets/js/vendor/lunr.min.js"></script>
+  
+
+  <script src="../../../assets/js/just-the-docs.js"></script>
+
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  
+
+
+
+  <!-- Begin Jekyll SEO tag v2.9.1 -->
+<title>Color Spaces | Claricle PostScript Language Guide</title>
+<meta name="generator" content="Jekyll v4.4.1" />
+<meta property="og:title" content="Color Spaces" />
+<meta property="og:locale" content="en_US" />
+<meta name="description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<meta name="twitter:description" property="og:description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<link rel="canonical" href="index.html" />
+<meta property="og:url" content="https://www.claricle.org/postscript-guide/usage/advanced/color-spaces/" />
+<meta property="og:site_name" content="Claricle PostScript Language Guide" />
+<meta property="og:type" content="website" />
+<meta name="twitter:card" content="summary" />
+<meta name="twitter:title" content="Color Spaces" />
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebPage","description":"Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples","headline":"Color Spaces","publisher":{"@type":"Organization","logo":{"@type":"ImageObject","url":"https://www.claricle.org/postscript-guide/assets/images/logo.svg"}},"url":"https://www.claricle.org/postscript-guide/usage/advanced/color-spaces/"}</script>
+<!-- End Jekyll SEO tag -->
+
+
+  <!-- Favicon links for better browser support -->
+<link rel="icon" type="image/png" sizes="32x32" href="../../../assets/images/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="../../../assets/images/favicon-16x16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="../../../assets/images/apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="../../../assets/images/logo.svg">
+
+</head>
+
+<body>
+  <a class="skip-to-main" href="index.html#main-content">Skip to main content</a>
+  <svg xmlns="http://www.w3.org/2000/svg" class="d-none">
+  <symbol id="svg-link" viewBox="0 0 24 24">
+  <title>Link</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-link">
+    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+  </svg>
+</symbol>
+
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+  <title>Menu</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-menu">
+    <line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line>
+  </svg>
+</symbol>
+
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+  <title>Expand</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-chevron-right">
+    <polyline points="9 18 15 12 9 6"></polyline>
+  </svg>
+</symbol>
+
+  <!-- Feather. MIT License: https://github.com/feathericons/feather/blob/master/LICENSE -->
+<symbol id="svg-external-link" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-external-link">
+  <title id="svg-external-link-title">(external link)</title>
+  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line>
+</symbol>
+
+  
+    <symbol id="svg-doc" viewBox="0 0 24 24">
+  <title>Document</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-file">
+    <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline>
+  </svg>
+</symbol>
+
+    <symbol id="svg-search" viewBox="0 0 24 24">
+  <title>Search</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-search">
+    <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+  </svg>
+</symbol>
+
+  
+  
+    <!-- Bootstrap Icons. MIT License: https://github.com/twbs/icons/blob/main/LICENSE.md -->
+<symbol id="svg-copy" viewBox="0 0 16 16">
+  <title>Copy</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard" viewBox="0 0 16 16">
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1h1a1 1 0 0 1 1 1V14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1h1v-1z"/>
+    <path d="M9.5 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3zm-3-1A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3z"/>
+  </svg>
+</symbol>
+<symbol id="svg-copied" viewBox="0 0 16 16">
+  <title>Copied</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard-check-fill" viewBox="0 0 16 16">
+    <path d="M6.5 0A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3Zm3 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3Z"/>
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1A2.5 2.5 0 0 1 9.5 5h-3A2.5 2.5 0 0 1 4 2.5v-1Zm6.854 7.354-3 3a.5.5 0 0 1-.708 0l-1.5-1.5a.5.5 0 0 1 .708-.708L7.5 10.793l2.646-2.647a.5.5 0 0 1 .708.708Z"/>
+  </svg>
+</symbol>
+
+  
+</svg>
+
+  
+    <header class="side-bar">
+  <div class="site-header">
+    <a href="../../../index.html" class="site-title lh-tight">
+  <div class="site-logo" role="img" aria-label="Claricle PostScript Language Guide"></div>
+
+</a>
+    <button id="menu-button" class="site-button btn-reset" aria-label="Menu" aria-expanded="false">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-menu"></use></svg>
+    </button>
+  </div>
+
+  <nav aria-label="Main" id="site-nav" class="site-nav">
+  
+  
+    <ul class="nav-list"><li class="nav-list-item"><a href="../../../index.html" class="nav-list-link">Home</a></li><li class="nav-list-item"><a href="../../../introduction/index.html" class="nav-list-link">Introduction</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Language Syntax submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../syntax/index.html" class="nav-list-link">Language Syntax</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../syntax/objects/index.html" class="nav-list-link">Objects</a></li><li class="nav-list-item"><a href="../../../syntax/tokens/index.html" class="nav-list-link">Tokens</a></li><li class="nav-list-item"><a href="../../../syntax/operators/index.html" class="nav-list-link">Operators</a></li><li class="nav-list-item"><a href="../../../syntax/procedures/index.html" class="nav-list-link">Procedures</a></li><li class="nav-list-item"><a href="../../../syntax/arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../../../syntax/dictionaries/index.html" class="nav-list-link">Dictionaries</a></li><li class="nav-list-item"><a href="../../../syntax/strings/index.html" class="nav-list-link">Strings</a></li><li class="nav-list-item"><a href="../../../syntax/data-types/index.html" class="nav-list-link">Data Types</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="PostScript Levels submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../levels/index.html" class="nav-list-link">PostScript Levels</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../levels/level-1/index.html" class="nav-list-link">PostScript Level 1</a></li><li class="nav-list-item"><a href="../../../levels/level-2/index.html" class="nav-list-link">PostScript Level 2</a></li><li class="nav-list-item"><a href="../../../levels/level-3/index.html" class="nav-list-link">PostScript Level 3</a></li><li class="nav-list-item"><a href="../../../levels/comparison/index.html" class="nav-list-link">Version Comparison</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Usage Guides submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../index.html" class="nav-list-link">Usage Guides</a><ul class="nav-list"><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Basic Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../basic/index.html" class="nav-list-link">Basic Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../../basic/stack-operations/index.html" class="nav-list-link">Stack Operations</a></li><li class="nav-list-item"><a href="../../basic/coordinate-systems/index.html" class="nav-list-link">Coordinate Systems</a></li><li class="nav-list-item"><a href="../../basic/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../basic/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../basic/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../basic/arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../../basic/composite-objects/index.html" class="nav-list-link">Composite Objects</a></li><li class="nav-list-item"><a href="../../basic/procedures/index.html" class="nav-list-link">Procedures</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Advanced Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../index.html" class="nav-list-link">Advanced Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../fonts-text/index.html" class="nav-list-link">Fonts and Text</a></li><li class="nav-list-item"><a href="index.html" class="nav-list-link">Color Spaces</a></li><li class="nav-list-item"><a href="../patterns/index.html" class="nav-list-link">Patterns</a></li><li class="nav-list-item"><a href="../forms/index.html" class="nav-list-link">Forms</a></li><li class="nav-list-item"><a href="../images/index.html" class="nav-list-link">Images</a></li><li class="nav-list-item"><a href="../device-control/index.html" class="nav-list-link">Device Control</a></li><li class="nav-list-item"><a href="../file-operations/index.html" class="nav-list-link">File Operations</a></li><li class="nav-list-item"><a href="../error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><a href="../../debugging/index.html" class="nav-list-link">Debugging</a></li><li class="nav-list-item"><a href="../../error-handling/index.html" class="nav-list-link">Error Handling</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Commands submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../commands/index.html" class="nav-list-link">Commands</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../commands/stack-manipulation/index.html" class="nav-list-link">Stack Manipulation</a></li><li class="nav-list-item"><a href="../../../commands/arithmetic-math/index.html" class="nav-list-link">Arithmetic and Math</a></li><li class="nav-list-item"><a href="../../../commands/array-string/index.html" class="nav-list-link">Array and String Operations</a></li><li class="nav-list-item"><a href="../../../commands/dictionary/index.html" class="nav-list-link">Dictionary Operations</a></li><li class="nav-list-item"><a href="../../../commands/relational-boolean/index.html" class="nav-list-link">Relational and Boolean</a></li><li class="nav-list-item"><a href="../../../commands/control-flow/index.html" class="nav-list-link">Control Flow</a></li><li class="nav-list-item"><a href="../../../commands/vm/index.html" class="nav-list-link">Virtual Memory</a></li><li class="nav-list-item"><a href="../../../commands/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../../commands/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../../commands/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../../commands/font-text/index.html" class="nav-list-link">Font and Text</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Command Reference submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../commands/references/index.html" class="nav-list-link">Command Reference</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../commands/references/add/index.html" class="nav-list-link">add</a></li><li class="nav-list-item"><a href="../../../commands/references/array/index.html" class="nav-list-link">array</a></li><li class="nav-list-item"><a href="../../../commands/references/dict/index.html" class="nav-list-link">dict</a></li><li class="nav-list-item"><a href="../../../commands/references/eq/index.html" class="nav-list-link">eq</a></li><li class="nav-list-item"><a href="../../../commands/references/fill/index.html" class="nav-list-link">fill</a></li><li class="nav-list-item"><a href="../../../commands/references/findfont/index.html" class="nav-list-link">findfont</a></li><li class="nav-list-item"><a href="../../../commands/references/gsave/index.html" class="nav-list-link">gsave</a></li><li class="nav-list-item"><a href="../../../commands/references/if/index.html" class="nav-list-link">if</a></li><li class="nav-list-item"><a href="../../../commands/references/moveto/index.html" class="nav-list-link">moveto</a></li><li class="nav-list-item"><a href="../../../commands/references/pop/index.html" class="nav-list-link">pop</a></li><li class="nav-list-item"><a href="../../../commands/references/showpage/index.html" class="nav-list-link">showpage</a></li><li class="nav-list-item"><a href="../../../commands/references/translate/index.html" class="nav-list-link">translate</a></li><li class="nav-list-item"><a href="../../../commands/references/begin/index.html" class="nav-list-link">begin</a></li><li class="nav-list-item"><a href="../../../commands/references/brackets/index.html" class="nav-list-link">`[` ... `]` (Array Brackets)</a></li><li class="nav-list-item"><a href="../../../commands/references/copypage/index.html" class="nav-list-link">copypage</a></li><li class="nav-list-item"><a href="../../../commands/references/eofill/index.html" class="nav-list-link">eofill</a></li><li class="nav-list-item"><a href="../../../commands/references/exch/index.html" class="nav-list-link">exch</a></li><li class="nav-list-item"><a href="../../../commands/references/grestore/index.html" class="nav-list-link">grestore</a></li><li class="nav-list-item"><a href="../../../commands/references/ifelse/index.html" class="nav-list-link">ifelse</a></li><li class="nav-list-item"><a href="../../../commands/references/ne/index.html" class="nav-list-link">ne</a></li><li class="nav-list-item"><a href="../../../commands/references/rmoveto/index.html" class="nav-list-link">rmoveto</a></li><li class="nav-list-item"><a href="../../../commands/references/scale/index.html" class="nav-list-link">scale</a></li><li class="nav-list-item"><a href="../../../commands/references/scalefont/index.html" class="nav-list-link">scalefont</a></li><li class="nav-list-item"><a href="../../../commands/references/sethsbcolor/index.html" class="nav-list-link">sethsbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/sub/index.html" class="nav-list-link">sub</a></li><li class="nav-list-item"><a href="../../../commands/references/dup/index.html" class="nav-list-link">dup</a></li><li class="nav-list-item"><a href="../../../commands/references/end/index.html" class="nav-list-link">end</a></li><li class="nav-list-item"><a href="../../../commands/references/for/index.html" class="nav-list-link">for</a></li><li class="nav-list-item"><a href="../../../commands/references/ge/index.html" class="nav-list-link">ge</a></li><li class="nav-list-item"><a href="../../../commands/references/lineto/index.html" class="nav-list-link">lineto</a></li><li class="nav-list-item"><a href="../../../commands/references/makefont/index.html" class="nav-list-link">makefont</a></li><li class="nav-list-item"><a href="../../../commands/references/mul/index.html" class="nav-list-link">mul</a></li><li class="nav-list-item"><a href="../../../commands/references/nulldevice/index.html" class="nav-list-link">nulldevice</a></li><li class="nav-list-item"><a href="../../../commands/references/rotate/index.html" class="nav-list-link">rotate</a></li><li class="nav-list-item"><a href="../../../commands/references/setgray/index.html" class="nav-list-link">setgray</a></li><li class="nav-list-item"><a href="../../../commands/references/ufill/index.html" class="nav-list-link">ufill</a></li><li class="nav-list-item"><a href="../../../commands/references/aload/index.html" class="nav-list-link">aload</a></li><li class="nav-list-item"><a href="../../../commands/references/concat/index.html" class="nav-list-link">concat</a></li><li class="nav-list-item"><a href="../../../commands/references/copy/index.html" class="nav-list-link">copy</a></li><li class="nav-list-item"><a href="../../../commands/references/def/index.html" class="nav-list-link">def</a></li><li class="nav-list-item"><a href="../../../commands/references/div/index.html" class="nav-list-link">div</a></li><li class="nav-list-item"><a href="../../../commands/references/gt/index.html" class="nav-list-link">gt</a></li><li class="nav-list-item"><a href="../../../commands/references/repeat/index.html" class="nav-list-link">repeat</a></li><li class="nav-list-item"><a href="../../../commands/references/rlineto/index.html" class="nav-list-link">rlineto</a></li><li class="nav-list-item"><a href="../../../commands/references/setfont/index.html" class="nav-list-link">setfont</a></li><li class="nav-list-item"><a href="../../../commands/references/setlinewidth/index.html" class="nav-list-link">setlinewidth</a></li><li class="nav-list-item"><a href="../../../commands/references/ueofill/index.html" class="nav-list-link">ueofill</a></li><li class="nav-list-item"><a href="../../../commands/references/astore/index.html" class="nav-list-link">astore</a></li><li class="nav-list-item"><a href="../../../commands/references/currentfont/index.html" class="nav-list-link">currentfont</a></li><li class="nav-list-item"><a href="../../../commands/references/curveto/index.html" class="nav-list-link">curveto</a></li><li class="nav-list-item"><a href="../../../commands/references/idiv/index.html" class="nav-list-link">idiv</a></li><li class="nav-list-item"><a href="../../../commands/references/le/index.html" class="nav-list-link">le</a></li><li class="nav-list-item"><a href="../../../commands/references/load/index.html" class="nav-list-link">load</a></li><li class="nav-list-item"><a href="../../../commands/references/loop/index.html" class="nav-list-link">loop</a></li><li class="nav-list-item"><a href="../../../commands/references/matrix/index.html" class="nav-list-link">matrix</a></li><li class="nav-list-item"><a href="../../../commands/references/psindex/index.html" class="nav-list-link">index</a></li><li class="nav-list-item"><a href="../../../commands/references/setrgbcolor/index.html" class="nav-list-link">setrgbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/stroke/index.html" class="nav-list-link">stroke</a></li><li class="nav-list-item"><a href="../../../commands/references/definefont/index.html" class="nav-list-link">definefont</a></li><li class="nav-list-item"><a href="../../../commands/references/exit/index.html" class="nav-list-link">exit</a></li><li class="nav-list-item"><a href="../../../commands/references/get/index.html" class="nav-list-link">get</a></li><li class="nav-list-item"><a href="../../../commands/references/identmatrix/index.html" class="nav-list-link">identmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/lt/index.html" class="nav-list-link">lt</a></li><li class="nav-list-item"><a href="../../../commands/references/mod/index.html" class="nav-list-link">mod</a></li><li class="nav-list-item"><a href="../../../commands/references/rcurveto/index.html" class="nav-list-link">rcurveto</a></li><li class="nav-list-item"><a href="../../../commands/references/roll/index.html" class="nav-list-link">roll</a></li><li class="nav-list-item"><a href="../../../commands/references/setlinecap/index.html" class="nav-list-link">setlinecap</a></li><li class="nav-list-item"><a href="../../../commands/references/store/index.html" class="nav-list-link">store</a></li><li class="nav-list-item"><a href="../../../commands/references/strokepath/index.html" class="nav-list-link">strokepath</a></li><li class="nav-list-item"><a href="../../../commands/references/abs/index.html" class="nav-list-link">abs</a></li><li class="nav-list-item"><a href="../../../commands/references/and/index.html" class="nav-list-link">and</a></li><li class="nav-list-item"><a href="../../../commands/references/arc/index.html" class="nav-list-link">arc</a></li><li class="nav-list-item"><a href="../../../commands/references/count/index.html" class="nav-list-link">count</a></li><li class="nav-list-item"><a href="../../../commands/references/defaultmatrix/index.html" class="nav-list-link">defaultmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/known/index.html" class="nav-list-link">known</a></li><li class="nav-list-item"><a href="../../../commands/references/put/index.html" class="nav-list-link">put</a></li><li class="nav-list-item"><a href="../../../commands/references/setlinejoin/index.html" class="nav-list-link">setlinejoin</a></li><li class="nav-list-item"><a href="../../../commands/references/stop/index.html" class="nav-list-link">stop</a></li><li class="nav-list-item"><a href="../../../commands/references/undefinefont/index.html" class="nav-list-link">undefinefont</a></li><li class="nav-list-item"><a href="../../../commands/references/ustroke/index.html" class="nav-list-link">ustroke</a></li><li class="nav-list-item"><a href="../../../commands/references/arcn/index.html" class="nav-list-link">arcn</a></li><li class="nav-list-item"><a href="../../../commands/references/clear/index.html" class="nav-list-link">clear</a></li><li class="nav-list-item"><a href="../../../commands/references/currentmatrix/index.html" class="nav-list-link">currentmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/length/index.html" class="nav-list-link">length</a></li><li class="nav-list-item"><a href="../../../commands/references/neg/index.html" class="nav-list-link">neg</a></li><li class="nav-list-item"><a href="../../../commands/references/or/index.html" class="nav-list-link">or</a></li><li class="nav-list-item"><a href="../../../commands/references/setcmykcolor/index.html" class="nav-list-link">setcmykcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/show/index.html" class="nav-list-link">show</a></li><li class="nav-list-item"><a href="../../../commands/references/stopped/index.html" class="nav-list-link">stopped</a></li><li class="nav-list-item"><a href="../../../commands/references/ustrokepath/index.html" class="nav-list-link">ustrokepath</a></li><li class="nav-list-item"><a href="../../../commands/references/where/index.html" class="nav-list-link">where</a></li><li class="nav-list-item"><a href="../../../commands/references/arct/index.html" class="nav-list-link">arct</a></li><li class="nav-list-item"><a href="../../../commands/references/ashow/index.html" class="nav-list-link">ashow</a></li><li class="nav-list-item"><a href="../../../commands/references/ceiling/index.html" class="nav-list-link">ceiling</a></li><li class="nav-list-item"><a href="../../../commands/references/clip/index.html" class="nav-list-link">clip</a></li><li class="nav-list-item"><a href="../../../commands/references/getinterval/index.html" class="nav-list-link">getinterval</a></li><li class="nav-list-item"><a href="../../../commands/references/grestoreall/index.html" class="nav-list-link">grestoreall</a></li><li class="nav-list-item"><a href="../../../commands/references/mark/index.html" class="nav-list-link">mark</a></li><li class="nav-list-item"><a href="../../../commands/references/quit/index.html" class="nav-list-link">quit</a></li><li class="nav-list-item"><a href="../../../commands/references/setmatrix/index.html" class="nav-list-link">setmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/undef/index.html" class="nav-list-link">undef</a></li><li class="nav-list-item"><a href="../../../commands/references/xor/index.html" class="nav-list-link">xor</a></li><li class="nav-list-item"><a href="../../../commands/references/arcto/index.html" class="nav-list-link">arcto</a></li><li class="nav-list-item"><a href="../../../commands/references/cleartomark/index.html" class="nav-list-link">cleartomark</a></li><li class="nav-list-item"><a href="../../../commands/references/currentdict/index.html" class="nav-list-link">currentdict</a></li><li class="nav-list-item"><a href="../../../commands/references/eoclip/index.html" class="nav-list-link">eoclip</a></li><li class="nav-list-item"><a href="../../../commands/references/exec/index.html" class="nav-list-link">exec</a></li><li class="nav-list-item"><a href="../../../commands/references/floor/index.html" class="nav-list-link">floor</a></li><li class="nav-list-item"><a href="../../../commands/references/gstate/index.html" class="nav-list-link">gstate</a></li><li class="nav-list-item"><a href="../../../commands/references/initmatrix/index.html" class="nav-list-link">initmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/not/index.html" class="nav-list-link">not</a></li><li class="nav-list-item"><a href="../../../commands/references/putinterval/index.html" class="nav-list-link">putinterval</a></li><li class="nav-list-item"><a href="../../../commands/references/widthshow/index.html" class="nav-list-link">widthshow</a></li><li class="nav-list-item"><a href="../../../commands/references/awidthshow/index.html" class="nav-list-link">awidthshow</a></li><li class="nav-list-item"><a href="../../../commands/references/clippath/index.html" class="nav-list-link">clippath</a></li><li class="nav-list-item"><a href="../../../commands/references/closepath/index.html" class="nav-list-link">closepath</a></li><li class="nav-list-item"><a href="../../../commands/references/concatmatrix/index.html" class="nav-list-link">concatmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/countdictstack/index.html" class="nav-list-link">countdictstack</a></li><li class="nav-list-item"><a href="../../../commands/references/counttomark/index.html" class="nav-list-link">counttomark</a></li><li class="nav-list-item"><a href="../../../commands/references/forall/index.html" class="nav-list-link">forall</a></li><li class="nav-list-item"><a href="../../../commands/references/round/index.html" class="nav-list-link">round</a></li><li class="nav-list-item"><a href="../../../commands/references/setgstate/index.html" class="nav-list-link">setgstate</a></li><li class="nav-list-item"><a href="../../../commands/references/true/index.html" class="nav-list-link">true</a></li><li class="nav-list-item"><a href="../../../commands/references/currentgstate/index.html" class="nav-list-link">currentgstate</a></li><li class="nav-list-item"><a href="../../../commands/references/dictstack/index.html" class="nav-list-link">dictstack</a></li><li class="nav-list-item"><a href="../../../commands/references/false/index.html" class="nav-list-link">false</a></li><li class="nav-list-item"><a href="../../../commands/references/invertmatrix/index.html" class="nav-list-link">invertmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/kshow/index.html" class="nav-list-link">kshow</a></li><li class="nav-list-item"><a href="../../../commands/references/newpath/index.html" class="nav-list-link">newpath</a></li><li class="nav-list-item"><a href="../../../commands/references/packedarray/index.html" class="nav-list-link">packedarray</a></li><li class="nav-list-item"><a href="../../../commands/references/rectfill/index.html" class="nav-list-link">rectfill</a></li><li class="nav-list-item"><a href="../../../commands/references/truncate/index.html" class="nav-list-link">truncate</a></li><li class="nav-list-item"><a href="../../../commands/references/cshow/index.html" class="nav-list-link">cshow</a></li><li class="nav-list-item"><a href="../../../commands/references/currentpoint/index.html" class="nav-list-link">currentpoint</a></li><li class="nav-list-item"><a href="../../../commands/references/maxlength/index.html" class="nav-list-link">maxlength</a></li><li class="nav-list-item"><a href="../../../commands/references/rectstroke/index.html" class="nav-list-link">rectstroke</a></li><li class="nav-list-item"><a href="../../../commands/references/setdash/index.html" class="nav-list-link">setdash</a></li><li class="nav-list-item"><a href="../../../commands/references/sqrt/index.html" class="nav-list-link">sqrt</a></li><li class="nav-list-item"><a href="../../../commands/references/string/index.html" class="nav-list-link">string</a></li><li class="nav-list-item"><a href="../../../commands/references/transform/index.html" class="nav-list-link">transform</a></li><li class="nav-list-item"><a href="../../../commands/references/anchorsearch/index.html" class="nav-list-link">anchorsearch</a></li><li class="nav-list-item"><a href="../../../commands/references/currentdash/index.html" class="nav-list-link">currentdash</a></li><li class="nav-list-item"><a href="../../../commands/references/exp/index.html" class="nav-list-link">exp</a></li><li class="nav-list-item"><a href="../../../commands/references/itransform/index.html" class="nav-list-link">itransform</a></li><li class="nav-list-item"><a href="../../../commands/references/rectclip/index.html" class="nav-list-link">rectclip</a></li><li class="nav-list-item"><a href="../../../commands/references/stringwidth/index.html" class="nav-list-link">stringwidth</a></li><li class="nav-list-item"><a href="../../../commands/references/xyshow/index.html" class="nav-list-link">xyshow</a></li><li class="nav-list-item"><a href="../../../commands/references/charpath/index.html" class="nav-list-link">charpath</a></li><li class="nav-list-item"><a href="../../../commands/references/dtransform/index.html" class="nav-list-link">dtransform</a></li><li class="nav-list-item"><a href="../../../commands/references/ln/index.html" class="nav-list-link">ln</a></li><li class="nav-list-item"><a href="../../../commands/references/search/index.html" class="nav-list-link">search</a></li><li class="nav-list-item"><a href="../../../commands/references/setmiterlimit/index.html" class="nav-list-link">setmiterlimit</a></li><li class="nav-list-item"><a href="../../../commands/references/currentlinewidth/index.html" class="nav-list-link">currentlinewidth</a></li><li class="nav-list-item"><a href="../../../commands/references/idtransform/index.html" class="nav-list-link">idtransform</a></li><li class="nav-list-item"><a href="../../../commands/references/log/index.html" class="nav-list-link">log</a></li><li class="nav-list-item"><a href="../../../commands/references/token/index.html" class="nav-list-link">token</a></li><li class="nav-list-item"><a href="../../../commands/references/currentlinecap/index.html" class="nav-list-link">currentlinecap</a></li><li class="nav-list-item"><a href="../../../commands/references/cvs/index.html" class="nav-list-link">cvs</a></li><li class="nav-list-item"><a href="../../../commands/references/sin/index.html" class="nav-list-link">sin</a></li><li class="nav-list-item"><a href="../../../commands/references/cos/index.html" class="nav-list-link">cos</a></li><li class="nav-list-item"><a href="../../../commands/references/currentlinejoin/index.html" class="nav-list-link">currentlinejoin</a></li><li class="nav-list-item"><a href="../../../commands/references/cvn/index.html" class="nav-list-link">cvn</a></li><li class="nav-list-item"><a href="../../../commands/references/atan/index.html" class="nav-list-link">atan</a></li><li class="nav-list-item"><a href="../../../commands/references/currentmiterlimit/index.html" class="nav-list-link">currentmiterlimit</a></li><li class="nav-list-item"><a href="../../../commands/references/cvi/index.html" class="nav-list-link">cvi</a></li><li class="nav-list-item"><a href="../../../commands/references/bitshift/index.html" class="nav-list-link">bitshift</a></li><li class="nav-list-item"><a href="../../../commands/references/currentgray/index.html" class="nav-list-link">currentgray</a></li><li class="nav-list-item"><a href="../../../commands/references/cvr/index.html" class="nav-list-link">cvr</a></li><li class="nav-list-item"><a href="../../../commands/references/currentrgbcolor/index.html" class="nav-list-link">currentrgbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/cvlit/index.html" class="nav-list-link">cvlit</a></li><li class="nav-list-item"><a href="../../../commands/references/rand/index.html" class="nav-list-link">rand</a></li><li class="nav-list-item"><a href="../../../commands/references/currentcmykcolor/index.html" class="nav-list-link">currentcmykcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/cvx/index.html" class="nav-list-link">cvx</a></li><li class="nav-list-item"><a href="../../../commands/references/srand/index.html" class="nav-list-link">srand</a></li><li class="nav-list-item"><a href="../../../commands/references/currenthsbcolor/index.html" class="nav-list-link">currenthsbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/rrand/index.html" class="nav-list-link">rrand</a></li><li class="nav-list-item"><a href="../../../commands/references/type/index.html" class="nav-list-link">type</a></li><li class="nav-list-item"><a href="../../../commands/references/xcheck/index.html" class="nav-list-link">xcheck</a></li><li class="nav-list-item"><a href="../../../commands/references/rcheck/index.html" class="nav-list-link">rcheck</a></li><li class="nav-list-item"><a href="../../../commands/references/wcheck/index.html" class="nav-list-link">wcheck</a></li><li class="nav-list-item"><a href="../../../commands/references/currentglobal/index.html" class="nav-list-link">currentglobal</a></li><li class="nav-list-item"><a href="../../../commands/references/currentpagedevice/index.html" class="nav-list-link">currentpagedevice</a></li><li class="nav-list-item"><a href="../../../commands/references/filter/index.html" class="nav-list-link">filter</a></li><li class="nav-list-item"><a href="../../../commands/references/makepattern/index.html" class="nav-list-link">makepattern</a></li><li class="nav-list-item"><a href="../../../commands/references/setblackgeneration/index.html" class="nav-list-link">setblackgeneration</a></li><li class="nav-list-item"><a href="../../../commands/references/setcolor/index.html" class="nav-list-link">setcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/setcolorspace/index.html" class="nav-list-link">setcolorspace</a></li><li class="nav-list-item"><a href="../../../commands/references/setglobal/index.html" class="nav-list-link">setglobal</a></li><li class="nav-list-item"><a href="../../../commands/references/sethalftone/index.html" class="nav-list-link">sethalftone</a></li><li class="nav-list-item"><a href="../../../commands/references/setpacking/index.html" class="nav-list-link">setpacking</a></li><li class="nav-list-item"><a href="../../../commands/references/setpagedevice/index.html" class="nav-list-link">setpagedevice</a></li><li class="nav-list-item"><a href="../../../commands/references/setpattern/index.html" class="nav-list-link">setpattern</a></li><li class="nav-list-item"><a href="../../../commands/references/setsmoothness/index.html" class="nav-list-link">setsmoothness</a></li><li class="nav-list-item"><a href="../../../commands/references/setundercolorremoval/index.html" class="nav-list-link">setundercolorremoval</a></li><li class="nav-list-item"><a href="../../../commands/references/shfill/index.html" class="nav-list-link">shfill</a></li></ul></li><li class="nav-list-item"><a href="../../../commands/color/index.html" class="nav-list-link">Color</a></li><li class="nav-list-item"><a href="../../../commands/transformations/index.html" class="nav-list-link">Coordinate Transformations</a></li><li class="nav-list-item"><a href="../../../commands/device-output/index.html" class="nav-list-link">Device Output</a></li><li class="nav-list-item"><a href="../../../commands/error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../../../commands/file-io/index.html" class="nav-list-link">File Io</a></li><li class="nav-list-item"><a href="../../../commands/image/index.html" class="nav-list-link">Image</a></li><li class="nav-list-item"><a href="../../../commands/resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Practical Examples submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../examples/index.html" class="nav-list-link">Practical Examples</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../examples/hello-world/index.html" class="nav-list-link">Hello World</a></li><li class="nav-list-item"><a href="../../../examples/drawing-shapes/index.html" class="nav-list-link">Drawing Shapes</a></li><li class="nav-list-item"><a href="../../../examples/text-layout/index.html" class="nav-list-link">Text Layout</a></li><li class="nav-list-item"><a href="../../../examples/color-gradients/index.html" class="nav-list-link">Color Gradients</a></li><li class="nav-list-item"><a href="../../../examples/image-manipulation/index.html" class="nav-list-link">Image Manipulation</a></li><li class="nav-list-item"><a href="../../../examples/pdf-generation/index.html" class="nav-list-link">PDF Generation</a></li></ul></li><li class="nav-list-item"><a href="../../../glossary/index.html" class="nav-list-link">Glossary</a></li></ul>
+  
+</nav>
+
+
+<div class="d-md-block d-none site-footer">
+  
+  
+    This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+  
+  </div>
+</header>
+
+  
+  <div class="main" id="top">
+    <div id="main-header" class="main-header">
+  
+    
+
+<div class="search" role="search">
+  <div class="search-input-wrap">
+    <input type="text" id="search-input" class="search-input" tabindex="0" placeholder="Search Claricle PostScript Language Guide" autocomplete="off">
+    <label for="search-input" class="search-label">
+      <span class="sr-only">Search Claricle PostScript Language Guide</span>
+      <svg viewBox="0 0 24 24" class="search-icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+    </label>
+  </div>
+  <div id="search-results" class="search-results"></div>
+</div>
+
+  
+  
+  
+    <nav aria-label="Auxiliary" class="aux-nav">
+  <ul class="aux-nav-list">
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Source
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide/issues" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Report Issues
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://www.adobe.com/jp/print/postscript/pdfs/PLRM.pdf" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Adobe PostScript Language Reference Manual
+        </a>
+      </li>
+    
+  </ul>
+</nav>
+
+  
+</div>
+
+    <div class="main-content-wrap">
+      <nav aria-label="Breadcrumb" class="breadcrumb-nav">
+  <ol class="breadcrumb-nav-list">
+    <li class="breadcrumb-nav-list-item"><a href="../../index.html">Usage Guides</a></li>
+    <li class="breadcrumb-nav-list-item"><a href="../index.html">Advanced Usage</a></li>
+    <li class="breadcrumb-nav-list-item"><span>Color Spaces</span></li>
+  </ol>
+</nav>
+
+
+      <div id="main-content" class="main-content">
+        <main>
+          
+            <div id="toc" class="toc">
+<div id="toctitle">Table of Contents</div>
+<ul class="sectlevel1">
+<li><a href="index.html#color-spaces">1. Color Spaces</a>
+<ul class="sectlevel2">
+<li><a href="index.html#overview">1.1. Overview</a></li>
+<li><a href="index.html#device-color-spaces">1.2. Device Color Spaces</a>
+<ul class="sectlevel3">
+<li><a href="index.html#devicegray">1.2.1. DeviceGray</a></li>
+<li><a href="index.html#devicergb">1.2.2. DeviceRGB</a></li>
+<li><a href="index.html#devicecmyk">1.2.3. DeviceCMYK</a></li>
+<li><a href="index.html#hsb-hue-saturation-brightness">1.2.4. HSB (Hue-Saturation-Brightness)</a></li>
+</ul>
+</li>
+<li><a href="index.html#color-conversions">1.3. Color Conversions</a>
+<ul class="sectlevel3">
+<li><a href="index.html#rgb-to-hsb">1.3.1. RGB to HSB</a></li>
+<li><a href="index.html#hsb-to-rgb">1.3.2. HSB to RGB</a></li>
+<li><a href="index.html#cmyk-to-rgb-approximate">1.3.3. CMYK to RGB (Approximate)</a></li>
+</ul>
+</li>
+<li><a href="index.html#color-palettes">1.4. Color Palettes</a>
+<ul class="sectlevel3">
+<li><a href="index.html#predefined-palettes">1.4.1. Predefined Palettes</a></li>
+<li><a href="index.html#material-design-palette">1.4.2. Material Design Palette</a></li>
+<li><a href="index.html#gradient-palettes">1.4.3. Gradient Palettes</a></li>
+</ul>
+</li>
+<li><a href="index.html#color-manipulation">1.5. Color Manipulation</a>
+<ul class="sectlevel3">
+<li><a href="index.html#lightendarken">1.5.1. Lighten/Darken</a></li>
+<li><a href="index.html#saturation-adjustment">1.5.2. Saturation Adjustment</a></li>
+<li><a href="index.html#color-blending">1.5.3. Color Blending</a></li>
+</ul>
+</li>
+<li><a href="index.html#advanced-color-techniques">1.6. Advanced Color Techniques</a>
+<ul class="sectlevel3">
+<li><a href="index.html#color-harmonies">1.6.1. Color Harmonies</a></li>
+<li><a href="index.html#color-temperature">1.6.2. Color Temperature</a></li>
+<li><a href="index.html#grayscale-conversion">1.6.3. Grayscale Conversion</a></li>
+</ul>
+</li>
+<li><a href="index.html#color-matching-and-gamut">1.7. Color Matching and Gamut</a>
+<ul class="sectlevel3">
+<li><a href="index.html#color-difference">1.7.1. Color Difference</a></li>
+<li><a href="index.html#gamut-clamping">1.7.2. Gamut Clamping</a></li>
+</ul>
+</li>
+<li><a href="index.html#practical-color-examples">1.8. Practical Color Examples</a>
+<ul class="sectlevel3">
+<li><a href="index.html#example-1-heat-map">1.8.1. Example 1: Heat Map</a></li>
+<li><a href="index.html#example-2-rainbow-gradient">1.8.2. Example 2: Rainbow Gradient</a></li>
+<li><a href="index.html#example-3-color-picker">1.8.3. Example 3: Color Picker</a></li>
+<li><a href="index.html#example-4-duotone-effect">1.8.4. Example 4: Duotone Effect</a></li>
+</ul>
+</li>
+<li><a href="index.html#color-accessibility">1.9. Color Accessibility</a>
+<ul class="sectlevel3">
+<li><a href="index.html#contrast-ratio">1.9.1. Contrast Ratio</a></li>
+<li><a href="index.html#colorblind-safe-palettes">1.9.2. Colorblind-Safe Palettes</a></li>
+</ul>
+</li>
+<li><a href="index.html#performance-optimization">1.10. Performance Optimization</a>
+<ul class="sectlevel3">
+<li><a href="index.html#color-caching">1.10.1. Color Caching</a></li>
+<li><a href="index.html#minimize-color-changes">1.10.2. Minimize Color Changes</a></li>
+</ul>
+</li>
+<li><a href="index.html#best-practices">1.11. Best Practices</a>
+<ul class="sectlevel3">
+<li><a href="index.html#use-meaningful-color-names">1.11.1. Use Meaningful Color Names</a></li>
+<li><a href="index.html#consistent-color-scheme">1.11.2. Consistent Color Scheme</a></li>
+<li><a href="index.html#test-color-output">1.11.3. Test Color Output</a></li>
+</ul>
+</li>
+<li><a href="index.html#common-pitfalls">1.12. Common Pitfalls</a>
+<ul class="sectlevel3">
+<li><a href="index.html#color-values-out-of-range">1.12.1. Color Values Out of Range</a></li>
+<li><a href="index.html#mixing-color-spaces">1.12.2. Mixing Color Spaces</a></li>
+<li><a href="index.html#forgetting-color-restoration">1.12.3. Forgetting Color Restoration</a></li>
+</ul>
+</li>
+<li><a href="index.html#see-also">1.13. See Also</a></li>
+</ul>
+</li>
+</ul>
+</div>
+<div class="sect1">
+<h2 id="color-spaces">
+  
+  
+    <a href="index.html#color-spaces" class="anchor-heading" aria-labelledby="color-spaces"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#color-spaces"></a>1. Color Spaces
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="paragraph">
+<p>PostScript supports multiple color spaces for representing colors, from simple grayscale to complex device-independent color systems. Understanding color spaces is crucial for accurate color reproduction and professional printing.</p>
+</div>
+<div class="sect2">
+<h3 id="overview">
+  
+  
+    <a href="index.html#overview" class="anchor-heading" aria-labelledby="overview"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#overview"></a>1.1. Overview
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>PostScript color spaces include:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>DeviceGray</strong> - Grayscale (0-1)</p>
+</li>
+<li>
+<p><strong>DeviceRGB</strong> - Red-Green-Blue (0-1 each)</p>
+</li>
+<li>
+<p><strong>DeviceCMYK</strong> - Cyan-Magenta-Yellow-Black (0-1 each)</p>
+</li>
+<li>
+<p><strong>HSB</strong> - Hue-Saturation-Brightness (Level 1 compatible)</p>
+</li>
+<li>
+<p><strong>CIE-based</strong> - Device-independent color (Level 2+)</p>
+</li>
+<li>
+<p><strong>Pattern</strong> - Repeating patterns (Level 2+)</p>
+</li>
+<li>
+<p><strong>Indexed</strong> - Color lookup tables (Level 2+)</p>
+</li>
+<li>
+<p><strong>Separation</strong> - Spot colors (Level 2+)</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Each color space has specific use cases and characteristics.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="device-color-spaces">
+  
+  
+    <a href="index.html#device-color-spaces" class="anchor-heading" aria-labelledby="device-color-spaces"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#device-color-spaces"></a>1.2. Device Color Spaces
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="devicegray">
+  
+  
+    <a href="index.html#devicegray" class="anchor-heading" aria-labelledby="devicegray"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#devicegray"></a>1.2.1. DeviceGray
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Grayscale color space using single value:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% setgray: gray setgray</span>
+<span class="c1">% gray: 0 (black) to 1 (white)</span>
+
+<span class="mf">0</span> <span class="nb">setgray</span>        <span class="c1">% Black</span>
+<span class="mf">0.5</span> <span class="nb">setgray</span>      <span class="c1">% 50% gray</span>
+<span class="mf">1</span> <span class="nb">setgray</span>        <span class="c1">% White</span>
+
+<span class="c1">% Query current gray</span>
+<span class="nf">currentgray</span> <span class="nf">=</span>    <span class="c1">% Returns current gray value</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Common gray values:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/Black</span> <span class="p">{</span> <span class="mf">0</span> <span class="nb">setgray</span> <span class="p">}</span> <span class="nb">def</span>
+<span class="nv">/White</span> <span class="p">{</span> <span class="mf">1</span> <span class="nb">setgray</span> <span class="p">}</span> <span class="nb">def</span>
+<span class="nv">/LightGray</span> <span class="p">{</span> <span class="mf">0.75</span> <span class="nb">setgray</span> <span class="p">}</span> <span class="nb">def</span>
+<span class="nv">/MediumGray</span> <span class="p">{</span> <span class="mf">0.5</span> <span class="nb">setgray</span> <span class="p">}</span> <span class="nb">def</span>
+<span class="nv">/DarkGray</span> <span class="p">{</span> <span class="mf">0.25</span> <span class="nb">setgray</span> <span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="devicergb">
+  
+  
+    <a href="index.html#devicergb" class="anchor-heading" aria-labelledby="devicergb"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#devicergb"></a>1.2.2. DeviceRGB
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>RGB color space (additive color model):</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% setrgbcolor: red green blue setrgbcolor</span>
+<span class="c1">% Each component: 0 (none) to 1 (full)</span>
+
+<span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>    <span class="c1">% Red</span>
+<span class="mf">0</span> <span class="mf">1</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>    <span class="c1">% Green</span>
+<span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span> <span class="nb">setrgbcolor</span>    <span class="c1">% Blue</span>
+<span class="mf">1</span> <span class="mf">1</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>    <span class="c1">% Yellow</span>
+<span class="mf">1</span> <span class="mf">0</span> <span class="mf">1</span> <span class="nb">setrgbcolor</span>    <span class="c1">% Magenta</span>
+<span class="mf">0</span> <span class="mf">1</span> <span class="mf">1</span> <span class="nb">setrgbcolor</span>    <span class="c1">% Cyan</span>
+<span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>    <span class="c1">% Black</span>
+<span class="mf">1</span> <span class="mf">1</span> <span class="mf">1</span> <span class="nb">setrgbcolor</span>    <span class="c1">% White</span>
+
+<span class="c1">% Query current RGB</span>
+<span class="nf">currentrgbcolor</span>      <span class="c1">% Returns: r g b</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Common colors:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Primary colors</span>
+<span class="nv">/Red</span> <span class="p">{</span> <span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span> <span class="p">}</span> <span class="nb">def</span>
+<span class="nv">/Green</span> <span class="p">{</span> <span class="mf">0</span> <span class="mf">1</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span> <span class="p">}</span> <span class="nb">def</span>
+<span class="nv">/Blue</span> <span class="p">{</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span> <span class="nb">setrgbcolor</span> <span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Secondary colors</span>
+<span class="nv">/Yellow</span> <span class="p">{</span> <span class="mf">1</span> <span class="mf">1</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span> <span class="p">}</span> <span class="nb">def</span>
+<span class="nv">/Magenta</span> <span class="p">{</span> <span class="mf">1</span> <span class="mf">0</span> <span class="mf">1</span> <span class="nb">setrgbcolor</span> <span class="p">}</span> <span class="nb">def</span>
+<span class="nv">/Cyan</span> <span class="p">{</span> <span class="mf">0</span> <span class="mf">1</span> <span class="mf">1</span> <span class="nb">setrgbcolor</span> <span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Named colors</span>
+<span class="nv">/Orange</span> <span class="p">{</span> <span class="mf">1</span> <span class="mf">0.647</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span> <span class="p">}</span> <span class="nb">def</span>
+<span class="nv">/Purple</span> <span class="p">{</span> <span class="mf">0.502</span> <span class="mf">0</span> <span class="mf">0.502</span> <span class="nb">setrgbcolor</span> <span class="p">}</span> <span class="nb">def</span>
+<span class="nv">/Brown</span> <span class="p">{</span> <span class="mf">0.647</span> <span class="mf">0.165</span> <span class="mf">0.165</span> <span class="nb">setrgbcolor</span> <span class="p">}</span> <span class="nb">def</span>
+<span class="nv">/Pink</span> <span class="p">{</span> <span class="mf">1</span> <span class="mf">0.753</span> <span class="mf">0.796</span> <span class="nb">setrgbcolor</span> <span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="devicecmyk">
+  
+  
+    <a href="index.html#devicecmyk" class="anchor-heading" aria-labelledby="devicecmyk"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#devicecmyk"></a>1.2.3. DeviceCMYK
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>CMYK color space (subtractive color model for printing):</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% setcmykcolor: cyan magenta yellow black setcmykcolor</span>
+<span class="c1">% Each component: 0 (none) to 1 (full)</span>
+
+<span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nf">setcmykcolor</span>    <span class="c1">% Cyan</span>
+<span class="mf">0</span> <span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nf">setcmykcolor</span>    <span class="c1">% Magenta</span>
+<span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span> <span class="mf">0</span> <span class="nf">setcmykcolor</span>    <span class="c1">% Yellow</span>
+<span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span> <span class="nf">setcmykcolor</span>    <span class="c1">% Black</span>
+
+<span class="c1">% Query current CMYK</span>
+<span class="nf">currentcmykcolor</span>        <span class="c1">% Returns: c m y k</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>RGB to CMYK conversion (simple):</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/rgb2cmyk</span> <span class="p">{</span>  <span class="c1">% r g b -&gt; c m y k</span>
+  <span class="mf">3</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/b</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/g</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/r</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="c1">% Calculate K</span>
+    <span class="nv">/k</span> <span class="mf">1</span> <span class="nf">r</span> <span class="nf">max</span> <span class="nf">g</span> <span class="nf">max</span> <span class="nf">b</span> <span class="nf">max</span> <span class="nf">max</span> <span class="nb">sub</span> <span class="nb">def</span>
+
+    <span class="c1">% Calculate CMY</span>
+    <span class="nf">k</span> <span class="mf">1</span> <span class="kr">eq</span> <span class="p">{</span>
+      <span class="c1">% Pure black</span>
+      <span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nf">k</span>
+    <span class="p">}</span> <span class="p">{</span>
+      <span class="c1">% Calculate C, M, Y</span>
+      <span class="mf">1</span> <span class="nf">r</span> <span class="nb">sub</span> <span class="nf">k</span> <span class="nb">sub</span> <span class="mf">1</span> <span class="nf">k</span> <span class="nb">sub</span> <span class="nb">div</span>
+      <span class="mf">1</span> <span class="nf">g</span> <span class="nb">sub</span> <span class="nf">k</span> <span class="nb">sub</span> <span class="mf">1</span> <span class="nf">k</span> <span class="nb">sub</span> <span class="nb">div</span>
+      <span class="mf">1</span> <span class="nf">b</span> <span class="nb">sub</span> <span class="nf">k</span> <span class="nb">sub</span> <span class="mf">1</span> <span class="nf">k</span> <span class="nb">sub</span> <span class="nb">div</span>
+      <span class="nf">k</span>
+    <span class="p">}</span> <span class="kr">ifelse</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="mf">0.8</span> <span class="mf">0.2</span> <span class="mf">0.3</span> <span class="nf">rgb2cmyk</span> <span class="err">setcmykcolor</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="hsb-hue-saturation-brightness">
+  
+  
+    <a href="index.html#hsb-hue-saturation-brightness" class="anchor-heading" aria-labelledby="hsb-hue-saturation-brightness"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#hsb-hue-saturation-brightness"></a>1.2.4. HSB (Hue-Saturation-Brightness)
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Alternative color representation:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% sethsbcolor: hue saturation brightness sethsbcolor</span>
+<span class="c1">% hue: 0-360 degrees</span>
+<span class="c1">% saturation: 0 (gray) to 1 (pure)</span>
+<span class="c1">% brightness: 0 (black) to 1 (bright)</span>
+
+<span class="mf">0</span> <span class="mf">1</span> <span class="mf">1</span> <span class="nf">sethsbcolor</span>      <span class="c1">% Red (hue=0°)</span>
+<span class="mf">120</span> <span class="mf">1</span> <span class="mf">1</span> <span class="nf">sethsbcolor</span>    <span class="c1">% Green (hue=120°)</span>
+<span class="mf">240</span> <span class="mf">1</span> <span class="mf">1</span> <span class="nf">sethsbcolor</span>    <span class="c1">% Blue (hue=240°)</span>
+<span class="mf">60</span> <span class="mf">1</span> <span class="mf">1</span> <span class="nf">sethsbcolor</span>     <span class="c1">% Yellow (hue=60°)</span>
+
+<span class="c1">% Pastel colors (low saturation)</span>
+<span class="mf">0</span> <span class="mf">0.3</span> <span class="mf">1</span> <span class="nf">sethsbcolor</span>    <span class="c1">% Pastel red</span>
+
+<span class="c1">% Dark colors (low brightness)</span>
+<span class="mf">240</span> <span class="mf">1</span> <span class="mf">0.5</span> <span class="nf">sethsbcolor</span>  <span class="c1">% Dark blue</span>
+
+<span class="c1">% Query current HSB</span>
+<span class="nf">currenthsbcolor</span>        <span class="c1">% Returns: h s b</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Color wheel using HSB:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/colorWheel</span> <span class="p">{</span>  <span class="c1">% centerX centerY radius -&gt; -</span>
+  <span class="mf">3</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/r</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/cy</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/cx</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="mf">0</span> <span class="mf">10</span> <span class="mf">360</span> <span class="p">{</span>
+      <span class="nv">/angle</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+      <span class="nb">gsave</span>
+        <span class="nf">cx</span> <span class="nf">cy</span> <span class="nb">translate</span>
+        <span class="nf">angle</span> <span class="nb">rotate</span>
+
+        <span class="c1">% Set color based on angle</span>
+        <span class="nf">angle</span> <span class="mf">1</span> <span class="mf">1</span> <span class="nf">sethsbcolor</span>
+
+        <span class="c1">% Draw segment</span>
+        <span class="nb">newpath</span>
+        <span class="mf">0</span> <span class="mf">0</span> <span class="nb">moveto</span>
+        <span class="nf">r</span> <span class="mf">0</span> <span class="nb">lineto</span>
+        <span class="nf">r</span> <span class="mf">0</span> <span class="nf">r</span> <span class="mf">0</span> <span class="mf">10</span> <span class="nb">arc</span>
+        <span class="nb">closepath</span>
+        <span class="nb">fill</span>
+      <span class="nb">grestore</span>
+    <span class="p">}</span> <span class="kr">for</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="mf">200</span> <span class="mf">200</span> <span class="mf">100</span> <span class="err">colorWheel</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="color-conversions">
+  
+  
+    <a href="index.html#color-conversions" class="anchor-heading" aria-labelledby="color-conversions"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#color-conversions"></a>1.3. Color Conversions
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="rgb-to-hsb">
+  
+  
+    <a href="index.html#rgb-to-hsb" class="anchor-heading" aria-labelledby="rgb-to-hsb"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#rgb-to-hsb"></a>1.3.1. RGB to HSB
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/rgb2hsb</span> <span class="p">{</span>  <span class="c1">% r g b -&gt; h s b</span>
+  <span class="mf">3</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/b</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/g</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/r</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="c1">% Find max and min</span>
+    <span class="nv">/cmax</span> <span class="nf">r</span> <span class="nf">g</span> <span class="nf">max</span> <span class="nf">b</span> <span class="nf">max</span> <span class="nb">def</span>
+    <span class="nv">/cmin</span> <span class="nf">r</span> <span class="nf">g</span> <span class="nf">min</span> <span class="nf">b</span> <span class="nf">min</span> <span class="nb">def</span>
+    <span class="nv">/delta</span> <span class="nf">cmax</span> <span class="nf">cmin</span> <span class="nb">sub</span> <span class="nb">def</span>
+
+    <span class="c1">% Calculate hue</span>
+    <span class="nf">delta</span> <span class="mf">0</span> <span class="kr">eq</span> <span class="p">{</span>
+      <span class="nv">/h</span> <span class="mf">0</span> <span class="nb">def</span>
+    <span class="p">}</span> <span class="p">{</span>
+      <span class="nf">cmax</span> <span class="nf">r</span> <span class="kr">eq</span> <span class="p">{</span>
+        <span class="nv">/h</span> <span class="nf">g</span> <span class="nf">b</span> <span class="nb">sub</span> <span class="nf">delta</span> <span class="nb">div</span> <span class="mf">60</span> <span class="nb">mul</span> <span class="nb">def</span>
+      <span class="p">}</span> <span class="p">{</span>
+        <span class="nf">cmax</span> <span class="nf">g</span> <span class="kr">eq</span> <span class="p">{</span>
+          <span class="nv">/h</span> <span class="nf">b</span> <span class="nf">r</span> <span class="nb">sub</span> <span class="nf">delta</span> <span class="nb">div</span> <span class="mf">2</span> <span class="nb">add</span> <span class="mf">60</span> <span class="nb">mul</span> <span class="nb">def</span>
+        <span class="p">}</span> <span class="p">{</span>
+          <span class="nv">/h</span> <span class="nf">r</span> <span class="nf">g</span> <span class="nb">sub</span> <span class="nf">delta</span> <span class="nb">div</span> <span class="mf">4</span> <span class="nb">add</span> <span class="mf">60</span> <span class="nb">mul</span> <span class="nb">def</span>
+        <span class="p">}</span> <span class="kr">ifelse</span>
+      <span class="p">}</span> <span class="kr">ifelse</span>
+    <span class="p">}</span> <span class="kr">ifelse</span>
+
+    <span class="nf">h</span> <span class="mf">0</span> <span class="kr">lt</span> <span class="p">{</span> <span class="nv">/h</span> <span class="nf">h</span> <span class="mf">360</span> <span class="nb">add</span> <span class="nb">def</span> <span class="p">}</span> <span class="kr">if</span>
+
+    <span class="c1">% Calculate saturation</span>
+    <span class="nv">/s</span> <span class="nf">cmax</span> <span class="mf">0</span> <span class="kr">eq</span> <span class="p">{</span> <span class="mf">0</span> <span class="p">}</span> <span class="p">{</span> <span class="nf">delta</span> <span class="nf">cmax</span> <span class="nb">div</span> <span class="p">}</span> <span class="kr">ifelse</span> <span class="nb">def</span>
+
+    <span class="c1">% Brightness is max</span>
+    <span class="nv">/v</span> <span class="nf">cmax</span> <span class="nb">def</span>
+
+    <span class="nf">h</span> <span class="nf">s</span> <span class="nf">v</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="mf">1</span> <span class="mf">0.5</span> <span class="mf">0</span> <span class="nf">rgb2hsb</span>  <span class="c1">% Returns hue, sat, bright</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="hsb-to-rgb">
+  
+  
+    <a href="index.html#hsb-to-rgb" class="anchor-heading" aria-labelledby="hsb-to-rgb"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#hsb-to-rgb"></a>1.3.2. HSB to RGB
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/hsb2rgb</span> <span class="p">{</span>  <span class="c1">% h s b -&gt; r g b</span>
+  <span class="mf">3</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/v</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/s</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/h</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nf">s</span> <span class="mf">0</span> <span class="kr">eq</span> <span class="p">{</span>
+      <span class="c1">% Achromatic (gray)</span>
+      <span class="nf">v</span> <span class="nf">v</span> <span class="nf">v</span>
+    <span class="p">}</span> <span class="p">{</span>
+      <span class="nf">h</span> <span class="mf">360</span> <span class="kr">ge</span> <span class="p">{</span> <span class="nv">/h</span> <span class="nf">h</span> <span class="mf">360</span> <span class="nb">sub</span> <span class="nb">def</span> <span class="p">}</span> <span class="kr">if</span>
+      <span class="nf">h</span> <span class="mf">0</span> <span class="kr">lt</span> <span class="p">{</span> <span class="nv">/h</span> <span class="nf">h</span> <span class="mf">360</span> <span class="nb">add</span> <span class="nb">def</span> <span class="p">}</span> <span class="kr">if</span>
+
+      <span class="nv">/h</span> <span class="nf">h</span> <span class="mf">60</span> <span class="nb">div</span> <span class="nb">def</span>
+      <span class="nv">/i</span> <span class="nf">h</span> <span class="nb">floor</span> <span class="nb">cvi</span> <span class="nb">def</span>
+      <span class="nv">/f</span> <span class="nf">h</span> <span class="nf">i</span> <span class="nb">sub</span> <span class="nb">def</span>
+
+      <span class="nv">/p</span> <span class="nf">v</span> <span class="mf">1</span> <span class="nf">s</span> <span class="nb">sub</span> <span class="nb">mul</span> <span class="nb">def</span>
+      <span class="nv">/q</span> <span class="nf">v</span> <span class="mf">1</span> <span class="nf">s</span> <span class="nf">f</span> <span class="nb">mul</span> <span class="nb">sub</span> <span class="nb">mul</span> <span class="nb">def</span>
+      <span class="nv">/t</span> <span class="nf">v</span> <span class="mf">1</span> <span class="nf">s</span> <span class="mf">1</span> <span class="nf">f</span> <span class="nb">sub</span> <span class="nb">mul</span> <span class="nb">sub</span> <span class="nb">mul</span> <span class="nb">def</span>
+
+      <span class="nf">i</span> <span class="mf">0</span> <span class="kr">eq</span> <span class="p">{</span> <span class="nf">v</span> <span class="nf">t</span> <span class="nf">p</span> <span class="p">}</span> <span class="kr">if</span>
+      <span class="nf">i</span> <span class="mf">1</span> <span class="kr">eq</span> <span class="p">{</span> <span class="nf">q</span> <span class="nf">v</span> <span class="nf">p</span> <span class="p">}</span> <span class="kr">if</span>
+      <span class="nf">i</span> <span class="mf">2</span> <span class="kr">eq</span> <span class="p">{</span> <span class="nf">p</span> <span class="nf">v</span> <span class="nf">t</span> <span class="p">}</span> <span class="kr">if</span>
+      <span class="nf">i</span> <span class="mf">3</span> <span class="kr">eq</span> <span class="p">{</span> <span class="nf">p</span> <span class="nf">q</span> <span class="nf">v</span> <span class="p">}</span> <span class="kr">if</span>
+      <span class="nf">i</span> <span class="mf">4</span> <span class="kr">eq</span> <span class="p">{</span> <span class="nf">t</span> <span class="nf">p</span> <span class="nf">v</span> <span class="p">}</span> <span class="kr">if</span>
+      <span class="nf">i</span> <span class="mf">5</span> <span class="kr">eq</span> <span class="p">{</span> <span class="nf">v</span> <span class="nf">p</span> <span class="nf">q</span> <span class="p">}</span> <span class="kr">if</span>
+    <span class="p">}</span> <span class="kr">ifelse</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="cmyk-to-rgb-approximate">
+  
+  
+    <a href="index.html#cmyk-to-rgb-approximate" class="anchor-heading" aria-labelledby="cmyk-to-rgb-approximate"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#cmyk-to-rgb-approximate"></a>1.3.3. CMYK to RGB (Approximate)
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/cmyk2rgb</span> <span class="p">{</span>  <span class="c1">% c m y k -&gt; r g b</span>
+  <span class="mf">4</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/k</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/y</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/m</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/c</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="mf">1</span> <span class="nf">c</span> <span class="nf">k</span> <span class="nb">add</span> <span class="mf">1</span> <span class="nf">k</span> <span class="nb">sub</span> <span class="nb">mul</span> <span class="nb">sub</span>
+    <span class="mf">1</span> <span class="nf">m</span> <span class="nf">k</span> <span class="nb">add</span> <span class="mf">1</span> <span class="nf">k</span> <span class="nb">sub</span> <span class="nb">mul</span> <span class="nb">sub</span>
+    <span class="mf">1</span> <span class="nf">y</span> <span class="nf">k</span> <span class="nb">add</span> <span class="mf">1</span> <span class="nf">k</span> <span class="nb">sub</span> <span class="nb">mul</span> <span class="nb">sub</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="color-palettes">
+  
+  
+    <a href="index.html#color-palettes" class="anchor-heading" aria-labelledby="color-palettes"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#color-palettes"></a>1.4. Color Palettes
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="predefined-palettes">
+  
+  
+    <a href="index.html#predefined-palettes" class="anchor-heading" aria-labelledby="predefined-palettes"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#predefined-palettes"></a>1.4.1. Predefined Palettes
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Web colors</span>
+<span class="nv">/webColors</span> <span class="p">&lt;&lt;</span>
+  <span class="nv">/AliceBlue</span> <span class="p">[</span><span class="mf">0.941</span> <span class="mf">0.973</span> <span class="mf">1.000</span><span class="p">]</span>
+  <span class="nv">/AntiqueWhite</span> <span class="p">[</span><span class="mf">0.980</span> <span class="mf">0.922</span> <span class="mf">0.843</span><span class="p">]</span>
+  <span class="nv">/Aqua</span> <span class="p">[</span><span class="mf">0.000</span> <span class="mf">1.000</span> <span class="mf">1.000</span><span class="p">]</span>
+  <span class="nv">/Azure</span> <span class="p">[</span><span class="mf">0.941</span> <span class="mf">1.000</span> <span class="mf">1.000</span><span class="p">]</span>
+  <span class="nv">/Beige</span> <span class="p">[</span><span class="mf">0.961</span> <span class="mf">0.961</span> <span class="mf">0.863</span><span class="p">]</span>
+  <span class="nv">/Crimson</span> <span class="p">[</span><span class="mf">0.863</span> <span class="mf">0.078</span> <span class="mf">0.235</span><span class="p">]</span>
+  <span class="nv">/Gold</span> <span class="p">[</span><span class="mf">1.000</span> <span class="mf">0.843</span> <span class="mf">0.000</span><span class="p">]</span>
+  <span class="nv">/Indigo</span> <span class="p">[</span><span class="mf">0.294</span> <span class="mf">0.000</span> <span class="mf">0.510</span><span class="p">]</span>
+  <span class="nv">/Lavender</span> <span class="p">[</span><span class="mf">0.902</span> <span class="mf">0.902</span> <span class="mf">0.980</span><span class="p">]</span>
+  <span class="nv">/Navy</span> <span class="p">[</span><span class="mf">0.000</span> <span class="mf">0.000</span> <span class="mf">0.502</span><span class="p">]</span>
+  <span class="nv">/Olive</span> <span class="p">[</span><span class="mf">0.502</span> <span class="mf">0.502</span> <span class="mf">0.000</span><span class="p">]</span>
+  <span class="nv">/Orange</span> <span class="p">[</span><span class="mf">1.000</span> <span class="mf">0.647</span> <span class="mf">0.000</span><span class="p">]</span>
+  <span class="nv">/Pink</span> <span class="p">[</span><span class="mf">1.000</span> <span class="mf">0.753</span> <span class="mf">0.796</span><span class="p">]</span>
+  <span class="nv">/Purple</span> <span class="p">[</span><span class="mf">0.502</span> <span class="mf">0.000</span> <span class="mf">0.502</span><span class="p">]</span>
+  <span class="nv">/Silver</span> <span class="p">[</span><span class="mf">0.753</span> <span class="mf">0.753</span> <span class="mf">0.753</span><span class="p">]</span>
+  <span class="nv">/Teal</span> <span class="p">[</span><span class="mf">0.000</span> <span class="mf">0.502</span> <span class="mf">0.502</span><span class="p">]</span>
+  <span class="nv">/Violet</span> <span class="p">[</span><span class="mf">0.933</span> <span class="mf">0.510</span> <span class="mf">0.933</span><span class="p">]</span>
+<span class="p">&gt;&gt;</span> <span class="nb">def</span>
+
+<span class="nv">/setWebColor</span> <span class="p">{</span>  <span class="c1">% colorName -&gt; -</span>
+  <span class="nf">webColors</span> <span class="nb">exch</span> <span class="nb">get</span>
+  <span class="nb">aload</span> <span class="nb">pop</span> <span class="nb">setrgbcolor</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="nv">/Crimson</span> <span class="nf">setWebColor</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="mf">50</span> <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span> <span class="err">fill</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="material-design-palette">
+  
+  
+    <a href="index.html#material-design-palette" class="anchor-heading" aria-labelledby="material-design-palette"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#material-design-palette"></a>1.4.2. Material Design Palette
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/materialColors</span> <span class="p">&lt;&lt;</span>
+  <span class="nv">/Red50</span> <span class="p">[</span><span class="mf">1.000</span> <span class="mf">0.922</span> <span class="mf">0.933</span><span class="p">]</span>
+  <span class="nv">/Red500</span> <span class="p">[</span><span class="mf">0.957</span> <span class="mf">0.263</span> <span class="mf">0.212</span><span class="p">]</span>
+  <span class="nv">/Red900</span> <span class="p">[</span><span class="mf">0.718</span> <span class="mf">0.110</span> <span class="mf">0.110</span><span class="p">]</span>
+
+  <span class="nv">/Blue50</span> <span class="p">[</span><span class="mf">0.890</span> <span class="mf">0.949</span> <span class="mf">0.992</span><span class="p">]</span>
+  <span class="nv">/Blue500</span> <span class="p">[</span><span class="mf">0.129</span> <span class="mf">0.588</span> <span class="mf">0.953</span><span class="p">]</span>
+  <span class="nv">/Blue900</span> <span class="p">[</span><span class="mf">0.051</span> <span class="mf">0.278</span> <span class="mf">0.631</span><span class="p">]</span>
+
+  <span class="nv">/Green50</span> <span class="p">[</span><span class="mf">0.910</span> <span class="mf">0.961</span> <span class="mf">0.914</span><span class="p">]</span>
+  <span class="nv">/Green500</span> <span class="p">[</span><span class="mf">0.298</span> <span class="mf">0.686</span> <span class="mf">0.314</span><span class="p">]</span>
+  <span class="nv">/Green900</span> <span class="p">[</span><span class="mf">0.106</span> <span class="mf">0.369</span> <span class="mf">0.125</span><span class="p">]</span>
+<span class="p">&gt;&gt;</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="gradient-palettes">
+  
+  
+    <a href="index.html#gradient-palettes" class="anchor-heading" aria-labelledby="gradient-palettes"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#gradient-palettes"></a>1.4.3. Gradient Palettes
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/createGradient</span> <span class="p">{</span>  <span class="c1">% color1 color2 steps -&gt; gradientArray</span>
+  <span class="mf">3</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/steps</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/c2</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/c1</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="p">[</span>
+      <span class="mf">0</span> <span class="mf">1</span> <span class="nf">steps</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+        <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+        <span class="nv">/t</span> <span class="nf">i</span> <span class="nf">steps</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="nb">div</span> <span class="nb">def</span>
+
+        <span class="p">[</span>
+          <span class="nf">c1</span> <span class="mf">0</span> <span class="nb">get</span> <span class="mf">1</span> <span class="nf">t</span> <span class="nb">sub</span> <span class="nb">mul</span> <span class="nf">c2</span> <span class="mf">0</span> <span class="nb">get</span> <span class="nf">t</span> <span class="nb">mul</span> <span class="nb">add</span>
+          <span class="nf">c1</span> <span class="mf">1</span> <span class="nb">get</span> <span class="mf">1</span> <span class="nf">t</span> <span class="nb">sub</span> <span class="nb">mul</span> <span class="nf">c2</span> <span class="mf">1</span> <span class="nb">get</span> <span class="nf">t</span> <span class="nb">mul</span> <span class="nb">add</span>
+          <span class="nf">c1</span> <span class="mf">2</span> <span class="nb">get</span> <span class="mf">1</span> <span class="nf">t</span> <span class="nb">sub</span> <span class="nb">mul</span> <span class="nf">c2</span> <span class="mf">2</span> <span class="nb">get</span> <span class="nf">t</span> <span class="nb">mul</span> <span class="nb">add</span>
+        <span class="p">]</span>
+      <span class="p">}</span> <span class="kr">for</span>
+    <span class="p">]</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="p">[</span><span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span><span class="p">]</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span><span class="p">]</span> <span class="mf">10</span> <span class="nf">createGradient</span>
+<span class="c1">% Returns array of 10 colors from red to blue</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="color-manipulation">
+  
+  
+    <a href="index.html#color-manipulation" class="anchor-heading" aria-labelledby="color-manipulation"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#color-manipulation"></a>1.5. Color Manipulation
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="lightendarken">
+  
+  
+    <a href="index.html#lightendarken" class="anchor-heading" aria-labelledby="lightendarken"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#lightendarken"></a>1.5.1. Lighten/Darken
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/lighten</span> <span class="p">{</span>  <span class="c1">% amount r g b -&gt; r' g' b'</span>
+  <span class="mf">4</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/b</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/g</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/r</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/amt</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nf">r</span> <span class="nf">amt</span> <span class="nb">add</span> <span class="mf">1</span> <span class="nf">min</span>
+    <span class="nf">g</span> <span class="nf">amt</span> <span class="nb">add</span> <span class="mf">1</span> <span class="nf">min</span>
+    <span class="nf">b</span> <span class="nf">amt</span> <span class="nb">add</span> <span class="mf">1</span> <span class="nf">min</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nv">/darken</span> <span class="p">{</span>  <span class="c1">% amount r g b -&gt; r' g' b'</span>
+  <span class="mf">4</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/b</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/g</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/r</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/amt</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nf">r</span> <span class="nf">amt</span> <span class="nb">sub</span> <span class="mf">0</span> <span class="nf">max</span>
+    <span class="nf">g</span> <span class="nf">amt</span> <span class="nb">sub</span> <span class="mf">0</span> <span class="nf">max</span>
+    <span class="nf">b</span> <span class="nf">amt</span> <span class="nb">sub</span> <span class="mf">0</span> <span class="nf">max</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="mf">0.2</span> <span class="mf">1</span> <span class="mf">0.5</span> <span class="mf">0</span> <span class="nf">lighten</span> <span class="nb">setrgbcolor</span>  <span class="c1">% Lighten orange</span>
+<span class="mf">0.2</span> <span class="mf">1</span> <span class="mf">0.5</span> <span class="mf">0</span> <span class="nf">darken</span> <span class="nb">setrgbcolor</span>   <span class="c1">% Darken orange</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="saturation-adjustment">
+  
+  
+    <a href="index.html#saturation-adjustment" class="anchor-heading" aria-labelledby="saturation-adjustment"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#saturation-adjustment"></a>1.5.2. Saturation Adjustment
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/saturate</span> <span class="p">{</span>  <span class="c1">% amount r g b -&gt; r' g' b'</span>
+  <span class="mf">4</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/b</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/g</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/r</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/amt</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="c1">% Convert to HSB</span>
+    <span class="nf">r</span> <span class="nf">g</span> <span class="nf">b</span> <span class="nf">rgb2hsb</span>
+
+    <span class="c1">% Adjust saturation</span>
+    <span class="mf">3</span> <span class="mf">1</span> <span class="nb">roll</span>
+    <span class="nf">amt</span> <span class="nb">add</span> <span class="mf">0</span> <span class="nf">max</span> <span class="mf">1</span> <span class="nf">min</span>
+    <span class="mf">3</span> <span class="mf">-1</span> <span class="nb">roll</span>
+
+    <span class="c1">% Convert back to RGB</span>
+    <span class="nf">hsb2rgb</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="color-blending">
+  
+  
+    <a href="index.html#color-blending" class="anchor-heading" aria-labelledby="color-blending"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#color-blending"></a>1.5.3. Color Blending
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/blendColors</span> <span class="p">{</span>  <span class="c1">% r1 g1 b1 r2 g2 b2 t -&gt; r g b</span>
+  <span class="mf">7</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/t</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/b2</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/g2</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/r2</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/b1</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/g1</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/r1</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nf">r1</span> <span class="mf">1</span> <span class="nf">t</span> <span class="nb">sub</span> <span class="nb">mul</span> <span class="nf">r2</span> <span class="nf">t</span> <span class="nb">mul</span> <span class="nb">add</span>
+    <span class="nf">g1</span> <span class="mf">1</span> <span class="nf">t</span> <span class="nb">sub</span> <span class="nb">mul</span> <span class="nf">g2</span> <span class="nf">t</span> <span class="nb">mul</span> <span class="nb">add</span>
+    <span class="nf">b1</span> <span class="mf">1</span> <span class="nf">t</span> <span class="nb">sub</span> <span class="nb">mul</span> <span class="nf">b2</span> <span class="nf">t</span> <span class="nb">mul</span> <span class="nb">add</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span>  <span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span>  <span class="mf">0.5</span> <span class="nf">blendColors</span>  <span class="c1">% 50% red, 50% blue</span>
+<span class="err">setrgbcolor</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="advanced-color-techniques">
+  
+  
+    <a href="index.html#advanced-color-techniques" class="anchor-heading" aria-labelledby="advanced-color-techniques"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#advanced-color-techniques"></a>1.6. Advanced Color Techniques
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="color-harmonies">
+  
+  
+    <a href="index.html#color-harmonies" class="anchor-heading" aria-labelledby="color-harmonies"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#color-harmonies"></a>1.6.1. Color Harmonies
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Complementary colors (opposite on color wheel)</span>
+<span class="nv">/complementary</span> <span class="p">{</span>  <span class="c1">% h s b -&gt; h1 s1 b1 h2 s2 b2</span>
+  <span class="mf">3</span> <span class="nb">copy</span>
+  <span class="mf">3</span> <span class="mf">-1</span> <span class="nb">roll</span> <span class="mf">180</span> <span class="nb">add</span> <span class="mf">360</span> <span class="nb">mod</span>
+  <span class="mf">3</span> <span class="mf">1</span> <span class="nb">roll</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Triadic colors (120° apart)</span>
+<span class="nv">/triadic</span> <span class="p">{</span>  <span class="c1">% h s b -&gt; [h1 s1 b1] [h2 s2 b2] [h3 s3 b3]</span>
+  <span class="mf">3</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/b</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/s</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/h</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="p">[</span>
+      <span class="p">[</span><span class="nf">h</span> <span class="nf">s</span> <span class="nf">b</span><span class="p">]</span>
+      <span class="p">[</span><span class="nf">h</span> <span class="mf">120</span> <span class="nb">add</span> <span class="mf">360</span> <span class="nb">mod</span> <span class="nf">s</span> <span class="nf">b</span><span class="p">]</span>
+      <span class="p">[</span><span class="nf">h</span> <span class="mf">240</span> <span class="nb">add</span> <span class="mf">360</span> <span class="nb">mod</span> <span class="nf">s</span> <span class="nf">b</span><span class="p">]</span>
+    <span class="p">]</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="mf">0</span> <span class="mf">1</span> <span class="mf">1</span> <span class="nf">triadic</span> <span class="p">{</span>
+  <span class="nb">aload</span> <span class="nb">pop</span> <span class="nf">sethsbcolor</span>
+  <span class="c1">% Draw something with this color</span>
+<span class="p">}</span> <span class="err">forall</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="color-temperature">
+  
+  
+    <a href="index.html#color-temperature" class="anchor-heading" aria-labelledby="color-temperature"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#color-temperature"></a>1.6.2. Color Temperature
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Warm/cool color filter</span>
+<span class="nv">/warmFilter</span> <span class="p">{</span>  <span class="c1">% r g b -&gt; r' g' b'</span>
+  <span class="c1">% Increase red, decrease blue</span>
+  <span class="mf">3</span> <span class="mf">1</span> <span class="nb">roll</span>
+  <span class="mf">0.9</span> <span class="nb">mul</span>
+  <span class="mf">3</span> <span class="mf">-1</span> <span class="nb">roll</span>
+  <span class="mf">1.1</span> <span class="nb">mul</span> <span class="mf">1</span> <span class="nf">min</span>
+  <span class="mf">3</span> <span class="mf">1</span> <span class="nb">roll</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nv">/coolFilter</span> <span class="p">{</span>  <span class="c1">% r g b -&gt; r' g' b'</span>
+  <span class="c1">% Decrease red, increase blue</span>
+  <span class="nb">exch</span>
+  <span class="mf">1.1</span> <span class="nb">mul</span> <span class="mf">1</span> <span class="nf">min</span>
+  <span class="nb">exch</span>
+  <span class="mf">0.9</span> <span class="nb">mul</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="grayscale-conversion">
+  
+  
+    <a href="index.html#grayscale-conversion" class="anchor-heading" aria-labelledby="grayscale-conversion"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#grayscale-conversion"></a>1.6.3. Grayscale Conversion
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Luminance-based grayscale</span>
+<span class="nv">/toGrayscale</span> <span class="p">{</span>  <span class="c1">% r g b -&gt; gray</span>
+  <span class="mf">0.299</span> <span class="nb">mul</span>     <span class="c1">% Red weight</span>
+  <span class="nb">exch</span> <span class="mf">0.587</span> <span class="nb">mul</span> <span class="nb">add</span>  <span class="c1">% Green weight</span>
+  <span class="nb">exch</span> <span class="mf">0.114</span> <span class="nb">mul</span> <span class="nb">add</span>  <span class="c1">% Blue weight</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="mf">1</span> <span class="mf">0.5</span> <span class="mf">0</span> <span class="nf">toGrayscale</span> <span class="err">setgray</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="color-matching-and-gamut">
+  
+  
+    <a href="index.html#color-matching-and-gamut" class="anchor-heading" aria-labelledby="color-matching-and-gamut"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#color-matching-and-gamut"></a>1.7. Color Matching and Gamut
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="color-difference">
+  
+  
+    <a href="index.html#color-difference" class="anchor-heading" aria-labelledby="color-difference"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#color-difference"></a>1.7.1. Color Difference
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Calculate color difference (Euclidean distance in RGB)</span>
+<span class="nv">/colorDifference</span> <span class="p">{</span>  <span class="c1">% r1 g1 b1 r2 g2 b2 -&gt; distance</span>
+  <span class="mf">6</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/b2</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/g2</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/r2</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/b1</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/g1</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/r1</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nf">r2</span> <span class="nf">r1</span> <span class="nb">sub</span> <span class="nb">dup</span> <span class="nb">mul</span>
+    <span class="nf">g2</span> <span class="nf">g1</span> <span class="nb">sub</span> <span class="nb">dup</span> <span class="nb">mul</span> <span class="nb">add</span>
+    <span class="nf">b2</span> <span class="nf">b1</span> <span class="nb">sub</span> <span class="nb">dup</span> <span class="nb">mul</span> <span class="nb">add</span>
+    <span class="nb">sqrt</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Find closest color in palette</span>
+<span class="nv">/findClosestColor</span> <span class="p">{</span>  <span class="c1">% r g b palette -&gt; index</span>
+  <span class="mf">4</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/pal</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/tb</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/tg</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/tr</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nv">/minDist</span> <span class="mf">999</span> <span class="nb">def</span>
+    <span class="nv">/minIdx</span> <span class="mf">0</span> <span class="nb">def</span>
+
+    <span class="mf">0</span> <span class="mf">1</span> <span class="nf">pal</span> <span class="nb">length</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+      <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+      <span class="nf">tr</span> <span class="nf">tg</span> <span class="nf">tb</span>
+      <span class="nf">pal</span> <span class="nf">i</span> <span class="nb">get</span> <span class="nb">aload</span> <span class="nb">pop</span>
+      <span class="nf">colorDifference</span>
+
+      <span class="nb">dup</span> <span class="nf">minDist</span> <span class="kr">lt</span> <span class="p">{</span>
+        <span class="nv">/minDist</span> <span class="nb">exch</span> <span class="nb">def</span>
+        <span class="nv">/minIdx</span> <span class="nf">i</span> <span class="nb">def</span>
+      <span class="p">}</span> <span class="p">{</span>
+        <span class="nb">pop</span>
+      <span class="p">}</span> <span class="kr">ifelse</span>
+    <span class="p">}</span> <span class="kr">for</span>
+
+    <span class="nf">minIdx</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="gamut-clamping">
+  
+  
+    <a href="index.html#gamut-clamping" class="anchor-heading" aria-labelledby="gamut-clamping"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#gamut-clamping"></a>1.7.2. Gamut Clamping
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Clamp RGB values to valid range</span>
+<span class="nv">/clampRGB</span> <span class="p">{</span>  <span class="c1">% r g b -&gt; r' g' b'</span>
+  <span class="mf">3</span> <span class="p">{</span>
+    <span class="mf">0</span> <span class="nf">max</span> <span class="mf">1</span> <span class="nf">min</span>
+  <span class="p">}</span> <span class="nb">repeat</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Clamp while preserving hue</span>
+<span class="nv">/clampPreservingHue</span> <span class="p">{</span>  <span class="c1">% r g b -&gt; r' g' b'</span>
+  <span class="mf">3</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/b</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/g</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/r</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="c1">% Find max component</span>
+    <span class="nv">/maxVal</span> <span class="nf">r</span> <span class="nf">g</span> <span class="nf">max</span> <span class="nf">b</span> <span class="nf">max</span> <span class="nb">def</span>
+
+    <span class="nf">maxVal</span> <span class="mf">1</span> <span class="kr">gt</span> <span class="p">{</span>
+      <span class="c1">% Scale down proportionally</span>
+      <span class="nf">r</span> <span class="nf">maxVal</span> <span class="nb">div</span>
+      <span class="nf">g</span> <span class="nf">maxVal</span> <span class="nb">div</span>
+      <span class="nf">b</span> <span class="nf">maxVal</span> <span class="nb">div</span>
+    <span class="p">}</span> <span class="p">{</span>
+      <span class="nf">r</span> <span class="nf">g</span> <span class="nf">b</span>
+    <span class="p">}</span> <span class="kr">ifelse</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="practical-color-examples">
+  
+  
+    <a href="index.html#practical-color-examples" class="anchor-heading" aria-labelledby="practical-color-examples"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#practical-color-examples"></a>1.8. Practical Color Examples
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="example-1-heat-map">
+  
+  
+    <a href="index.html#example-1-heat-map" class="anchor-heading" aria-labelledby="example-1-heat-map"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#example-1-heat-map"></a>1.8.1. Example 1: Heat Map
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/heatMapColor</span> <span class="p">{</span>  <span class="c1">% value(0-1) -&gt; -</span>
+  <span class="c1">% Blue -&gt; Cyan -&gt; Green -&gt; Yellow -&gt; Red</span>
+  <span class="nb">dup</span> <span class="mf">0.25</span> <span class="kr">lt</span> <span class="p">{</span>
+    <span class="c1">% Blue to Cyan</span>
+    <span class="mf">4</span> <span class="nb">mul</span>
+    <span class="mf">0</span> <span class="nb">exch</span> <span class="mf">1</span> <span class="nb">setrgbcolor</span>
+  <span class="p">}</span> <span class="p">{</span>
+    <span class="nb">dup</span> <span class="mf">0.5</span> <span class="kr">lt</span> <span class="p">{</span>
+      <span class="c1">% Cyan to Green</span>
+      <span class="mf">0.25</span> <span class="nb">sub</span> <span class="mf">4</span> <span class="nb">mul</span>
+      <span class="mf">1</span> <span class="nb">exch</span> <span class="nb">sub</span> <span class="nb">exch</span> <span class="mf">1</span> <span class="nb">exch</span> <span class="nb">setrgbcolor</span>
+    <span class="p">}</span> <span class="p">{</span>
+      <span class="nb">dup</span> <span class="mf">0.75</span> <span class="kr">lt</span> <span class="p">{</span>
+        <span class="c1">% Green to Yellow</span>
+        <span class="mf">0.5</span> <span class="nb">sub</span> <span class="mf">4</span> <span class="nb">mul</span>
+        <span class="nb">dup</span> <span class="mf">1</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>
+      <span class="p">}</span> <span class="p">{</span>
+        <span class="c1">% Yellow to Red</span>
+        <span class="mf">0.75</span> <span class="nb">sub</span> <span class="mf">4</span> <span class="nb">mul</span>
+        <span class="mf">1</span> <span class="nb">exch</span> <span class="mf">1</span> <span class="nb">exch</span> <span class="nb">sub</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>
+      <span class="p">}</span> <span class="kr">ifelse</span>
+    <span class="p">}</span> <span class="kr">ifelse</span>
+  <span class="p">}</span> <span class="kr">ifelse</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Draw heat map</span>
+<span class="mf">0</span> <span class="mf">0.05</span> <span class="mf">1</span> <span class="p">{</span>
+  <span class="nv">/v</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nf">v</span> <span class="nf">heatMapColor</span>
+  <span class="nf">v</span> <span class="mf">100</span> <span class="nb">mul</span> <span class="mf">100</span> <span class="mf">10</span> <span class="mf">50</span> <span class="nf">rectfill</span>
+<span class="p">}</span> <span class="err">for</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="example-2-rainbow-gradient">
+  
+  
+    <a href="index.html#example-2-rainbow-gradient" class="anchor-heading" aria-labelledby="example-2-rainbow-gradient"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#example-2-rainbow-gradient"></a>1.8.2. Example 2: Rainbow Gradient
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/rainbowGradient</span> <span class="p">{</span>  <span class="c1">% x y width height -&gt; -</span>
+  <span class="mf">4</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/h</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/w</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/y</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/x</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="mf">0</span> <span class="mf">1</span> <span class="nf">w</span> <span class="p">{</span>
+      <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+      <span class="nf">i</span> <span class="nf">w</span> <span class="nb">div</span> <span class="mf">360</span> <span class="nb">mul</span> <span class="mf">1</span> <span class="mf">1</span> <span class="nf">sethsbcolor</span>
+      <span class="nf">x</span> <span class="nf">i</span> <span class="nb">add</span> <span class="nf">y</span> <span class="mf">1</span> <span class="nf">h</span> <span class="nf">rectfill</span>
+    <span class="p">}</span> <span class="kr">for</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="mf">100</span> <span class="mf">100</span> <span class="mf">400</span> <span class="mf">50</span> <span class="err">rainbowGradient</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="example-3-color-picker">
+  
+  
+    <a href="index.html#example-3-color-picker" class="anchor-heading" aria-labelledby="example-3-color-picker"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#example-3-color-picker"></a>1.8.3. Example 3: Color Picker
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/colorPicker</span> <span class="p">{</span>  <span class="c1">% centerX centerY size -&gt; -</span>
+  <span class="mf">3</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/size</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/cy</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/cx</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="c1">% Draw hue/saturation square</span>
+    <span class="mf">0</span> <span class="mf">1</span> <span class="nf">size</span> <span class="p">{</span>
+      <span class="nv">/x</span> <span class="nb">exch</span> <span class="nb">def</span>
+      <span class="mf">0</span> <span class="mf">1</span> <span class="nf">size</span> <span class="p">{</span>
+        <span class="nv">/y</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+        <span class="nv">/hue</span> <span class="nf">x</span> <span class="nf">size</span> <span class="nb">div</span> <span class="mf">360</span> <span class="nb">mul</span> <span class="nb">def</span>
+        <span class="nv">/sat</span> <span class="nf">y</span> <span class="nf">size</span> <span class="nb">div</span> <span class="nb">def</span>
+
+        <span class="nf">hue</span> <span class="nf">sat</span> <span class="mf">1</span> <span class="nf">sethsbcolor</span>
+        <span class="nf">cx</span> <span class="nf">x</span> <span class="nb">add</span> <span class="nf">cy</span> <span class="nf">y</span> <span class="nb">add</span> <span class="mf">1</span> <span class="mf">1</span> <span class="nf">rectfill</span>
+      <span class="p">}</span> <span class="kr">for</span>
+    <span class="p">}</span> <span class="kr">for</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="mf">100</span> <span class="mf">100</span> <span class="mf">200</span> <span class="err">colorPicker</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="example-4-duotone-effect">
+  
+  
+    <a href="index.html#example-4-duotone-effect" class="anchor-heading" aria-labelledby="example-4-duotone-effect"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#example-4-duotone-effect"></a>1.8.4. Example 4: Duotone Effect
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/duotone</span> <span class="p">{</span>  <span class="c1">% grayValue color1 color2 -&gt; -</span>
+  <span class="c1">% Blend between two colors based on grayscale</span>
+  <span class="mf">3</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/c2</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/c1</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/gray</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nf">c1</span> <span class="nb">aload</span> <span class="nb">pop</span>
+    <span class="nf">c2</span> <span class="nb">aload</span> <span class="nb">pop</span>
+    <span class="nf">gray</span>
+    <span class="nf">blendColors</span>
+    <span class="nb">setrgbcolor</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="mf">0.3</span> <span class="p">[</span><span class="mf">0.1</span> <span class="mf">0.2</span> <span class="mf">0.4</span><span class="p">]</span> <span class="p">[</span><span class="mf">0.9</span> <span class="mf">0.7</span> <span class="mf">0.5</span><span class="p">]</span> <span class="nf">duotone</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="mf">50</span> <span class="mf">50</span> <span class="err">rectfill</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="color-accessibility">
+  
+  
+    <a href="index.html#color-accessibility" class="anchor-heading" aria-labelledby="color-accessibility"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#color-accessibility"></a>1.9. Color Accessibility
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="contrast-ratio">
+  
+  
+    <a href="index.html#contrast-ratio" class="anchor-heading" aria-labelledby="contrast-ratio"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#contrast-ratio"></a>1.9.1. Contrast Ratio
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Calculate relative luminance</span>
+<span class="nv">/luminance</span> <span class="p">{</span>  <span class="c1">% r g b -&gt; L</span>
+  <span class="mf">3</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/b</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/g</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/r</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="c1">% sRGB to linear RGB</span>
+    <span class="nv">/toLinear</span> <span class="p">{</span>
+      <span class="nb">dup</span> <span class="mf">0.03928</span> <span class="kr">le</span> <span class="p">{</span>
+        <span class="mf">12.92</span> <span class="nb">div</span>
+      <span class="p">}</span> <span class="p">{</span>
+        <span class="mf">0.055</span> <span class="nb">add</span> <span class="mf">1.055</span> <span class="nb">div</span> <span class="mf">2.4</span> <span class="nb">exp</span>
+      <span class="p">}</span> <span class="kr">ifelse</span>
+    <span class="p">}</span> <span class="nb">def</span>
+
+    <span class="nf">r</span> <span class="nf">toLinear</span> <span class="mf">0.2126</span> <span class="nb">mul</span>
+    <span class="nf">g</span> <span class="nf">toLinear</span> <span class="mf">0.7152</span> <span class="nb">mul</span> <span class="nb">add</span>
+    <span class="nf">b</span> <span class="nf">toLinear</span> <span class="mf">0.0722</span> <span class="nb">mul</span> <span class="nb">add</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Calculate contrast ratio</span>
+<span class="nv">/contrastRatio</span> <span class="p">{</span>  <span class="c1">% r1 g1 b1 r2 g2 b2 -&gt; ratio</span>
+  <span class="mf">2</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/L2</span> <span class="mf">3</span> <span class="mf">-1</span> <span class="nb">roll</span> <span class="mf">3</span> <span class="mf">-1</span> <span class="nb">roll</span> <span class="mf">3</span> <span class="mf">-1</span> <span class="nb">roll</span> <span class="nf">luminance</span> <span class="nb">def</span>
+    <span class="nv">/L1</span> <span class="mf">3</span> <span class="mf">-1</span> <span class="nb">roll</span> <span class="mf">3</span> <span class="mf">-1</span> <span class="nb">roll</span> <span class="mf">3</span> <span class="mf">-1</span> <span class="nb">roll</span> <span class="nf">luminance</span> <span class="nb">def</span>
+
+    <span class="nf">L1</span> <span class="nf">L2</span> <span class="kr">gt</span> <span class="p">{</span>
+      <span class="nf">L1</span> <span class="mf">0.05</span> <span class="nb">add</span> <span class="nf">L2</span> <span class="mf">0.05</span> <span class="nb">add</span> <span class="nb">div</span>
+    <span class="p">}</span> <span class="p">{</span>
+      <span class="nf">L2</span> <span class="mf">0.05</span> <span class="nb">add</span> <span class="nf">L1</span> <span class="mf">0.05</span> <span class="nb">add</span> <span class="nb">div</span>
+    <span class="p">}</span> <span class="kr">ifelse</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Check if contrast is sufficient (WCAG AA: 4.5:1 for normal text)</span>
+<span class="nv">/hasGoodContrast</span> <span class="p">{</span>  <span class="c1">% r1 g1 b1 r2 g2 b2 -&gt; boolean</span>
+  <span class="nf">contrastRatio</span> <span class="mf">4.5</span> <span class="kr">ge</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="colorblind-safe-palettes">
+  
+  
+    <a href="index.html#colorblind-safe-palettes" class="anchor-heading" aria-labelledby="colorblind-safe-palettes"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#colorblind-safe-palettes"></a>1.9.2. Colorblind-Safe Palettes
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Colorblind-friendly palette</span>
+<span class="nv">/cbSafe</span> <span class="p">&lt;&lt;</span>
+  <span class="nv">/Blue</span> <span class="p">[</span><span class="mf">0.000</span> <span class="mf">0.447</span> <span class="mf">0.698</span><span class="p">]</span>
+  <span class="nv">/Orange</span> <span class="p">[</span><span class="mf">0.902</span> <span class="mf">0.624</span> <span class="mf">0.000</span><span class="p">]</span>
+  <span class="nv">/Green</span> <span class="p">[</span><span class="mf">0.000</span> <span class="mf">0.620</span> <span class="mf">0.451</span><span class="p">]</span>
+  <span class="nv">/Yellow</span> <span class="p">[</span><span class="mf">0.941</span> <span class="mf">0.894</span> <span class="mf">0.259</span><span class="p">]</span>
+  <span class="nv">/DarkBlue</span> <span class="p">[</span><span class="mf">0.000</span> <span class="mf">0.000</span> <span class="mf">0.545</span><span class="p">]</span>
+  <span class="nv">/Purple</span> <span class="p">[</span><span class="mf">0.800</span> <span class="mf">0.475</span> <span class="mf">0.655</span><span class="p">]</span>
+  <span class="nv">/Pink</span> <span class="p">[</span><span class="mf">0.941</span> <span class="mf">0.502</span> <span class="mf">0.502</span><span class="p">]</span>
+<span class="p">&gt;&gt;</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="performance-optimization">
+  
+  
+    <a href="index.html#performance-optimization" class="anchor-heading" aria-labelledby="performance-optimization"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#performance-optimization"></a>1.10. Performance Optimization
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="color-caching">
+  
+  
+    <a href="index.html#color-caching" class="anchor-heading" aria-labelledby="color-caching"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#color-caching"></a>1.10.1. Color Caching
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Cache commonly-used colors</span>
+<span class="nv">/colorCache</span> <span class="mf">100</span> <span class="nb">dict</span> <span class="nb">def</span>
+
+<span class="nv">/getCachedColor</span> <span class="p">{</span>  <span class="c1">% name r g b -&gt; -</span>
+  <span class="mf">4</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/b</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/g</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/r</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/name</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nf">colorCache</span> <span class="nf">name</span> <span class="nf">known</span> <span class="kr">not</span> <span class="p">{</span>
+      <span class="nf">colorCache</span> <span class="nf">name</span> <span class="p">[</span><span class="nf">r</span> <span class="nf">g</span> <span class="nf">b</span><span class="p">]</span> <span class="nb">put</span>
+    <span class="p">}</span> <span class="kr">if</span>
+
+    <span class="nf">colorCache</span> <span class="nf">name</span> <span class="nb">get</span> <span class="nb">aload</span> <span class="nb">pop</span> <span class="nb">setrgbcolor</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="nv">/MyBlue</span> <span class="mf">0.2</span> <span class="mf">0.4</span> <span class="mf">0.8</span> <span class="err">getCachedColor</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="minimize-color-changes">
+  
+  
+    <a href="index.html#minimize-color-changes" class="anchor-heading" aria-labelledby="minimize-color-changes"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#minimize-color-changes"></a>1.10.2. Minimize Color Changes
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: batch by color</span>
+<span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>
+<span class="nf">shape1</span> <span class="nb">fill</span>
+<span class="nf">shape2</span> <span class="nb">fill</span>
+<span class="nf">shape3</span> <span class="nb">fill</span>
+
+<span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span> <span class="nb">setrgbcolor</span>
+<span class="nf">shape4</span> <span class="nb">fill</span>
+<span class="nf">shape5</span> <span class="nb">fill</span>
+
+<span class="c1">% Less efficient: frequent changes</span>
+<span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span> <span class="nf">shape1</span> <span class="nb">fill</span>
+<span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span> <span class="nb">setrgbcolor</span> <span class="nf">shape2</span> <span class="nb">fill</span>
+<span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span> <span class="nf">shape3</span> <span class="nb">fill</span>
+<span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span> <span class="nb">setrgbcolor</span> <span class="nf">shape4</span> <span class="err">fill</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="best-practices">
+  
+  
+    <a href="index.html#best-practices" class="anchor-heading" aria-labelledby="best-practices"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#best-practices"></a>1.11. Best Practices
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="use-meaningful-color-names">
+  
+  
+    <a href="index.html#use-meaningful-color-names" class="anchor-heading" aria-labelledby="use-meaningful-color-names"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#use-meaningful-color-names"></a>1.11.1. Use Meaningful Color Names
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: descriptive names</span>
+<span class="nv">/BrandPrimary</span> <span class="p">{</span> <span class="mf">0.2</span> <span class="mf">0.4</span> <span class="mf">0.8</span> <span class="nb">setrgbcolor</span> <span class="p">}</span> <span class="nb">def</span>
+<span class="nv">/BrandSecondary</span> <span class="p">{</span> <span class="mf">1.0</span> <span class="mf">0.6</span> <span class="mf">0.0</span> <span class="nb">setrgbcolor</span> <span class="p">}</span> <span class="nb">def</span>
+<span class="nv">/TextDark</span> <span class="p">{</span> <span class="mf">0.2</span> <span class="nb">setgray</span> <span class="p">}</span> <span class="nb">def</span>
+<span class="nv">/Background</span> <span class="p">{</span> <span class="mf">0.95</span> <span class="nb">setgray</span> <span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Bad: generic names</span>
+<span class="nv">/Color1</span> <span class="p">{</span> <span class="mf">0.2</span> <span class="mf">0.4</span> <span class="mf">0.8</span> <span class="nb">setrgbcolor</span> <span class="p">}</span> <span class="nb">def</span>
+<span class="nv">/C2</span> <span class="p">{</span> <span class="mf">1.0</span> <span class="mf">0.6</span> <span class="mf">0.0</span> <span class="nb">setrgbcolor</span> <span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="consistent-color-scheme">
+  
+  
+    <a href="index.html#consistent-color-scheme" class="anchor-heading" aria-labelledby="consistent-color-scheme"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#consistent-color-scheme"></a>1.11.2. Consistent Color Scheme
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Define theme colors</span>
+<span class="nv">/theme</span> <span class="p">&lt;&lt;</span>
+  <span class="nv">/primary</span> <span class="p">[</span><span class="mf">0.129</span> <span class="mf">0.588</span> <span class="mf">0.953</span><span class="p">]</span>
+  <span class="nv">/secondary</span> <span class="p">[</span><span class="mf">0.957</span> <span class="mf">0.263</span> <span class="mf">0.212</span><span class="p">]</span>
+  <span class="nv">/success</span> <span class="p">[</span><span class="mf">0.298</span> <span class="mf">0.686</span> <span class="mf">0.314</span><span class="p">]</span>
+  <span class="nv">/warning</span> <span class="p">[</span><span class="mf">1.000</span> <span class="mf">0.596</span> <span class="mf">0.000</span><span class="p">]</span>
+  <span class="nv">/error</span> <span class="p">[</span><span class="mf">0.957</span> <span class="mf">0.263</span> <span class="mf">0.212</span><span class="p">]</span>
+  <span class="nv">/text</span> <span class="p">[</span><span class="mf">0.129</span> <span class="mf">0.129</span> <span class="mf">0.129</span><span class="p">]</span>
+  <span class="nv">/background</span> <span class="p">[</span><span class="mf">1.000</span> <span class="mf">1.000</span> <span class="mf">1.000</span><span class="p">]</span>
+<span class="p">&gt;&gt;</span> <span class="nb">def</span>
+
+<span class="nv">/useThemeColor</span> <span class="p">{</span>  <span class="c1">% colorName -&gt; -</span>
+  <span class="nf">theme</span> <span class="nb">exch</span> <span class="nb">get</span> <span class="nb">aload</span> <span class="nb">pop</span> <span class="nb">setrgbcolor</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="nv">/primary</span> <span class="err">useThemeColor</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="test-color-output">
+  
+  
+    <a href="index.html#test-color-output" class="anchor-heading" aria-labelledby="test-color-output"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#test-color-output"></a>1.11.3. Test Color Output
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Draw color swatches for testing</span>
+<span class="nv">/drawSwatch</span> <span class="p">{</span>  <span class="c1">% x y width height r g b label -&gt; -</span>
+  <span class="mf">8</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/label</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/b</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/g</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/r</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/h</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/w</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/y</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/x</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="c1">% Color rectangle</span>
+    <span class="nf">r</span> <span class="nf">g</span> <span class="nf">b</span> <span class="nb">setrgbcolor</span>
+    <span class="nf">x</span> <span class="nf">y</span> <span class="nf">w</span> <span class="nf">h</span> <span class="nf">rectfill</span>
+
+    <span class="c1">% Border</span>
+    <span class="mf">0</span> <span class="nb">setgray</span>
+    <span class="mf">0.5</span> <span class="nb">setlinewidth</span>
+    <span class="nf">x</span> <span class="nf">y</span> <span class="nf">w</span> <span class="nf">h</span> <span class="nf">rectstroke</span>
+
+    <span class="c1">% Label</span>
+    <span class="nv">/Helvetica</span> <span class="nb">findfont</span> <span class="mf">8</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+    <span class="nf">x</span> <span class="mf">2</span> <span class="nb">add</span> <span class="nf">y</span> <span class="nf">h</span> <span class="nb">add</span> <span class="mf">10</span> <span class="nb">add</span> <span class="nb">moveto</span>
+    <span class="nf">label</span> <span class="nb">show</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Test palette</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="mf">50</span> <span class="mf">50</span> <span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span> <span class="s">(Red)</span> <span class="nf">drawSwatch</span>
+<span class="mf">160</span> <span class="mf">100</span> <span class="mf">50</span> <span class="mf">50</span> <span class="mf">0</span> <span class="mf">1</span> <span class="mf">0</span> <span class="s">(Green)</span> <span class="nf">drawSwatch</span>
+<span class="mf">220</span> <span class="mf">100</span> <span class="mf">50</span> <span class="mf">50</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span> <span class="s">(Blue)</span> <span class="err">drawSwatch</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="common-pitfalls">
+  
+  
+    <a href="index.html#common-pitfalls" class="anchor-heading" aria-labelledby="common-pitfalls"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#common-pitfalls"></a>1.12. Common Pitfalls
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="color-values-out-of-range">
+  
+  
+    <a href="index.html#color-values-out-of-range" class="anchor-heading" aria-labelledby="color-values-out-of-range"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#color-values-out-of-range"></a>1.12.1. Color Values Out of Range
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Wrong: values &gt; 1</span>
+<span class="mf">2</span> <span class="mf">0.5</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>  <span class="c1">% Invalid!</span>
+
+<span class="c1">% Correct: clamp to 0-1</span>
+<span class="mf">2</span> <span class="mf">0.5</span> <span class="mf">0</span> <span class="nf">clampRGB</span> <span class="err">setrgbcolor</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="mixing-color-spaces">
+  
+  
+    <a href="index.html#mixing-color-spaces" class="anchor-heading" aria-labelledby="mixing-color-spaces"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#mixing-color-spaces"></a>1.12.2. Mixing Color Spaces
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Wrong: mixed color commands</span>
+<span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>
+<span class="mf">0.5</span> <span class="nb">setgray</span>  <span class="c1">% Overwrites RGB setting!</span>
+
+<span class="c1">% Correct: consistent color space</span>
+<span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>
+<span class="c1">% ... draw with RGB</span>
+<span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>  <span class="c1">% Still in RGB</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="forgetting-color-restoration">
+  
+  
+    <a href="index.html#forgetting-color-restoration" class="anchor-heading" aria-labelledby="forgetting-color-restoration"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#forgetting-color-restoration"></a>1.12.3. Forgetting Color Restoration
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Wrong: color persists</span>
+<span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>
+<span class="nf">shape1</span> <span class="nb">fill</span>
+<span class="c1">% Everything after is red!</span>
+
+<span class="c1">% Correct: save/restore</span>
+<span class="nb">gsave</span>
+  <span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>
+  <span class="nf">shape1</span> <span class="nb">fill</span>
+<span class="nb">grestore</span>
+<span class="c1">% Color restored</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="see-also">
+  
+  
+    <a href="index.html#see-also" class="anchor-heading" aria-labelledby="see-also"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#see-also"></a>1.13. See Also
+  
+  
+</h3>
+    
+<div class="ulist">
+<ul>
+<li>
+<p><a href="../../basic/graphics-state/index.html">Graphics State</a> - Color state management</p>
+</li>
+<li>
+<p><a href="../patterns/index.html">Patterns</a> - Color patterns</p>
+</li>
+<li>
+<p><a href="../../../commands/references/setrgbcolor/index.html">setrgbcolor</a> - Set RGB color</p>
+</li>
+<li>
+<p><a href="../../../commands/references/setcmykcolor/index.html">setcmykcolor</a> - Set CMYK color</p>
+</li>
+<li>
+<p><a href="../../../commands/references/setgray/index.html">setgray</a> - Set gray color</p>
+</li>
+<li>
+<p><a href="../../../commands/references/sethsbcolor/index.html">sethsbcolor</a> - Set HSB color</p>
+</li>
+<li>
+<p><a href="../../../commands/references/currentrgbcolor/index.html">currentrgbcolor</a> - Get current RGB</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+
+          
+
+          
+            
+          
+        </main>
+        
+<hr>
+<footer>
+  
+    <p><a href="index.html#top" id="back-to-top">Back to top</a></p>
+  
+
+  <p class="text-small mb-0">Copyright &copy; 2025 Ribose. PostScript is a trademark of Adobe. Distributed under the <a href="https://github.com/claricle/postscript-guide/blob/main/LICENSE">MIT License</a>.</p>
+
+  <div class="d-md-none mt-4 fs-2">
+    
+    
+      This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+    
+  </div>
+</footer>
+
+      </div>
+    </div>
+    
+      
+<button id="search-button" class="search-button btn-reset" aria-label="Focus on search">
+  <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+</button>
+
+
+<div class="search-overlay"></div>
+
+    
+  </div>
+
+  
+</body>
+</html>
+

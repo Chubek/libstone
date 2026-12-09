@@ -1,0 +1,1239 @@
+diff --git a/commissary/tilly/CMakeLists.txt b/commissary/tilly/CMakeLists.txt
+index 2e98a6399..30e704cc4 100644
+--- a/commissary/tilly/CMakeLists.txt
++++ b/commissary/tilly/CMakeLists.txt
+@@ -24,7 +24,7 @@ add_executable(tilly
+   src/main.cpp src/manifest.cpp src/system.cpp src/web.cpp src/meta.cpp
+   src/sdk/value.cpp src/sdk/diagnostics.cpp src/sdk/environ.cpp
+   src/sdk/directive.cpp src/sdk/frontend.cpp src/sdk/loader.cpp
+-  src/sdk/intrin.cpp src/sdk/ffi.cpp
++  src/sdk/intrin.cpp src/sdk/ffi.cpp src/sdk/kernels.cpp
+   src/sdk/executor.cpp src/sdk/host.cpp src/sdk/sdk.cpp
+   TillyAST.c TillyParser.c engine_source.cpp)
+ set(TILLY_PRELUDES "Proc,Env,Type,Expr,SExpr,booleans,string,integer" CACHE STRING "Comma-separated Tilly preludes")
+@@ -46,6 +46,16 @@ add_custom_command(OUTPUT bundle.cpp
+ target_sources(tilly PRIVATE bundle.cpp)
+ 
+ if(BUILD_TESTING)
++  set(TILLY_TEST_CEPHYR "" CACHE FILEPATH "Cephyr executable for Tilly kernel integration tests")
++  if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
++    if(TARGET cephyr)
++      add_test(NAME tilly_kernels COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/kernels.sh"
++        "$<TARGET_FILE:tilly>" "$<TARGET_FILE:cephyr>")
++    elseif(TILLY_TEST_CEPHYR)
++      add_test(NAME tilly_kernels COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/kernels.sh"
++        "$<TARGET_FILE:tilly>" "${TILLY_TEST_CEPHYR}")
++    endif()
++  endif()
+   add_test(NAME tilly_first_pass COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/run.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
+   add_test(NAME tilly_stdlib COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/stdlib.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
+   add_test(NAME tilly_sdk COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/sdk/run.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
+diff --git a/commissary/tilly/Makefile b/commissary/tilly/Makefile
+index f5bc1b64d..5feccebf0 100644
+--- a/commissary/tilly/Makefile
++++ b/commissary/tilly/Makefile
+@@ -28,6 +28,8 @@ $(BUILD)/engine_source.o: src/engine.lua src/embed.pl
+ 	$(CXX) $(CXXFLAGS) -c $(BUILD)/engine_source.cpp -o $@
+ $(BUILD)/sdk-%.o: src/sdk/%.cpp src/sdk/internal.hpp src/sdk/host.hpp src/meta.hpp $(BUILD)/TillyAST.h
+ 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 -c $< -o $@
++$(BUILD)/sdk-kernels.o: src/sdk/kernels.hpp
++$(BUILD)/sdk-executor.o: src/sdk/kernels.hpp
+ $(BUILD)/sdk-host.o: $(STONE)/firestone/liblr/PEG.hpp $(STONE)/firestone/liblr/EBNF.hpp
+ $(BUILD)/main.o: src/main.cpp src/manifest.hpp $(BUILD)/TillyAST.h $(BUILD)/preludes.h
+ 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 -include $(BUILD)/preludes.h -c src/main.cpp -o $@
+@@ -39,7 +41,7 @@ $(BUILD)/meta.o: src/meta.cpp src/meta.hpp $(BUILD)/TillyAST.h
+ 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -I$(STONE)/third_party/libshell/third_party/taskflow/3rd-party -std=c++20 -c $< -o $@
+ $(BUILD)/web.o: src/web.cpp src/web.hpp $(BUILD)/TillyAST.h $(STONE)/third_party/cpp-httplib/httplib.h
+ 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 -c src/web.cpp -o $@
+-$(BUILD)/tilly: $(BUILD)/main.o $(BUILD)/manifest.o $(BUILD)/system.o $(BUILD)/web.o $(BUILD)/meta.o $(BUILD)/parser.o $(BUILD)/ast.o $(BUILD)/bundle.o $(BUILD)/engine_source.o $(BUILD)/sdk-value.o $(BUILD)/sdk-diagnostics.o $(BUILD)/sdk-environ.o $(BUILD)/sdk-directive.o $(BUILD)/sdk-frontend.o $(BUILD)/sdk-loader.o $(BUILD)/sdk-intrin.o $(BUILD)/sdk-ffi.o $(BUILD)/sdk-executor.o $(BUILD)/sdk-host.o $(BUILD)/sdk-sdk.o
++$(BUILD)/tilly: $(BUILD)/main.o $(BUILD)/manifest.o $(BUILD)/system.o $(BUILD)/web.o $(BUILD)/meta.o $(BUILD)/parser.o $(BUILD)/ast.o $(BUILD)/bundle.o $(BUILD)/engine_source.o $(BUILD)/sdk-value.o $(BUILD)/sdk-diagnostics.o $(BUILD)/sdk-environ.o $(BUILD)/sdk-directive.o $(BUILD)/sdk-frontend.o $(BUILD)/sdk-loader.o $(BUILD)/sdk-intrin.o $(BUILD)/sdk-ffi.o $(BUILD)/sdk-kernels.o $(BUILD)/sdk-executor.o $(BUILD)/sdk-host.o $(BUILD)/sdk-sdk.o
+ 	$(CXX) $(LDFLAGS) -o $@ $^ $(LDLIBS) -ldl -lyaml -pthread
+ .PHONY: test-meta
+ test: test-meta
+@@ -69,3 +71,8 @@ test: test-closures
+ test-closures: $(BUILD)/tilly $(BUILD)/closure_cells
+ 	sh tests/closures.sh $(BUILD)/tilly .
+ 	$(BUILD)/closure_cells std/imperative/closure.lua tests/closure_cells.lua
++
++CEPHYR = cephyr
++.PHONY: test-kernels
++test-kernels: $(BUILD)/tilly
++	sh tests/kernels.sh $(BUILD)/tilly "$(CEPHYR)"
+diff --git a/commissary/tilly/README.md b/commissary/tilly/README.md
+index bbf595c8b..d39dc9fdb 100644
+--- a/commissary/tilly/README.md
++++ b/commissary/tilly/README.md
+@@ -418,3 +418,68 @@ them as a filesystem confinement check.
+ 
+ Run `build/tilly run examples/TextAndPaths.tly label guides/intro.md` for the
+ examples and a procedure that uppercases the basename of its input.
++
++## Runtime imports from C headers
++
++On Linux x86-64, a Tilly CLI program can import **trusted** C libraries from header roots. Set `TILLY_KERNEL_PATH` to a colon-separated list of directories, each with a `.tilly` CCAMR manifest. Tilly reads the manifests on the first kernel import and searches matching namespaces left to right. The first matching header wins. Empty entries are errors; relative entries are relative to the process's working directory.
++
++```text
++G:ImportKernel(KBits){kernels.mulib.popcount};
++KBits:mulib_popcount_u64{255};  -- prints 8
++G:ImportKernel(KLocal){kernels.example.math};
++KLocal:increment{41};         -- prints 42
++```
++
++Run the example from the libstone root:
++
++```sh
++export TILLY_KERNEL_PATH="$PWD/millstone/kernels:$PWD/commissary/tilly/examples/kernels"
++TILLY_ALLOW_NATIVE_KERNELS=1 TILLY_CEPHYR=/path/to/cephyr \
++  tilly run commissary/tilly/examples/RuntimeKernels.tly
++```
++
++### Directory manifest
++
++A manifest runs in a fresh, budget-limited CCAMR state with no Tilly callbacks or host capabilities. At minimum, it returns `{ version = 1, namespace = "example" }`. The checked-in `millstone/kernels/.tilly` configures the `mulib` namespace, strips `mulib-` and `.h` from public import names, and enables `MULIB_IMPL_*` implementation macros. Here is a manifest for another collection:
++
++```lua
++return {
++  version = 1,
++  namespace = "widgets",
++  prefix = "widget-",
++  suffix = ".h",
++  underscores_to_hyphens = true,
++  implementation_prefix = "WIDGET_IMPL_",
++  library_root = "../library",
++  inline = "wrap",
++  include_dirs = { "include" },
++  defines = { "WIDGET_ABI=2" },
++  export_prefix = "widget_",
++  overrides = {
++    fast_hash = { link = { "m" }, inline = "extern" },
++    ["formats.image"] = {
++      header = "formats/custom-image.h",
++      companions = { "image/runtime.c", "image/libdecoder.a" },
++      link_declarations = true,
++    },
++  },
++}
++```
++
++- `namespace` is one identifier. The rest of the import after `kernels.NAMESPACE.` maps dotted components to directories; the prefix, suffix (default `.h`), and optional underscore-to-hyphen mapping apply to the final component only. A per-kernel `header` overrides this path. An explicit override with no matching file is a configuration error.
++- `implementation_prefix` adds a macro such as `WIDGET_IMPL_FAST_HASH`. Tilly uppercases the actual file stem after removing its configured prefix and replaces hyphens with underscores. `defines` takes `NAME` or `NAME=token`. Last value wins. Macros apply to the header adapter, not to companion C translation units. `include_dirs` are relative to the header root and passed to both compilers. `export_prefix` filters C symbols without renaming them.
++- `library_root` is relative to the header directory and may be a sibling such as `../library`. Per-kernel `companions` names native `.c`, `.o`, `.a`, or `.so` files under that root. `link` adds named system libraries (for example `m`). A library directory or Lua module is not a native link dependency. `link_declarations = true` explicitly allows declarations in the selected header to bind to definitions supplied by configured libraries.
++- `inline = "wrap"` (default) includes `static inline` and other usable definitions. `"skip"` excludes inline declarations and definitions. `"extern"` also materializes C11 external inline-only definitions in the adapter translation unit. Use it only when a separate library doesn't provide those same definitions.
++- Per kernel, `export_from` adds header paths (relative to the header root) whose declarations may be exported. This is useful for umbrella headers; included headers are otherwise not exported. `implementation = false` disables the derived implementation macro when a companion supplies the definitions.
++- Per-kernel overrides can set these compiler options. `defines`, `include_dirs`, and `link` append to directory defaults; `inline` and `export_prefix` replace their defaults. Paths to headers, manifests, and companions cannot escape their respective roots via symlinks.
++
++Cephyr runs a Tilly Lua compiler extension and projects the C interface. Tilly selects functions from the named header and any explicit `export_from` headers, verifies their signatures with the host C compiler, and compiles a private shared object at runtime. `TILLY_CEPHYR` defaults to `cephyr` on PATH; `TILLY_KERNEL_CC` defaults to `cc`. `check` and `inspect` do not compile or load that object and cannot prove that linked functions exist.
++
++The bridge currently calls fixed prototypes of up to eight integer arguments with integer or void results. It range-checks narrowing and rejects unsigned 64-bit results outside Tilly's signed integer range. Pointer, floating-point, aggregate, and variadic APIs still need a separate adapter. A header can be discoverable without having any functions that this ABI can call; headers also have to parse in Cephyr and build with the host compiler.
++
++Native code (including companion libraries) runs with the Tilly process's permissions. `TILLY_ALLOW_NATIVE_KERNELS=1` is for trusted inputs only. Imports are memoized for the current run. Tool arguments do not go through a shell, and no generated adapter is installed or cached.
++
++
++For the end-to-end CTest in a standalone Tilly build, configure with
++`-DTILLY_TEST_CEPHYR=/path/to/cephyr`. Or run
++`make test-kernels CEPHYR=/path/to/cephyr` from this directory.
+diff --git a/commissary/tilly/examples/RuntimeKernels.tly b/commissary/tilly/examples/RuntimeKernels.tly
+new file mode 100644
+index 000000000..48e050db6
+--- /dev/null
++++ b/commissary/tilly/examples/RuntimeKernels.tly
+@@ -0,0 +1,10 @@
++G:Declare(Program, type: CLI, specs: YAML)
++{
++  $schema: "CLISpecs.schema.json@v1"
++  name: "Runtime kernels"
++};
++
++G:ImportKernel(KFoo){kernels.mulib.popcount};
++KFoo:mulib_popcount_u64{255};
++G:ImportKernel(KLocal){kernels.example.math};
++KLocal:increment{41};
+diff --git a/commissary/tilly/examples/kernels/.tilly b/commissary/tilly/examples/kernels/.tilly
+new file mode 100644
+index 000000000..c5aec9215
+--- /dev/null
++++ b/commissary/tilly/examples/kernels/.tilly
+@@ -0,0 +1 @@
++return { version = 1, namespace = "example", inline = "wrap" }
+diff --git a/commissary/tilly/examples/kernels/math.h b/commissary/tilly/examples/kernels/math.h
+new file mode 100644
+index 000000000..06e318862
+--- /dev/null
++++ b/commissary/tilly/examples/kernels/math.h
+@@ -0,0 +1,4 @@
++#ifndef TILLY_EXAMPLE_MATH_H
++#define TILLY_EXAMPLE_MATH_H
++static inline int increment(int x) { return x + 1; }
++#endif
+diff --git a/commissary/tilly/src/engine.lua b/commissary/tilly/src/engine.lua
+index c58ade92f..3d1da6241 100644
+--- a/commissary/tilly/src/engine.lua
++++ b/commissary/tilly/src/engine.lua
+@@ -73,7 +73,7 @@ local function bind_alias(name, path)
+ end
+ 
+ bind_alias("G", "std.system.core")
+-tilly_directive_register_ops("G", "Declare,Import,Symbol,SymbolPack")
++tilly_directive_register_ops("G", "Declare,Import,ImportKernel,Symbol,SymbolPack")
+ for name in tostring(preludes or ""):gmatch("[^,]+") do
+   if defaults[name] then
+     local path = tilly_resolve(name)
+@@ -140,9 +140,14 @@ local function resolve(form)
+     return
+   end
+   assert(aliases[ns], "unimported namespace " .. tostring(ns) .. " at byte " .. form.offset)
+-  assert(tilly_directive_present(ns, op),
+-         "unknown form " .. form.head .. " at byte " .. form.offset)
+-  form.module = aliases[ns]
++  local module = aliases[ns]
++  -- Kernel operations are execution-local; never leave their names in the
++  -- reusable SDK directive registry.
++  local present
++  if module.kernel then present = module.forms[op]
++  else present = tilly_directive_present(ns, op) end
++  assert(present, "unknown form " .. form.head .. " at byte " .. form.offset)
++  form.module = module
+   form.op = op
+   local call = form.module == modules["std.imperative.proc"] and op == "Call"
+   local types = modules["std.types.core"]
+@@ -304,7 +309,48 @@ end
+ -- 5. Import and symbol declarations --------------------------------------
+ for _, form in ipairs(forms) do
+   assert(form.head ~= "G:Declare", "duplicate G:Declare")
+-  if form.head == "G:Import" then
++  if form.head == "G:ImportKernel" then
++    local name = identifier(trim(form.args))
++    local path = qualified(trim(form.raw))
++    assert(#form.kids == 0 and not aliases[name] and name ~= "Meta",
++           "invalid or duplicate kernel import " .. name)
++    local fspec = tilly_kernel_import(name, path)
++    local exports, arity = {}, {}
++    for symbol, count in fspec:gmatch("([%w_]+):(%d+),") do
++      exports[symbol], arity[symbol] = true, tonumber(count)
++    end
++    local module = {
++      forms = exports,
++      kernel = true,
++      children = true,
++      lower = function(f)
++        assert(#f.kids == 0 or trim(f.raw) == "", "mixed kernel arguments")
++        local words = modules["std.types.core"].split(trim(f.raw))
++        assert((#f.kids > 0 and #f.kids or #words) == arity[f.op],
++               "kernel argument count mismatch on " .. f.head)
++        return function(env)
++          local values = {}
++          if #f.kids > 0 then
++            for i, child in ipairs(f.kids) do
++              local value = child.evaluate(env)
++              assert(math.type(value) == "integer", "kernel expects integer arguments")
++              values[i] = value
++            end
++          else
++            for i, word in ipairs(words) do
++              local key = trim(word)
++              local value = env[key]
++              if value == nil then value = decode(key) end
++              assert(math.type(value) == "integer", "kernel expects integer arguments")
++              values[i] = value
++            end
++          end
++          return tilly_kernel_call(name, f.op, table.unpack(values, 1, arity[f.op]))
++        end
++      end,
++    }
++    aliases[name] = module
++  elseif form.head == "G:Import" then
+     _, renamed = trim(form.args):match("^([%a_][%w_]*)%s+as%s+([%a_][%w_]*)$")
+     local path = trim(form.raw)
+     assert(path ~= "", "import requires a module path")
+diff --git a/commissary/tilly/src/sdk/executor.cpp b/commissary/tilly/src/sdk/executor.cpp
+index c3ef1d24b..af53ec7ee 100644
+--- a/commissary/tilly/src/sdk/executor.cpp
++++ b/commissary/tilly/src/sdk/executor.cpp
+@@ -1,6 +1,7 @@
+ #include "internal.hpp"
+ 
+ #include "host.hpp"
++#include "kernels.hpp"
+ #include "meta.hpp"
+ #include "system.hpp"
+ #include "web.hpp"
+@@ -481,6 +482,8 @@ tilly_status_t tilly_executor_run(tilly_executor_t *executor, const tilly_forms_
+ 
+     try {
+         tilly_meta::Active activation(meta);
++        tilly_kernels::Session kernels(state,
++            run->mode == TILLY_MODE_CHECK || run->mode == TILLY_MODE_INSPECT);
+         MetaDirectives meta_directives{tilly_executor_directives(executor), {}};
+         if (meta_directives.registry) meta_directives.install(meta.names());
+         Value result = ccamr::run(state, chunk);
+diff --git a/commissary/tilly/src/sdk/kernels.cpp b/commissary/tilly/src/sdk/kernels.cpp
+new file mode 100644
+index 000000000..d9f88e92a
+--- /dev/null
++++ b/commissary/tilly/src/sdk/kernels.cpp
+@@ -0,0 +1,758 @@
++#include "kernels.hpp"
++#include "ccamr/state.hpp"
++#include <stdexcept>
++
++#if defined(__linux__) && defined(__x86_64__)
++#include "ccamr/vm.hpp"
++#include <algorithm>
++#include <array>
++#include <cerrno>
++#include <charconv>
++#include <cstdint>
++#include <cstdlib>
++#include <cstring>
++#include <dlfcn.h>
++#include <filesystem>
++#include <fcntl.h>
++#include <fstream>
++#include <spawn.h>
++#include <sstream>
++#include <string_view>
++#include <sys/wait.h>
++#include <unistd.h>
++#include <unordered_map>
++#include <utility>
++#include <vector>
++
++extern char **environ;
++
++namespace {
++namespace fs = std::filesystem;
++using ccamr::Value;
++using Args = std::span<const Value>;
++constexpr std::size_t arity_limit = 8;
++constexpr std::size_t exports_limit = 256;
++
++std::string setting(const char *key, std::string fallback = {}) {
++    const char *value = std::getenv(key);
++    return value && *value ? value : std::move(fallback);
++}
++bool letter(char c) {
++    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
++}
++bool identifier(std::string_view s) {
++    if (s.empty() || !letter(s.front())) return false;
++    for (char c : s) if (!letter(c) && !(c >= '0' && c <= '9')) return false;
++    return true;
++}
++bool below(const fs::path &file, const fs::path &root) {
++    auto part = file.begin();
++    for (const auto &expected : root) {
++        if (part == file.end() || *part++ != expected) return false;
++    }
++    return part != file.end();
++}
++
++struct Options {
++    std::vector<std::string> defines, include_dirs, link, companions, export_from;
++    std::string inline_mode, export_prefix, header;
++    bool link_declarations = false;
++    bool implementation = true;
++};
++struct Root {
++    fs::path path;
++    std::string name_space, prefix, suffix, impl_prefix, library_root;
++    bool dash = false;
++    Options defaults;
++    std::unordered_map<std::string, Options> overrides;
++};
++struct Header {
++    fs::path path;
++    std::vector<std::string> defines, link;
++    std::vector<fs::path> include_dirs, companions, export_from;
++    std::string inline_mode, export_prefix;
++    bool link_declarations = false;
++};
++
++std::string read(const fs::path &, std::size_t, bool excerpt = false);
++
++bool qualified(std::string_view s) {
++    for (;;) {
++        const auto dot = s.find('.');
++        if (!identifier(s.substr(0, dot))) return false;
++        if (dot == std::string_view::npos) return true;
++        s.remove_prefix(dot + 1);
++    }
++}
++const ccamr::Table &table(const Value &v) {
++    const auto *obj = ccamr::as_table_object(v);
++    if (!obj) throw std::runtime_error("expected a table");
++    return obj->table;
++}
++std::string string_value(const Value &v) {
++    const auto *s = v.as_string();
++    if (!s || s->size() > 1024 || s->find('\0') != std::string::npos)
++        throw std::runtime_error("expected a string of at most 1024 bytes without NUL");
++    return *s;
++}
++bool bool_value(const Value &v) {
++    if (const auto *b = std::get_if<bool>(&v.storage())) return *b;
++    throw std::runtime_error("expected a boolean");
++}
++template<typename F>
++void fields(const ccamr::Table &t, F visit) {
++    Value key, value, next;
++    if (t.size() > 256) throw std::runtime_error("too many manifest entries");
++    while (t.next(key, next, value)) {
++        key = next;
++        const auto name = string_value(key);
++        try { visit(name, value); }
++        catch (const std::exception &e) {
++            throw std::runtime_error(name + ": " + e.what());
++        }
++    }
++}
++std::vector<std::string> strings(const Value &v) {
++    const auto &t = table(v);
++    if (t.size() > 64) throw std::runtime_error("too many list entries");
++    std::vector<std::string> out;
++    for (std::size_t i = 1; i <= t.size(); ++i)
++        out.push_back(string_value(t.raw_get_int(static_cast<std::int64_t>(i))));
++    return out;
++}
++bool filename_chars(std::string_view s) {
++    return s.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.") ==
++        std::string_view::npos;
++}
++bool macro(std::string_view s) {
++    const auto eq = s.find('=');
++    return identifier(s.substr(0, eq)) &&
++        (eq == std::string_view::npos || (!s.substr(eq+1).empty() && filename_chars(s.substr(eq+1))));
++}
++bool option(Options &o, const std::string &key, const Value &v, bool per_kernel) {
++    if (key == "defines") {
++        auto defs = strings(v);
++        for (const auto &d : defs) if (!macro(d)) throw std::runtime_error("invalid macro definition");
++        o.defines.insert(o.defines.end(), defs.begin(), defs.end());
++    } else if (key == "include_dirs") {
++        auto dirs = strings(v);
++        o.include_dirs.insert(o.include_dirs.end(), dirs.begin(), dirs.end());
++    } else if (key == "link") {
++        auto libs = strings(v);
++        for (const auto &lib : libs)
++            if (lib.empty() || !letter(lib[0]) || !filename_chars(lib))
++                throw std::runtime_error("invalid library name");
++        o.link.insert(o.link.end(), libs.begin(), libs.end());
++    } else if (key == "inline") {
++        o.inline_mode = string_value(v);
++        if (o.inline_mode != "wrap" && o.inline_mode != "skip" && o.inline_mode != "extern")
++            throw std::runtime_error("expected 'wrap', 'skip', or 'extern'");
++    } else if (key == "export_prefix") {
++        o.export_prefix = string_value(v);
++        if (!o.export_prefix.empty() && !identifier(o.export_prefix))
++            throw std::runtime_error("invalid C symbol prefix");
++    } else if (per_kernel && key == "header") {
++        o.header = string_value(v);
++        if (o.header.empty()) throw std::runtime_error("header path cannot be empty");
++    } else if (per_kernel && key == "export_from") {
++        o.export_from = strings(v);
++    } else if (per_kernel && key == "implementation") {
++        o.implementation = bool_value(v);
++    } else if (per_kernel && key == "companions") {
++        o.companions = strings(v);
++    } else if (per_kernel && key == "link_declarations") {
++        o.link_declarations = bool_value(v);
++    } else {
++        return false;
++    }
++    return true;
++}
++bool unsafe_include_path(const fs::path &path) {
++    return path.string().find_first_of("\"\\\r\n") != std::string::npos;
++}
++fs::path relative_path(const std::string &s, bool parent = false) {
++    fs::path p(s);
++    if (p.empty() || p.is_absolute() || unsafe_include_path(p))
++        throw std::runtime_error("expected a relative path: " + s);
++    if (!parent)
++        for (const auto &part : p)
++            if (part == "..") throw std::runtime_error("parent path not allowed: " + s);
++    return p;
++}
++fs::path file_under(const fs::path &root, const fs::path &relative, bool directory, bool optional = false) {
++    auto entry = root / relative;
++    std::error_code ec;
++    auto status = fs::symlink_status(entry, ec);
++    if (optional && status.type() == fs::file_type::not_found) return {};
++    if (ec) throw std::runtime_error("cannot read path " + entry.string() + ": " + ec.message());
++    auto resolved = fs::canonical(entry);
++    if ((resolved != root || !directory) && !below(resolved, root))
++        throw std::runtime_error("path escapes configured root: " + entry.string());
++    if (unsafe_include_path(resolved) ||
++        !(directory ? fs::is_directory(resolved) : fs::is_regular_file(resolved)))
++        throw std::runtime_error("invalid kernel path: " + entry.string());
++    return resolved;
++}
++
++Root manifest(fs::path root) {
++    const auto label = (root / ".tilly").string();
++    try {
++        const auto source = read(file_under(root, ".tilly", false), 64u * 1024u);
++        ccamr::StateOptions limits;
++        limits.limits.instructions = 100000;
++        limits.heap_budget = 2u * 1024u * 1024u;
++        // A fresh state: no Tilly callbacks or filesystem/process/module capabilities.
++        const auto result = ccamr::run_retained(source, limits);
++        const auto &config = table(result.value());
++        const auto version = config.raw_get(std::string_view("version"));
++        if (!version.as_integer() || *version.as_integer() != 1)
++            throw std::runtime_error("expected manifest version = 1");
++        Root r;
++        r.path = std::move(root);
++        r.suffix = ".h";
++        r.defaults.inline_mode = "wrap";
++        fields(config, [&](const std::string &key, const Value &v) {
++            if (key == "version" || key == "overrides") return;
++            if (key == "namespace") {
++                r.name_space = string_value(v);
++                if (!identifier(r.name_space)) throw std::runtime_error("expected a single identifier");
++            } else if (key == "prefix" || key == "suffix") {
++                auto s = string_value(v);
++                if (!filename_chars(s) || (key == "suffix" && (s.empty() || s[0] != '.')))
++                    throw std::runtime_error("invalid header filename affix");
++                (key == "prefix" ? r.prefix : r.suffix) = std::move(s);
++            } else if (key == "underscores_to_hyphens") {
++                r.dash = bool_value(v);
++            } else if (key == "implementation_prefix") {
++                r.impl_prefix = string_value(v);
++                if (!r.impl_prefix.empty() && !identifier(r.impl_prefix))
++                    throw std::runtime_error("invalid macro prefix");
++            } else if (key == "library_root") {
++                r.library_root = relative_path(string_value(v), true).string();
++            } else if (!option(r.defaults, key, v, false)) {
++                throw std::runtime_error("unknown manifest field");
++            }
++        });
++        if (r.name_space.empty()) throw std::runtime_error("missing namespace");
++        const auto overrides = config.raw_get(std::string_view("overrides"));
++        if (!overrides.is_nil()) fields(table(overrides), [&](const std::string &key, const Value &v) {
++            if (!qualified(key)) throw std::runtime_error("invalid override name");
++            auto o = r.defaults;
++            fields(table(v), [&](const std::string &k, const Value &value) {
++                if (!option(o, k, value, true)) throw std::runtime_error("unknown override field");
++            });
++            if (!o.companions.empty() && r.library_root.empty())
++                throw std::runtime_error("companions require library_root");
++            if (o.link_declarations && o.companions.empty() && o.link.empty())
++                throw std::runtime_error("link_declarations requires a companion or link library");
++            r.overrides.emplace(key, std::move(o));
++        });
++        return r;
++    } catch (const std::exception &e) {
++        throw std::runtime_error(label + ": " + e.what());
++    }
++}
++
++std::vector<Root> roots() {
++    const auto list = setting("TILLY_KERNEL_PATH");
++    if (list.empty())
++        throw std::runtime_error("set TILLY_KERNEL_PATH to directories containing .tilly manifests");
++    std::vector<Root> out;
++    std::string_view remaining(list);
++    for (unsigned count = 0;; ++count) {
++        const auto colon = remaining.find(':');
++        const auto part = remaining.substr(0, colon);
++        if (part.empty()) throw std::runtime_error("empty directory in TILLY_KERNEL_PATH");
++        if (count == 64) throw std::runtime_error("too many TILLY_KERNEL_PATH directories");
++        auto root = fs::canonical(fs::path(part));
++        if (!fs::is_directory(root)) throw std::runtime_error("not a kernel directory: " + root.string());
++        if (std::none_of(out.begin(), out.end(), [&](const Root &r) { return r.path == root; }))
++            out.push_back(manifest(std::move(root)));
++        if (colon == std::string_view::npos) return out;
++        remaining.remove_prefix(colon + 1);
++    }
++}
++Header resolve(const std::string &name, const std::vector<Root> &configured) {
++    std::string_view tail(name);
++    if (name.size() > 256 || !tail.starts_with("kernels.") || !qualified(tail))
++        throw std::runtime_error("expected kernels.NAMESPACE.NAME");
++    tail.remove_prefix(8);
++    const auto dot = tail.find('.');
++    if (dot == std::string_view::npos) throw std::runtime_error("expected kernels.NAMESPACE.NAME");
++    const auto ns = tail.substr(0, dot);
++    const std::string logical(tail.substr(dot+1));
++    for (const auto &r : configured) {
++        if (r.name_space != ns) continue;
++        const auto it = r.overrides.find(logical);
++        const auto &o = it == r.overrides.end() ? r.defaults : it->second;
++        auto segments = logical;
++        // Keep the entire dotted name for overrides; only the final segment gets affixes.
++        std::replace(segments.begin(), segments.end(), '.', '/');
++        const fs::path filename(segments);
++        auto stem = filename.filename().string();
++        if (r.dash) std::replace(stem.begin(), stem.end(), '_', '-');
++        auto relative = o.header.empty()
++            ? filename.parent_path() / (r.prefix + stem + r.suffix) : relative_path(o.header);
++        auto path = file_under(r.path, relative, false, o.header.empty());
++        if (path.empty()) continue;
++        Header h;
++        h.path = std::move(path);
++        h.defines = o.defines;
++        h.export_from.push_back(h.path);
++        for (const auto &extra : o.export_from)
++            h.export_from.push_back(file_under(r.path, relative_path(extra), false));
++        if (o.implementation && !r.impl_prefix.empty()) {
++            auto base = relative.stem().string();
++            if (base.starts_with(r.prefix)) base.erase(0, r.prefix.size());
++            for (char &c : base)
++                if (c == '-') c = '_';
++                else if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
++            auto define = r.impl_prefix + base;
++            if (!identifier(define)) throw std::runtime_error("derived implementation macro is invalid");
++            const auto eq = [&](const std::string &d) { return d.substr(0, d.find('=')) == define; };
++            if (std::none_of(h.defines.begin(), h.defines.end(), eq)) h.defines.insert(h.defines.begin(), define);
++        }
++        h.include_dirs.push_back(r.path);
++        for (const auto &dir : o.include_dirs)
++            h.include_dirs.push_back(file_under(r.path, relative_path(dir), true));
++        if (!o.companions.empty()) {
++            const auto lib = fs::canonical(r.path / r.library_root);
++            if (!fs::is_directory(lib)) throw std::runtime_error("library_root is not a directory");
++            for (const auto &s : o.companions) {
++                const auto p = file_under(lib, relative_path(s), false);
++                const auto e = p.extension();
++                if (e != ".c" && e != ".o" && e != ".a" && e != ".so")
++                    throw std::runtime_error("companion must be .c, .o, .a, or .so: " + s);
++                h.companions.push_back(p);
++            }
++        }
++        h.link = o.link;
++        h.inline_mode = o.inline_mode;
++        h.export_prefix = o.export_prefix;
++        h.link_declarations = o.link_declarations;
++        return h;
++    }
++    throw std::runtime_error("kernel header not found on TILLY_KERNEL_PATH: " + name);
++}
++
++struct Temp {
++    fs::path path;
++    Temp() {
++        std::string pattern = (fs::temp_directory_path() / "tilly-kernel-XXXXXX").string();
++        if (!::mkdtemp(pattern.data())) throw std::runtime_error("cannot create kernel work directory");
++        path = std::move(pattern);
++    }
++    ~Temp() { std::error_code ec; fs::remove_all(path, ec); }
++    Temp(const Temp &) = delete;
++    Temp &operator=(const Temp &) = delete;
++};
++
++void write(const fs::path &path, std::string_view data) {
++    std::ofstream out(path, std::ios::binary);
++    out.write(data.data(), static_cast<std::streamsize>(data.size()));
++    out.close();
++    if (!out) throw std::runtime_error("cannot write kernel work file");
++}
++std::string read(const fs::path &path, std::size_t max, bool excerpt) {
++    std::ifstream in(path, std::ios::binary);
++    if (!in) throw std::runtime_error("cannot read file: " + path.string());
++    std::string data(max, '\0');
++    in.read(data.data(), static_cast<std::streamsize>(max));
++    data.resize(static_cast<std::size_t>(in.gcount()));
++    if (in.bad() || (!excerpt && in.peek() != EOF))
++        throw std::runtime_error("invalid or oversized file: " + path.string());
++    return data;
++}
++
++void tool(std::vector<std::string> command, const fs::path &log) {
++    std::vector<char *> argv;
++    for (auto &arg : command) argv.push_back(arg.data());
++    argv.push_back(nullptr);
++    posix_spawn_file_actions_t actions;
++    int err = posix_spawn_file_actions_init(&actions);
++    if (err) throw std::runtime_error(std::strerror(err));
++    err = posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
++    if (!err) err = posix_spawn_file_actions_addopen(&actions, STDOUT_FILENO,
++        log.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0600);
++    if (!err) err = posix_spawn_file_actions_adddup2(&actions, STDOUT_FILENO, STDERR_FILENO);
++    pid_t pid{};
++    if (!err) err = posix_spawnp(&pid, argv.front(), &actions, nullptr, argv.data(), environ);
++    posix_spawn_file_actions_destroy(&actions);
++    if (err) throw std::runtime_error(command.front() + ": " + std::strerror(err));
++    int status;
++    pid_t joined;
++    do { joined = waitpid(pid, &status, 0); } while (joined < 0 && errno == EINTR);
++    if (joined != pid || !WIFEXITED(status) || WEXITSTATUS(status))
++        throw std::runtime_error(command.front() + " failed: " + read(log, 8192, true));
++}
++
++struct SExpr {
++    std::string atom;
++    std::vector<SExpr> kids;
++    bool list = false;
++    bool is(std::string_view name) const { return !list && atom == name; }
++    bool tag(std::string_view name) const { return list && !kids.empty() && kids[0].is(name); }
++    const SExpr &at(std::size_t i) const {
++        if (i >= kids.size()) throw std::runtime_error("incomplete Cephyr interface");
++        return kids[i];
++    }
++    const SExpr &field(std::string_view name) const {
++        for (const auto &n : kids) if (n.tag(name)) return n;
++        throw std::runtime_error("missing Cephyr interface field " + std::string(name));
++    }
++};
++
++struct Reader {
++    std::string_view text;
++    std::size_t pos = 0;
++    void whitespace() {
++        while (pos < text.size() && std::string_view(" \r\n\t").find(text[pos]) != std::string_view::npos) ++pos;
++    }
++    SExpr one(unsigned depth = 0) {
++        whitespace();
++        if (depth > 64 || pos == text.size() || text[pos] == ')')
++            throw std::runtime_error("malformed Cephyr interface");
++        SExpr out;
++        if (text[pos] == '(') {
++            out.list = true;
++            ++pos;
++            whitespace();
++            while (pos < text.size() && text[pos] != ')') {
++                out.kids.push_back(one(depth + 1));
++                whitespace();
++            }
++            if (pos == text.size()) throw std::runtime_error("unterminated Cephyr interface list");
++            ++pos;
++        } else if (text[pos] == '"') {
++            ++pos;
++            while (pos < text.size() && text[pos] != '"') {
++                char c = text[pos++];
++                if (c == '\\') {
++                    if (pos == text.size()) break;
++                    c = text[pos++];
++                    if (c == 'u') {
++                        if (text.size() - pos < 4) break;
++                        unsigned v = 0;
++                        auto p = text.data() + pos;
++                        auto [end, ec] = std::from_chars(p, p+4, v, 16);
++                        if (ec != std::errc{} || end != p+4 || v > 255)
++                            throw std::runtime_error("invalid Cephyr interface escape");
++                        pos += 4;
++                        c = static_cast<char>(v);
++                    } else if (c != '"' && c != '\\') {
++                        throw std::runtime_error("invalid Cephyr interface escape");
++                    }
++                }
++                out.atom += c;
++            }
++            if (pos == text.size() || text[pos++] != '"')
++                throw std::runtime_error("unterminated Cephyr interface string");
++        } else {
++            auto start = pos;
++            while (pos < text.size() &&
++                   std::string_view("() \r\n\t").find(text[pos]) == std::string_view::npos) ++pos;
++            out.atom.assign(text.substr(start, pos-start));
++        }
++        return out;
++    }
++};
++
++struct Scalar { std::string c; unsigned bits{}; bool sign{}; };
++Scalar scalar(const SExpr &input, bool result) {
++    const auto &n = input.tag("qualified") ? input.at(2) : input;
++    if (input.tag("qualified"))
++        for (std::size_t i = 1; i < input.at(1).kids.size(); ++i)
++            if (!input.at(1).at(i).is("const") && !input.at(1).at(i).is("volatile")) return {};
++    if (result && n.is("void")) return {"void"};
++    if (!n.tag("integer")) return {};
++    static const std::unordered_map<std::string, std::string> types = {
++        {"bool","_Bool"},{"signed-char","signed char"},{"unsigned-char","unsigned char"},
++        {"short","short"},{"unsigned-short","unsigned short"},{"int","int"},
++        {"unsigned-int","unsigned int"},{"long","long"},{"unsigned-long","unsigned long"},
++        {"long-long","long long"},{"unsigned-long-long","unsigned long long"}
++    };
++    auto t = types.find(n.at(1).atom);
++    if (t == types.end()) return {};
++    unsigned bits{};
++    const auto &width = n.field("bits").at(1).atom;
++    auto [end, ec] = std::from_chars(width.data(), width.data() + width.size(), bits);
++    if (ec != std::errc{} || end != width.data()+width.size() || bits == 0 || bits > 64) return {};
++    return {t->second, t->first == "bool" ? 1u : bits, n.field("signed").at(1).is("true")};
++}
++
++using Call = int (*)(const std::int64_t *, std::int64_t *);
++struct Function {
++    std::string name;
++    Scalar result;
++    std::vector<Scalar> args;
++    bool extern_inline = false;
++    Call call{};
++};
++std::vector<Function> exports(std::string_view document, const Header &header) {
++    Reader reader{document};
++    auto root = reader.one();
++    reader.whitespace();
++    if (reader.pos != document.size() || !root.tag("interface") || !root.at(1).is("1"))
++        throw std::runtime_error("expected Cephyr interface version 1");
++    std::vector<Function> functions;
++    for (const auto &entry : root.kids) {
++        if (!entry.tag("function") || !entry.field("calling-convention").at(1).is("sysv") ||
++            !entry.at(1).atom.starts_with(header.export_prefix)) continue;
++        const auto &definition = entry.field("definition").at(1);
++        const bool inline_only = definition.is("inline-only");
++        const bool declared = definition.is("declaration");
++        if (!definition.is("defined") && !(inline_only && header.inline_mode == "extern") &&
++            !(declared && header.link_declarations && entry.field("linkage").at(1).is("external")))
++            continue;
++        bool from_header = false;
++        for (const auto &site : entry.field("declarations").kids) {
++            if (!site.tag("site")) continue;
++            bool def = false;
++            for (const auto &part : site.kids)
++                if (part.tag("definition") && part.at(1).is("true")) def = true;
++            if (declared || def) {
++                const auto &file = site.field("file").at(1).atom;
++                if (std::any_of(header.export_from.begin(), header.export_from.end(),
++                                [&](const fs::path &path) { return path.native() == file; }))
++                    from_header = true;
++            }
++        }
++        if (!from_header) continue;
++        const auto &sig = entry.field("type").at(1);
++        if (!sig.tag("function-type") || !sig.field("prototype").at(1).is("true") ||
++            !sig.field("variadic").at(1).is("false") || !identifier(entry.at(1).atom)) continue;
++        bool skip = false;
++        for (const auto &spec : entry.field("specifiers").kids)
++            if (spec.is("noreturn") || (spec.is("inline") && header.inline_mode == "skip")) skip = true;
++        if (skip) continue;
++        Function f{entry.at(1).atom, scalar(sig.field("result").at(1), true), {}, inline_only};
++        if (f.result.c.empty()) continue;
++        const auto &args = sig.field("parameters");
++        if (args.kids.size() > arity_limit + 1) continue;
++        bool unsupported = false;
++        for (std::size_t i = 1; i < args.kids.size(); ++i) {
++            auto a = scalar(args.at(i), false);
++            if (a.c.empty()) { unsupported = true; break; }
++            f.args.push_back(std::move(a));
++        }
++        if (unsupported) continue;
++        if (functions.size() == exports_limit) throw std::runtime_error("too many kernel exports");
++        functions.push_back(std::move(f));
++    }
++    if (functions.empty()) throw std::runtime_error("kernel has no supported integer/void functions under the selected manifest policy");
++    return functions;
++}
++
++constexpr std::string_view extension = R"LUA(
++local c = require("lcephyr")
++c.directive("tilly_kernel_interface", function(ctx)
++    if ctx.text ~= "1" then
++        c.report("error", "tilly.kernel.version", "Expected Tilly kernel interface version 1")
++    else
++        c.define_integer("tilly_kernel_contract_v1", 1)
++    end
++end)
++)LUA";
++
++std::string include(const Header &h) {
++    std::string out;
++    // Keep auto-implementation macros in the selected TU, not companion TUs.
++    for (auto it = h.defines.begin(); it != h.defines.end(); ++it) {
++        const auto eq = it->find('=');
++        const auto name = it->substr(0, eq);
++        if (std::any_of(it+1, h.defines.end(), [&](const std::string &d) {
++            return d.substr(0, d.find('=')) == name;
++        })) continue; // last value wins
++        out += "#define " + name + " " + (eq == std::string::npos ? "1" : it->substr(eq+1)) + "\n";
++    }
++    out += "#include \"" + h.path.string() + "\"\n";
++    return out;
++}
++void include_args(std::vector<std::string> &command, const Header &h) {
++    for (const auto &dir : h.include_dirs) {
++        command.emplace_back("-I");
++        command.push_back(dir.string());
++    }
++}
++std::string symbol(std::size_t index) { return "tilly_kernel_entry_" + std::to_string(index); }
++std::string wrappers(const Header &h, const std::vector<Function> &functions) {
++    std::ostringstream s;
++    s << include(h) << "#include <stdint.h>\n#include <limits.h>\n";
++    for (std::size_t i = 0; i < functions.size(); ++i) {
++        const auto &f = functions[i];
++        std::ostringstream params;
++        if (f.args.empty()) params << "void";
++        for (std::size_t j = 0; j < f.args.size(); ++j) params << (j ? ", " : "") << f.args[j].c;
++        // A non-inline declaration here gives a C11 external inline definition
++        // in this TU. Do not select this mode when a companion defines it too.
++        if (f.extern_inline)
++            s << "extern " << f.result.c << ' ' << f.name << '(' << params.str() << ");\n";
++        // Verify Cephyr and the native compiler see compatible declarations.
++        s << "_Static_assert(_Generic(&" << f.name << ", " << f.result.c << " (*)("
++          << params.str() << "): 1, default: 0), \"Cephyr/host signature mismatch\");\n";
++        auto width = [&](const Scalar &a) {
++            if (a.c != "_Bool" && a.c != "void")
++                s << "_Static_assert(sizeof(" << a.c << ") * CHAR_BIT == " << a.bits
++                  << ", \"Cephyr/host width mismatch\");\n";
++        };
++        width(f.result);
++        for (const auto &arg : f.args) width(arg);
++        s << "__attribute__((visibility(\"default\"))) int " << symbol(i)
++          << "(const int64_t *a, int64_t *out) {\n";
++        if (f.result.c != "void") s << f.result.c << " r = ";
++        s << f.name << '(';
++        for (std::size_t j = 0; j < f.args.size(); ++j)
++            s << (j ? ", " : "") << '(' << f.args[j].c << ")a[" << j << ']';
++        s << ");\n";
++        if (f.result.c != "void") {
++            if (!f.result.sign && f.result.bits == 64)
++                s << "if ((uint64_t)r > INT64_MAX) return 1;\n";
++            s << "*out = (int64_t)r;\n";
++        }
++        s << "return 0;\n}\n";
++    }
++    return s.str();
++}
++
++struct Module {
++    std::vector<Function> functions;
++    void *handle = nullptr;
++    ~Module() { if (handle) dlclose(handle); }
++};
++std::shared_ptr<Module> import(const Header &header, bool check_only) {
++    Temp temp;
++    const auto ext = temp.path / "kernel.lua";
++    const auto input = temp.path / "interface.c";
++    const auto output = temp.path / "interface.sexp";
++    const auto log = temp.path / "diagnostics";
++    write(ext, extension);
++    write(input, "#pragma cephyr tilly_kernel_interface 1\n"
++                 "typedef char tilly_kernel_extension_required[tilly_kernel_contract_v1 == 1 ? 1 : -1];\n" +
++                 include(header));
++    std::vector<std::string> cephyr{setting("TILLY_CEPHYR", "cephyr"), "--target=x86_64-linux-gnu",
++        "-std=c11", "--no-factir", "--lua-extension", ext.string(), "--emit-interface=sexp"};
++    include_args(cephyr, header);
++    cephyr.insert(cephyr.end(), {input.string(), "-o", output.string()});
++    tool(std::move(cephyr), log);
++    auto mod = std::make_shared<Module>();
++    mod->functions = exports(read(output, 4u*1024u*1024u), header);
++    if (check_only) return mod;
++    const auto cfile = temp.path / "adapter.c";
++    const auto object = temp.path / "adapter.so";
++    write(cfile, wrappers(header, mod->functions));
++    std::vector<std::string> cc{setting("TILLY_KERNEL_CC", "cc"), "-std=c11", "-O2",
++        "-fPIC", "-shared", "-fvisibility=hidden", "-Wl,-z,defs"};
++    include_args(cc, header);
++    cc.push_back(cfile.string());
++    for (const auto &companion : header.companions) {
++        cc.push_back(companion.string());
++        // A shared companion may advertise a SONAME rather than its full path.
++        if (companion.extension() == ".so")
++            cc.insert(cc.end(), {"-Xlinker", "-rpath", "-Xlinker", companion.parent_path().string()});
++    }
++    for (const auto &lib : header.link) cc.push_back("-l" + lib);
++    cc.insert(cc.end(), {"-o", object.string()});
++    tool(std::move(cc), log);
++    mod->handle = dlopen(object.c_str(), RTLD_NOW | RTLD_LOCAL);
++    if (!mod->handle) throw std::runtime_error(std::string("cannot load kernel: ") + dlerror());
++    for (std::size_t i = 0; i < mod->functions.size(); ++i) {
++        dlerror();
++        auto address = dlsym(mod->handle, symbol(i).c_str());
++        if (const char *err = dlerror()) throw std::runtime_error(err);
++        if (!address) throw std::runtime_error("kernel wrapper address is null");
++        mod->functions[i].call = reinterpret_cast<Call>(address);
++    }
++    return mod;
++}
++
++std::string_view string_arg(Args a, std::size_t index) {
++    if (index >= a.size() || !a[index].as_string())
++        throw std::runtime_error("expected kernel string argument");
++    return *a[index].as_string();
++}
++
++void range(std::int64_t v, const Scalar &type) {
++    const unsigned bits = type.bits;
++    if (type.sign) {
++        if (bits < 64) {
++            const auto upper = std::int64_t{1} << (bits - 1);
++            if (v < -upper || v >= upper) throw std::runtime_error("kernel integer argument out of range");
++        }
++    } else if (v < 0 || (bits < 63 && v >= (std::int64_t{1} << bits))) {
++        throw std::runtime_error("kernel integer argument out of range");
++    }
++}
++} // namespace
++
++namespace tilly_kernels {
++struct Session::Impl {
++    inline static thread_local Impl *active = nullptr;
++    Impl *previous = nullptr;
++    std::vector<Root> configured;
++    bool check_only;
++    std::unordered_map<std::string, std::shared_ptr<Module>> by_name, by_alias;
++
++    static Value load(ccamr::State &, Args args, ccamr::Span) {
++        auto &self = *active;
++        if (setting("TILLY_ALLOW_NATIVE_KERNELS") != "1")
++            throw std::runtime_error("native kernel imports require TILLY_ALLOW_NATIVE_KERNELS=1 (trusted C code only)");
++        std::string alias(string_arg(args, 0)), name(string_arg(args, 1));
++        if (!identifier(alias) || self.by_alias.contains(alias) || self.by_alias.size() >= 64)
++            throw std::runtime_error("invalid, duplicate, or excessive kernel imports");
++        auto found = self.by_name.find(name);
++        if (found == self.by_name.end()) {
++            if (self.configured.empty()) self.configured = roots();
++            auto mod = import(resolve(name, self.configured), self.check_only);
++            found = self.by_name.emplace(name, std::move(mod)).first;
++        }
++        self.by_alias.emplace(alias, found->second);
++        std::string list;
++        for (const auto &f : found->second->functions)
++            list += f.name + ":" + std::to_string(f.args.size()) + ",";
++        return Value(list);
++    }
++    static Value call(ccamr::State &, Args args, ccamr::Span) {
++        auto &self = *active;
++        const std::string alias(string_arg(args, 0));
++        const auto name = string_arg(args, 1);
++        auto it = self.by_alias.find(alias);
++        if (self.check_only || it == self.by_alias.end())
++            throw std::runtime_error("kernel not loaded");
++        for (const auto &f : it->second->functions) {
++            if (f.name != name) continue;
++            if (args.size() != f.args.size() + 2)
++                throw std::runtime_error("kernel argument count mismatch");
++            std::array<std::int64_t, arity_limit> values{};
++            for (std::size_t i = 0; i < f.args.size(); ++i) {
++                if (!args[i+2].is_integer()) throw std::runtime_error("kernel expects integer arguments");
++                values[i] = std::get<std::int64_t>(args[i+2].storage());
++                range(values[i], f.args[i]);
++            }
++            std::int64_t result{};
++            if (f.call(values.data(), &result)) throw std::runtime_error("kernel result exceeds Tilly integer range");
++            return f.result.c == "void" ? Value() : Value(result);
++        }
++        throw std::runtime_error("kernel function is not exported");
++    }
++};
++Session::Session(ccamr::State &state, bool check_only)
++    : impl_(std::make_unique<Impl>()) {
++    impl_->check_only = check_only;
++    state.register_function("tilly_kernel_import", Impl::load);
++    state.register_function("tilly_kernel_call", Impl::call);
++    impl_->previous = std::exchange(Impl::active, impl_.get());
++}
++Session::~Session() { Impl::active = impl_->previous; }
++}
++#else
++namespace tilly_kernels {
++struct Session::Impl {};
++Session::Session(ccamr::State &state, bool) {
++    state.register_function("tilly_kernel_import",
++        [](ccamr::State &, std::span<const ccamr::Value>, ccamr::Span) -> ccamr::Value {
++            throw std::runtime_error("native kernel imports currently require Linux x86-64");
++        });
++}
++Session::~Session() = default;
++}
++#endif
+diff --git a/commissary/tilly/src/sdk/kernels.hpp b/commissary/tilly/src/sdk/kernels.hpp
+new file mode 100644
+index 000000000..9d2357a59
+--- /dev/null
++++ b/commissary/tilly/src/sdk/kernels.hpp
+@@ -0,0 +1,18 @@
++#pragma once
++#include <memory>
++
++namespace ccamr { class State; }
++
++// Private, per-execution kernel namespace. Not part of the Tilly SDK ABI.
++namespace tilly_kernels {
++class Session {
++public:
++    Session(ccamr::State &, bool check_only);
++    ~Session();
++    Session(const Session &) = delete;
++    Session &operator=(const Session &) = delete;
++private:
++    struct Impl;
++    std::unique_ptr<Impl> impl_;
++};
++}
+diff --git a/commissary/tilly/tests/kernels.sh b/commissary/tilly/tests/kernels.sh
+new file mode 100644
+index 000000000..f72b346e5
+--- /dev/null
++++ b/commissary/tilly/tests/kernels.sh
+@@ -0,0 +1,159 @@
++#!/bin/sh
++set -eu
++tilly=$1
++cephyr=$2
++tmp=$(mktemp -d)
++trap 'rm -rf "$tmp"' EXIT
++export TILLY_CEPHYR="$cephyr" TILLY_ALLOW_NATIVE_KERNELS=1
++unset TILLY_KERNEL_CC
++here=$(CDPATH= cd -- "$(dirname "$0")" && pwd)
++millstone="$here/../../../millstone/kernels"
++root="$tmp/first kernels"
++other="$tmp/second"
++mkdir -p "$root/demo" "$root/support" "$other" "$tmp/library"
++export TILLY_KERNEL_PATH="$root:$other:$millstone"
++cat >"$root/.tilly" <<'LUA'
++local api = "widget_"
++return {
++  version = 1, namespace = "vendor",
++  prefix = "pack-", suffix = ".inc", underscores_to_hyphens = true,
++  implementation_prefix = "PACK_IMPL_", library_root = "../library",
++  include_dirs = { "support" }, defines = { "BIAS=2" }, export_prefix = api,
++  overrides = {
++    alternative = {
++      header = "odd-file.h", companions = { "operations.c" }, implementation = false,
++      defines = { "BIAS=10" }, link_declarations = true, inline = "skip",
++    },
++    external = { inline = "extern" },
++    umbrella = { export_from = { "support/local_config.h" } },
++    shared = { companions = { "libtilly_test.so" }, link_declarations = true },
++  },
++}
++LUA
++printf '%s\n' 'return { version = 1, namespace = "vendor" }' >"$other/.tilly"
++cat >"$root/support/local_config.h" <<'C'
++#define LOCAL_BIAS 3
++static inline int widget_hidden(int x) { return x; }
++C
++cat >"$root/demo/pack-ops-set.inc" <<'C'
++#include <stdint.h>
++#include <local_config.h>
++#ifndef PACK_IMPL_OPS_SET
++#error implementation macro was not defined
++#endif
++static inline int widget_difference(int a, int b) { return a - b; }
++static inline unsigned widget_narrow(unsigned char a) { return a; }
++static inline uint64_t widget_too_large(void) { return UINT64_MAX; }
++static inline void widget_nop(void) {}
++static inline const char *widget_unsupported(const char *s) { return s; }
++static inline int leaked(int a) { return a; }
++int widget_bias(void) { return BIAS + LOCAL_BIAS; }
++extern int widget_declaration_only(int x);
++C
++mkdir -p "$other/demo"
++printf '%s\n' 'static inline int widget_difference(int a, int b) { return 100; }' >"$other/demo/ops_set.h"
++printf '%s\n' 'static inline int value(void) { return 17; }' >"$other/fallthrough.h"
++cat >"$root/odd-file.h" <<'C'
++#ifdef PACK_IMPL_ODD_FILE
++#error explicitly disabled implementation macro was defined
++#endif
++int widget_offset(void) { return BIAS; }
++static inline int widget_skipped(void) { return -1; }
++extern int widget_companion(int x);
++C
++cat >"$tmp/library/operations.c" <<'C'
++#ifdef PACK_IMPL_ODD_FILE
++#error the implementation macro leaked into a companion translation unit
++#endif
++int widget_companion(int x) { return x * 2; }
++C
++printf '%s\n' '#include <local_config.h>' >"$root/pack-umbrella.inc"
++cat >"$root/pack-external.inc" <<'C'
++inline int widget_external(int x) { return x + 1; }
++C
++printf '%s\n' 'int widget_shared(int x);' >"$root/pack-shared.inc"
++printf '%s\n' 'int widget_shared(int x) { return x * 3; }' >"$tmp/shared.c"
++cc -fPIC -shared -Wl,-soname,libtilly_test.so "$tmp/shared.c" -o "$tmp/library/libtilly_test.so"
++cat >"$tmp/preamble" <<'TLY'
++G:Declare(Program, type: CLI, specs: YAML)
++{
++  $schema: "CLISpecs.schema.json@v1"
++  name: "Kernel smoke test"
++};
++TLY
++program() {
++    cat "$tmp/preamble" >"$tmp/input.tly"
++    printf '%s\n' "$@" >>"$tmp/input.tly"
++}
++reject() {
++    expected=$1; shift
++    if "$@" >"$tmp/out" 2>"$tmp/err"; then
++        echo "kernel command unexpectedly succeeded: $*" >&2
++        exit 1
++    fi
++    grep -F "$expected" "$tmp/err" >/dev/null || { cat "$tmp/err" >&2; exit 1; }
++}
++local_import='G:ImportKernel(KFoo){kernels.vendor.demo.ops_set};'
++program "$local_import" 'G:ImportKernel(KBits){kernels.mulib.popcount};' \
++   'KFoo:widget_difference{3,8};' 'KFoo:widget_difference{Expr:Eval{12}; Expr:Eval{5};};' \
++   'KBits:mulib_popcount_u64{255};' 'KFoo:widget_nop{};' 'KFoo:widget_bias{};' \
++   'G:ImportKernel(KAlt){kernels.vendor.alternative};' 'KAlt:widget_companion{21};' 'KAlt:widget_offset{};' \
++   'G:ImportKernel(KExt){kernels.vendor.external};' 'KExt:widget_external{41};' \
++   'G:ImportKernel(KFall){kernels.vendor.fallthrough};' 'KFall:value{};' \
++   'G:ImportKernel(KShared){kernels.vendor.shared};' 'KShared:widget_shared{14};' \
++   'G:ImportKernel(KUmbrella){kernels.vendor.umbrella};' 'KUmbrella:widget_hidden{11};'
++# Checking projects the interface but must not run the native compiler.
++TILLY_KERNEL_CC=/definitely/not-a-compiler "$tilly" check "$tmp/input.tly" >"$tmp/out"
++grep -xF OK "$tmp/out"
++"$tilly" run "$tmp/input.tly" >"$tmp/out"
++printf '%s\n' -5 7 8 5 42 10 42 17 42 11 >"$tmp/want"
++cmp "$tmp/out" "$tmp/want"
++reject TILLY_ALLOW_NATIVE_KERNELS=1 env TILLY_ALLOW_NATIVE_KERNELS=0 "$tilly" run "$tmp/input.tly"
++reject 'not-a-compiler' env TILLY_KERNEL_CC=/definitely/not-a-compiler "$tilly" run "$tmp/input.tly"
++program "$local_import" 'KFoo:widget_narrow{256};'
++reject 'out of range' "$tilly" run "$tmp/input.tly"
++program "$local_import" 'KFoo:widget_too_large{};'
++reject 'exceeds Tilly integer range' "$tilly" run "$tmp/input.tly"
++program "$local_import" 'KFoo:widget_difference{4};'
++reject 'argument count mismatch' "$tilly" check "$tmp/input.tly"
++program "$local_import" 'KFoo:widget_unsupported{4};'
++reject 'unknown form' "$tilly" check "$tmp/input.tly"
++program "$local_import" 'KFoo:widget_declaration_only{4};'
++reject 'unknown form' "$tilly" check "$tmp/input.tly"
++program "$local_import" "$local_import"
++reject 'duplicate kernel import' "$tilly" check "$tmp/input.tly"
++program "$local_import" 'KFoo:widget_hidden{4};'
++reject 'unknown form' "$tilly" check "$tmp/input.tly"
++program "$local_import" 'KFoo:leaked{4};'
++reject 'unknown form' "$tilly" check "$tmp/input.tly"
++program 'G:ImportKernel(KAlt){kernels.vendor.alternative};' 'KAlt:widget_skipped{};'
++reject 'unknown form' "$tilly" check "$tmp/input.tly"
++
++cp "$root/demo/pack-ops-set.inc" "$tmp/outside.h"
++ln -s "$tmp/outside.h" "$root/pack-escape.inc"
++program 'G:ImportKernel(Bad){kernels.vendor.escape};'
++reject 'escapes configured root' "$tilly" check "$tmp/input.tly"
++printf '%s\n' 'int broken( {' >"$root/pack-syntax.inc"
++program 'G:ImportKernel(Bad){kernels.vendor.syntax};'
++reject 'failed:' "$tilly" check "$tmp/input.tly"
++
++program "$local_import" 'KFoo:widget_difference{1,1};'
++reject 'set TILLY_KERNEL_PATH' env TILLY_KERNEL_PATH= "$tilly" check "$tmp/input.tly"
++reject 'empty directory' env TILLY_KERNEL_PATH=":$root" "$tilly" check "$tmp/input.tly"
++mkdir "$tmp/invalid"
++reject '/.tilly:' env TILLY_KERNEL_PATH="$root:$tmp/invalid" "$tilly" check "$tmp/input.tly"
++printf '%s\n' 'return { version = 2, namespace = "invalid" }' >"$tmp/invalid/.tilly"
++reject 'expected manifest version = 1' env TILLY_KERNEL_PATH="$tmp/invalid:$root" "$tilly" check "$tmp/input.tly"
++printf '%s\n' 'return { version = 1, namespace = "invalid", typo = true }' >"$tmp/invalid/.tilly"
++reject 'unknown manifest field' env TILLY_KERNEL_PATH="$tmp/invalid:$root" "$tilly" check "$tmp/input.tly"
++printf '%s\n' 'return { version = 1, namespace = "invalid", inline = "force" }' >"$tmp/invalid/.tilly"
++reject 'inline: expected' env TILLY_KERNEL_PATH="$tmp/invalid:$root" "$tilly" check "$tmp/input.tly"
++printf '%s\n' 'while true do end' >"$tmp/invalid/.tilly"
++reject '/.tilly:' env TILLY_KERNEL_PATH="$tmp/invalid:$root" "$tilly" check "$tmp/input.tly"
++
++# A companion may be projected but must actually link at run time.
++printf '%s\n' 'int not_the_declared_function(void) { return 0; }' >"$tmp/library/operations.c"
++program 'G:ImportKernel(KAlt){kernels.vendor.alternative};' 'KAlt:widget_companion{21};'
++"$tilly" check "$tmp/input.tly" >"$tmp/out"
++grep -xF OK "$tmp/out"
++reject 'widget_companion' "$tilly" run "$tmp/input.tly"
+diff --git a/millstone/kernels/.tilly b/millstone/kernels/.tilly
+new file mode 100644
+index 000000000..1a60a0260
+--- /dev/null
++++ b/millstone/kernels/.tilly
+@@ -0,0 +1,11 @@
++-- CCAMR manifest for the checked-out Millstone headers.
++return {
++  version = 1,
++  namespace = "mulib",
++  prefix = "mulib-",
++  suffix = ".h",
++  underscores_to_hyphens = true,
++  implementation_prefix = "MULIB_IMPL_",
++  library_root = "../library",
++  inline = "wrap",
++}

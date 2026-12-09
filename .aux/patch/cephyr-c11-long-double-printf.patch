@@ -1,0 +1,545 @@
+diff --git a/cornerstone/Cephyr/C11.md b/cornerstone/Cephyr/C11.md
+index 9c55a14fe..d784a4781 100644
+--- a/cornerstone/Cephyr/C11.md
++++ b/cornerstone/Cephyr/C11.md
+@@ -194,7 +194,7 @@ Further limitations are listed in the [README](README.md#current-limits).
+ | --- | --- |
+ | §5.1.1.2–3, §6.4, §6.10 | Trigraphs, line splicing, macro expansion, inclusion, line remapping and basic pragmas are implemented. Expanded C tokens are checked for malformed and out-of-range literal escapes, empty character constants, and concatenation of UTF-8 with wide string literals. Preprocessing conditions use `intmax_t`/`uintmax_t` conversions, short-circuit evaluation, and target `char` and `wchar_t` signedness. `#line` decodes filename escapes consistently with source maps. `STDC` pragma state is incomplete. |
+ | §6.2–§6.9 | Native integer and pointer code, enums, fixed-signature calls, fixed arrays, `_Generic` for supported types, and control flow are supported. All three bundled targets support scalar variadic definitions and direct scalar FP variadic calls. Records support native storage, member access and initialization, including [anonymous structures and unions](docs/C11_ANONYMOUS_MEMBERS.md) and bit-fields, plus the limited by-value ABI described above. Scalar and supported aggregate volatile accesses, wide character constants, and wide string literals are implemented. [Automatic VLA objects](docs/C11_VLA.md) are supported; full variably modified types are not. |
+-| Clause 7 | The static Linux runtime includes C signal handling, `system`, floating-environment functions, buffered narrow streams, wide strings, UTC calendar/time functions, and C-locale character conversions and classification. RV64IM's soft-float environment has fixed nearest-even rounding and no exception flags. Narrow and wide `scanf` read `float`, `double`, and `long double`. Native AMD64, AArch64, and RV64IM callers can use `strtold` and `wcstold` directly. Narrow and wide `printf` support `double`, but not `long double`. Math remains incomplete. The archive's nonlocal jumps are for externally compiled C; the Cephyr frontend does not model returns-twice calls. |
++| Clause 7 | The static Linux runtime includes C signal handling, `system`, floating-environment functions, buffered narrow streams, wide strings, UTC calendar/time functions, and C-locale character conversions and classification. RV64IM's soft-float environment has fixed nearest-even rounding and no exception flags. Narrow and wide `scanf` read `float`, `double`, and `long double`. Native AMD64, AArch64, and RV64IM callers can use `strtold` and `wcstold` directly. The runtime supports narrow and wide formatted output of `double` and `long double` for ABI-compatible callers; the native compiler limitations above still apply. Math remains incomplete. The archive's nonlocal jumps are for externally compiled C; the Cephyr frontend does not model returns-twice calls. |
+ 
+ Old-style function definitions (§6.9.1) remain unsupported. See the
+ [runtime inventory](stdlib/README.md#remaining-c11-conformance-blockers)
+diff --git a/cornerstone/Cephyr/stdlib/README.md b/cornerstone/Cephyr/stdlib/README.md
+index 5f764909d..4459e3ffe 100644
+--- a/cornerstone/Cephyr/stdlib/README.md
++++ b/cornerstone/Cephyr/stdlib/README.md
+@@ -97,11 +97,12 @@ freestanding objects only; none of its runtime libraries are linked.
+   `%ls`, the precision bounds the bytes converted, and `snprintf` still
+   counts the complete result even if its output buffer is too small.
+ - Narrow and wide formatted output support `%a`, `%e`, `%f`, `%g` and their
+-  uppercase forms for `double` (including promoted `float`). `l` has no
+-  effect. `wprintf`, `fwprintf`, `swprintf` and their `v` forms use the
++  uppercase forms for `double` (including promoted `float`); `l` has no
++  effect and `L` selects `long double`. `wprintf`, `fwprintf`, `swprintf` and
++  their `v` forms use the
+   same rounding, flags and field layout as `printf`. `swprintf` counts wide
+   characters; if the field and terminating null do not fit, it returns `-1`
+-  with `EOVERFLOW`. Wide output with `L` reports `ENOSYS`.
++  with `EOVERFLOW`.
+ - §7.21.6 formatted input (`scanf`, `fscanf`, `sscanf`, and their `v` forms)
+   for `%d`, `%i`, `%u`, `%o`, `%x`, `%X`, `%c`, `%s`, `%[`, `%p`, `%n`,
+   and `%%`. Includes field widths, assignment suppression, integer length
+@@ -242,9 +243,13 @@ Omitted:
+   `vsscanf` are compiled into the archive but declared only when the caller's
+   `va_list` ABI is supported. Native Cephyr callers see
+   `__CEPHYR_VARIADIC_IO_UNAVAILABLE` instead of an incompatible prototype.
+-- `long double` conversions (`%Lf` and friends) in formatted output.
+ - `gets` is correctly absent: C11 removed it.
+ 
++Narrow and wide floating output accept `L` for `aAeEfFgG` without
++narrowing to `double`. The bundled runtime decodes padded x87 on AMD64 and
++binary128 on AArch64 and RV64IM. This is a runtime feature, not a change to
++which native Cephyr call sequences the compiler can emit.
++
+ ### §7.22 `<stdlib.h>` notes
+ 
+ `qsort` is an in-place heapsort. It is **not stable**: equal elements may be
+@@ -272,7 +277,7 @@ This inventory is not a conformance claim. In particular:
+ | §7.13 | The runtime contains `setjmp` and `longjmp`, but Cephyr still lacks the returns-twice call semantics required to expose these to native callers. |
+ | §7.17 | [Atomics](../docs/C11_ATOMICS.md) are available as an integer and object-pointer subset on Linux AMD64 and AArch64. |
+ | §7.26 | Threads are outside the advertised C11 conditional feature set: there is no thread runtime, no TLS, and `errno` is a process global. |
+-| §§7.21.6, 7.29.2 | Narrow and wide formatted output still lack `long double` conversions. Wide `v` interfaces are declared for external callers and native AMD64 and RV64IM LP64 callers; AAPCS64 would require passing its `va_list` structure by value. |
++| §§7.21.6, 7.29.2 | The runtime supports narrow and wide `long double` conversions for ABI-compatible callers. Native Cephyr calls still depend on the target's variadic ABI, including the AMD64 unnamed-argument gap. Wide `v` interfaces are declared for external callers and native AMD64 and RV64IM LP64 callers; AAPCS64 would require passing its `va_list` structure by value. |
+ 
+ ## Variadic ABI boundary
+ 
+diff --git a/cornerstone/Cephyr/stdlib/src/printf_float.h b/cornerstone/Cephyr/stdlib/src/printf_float.h
+index eb8fb6756..923a544ab 100644
+--- a/cornerstone/Cephyr/stdlib/src/printf_float.h
++++ b/cornerstone/Cephyr/stdlib/src/printf_float.h
+@@ -11,14 +11,16 @@ _Static_assert(__FLT_RADIX__ == 2 && __DBL_MANT_DIG__ == 53 &&
+ 
+ /* The digits represent an unsigned significand, with `point` digits before
+    the radix point. Missing digits on either end are implicitly zero. This
+-   keeps storage bounded by binary64, not by the user-supplied precision. */
+-enum { fp_digits = 768 };
++   keeps storage bounded by the bundled binary formats, not by precision. */
++/* For binary128, 2^113 * 5^16494 < 10^11564; x87 fits as well.
++   A finite integer in either format needs at most 4933 digits. */
++enum { fp_digits = 11600 };
+ struct fp_output {
+     char digits[fp_digits];
+     int length;
+     int point;
+     size_t fraction;
+-    char exponent[6];
++    char exponent[7];
+     size_t exponent_length;
+     char sign;
+     int hex;
+@@ -65,7 +67,7 @@ static int fp_round_up(char sign, int half, int odd)
+ static void fp_exponent(struct fp_output *out, int exponent, char marker,
+                         int minimum_digits)
+ {
+-    char reversed[4];
++    char reversed[5];
+     int digits = 0;
+     unsigned value = exponent < 0 ? (unsigned)-exponent : (unsigned)exponent;
+     do {
+@@ -113,9 +115,9 @@ static void fp_hex(struct fp_output *out, uint64_t mantissa, int exponent,
+ 
+ #define CEPHYR_PRINTF_LIMB_BASE UINT32_C(1000000000)
+ 
+-static void fp_multiply(uint32_t *limbs, unsigned *used, uint32_t factor)
++static void fp_multiply(uint32_t *limbs, unsigned *used, uint32_t factor, uint32_t initial)
+ {
+-    uint64_t carry = 0;
++    uint64_t carry = initial;
+     for (unsigned i = 0; i < *used; ++i) {
+         uint64_t product = (uint64_t)limbs[i] * factor + carry;
+         limbs[i] = (uint32_t)(product % CEPHYR_PRINTF_LIMB_BASE);
+@@ -125,27 +127,38 @@ static void fp_multiply(uint32_t *limbs, unsigned *used, uint32_t factor)
+         limbs[(*used)++] = (uint32_t)carry;
+ }
+ 
+-static void fp_decimal_exact(struct fp_output *out, uint64_t mantissa, int power)
++static void fp_decimal_exact(struct fp_output *out, uint64_t high,
++                             uint64_t mantissa, int power)
+ {
+-    if (mantissa == 0) {
++    if (high == 0 && mantissa == 0) {
+         out->digits[0] = '0';
+         out->length = out->point = 1;
+         return;
+     }
+ 
+-    /* m * 2^(-k) = m * 5^k / 10^k; for binary64 the numerator is less
+-       than 2^53 * 5^1074 < 10^768. Integers need at most 309 digits. */
++    /* Convert the two-word significand without wide integer division,
++       which would require nonportable compiler runtime helpers. */
+     uint32_t limbs[(fp_digits + 8) / 9];
+     unsigned used = 0;
+-    do {
+-        limbs[used++] = (uint32_t)(mantissa % CEPHYR_PRINTF_LIMB_BASE);
+-        mantissa /= CEPHYR_PRINTF_LIMB_BASE;
+-    } while (mantissa != 0);
++    if (high == 0) {
++        do {
++            limbs[used++] = (uint32_t)(mantissa % CEPHYR_PRINTF_LIMB_BASE);
++            mantissa /= CEPHYR_PRINTF_LIMB_BASE;
++        } while (mantissa != 0);
++    } else {
++        limbs[used++] = 0;
++        for (unsigned i = 8; i != 0; --i) {
++            unsigned shift = ((i - 1) % 4) * 16;
++            uint64_t word = i > 4 ? high : mantissa;
++            fp_multiply(limbs, &used, UINT32_C(65536),
++                        (uint32_t)((word >> shift) & 65535));
++        }
++    }
+     unsigned scale = power < 0 ? (unsigned)-power : 0;
+     if (power < 0) {
+         unsigned k = scale;
+         while (k >= 12) {
+-            fp_multiply(limbs, &used, 244140625); /* 5^12 */
++            fp_multiply(limbs, &used, 244140625, 0); /* 5^12 */
+             k -= 12;
+         }
+         uint32_t tail = 1;
+@@ -153,13 +166,13 @@ static void fp_decimal_exact(struct fp_output *out, uint64_t mantissa, int power
+             tail *= 5;
+             --k;
+         }
+-        fp_multiply(limbs, &used, tail);
++        fp_multiply(limbs, &used, tail, 0);
+     } else {
+         while (power >= 29) {
+-            fp_multiply(limbs, &used, UINT32_C(1) << 29);
++            fp_multiply(limbs, &used, UINT32_C(1) << 29, 0);
+             power -= 29;
+         }
+-        fp_multiply(limbs, &used, UINT32_C(1) << power);
++        fp_multiply(limbs, &used, UINT32_C(1) << power, 0);
+     }
+ 
+     unsigned top = 1;
+@@ -213,12 +226,12 @@ static void fp_decimal_round(struct fp_output *out, int64_t keep)
+     fp_trim(out);
+ }
+ 
+-static void fp_decimal(struct fp_output *out, uint64_t mantissa, int power,
+-                       char conversion, int precision, int alternate)
++static void fp_decimal(struct fp_output *out, uint64_t high, uint64_t mantissa,
++                       int power, char conversion, int precision, int alternate)
+ {
+     int scientific = 0;
+     int64_t p = precision < 0 ? 6 : precision;
+-    fp_decimal_exact(out, mantissa, power);
++    fp_decimal_exact(out, high, mantissa, power);
+     if (conversion == 'f' || conversion == 'F') {
+         fp_decimal_round(out, out->point + p);
+     } else if (conversion == 'e' || conversion == 'E') {
+@@ -269,7 +282,100 @@ static void fp_prepare(struct fp_output *out, double value, char conversion,
+     if (conversion == 'a' || conversion == 'A')
+         fp_hex(out, mantissa, mantissa != 0 ? exponent : 0, precision);
+     else
+-        fp_decimal(out, mantissa, exponent - 52, conversion, precision, alternate);
++        fp_decimal(out, 0, mantissa, exponent - 52, conversion, precision, alternate);
++}
++
++static unsigned fp_extended_bit(uint64_t high, uint64_t low, int bit)
++{
++    if (bit < 0) return 0;
++    return (unsigned)((bit < 64 ? low >> bit : high >> (bit - 64)) & 1);
++}
++
++static void fp_extended_hex(struct fp_output *out, uint64_t high, uint64_t low,
++                            int fraction_bits, int exponent, int precision)
++{
++    const char *hex = out->uppercase ? "0123456789ABCDEF" : "0123456789abcdef";
++    const int full = (fraction_bits + 3) / 4;
++    unsigned chars[29];
++    chars[0] = fp_extended_bit(high, low, fraction_bits);
++    for (int i = 1; i <= full; ++i) {
++        chars[i] = 0;
++        for (int j = 0; j < 4; ++j)
++            chars[i] = 2 * chars[i] +
++                fp_extended_bit(high, low, fraction_bits - 4 * (i - 1) - 1 - j);
++    }
++    int keep = full;
++    if (precision >= 0 && precision < full) {
++        keep = precision;
++        int half = chars[keep + 1] < 8 ? -1 : chars[keep + 1] > 8;
++        int discarded = chars[keep + 1] != 0;
++        for (int i = keep + 2; i <= full; ++i)
++            if (chars[i] != 0) {
++                discarded = 1;
++                if (half == 0) half = 1;
++            }
++        if (discarded && fp_round_up(out->sign, half, (int)(chars[keep] & 1))) {
++            int i = keep;
++            while (chars[i] == 15) chars[i--] = 0;
++            ++chars[i];
++        }
++    }
++    for (int i = 0; i <= keep; ++i) out->digits[i] = hex[chars[i]];
++    out->length = keep + 1;
++    fp_trim(out);
++    out->point = 1;
++    out->fraction = precision < 0 ? (size_t)(out->length - 1) : (size_t)precision;
++    out->hex = 1;
++    fp_exponent(out, exponent, out->uppercase ? 'P' : 'p', 1);
++}
++
++static void fp_prepare_extended(struct fp_output *out, long double value,
++                                char conversion, int precision, int alternate,
++                                int plus, int blank)
++{
++    _Static_assert(__BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__ &&
++                   sizeof(long double) == 16 && __LDBL_MAX_EXP__ == 16384,
++                   "expected a bundled long double ABI");
++    uint64_t high = 0, low;
++    unsigned se;
++    int fraction_bits;
++    memcpy(&low, &value, sizeof(low));
++#if defined(__x86_64__)
++    _Static_assert(__LDBL_MANT_DIG__ == 64, "expected padded x87 extended");
++    uint16_t sign_exponent;
++    memcpy(&sign_exponent, (const unsigned char *)&value + 8, sizeof(sign_exponent));
++    se = sign_exponent;
++    fraction_bits = 63;
++#else
++    _Static_assert(__LDBL_MANT_DIG__ == 113, "expected IEEE binary128");
++    memcpy(&high, (const unsigned char *)&value + 8, sizeof(high));
++    se = (unsigned)(high >> 48);
++    high &= (UINT64_C(1) << 48) - 1;
++    fraction_bits = 112;
++#endif
++    const int raw = (int)(se & 0x7fff);
++    out->sign = se >> 15 ? '-' : plus ? '+' : blank ? ' ' : '\0';
++    out->uppercase = conversion == 'A' || conversion == 'E' ||
++                     conversion == 'F' || conversion == 'G';
++    if (raw == 0x7fff) {
++#if defined(__x86_64__)
++        low &= (UINT64_C(1) << 63) - 1; /* exclude the explicit integer bit */
++#endif
++        const char *name = (high || low) ? (out->uppercase ? "NAN" : "nan")
++                                         : (out->uppercase ? "INF" : "inf");
++        memcpy(out->digits, name, 3);
++        out->length = out->point = 3;
++        out->special = 1;
++        return;
++    }
++#if !defined(__x86_64__)
++    if (raw != 0) high |= UINT64_C(1) << 48;
++#endif
++    int exponent = (raw != 0 ? raw : 1) - 16383;
++    if (conversion == 'a' || conversion == 'A')
++        fp_extended_hex(out, high, low, fraction_bits, (high || low) ? exponent : 0, precision);
++    else
++        fp_decimal(out, high, low, exponent - fraction_bits, conversion, precision, alternate);
+ }
+ 
+ #endif
+diff --git a/cornerstone/Cephyr/stdlib/src/printf_sink.h b/cornerstone/Cephyr/stdlib/src/printf_sink.h
+index 7fd120dd0..2eda6aa04 100644
+--- a/cornerstone/Cephyr/stdlib/src/printf_sink.h
++++ b/cornerstone/Cephyr/stdlib/src/printf_sink.h
+@@ -16,4 +16,8 @@ int __cephyr_printf_float(const struct fp_sink *sink, double value, char convers
+                           int alternate, int plus, int blank, int left, int zero,
+                           int width, int precision);
+ 
++int __cephyr_printf_extended(const struct fp_sink *sink, long double value,
++                             char conversion, int alternate, int plus, int blank,
++                             int left, int zero, int width, int precision);
++
+ #endif
+diff --git a/cornerstone/Cephyr/stdlib/src/stdio.c b/cornerstone/Cephyr/stdlib/src/stdio.c
+index 04b42e7d8..f7349d62a 100644
+--- a/cornerstone/Cephyr/stdlib/src/stdio.c
++++ b/cornerstone/Cephyr/stdlib/src/stdio.c
+@@ -320,42 +320,57 @@ static int emit_float_digits(const struct fp_sink *sink,
+     return sink->repeat(sink->context, '0', count);
+ }
+ 
+-int __cephyr_printf_float(const struct fp_sink *sink, double value, char conversion,
+-                          int alternate, int plus, int blank, int left, int zero,
+-                          int width, int precision)
++static int emit_prepared_float(const struct fp_sink *sink, struct fp_output *prepared,
++                               int alternate, int left, int zero, int width)
+ {
+-    struct fp_output out = {0};
+-    fp_prepare(&out, value, conversion, precision, alternate, plus, blank);
+-
+-    size_t whole = out.point > 0 ? (size_t)out.point : 1;
+-    int point = !out.special && (alternate || out.fraction != 0);
+-    size_t total = (out.sign != '\0') + (out.hex ? 2 : 0) + whole +
+-                   point + out.fraction + out.exponent_length;
++    size_t whole = prepared->point > 0 ? (size_t)prepared->point : 1;
++    int point = !prepared->special && (alternate || prepared->fraction != 0);
++    size_t total = (prepared->sign != '\0') + (prepared->hex ? 2 : 0) + whole +
++                   point + prepared->fraction + prepared->exponent_length;
+     size_t padding = field_padding(total, width);
+     void *ctx = sink->context;
+-    int zero_pad = zero && !left && !out.special;
++    int zero_pad = zero && !left && !prepared->special;
+     if (sink->reserve(ctx, total + padding) < 0 ||
+         (!left && !zero_pad && sink->repeat(ctx, ' ', padding) < 0) ||
+-        (out.sign && sink->write(ctx, &out.sign, 1) < 0) ||
+-        (out.hex && sink->write(ctx, out.uppercase ? "0X" : "0x", 2) < 0) ||
++        (prepared->sign && sink->write(ctx, &prepared->sign, 1) < 0) ||
++        (prepared->hex && sink->write(ctx, prepared->uppercase ? "0X" : "0x", 2) < 0) ||
+         (zero_pad && sink->repeat(ctx, '0', padding) < 0))
+         return -1;
+ 
+-    int status = out.point <= 0 ? sink->write(ctx, "0", 1)
+-                                : emit_float_digits(sink, &out, 0, whole);
++    int status = prepared->point <= 0 ? sink->write(ctx, "0", 1)
++                                : emit_float_digits(sink, prepared, 0, whole);
+     if (status < 0 || (point && sink->write(ctx, ".", 1) < 0) ||
+-        emit_float_digits(sink, &out, out.point, out.fraction) < 0 ||
+-        (out.exponent_length && sink->write(ctx, out.exponent, out.exponent_length) < 0))
++        emit_float_digits(sink, prepared, prepared->point, prepared->fraction) < 0 ||
++        (prepared->exponent_length && sink->write(ctx, prepared->exponent, prepared->exponent_length) < 0))
+         return -1;
+     return left ? sink->repeat(ctx, ' ', padding) : 0;
+ }
+ 
++int __cephyr_printf_float(const struct fp_sink *sink, double value, char conversion,
++                          int alternate, int plus, int blank, int left, int zero,
++                          int width, int precision)
++{
++    struct fp_output out = {0};
++    fp_prepare(&out, value, conversion, precision, alternate, plus, blank);
++    return emit_prepared_float(sink, &out, alternate, left, zero, width);
++}
++
++int __cephyr_printf_extended(const struct fp_sink *sink, long double value,
++                             char conversion, int alternate, int plus, int blank,
++                             int left, int zero, int width, int precision)
++{
++    struct fp_output out = {0};
++    fp_prepare_extended(&out, value, conversion, precision, alternate, plus, blank);
++    return emit_prepared_float(sink, &out, alternate, left, zero, width);
++}
++
+ enum length_modifier {
+     LENGTH_DEFAULT,
+     LENGTH_HH,
+     LENGTH_H,
+     LENGTH_L,
+     LENGTH_LL,
++    LENGTH_BIG_L,
+     LENGTH_J,
+     LENGTH_Z,
+     LENGTH_T
+@@ -509,6 +524,9 @@ static int format_to_sink(struct output_sink *sink, const char *format,
+                 ++format;
+                 length = LENGTH_LL;
+             }
++        } else if (*format == 'L') {
++            ++format;
++            length = LENGTH_BIG_L;
+         } else if (*format == 'j') {
+             ++format;
+             length = LENGTH_J;
+@@ -523,6 +541,12 @@ static int format_to_sink(struct output_sink *sink, const char *format,
+         conversion = *format;
+         if (conversion != '\0')
+             ++format;
++        const int is_float = conversion != '\0' && strchr("aAeEfFgG", conversion) != NULL;
++        if (length == LENGTH_BIG_L && !is_float) {
++            sink->failed = 1;
++            errno = EINVAL;
++            break;
++        }
+         if (conversion == 'd' || conversion == 'i') {
+             long long value = read_signed(&args, length);
+             emit_integer(sink, signed_magnitude(value), value < 0, 10, 0, 0,
+@@ -535,15 +559,15 @@ static int format_to_sink(struct output_sink *sink, const char *format,
+             emit_integer(sink, read_unsigned(&args, length), 0, base,
+                          conversion == 'X', alternate, 0, 0, left, zero,
+                          width, precision);
+-        } else if ((length == LENGTH_DEFAULT || length == LENGTH_L) &&
+-                   (conversion == 'a' || conversion == 'A' ||
+-                    conversion == 'e' || conversion == 'E' ||
+-                    conversion == 'f' || conversion == 'F' ||
+-                    conversion == 'g' || conversion == 'G')) {
+-            /* l is a no-op for these conversions; L remains unsupported. */
++        } else if (is_float &&
++                   (length == LENGTH_DEFAULT || length == LENGTH_L || length == LENGTH_BIG_L)) {
+             struct fp_sink fp = {sink, fp_byte_reserve, fp_byte_write, fp_byte_repeat};
+-            __cephyr_printf_float(&fp, va_arg(args, double), conversion, alternate,
+-                                  plus, blank, left, zero, width, precision);
++            if (length == LENGTH_BIG_L)
++                __cephyr_printf_extended(&fp, va_arg(args, long double), conversion, alternate,
++                                         plus, blank, left, zero, width, precision);
++            else
++                __cephyr_printf_float(&fp, va_arg(args, double), conversion, alternate,
++                                      plus, blank, left, zero, width, precision);
+         } else if (conversion == 'p' && length == LENGTH_DEFAULT) {
+             uintptr_t pointer = (uintptr_t)va_arg(args, void *);
+             emit_integer(sink, pointer, 0, 16, 0, 2, 0, 0, left, zero, width,
+diff --git a/cornerstone/Cephyr/stdlib/src/wideprintf.c b/cornerstone/Cephyr/stdlib/src/wideprintf.c
+index f953f2f66..4bef19072 100644
+--- a/cornerstone/Cephyr/stdlib/src/wideprintf.c
++++ b/cornerstone/Cephyr/stdlib/src/wideprintf.c
+@@ -328,8 +328,13 @@ width:;
+         break;
+     case L'a': case L'A': case L'e': case L'E':
+     case L'f': case L'F': case L'g': case L'G':
+-        if (length == BIG_L)
+-            return fail(ENOSYS);
++        if (length == BIG_L) {
++            struct fp_sink fp = {sink, fp_wide_reserve, fp_wide_write, fp_wide_repeat};
++            return __cephyr_printf_extended(&fp, va_arg(*args, long double), (char)*format,
++                                            field.flags & ALT, field.flags & PLUS,
++                                            field.flags & SPACE, field.flags & LEFT,
++                                            field.flags & ZERO, field.width, field.precision);
++        }
+         if (length == DEFAULT || length == L) {
+             struct fp_sink fp = {sink, fp_wide_reserve, fp_wide_write, fp_wide_repeat};
+             return __cephyr_printf_float(&fp, va_arg(*args, double), (char)*format,
+diff --git a/cornerstone/Cephyr/stdlib/tests/printf-float-cephyr.c b/cornerstone/Cephyr/stdlib/tests/printf-float-cephyr.c
+index 5cc6bb594..0e677b6f8 100644
+--- a/cornerstone/Cephyr/stdlib/tests/printf-float-cephyr.c
++++ b/cornerstone/Cephyr/stdlib/tests/printf-float-cephyr.c
+@@ -134,8 +134,8 @@ int main(void)
+     if (!check_vsnprintf("0x1.8p+0|1.25", "%a|%.2f", 1.5, 1.25))
+         return 7;
+     errno = 0;
+-    if (snprintf(text, sizeof text, "pre%Lf", 1.0L) >= 0 ||
+-        errno != EINVAL || strcmp(text, "pre") != 0)
++    if (snprintf(text, sizeof text, "pre%Lf", 1.0L) != 11 ||
++        errno != 0 || strcmp(text, "pre1.000000") != 0)
+         return 7;
+ #endif
+ 
+diff --git a/cornerstone/Cephyr/stdlib/tests/printf-long-double.c b/cornerstone/Cephyr/stdlib/tests/printf-long-double.c
+new file mode 100644
+index 000000000..b49900369
+--- /dev/null
++++ b/cornerstone/Cephyr/stdlib/tests/printf-long-double.c
+@@ -0,0 +1,46 @@
++/* C11 7.21.6.1 and 7.29.2.1: long double formatted output.
++   Run against the bundled runtime using an ABI-compatible external compiler. */
++#include <assert.h>
++#include <fenv.h>
++#include <float.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <wchar.h>
++
++static void roundtrip(long double value)
++{
++    char text[128], *end;
++    assert(snprintf(text, sizeof text, "%.*Le", LDBL_DECIMAL_DIG - 1, value) > 0);
++    assert(strtold(text, &end) == value && *end == '\0');
++    assert(snprintf(text, sizeof text, "%La", value) > 0);
++    assert(strtold(text, &end) == value && *end == '\0');
++}
++
++int main(void)
++{
++    char text[128];
++    wchar_t wide[128];
++    roundtrip(1.0L + LDBL_EPSILON);
++    roundtrip(LDBL_MIN);
++    roundtrip(LDBL_TRUE_MIN);
++    roundtrip(-LDBL_MAX);
++
++    const char *mixed = "%d|%#.1La|%.1LF|%g|%d";
++    assert(snprintf(text, sizeof text, mixed, 17, 1.5L, 2.25L, 3.5, 23) == 22);
++    assert(strcmp(text, "17|0x1.8p+0|2.2|3.5|23") == 0);
++    assert(swprintf(wide, 128, L"%.3Lg/%+LE", 1.25L, 2.0L) == 18);
++    assert(wcscmp(wide, L"1.25/+2.000000E+00") == 0);
++    assert(snprintf(text, sizeof text, "%La|%LF|%LG",
++                    -0.0L, __builtin_huge_vall(), __builtin_nanl("")) == 15);
++    assert(strcmp(text, "-0x0p+0|INF|NAN") == 0);
++    assert(snprintf(text, 4, "%Lf", 1.0L) == 8 && strcmp(text, "1.0") == 0);
++
++    if (fesetround(FE_UPWARD) == 0) {
++        assert(snprintf(text, sizeof text, "%.1Lf", 2.25L) == 3 && strcmp(text, "2.3") == 0);
++        assert(snprintf(text, sizeof text, "%.0La", 1.25L) == 6 && strcmp(text, "0x2p+0") == 0);
++        assert(swprintf(wide, 128, L"%.1Lf", -2.25L) == 4 && wcscmp(wide, L"-2.2") == 0);
++        assert(fesetround(FE_TONEAREST) == 0);
++    }
++    return 0;
++}
+diff --git a/cornerstone/Cephyr/stdlib/tests/run.sh b/cornerstone/Cephyr/stdlib/tests/run.sh
+index da952949e..ed0454efe 100644
+--- a/cornerstone/Cephyr/stdlib/tests/run.sh
++++ b/cornerstone/Cephyr/stdlib/tests/run.sh
+@@ -23,7 +23,7 @@ for arch in x86_64 aarch64 riscv64; do
+     CEPHYR_LIBC_TARGET="$target" CEPHYR_LIBC_TARGET_FLAGS="$*" \
+         "$root/build.sh" "$output"
+ 
+-    for source in smoke io files general time multibyte nonlocal scanf wide-scanf wide-stream wide-string wide-printf-cephyr variadic-cephyr signals-cephyr system-failures strtofp-cephyr strtold printf-float-cephyr fenv-cephyr; do
++    for source in smoke io files general time multibyte nonlocal scanf wide-scanf wide-stream wide-string wide-printf-cephyr variadic-cephyr signals-cephyr system-failures strtofp-cephyr strtold printf-float-cephyr printf-long-double fenv-cephyr; do
+         "$CC" "$@" -std=c11 -O2 -Wall -Wextra -Werror \
+             -ffreestanding -fno-builtin -fno-stack-protector -nostdinc \
+             -I "$root/include" -c "$root/tests/$source.c" -o "$output/test-$source.o"
+@@ -68,6 +68,7 @@ for arch in x86_64 aarch64 riscv64; do
+     run "$output/test-strtofp-cephyr"
+     run "$output/test-strtold"
+     run "$output/test-printf-float-cephyr"
++    run "$output/test-printf-long-double"
+     run "$output/test-fenv-cephyr"
+     if [ "$arch" != riscv64 ]; then
+         run "$output/test-fenv-cephyr" xr
+diff --git a/cornerstone/Cephyr/stdlib/tests/wide-printf-cephyr.c b/cornerstone/Cephyr/stdlib/tests/wide-printf-cephyr.c
+index f8a614f05..1a1b6ad2e 100644
+--- a/cornerstone/Cephyr/stdlib/tests/wide-printf-cephyr.c
++++ b/cornerstone/Cephyr/stdlib/tests/wide-printf-cephyr.c
+@@ -113,7 +113,7 @@ int main(void)
+                    42, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, promoted, 9) == 24);
+     CHECK(wcscmp(buffer, L"42 1 2 3 4 5 6 7 8 1.5 9") == 0);
+ #ifndef __CEPHYR__
+-    CHECK(swprintf(buffer, 80, L"%La", 1.0L) < 0 && errno == ENOSYS);
++    CHECK(swprintf(buffer, 80, L"%La", 1.0L) == 6 && wcscmp(buffer, L"0x1p+0") == 0);
+ #endif
+ 
+     FILE *file = tmpfile();

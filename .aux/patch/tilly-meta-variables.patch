@@ -1,0 +1,969 @@
+diff --git a/commissary/tilly/CMakeLists.txt b/commissary/tilly/CMakeLists.txt
+index b9985cd60bac73c612d9b792e838955c6693a348..2004bc4fa831cbed6e4e1de0bb4034fd9b5b39d9 100644
+--- a/commissary/tilly/CMakeLists.txt
++++ b/commissary/tilly/CMakeLists.txt
+@@ -20,3 +20,3 @@ add_custom_command(OUTPUT engine_source.cpp
+ add_executable(tilly
+-  src/main.cpp src/manifest.cpp src/system.cpp src/web.cpp src/kernels.c
++  src/main.cpp src/manifest.cpp src/system.cpp src/web.cpp src/kernels.c src/meta.cpp
+   src/sdk/value.cpp src/sdk/diagnostics.cpp src/sdk/environ.cpp
+@@ -66,2 +66,3 @@ if(BUILD_TESTING)
+   if(Python3_Interpreter_FOUND)
++    add_test(NAME tilly_meta COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/meta.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
+     add_test(NAME tilly_web COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web.py" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
+diff --git a/commissary/tilly/Makefile b/commissary/tilly/Makefile
+index 5f3ad660b6fcb72cd208b39befaa66fd15b5f65e..e651e468bb955472f6eb9a71a76a6fadc762da7a 100644
+--- a/commissary/tilly/Makefile
++++ b/commissary/tilly/Makefile
+@@ -34,3 +34,3 @@ $(BUILD)/engine_source.o: src/engine.lua src/embed.pl
+ 	$(CXX) $(CXXFLAGS) -c $(BUILD)/engine_source.cpp -o $@
+-$(BUILD)/sdk-%.o: src/sdk/%.cpp src/sdk/internal.hpp src/sdk/host.hpp $(BUILD)/TillyAST.h
++$(BUILD)/sdk-%.o: src/sdk/%.cpp src/sdk/internal.hpp src/sdk/host.hpp src/meta.hpp $(BUILD)/TillyAST.h
+ 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 -c $< -o $@
+@@ -38,6 +38,8 @@ $(BUILD)/main.o: src/main.cpp src/manifest.hpp $(BUILD)/TillyAST.h $(BUILD)/prel
+ 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 -include $(BUILD)/preludes.h -c src/main.cpp -o $@
+-$(BUILD)/manifest.o: src/manifest.cpp src/manifest.hpp $(BUILD)/TillyAST.h
++$(BUILD)/manifest.o: src/manifest.cpp src/manifest.hpp src/meta_syntax.hpp $(BUILD)/TillyAST.h
+ 	$(CXX) $(CXXFLAGS) $(INC) -I$(STONE)/third_party/valijson/include -I$(STONE)/third_party/libshell/third_party/taskflow/3rd-party -std=c++20 -c src/manifest.cpp -o $@
+-$(BUILD)/system.o: src/system.cpp src/system.hpp $(BUILD)/TillyAST.h
++$(BUILD)/system.o: src/system.cpp src/system.hpp src/meta.hpp $(BUILD)/TillyAST.h
+ 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 -c src/system.cpp -o $@
++$(BUILD)/meta.o: src/meta.cpp src/meta.hpp $(BUILD)/TillyAST.h
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -I$(STONE)/third_party/libshell/third_party/taskflow/3rd-party -std=c++20 -c $< -o $@
+ $(BUILD)/web.o: src/web.cpp src/web.hpp $(BUILD)/TillyAST.h
+@@ -53,4 +55,9 @@ $(BUILD)/tilly-kernels.sexp: src/kernel_manifest.c
+ 	fi
+-$(BUILD)/tilly: $(BUILD)/main.o $(BUILD)/manifest.o $(BUILD)/system.o $(BUILD)/web.o $(BUILD)/parser.o $(BUILD)/ast.o $(BUILD)/bundle.o $(BUILD)/engine_source.o $(BUILD)/kernels.o $(BUILD)/sdk-value.o $(BUILD)/sdk-diagnostics.o $(BUILD)/sdk-environ.o $(BUILD)/sdk-directive.o $(BUILD)/sdk-frontend.o $(BUILD)/sdk-loader.o $(BUILD)/sdk-intrin.o $(BUILD)/sdk-kernel.o $(BUILD)/sdk-ffi.o $(BUILD)/sdk-executor.o $(BUILD)/sdk-host.o $(BUILD)/sdk-sdk.o
+-	$(CXX) $(LDFLAGS) -o $@ $(BUILD)/main.o $(BUILD)/manifest.o $(BUILD)/system.o $(BUILD)/web.o $(BUILD)/parser.o $(BUILD)/ast.o $(BUILD)/bundle.o $(BUILD)/engine_source.o $(BUILD)/kernels.o $(BUILD)/sdk-value.o $(BUILD)/sdk-diagnostics.o $(BUILD)/sdk-environ.o $(BUILD)/sdk-directive.o $(BUILD)/sdk-frontend.o $(BUILD)/sdk-loader.o $(BUILD)/sdk-intrin.o $(BUILD)/sdk-kernel.o $(BUILD)/sdk-ffi.o $(BUILD)/sdk-executor.o $(BUILD)/sdk-host.o $(BUILD)/sdk-sdk.o $(LDLIBS) -ldl
++$(BUILD)/tilly: $(BUILD)/main.o $(BUILD)/manifest.o $(BUILD)/system.o $(BUILD)/web.o $(BUILD)/meta.o $(BUILD)/parser.o $(BUILD)/ast.o $(BUILD)/bundle.o $(BUILD)/engine_source.o $(BUILD)/kernels.o $(BUILD)/sdk-value.o $(BUILD)/sdk-diagnostics.o $(BUILD)/sdk-environ.o $(BUILD)/sdk-directive.o $(BUILD)/sdk-frontend.o $(BUILD)/sdk-loader.o $(BUILD)/sdk-intrin.o $(BUILD)/sdk-kernel.o $(BUILD)/sdk-ffi.o $(BUILD)/sdk-executor.o $(BUILD)/sdk-host.o $(BUILD)/sdk-sdk.o
++	$(CXX) $(LDFLAGS) -o $@ $(BUILD)/main.o $(BUILD)/manifest.o $(BUILD)/system.o $(BUILD)/web.o $(BUILD)/meta.o $(BUILD)/parser.o $(BUILD)/ast.o $(BUILD)/bundle.o $(BUILD)/engine_source.o $(BUILD)/kernels.o $(BUILD)/sdk-value.o $(BUILD)/sdk-diagnostics.o $(BUILD)/sdk-environ.o $(BUILD)/sdk-directive.o $(BUILD)/sdk-frontend.o $(BUILD)/sdk-loader.o $(BUILD)/sdk-intrin.o $(BUILD)/sdk-kernel.o $(BUILD)/sdk-ffi.o $(BUILD)/sdk-executor.o $(BUILD)/sdk-host.o $(BUILD)/sdk-sdk.o $(LDLIBS) -ldl
++.PHONY: test-meta
++test: test-meta
++test-meta: $(BUILD)/tilly
++	sh tests/meta.sh $(BUILD)/tilly .
++
+ sync-kernels:
+diff --git a/commissary/tilly/README.md b/commissary/tilly/README.md
+index b347e891d780cc4d1161a5407ed87bca7f2746cc..e6f2e1c468325c1e99b65f0e02e5ce20fc45f957 100644
+--- a/commissary/tilly/README.md
++++ b/commissary/tilly/README.md
+@@ -272,2 +272,64 @@ support can be enabled. See `examples/Manifest.tly` and `examples/Package.tly`.
+ 
++## Meta-variable directives
++
++```text
++%{$Foo=bar}
++%{$Output=`printf '%s\n' from-stdout`}
++%{$Other=`printf '%s\n' from-fd >&6`, sink=FD[6]}
++%{$Saved=`printf '%s\n' from-file > report.txt`, sink=Path[report.txt]}
++
++G:Declare(Program, type: CLI, specs: YAML)
++{
++  $schema: "CLISpecs.schema.json@v1"
++  name: "MetaExample"
++};
++Meta:Foo;
++```
++
++`%{$Name=value}` defines a run-local String, read with the expression
++`Meta:Name`. Names are case-sensitive; duplicates and built-in redefinitions
++are errors. Declarations must be top-level. Put them before `G:Declare` for
++readability; declarations placed later still initialize in source order before
++any normal statement runs. Unquoted literal values have their outer
++whitespace trimmed. Quote a literal to preserve it or to include braces. Use
++`Meta:Name` as a form, for example nested in `Proc:Return`, not as textual
++interpolation in a shell fragment or an argument.
++
++Backtick-delimited fragments run under `/bin/sh -c`, with no input, during
++`run` and `daemon` startup only. `check` and `inspect` validate the declarations
++but never launch a fragment. A backslash can protect an embedded backtick from
++the Tilly delimiter. Use foreground fragments in trusted Tilly programs:
++commands run with the launcher's permissions and working directory.
++
++- Default or `sink=STDOUT`: capture child descriptor 1.
++- `sink=FD[n]`: connect the child's descriptor `n` (1–255) to capture.
++  POSIX shell redirection to descriptor 6 is `>&6`. The available descriptor
++  syntax for larger numbers depends on the shell.
++- `sink=Path[p]`: read the named regular file after the fragment runs; the
++  fragment is responsible for writing it. Relative paths resolve from `PWD`.
++  This does not redirect child output or remove the file.
++
++Uncaptured child output keeps its inherited destination. Captured bytes are
++bounded by the SDK value budget, with trailing LF bytes removed. A nonzero
++command exit is recorded rather than treated as a Tilly error; launch or
++capture errors fail the run.
++
++| Built-in | Value |
++| --- | --- |
++| `OS`, `Arch` | `uname` system and machine names |
++| `UID`, `GID` | Real process user and group IDs |
++| `UUID` | One UUID v4 per run, generated on first read |
++| `ExitStat` | Last meta fragment, `G:Exec`, or `G:System` status; initially 0; signals use 128 + signal |
++| `PWD`, `Home`, `Shell` | Working directory, `HOME` (empty if unset), and the meta shell `/bin/sh` |
++| `ARGV`, `ARGC` | JSON array and count of procedure inputs, excluding the launcher, source path, and procedure selector |
++| `ARGV(index: 1)` | One input by 1-based index |
++| `Env`, `Env(name: "HOME")` | Environment as a JSON object, or one value (empty if unset); prefer named reads to avoid printing secrets |
++| `CPUID` | x86 CPUID leaf 1 EAX signature, or -1 if unavailable |
++| `FD` | Tilly CLI output descriptor: 1 for run, 2 for daemon; arbitrary SDK output sinks need not be descriptors |
++| `FileName`, `DirName` | Basename and lexical directory of the Tilly source, not a procedure input |
++| `Time` | Current Unix time in seconds |
++
++All built-ins in the table are under the reserved `Meta` namespace, such as
++`Meta:Time`. See `examples/MetaVariables.tly` for a runnable example.
++
+ ## Imports, preludes and types
+diff --git a/commissary/tilly/Tilly.g b/commissary/tilly/Tilly.g
+index 07e031c29d378cc96cc93516b8f793e33be6d87f..9b83441efebd75b4fd6c56abd68b9f06240be5a4 100644
+--- a/commissary/tilly/Tilly.g
++++ b/commissary/tilly/Tilly.g
+@@ -8,2 +8,3 @@ static char *keep(char *);
+ static tilly_ast_form_t make(char *, char *, char *, Forms *, size_t);
++static tilly_ast_form_t make_meta(char *, size_t);
+ %}
+@@ -17,2 +18,3 @@ form: node ';' { $$ = $1; } | node { $$ = $1; };
+ node: /([A-Za-z_][A-Za-z_0-9]*:(Literal|Regex|Until|Eval|System|Exec|SystemCall|LoadLib)|SExpr:(Parse|Render))/ args /\{[^{}]*\}/ { glr_skip(&save); $$ = make(keep($1),$2,$3,NULL,(size_t)(save.s-save.begin)); }
++    | /%\{([^}\`"']|\\.|`([^`\\]|\\.)*`|"([^"\\]|\\.)*"|'([^'\\]|\\.)*')*\}/ { glr_skip(&save); $$ = make_meta($1,(size_t)(save.s-save.begin)); }
+     | head args '{' forms '}' { glr_skip(&save); $$ = make($1,$2,NULL,$4,(size_t)(save.s-save.begin)); }
+@@ -56,2 +58,8 @@ static tilly_ast_form_t make(char *head,char *args,char *payload,Forms *children
+ }
++static tilly_ast_form_t make_meta(char *token, size_t offset) {
++    tilly_ast_form_t form = tilly_ast_Form(arena, tilly_ast_identifier(arena,"%meta"),
++      inside(NULL), inside(token+1), items(NULL), offset);
++    aurocks_free(token);
++    return form;
++}
+ tilly_ast_program_t tilly_parse(const char *text,tilly_ast_arena *owner,size_t *offset) {
+diff --git a/commissary/tilly/examples/MetaVariables.tly b/commissary/tilly/examples/MetaVariables.tly
+new file mode 100644
+index 0000000000000000000000000000000000000000..2e10d5563a86227f395db2d15132534ccf6245d1
+--- /dev/null
++++ b/commissary/tilly/examples/MetaVariables.tly
+@@ -0,0 +1,18 @@
++%{$Foo=bar}
++%{$Output=`printf '%s\n' from-stdout`}
++%{$Other=`printf '%s\n' from-fd >&6`, sink=FD[6]}
++
++G:Declare(Program, type: CLI, specs: YAML)
++{
++  $schema: "CLISpecs.schema.json@v1"
++  name: "MetaVariables"
++};
++
++Meta:Foo;
++Meta:Output;
++Meta:Other;
++
++Proc:Define(name: read_os) {
++  Proc:Returns(type: String);
++  Proc:Return { Meta:OS; };
++};
+diff --git a/commissary/tilly/src/engine.lua b/commissary/tilly/src/engine.lua
+index 14c29b34ab2a84216eb0e86fb13b00f31ac75359..8ce244e2352eab3415c4af8a306886ec19d3edcf 100644
+--- a/commissary/tilly/src/engine.lua
++++ b/commissary/tilly/src/engine.lua
+@@ -41,3 +41,4 @@ local forms = {}
+ for i = 0, tilly_form_count() - 1 do
+-  forms[#forms + 1] = read_form(tilly_form_root(i))
++  local form = read_form(tilly_form_root(i))
++  if form.head ~= "%meta" then forms[#forms + 1] = form end
+ end
+@@ -47,2 +48,5 @@ local aliases = {}
+ local packs = {}
++local meta = {}
++local meta_ops = tilly_meta_names()
++for op in meta_ops:gmatch("[^,]+") do meta[op] = true end
+ local defaults = {
+@@ -62,2 +66,3 @@ end
+ local function bind_alias(name, path)
++  assert(name ~= "Meta", "Meta is a reserved directive namespace")
+   local module = modules[path]
+@@ -115,2 +120,23 @@ local function resolve(form)
+   local ns, op = form.head:match("^([%w_]+):([%w_]+)$")
++  if ns == "Meta" then
++    assert(meta[op] and tilly_directive_present(ns, op),
++           "unknown meta variable " .. form.head .. " at byte " .. form.offset)
++    assert(#form.kids == 0 and form.raw == "", form.head .. " takes no body")
++    local args = arguments(form.args)
++    local option
++    for name, value in pairs(args) do
++      if op == "Env" and name == "name" then
++        assert(type(value) == "string" and value ~= "", "Meta:Env expects a nonempty name")
++      elseif op == "ARGV" and name == "index" then
++        assert(type(value) == "number" and value >= 1 and value % 1 == 0,
++               "Meta:ARGV expects a positive integer index")
++      else
++        error("unknown argument " .. name .. " on " .. form.head)
++      end
++      option = value
++    end
++    form.module, form.op, form.a = meta, op, args
++    form.evaluate = function() return tilly_meta_value(op, option) end
++    return
++  end
+   assert(aliases[ns], "unimported namespace " .. tostring(ns) .. " at byte " .. form.offset)
+@@ -346,2 +372,3 @@ if proc then procedure = assert(procedures[proc], "unknown procedure " .. proc)
+ local globals = {}
++tilly_meta_start()
+ for _, statement in ipairs(statements) do
+diff --git a/commissary/tilly/src/manifest.cpp b/commissary/tilly/src/manifest.cpp
+index 75dbf3e0bd0c062774a6846407d031bbfd5f5b27..7f93060aa0822e416264567873676dad71d3dd66 100644
+--- a/commissary/tilly/src/manifest.cpp
++++ b/commissary/tilly/src/manifest.cpp
+@@ -1,2 +1,4 @@
+ #include "manifest.hpp"
++#include "meta_syntax.hpp"
++#include <cctype>
+ #include "mulib-yaml.h"
+@@ -14,5 +16,21 @@ std::string extract_manifest(std::string& source) {
+     static const std::regex prefix(R"(^([[:space:]]|--[^\n]*\n|#[^\n]*\n)*G:Declare\s*\(\s*Program\b[^)]*\)\s*\{)");
++    size_t position = 0;
++    for (;;) {
++        while (position < source.size() && std::isspace(static_cast<unsigned char>(source[position])))
++            ++position;
++        if (source.compare(position, 2, "--") == 0 || source.compare(position, 1, "#") == 0) {
++            const auto nl = source.find('\n', position);
++            if (nl == source.npos) return {};
++            position = nl + 1;
++        } else if (source.compare(position, 2, "%{") == 0) {
++            position = tilly_meta::directive_end(source, position);
++            if (position == source.npos) throw std::runtime_error("unterminated meta directive");
++            while (position < source.size() && std::isspace(static_cast<unsigned char>(source[position])))
++                ++position;
++            if (position < source.size() && source[position] == ';') ++position;
++        } else break;
++    }
+     std::smatch m;
+-    if (!std::regex_search(source,m,prefix)) return {};
+-    size_t start=m.length();
++    if (!std::regex_search(source.cbegin() + position, source.cend(), m, prefix)) return {};
++    size_t start=position+m.length();
+     unsigned depth=1;
+diff --git a/commissary/tilly/src/meta.cpp b/commissary/tilly/src/meta.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..c4ea830c955043110cc61c0d6dda278a7385f101
+--- /dev/null
++++ b/commissary/tilly/src/meta.cpp
+@@ -0,0 +1,390 @@
++#include "meta.hpp"
++
++#include <algorithm>
++#include <array>
++#include <cerrno>
++#include <charconv>
++#include <cstdlib>
++#include <ctime>
++#include <filesystem>
++#include <fcntl.h>
++#include <nlohmann/json.hpp>
++#include <signal.h>
++#include <spawn.h>
++#include <stdexcept>
++#include <string_view>
++#include <sys/stat.h>
++#include <sys/utsname.h>
++#include <sys/wait.h>
++#include <system_error>
++#include <unistd.h>
++#if defined(__i386__) || defined(__x86_64__)
++#include <cpuid.h>
++#endif
++
++extern char **environ;
++
++namespace tilly_meta {
++namespace {
++using ccamr::Value;
++using View = std::string_view;
++using Json = nlohmann::json;
++
++constexpr std::array<View, 17> builtins = {
++    "OS", "Arch", "UID", "GID", "UUID", "ExitStat", "PWD", "ARGV", "ARGC",
++    "Env", "Shell", "Home", "CPUID", "FD", "FileName", "DirName", "Time",
++};
++constexpr const char *shell_path = "/bin/sh";
++constexpr size_t max_definitions = 256;
++constexpr size_t max_script = 64 * 1024;
++thread_local State *active_state = nullptr;
++
++View trimmed(View value) {
++    constexpr View whitespace = " \t\r\n\v\f";
++    const auto first = value.find_first_not_of(whitespace);
++    return first == View::npos ? View{} : value.substr(first, value.find_last_not_of(whitespace) - first + 1);
++}
++
++bool initial(char c) {
++    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_';
++}
++
++bool name_char(char c) { return initial(c) || (c >= '0' && c <= '9'); }
++
++[[noreturn]] void reject(const char *why) { throw std::runtime_error(why); }
++
++[[noreturn]] void sysfail(const char *operation, int code = errno) {
++    throw std::system_error(code, std::generic_category(), operation);
++}
++
++std::string delimited(View &src, bool shell) {
++    const char delimiter = src.front();
++    std::string result;
++    for (size_t i = 1; i < src.size(); ++i) {
++        char c = src[i];
++        if (c == delimiter) {
++            src.remove_prefix(i + 1);
++            return result;
++        }
++        if (c == '\\' && i + 1 < src.size()) {
++            const char next = src[++i];
++            if (next != delimiter && (shell || next != '\\')) result.push_back(c);
++            c = next;
++        }
++        result.push_back(c);
++    }
++    reject("unterminated quoted meta value");
++}
++
++std::string literal(View input) {
++    input = trimmed(input);
++    if (!input.empty() && (input.front() == '"' || input.front() == '\'')) {
++        auto result = delimited(input, false);
++        if (!trimmed(input).empty()) reject("unexpected text after quoted meta value");
++        return result;
++    }
++    std::string result;
++    for (size_t i = 0; i < input.size(); ++i) {
++        if (input[i] == '\\' && i + 1 < input.size() &&
++            (input[i + 1] == '}' || input[i + 1] == '\\')) ++i;
++        result.push_back(input[i]);
++    }
++    return result;
++}
++
++class Fd {
++public:
++    explicit Fd(int fd = -1) : fd_(fd) {}
++    Fd(const Fd &) = delete;
++    Fd &operator=(const Fd &) = delete;
++    ~Fd() { reset(); }
++    int get() const { return fd_; }
++    void reset(int next = -1) {
++        if (fd_ >= 0) close(fd_);
++        fd_ = next;
++    }
++private:
++    int fd_;
++};
++
++void close_on_exec(int fd) {
++    if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) sysfail("meta capture fcntl");
++}
++
++class Actions {
++public:
++    Actions() { check(posix_spawn_file_actions_init(&actions)); }
++    ~Actions() { posix_spawn_file_actions_destroy(&actions); }
++    static void check(int code) { if (code) sysfail("meta capture spawn actions", code); }
++    posix_spawn_file_actions_t actions;
++};
++
++int wait_for(pid_t child) {
++    int status;
++    while (waitpid(child, &status, 0) == -1) if (errno != EINTR) sysfail("meta waitpid");
++    if (WIFEXITED(status)) return WEXITSTATUS(status);
++    if (WIFSIGNALED(status)) return 128 + WTERMSIG(status);
++    reject("unexpected meta shell status");
++}
++
++std::string read_bounded(int fd, size_t limit) {
++    std::string result;
++    std::array<char, 8192> buffer;
++    for (;;) {
++        const auto count = read(fd, buffer.data(), buffer.size());
++        if (count < 0) {
++            if (errno == EINTR) continue;
++            sysfail("meta capture read");
++        }
++        if (count == 0) return result;
++        if (static_cast<size_t>(count) > limit - result.size())
++            reject("meta capture byte limit exceeded");
++        result.append(buffer.data(), static_cast<size_t>(count));
++    }
++}
++
++std::string capture(const std::string &text, int target, const std::string &path,
++                    size_t limit, int &exit_status) {
++    Fd reader, writer;
++    Actions spawn;
++    if (path.empty()) {
++        int fds[2];
++        if (pipe(fds) < 0) sysfail("meta capture pipe");
++        reader.reset(fds[0]);
++        writer.reset(fds[1]);
++        close_on_exec(reader.get());
++        close_on_exec(writer.get());
++        if (writer.get() == target || writer.get() == STDIN_FILENO) {
++            const int copy = fcntl(writer.get(), F_DUPFD_CLOEXEC, 3);
++            if (copy < 0) sysfail("meta capture duplicate pipe");
++            writer.reset(copy);
++        }
++        Actions::check(posix_spawn_file_actions_addclose(&spawn.actions, reader.get()));
++        Actions::check(posix_spawn_file_actions_adddup2(&spawn.actions, writer.get(), target));
++        Actions::check(posix_spawn_file_actions_addclose(&spawn.actions, writer.get()));
++    }
++    Actions::check(posix_spawn_file_actions_addopen(&spawn.actions, STDIN_FILENO,
++                                                     "/dev/null", O_RDONLY, 0));
++    char *args[] = {const_cast<char *>(shell_path), const_cast<char *>("-c"),
++                    const_cast<char *>(text.c_str()), nullptr};
++    pid_t pid;
++    const int error = posix_spawn(&pid, shell_path, &spawn.actions, nullptr, args, environ);
++    if (error) sysfail("meta shell spawn", error);
++    writer.reset();
++
++    std::string output;
++    if (path.empty()) {
++        try {
++            output = read_bounded(reader.get(), limit);
++        } catch (...) {
++            reader.reset();
++            kill(pid, SIGKILL);
++            (void)wait_for(pid);
++            throw;
++        }
++        exit_status = wait_for(pid);
++    } else {
++        exit_status = wait_for(pid);
++        Fd source(open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC));
++        if (source.get() < 0) sysfail("meta Path sink open");
++        struct stat info {};
++        if (fstat(source.get(), &info) < 0) sysfail("meta Path sink stat");
++        if (!S_ISREG(info.st_mode)) reject("meta Path sink must be a regular file");
++        output = read_bounded(source.get(), limit);
++    }
++    while (!output.empty() && output.back() == '\n') output.pop_back();
++    return output;
++}
++
++std::string uuid_v4() {
++    Fd entropy(open("/dev/urandom", O_RDONLY | O_CLOEXEC));
++    if (entropy.get() < 0) sysfail("meta UUID entropy");
++    std::array<unsigned char, 16> bytes;
++    for (size_t offset = 0; offset < bytes.size();) {
++        auto count = read(entropy.get(), bytes.data() + offset, bytes.size() - offset);
++        if (count < 0 && errno == EINTR) continue;
++        if (count < 0) sysfail("meta UUID read");
++        if (count == 0) reject("meta UUID entropy ended");
++        offset += static_cast<size_t>(count);
++    }
++    bytes[6] = (bytes[6] & 15) | 0x40;
++    bytes[8] = (bytes[8] & 63) | 0x80;
++    constexpr char hex[] = "0123456789abcdef";
++    std::string uuid;
++    for (size_t i = 0; i < bytes.size(); ++i) {
++        if (i == 4 || i == 6 || i == 8 || i == 10) uuid.push_back('-');
++        uuid.push_back(hex[bytes[i] >> 4]);
++        uuid.push_back(hex[bytes[i] & 15]);
++    }
++    return uuid;
++}
++
++int64_t cpu_signature() {
++#if defined(__i386__) || defined(__x86_64__)
++    unsigned a, b, c, d;
++    if (__get_cpuid(1, &a, &b, &c, &d)) return a;
++#endif
++    return -1;
++}
++
++std::string getenv_text(const char *name) {
++    const char *value = std::getenv(name);
++    return value ? value : "";
++}
++
++std::string dump(const Json &value) {
++    return value.dump(-1, ' ', false, Json::error_handler_t::replace);
++}
++}
++
++Active::Active(State &state) : previous_(active_state) { active_state = &state; }
++Active::~Active() { active_state = previous_; }
++State &active() {
++    if (!active_state) reject("no active meta state");
++    return *active_state;
++}
++void record_exit_status(int status) {
++    if (active_state) active_state->exit_status = status;
++}
++
++State::State(const tilly_run_options_t &run, View source, size_t limit)
++    : run_(run), source_(source), limit_(limit) {}
++
++void State::declare(View raw) {
++    if (declarations_.size() == max_definitions) reject("meta definition limit exceeded");
++    raw = trimmed(raw);
++    if (raw.empty() || raw.front() != '$') reject("expected $Name in meta declaration");
++    raw.remove_prefix(1);
++    if (raw.empty() || !initial(raw.front())) reject("invalid meta variable name");
++    size_t name_end = 1;
++    while (name_end < raw.size() && name_char(raw[name_end])) ++name_end;
++    if (name_end > 64) reject("meta variable name too long");
++    Declaration decl;
++    decl.name = raw.substr(0, name_end);
++    if (std::find(builtins.begin(), builtins.end(), decl.name) != builtins.end())
++        reject("cannot redefine built-in Meta variable");
++    if (values_.contains(decl.name)) reject("duplicate meta variable");
++    raw = trimmed(raw.substr(name_end));
++    if (raw.empty() || raw.front() != '=') reject("expected = in meta declaration");
++    raw = trimmed(raw.substr(1));
++    if (!raw.empty() && raw.front() == '`') {
++        decl.shell = true;
++        decl.text = delimited(raw, true);
++        if (decl.text.size() > max_script) reject("meta shell fragment too long");
++        raw = trimmed(raw);
++        if (!raw.empty()) {
++            if (!raw.starts_with(",")) reject("expected , sink= after shell fragment");
++            raw = trimmed(raw.substr(1));
++            if (!raw.starts_with("sink")) reject("expected sink=");
++            raw = trimmed(raw.substr(4));
++            if (!raw.starts_with("=")) reject("expected sink=");
++            raw = trimmed(raw.substr(1));
++            if (raw == "STDOUT") {
++                decl.fd = STDOUT_FILENO;
++            } else if (raw.starts_with("FD[") && raw.ends_with("]")) {
++                auto number = trimmed(raw.substr(3, raw.size() - 4));
++                if (number.empty()) reject("expected meta sink FD in 1..255");
++                const auto parsed = std::from_chars(number.data(), number.data() + number.size(), decl.fd);
++                if (parsed.ec != std::errc{} || parsed.ptr != number.data() + number.size() ||
++                    decl.fd < 1 || decl.fd > 255) reject("expected meta sink FD in 1..255");
++            } else if (raw.starts_with("Path[") && raw.ends_with("]")) {
++                decl.path = literal(raw.substr(5, raw.size() - 6));
++                if (decl.path.empty()) reject("empty meta Path sink");
++            } else reject("unknown meta sink; use STDOUT, FD[n], or Path[path]");
++        }
++    } else {
++        decl.text = literal(raw);
++        if (decl.text.size() > limit_) reject("meta literal byte limit exceeded");
++    }
++    values_.emplace(decl.name, std::string{});
++    declarations_.push_back(std::move(decl));
++}
++
++std::string State::names() const {
++    std::string result;
++    for (auto name : builtins) {
++        if (!result.empty()) result += ',';
++        result += name;
++    }
++    for (const auto &decl : declarations_) result += "," + decl.name;
++    return result;
++}
++
++void State::start() {
++    if (run_.mode != TILLY_MODE_RUN && run_.mode != TILLY_MODE_DAEMON)
++        reject("meta declarations cannot execute in this mode");
++    if (started_) reject("meta declarations already initialized");
++    started_ = true;
++    size_t remaining = limit_;
++    for (const auto &decl : declarations_) {
++        try {
++            auto value = decl.shell ? capture(decl.text, decl.fd, decl.path, remaining, exit_status)
++                                    : decl.text;
++            if (value.size() > remaining) reject("meta variable byte limit exceeded");
++            remaining -= value.size();
++            values_.at(decl.name) = std::move(value);
++        } catch (const std::exception &error) {
++            throw std::runtime_error("Meta:" + decl.name + ": " + error.what());
++        }
++    }
++}
++
++Value State::value(View name, const Value &option) {
++    if (!started_) reject("meta values are available only during execution");
++    const auto bounded = [this](std::string text) {
++        if (text.size() > limit_) reject("meta value byte limit exceeded");
++        return Value(std::move(text));
++    };
++    if (const auto found = values_.find(name); found != values_.end()) return Value(found->second);
++    if (name == "OS" || name == "Arch") {
++        struct utsname host {};
++        if (uname(&host) < 0) sysfail("meta uname");
++        return Value(name == "OS" ? host.sysname : host.machine);
++    }
++    if (name == "UID") return Value(static_cast<int64_t>(getuid()));
++    if (name == "GID") return Value(static_cast<int64_t>(getgid()));
++    if (name == "UUID") {
++        if (uuid_.empty()) uuid_ = uuid_v4();
++        return Value(uuid_);
++    }
++    if (name == "ExitStat") return Value(static_cast<int64_t>(exit_status));
++    if (name == "PWD") return bounded(std::filesystem::current_path().string());
++    if (name == "Shell") return Value(shell_path);
++    if (name == "Home") return bounded(getenv_text("HOME"));
++    if (name == "FD") return Value(static_cast<int64_t>(run_.mode == TILLY_MODE_DAEMON ? STDERR_FILENO : STDOUT_FILENO));
++    if (name == "CPUID") return Value(cpu_signature());
++    if (name == "FileName") return bounded(std::filesystem::path(source_).filename().string());
++    if (name == "DirName") {
++        const auto parent = std::filesystem::path(source_).parent_path().string();
++        return bounded(parent.empty() ? "." : parent);
++    }
++    if (name == "Time") return Value(static_cast<int64_t>(std::time(nullptr)));
++    if (name == "ARGC") return Value(static_cast<int64_t>(run_.input_count));
++    if (name == "ARGV") {
++        if (option.is_integer()) {
++            const auto idx = std::get<int64_t>(option.storage());
++            if (idx < 1 || static_cast<uint64_t>(idx) > run_.input_count) reject("Meta:ARGV index out of range");
++            const char *arg = run_.inputs[idx - 1];
++            return bounded(arg ? arg : "");
++        }
++        Json args = Json::array();
++        for (size_t i = 0; i < run_.input_count; ++i) args.push_back(run_.inputs[i] ? run_.inputs[i] : "");
++        return bounded(dump(args));
++    }
++    if (name == "Env") {
++        if (const auto *key = option.as_string()) {
++            if (key->empty() || key->find_first_of("=") != std::string::npos ||
++                key->find('\0') != std::string::npos) reject("invalid Meta:Env name");
++            return bounded(getenv_text(key->c_str()));
++        }
++        Json env = Json::object();
++        for (char **entry = environ; entry && *entry; ++entry) {
++            const View item = *entry;
++            if (const auto eq = item.find('='); eq != View::npos)
++                env[std::string(item.substr(0, eq))] = item.substr(eq + 1);
++        }
++        return bounded(dump(env));
++    }
++    reject("unknown meta variable");
++}
++}
+diff --git a/commissary/tilly/src/meta.hpp b/commissary/tilly/src/meta.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..b3219fcacb15912ff0892a23ddad0f0568997e14
+--- /dev/null
++++ b/commissary/tilly/src/meta.hpp
+@@ -0,0 +1,49 @@
++#ifndef TILLY_META_HPP
++#define TILLY_META_HPP
++
++#include "ccamr/ccamr.hpp"
++#include "tilly/TillyExecutor.h"
++
++#include <map>
++#include <string>
++#include <string_view>
++#include <vector>
++
++namespace tilly_meta {
++class State {
++public:
++    State(const tilly_run_options_t &run, std::string_view source, size_t limit);
++    void declare(std::string_view raw);
++    std::string names() const;
++    void start();
++    ccamr::Value value(std::string_view name, const ccamr::Value &option);
++    int exit_status = 0;
++
++private:
++    struct Declaration {
++        std::string name, text, path;
++        bool shell = false;
++        int fd = 1;
++    };
++    const tilly_run_options_t &run_;
++    std::string source_, uuid_;
++    size_t limit_;
++    bool started_ = false;
++    std::vector<Declaration> declarations_;
++    std::map<std::string, std::string, std::less<>> values_;
++};
++
++class Active {
++public:
++    explicit Active(State &state);
++    ~Active();
++    Active(const Active &) = delete;
++    Active &operator=(const Active &) = delete;
++private:
++    State *previous_;
++};
++
++State &active();
++void record_exit_status(int status);
++}
++#endif
+diff --git a/commissary/tilly/src/meta_syntax.hpp b/commissary/tilly/src/meta_syntax.hpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..afd752c6f160982efed5a96f846d4534642cbb31
+--- /dev/null
++++ b/commissary/tilly/src/meta_syntax.hpp
+@@ -0,0 +1,23 @@
++#ifndef TILLY_META_SYNTAX_HPP
++#define TILLY_META_SYNTAX_HPP
++
++#include <cstddef>
++#include <string_view>
++
++namespace tilly_meta {
++/* Same delimiter rules as the Tilly.g token. Only quotes and backticks
++ * protect braces. Outside them a backslash protects the next byte. */
++inline std::size_t directive_end(std::string_view source, std::size_t start) {
++    char quote = 0;
++    for (std::size_t i = start + 2; i < source.size(); ++i) {
++        char c = source[i];
++        if (c == '\\') ++i;
++        else if (quote) {
++            if (c == quote) quote = 0;
++        } else if (c == '\'' || c == '"' || c == '`') quote = c;
++        else if (c == '}') return i + 1;
++    }
++    return std::string_view::npos;
++}
++}
++#endif
+diff --git a/commissary/tilly/src/sdk/executor.cpp b/commissary/tilly/src/sdk/executor.cpp
+index ff50a974c97bf82eb2dbb81c52670619957506ab..13eaf9ffb940c5ec75efbfc9deae5bbaa523c4f2 100644
+--- a/commissary/tilly/src/sdk/executor.cpp
++++ b/commissary/tilly/src/sdk/executor.cpp
+@@ -3,2 +3,3 @@
+ #include "host.hpp"
++#include "meta.hpp"
+ #include "system.hpp"
+@@ -10,2 +11,3 @@
+ 
++#include <algorithm>
+ #include <cstdio>
+@@ -108,2 +110,34 @@ tilly_status_t library_handler(tilly_executor_t *, tilly_call_t *, tilly_value_t
+ 
++// User-declared Meta names belong to this execution, not to the reusable SDK.
++struct MetaDirectives {
++    tilly_directive_t *registry;
++    std::vector<std::string> registered;
++
++    ~MetaDirectives() {
++        for (const auto &name : registered)
++            tilly_directive_unregister(registry, span("Meta"), span(name));
++    }
++
++    void install(std::string_view names) {
++        while (!names.empty()) {
++            const size_t comma = names.find(',');
++            const std::string name(names.substr(0, comma));
++            if (!tilly_directive_lookup(registry, span("Meta"), span(name))) {
++                registered.push_back(name);
++                tilly_directive_desc_t desc{};
++                desc.struct_size = sizeof(desc);
++                desc.name_space = span("Meta");
++                desc.name = span(name);
++                desc.invoke = library_handler;
++                if (tilly_directive_register(registry, &desc) != TILLY_OK) {
++                    registered.pop_back();
++                    throw std::runtime_error("cannot register Meta:" + name);
++                }
++            }
++            if (comma == std::string_view::npos) break;
++            names.remove_prefix(comma + 1);
++        }
++    }
++};
++
+ void register_callback(ccamr::State &state, const char *name, ccamr::NativeFn fn) {
+@@ -267,2 +301,22 @@ tilly_status_t tilly_executor_run(tilly_executor_t *executor, const tilly_forms_
+ 
++    if (run->input_count && !run->inputs) return TILLY_INVALID_ARGUMENT;
++    tilly_meta::State meta(*run, forms->source_name, executor->max_value_bytes);
++    size_t root = 0;
++    for (size_t i = 0; i < g_flat.size(); ++i) {
++        const auto *form = g_flat[i];
++        const bool top_level = root < g_roots.size() && g_roots[root] == i;
++        if (top_level) ++root;
++        if (form->head != "%meta") continue;
++        try {
++            if (!top_level) throw std::runtime_error("meta declarations must be top-level");
++            meta.declare(form->payload);
++        } catch (const std::exception &error) {
++            const uint32_t offset = static_cast<uint32_t>(std::min(form->offset, size_t(UINT32_MAX)));
++            tilly_diagnostics_error(executor->diagnostics, "tilly.meta.declaration",
++                                    tilly_span_t{offset, offset}, "%s", error.what());
++            executor->exit_code = 1;
++            return TILLY_REJECT;
++        }
++    }
++
+     std::string chunk;
+@@ -310,2 +364,12 @@ tilly_status_t tilly_executor_run(tilly_executor_t *executor, const tilly_forms_
+     register_system(state);
++    register_callback(state, "tilly_meta_names", [](ccamr::State &, Args, ccamr::Span) {
++        return Value(tilly_meta::active().names());
++    });
++    register_callback(state, "tilly_meta_start", [](ccamr::State &, Args, ccamr::Span) {
++        tilly_meta::active().start();
++        return Value();
++    });
++    register_callback(state, "tilly_meta_value", [](ccamr::State &, Args args, ccamr::Span) {
++        return tilly_meta::active().value(text(args, 0), args.size() > 1 ? args[1] : Value());
++    });
+     register_web(state, run->mode == TILLY_MODE_DAEMON ? run->daemon_log : nullptr);
+@@ -422,2 +486,5 @@ tilly_status_t tilly_executor_run(tilly_executor_t *executor, const tilly_forms_
+     try {
++        tilly_meta::Active activation(meta);
++        MetaDirectives meta_directives{tilly_executor_directives(executor), {}};
++        if (meta_directives.registry) meta_directives.install(meta.names());
+         Value result = ccamr::run(state, chunk);
+diff --git a/commissary/tilly/src/sdk/frontend.cpp b/commissary/tilly/src/sdk/frontend.cpp
+index 78bd78cd5922c3af5e01911a8c7b6b7f58492ad4..cbc33de592e4326ebad14c1ea5492b3c2d30431f 100644
+--- a/commissary/tilly/src/sdk/frontend.cpp
++++ b/commissary/tilly/src/sdk/frontend.cpp
+@@ -200,2 +200,3 @@ tilly_status_t parse_impl(tilly_frontend_t *frontend, tilly_string_t source,
+     auto forest = std::make_unique<tilly_forms>();
++    forest->source_name = frontend->source_name;
+     forest->items.reserve(owned.size());
+diff --git a/commissary/tilly/src/sdk/internal.hpp b/commissary/tilly/src/sdk/internal.hpp
+index d4205252088fce17a824b81b7a9b0ce8307ce11a..bbb59c869a006b00b034d8a19a5d1b4c19bd1b53 100644
+--- a/commissary/tilly/src/sdk/internal.hpp
++++ b/commissary/tilly/src/sdk/internal.hpp
+@@ -76,2 +76,3 @@ struct tilly_form {
+ struct tilly_forms {
++    std::string source_name;  /* populated on the root forest */
+     std::vector<const tilly_form *> items;
+diff --git a/commissary/tilly/src/system.cpp b/commissary/tilly/src/system.cpp
+index b1b0d5d6554f11060ab6fa49f571f5a898678d1d..f5296d287d7a5786c8bfeef5bcbca6d3dcccc80c 100644
+--- a/commissary/tilly/src/system.cpp
++++ b/commissary/tilly/src/system.cpp
+@@ -2,2 +2,3 @@
+ #include "system.hpp"
++#include "meta.hpp"
+ #include "mulib-sexpr.h"
+@@ -68,3 +69,5 @@ Value run_argv(ccamr::State&, Args args, ccamr::Span) {
+     }
+-    return Value(exit_status(status));
++    const int code = exit_status(status);
++    tilly_meta::record_exit_status(code);
++    return Value(code);
+ }
+@@ -74,3 +77,5 @@ Value shell(ccamr::State&, Args args, ccamr::Span) {
+     if (status < 0) fail("system");
+-    return Value(exit_status(status));
++    const int code = exit_status(status);
++    tilly_meta::record_exit_status(code);
++    return Value(code);
+ }
+diff --git a/commissary/tilly/tests/meta.sh b/commissary/tilly/tests/meta.sh
+new file mode 100644
+index 0000000000000000000000000000000000000000..6f5258e128462e46f8bd7ebcaf851618ac6ab2ea
+--- /dev/null
++++ b/commissary/tilly/tests/meta.sh
+@@ -0,0 +1,116 @@
++#!/bin/sh
++set -eu
++case "$1" in /*) tilly=$1 ;; *) tilly=$PWD/$1 ;; esac
++case "$2" in /*) root=$2 ;; *) root=$PWD/$2 ;; esac
++tmp=$(mktemp -d)
++trap 'rm -rf "$tmp"' EXIT
++cd "$tmp"
++cat >demo.tly <<'TLY'
++-- Leading declarations must not prevent CLI manifest parsing.
++%{$Literal="a } b"}
++%{$Pipe=`printf '%s\n\n' stdout`}
++%{$Fd=`printf '%s' fd >&6`, sink=FD[6]}; # optional semicolon
++%{$File=`printf '%s' 'a } b' > capture.out`, sink=Path[capture.out]}
++%{$Escaped=`printf '%s' 'a\`b'`, sink=STDOUT}
++G:Declare(Program, type: CLI, specs: YAML) {
++  $schema: "CLISpecs.schema.json@v1"
++  name: "MetaFixture"
++};
++Meta:Literal;
++Meta:Pipe;
++Meta:Fd;
++Meta:File;
++Meta:Escaped;
++Meta:ExitStat;
++G:System{exit 3};
++Meta:ExitStat;
++%{$Late=`printf '%s' startup; exit 7`}
++Meta:Late;
++Proc:Define(name: arg) {
++  Proc:Param(name: input, type: String);
++  Proc:Returns(type: String);
++  Proc:Return { Meta:ARGV(index: 1); };
++};
++TLY
++"$tilly" check demo.tly > out
++[ ! -e capture.out ]
++"$tilly" inspect demo.tly > inspect
++[ ! -e capture.out ]
++grep -F 'MetaFixture' inspect >/dev/null
++"$tilly" run demo.tly arg 'user arg' > out
++cat > expected <<'OUT'
++a } b
++stdout
++fd
++a } b
++a`b
++7
++3
++3
++startup
++user arg
++OUT
++cmp expected out
++[ "$(cat capture.out)" = 'a } b' ]
++"$tilly" run "$root/examples/MetaVariables.tly" read_os > out
++printf 'bar\nfrom-stdout\nfrom-fd\n%s\n' "$(uname -s)" > expected
++cmp expected out
++
++cat >builtins.tly <<'TLY'
++G:Declare(Program, type: CLI, specs: YAML) {
++  $schema: "CLISpecs.schema.json@v1"
++  name: "Builtins"
++};
++Meta:OS; Meta:Arch; Meta:UID; Meta:GID;
++Meta:UUID; Meta:UUID; Meta:ExitStat;
++Meta:PWD; Meta:ARGV; Meta:ARGC;
++Meta:Env(name: "TILLY_META_KEY"); Meta:Env;
++Meta:Shell; Meta:Home; Meta:CPUID; Meta:FD;
++Meta:FileName; Meta:DirName; Meta:Time;
++TLY
++env -i PATH=/usr/bin:/bin HOME="$tmp" TILLY_META_KEY=visible \
++  "$tilly" run "$tmp/builtins.tly" > out
++python3 - "$tmp" <<'PY'
++import json, os, re, sys, time
++from pathlib import Path
++lines = Path('out').read_text().splitlines()
++assert len(lines) == 19, lines
++assert lines[:4] == [os.uname().sysname, os.uname().machine, str(os.getuid()), str(os.getgid())]
++assert re.fullmatch(r"[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}", lines[4])
++assert lines[4] == lines[5]
++assert lines[6:11] == ['0', str(Path.cwd()), '[]', '0', 'visible']
++assert json.loads(lines[11])['TILLY_META_KEY'] == 'visible'
++assert lines[12:14] == ['/bin/sh', sys.argv[1]]
++assert int(lines[14]) >= -1
++assert lines[15:18] == ['1', 'builtins.tly', sys.argv[1]]
++assert abs(int(lines[18]) - time.time()) < 30
++PY
++
++reject() {
++    diagnostic=$1
++    shift
++    if "$tilly" "$@" > out 2> error; then
++        echo "unexpected success: $*" >&2
++        exit 1
++    fi
++    grep -F "$diagnostic" error >/dev/null || { cat error >&2; exit 1; }
++}
++head -n 4 builtins.tly > base
++{ printf '%%{$A=`touch never`}\n'; cat base; printf 'Meta:Unknown;\n'; } > bad.tly
++reject 'unknown meta variable' run bad.tly
++[ ! -e never ]
++{ printf '%%{$A=x}\n%%{$A=y}\n'; cat base; } > bad.tly
++reject 'duplicate meta variable' check bad.tly
++{ printf '%%{$OS=x}\n'; cat base; } > bad.tly
++reject 'cannot redefine built-in' check bad.tly
++{ printf '%%{$A=`true`, sink=FD[0]}\n'; cat base; } > bad.tly
++reject 'expected meta sink FD in 1..255' check bad.tly
++{ printf '%%{$A=`true`, sink=Path[capture.fifo]}\n'; cat base; printf 'Meta:A;\n'; } > bad.tly
++mkfifo capture.fifo
++reject 'Path sink must be a regular file' run bad.tly
++{ cat base; printf 'Proc:Define(name: no) { %%{$A=x}; };\n'; } > bad.tly
++reject 'meta declarations must be top-level' check bad.tly
++{ cat base; printf 'Meta:ARGV(index: 0);\n'; } > bad.tly
++reject 'positive integer index' check bad.tly
++{ printf '%%{$A=`head -c 17000000 /dev/zero`}\n'; cat base; } > bad.tly
++reject 'meta capture byte limit exceeded' run bad.tly

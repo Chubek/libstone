@@ -1,0 +1,1892 @@
+
+
+<!DOCTYPE html>
+
+<html lang="en-US">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=Edge">
+
+  <link rel="stylesheet" href="../../../assets/css/just-the-docs-default.css">
+
+  <link rel="stylesheet" href="../../../assets/css/just-the-docs-head-nav.css" id="jtd-head-nav-stylesheet">
+
+  <style id="jtd-nav-activation">
+  
+
+    .site-nav > ul.nav-list:first-child > li > a,
+    .site-nav > ul.nav-list:first-child > li > ul > li > a,
+    
+    .site-nav > ul.nav-list:first-child > li > ul > li > ul > li:not(:nth-child(6)) > a,
+    .site-nav > ul.nav-list:first-child > li > ul > li > ul > li > ul > li a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:not(:first-child) a,
+    .site-nav li.external a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:first-child > li:nth-child(5) > ul > li:nth-child(1) > ul > li:nth-child(6) > a {
+      font-weight: 600;
+      text-decoration: none;
+    }.site-nav > ul.nav-list:first-child > li:nth-child(5) > button svg,
+    .site-nav > ul.nav-list:first-child > li:nth-child(5) > ul > li:nth-child(1) > button svg,
+    .site-nav > ul.nav-list:first-child > li:nth-child(5) > ul > li:nth-child(1) > ul > li:nth-child(6) > button svg {
+      transform: rotate(-90deg);
+    }.site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(5) > ul.nav-list,
+    .site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(5) > ul.nav-list > li.nav-list-item:nth-child(1) > ul.nav-list,
+    .site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(5) > ul.nav-list > li.nav-list-item:nth-child(1) > ul.nav-list > li.nav-list-item:nth-child(6) > ul.nav-list {
+      display: block;
+    }
+  </style>
+
+  
+
+  
+    <script src="../../../assets/js/vendor/lunr.min.js"></script>
+  
+
+  <script src="../../../assets/js/just-the-docs.js"></script>
+
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  
+
+
+
+  <!-- Begin Jekyll SEO tag v2.9.1 -->
+<title>Arrays | Claricle PostScript Language Guide</title>
+<meta name="generator" content="Jekyll v4.4.1" />
+<meta property="og:title" content="Arrays" />
+<meta property="og:locale" content="en_US" />
+<meta name="description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<meta name="twitter:description" property="og:description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<link rel="canonical" href="index.html" />
+<meta property="og:url" content="https://www.claricle.org/postscript-guide/usage/basic/arrays/" />
+<meta property="og:site_name" content="Claricle PostScript Language Guide" />
+<meta property="og:type" content="website" />
+<meta name="twitter:card" content="summary" />
+<meta name="twitter:title" content="Arrays" />
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebPage","description":"Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples","headline":"Arrays","publisher":{"@type":"Organization","logo":{"@type":"ImageObject","url":"https://www.claricle.org/postscript-guide/assets/images/logo.svg"}},"url":"https://www.claricle.org/postscript-guide/usage/basic/arrays/"}</script>
+<!-- End Jekyll SEO tag -->
+
+
+  <!-- Favicon links for better browser support -->
+<link rel="icon" type="image/png" sizes="32x32" href="../../../assets/images/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="../../../assets/images/favicon-16x16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="../../../assets/images/apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="../../../assets/images/logo.svg">
+
+</head>
+
+<body>
+  <a class="skip-to-main" href="index.html#main-content">Skip to main content</a>
+  <svg xmlns="http://www.w3.org/2000/svg" class="d-none">
+  <symbol id="svg-link" viewBox="0 0 24 24">
+  <title>Link</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-link">
+    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+  </svg>
+</symbol>
+
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+  <title>Menu</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-menu">
+    <line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line>
+  </svg>
+</symbol>
+
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+  <title>Expand</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-chevron-right">
+    <polyline points="9 18 15 12 9 6"></polyline>
+  </svg>
+</symbol>
+
+  <!-- Feather. MIT License: https://github.com/feathericons/feather/blob/master/LICENSE -->
+<symbol id="svg-external-link" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-external-link">
+  <title id="svg-external-link-title">(external link)</title>
+  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line>
+</symbol>
+
+  
+    <symbol id="svg-doc" viewBox="0 0 24 24">
+  <title>Document</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-file">
+    <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline>
+  </svg>
+</symbol>
+
+    <symbol id="svg-search" viewBox="0 0 24 24">
+  <title>Search</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-search">
+    <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+  </svg>
+</symbol>
+
+  
+  
+    <!-- Bootstrap Icons. MIT License: https://github.com/twbs/icons/blob/main/LICENSE.md -->
+<symbol id="svg-copy" viewBox="0 0 16 16">
+  <title>Copy</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard" viewBox="0 0 16 16">
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1h1a1 1 0 0 1 1 1V14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1h1v-1z"/>
+    <path d="M9.5 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3zm-3-1A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3z"/>
+  </svg>
+</symbol>
+<symbol id="svg-copied" viewBox="0 0 16 16">
+  <title>Copied</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard-check-fill" viewBox="0 0 16 16">
+    <path d="M6.5 0A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3Zm3 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3Z"/>
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1A2.5 2.5 0 0 1 9.5 5h-3A2.5 2.5 0 0 1 4 2.5v-1Zm6.854 7.354-3 3a.5.5 0 0 1-.708 0l-1.5-1.5a.5.5 0 0 1 .708-.708L7.5 10.793l2.646-2.647a.5.5 0 0 1 .708.708Z"/>
+  </svg>
+</symbol>
+
+  
+</svg>
+
+  
+    <header class="side-bar">
+  <div class="site-header">
+    <a href="../../../index.html" class="site-title lh-tight">
+  <div class="site-logo" role="img" aria-label="Claricle PostScript Language Guide"></div>
+
+</a>
+    <button id="menu-button" class="site-button btn-reset" aria-label="Menu" aria-expanded="false">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-menu"></use></svg>
+    </button>
+  </div>
+
+  <nav aria-label="Main" id="site-nav" class="site-nav">
+  
+  
+    <ul class="nav-list"><li class="nav-list-item"><a href="../../../index.html" class="nav-list-link">Home</a></li><li class="nav-list-item"><a href="../../../introduction/index.html" class="nav-list-link">Introduction</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Language Syntax submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../syntax/index.html" class="nav-list-link">Language Syntax</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../syntax/objects/index.html" class="nav-list-link">Objects</a></li><li class="nav-list-item"><a href="../../../syntax/tokens/index.html" class="nav-list-link">Tokens</a></li><li class="nav-list-item"><a href="../../../syntax/operators/index.html" class="nav-list-link">Operators</a></li><li class="nav-list-item"><a href="../../../syntax/procedures/index.html" class="nav-list-link">Procedures</a></li><li class="nav-list-item"><a href="../../../syntax/arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../../../syntax/dictionaries/index.html" class="nav-list-link">Dictionaries</a></li><li class="nav-list-item"><a href="../../../syntax/strings/index.html" class="nav-list-link">Strings</a></li><li class="nav-list-item"><a href="../../../syntax/data-types/index.html" class="nav-list-link">Data Types</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="PostScript Levels submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../levels/index.html" class="nav-list-link">PostScript Levels</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../levels/level-1/index.html" class="nav-list-link">PostScript Level 1</a></li><li class="nav-list-item"><a href="../../../levels/level-2/index.html" class="nav-list-link">PostScript Level 2</a></li><li class="nav-list-item"><a href="../../../levels/level-3/index.html" class="nav-list-link">PostScript Level 3</a></li><li class="nav-list-item"><a href="../../../levels/comparison/index.html" class="nav-list-link">Version Comparison</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Usage Guides submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../index.html" class="nav-list-link">Usage Guides</a><ul class="nav-list"><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Basic Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../index.html" class="nav-list-link">Basic Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../stack-operations/index.html" class="nav-list-link">Stack Operations</a></li><li class="nav-list-item"><a href="../coordinate-systems/index.html" class="nav-list-link">Coordinate Systems</a></li><li class="nav-list-item"><a href="../graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../composite-objects/index.html" class="nav-list-link">Composite Objects</a></li><li class="nav-list-item"><a href="../procedures/index.html" class="nav-list-link">Procedures</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Advanced Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../advanced/index.html" class="nav-list-link">Advanced Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../../advanced/fonts-text/index.html" class="nav-list-link">Fonts and Text</a></li><li class="nav-list-item"><a href="../../advanced/color-spaces/index.html" class="nav-list-link">Color Spaces</a></li><li class="nav-list-item"><a href="../../advanced/patterns/index.html" class="nav-list-link">Patterns</a></li><li class="nav-list-item"><a href="../../advanced/forms/index.html" class="nav-list-link">Forms</a></li><li class="nav-list-item"><a href="../../advanced/images/index.html" class="nav-list-link">Images</a></li><li class="nav-list-item"><a href="../../advanced/device-control/index.html" class="nav-list-link">Device Control</a></li><li class="nav-list-item"><a href="../../advanced/file-operations/index.html" class="nav-list-link">File Operations</a></li><li class="nav-list-item"><a href="../../advanced/error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../../advanced/resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><a href="../../debugging/index.html" class="nav-list-link">Debugging</a></li><li class="nav-list-item"><a href="../../error-handling/index.html" class="nav-list-link">Error Handling</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Commands submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../commands/index.html" class="nav-list-link">Commands</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../commands/stack-manipulation/index.html" class="nav-list-link">Stack Manipulation</a></li><li class="nav-list-item"><a href="../../../commands/arithmetic-math/index.html" class="nav-list-link">Arithmetic and Math</a></li><li class="nav-list-item"><a href="../../../commands/array-string/index.html" class="nav-list-link">Array and String Operations</a></li><li class="nav-list-item"><a href="../../../commands/dictionary/index.html" class="nav-list-link">Dictionary Operations</a></li><li class="nav-list-item"><a href="../../../commands/relational-boolean/index.html" class="nav-list-link">Relational and Boolean</a></li><li class="nav-list-item"><a href="../../../commands/control-flow/index.html" class="nav-list-link">Control Flow</a></li><li class="nav-list-item"><a href="../../../commands/vm/index.html" class="nav-list-link">Virtual Memory</a></li><li class="nav-list-item"><a href="../../../commands/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../../commands/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../../commands/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../../commands/font-text/index.html" class="nav-list-link">Font and Text</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Command Reference submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../commands/references/index.html" class="nav-list-link">Command Reference</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../commands/references/add/index.html" class="nav-list-link">add</a></li><li class="nav-list-item"><a href="../../../commands/references/array/index.html" class="nav-list-link">array</a></li><li class="nav-list-item"><a href="../../../commands/references/dict/index.html" class="nav-list-link">dict</a></li><li class="nav-list-item"><a href="../../../commands/references/eq/index.html" class="nav-list-link">eq</a></li><li class="nav-list-item"><a href="../../../commands/references/fill/index.html" class="nav-list-link">fill</a></li><li class="nav-list-item"><a href="../../../commands/references/findfont/index.html" class="nav-list-link">findfont</a></li><li class="nav-list-item"><a href="../../../commands/references/gsave/index.html" class="nav-list-link">gsave</a></li><li class="nav-list-item"><a href="../../../commands/references/if/index.html" class="nav-list-link">if</a></li><li class="nav-list-item"><a href="../../../commands/references/moveto/index.html" class="nav-list-link">moveto</a></li><li class="nav-list-item"><a href="../../../commands/references/pop/index.html" class="nav-list-link">pop</a></li><li class="nav-list-item"><a href="../../../commands/references/showpage/index.html" class="nav-list-link">showpage</a></li><li class="nav-list-item"><a href="../../../commands/references/translate/index.html" class="nav-list-link">translate</a></li><li class="nav-list-item"><a href="../../../commands/references/begin/index.html" class="nav-list-link">begin</a></li><li class="nav-list-item"><a href="../../../commands/references/brackets/index.html" class="nav-list-link">`[` ... `]` (Array Brackets)</a></li><li class="nav-list-item"><a href="../../../commands/references/copypage/index.html" class="nav-list-link">copypage</a></li><li class="nav-list-item"><a href="../../../commands/references/eofill/index.html" class="nav-list-link">eofill</a></li><li class="nav-list-item"><a href="../../../commands/references/exch/index.html" class="nav-list-link">exch</a></li><li class="nav-list-item"><a href="../../../commands/references/grestore/index.html" class="nav-list-link">grestore</a></li><li class="nav-list-item"><a href="../../../commands/references/ifelse/index.html" class="nav-list-link">ifelse</a></li><li class="nav-list-item"><a href="../../../commands/references/ne/index.html" class="nav-list-link">ne</a></li><li class="nav-list-item"><a href="../../../commands/references/rmoveto/index.html" class="nav-list-link">rmoveto</a></li><li class="nav-list-item"><a href="../../../commands/references/scale/index.html" class="nav-list-link">scale</a></li><li class="nav-list-item"><a href="../../../commands/references/scalefont/index.html" class="nav-list-link">scalefont</a></li><li class="nav-list-item"><a href="../../../commands/references/sethsbcolor/index.html" class="nav-list-link">sethsbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/sub/index.html" class="nav-list-link">sub</a></li><li class="nav-list-item"><a href="../../../commands/references/dup/index.html" class="nav-list-link">dup</a></li><li class="nav-list-item"><a href="../../../commands/references/end/index.html" class="nav-list-link">end</a></li><li class="nav-list-item"><a href="../../../commands/references/for/index.html" class="nav-list-link">for</a></li><li class="nav-list-item"><a href="../../../commands/references/ge/index.html" class="nav-list-link">ge</a></li><li class="nav-list-item"><a href="../../../commands/references/lineto/index.html" class="nav-list-link">lineto</a></li><li class="nav-list-item"><a href="../../../commands/references/makefont/index.html" class="nav-list-link">makefont</a></li><li class="nav-list-item"><a href="../../../commands/references/mul/index.html" class="nav-list-link">mul</a></li><li class="nav-list-item"><a href="../../../commands/references/nulldevice/index.html" class="nav-list-link">nulldevice</a></li><li class="nav-list-item"><a href="../../../commands/references/rotate/index.html" class="nav-list-link">rotate</a></li><li class="nav-list-item"><a href="../../../commands/references/setgray/index.html" class="nav-list-link">setgray</a></li><li class="nav-list-item"><a href="../../../commands/references/ufill/index.html" class="nav-list-link">ufill</a></li><li class="nav-list-item"><a href="../../../commands/references/aload/index.html" class="nav-list-link">aload</a></li><li class="nav-list-item"><a href="../../../commands/references/concat/index.html" class="nav-list-link">concat</a></li><li class="nav-list-item"><a href="../../../commands/references/copy/index.html" class="nav-list-link">copy</a></li><li class="nav-list-item"><a href="../../../commands/references/def/index.html" class="nav-list-link">def</a></li><li class="nav-list-item"><a href="../../../commands/references/div/index.html" class="nav-list-link">div</a></li><li class="nav-list-item"><a href="../../../commands/references/gt/index.html" class="nav-list-link">gt</a></li><li class="nav-list-item"><a href="../../../commands/references/repeat/index.html" class="nav-list-link">repeat</a></li><li class="nav-list-item"><a href="../../../commands/references/rlineto/index.html" class="nav-list-link">rlineto</a></li><li class="nav-list-item"><a href="../../../commands/references/setfont/index.html" class="nav-list-link">setfont</a></li><li class="nav-list-item"><a href="../../../commands/references/setlinewidth/index.html" class="nav-list-link">setlinewidth</a></li><li class="nav-list-item"><a href="../../../commands/references/ueofill/index.html" class="nav-list-link">ueofill</a></li><li class="nav-list-item"><a href="../../../commands/references/astore/index.html" class="nav-list-link">astore</a></li><li class="nav-list-item"><a href="../../../commands/references/currentfont/index.html" class="nav-list-link">currentfont</a></li><li class="nav-list-item"><a href="../../../commands/references/curveto/index.html" class="nav-list-link">curveto</a></li><li class="nav-list-item"><a href="../../../commands/references/idiv/index.html" class="nav-list-link">idiv</a></li><li class="nav-list-item"><a href="../../../commands/references/le/index.html" class="nav-list-link">le</a></li><li class="nav-list-item"><a href="../../../commands/references/load/index.html" class="nav-list-link">load</a></li><li class="nav-list-item"><a href="../../../commands/references/loop/index.html" class="nav-list-link">loop</a></li><li class="nav-list-item"><a href="../../../commands/references/matrix/index.html" class="nav-list-link">matrix</a></li><li class="nav-list-item"><a href="../../../commands/references/psindex/index.html" class="nav-list-link">index</a></li><li class="nav-list-item"><a href="../../../commands/references/setrgbcolor/index.html" class="nav-list-link">setrgbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/stroke/index.html" class="nav-list-link">stroke</a></li><li class="nav-list-item"><a href="../../../commands/references/definefont/index.html" class="nav-list-link">definefont</a></li><li class="nav-list-item"><a href="../../../commands/references/exit/index.html" class="nav-list-link">exit</a></li><li class="nav-list-item"><a href="../../../commands/references/get/index.html" class="nav-list-link">get</a></li><li class="nav-list-item"><a href="../../../commands/references/identmatrix/index.html" class="nav-list-link">identmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/lt/index.html" class="nav-list-link">lt</a></li><li class="nav-list-item"><a href="../../../commands/references/mod/index.html" class="nav-list-link">mod</a></li><li class="nav-list-item"><a href="../../../commands/references/rcurveto/index.html" class="nav-list-link">rcurveto</a></li><li class="nav-list-item"><a href="../../../commands/references/roll/index.html" class="nav-list-link">roll</a></li><li class="nav-list-item"><a href="../../../commands/references/setlinecap/index.html" class="nav-list-link">setlinecap</a></li><li class="nav-list-item"><a href="../../../commands/references/store/index.html" class="nav-list-link">store</a></li><li class="nav-list-item"><a href="../../../commands/references/strokepath/index.html" class="nav-list-link">strokepath</a></li><li class="nav-list-item"><a href="../../../commands/references/abs/index.html" class="nav-list-link">abs</a></li><li class="nav-list-item"><a href="../../../commands/references/and/index.html" class="nav-list-link">and</a></li><li class="nav-list-item"><a href="../../../commands/references/arc/index.html" class="nav-list-link">arc</a></li><li class="nav-list-item"><a href="../../../commands/references/count/index.html" class="nav-list-link">count</a></li><li class="nav-list-item"><a href="../../../commands/references/defaultmatrix/index.html" class="nav-list-link">defaultmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/known/index.html" class="nav-list-link">known</a></li><li class="nav-list-item"><a href="../../../commands/references/put/index.html" class="nav-list-link">put</a></li><li class="nav-list-item"><a href="../../../commands/references/setlinejoin/index.html" class="nav-list-link">setlinejoin</a></li><li class="nav-list-item"><a href="../../../commands/references/stop/index.html" class="nav-list-link">stop</a></li><li class="nav-list-item"><a href="../../../commands/references/undefinefont/index.html" class="nav-list-link">undefinefont</a></li><li class="nav-list-item"><a href="../../../commands/references/ustroke/index.html" class="nav-list-link">ustroke</a></li><li class="nav-list-item"><a href="../../../commands/references/arcn/index.html" class="nav-list-link">arcn</a></li><li class="nav-list-item"><a href="../../../commands/references/clear/index.html" class="nav-list-link">clear</a></li><li class="nav-list-item"><a href="../../../commands/references/currentmatrix/index.html" class="nav-list-link">currentmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/length/index.html" class="nav-list-link">length</a></li><li class="nav-list-item"><a href="../../../commands/references/neg/index.html" class="nav-list-link">neg</a></li><li class="nav-list-item"><a href="../../../commands/references/or/index.html" class="nav-list-link">or</a></li><li class="nav-list-item"><a href="../../../commands/references/setcmykcolor/index.html" class="nav-list-link">setcmykcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/show/index.html" class="nav-list-link">show</a></li><li class="nav-list-item"><a href="../../../commands/references/stopped/index.html" class="nav-list-link">stopped</a></li><li class="nav-list-item"><a href="../../../commands/references/ustrokepath/index.html" class="nav-list-link">ustrokepath</a></li><li class="nav-list-item"><a href="../../../commands/references/where/index.html" class="nav-list-link">where</a></li><li class="nav-list-item"><a href="../../../commands/references/arct/index.html" class="nav-list-link">arct</a></li><li class="nav-list-item"><a href="../../../commands/references/ashow/index.html" class="nav-list-link">ashow</a></li><li class="nav-list-item"><a href="../../../commands/references/ceiling/index.html" class="nav-list-link">ceiling</a></li><li class="nav-list-item"><a href="../../../commands/references/clip/index.html" class="nav-list-link">clip</a></li><li class="nav-list-item"><a href="../../../commands/references/getinterval/index.html" class="nav-list-link">getinterval</a></li><li class="nav-list-item"><a href="../../../commands/references/grestoreall/index.html" class="nav-list-link">grestoreall</a></li><li class="nav-list-item"><a href="../../../commands/references/mark/index.html" class="nav-list-link">mark</a></li><li class="nav-list-item"><a href="../../../commands/references/quit/index.html" class="nav-list-link">quit</a></li><li class="nav-list-item"><a href="../../../commands/references/setmatrix/index.html" class="nav-list-link">setmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/undef/index.html" class="nav-list-link">undef</a></li><li class="nav-list-item"><a href="../../../commands/references/xor/index.html" class="nav-list-link">xor</a></li><li class="nav-list-item"><a href="../../../commands/references/arcto/index.html" class="nav-list-link">arcto</a></li><li class="nav-list-item"><a href="../../../commands/references/cleartomark/index.html" class="nav-list-link">cleartomark</a></li><li class="nav-list-item"><a href="../../../commands/references/currentdict/index.html" class="nav-list-link">currentdict</a></li><li class="nav-list-item"><a href="../../../commands/references/eoclip/index.html" class="nav-list-link">eoclip</a></li><li class="nav-list-item"><a href="../../../commands/references/exec/index.html" class="nav-list-link">exec</a></li><li class="nav-list-item"><a href="../../../commands/references/floor/index.html" class="nav-list-link">floor</a></li><li class="nav-list-item"><a href="../../../commands/references/gstate/index.html" class="nav-list-link">gstate</a></li><li class="nav-list-item"><a href="../../../commands/references/initmatrix/index.html" class="nav-list-link">initmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/not/index.html" class="nav-list-link">not</a></li><li class="nav-list-item"><a href="../../../commands/references/putinterval/index.html" class="nav-list-link">putinterval</a></li><li class="nav-list-item"><a href="../../../commands/references/widthshow/index.html" class="nav-list-link">widthshow</a></li><li class="nav-list-item"><a href="../../../commands/references/awidthshow/index.html" class="nav-list-link">awidthshow</a></li><li class="nav-list-item"><a href="../../../commands/references/clippath/index.html" class="nav-list-link">clippath</a></li><li class="nav-list-item"><a href="../../../commands/references/closepath/index.html" class="nav-list-link">closepath</a></li><li class="nav-list-item"><a href="../../../commands/references/concatmatrix/index.html" class="nav-list-link">concatmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/countdictstack/index.html" class="nav-list-link">countdictstack</a></li><li class="nav-list-item"><a href="../../../commands/references/counttomark/index.html" class="nav-list-link">counttomark</a></li><li class="nav-list-item"><a href="../../../commands/references/forall/index.html" class="nav-list-link">forall</a></li><li class="nav-list-item"><a href="../../../commands/references/round/index.html" class="nav-list-link">round</a></li><li class="nav-list-item"><a href="../../../commands/references/setgstate/index.html" class="nav-list-link">setgstate</a></li><li class="nav-list-item"><a href="../../../commands/references/true/index.html" class="nav-list-link">true</a></li><li class="nav-list-item"><a href="../../../commands/references/currentgstate/index.html" class="nav-list-link">currentgstate</a></li><li class="nav-list-item"><a href="../../../commands/references/dictstack/index.html" class="nav-list-link">dictstack</a></li><li class="nav-list-item"><a href="../../../commands/references/false/index.html" class="nav-list-link">false</a></li><li class="nav-list-item"><a href="../../../commands/references/invertmatrix/index.html" class="nav-list-link">invertmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/kshow/index.html" class="nav-list-link">kshow</a></li><li class="nav-list-item"><a href="../../../commands/references/newpath/index.html" class="nav-list-link">newpath</a></li><li class="nav-list-item"><a href="../../../commands/references/packedarray/index.html" class="nav-list-link">packedarray</a></li><li class="nav-list-item"><a href="../../../commands/references/rectfill/index.html" class="nav-list-link">rectfill</a></li><li class="nav-list-item"><a href="../../../commands/references/truncate/index.html" class="nav-list-link">truncate</a></li><li class="nav-list-item"><a href="../../../commands/references/cshow/index.html" class="nav-list-link">cshow</a></li><li class="nav-list-item"><a href="../../../commands/references/currentpoint/index.html" class="nav-list-link">currentpoint</a></li><li class="nav-list-item"><a href="../../../commands/references/maxlength/index.html" class="nav-list-link">maxlength</a></li><li class="nav-list-item"><a href="../../../commands/references/rectstroke/index.html" class="nav-list-link">rectstroke</a></li><li class="nav-list-item"><a href="../../../commands/references/setdash/index.html" class="nav-list-link">setdash</a></li><li class="nav-list-item"><a href="../../../commands/references/sqrt/index.html" class="nav-list-link">sqrt</a></li><li class="nav-list-item"><a href="../../../commands/references/string/index.html" class="nav-list-link">string</a></li><li class="nav-list-item"><a href="../../../commands/references/transform/index.html" class="nav-list-link">transform</a></li><li class="nav-list-item"><a href="../../../commands/references/anchorsearch/index.html" class="nav-list-link">anchorsearch</a></li><li class="nav-list-item"><a href="../../../commands/references/currentdash/index.html" class="nav-list-link">currentdash</a></li><li class="nav-list-item"><a href="../../../commands/references/exp/index.html" class="nav-list-link">exp</a></li><li class="nav-list-item"><a href="../../../commands/references/itransform/index.html" class="nav-list-link">itransform</a></li><li class="nav-list-item"><a href="../../../commands/references/rectclip/index.html" class="nav-list-link">rectclip</a></li><li class="nav-list-item"><a href="../../../commands/references/stringwidth/index.html" class="nav-list-link">stringwidth</a></li><li class="nav-list-item"><a href="../../../commands/references/xyshow/index.html" class="nav-list-link">xyshow</a></li><li class="nav-list-item"><a href="../../../commands/references/charpath/index.html" class="nav-list-link">charpath</a></li><li class="nav-list-item"><a href="../../../commands/references/dtransform/index.html" class="nav-list-link">dtransform</a></li><li class="nav-list-item"><a href="../../../commands/references/ln/index.html" class="nav-list-link">ln</a></li><li class="nav-list-item"><a href="../../../commands/references/search/index.html" class="nav-list-link">search</a></li><li class="nav-list-item"><a href="../../../commands/references/setmiterlimit/index.html" class="nav-list-link">setmiterlimit</a></li><li class="nav-list-item"><a href="../../../commands/references/currentlinewidth/index.html" class="nav-list-link">currentlinewidth</a></li><li class="nav-list-item"><a href="../../../commands/references/idtransform/index.html" class="nav-list-link">idtransform</a></li><li class="nav-list-item"><a href="../../../commands/references/log/index.html" class="nav-list-link">log</a></li><li class="nav-list-item"><a href="../../../commands/references/token/index.html" class="nav-list-link">token</a></li><li class="nav-list-item"><a href="../../../commands/references/currentlinecap/index.html" class="nav-list-link">currentlinecap</a></li><li class="nav-list-item"><a href="../../../commands/references/cvs/index.html" class="nav-list-link">cvs</a></li><li class="nav-list-item"><a href="../../../commands/references/sin/index.html" class="nav-list-link">sin</a></li><li class="nav-list-item"><a href="../../../commands/references/cos/index.html" class="nav-list-link">cos</a></li><li class="nav-list-item"><a href="../../../commands/references/currentlinejoin/index.html" class="nav-list-link">currentlinejoin</a></li><li class="nav-list-item"><a href="../../../commands/references/cvn/index.html" class="nav-list-link">cvn</a></li><li class="nav-list-item"><a href="../../../commands/references/atan/index.html" class="nav-list-link">atan</a></li><li class="nav-list-item"><a href="../../../commands/references/currentmiterlimit/index.html" class="nav-list-link">currentmiterlimit</a></li><li class="nav-list-item"><a href="../../../commands/references/cvi/index.html" class="nav-list-link">cvi</a></li><li class="nav-list-item"><a href="../../../commands/references/bitshift/index.html" class="nav-list-link">bitshift</a></li><li class="nav-list-item"><a href="../../../commands/references/currentgray/index.html" class="nav-list-link">currentgray</a></li><li class="nav-list-item"><a href="../../../commands/references/cvr/index.html" class="nav-list-link">cvr</a></li><li class="nav-list-item"><a href="../../../commands/references/currentrgbcolor/index.html" class="nav-list-link">currentrgbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/cvlit/index.html" class="nav-list-link">cvlit</a></li><li class="nav-list-item"><a href="../../../commands/references/rand/index.html" class="nav-list-link">rand</a></li><li class="nav-list-item"><a href="../../../commands/references/currentcmykcolor/index.html" class="nav-list-link">currentcmykcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/cvx/index.html" class="nav-list-link">cvx</a></li><li class="nav-list-item"><a href="../../../commands/references/srand/index.html" class="nav-list-link">srand</a></li><li class="nav-list-item"><a href="../../../commands/references/currenthsbcolor/index.html" class="nav-list-link">currenthsbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/rrand/index.html" class="nav-list-link">rrand</a></li><li class="nav-list-item"><a href="../../../commands/references/type/index.html" class="nav-list-link">type</a></li><li class="nav-list-item"><a href="../../../commands/references/xcheck/index.html" class="nav-list-link">xcheck</a></li><li class="nav-list-item"><a href="../../../commands/references/rcheck/index.html" class="nav-list-link">rcheck</a></li><li class="nav-list-item"><a href="../../../commands/references/wcheck/index.html" class="nav-list-link">wcheck</a></li><li class="nav-list-item"><a href="../../../commands/references/currentglobal/index.html" class="nav-list-link">currentglobal</a></li><li class="nav-list-item"><a href="../../../commands/references/currentpagedevice/index.html" class="nav-list-link">currentpagedevice</a></li><li class="nav-list-item"><a href="../../../commands/references/filter/index.html" class="nav-list-link">filter</a></li><li class="nav-list-item"><a href="../../../commands/references/makepattern/index.html" class="nav-list-link">makepattern</a></li><li class="nav-list-item"><a href="../../../commands/references/setblackgeneration/index.html" class="nav-list-link">setblackgeneration</a></li><li class="nav-list-item"><a href="../../../commands/references/setcolor/index.html" class="nav-list-link">setcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/setcolorspace/index.html" class="nav-list-link">setcolorspace</a></li><li class="nav-list-item"><a href="../../../commands/references/setglobal/index.html" class="nav-list-link">setglobal</a></li><li class="nav-list-item"><a href="../../../commands/references/sethalftone/index.html" class="nav-list-link">sethalftone</a></li><li class="nav-list-item"><a href="../../../commands/references/setpacking/index.html" class="nav-list-link">setpacking</a></li><li class="nav-list-item"><a href="../../../commands/references/setpagedevice/index.html" class="nav-list-link">setpagedevice</a></li><li class="nav-list-item"><a href="../../../commands/references/setpattern/index.html" class="nav-list-link">setpattern</a></li><li class="nav-list-item"><a href="../../../commands/references/setsmoothness/index.html" class="nav-list-link">setsmoothness</a></li><li class="nav-list-item"><a href="../../../commands/references/setundercolorremoval/index.html" class="nav-list-link">setundercolorremoval</a></li><li class="nav-list-item"><a href="../../../commands/references/shfill/index.html" class="nav-list-link">shfill</a></li></ul></li><li class="nav-list-item"><a href="../../../commands/color/index.html" class="nav-list-link">Color</a></li><li class="nav-list-item"><a href="../../../commands/transformations/index.html" class="nav-list-link">Coordinate Transformations</a></li><li class="nav-list-item"><a href="../../../commands/device-output/index.html" class="nav-list-link">Device Output</a></li><li class="nav-list-item"><a href="../../../commands/error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../../../commands/file-io/index.html" class="nav-list-link">File Io</a></li><li class="nav-list-item"><a href="../../../commands/image/index.html" class="nav-list-link">Image</a></li><li class="nav-list-item"><a href="../../../commands/resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Practical Examples submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../examples/index.html" class="nav-list-link">Practical Examples</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../examples/hello-world/index.html" class="nav-list-link">Hello World</a></li><li class="nav-list-item"><a href="../../../examples/drawing-shapes/index.html" class="nav-list-link">Drawing Shapes</a></li><li class="nav-list-item"><a href="../../../examples/text-layout/index.html" class="nav-list-link">Text Layout</a></li><li class="nav-list-item"><a href="../../../examples/color-gradients/index.html" class="nav-list-link">Color Gradients</a></li><li class="nav-list-item"><a href="../../../examples/image-manipulation/index.html" class="nav-list-link">Image Manipulation</a></li><li class="nav-list-item"><a href="../../../examples/pdf-generation/index.html" class="nav-list-link">PDF Generation</a></li></ul></li><li class="nav-list-item"><a href="../../../glossary/index.html" class="nav-list-link">Glossary</a></li></ul>
+  
+</nav>
+
+
+<div class="d-md-block d-none site-footer">
+  
+  
+    This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+  
+  </div>
+</header>
+
+  
+  <div class="main" id="top">
+    <div id="main-header" class="main-header">
+  
+    
+
+<div class="search" role="search">
+  <div class="search-input-wrap">
+    <input type="text" id="search-input" class="search-input" tabindex="0" placeholder="Search Claricle PostScript Language Guide" autocomplete="off">
+    <label for="search-input" class="search-label">
+      <span class="sr-only">Search Claricle PostScript Language Guide</span>
+      <svg viewBox="0 0 24 24" class="search-icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+    </label>
+  </div>
+  <div id="search-results" class="search-results"></div>
+</div>
+
+  
+  
+  
+    <nav aria-label="Auxiliary" class="aux-nav">
+  <ul class="aux-nav-list">
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Source
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide/issues" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Report Issues
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://www.adobe.com/jp/print/postscript/pdfs/PLRM.pdf" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Adobe PostScript Language Reference Manual
+        </a>
+      </li>
+    
+  </ul>
+</nav>
+
+  
+</div>
+
+    <div class="main-content-wrap">
+      <nav aria-label="Breadcrumb" class="breadcrumb-nav">
+  <ol class="breadcrumb-nav-list">
+    <li class="breadcrumb-nav-list-item"><a href="../../index.html">Usage Guides</a></li>
+    <li class="breadcrumb-nav-list-item"><a href="../index.html">Basic Usage</a></li>
+    <li class="breadcrumb-nav-list-item"><span>Arrays</span></li>
+  </ol>
+</nav>
+
+
+      <div id="main-content" class="main-content">
+        <main>
+          
+            <div id="toc" class="toc">
+<div id="toctitle">Table of Contents</div>
+<ul class="sectlevel1">
+<li><a href="index.html#arrays">1. Arrays</a>
+<ul class="sectlevel2">
+<li><a href="index.html#overview">1.1. Overview</a></li>
+<li><a href="index.html#creating-arrays">1.2. Creating Arrays</a>
+<ul class="sectlevel3">
+<li><a href="index.html#literal-array-syntax">1.2.1. Literal Array Syntax</a></li>
+<li><a href="index.html#the-array-operator">1.2.2. The <code>array</code> Operator</a></li>
+<li><a href="index.html#the-and-operators">1.2.3. The <code>[</code> and <code>]</code> Operators</a></li>
+<li><a href="index.html#the-astore-operator">1.2.4. The <code>astore</code> Operator</a></li>
+</ul>
+</li>
+<li><a href="index.html#accessing-array-elements">1.3. Accessing Array Elements</a>
+<ul class="sectlevel3">
+<li><a href="index.html#the-get-operator">1.3.1. The <code>get</code> Operator</a></li>
+<li><a href="index.html#the-put-operator">1.3.2. The <code>put</code> Operator</a></li>
+<li><a href="index.html#the-getinterval-operator">1.3.3. The <code>getinterval</code> Operator</a></li>
+<li><a href="index.html#the-putinterval-operator">1.3.4. The <code>putinterval</code> Operator</a></li>
+</ul>
+</li>
+<li><a href="index.html#array-manipulation">1.4. Array Manipulation</a>
+<ul class="sectlevel3">
+<li><a href="index.html#the-aload-operator">1.4.1. The <code>aload</code> Operator</a></li>
+<li><a href="index.html#the-length-operator">1.4.2. The <code>length</code> Operator</a></li>
+<li><a href="index.html#the-forall-operator">1.4.3. The <code>forall</code> Operator</a></li>
+<li><a href="index.html#copying-arrays">1.4.4. Copying Arrays</a></li>
+</ul>
+</li>
+<li><a href="index.html#array-patterns-and-techniques">1.5. Array Patterns and Techniques</a>
+<ul class="sectlevel3">
+<li><a href="index.html#pattern-1-array-as-stack">1.5.1. Pattern 1: Array as Stack</a></li>
+<li><a href="index.html#pattern-2-array-as-lookup-table">1.5.2. Pattern 2: Array as Lookup Table</a></li>
+<li><a href="index.html#pattern-3-coordinate-arrays">1.5.3. Pattern 3: Coordinate Arrays</a></li>
+<li><a href="index.html#pattern-4-matrix-operations">1.5.4. Pattern 4: Matrix Operations</a></li>
+<li><a href="index.html#pattern-5-ring-buffer">1.5.5. Pattern 5: Ring Buffer</a></li>
+</ul>
+</li>
+<li><a href="index.html#special-array-types">1.6. Special Array Types</a>
+<ul class="sectlevel3">
+<li><a href="index.html#packed-arrays">1.6.1. Packed Arrays</a></li>
+<li><a href="index.html#transformation-matrices">1.6.2. Transformation Matrices</a></li>
+<li><a href="index.html#color-arrays">1.6.3. Color Arrays</a></li>
+<li><a href="index.html#dash-pattern-arrays">1.6.4. Dash Pattern Arrays</a></li>
+</ul>
+</li>
+<li><a href="index.html#practical-array-examples">1.7. Practical Array Examples</a>
+<ul class="sectlevel3">
+<li><a href="index.html#example-1-bar-chart-data">1.7.1. Example 1: Bar Chart Data</a></li>
+<li><a href="index.html#example-2-scatter-plot">1.7.2. Example 2: Scatter Plot</a></li>
+<li><a href="index.html#example-3-color-gradient">1.7.3. Example 3: Color Gradient</a></li>
+<li><a href="index.html#example-4-data-sorting-bubble-sort">1.7.4. Example 4: Data Sorting (Bubble Sort)</a></li>
+<li><a href="index.html#example-5-array-filtering">1.7.5. Example 5: Array Filtering</a></li>
+</ul>
+</li>
+<li><a href="index.html#advanced-array-techniques">1.8. Advanced Array Techniques</a>
+<ul class="sectlevel3">
+<li><a href="index.html#multi-dimensional-arrays">1.8.1. Multi-dimensional Arrays</a></li>
+<li><a href="index.html#sparse-arrays">1.8.2. Sparse Arrays</a></li>
+<li><a href="index.html#array-mapping">1.8.3. Array Mapping</a></li>
+<li><a href="index.html#array-reduction">1.8.4. Array Reduction</a></li>
+</ul>
+</li>
+<li><a href="index.html#best-practices">1.9. Best Practices</a>
+<ul class="sectlevel3">
+<li><a href="index.html#pre-allocate-arrays-when-possible">1.9.1. Pre-allocate Arrays When Possible</a></li>
+<li><a href="index.html#use-appropriate-data-structures">1.9.2. Use Appropriate Data Structures</a></li>
+<li><a href="index.html#document-array-structures">1.9.3. Document Array Structures</a></li>
+<li><a href="index.html#validate-array-bounds">1.9.4. Validate Array Bounds</a></li>
+</ul>
+</li>
+<li><a href="index.html#common-pitfalls">1.10. Common Pitfalls</a>
+<ul class="sectlevel3">
+<li><a href="index.html#array-reference-vs-copy">1.10.1. Array Reference vs. Copy</a></li>
+<li><a href="index.html#forgetting-array-is-returned-by-aload">1.10.2. Forgetting Array is Returned by aload</a></li>
+<li><a href="index.html#index-out-of-bounds">1.10.3. Index Out of Bounds</a></li>
+</ul>
+</li>
+<li><a href="index.html#performance-considerations">1.11. Performance Considerations</a>
+<ul class="sectlevel3">
+<li><a href="index.html#use-packed-arrays-for-read-only-data">1.11.1. Use Packed Arrays for Read-Only Data</a></li>
+<li><a href="index.html#minimize-array-copies">1.11.2. Minimize Array Copies</a></li>
+<li><a href="index.html#cache-array-length">1.11.3. Cache Array Length</a></li>
+</ul>
+</li>
+<li><a href="index.html#see-also">1.12. See Also</a></li>
+</ul>
+</li>
+</ul>
+</div>
+<div class="sect1">
+<h2 id="arrays">
+  
+  
+    <a href="index.html#arrays" class="anchor-heading" aria-labelledby="arrays"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#arrays"></a>1. Arrays
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="paragraph">
+<p>Arrays are ordered collections of objects in PostScript. They provide a way to group related data and are fundamental to many PostScript operations.</p>
+</div>
+<div class="sect2">
+<h3 id="overview">
+  
+  
+    <a href="index.html#overview" class="anchor-heading" aria-labelledby="overview"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#overview"></a>1.1. Overview
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>PostScript arrays:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Store an ordered sequence of any PostScript objects</p>
+</li>
+<li>
+<p>Have a fixed size once created</p>
+</li>
+<li>
+<p>Can contain mixed types (numbers, strings, other arrays, etc.)</p>
+</li>
+<li>
+<p>Support both literal and executable forms</p>
+</li>
+<li>
+<p>Use zero-based indexing</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Arrays are used extensively for:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Coordinate lists</p>
+</li>
+<li>
+<p>Color spaces</p>
+</li>
+<li>
+<p>Transformation matrices</p>
+</li>
+<li>
+<p>Dash patterns</p>
+</li>
+<li>
+<p>Procedure definitions</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
+<h3 id="creating-arrays">
+  
+  
+    <a href="index.html#creating-arrays" class="anchor-heading" aria-labelledby="creating-arrays"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#creating-arrays"></a>1.2. Creating Arrays
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="literal-array-syntax">
+  
+  
+    <a href="index.html#literal-array-syntax" class="anchor-heading" aria-labelledby="literal-array-syntax"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#literal-array-syntax"></a>1.2.1. Literal Array Syntax
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>The most common way to create arrays:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Literal array notation</span>
+<span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span> <span class="mf">4</span> <span class="mf">5</span><span class="p">]</span>         <span class="c1">% Array of integers</span>
+<span class="p">[</span><span class="nv">/a</span> <span class="nv">/b</span> <span class="nv">/c</span><span class="p">]</span>          <span class="c1">% Array of names</span>
+<span class="p">[</span><span class="s">(hello)</span> <span class="s">(world)</span><span class="p">]</span>   <span class="c1">% Array of strings</span>
+<span class="p">[</span><span class="mf">1</span> <span class="s">(two)</span> <span class="nv">/three</span><span class="p">]</span>    <span class="c1">% Mixed types</span>
+
+<span class="c1">% Nested arrays</span>
+<span class="p">[</span><span class="mf">1</span> <span class="p">[</span><span class="mf">2</span> <span class="mf">3</span><span class="p">]</span> <span class="p">[</span><span class="mf">4</span> <span class="p">[</span><span class="mf">5</span> <span class="mf">6</span><span class="p">]]]</span> <span class="c1">% Arrays within arrays</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="the-array-operator">
+  
+  
+    <a href="index.html#the-array-operator" class="anchor-heading" aria-labelledby="the-array-operator"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#the-array-operator"></a>1.2.2. The <code>array</code> Operator
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Creates an empty array of specified size:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% array: n -&gt; array</span>
+<span class="mf">5</span> <span class="nb">array</span>             <span class="c1">% Creates [null null null null null]</span>
+
+<span class="c1">% Store in variable</span>
+<span class="nv">/myArray</span> <span class="mf">10</span> <span class="nb">array</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="the-and-operators">
+  
+  
+    <a href="index.html#the-and-operators" class="anchor-heading" aria-labelledby="the-and-operators"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#the-and-operators"></a>1.2.3. The <code>[</code> and <code>]</code> Operators
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Mark-based array creation:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% [ mark operator</span>
+<span class="p">[</span> <span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span> <span class="mf">4</span> <span class="mf">5</span> <span class="p">]</span>       <span class="c1">% Creates and leaves array on stack</span>
+
+<span class="c1">% Equivalent to:</span>
+<span class="nf">mark</span> <span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span> <span class="mf">4</span> <span class="mf">5</span> <span class="p">]</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Dynamic array building:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="p">[</span>
+  <span class="mf">1</span> <span class="mf">1</span> <span class="nb">add</span>           <span class="c1">% 2</span>
+  <span class="mf">3</span> <span class="mf">4</span> <span class="nb">mul</span>           <span class="c1">% 12</span>
+  <span class="s">(hello)</span> <span class="nb">length</span>    <span class="c1">% 5</span>
+<span class="p">]</span>                   <span class="c1">% Result: [2 12 5]</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="the-astore-operator">
+  
+  
+    <a href="index.html#the-astore-operator" class="anchor-heading" aria-labelledby="the-astore-operator"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#the-astore-operator"></a>1.2.4. The <code>astore</code> Operator
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Pops objects from stack into array:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Create values</span>
+<span class="mf">10</span> <span class="mf">20</span> <span class="mf">30</span> <span class="mf">40</span> <span class="mf">50</span>
+
+<span class="c1">% Create array and store</span>
+<span class="mf">5</span> <span class="nb">array</span> <span class="nf">astore</span>      <span class="c1">% Array: [10 20 30 40 50]</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>With existing array:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Existing array</span>
+<span class="nv">/myArray</span> <span class="mf">3</span> <span class="nb">array</span> <span class="nb">def</span>
+
+<span class="c1">% Fill it</span>
+<span class="mf">100</span> <span class="mf">200</span> <span class="mf">300</span>
+<span class="nf">myArray</span> <span class="nf">astore</span> <span class="nb">pop</span>  <span class="c1">% Stores and returns array</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="accessing-array-elements">
+  
+  
+    <a href="index.html#accessing-array-elements" class="anchor-heading" aria-labelledby="accessing-array-elements"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#accessing-array-elements"></a>1.3. Accessing Array Elements
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="the-get-operator">
+  
+  
+    <a href="index.html#the-get-operator" class="anchor-heading" aria-labelledby="the-get-operator"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#the-get-operator"></a>1.3.1. The <code>get</code> Operator
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Retrieves element by index:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% get: array index -&gt; element</span>
+<span class="p">[</span><span class="mf">10</span> <span class="mf">20</span> <span class="mf">30</span> <span class="mf">40</span> <span class="mf">50</span><span class="p">]</span> <span class="mf">2</span> <span class="nb">get</span>   <span class="c1">% Returns 30 (index 2)</span>
+<span class="p">[</span><span class="mf">10</span> <span class="mf">20</span> <span class="mf">30</span> <span class="mf">40</span> <span class="mf">50</span><span class="p">]</span> <span class="mf">0</span> <span class="nb">get</span>   <span class="c1">% Returns 10 (index 0)</span>
+<span class="p">[</span><span class="mf">10</span> <span class="mf">20</span> <span class="mf">30</span> <span class="mf">40</span> <span class="mf">50</span><span class="p">]</span> <span class="mf">4</span> <span class="nb">get</span>   <span class="c1">% Returns 50 (index 4)</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Using with variables:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/colors</span> <span class="p">[</span>
+  <span class="p">[</span><span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span><span class="p">]</span>    <span class="c1">% Red</span>
+  <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span> <span class="mf">0</span><span class="p">]</span>    <span class="c1">% Green</span>
+  <span class="p">[</span><span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>    <span class="c1">% Blue</span>
+<span class="p">]</span> <span class="nb">def</span>
+
+<span class="nf">colors</span> <span class="mf">0</span> <span class="nb">get</span> <span class="nb">aload</span> <span class="nb">pop</span> <span class="nb">setrgbcolor</span>  <span class="c1">% Set red</span>
+<span class="nf">colors</span> <span class="mf">1</span> <span class="nb">get</span> <span class="nb">aload</span> <span class="nb">pop</span> <span class="nb">setrgbcolor</span>  <span class="c1">% Set green</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="the-put-operator">
+  
+  
+    <a href="index.html#the-put-operator" class="anchor-heading" aria-labelledby="the-put-operator"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#the-put-operator"></a>1.3.2. The <code>put</code> Operator
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Stores element at index:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% put: array index value -&gt; -</span>
+<span class="nv">/myArray</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span> <span class="mf">4</span> <span class="mf">5</span><span class="p">]</span> <span class="nb">def</span>
+<span class="nf">myArray</span> <span class="mf">2</span> <span class="mf">99</span> <span class="nb">put</span>        <span class="c1">% Changes index 2 to 99</span>
+<span class="c1">% myArray is now [1 2 99 4 5]</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Modifying nested arrays:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/matrix</span> <span class="p">[</span>
+  <span class="p">[</span><span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span><span class="p">]</span>
+  <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span> <span class="mf">0</span><span class="p">]</span>
+  <span class="p">[</span><span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+<span class="p">]</span> <span class="nb">def</span>
+
+<span class="c1">% Modify element in nested array</span>
+<span class="nb">matrix</span> <span class="mf">1</span> <span class="nb">get</span> <span class="mf">1</span> <span class="mf">99</span> <span class="nb">put</span>
+<span class="c1">% matrix is now [[1 0 0] [0 99 0] [0 0 1]]</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="the-getinterval-operator">
+  
+  
+    <a href="index.html#the-getinterval-operator" class="anchor-heading" aria-labelledby="the-getinterval-operator"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#the-getinterval-operator"></a>1.3.3. The <code>getinterval</code> Operator
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Extracts a sub-array:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% getinterval: array index count -&gt; subarray</span>
+<span class="p">[</span><span class="mf">10</span> <span class="mf">20</span> <span class="mf">30</span> <span class="mf">40</span> <span class="mf">50</span> <span class="mf">60</span><span class="p">]</span> <span class="mf">2</span> <span class="mf">3</span> <span class="nb">getinterval</span>
+<span class="c1">% Returns [30 40 50] (3 elements starting at index 2)</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="the-putinterval-operator">
+  
+  
+    <a href="index.html#the-putinterval-operator" class="anchor-heading" aria-labelledby="the-putinterval-operator"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#the-putinterval-operator"></a>1.3.4. The <code>putinterval</code> Operator
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Replaces a portion of an array:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% putinterval: array1 index array2 -&gt; -</span>
+<span class="nv">/dest</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span> <span class="mf">4</span> <span class="mf">5</span> <span class="mf">6</span><span class="p">]</span> <span class="nb">def</span>
+<span class="nv">/src</span> <span class="p">[</span><span class="mf">99</span> <span class="mf">88</span> <span class="mf">77</span><span class="p">]</span> <span class="nb">def</span>
+
+<span class="nf">dest</span> <span class="mf">2</span> <span class="nf">src</span> <span class="nf">putinterval</span>
+<span class="c1">% dest is now [1 2 99 88 77 6]</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="array-manipulation">
+  
+  
+    <a href="index.html#array-manipulation" class="anchor-heading" aria-labelledby="array-manipulation"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#array-manipulation"></a>1.4. Array Manipulation
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="the-aload-operator">
+  
+  
+    <a href="index.html#the-aload-operator" class="anchor-heading" aria-labelledby="the-aload-operator"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#the-aload-operator"></a>1.4.1. The <code>aload</code> Operator
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Pushes all array elements onto stack:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% aload: array -&gt; element1 element2 ... elementN array</span>
+<span class="p">[</span><span class="mf">10</span> <span class="mf">20</span> <span class="mf">30</span><span class="p">]</span> <span class="nb">aload</span>
+<span class="c1">% Stack: 10 20 30 [10 20 30]</span>
+
+<span class="c1">% Discard array reference</span>
+<span class="p">[</span><span class="mf">10</span> <span class="mf">20</span> <span class="mf">30</span><span class="p">]</span> <span class="nb">aload</span> <span class="nb">pop</span>
+<span class="c1">% Stack: 10 20 30</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Common use - unpacking coordinates:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/point</span> <span class="p">[</span><span class="mf">100</span> <span class="mf">200</span><span class="p">]</span> <span class="nb">def</span>
+<span class="nf">point</span> <span class="nb">aload</span> <span class="nb">pop</span> <span class="nb">moveto</span>  <span class="c1">% moveto 100 200</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="the-length-operator">
+  
+  
+    <a href="index.html#the-length-operator" class="anchor-heading" aria-labelledby="the-length-operator"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#the-length-operator"></a>1.4.2. The <code>length</code> Operator
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Returns number of elements:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% length: array -&gt; integer</span>
+<span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span> <span class="mf">4</span> <span class="mf">5</span><span class="p">]</span> <span class="nb">length</span>      <span class="c1">% Returns 5</span>
+<span class="p">[]</span> <span class="nb">length</span>               <span class="c1">% Returns 0</span>
+<span class="p">[[</span><span class="mf">1</span> <span class="mf">2</span><span class="p">]</span> <span class="p">[</span><span class="mf">3</span> <span class="mf">4</span><span class="p">]]</span> <span class="nb">length</span>    <span class="c1">% Returns 2 (not 4)</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Using length in loops:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/myArray</span> <span class="p">[</span><span class="mf">10</span> <span class="mf">20</span> <span class="mf">30</span> <span class="mf">40</span> <span class="mf">50</span><span class="p">]</span> <span class="nb">def</span>
+
+<span class="mf">0</span> <span class="mf">1</span> <span class="nf">myArray</span> <span class="nb">length</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+  <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nf">myArray</span> <span class="nf">i</span> <span class="nb">get</span> <span class="nf">=</span>  <span class="c1">% Print each element</span>
+<span class="p">}</span> <span class="err">for</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="the-forall-operator">
+  
+  
+    <a href="index.html#the-forall-operator" class="anchor-heading" aria-labelledby="the-forall-operator"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#the-forall-operator"></a>1.4.3. The <code>forall</code> Operator
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Iterates over array elements:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% forall: array procedure -&gt; -</span>
+<span class="p">[</span><span class="mf">10</span> <span class="mf">20</span> <span class="mf">30</span> <span class="mf">40</span> <span class="mf">50</span><span class="p">]</span> <span class="p">{</span>
+  <span class="nb">dup</span> <span class="nb">mul</span> <span class="nf">=</span>  <span class="c1">% Square and print each element</span>
+<span class="p">}</span> <span class="kr">forall</span>
+<span class="c1">% Prints: 100, 400, 900, 1600, 2500</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>With multiple operations:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/sum</span> <span class="mf">0</span> <span class="nb">def</span>
+<span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span> <span class="mf">4</span> <span class="mf">5</span><span class="p">]</span> <span class="p">{</span>
+  <span class="nf">sum</span> <span class="nb">add</span> <span class="nv">/sum</span> <span class="nb">exch</span> <span class="nb">def</span>
+<span class="p">}</span> <span class="kr">forall</span>
+<span class="c1">% sum is now 15</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Processing array of points:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/points</span> <span class="p">[</span>
+  <span class="p">[</span><span class="mf">100</span> <span class="mf">100</span><span class="p">]</span>
+  <span class="p">[</span><span class="mf">200</span> <span class="mf">100</span><span class="p">]</span>
+  <span class="p">[</span><span class="mf">200</span> <span class="mf">200</span><span class="p">]</span>
+  <span class="p">[</span><span class="mf">100</span> <span class="mf">200</span><span class="p">]</span>
+<span class="p">]</span> <span class="nb">def</span>
+
+<span class="nb">newpath</span>
+<span class="nf">points</span> <span class="p">{</span>
+  <span class="nb">aload</span> <span class="nb">pop</span>
+  <span class="nf">points</span> <span class="mf">0</span> <span class="nb">get</span> <span class="kr">eq</span> <span class="p">{</span>
+    <span class="nb">moveto</span>
+  <span class="p">}</span> <span class="p">{</span>
+    <span class="nb">lineto</span>
+  <span class="p">}</span> <span class="kr">ifelse</span>
+<span class="p">}</span> <span class="kr">forall</span>
+<span class="nb">closepath</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="copying-arrays">
+  
+  
+    <a href="index.html#copying-arrays" class="anchor-heading" aria-labelledby="copying-arrays"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#copying-arrays"></a>1.4.4. Copying Arrays
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Arrays are references, not values:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Wrong: both reference same array</span>
+<span class="nv">/array1</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span><span class="p">]</span> <span class="nb">def</span>
+<span class="nv">/array2</span> <span class="nf">array1</span> <span class="nb">def</span>
+<span class="nf">array2</span> <span class="mf">0</span> <span class="mf">99</span> <span class="nb">put</span>
+<span class="c1">% Both array1 and array2 are [99 2 3]</span>
+
+<span class="c1">% Correct: create new array</span>
+<span class="nv">/array1</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span><span class="p">]</span> <span class="nb">def</span>
+<span class="nv">/array2</span> <span class="nf">array1</span> <span class="nb">length</span> <span class="nb">array</span> <span class="nb">def</span>
+<span class="nf">array2</span> <span class="mf">0</span> <span class="nf">array1</span> <span class="nf">putinterval</span>
+<span class="nf">array2</span> <span class="mf">0</span> <span class="mf">99</span> <span class="nb">put</span>
+<span class="c1">% array1 is [1 2 3], array2 is [99 2 3]</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Using <code>getinterval</code> to copy:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/array1</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span> <span class="mf">4</span> <span class="mf">5</span><span class="p">]</span> <span class="nb">def</span>
+<span class="nv">/array2</span> <span class="nf">array1</span> <span class="mf">0</span> <span class="nf">array1</span> <span class="nb">length</span> <span class="nb">getinterval</span> <span class="nb">def</span>
+<span class="c1">% array2 is a copy of array1</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="array-patterns-and-techniques">
+  
+  
+    <a href="index.html#array-patterns-and-techniques" class="anchor-heading" aria-labelledby="array-patterns-and-techniques"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#array-patterns-and-techniques"></a>1.5. Array Patterns and Techniques
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="pattern-1-array-as-stack">
+  
+  
+    <a href="index.html#pattern-1-array-as-stack" class="anchor-heading" aria-labelledby="pattern-1-array-as-stack"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#pattern-1-array-as-stack"></a>1.5.1. Pattern 1: Array as Stack
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Use array indices to simulate stack operations:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/Stack</span> <span class="mf">100</span> <span class="nb">array</span> <span class="nb">def</span>
+<span class="nv">/StackPtr</span> <span class="mf">0</span> <span class="nb">def</span>
+
+<span class="nv">/push</span> <span class="p">{</span>
+  <span class="nf">Stack</span> <span class="nf">StackPtr</span> <span class="mf">3</span> <span class="mf">-1</span> <span class="nb">roll</span> <span class="nb">put</span>
+  <span class="nv">/StackPtr</span> <span class="nf">StackPtr</span> <span class="mf">1</span> <span class="nb">add</span> <span class="nb">def</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nv">/pop</span> <span class="p">{</span>
+  <span class="nv">/StackPtr</span> <span class="nf">StackPtr</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="nb">def</span>
+  <span class="nf">Stack</span> <span class="nf">StackPtr</span> <span class="nb">get</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="mf">42</span> <span class="nf">push</span>
+<span class="mf">99</span> <span class="nf">push</span>
+<span class="nb">pop</span> <span class="nf">=</span>   <span class="c1">% Prints 99</span>
+<span class="nb">pop</span> <span class="nf">=</span>   <span class="c1">% Prints 42</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="pattern-2-array-as-lookup-table">
+  
+  
+    <a href="index.html#pattern-2-array-as-lookup-table" class="anchor-heading" aria-labelledby="pattern-2-array-as-lookup-table"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#pattern-2-array-as-lookup-table"></a>1.5.2. Pattern 2: Array as Lookup Table
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Day of week lookup</span>
+<span class="nv">/days</span> <span class="p">[</span>
+  <span class="s">(Sunday)</span>
+  <span class="s">(Monday)</span>
+  <span class="s">(Tuesday)</span>
+  <span class="s">(Wednesday)</span>
+  <span class="s">(Thursday)</span>
+  <span class="s">(Friday)</span>
+  <span class="s">(Saturday)</span>
+<span class="p">]</span> <span class="nb">def</span>
+
+<span class="c1">% Get day name</span>
+<span class="mf">3</span> <span class="nf">days</span> <span class="nb">exch</span> <span class="nb">get</span> <span class="nf">=</span>  <span class="c1">% Prints "Wednesday"</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Color palette:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/palette</span> <span class="p">[</span>
+  <span class="p">[</span><span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span><span class="p">]</span>      <span class="c1">% Red</span>
+  <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span> <span class="mf">0</span><span class="p">]</span>      <span class="c1">% Green</span>
+  <span class="p">[</span><span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>      <span class="c1">% Blue</span>
+  <span class="p">[</span><span class="mf">1</span> <span class="mf">1</span> <span class="mf">0</span><span class="p">]</span>      <span class="c1">% Yellow</span>
+  <span class="p">[</span><span class="mf">1</span> <span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>      <span class="c1">% Magenta</span>
+  <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span> <span class="mf">1</span><span class="p">]</span>      <span class="c1">% Cyan</span>
+<span class="p">]</span> <span class="nb">def</span>
+
+<span class="nv">/setColor</span> <span class="p">{</span>  <span class="c1">% index -&gt; -</span>
+  <span class="nf">palette</span> <span class="nb">exch</span> <span class="nb">get</span>
+  <span class="nb">aload</span> <span class="nb">pop</span> <span class="nb">setrgbcolor</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="mf">2</span> <span class="nf">setColor</span>  <span class="c1">% Set to blue</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="pattern-3-coordinate-arrays">
+  
+  
+    <a href="index.html#pattern-3-coordinate-arrays" class="anchor-heading" aria-labelledby="pattern-3-coordinate-arrays"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#pattern-3-coordinate-arrays"></a>1.5.3. Pattern 3: Coordinate Arrays
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Path from coordinate array</span>
+<span class="nv">/drawPath</span> <span class="p">{</span>  <span class="c1">% array -&gt; -</span>
+  <span class="mf">1</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/coords</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nb">newpath</span>
+    <span class="nf">coords</span> <span class="p">{</span>
+      <span class="nb">aload</span> <span class="nb">pop</span>
+      <span class="nf">coords</span> <span class="mf">0</span> <span class="nb">get</span> <span class="kr">eq</span> <span class="p">{</span> <span class="nb">moveto</span> <span class="p">}</span> <span class="p">{</span> <span class="nb">lineto</span> <span class="p">}</span> <span class="kr">ifelse</span>
+    <span class="p">}</span> <span class="kr">forall</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="p">[</span>
+  <span class="p">[</span><span class="mf">100</span> <span class="mf">100</span><span class="p">]</span>
+  <span class="p">[</span><span class="mf">200</span> <span class="mf">100</span><span class="p">]</span>
+  <span class="p">[</span><span class="mf">200</span> <span class="mf">200</span><span class="p">]</span>
+  <span class="p">[</span><span class="mf">100</span> <span class="mf">200</span><span class="p">]</span>
+<span class="p">]</span> <span class="nf">drawPath</span>
+<span class="nb">closepath</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="pattern-4-matrix-operations">
+  
+  
+    <a href="index.html#pattern-4-matrix-operations" class="anchor-heading" aria-labelledby="pattern-4-matrix-operations"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#pattern-4-matrix-operations"></a>1.5.4. Pattern 4: Matrix Operations
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% 2D matrix (array of arrays)</span>
+<span class="nv">/matrix</span> <span class="p">[</span>
+  <span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span><span class="p">]</span>
+  <span class="p">[</span><span class="mf">4</span> <span class="mf">5</span> <span class="mf">6</span><span class="p">]</span>
+  <span class="p">[</span><span class="mf">7</span> <span class="mf">8</span> <span class="mf">9</span><span class="p">]</span>
+<span class="p">]</span> <span class="nb">def</span>
+
+<span class="c1">% Get element at row i, column j</span>
+<span class="nv">/getMatrixElement</span> <span class="p">{</span>  <span class="c1">% matrix i j -&gt; value</span>
+  <span class="mf">3</span> <span class="mf">1</span> <span class="nb">roll</span> <span class="nb">get</span> <span class="nb">exch</span> <span class="nb">get</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="nb">matrix</span> <span class="mf">1</span> <span class="mf">2</span> <span class="nf">getMatrixElement</span> <span class="nf">=</span>  <span class="c1">% Returns 6</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="pattern-5-ring-buffer">
+  
+  
+    <a href="index.html#pattern-5-ring-buffer" class="anchor-heading" aria-labelledby="pattern-5-ring-buffer"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#pattern-5-ring-buffer"></a>1.5.5. Pattern 5: Ring Buffer
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/RingBuffer</span> <span class="mf">10</span> <span class="nb">array</span> <span class="nb">def</span>
+<span class="nv">/RBIndex</span> <span class="mf">0</span> <span class="nb">def</span>
+
+<span class="nv">/rbPush</span> <span class="p">{</span>  <span class="c1">% value -&gt; -</span>
+  <span class="nf">RingBuffer</span> <span class="nf">RBIndex</span> <span class="mf">3</span> <span class="mf">-1</span> <span class="nb">roll</span> <span class="nb">put</span>
+  <span class="nv">/RBIndex</span> <span class="nf">RBIndex</span> <span class="mf">1</span> <span class="nb">add</span> <span class="mf">10</span> <span class="nb">mod</span> <span class="nb">def</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nv">/rbGet</span> <span class="p">{</span>  <span class="c1">% index -&gt; value</span>
+  <span class="nf">RBIndex</span> <span class="nb">add</span> <span class="mf">10</span> <span class="nb">mod</span>
+  <span class="nf">RingBuffer</span> <span class="nb">exch</span> <span class="nb">get</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="mf">42</span> <span class="nf">rbPush</span>
+<span class="mf">99</span> <span class="nf">rbPush</span>
+<span class="mf">0</span> <span class="nf">rbGet</span> <span class="nf">=</span>  <span class="c1">% Gets last pushed value</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="special-array-types">
+  
+  
+    <a href="index.html#special-array-types" class="anchor-heading" aria-labelledby="special-array-types"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#special-array-types"></a>1.6. Special Array Types
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="packed-arrays">
+  
+  
+    <a href="index.html#packed-arrays" class="anchor-heading" aria-labelledby="packed-arrays"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#packed-arrays"></a>1.6.1. Packed Arrays
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>More memory-efficient, read-only arrays:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% packedarray: mark obj1 obj2 ... objN packedarray -&gt; array</span>
+<span class="c1">% Or use &lt;&lt; &gt;&gt; syntax (Level 2+)</span>
+
+<span class="nf">mark</span> <span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span> <span class="mf">4</span> <span class="mf">5</span> <span class="nf">packedarray</span>
+<span class="c1">% Creates read-only array [1 2 3 4 5]</span>
+
+<span class="c1">% Shorter syntax</span>
+<span class="p">&lt;&lt;</span> <span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span> <span class="mf">4</span> <span class="mf">5</span> <span class="p">&gt;&gt;</span>  <span class="c1">% Packed array (Level 2+)</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Properties:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Cannot be modified with <code>put</code></p>
+</li>
+<li>
+<p>Use less memory</p>
+</li>
+<li>
+<p>Faster access</p>
+</li>
+<li>
+<p>Often used for procedure bodies</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="transformation-matrices">
+  
+  
+    <a href="index.html#transformation-matrices" class="anchor-heading" aria-labelledby="transformation-matrices"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#transformation-matrices"></a>1.6.2. Transformation Matrices
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Special 6-element arrays:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Matrix: [a b c d tx ty]</span>
+<span class="c1">% Default identity matrix</span>
+<span class="p">[</span><span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span><span class="p">]</span>
+
+<span class="c1">% Scale matrix (2x, 3y)</span>
+<span class="p">[</span><span class="mf">2</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">3</span> <span class="mf">0</span> <span class="mf">0</span><span class="p">]</span>
+
+<span class="c1">% Translation matrix (+100, +200)</span>
+<span class="p">[</span><span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span> <span class="mf">100</span> <span class="mf">200</span><span class="p">]</span>
+
+<span class="c1">% Rotation matrix (45 degrees)</span>
+<span class="mf">45</span> <span class="nb">cos</span> <span class="mf">45</span> <span class="nb">sin</span> <span class="mf">45</span> <span class="nb">sin</span> <span class="nb">neg</span> <span class="mf">45</span> <span class="nb">cos</span> <span class="mf">0</span> <span class="mf">0</span>
+<span class="mf">6</span> <span class="nb">array</span> <span class="err">astore</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Using matrix arrays:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Create and apply transformation</span>
+<span class="nv">/myMatrix</span> <span class="p">[</span><span class="mf">2</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">2</span> <span class="mf">100</span> <span class="mf">100</span><span class="p">]</span> <span class="nb">def</span>
+<span class="nf">myMatrix</span> <span class="nb">concat</span>  <span class="c1">% Apply transformation</span>
+
+<span class="c1">% Or use matrix operators</span>
+<span class="nb">matrix</span> <span class="nb">currentmatrix</span>  <span class="c1">% Get current matrix</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="color-arrays">
+  
+  
+    <a href="index.html#color-arrays" class="anchor-heading" aria-labelledby="color-arrays"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#color-arrays"></a>1.6.3. Color Arrays
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Arrays for color specifications:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% RGB color</span>
+<span class="nv">/red</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span><span class="p">]</span> <span class="nb">def</span>
+<span class="nf">red</span> <span class="nb">aload</span> <span class="nb">pop</span> <span class="nb">setrgbcolor</span>
+
+<span class="c1">% CMYK color</span>
+<span class="nv">/cyan</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span><span class="p">]</span> <span class="nb">def</span>
+<span class="nf">cyan</span> <span class="nb">aload</span> <span class="nb">pop</span> <span class="nf">setcmykcolor</span>
+
+<span class="c1">% Gray</span>
+<span class="nv">/mediumGray</span> <span class="p">[</span><span class="mf">0.5</span><span class="p">]</span> <span class="nb">def</span>
+<span class="nf">mediumGray</span> <span class="nb">aload</span> <span class="nb">pop</span> <span class="err">setgray</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="dash-pattern-arrays">
+  
+  
+    <a href="index.html#dash-pattern-arrays" class="anchor-heading" aria-labelledby="dash-pattern-arrays"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#dash-pattern-arrays"></a>1.6.4. Dash Pattern Arrays
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Dash patterns</span>
+<span class="nv">/dashed</span> <span class="p">[</span><span class="mf">5</span> <span class="mf">3</span><span class="p">]</span> <span class="nb">def</span>           <span class="c1">% 5 on, 3 off</span>
+<span class="nv">/dotted</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">3</span><span class="p">]</span> <span class="nb">def</span>           <span class="c1">% 1 on, 3 off</span>
+<span class="nv">/dashdot</span> <span class="p">[</span><span class="mf">10</span> <span class="mf">3</span> <span class="mf">1</span> <span class="mf">3</span><span class="p">]</span> <span class="nb">def</span>     <span class="c1">% 10 on, 3 off, 1 on, 3 off</span>
+
+<span class="nf">dashed</span> <span class="mf">0</span> <span class="nb">setdash</span>
+<span class="mf">0</span> <span class="mf">100</span> <span class="nb">moveto</span> <span class="mf">200</span> <span class="mf">100</span> <span class="nb">lineto</span> <span class="nb">stroke</span>
+
+<span class="nf">dotted</span> <span class="mf">0</span> <span class="nb">setdash</span>
+<span class="mf">0</span> <span class="mf">110</span> <span class="nb">moveto</span> <span class="mf">200</span> <span class="mf">110</span> <span class="nb">lineto</span> <span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="practical-array-examples">
+  
+  
+    <a href="index.html#practical-array-examples" class="anchor-heading" aria-labelledby="practical-array-examples"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#practical-array-examples"></a>1.7. Practical Array Examples
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="example-1-bar-chart-data">
+  
+  
+    <a href="index.html#example-1-bar-chart-data" class="anchor-heading" aria-labelledby="example-1-bar-chart-data"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#example-1-bar-chart-data"></a>1.7.1. Example 1: Bar Chart Data
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/barChart</span> <span class="p">{</span>  <span class="c1">% array x y barWidth spacing -&gt; -</span>
+  <span class="mf">6</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/spacing</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/barWidth</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/y</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/x</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/data</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="mf">0</span> <span class="mf">1</span> <span class="nf">data</span> <span class="nb">length</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+      <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+      <span class="c1">% Draw bar</span>
+      <span class="nf">x</span> <span class="nf">i</span> <span class="nf">barWidth</span> <span class="nf">spacing</span> <span class="nb">add</span> <span class="nb">mul</span> <span class="nb">add</span>
+      <span class="nf">y</span>
+      <span class="nf">barWidth</span>
+      <span class="nf">data</span> <span class="nf">i</span> <span class="nb">get</span>
+      <span class="nf">rectfill</span>
+    <span class="p">}</span> <span class="kr">for</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="p">[</span><span class="mf">50</span> <span class="mf">80</span> <span class="mf">120</span> <span class="mf">90</span> <span class="mf">110</span><span class="p">]</span> <span class="mf">100</span> <span class="mf">100</span> <span class="mf">20</span> <span class="mf">5</span> <span class="err">barChart</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="example-2-scatter-plot">
+  
+  
+    <a href="index.html#example-2-scatter-plot" class="anchor-heading" aria-labelledby="example-2-scatter-plot"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#example-2-scatter-plot"></a>1.7.2. Example 2: Scatter Plot
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/scatterPlot</span> <span class="p">{</span>  <span class="c1">% pointArray -&gt; -</span>
+  <span class="p">{</span>
+    <span class="nb">aload</span> <span class="nb">pop</span>
+    <span class="nb">newpath</span>
+    <span class="mf">2</span> <span class="nb">copy</span> <span class="mf">3</span> <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span>
+    <span class="nb">fill</span>
+  <span class="p">}</span> <span class="kr">forall</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="p">[</span>
+  <span class="p">[</span><span class="mf">100</span> <span class="mf">150</span><span class="p">]</span>
+  <span class="p">[</span><span class="mf">150</span> <span class="mf">200</span><span class="p">]</span>
+  <span class="p">[</span><span class="mf">200</span> <span class="mf">180</span><span class="p">]</span>
+  <span class="p">[</span><span class="mf">250</span> <span class="mf">220</span><span class="p">]</span>
+  <span class="p">[</span><span class="mf">300</span> <span class="mf">190</span><span class="p">]</span>
+<span class="p">]</span> <span class="err">scatterPlot</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="example-3-color-gradient">
+  
+  
+    <a href="index.html#example-3-color-gradient" class="anchor-heading" aria-labelledby="example-3-color-gradient"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#example-3-color-gradient"></a>1.7.3. Example 3: Color Gradient
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/gradientColors</span> <span class="p">{</span>  <span class="c1">% startColor endColor steps -&gt; colorArray</span>
+  <span class="mf">3</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/steps</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/ec</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/sc</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="p">[</span>
+      <span class="mf">0</span> <span class="mf">1</span> <span class="nf">steps</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+        <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+        <span class="nv">/t</span> <span class="nf">i</span> <span class="nf">steps</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="nb">div</span> <span class="nb">def</span>
+
+        <span class="p">[</span>
+          <span class="nf">sc</span> <span class="mf">0</span> <span class="nb">get</span> <span class="mf">1</span> <span class="nf">t</span> <span class="nb">sub</span> <span class="nb">mul</span> <span class="nf">ec</span> <span class="mf">0</span> <span class="nb">get</span> <span class="nf">t</span> <span class="nb">mul</span> <span class="nb">add</span>
+          <span class="nf">sc</span> <span class="mf">1</span> <span class="nb">get</span> <span class="mf">1</span> <span class="nf">t</span> <span class="nb">sub</span> <span class="nb">mul</span> <span class="nf">ec</span> <span class="mf">1</span> <span class="nb">get</span> <span class="nf">t</span> <span class="nb">mul</span> <span class="nb">add</span>
+          <span class="nf">sc</span> <span class="mf">2</span> <span class="nb">get</span> <span class="mf">1</span> <span class="nf">t</span> <span class="nb">sub</span> <span class="nb">mul</span> <span class="nf">ec</span> <span class="mf">2</span> <span class="nb">get</span> <span class="nf">t</span> <span class="nb">mul</span> <span class="nb">add</span>
+        <span class="p">]</span>
+      <span class="p">}</span> <span class="kr">for</span>
+    <span class="p">]</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Create gradient from red to blue</span>
+<span class="p">[</span><span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span><span class="p">]</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span><span class="p">]</span> <span class="mf">10</span> <span class="nf">gradientColors</span>
+<span class="c1">% Returns array of 10 RGB colors</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="example-4-data-sorting-bubble-sort">
+  
+  
+    <a href="index.html#example-4-data-sorting-bubble-sort" class="anchor-heading" aria-labelledby="example-4-data-sorting-bubble-sort"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#example-4-data-sorting-bubble-sort"></a>1.7.4. Example 4: Data Sorting (Bubble Sort)
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/bubbleSort</span> <span class="p">{</span>  <span class="c1">% array -&gt; sortedArray</span>
+  <span class="mf">1</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/arr</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="mf">0</span> <span class="mf">1</span> <span class="nf">arr</span> <span class="nb">length</span> <span class="mf">2</span> <span class="nb">sub</span> <span class="p">{</span>
+      <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+      <span class="mf">0</span> <span class="mf">1</span> <span class="nf">arr</span> <span class="nb">length</span> <span class="mf">2</span> <span class="nb">sub</span> <span class="nf">i</span> <span class="nb">sub</span> <span class="p">{</span>
+        <span class="nv">/j</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+        <span class="nf">arr</span> <span class="nf">j</span> <span class="nb">get</span> <span class="nf">arr</span> <span class="nf">j</span> <span class="mf">1</span> <span class="nb">add</span> <span class="nb">get</span> <span class="kr">gt</span> <span class="p">{</span>
+          <span class="c1">% Swap</span>
+          <span class="nv">/temp</span> <span class="nf">arr</span> <span class="nf">j</span> <span class="nb">get</span> <span class="nb">def</span>
+          <span class="nf">arr</span> <span class="nf">j</span> <span class="nf">arr</span> <span class="nf">j</span> <span class="mf">1</span> <span class="nb">add</span> <span class="nb">get</span> <span class="nb">put</span>
+          <span class="nf">arr</span> <span class="nf">j</span> <span class="mf">1</span> <span class="nb">add</span> <span class="nf">temp</span> <span class="nb">put</span>
+        <span class="p">}</span> <span class="kr">if</span>
+      <span class="p">}</span> <span class="kr">for</span>
+    <span class="p">}</span> <span class="kr">for</span>
+
+    <span class="nf">arr</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="p">[</span><span class="mf">5</span> <span class="mf">2</span> <span class="mf">8</span> <span class="mf">1</span> <span class="mf">9</span> <span class="mf">3</span><span class="p">]</span> <span class="nf">bubbleSort</span>
+<span class="c1">% Returns [1 2 3 5 8 9]</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="example-5-array-filtering">
+  
+  
+    <a href="index.html#example-5-array-filtering" class="anchor-heading" aria-labelledby="example-5-array-filtering"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#example-5-array-filtering"></a>1.7.5. Example 5: Array Filtering
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/filter</span> <span class="p">{</span>  <span class="c1">% array procedure -&gt; filteredArray</span>
+  <span class="mf">2</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/proc</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/arr</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="p">[</span>
+      <span class="nf">arr</span> <span class="p">{</span>
+        <span class="nb">dup</span> <span class="nf">proc</span> <span class="nb">exec</span> <span class="p">{</span>
+          <span class="c1">% Include in result</span>
+        <span class="p">}</span> <span class="p">{</span>
+          <span class="nb">pop</span>  <span class="c1">% Exclude from result</span>
+        <span class="p">}</span> <span class="kr">ifelse</span>
+      <span class="p">}</span> <span class="kr">forall</span>
+    <span class="p">]</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage - filter even numbers</span>
+<span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span> <span class="mf">4</span> <span class="mf">5</span> <span class="mf">6</span> <span class="mf">7</span> <span class="mf">8</span> <span class="mf">9</span> <span class="mf">10</span><span class="p">]</span> <span class="p">{</span>
+  <span class="mf">2</span> <span class="nb">mod</span> <span class="mf">0</span> <span class="kr">eq</span>
+<span class="p">}</span> <span class="nf">filter</span>
+<span class="c1">% Returns [2 4 6 8 10]</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="advanced-array-techniques">
+  
+  
+    <a href="index.html#advanced-array-techniques" class="anchor-heading" aria-labelledby="advanced-array-techniques"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#advanced-array-techniques"></a>1.8. Advanced Array Techniques
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="multi-dimensional-arrays">
+  
+  
+    <a href="index.html#multi-dimensional-arrays" class="anchor-heading" aria-labelledby="multi-dimensional-arrays"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#multi-dimensional-arrays"></a>1.8.1. Multi-dimensional Arrays
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% 2D array (3x3)</span>
+<span class="nv">/grid</span> <span class="p">[</span>
+  <span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span><span class="p">]</span>
+  <span class="p">[</span><span class="mf">4</span> <span class="mf">5</span> <span class="mf">6</span><span class="p">]</span>
+  <span class="p">[</span><span class="mf">7</span> <span class="mf">8</span> <span class="mf">9</span><span class="p">]</span>
+<span class="p">]</span> <span class="nb">def</span>
+
+<span class="c1">% Access element grid[row][col]</span>
+<span class="nv">/getCell</span> <span class="p">{</span>  <span class="c1">% row col -&gt; value</span>
+  <span class="nb">exch</span> <span class="nf">grid</span> <span class="nb">exch</span> <span class="nb">get</span> <span class="nb">exch</span> <span class="nb">get</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Set element grid[row][col] = value</span>
+<span class="nv">/setCell</span> <span class="p">{</span>  <span class="c1">% row col value -&gt; -</span>
+  <span class="mf">3</span> <span class="mf">1</span> <span class="nb">roll</span>
+  <span class="nf">grid</span> <span class="mf">3</span> <span class="mf">1</span> <span class="nb">roll</span> <span class="nb">get</span>
+  <span class="mf">3</span> <span class="mf">1</span> <span class="nb">roll</span> <span class="nb">put</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="mf">1</span> <span class="mf">2</span> <span class="nf">getCell</span> <span class="nf">=</span>      <span class="c1">% Gets grid[1][2] = 6</span>
+<span class="mf">0</span> <span class="mf">1</span> <span class="mf">99</span> <span class="nf">setCell</span>     <span class="c1">% Sets grid[0][1] = 99</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="sparse-arrays">
+  
+  
+    <a href="index.html#sparse-arrays" class="anchor-heading" aria-labelledby="sparse-arrays"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#sparse-arrays"></a>1.8.2. Sparse Arrays
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Use dictionaries for sparse arrays:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Sparse array using dictionary</span>
+<span class="nv">/sparseArray</span> <span class="mf">100</span> <span class="nb">dict</span> <span class="nb">def</span>
+
+<span class="c1">% Set value at index</span>
+<span class="nv">/sparseSet</span> <span class="p">{</span>  <span class="c1">% index value -&gt; -</span>
+  <span class="nf">sparseArray</span> <span class="mf">3</span> <span class="mf">1</span> <span class="nb">roll</span> <span class="nb">put</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Get value at index (0 if not set)</span>
+<span class="nv">/sparseGet</span> <span class="p">{</span>  <span class="c1">% index -&gt; value</span>
+  <span class="nf">sparseArray</span> <span class="nb">exch</span> <span class="mf">2</span> <span class="nb">copy</span> <span class="nf">known</span> <span class="p">{</span>
+    <span class="nb">get</span>
+  <span class="p">}</span> <span class="p">{</span>
+    <span class="nb">pop</span> <span class="nb">pop</span> <span class="mf">0</span>
+  <span class="p">}</span> <span class="kr">ifelse</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="mf">100</span> <span class="mf">42</span> <span class="nf">sparseSet</span>
+<span class="mf">5000</span> <span class="mf">99</span> <span class="nf">sparseSet</span>
+<span class="mf">100</span> <span class="nf">sparseGet</span> <span class="nf">=</span>    <span class="c1">% Returns 42</span>
+<span class="mf">200</span> <span class="nf">sparseGet</span> <span class="nf">=</span>    <span class="c1">% Returns 0 (not set)</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="array-mapping">
+  
+  
+    <a href="index.html#array-mapping" class="anchor-heading" aria-labelledby="array-mapping"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#array-mapping"></a>1.8.3. Array Mapping
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/map</span> <span class="p">{</span>  <span class="c1">% array procedure -&gt; newArray</span>
+  <span class="mf">2</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/proc</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/arr</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="p">[</span>
+      <span class="nf">arr</span> <span class="p">{</span>
+        <span class="nf">proc</span> <span class="nb">exec</span>
+      <span class="p">}</span> <span class="kr">forall</span>
+    <span class="p">]</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage - square all elements</span>
+<span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span> <span class="mf">4</span> <span class="mf">5</span><span class="p">]</span> <span class="p">{</span>
+  <span class="nb">dup</span> <span class="nb">mul</span>
+<span class="p">}</span> <span class="nf">map</span>
+<span class="c1">% Returns [1 4 9 16 25]</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="array-reduction">
+  
+  
+    <a href="index.html#array-reduction" class="anchor-heading" aria-labelledby="array-reduction"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#array-reduction"></a>1.8.4. Array Reduction
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/reduce</span> <span class="p">{</span>  <span class="c1">% array initial procedure -&gt; result</span>
+  <span class="mf">3</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/proc</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/accum</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/arr</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nf">arr</span> <span class="p">{</span>
+      <span class="nf">accum</span> <span class="nb">exch</span> <span class="nf">proc</span> <span class="nb">exec</span>
+      <span class="nv">/accum</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="p">}</span> <span class="kr">forall</span>
+
+    <span class="nf">accum</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage - sum all elements</span>
+<span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span> <span class="mf">4</span> <span class="mf">5</span><span class="p">]</span> <span class="mf">0</span> <span class="p">{</span> <span class="nb">add</span> <span class="p">}</span> <span class="nf">reduce</span>
+<span class="c1">% Returns 15</span>
+
+<span class="c1">% Product</span>
+<span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span> <span class="mf">4</span> <span class="mf">5</span><span class="p">]</span> <span class="mf">1</span> <span class="p">{</span> <span class="nb">mul</span> <span class="p">}</span> <span class="nf">reduce</span>
+<span class="c1">% Returns 120</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="best-practices">
+  
+  
+    <a href="index.html#best-practices" class="anchor-heading" aria-labelledby="best-practices"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#best-practices"></a>1.9. Best Practices
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="pre-allocate-arrays-when-possible">
+  
+  
+    <a href="index.html#pre-allocate-arrays-when-possible" class="anchor-heading" aria-labelledby="pre-allocate-arrays-when-possible"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#pre-allocate-arrays-when-possible"></a>1.9.1. Pre-allocate Arrays When Possible
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: pre-allocated</span>
+<span class="nv">/results</span> <span class="mf">100</span> <span class="nb">array</span> <span class="nb">def</span>
+<span class="mf">0</span> <span class="mf">1</span> <span class="mf">99</span> <span class="p">{</span>
+  <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nf">results</span> <span class="nf">i</span> <span class="nf">i</span> <span class="nb">dup</span> <span class="nb">mul</span> <span class="nb">put</span>
+<span class="p">}</span> <span class="kr">for</span>
+
+<span class="c1">% Less efficient: building dynamically</span>
+<span class="nv">/results</span> <span class="p">[]</span> <span class="nb">def</span>
+<span class="mf">0</span> <span class="mf">1</span> <span class="mf">99</span> <span class="p">{</span>
+  <span class="nb">dup</span> <span class="nb">mul</span>
+  <span class="c1">% Would need to copy and extend array</span>
+<span class="p">}</span> <span class="err">for</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="use-appropriate-data-structures">
+  
+  
+    <a href="index.html#use-appropriate-data-structures" class="anchor-heading" aria-labelledby="use-appropriate-data-structures"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#use-appropriate-data-structures"></a>1.9.2. Use Appropriate Data Structures
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: dictionary for named access</span>
+<span class="nv">/config</span> <span class="p">&lt;&lt;</span> <span class="nv">/width</span> <span class="mf">100</span> <span class="nv">/height</span> <span class="mf">200</span> <span class="p">&gt;&gt;</span> <span class="nb">def</span>
+<span class="nf">config</span> <span class="nv">/width</span> <span class="nb">get</span>
+
+<span class="c1">% Bad: array with magic indices</span>
+<span class="nv">/config</span> <span class="p">[</span><span class="mf">100</span> <span class="mf">200</span><span class="p">]</span> <span class="nb">def</span>
+<span class="nf">config</span> <span class="mf">0</span> <span class="nb">get</span>  <span class="c1">% What does index 0 mean?</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="document-array-structures">
+  
+  
+    <a href="index.html#document-array-structures" class="anchor-heading" aria-labelledby="document-array-structures"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#document-array-structures"></a>1.9.3. Document Array Structures
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: documented structure</span>
+<span class="c1">% Point: [x y]</span>
+<span class="c1">% Line: [point1 point2]</span>
+<span class="c1">% Polygon: [point1 point2 ... pointN]</span>
+
+<span class="nv">/drawLine</span> <span class="p">{</span>  <span class="c1">% [x1 y1] [x2 y2] -&gt; -</span>
+  <span class="mf">1</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/p2</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/p1</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nb">newpath</span>
+    <span class="nf">p1</span> <span class="nb">aload</span> <span class="nb">pop</span> <span class="nb">moveto</span>
+    <span class="nf">p2</span> <span class="nb">aload</span> <span class="nb">pop</span> <span class="nb">lineto</span>
+    <span class="nb">stroke</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="validate-array-bounds">
+  
+  
+    <a href="index.html#validate-array-bounds" class="anchor-heading" aria-labelledby="validate-array-bounds"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#validate-array-bounds"></a>1.9.4. Validate Array Bounds
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/safeGet</span> <span class="p">{</span>  <span class="c1">% array index -&gt; value</span>
+  <span class="mf">2</span> <span class="nb">copy</span> <span class="nb">exch</span> <span class="nb">length</span> <span class="kr">lt</span> <span class="p">{</span>
+    <span class="nb">get</span>
+  <span class="p">}</span> <span class="p">{</span>
+    <span class="nb">pop</span> <span class="nb">pop</span> <span class="nf">null</span>
+  <span class="p">}</span> <span class="kr">ifelse</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="p">[</span><span class="mf">10</span> <span class="mf">20</span> <span class="mf">30</span><span class="p">]</span> <span class="mf">5</span> <span class="nf">safeGet</span>
+<span class="c1">% Returns null instead of error</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="common-pitfalls">
+  
+  
+    <a href="index.html#common-pitfalls" class="anchor-heading" aria-labelledby="common-pitfalls"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#common-pitfalls"></a>1.10. Common Pitfalls
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="array-reference-vs-copy">
+  
+  
+    <a href="index.html#array-reference-vs-copy" class="anchor-heading" aria-labelledby="array-reference-vs-copy"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#array-reference-vs-copy"></a>1.10.1. Array Reference vs. Copy
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Wrong: modifying shared reference</span>
+<span class="nv">/a</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span><span class="p">]</span> <span class="nb">def</span>
+<span class="nv">/b</span> <span class="nf">a</span> <span class="nb">def</span>
+<span class="nf">b</span> <span class="mf">0</span> <span class="mf">99</span> <span class="nb">put</span>
+<span class="c1">% Both a and b are [99 2 3]!</span>
+
+<span class="c1">% Correct: create copy</span>
+<span class="nv">/a</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span><span class="p">]</span> <span class="nb">def</span>
+<span class="nv">/b</span> <span class="nf">a</span> <span class="mf">0</span> <span class="nf">a</span> <span class="nb">length</span> <span class="nb">getinterval</span> <span class="nb">def</span>
+<span class="nf">b</span> <span class="mf">0</span> <span class="mf">99</span> <span class="nb">put</span>
+<span class="c1">% a is [1 2 3], b is [99 2 3]</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="forgetting-array-is-returned-by-aload">
+  
+  
+    <a href="index.html#forgetting-array-is-returned-by-aload" class="anchor-heading" aria-labelledby="forgetting-array-is-returned-by-aload"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#forgetting-array-is-returned-by-aload"></a>1.10.2. Forgetting Array is Returned by aload
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Wrong: array left on stack</span>
+<span class="p">[</span><span class="mf">10</span> <span class="mf">20</span> <span class="mf">30</span><span class="p">]</span> <span class="nb">aload</span>
+<span class="c1">% Stack: 10 20 30 [10 20 30]</span>
+<span class="c1">% Need to pop the array!</span>
+
+<span class="c1">% Correct: pop array reference</span>
+<span class="p">[</span><span class="mf">10</span> <span class="mf">20</span> <span class="mf">30</span><span class="p">]</span> <span class="nb">aload</span> <span class="nb">pop</span>
+<span class="c1">% Stack: 10 20 30</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="index-out-of-bounds">
+  
+  
+    <a href="index.html#index-out-of-bounds" class="anchor-heading" aria-labelledby="index-out-of-bounds"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#index-out-of-bounds"></a>1.10.3. Index Out of Bounds
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Wrong: no bounds checking</span>
+<span class="nv">/arr</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span><span class="p">]</span> <span class="nb">def</span>
+<span class="nf">arr</span> <span class="mf">10</span> <span class="nb">get</span>  <span class="c1">% ERROR: rangecheck</span>
+
+<span class="c1">% Correct: check bounds</span>
+<span class="nv">/arr</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span><span class="p">]</span> <span class="nb">def</span>
+<span class="nv">/idx</span> <span class="mf">10</span> <span class="nb">def</span>
+<span class="nf">idx</span> <span class="nf">arr</span> <span class="nb">length</span> <span class="kr">lt</span> <span class="p">{</span>
+  <span class="nf">arr</span> <span class="nf">idx</span> <span class="nb">get</span>
+<span class="p">}</span> <span class="p">{</span>
+  <span class="s">(Index out of bounds)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="err">ifelse</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="performance-considerations">
+  
+  
+    <a href="index.html#performance-considerations" class="anchor-heading" aria-labelledby="performance-considerations"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#performance-considerations"></a>1.11. Performance Considerations
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="use-packed-arrays-for-read-only-data">
+  
+  
+    <a href="index.html#use-packed-arrays-for-read-only-data" class="anchor-heading" aria-labelledby="use-packed-arrays-for-read-only-data"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#use-packed-arrays-for-read-only-data"></a>1.11.1. Use Packed Arrays for Read-Only Data
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Faster and more memory-efficient</span>
+<span class="nv">/constants</span> <span class="p">&lt;&lt;</span> <span class="mf">3.14159</span> <span class="mf">2.71828</span> <span class="mf">1.41421</span> <span class="p">&gt;&gt;</span> <span class="nb">def</span>
+
+<span class="c1">% vs. regular array</span>
+<span class="nv">/constants</span> <span class="p">[</span><span class="mf">3.14159</span> <span class="mf">2.71828</span> <span class="mf">1.41421</span><span class="p">]</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="minimize-array-copies">
+  
+  
+    <a href="index.html#minimize-array-copies" class="anchor-heading" aria-labelledby="minimize-array-copies"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#minimize-array-copies"></a>1.11.2. Minimize Array Copies
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: work with array in place</span>
+<span class="nv">/arr</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span> <span class="mf">4</span> <span class="mf">5</span><span class="p">]</span> <span class="nb">def</span>
+<span class="mf">0</span> <span class="mf">1</span> <span class="nf">arr</span> <span class="nb">length</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+  <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nf">arr</span> <span class="nf">i</span> <span class="nf">arr</span> <span class="nf">i</span> <span class="nb">get</span> <span class="mf">2</span> <span class="nb">mul</span> <span class="nb">put</span>
+<span class="p">}</span> <span class="kr">for</span>
+
+<span class="c1">% Less efficient: creating new arrays</span>
+<span class="nv">/arr</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span> <span class="mf">4</span> <span class="mf">5</span><span class="p">]</span> <span class="nb">def</span>
+<span class="p">[</span>
+  <span class="nf">arr</span> <span class="p">{</span> <span class="mf">2</span> <span class="nb">mul</span> <span class="p">}</span> <span class="kr">forall</span>
+<span class="p">]</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="cache-array-length">
+  
+  
+    <a href="index.html#cache-array-length" class="anchor-heading" aria-labelledby="cache-array-length"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#cache-array-length"></a>1.11.3. Cache Array Length
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: calculate length once</span>
+<span class="nv">/arr</span> <span class="p">[</span><span class="nf">many</span> <span class="nf">elements...</span><span class="p">]</span> <span class="nb">def</span>
+<span class="nv">/len</span> <span class="nf">arr</span> <span class="nb">length</span> <span class="nb">def</span>
+<span class="mf">0</span> <span class="mf">1</span> <span class="nf">len</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+  <span class="c1">% Use len</span>
+<span class="p">}</span> <span class="kr">for</span>
+
+<span class="c1">% Less efficient: recalculate each time</span>
+<span class="mf">0</span> <span class="mf">1</span> <span class="nf">arr</span> <span class="nb">length</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+  <span class="c1">% Calls length operator repeatedly</span>
+<span class="p">}</span> <span class="err">for</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="see-also">
+  
+  
+    <a href="index.html#see-also" class="anchor-heading" aria-labelledby="see-also"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#see-also"></a>1.12. See Also
+  
+  
+</h3>
+    
+<div class="ulist">
+<ul>
+<li>
+<p><a href="../../../syntax/arrays/index.html">Array Syntax</a> - Array syntax details</p>
+</li>
+<li>
+<p><a href="../procedures/index.html">Procedures</a> - Using arrays in procedures</p>
+</li>
+<li>
+<p><a href="../composite-objects/index.html">Composite Objects</a> - Complex data structures</p>
+</li>
+<li>
+<p><a href="../../../commands/references/array/index.html">array</a> - Create array</p>
+</li>
+<li>
+<p><a href="../../../commands/references/aload/index.html">aload</a> - Unpack array</p>
+</li>
+<li>
+<p><a href="../../../commands/references/astore/index.html">astore</a> - Pack array</p>
+</li>
+<li>
+<p><a href="../../../commands/references/get/index.html">get</a> - Get element</p>
+</li>
+<li>
+<p><a href="../../../commands/references/put/index.html">put</a> - Set element</p>
+</li>
+<li>
+<p><a href="../../../commands/references/forall/index.html">forall</a> - Iterate array</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+
+          
+
+          
+            
+          
+        </main>
+        
+<hr>
+<footer>
+  
+    <p><a href="index.html#top" id="back-to-top">Back to top</a></p>
+  
+
+  <p class="text-small mb-0">Copyright &copy; 2025 Ribose. PostScript is a trademark of Adobe. Distributed under the <a href="https://github.com/claricle/postscript-guide/blob/main/LICENSE">MIT License</a>.</p>
+
+  <div class="d-md-none mt-4 fs-2">
+    
+    
+      This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+    
+  </div>
+</footer>
+
+      </div>
+    </div>
+    
+      
+<button id="search-button" class="search-button btn-reset" aria-label="Focus on search">
+  <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+</button>
+
+
+<div class="search-overlay"></div>
+
+    
+  </div>
+
+  
+</body>
+</html>
+

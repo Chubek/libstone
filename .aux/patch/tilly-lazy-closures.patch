@@ -1,0 +1,683 @@
+diff --git a/commissary/tilly/CMakeLists.txt b/commissary/tilly/CMakeLists.txt
+index b9985cd60bac73c612d9b792e838955c6693a348..25d8971d2eeb9b94900472c84b673c1d6f19bd2a 100644
+--- a/commissary/tilly/CMakeLists.txt
++++ b/commissary/tilly/CMakeLists.txt
+@@ -35,6 +35,7 @@ set(modules symbols/booleans symbols/integer symbols/string std/parsers/peg std/
+ foreach(module IN LISTS modules)
+   list(APPEND lua "${CMAKE_CURRENT_SOURCE_DIR}/${module}.lua")
+ endforeach()
++list(APPEND lua "${CMAKE_CURRENT_SOURCE_DIR}/std/imperative/closure.lua")
+ list(APPEND lua "${CMAKE_CURRENT_SOURCE_DIR}/schemas/CLISpecs.schema.json@v1")
+ add_custom_command(OUTPUT bundle.cpp
+   COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/src/bundle.pl" --output bundle.cpp ${lua}
+@@ -66,6 +67,13 @@ if(BUILD_TESTING)
+   if(Python3_Interpreter_FOUND)
+     add_test(NAME tilly_web COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/web.py" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
+   endif()
++  add_executable(tilly_closure_cells tests/closure_cells.cpp)
++  target_compile_features(tilly_closure_cells PRIVATE cxx_std_20)
++  target_include_directories(tilly_closure_cells PRIVATE "${stone}/headstone/CCAMR/include")
++  target_link_libraries(tilly_closure_cells PRIVATE ${CMAKE_DL_LIBS})
++  add_test(NAME tilly_closure_cells COMMAND tilly_closure_cells
++    "${CMAKE_CURRENT_SOURCE_DIR}/std/imperative/closure.lua" "${CMAKE_CURRENT_SOURCE_DIR}/tests/closure_cells.lua")
++  add_test(NAME tilly_closures COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/closures.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
+ endif()
+ add_custom_target(tilly_check_stdlib ALL
+   COMMAND $<TARGET_FILE:tilly> check "${CMAKE_CURRENT_SOURCE_DIR}/examples/MD2HTML.tly"
+diff --git a/commissary/tilly/Makefile b/commissary/tilly/Makefile
+index 5f3ad660b6fcb72cd208b39befaa66fd15b5f65e..bdc437d3eadb73e60ca549cd4a54fe89cc49acae 100644
+--- a/commissary/tilly/Makefile
++++ b/commissary/tilly/Makefile
+@@ -24,9 +24,10 @@ $(BUILD)/kernels.o: src/kernels.c
+ $(BUILD)/parser.o: Tilly.g $(AUROCKS) $(BUILD)/TillyAST.h
+ 	perl $(AUROCKS) --no-strpool Tilly.g > $(BUILD)/TillyParser.c
+ 	$(CC) $(CPPFLAGS) $(CFLAGS) $(INC) -std=c11 -c $(BUILD)/TillyParser.c -o $@
+-$(BUILD)/bundle.o: $(MODULES) src/bundle.pl
++CLOSURE_MODULE = std/imperative/closure.lua
++$(BUILD)/bundle.o: $(CLOSURE_MODULE) $(MODULES) src/bundle.pl
+ 	mkdir -p $(BUILD)
+-	perl src/bundle.pl --output $(BUILD)/bundle.cpp $(MODULES)
++	perl src/bundle.pl --output $(BUILD)/bundle.cpp $(CLOSURE_MODULE) $(MODULES)
+ 	$(CXX) $(CXXFLAGS) -c $(BUILD)/bundle.cpp -o $@
+ $(BUILD)/engine_source.o: src/engine.lua src/embed.pl
+ 	mkdir -p $(BUILD)
+@@ -71,3 +72,14 @@ $(BUILD)/preludes.h: FORCE
+ 	printf '#define TILLY_PRELUDES "%s"\n' '$(TILLY_PRELUDES)' > $@.tmp
+ 	cmp -s $@ $@.tmp || cp $@.tmp $@
+ 	rm -f $@.tmp
++
++
++$(BUILD)/closure_cells: tests/closure_cells.cpp
++	mkdir -p $(BUILD)
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 $< -o $@ -ldl
++
++.PHONY: test-closures
++test: test-closures
++test-closures: $(BUILD)/tilly $(BUILD)/closure_cells
++	sh tests/closures.sh $(BUILD)/tilly .
++	$(BUILD)/closure_cells std/imperative/closure.lua tests/closure_cells.lua
+diff --git a/commissary/tilly/README.md b/commissary/tilly/README.md
+index b347e891d780cc4d1161a5407ed87bca7f2746cc..7bb2ef2004debea6e313a1f50ae8b54d989d2d06 100644
+--- a/commissary/tilly/README.md
++++ b/commissary/tilly/README.md
+@@ -152,6 +152,52 @@ itself reports success when evaluation completes. Native calls surface host
+ errors as diagnostics. Descriptor reads and writes are single operations and
+ may be short. Shared library support covers loading and symbol lookup.
+ 
++## Closures
++
++Import `std.imperative.closure` explicitly. A closure's final body expression
++is its result. The optional comma-separated `captures` and `params` lists
++declare its lexical bindings; no globals or whole caller environment are
++implicitly captured.
++
++```text
++G:Import(C){std.imperative.closure};
++
++Proc:Define(name: make_reader) {
++  Proc:Param(name: text, type: String);
++  Proc:Returns(type: Closure);
++  Proc:Return {
++    C:Make(captures: "text") { C:Get{text}; };
++  };
++};
++
++Proc:Define(name: read_back) {
++  Proc:Param(name: text, type: String);
++  Proc:Returns(type: String);
++  Proc:Let(name: reader) { Proc:Call(make_reader) { C:Get{text}; }; };
++  Proc:Return { C:Call(name: reader); };
++};
++```
++
++- `C:Get{name}` reads the current value of a visible lexical binding.
++  `C:Set(name: name){expression}` updates a scalar binding with a new value
++  of the same type. A mutation is visible to sibling closures capturing it.
++- `C:Call(name: reader)` invokes a bound closure. Supply positional arguments
++  as nested expressions. Procedures can pass and return `Closure` values
++  internally; the CLI only accepts and prints its usual non-closure values.
++- Captures initially refer to a live procedure or closure activation slot.
++  On normal return, only captures reachable through a returned closure and
++  owned by the closing activation are promoted. Sibling closures share one
++  box per promoted binding; any slot owned by a still-live activation stays
++  borrowed. Discarding a local closure or unwinding a failed call does not box
++  its captures.
++- This version supports scalar and closure captures, nested closures, and
++  escape through a direct return (including closures captured by that
++  return). It does not hand closures to the C ABI, FFI, or arbitrary containers,
++  and does not transfer resource ownership through a capture.
++
++See `examples/Closures.tly` for local calls, returned closures, shared
++mutation, and passing closures as parameters.
++
+ ## Web applications
+ 
+ Tilly binds its own HTTP/1.1 TCP socket. The example serves an HTML page,
+diff --git a/commissary/tilly/examples/Closures.tly b/commissary/tilly/examples/Closures.tly
+new file mode 100644
+index 0000000000000000000000000000000000000000..f14eedb2d18719dc5deb737cc0ec9cae060ac213
+--- /dev/null
++++ b/commissary/tilly/examples/Closures.tly
+@@ -0,0 +1,71 @@
++G:Declare(Program, type: CLI, specs: YAML)
++{
++  $schema: "CLISpecs.schema.json@v1"
++  name: "Closures"
++};
++G:Import(C){std.imperative.closure};
++
++-- Does not escape. The reader sees an update to the live procedure slot.
++Proc:Define(name: local_read) {
++  Proc:Returns(type: Number);
++  Proc:Let(name: n) { Expr:Eval{1}; };
++  Proc:Let(name: reader) { C:Make(captures: "n") { C:Get{n}; }; };
++  C:Set(name: n) { Expr:Eval{7}; };
++  Proc:Return { C:Call(name: reader); };
++};
++
++-- Both siblings escape transitively through the returned wrapper.
++Proc:Define(name: make_pair) {
++  Proc:Returns(type: Closure);
++  Proc:Let(name: n) { Expr:Eval{11}; };
++  Proc:Let(name: put) {
++    C:Make(captures: "n", params: "next") {
++      C:Set(name: n) { C:Get{next}; };
++      C:Get{n};
++    };
++  };
++  Proc:Let(name: read) { C:Make(captures: "n") { C:Get{n}; }; };
++  Proc:Return {
++    C:Make(captures: "put, read", params: "next") {
++      C:Call(name: put) { C:Get{next}; };
++      C:Call(name: read);
++    };
++  };
++};
++
++Proc:Define(name: shared) {
++  Proc:Returns(type: Number);
++  Proc:Let(name: pair) { Proc:Call(make_pair); };
++  Proc:Return { C:Call(name: pair) { Expr:Eval{42}; }; };
++};
++
++-- A closure invocation can itself create a closure over its parameter.
++Proc:Define(name: nested) {
++  Proc:Returns(type: Number);
++  Proc:Let(name: make_reader) {
++    C:Make(params: "value") {
++      C:Make(captures: "value") { C:Get{value}; };
++    };
++  };
++  Proc:Let(name: reader) { C:Call(name: make_reader) { Expr:Eval{21}; }; };
++  Proc:Return { C:Call(name: reader); };
++};
++
++Proc:Define(name: invoke) {
++  Proc:Param(name: th, type: Closure);
++  Proc:Returns(type: Number);
++  Proc:Return { C:Call(name: th); };
++};
++
++Proc:Define(name: apply) {
++  Proc:Returns(type: Number);
++  Proc:Let(name: n) { Expr:Eval{8}; };
++  Proc:Return {
++    Proc:Call(invoke) { C:Make(captures: "n") { C:Get{n}; }; };
++  };
++};
++
++Proc:Call(local_read);
++Proc:Call(shared);
++Proc:Call(nested);
++Proc:Call(apply);
+diff --git a/commissary/tilly/src/engine.lua b/commissary/tilly/src/engine.lua
+index 14c29b34ab2a84216eb0e86fb13b00f31ac75359..796d3066070a916dba1367ed7595d15982cd3699 100644
+--- a/commissary/tilly/src/engine.lua
++++ b/commissary/tilly/src/engine.lua
+@@ -307,6 +307,7 @@ for _, form in ipairs(forms) do
+     resolve(form)
+     assert(not form.member, "type member requires enclosing declaration")
+     if form.evaluate then
++      modules["std.imperative.closure"].check(form, {})
+       if not form.typevalue then statements[#statements + 1] = form.evaluate end
+     elseif form.module.website then
+       assert(not site, "one HTTP website per program")
+@@ -342,10 +343,18 @@ local function append(value)
+ end
+ 
+ local procedure
+-if proc then procedure = assert(procedures[proc], "unknown procedure " .. proc) end
++local closure = modules["std.imperative.closure"]
++if proc then
++  procedure = assert(procedures[proc], "unknown procedure " .. proc)
++  assert(procedure.resulttype ~= "Closure", "CLI procedure cannot return a Closure")
++  for _, kind in ipairs(procedure.parameter_types) do
++    assert(kind ~= "Closure", "CLI procedure cannot take a Closure argument")
++  end
++end
+ local globals = {}
+ for _, statement in ipairs(statements) do
+   local value = statement(globals)
++  assert(not closure.is(value), "CLI cannot print a Closure; call it from a procedure")
+   if value ~= nil then tilly_print(tostring(value)) end
+ end
+ if web then web(false, globals) end
+diff --git a/commissary/tilly/std/imperative/closure.lua b/commissary/tilly/std/imperative/closure.lua
+new file mode 100644
+index 0000000000000000000000000000000000000000..c443891083f04234918c26587bf03c580352440c
+--- /dev/null
++++ b/commissary/tilly/std/imperative/closure.lua
+@@ -0,0 +1,218 @@
++-- Lexical upvalues: a borrowed slot becomes a shared box only when a closure
++-- reachable from the return value survives the slot's owning activation.
++local M = {}
++local tag = {}
++local activation_key = {}
++
++function M.is(value)
++  return type(value) == "table" and value.tag == tag
++end
++
++local function scalar(value)
++  local kind = type(value)
++  return kind == "string" or kind == "number" or kind == "boolean"
++end
++
++local function capturable(value)
++  return scalar(value) or M.is(value)
++end
++
++function M.open(env, captures)
++  local frame = {env = env, locals = {}, refs = {}, captures = captures or {}}
++  env[activation_key] = frame
++  return frame
++end
++
++function M.bind(frame, name, value)
++  frame.locals[name] = true
++  frame.env[name] = value
++end
++
++function M.active(env)
++  return assert(env[activation_key], "closure operation outside a lexical activation")
++end
++
++local function read(ref)
++  if ref.box then return ref.box.value end
++  assert(ref.owner.env, "closure capture has expired")
++  return ref.owner.env[ref.name]
++end
++
++local function get(frame, name)
++  if frame.locals[name] then return frame.env[name] end
++  return read(assert(frame.captures[name], "unknown lexical binding " .. name))
++end
++
++local function borrow(frame, name)
++  if not frame.locals[name] then
++    return assert(frame.captures[name], "unknown lexical binding " .. name)
++  end
++  local ref = frame.refs[name]
++  if not ref then
++    ref = {owner = frame, name = name}
++    frame.refs[name] = ref
++  end
++  return ref
++end
++
++function M.close(frame, ok, result)
++  if ok and M.is(result) then
++    local pending, seen = {result}, {}
++    -- Iterate, since returned closures can capture sibling or nested closures.
++    while #pending > 0 do
++      local item = table.remove(pending)
++      if not seen[item] then
++        seen[item] = true
++        for _, ref in pairs(item.captures) do
++          local value = read(ref)
++          if ref.owner == frame then
++            ref.box = {value = value}
++            ref.owner = nil
++          end
++          if M.is(value) and not seen[value] then pending[#pending + 1] = value end
++        end
++      end
++    end
++  end
++  frame.env[activation_key] = nil
++  frame.env = nil
++end
++
++local function assign(frame, name, value)
++  local old = get(frame, name)
++  -- An escaping closure may leave via return, not through a captured store.
++  assert(scalar(old) and type(value) == type(old), "Closure:Set requires a scalar of the binding's type")
++  if frame.locals[name] then
++    frame.env[name] = value
++  else
++    local ref = frame.captures[name]
++    if ref.box then ref.box.value = value else ref.owner.env[ref.name] = value end
++  end
++end
++
++local function identifier(value)
++  assert(type(value) == "string" and value:match("^[%a_][%w_]*$")
++         and value ~= "__tilly_frames",
++         "expected a lexical binding name")
++  return value
++end
++
++local function trim(value)
++  return (value:gsub("^%s+", ""):gsub("%s+$", ""))
++end
++
++local function names(value, seen)
++  local list = {}
++  value = trim(value or "")
++  if value == "" then return list end
++  for word in (value .. ","):gmatch("(.-),") do
++    local name = identifier(trim(word))
++    assert(not seen[name], "duplicate closure binding " .. name)
++    seen[name] = true
++    list[#list + 1] = name
++  end
++  return list
++end
++
++local function values(form, minimum, maximum)
++  assert(form.raw == "" and #form.kids >= minimum and #form.kids <= maximum,
++         "invalid closure expression body for " .. form.head)
++  for _, child in ipairs(form.kids) do
++    assert(child.evaluate, "expected expression in " .. form.head)
++  end
++end
++
++local function invoke(closure, args, depth)
++  assert(M.is(closure), "Closure:Call requires a Closure")
++  assert(#args == #closure.params, "closure argument count mismatch")
++  assert(depth <= 128, "closure nesting limit exceeded")
++  local env = {__tilly_frames = {}}
++  local frame = M.open(env, closure.captures)
++  frame.depth = depth
++  for i, name in ipairs(closure.params) do M.bind(frame, name, args[i]) end
++  local ok, result = pcall(function()
++    local value
++    for _, step in ipairs(closure.body) do value = step.evaluate(env) end
++    return value
++  end)
++  M.close(frame, ok, result)
++  for _, handle in pairs(env.__tilly_frames) do modules["std.system.env"].release(handle) end
++  if not ok then error(result) end
++  return result
++end
++
++M.forms = {Make = true, Call = true, Get = true, Set = true}
++M.options = {
++  Make = {captures = "string", params = "string"},
++  Call = {name = "string"},
++  Set = {name = "string"},
++}
++M.children = true
++
++function M.lower(form)
++  if form.op == "Make" then
++    values(form, 1, 128)
++    local seen = {}
++    local captures = names(form.a.captures, seen)
++    local params = names(form.a.params, seen)
++    form.capture_names, form.param_names = captures, params
++    return function(env)
++      local frame = M.active(env)
++      local refs = {}
++      for _, name in ipairs(captures) do
++        assert(capturable(get(frame, name)), "cannot capture non-scalar binding " .. name)
++        refs[name] = borrow(frame, name)
++      end
++      return {tag = tag, captures = refs, params = params, body = form.kids}
++    end
++  elseif form.op == "Get" then
++    assert(#form.kids == 0, "Closure:Get takes a binding name")
++    local name = identifier(trim(form.raw))
++    form.binding = name
++    return function(env) return get(M.active(env), name) end
++  elseif form.op == "Set" then
++    values(form, 1, 1)
++    local name = identifier(form.a.name)
++    form.binding = name
++    return function(env)
++      local value = form.kids[1].evaluate(env)
++      assign(M.active(env), name, value)
++    end
++  else
++    values(form, 0, 128)
++    local name = identifier(form.a.name)
++    form.binding = name
++    return function(env)
++      local frame = M.active(env)
++      local closure = get(frame, name)
++      assert(M.is(closure), "Closure:Call requires a Closure")
++      assert(#form.kids == #closure.params, "closure argument count mismatch")
++      local args = {}
++      for _, child in ipairs(form.kids) do
++        local value = child.evaluate(env)
++        assert(capturable(value), "closure arguments must be scalars or Closures")
++        args[#args + 1] = value
++      end
++      return invoke(closure, args, (frame.depth or 0) + 1)
++    end
++  end
++end
++
++function M.check(form, visible)
++  if form.module == M then
++    if form.op == "Make" then
++      local inner = {}
++      for _, name in ipairs(form.capture_names) do
++        assert(visible[name], "unknown closure capture " .. name)
++        inner[name] = true
++      end
++      for _, name in ipairs(form.param_names) do inner[name] = true end
++      visible = inner
++    else
++      assert(visible[form.binding], "unknown lexical binding " .. form.binding)
++    end
++  end
++  for _, child in ipairs(form.kids) do M.check(child, visible) end
++end
++
++return M
+diff --git a/commissary/tilly/std/imperative/proc.lua b/commissary/tilly/std/imperative/proc.lua
+index 397c6781be785f942ebf4bed0e3d7e346d8ab8eb..075619142eece7d429526cef8803325d2dc9e5e3 100644
+--- a/commissary/tilly/std/imperative/proc.lua
++++ b/commissary/tilly/std/imperative/proc.lua
+@@ -11,35 +11,40 @@ local function lookup(env,path)
+ end
+ local function plan(def, peg, file, markup)
+   assert(not def.a.inherit,"procedure inheritance is outside the first pass")
++  local closures=modules["std.imperative.closure"]
+   local names, steps={},{}
+   local parameter
+-  local parameters={}
++  local parameters, parameter_types={},{}
+   local returned=false
+   local resulttype
+   local function require_name(name)
+     assert(type(name)=="string" and name:match("^[%a_][%w_]*$"),"invalid binding name")
++    assert(name~="__tilly_frames","reserved binding "..name)
+     assert(not names[name],"duplicate binding "..name)
+   end
+   for _,f in ipairs(def.kids) do
+     assert(not returned,"unreachable form "..f.head)
++    closures.check(f,names)
+     if f.module==peg and f.op=="Define" then
+       require_name(f.a.name)
+       names[f.a.name]="grammar"
+       local grammar=peg.compile(f)
+-      steps[#steps+1]=function(env) env[f.a.name]=grammar end
++      steps[#steps+1]=function(env) closures.bind(closures.active(env),f.a.name,grammar) end
+     elseif f.evaluate then
+       steps[#steps+1]=function(env) f.evaluate(env) end
+     elseif f.module~=def.module then error("invalid procedure form "..f.head)
+     elseif f.op=="Param" then
+-      assert(f.a.type=="String" or f.a.type=="Number" or f.a.type=="Boolean","expected one String parameter")
++      assert(f.a.type=="String" or f.a.type=="Number" or f.a.type=="Boolean" or f.a.type=="Closure",
++             "expected String, Number, Boolean, or Closure parameter")
+       require_name(f.a.name)
+       parameter=parameter or f.a.name
+       parameters[#parameters+1]=f.a.name
++      parameter_types[#parameter_types+1]=f.a.type
+       names[f.a.name]=f.a.type:lower()
+     elseif f.op=="Returns" then
+-      local types={String=true,Number=true,Boolean=true}
++      local types={String=true,Number=true,Boolean=true,Closure=true}
+       assert(not resulttype and (types[f.a.type] or (markup and f.a.type==markup..".Document")),
+-             "expected String, Number, Boolean, or an imported markup Document return type")
++             "expected String, Number, Boolean, Closure, or an imported markup Document return type")
+       resulttype=f.a.type
+     elseif f.op=="Let" then
+       require_name(f.a.name)
+@@ -62,7 +67,7 @@ local function plan(def, peg, file, markup)
+         names[f.a.name]="value"
+         rhs=e.evaluate
+       else error("unsupported expression "..e.head) end
+-      steps[#steps+1]=function(env) env[f.a.name]=rhs(env) end
++      steps[#steps+1]=function(env) closures.bind(closures.active(env),f.a.name,rhs(env)) end
+     elseif f.op=="If" then
+       local cond,arm=f.kids[1],f.kids[2]
+       assert(#f.kids==2 and cond.module==def.module and cond.op=="Condition" and arm.module==def.module and arm.op=="Then","expected Condition and Then")
+@@ -77,7 +82,7 @@ local function plan(def, peg, file, markup)
+       assert(resulttype,"Returns must precede Return")
+       local scalar=({String="string",Number="number",Boolean="boolean"})[resulttype]
+       local expr=f.kids[1]
+-      if scalar then
++      if scalar or resulttype=="Closure" then
+         assert((#f.kids==1 and expr.evaluate) or (#f.kids==0 and names[f.raw]),"expected return binding or expression")
+       else
+         assert(#f.kids==0 and names[f.raw:match("^([%w_]+)%.value$")]=="result","expected parse result value")
+@@ -87,23 +92,31 @@ local function plan(def, peg, file, markup)
+         local value
+         if expr then value=expr.evaluate(env) else value=lookup(env,f.raw) end
+         assert(not scalar or type(value)==scalar,"return value does not match "..resulttype)
++        assert(resulttype~="Closure" or closures.is(value),"return value does not match Closure")
+         return value
+       end
+     else error("unexpected statement "..f.op) end
+   end
+   assert(resulttype and returned,"incomplete procedure signature or body")
+-  return {parameters=parameters,parameter=parameter,resulttype=resulttype,document=markup and resulttype==markup..".Document",call=function(input,globals,values)
++  return {parameters=parameters,parameter_types=parameter_types,parameter=parameter,resulttype=resulttype,document=markup and resulttype==markup..".Document",call=function(input,globals,values)
+     local env={}
+     for name,value in pairs(globals) do env[name]=value end
+     env.__tilly_frames={}
+-    if parameter then env[parameter]=input end
+-    if values then for i,name in ipairs(parameters) do env[name]=values[i] end end
++    local frame=closures.open(env)
++    if parameter then closures.bind(frame,parameter,input) end
++    if values then
++      for i,name in ipairs(parameters) do
++        assert(parameter_types[i]~="Closure" or closures.is(values[i]),"argument "..name.." requires a Closure")
++        closures.bind(frame,name,values[i])
++      end
++    end
+     local ok,result=pcall(function()
+       for _,step in ipairs(steps) do
+         local value=step(env)
+         if value~=nil then return value end
+       end
+     end)
++    closures.close(frame,ok,result)
+     for _,frame in pairs(env.__tilly_frames) do modules["std.system.env"].release(frame) end
+     if not ok then error(result) end
+     return result
+diff --git a/commissary/tilly/tests/closure_cells.cpp b/commissary/tilly/tests/closure_cells.cpp
+new file mode 100644
+index 0000000000000000000000000000000000000000..e8449dc54300f92d0774c36caf73027792a3bd41
+--- /dev/null
++++ b/commissary/tilly/tests/closure_cells.cpp
+@@ -0,0 +1,27 @@
++#include "ccamr/ccamr.hpp"
++
++#include <exception>
++#include <fstream>
++#include <iostream>
++#include <iterator>
++#include <stdexcept>
++#include <string>
++
++static std::string read_file(const char *path) {
++    std::ifstream in(path);
++    if (!in) throw std::runtime_error(std::string("cannot read ") + path);
++    return {std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
++}
++
++int main(int argc, char **argv) {
++    if (argc != 3) return 2;
++    try {
++        const auto program = "local M = (function()\n" + read_file(argv[1]) +
++                             "\nend)()\n" + read_file(argv[2]);
++        ccamr::State state;
++        ccamr::run(state, program);
++    } catch (const std::exception &error) {
++        std::cerr << "closure cell test: " << error.what() << '\n';
++        return 1;
++    }
++}
+diff --git a/commissary/tilly/tests/closure_cells.lua b/commissary/tilly/tests/closure_cells.lua
+new file mode 100644
+index 0000000000000000000000000000000000000000..b8b38ed10c25d0c53f9dd3fe2d2798a59816ee72
+--- /dev/null
++++ b/commissary/tilly/tests/closure_cells.lua
+@@ -0,0 +1,53 @@
++-- Inspect private upvalue descriptors in CCAMR without exposing a Tilly
++-- directive for allocation state.
++local function make(env, captures)
++  local body = {{evaluate = function() return 0 end}}
++  return M.lower({op="Make", head="Make", a={captures=captures}, raw="", kids=body})(env)
++end
++
++local function call(env, name)
++  return M.lower({op="Call", head="Call", a={name=name}, raw="", kids={}})(env)
++end
++
++local outer = {}
++local frame = M.open(outer)
++M.bind(frame, "x", 1)
++local a, b = make(outer, "x"), make(outer, "x")
++local ref = a.captures.x
++assert(ref == b.captures.x and ref.owner == frame and ref.box == nil)
++M.bind(frame, "a", a)
++assert(call(outer, "a") == 0 and ref.box == nil, "local call must not box")
++M.close(frame, true, 0)
++assert(ref.box == nil and frame.env == nil, "normal scalar return must not box")
++
++local outer2 = {}
++local frame2 = M.open(outer2)
++M.bind(frame2, "x", 1)
++M.bind(frame2, "dead", 0)
++local first, second = make(outer2, "x"), make(outer2, "x")
++local unused = make(outer2, "dead")
++M.bind(frame2, "first", first)
++M.bind(frame2, "second", second)
++local wrapper = make(outer2, "first,second")
++local x = first.captures.x
++assert(x.box == nil)
++outer2.x = 2
++
++-- Returning an inherited reference across a shorter scope must not close it.
++local child = {}
++local child_frame = M.open(child, {x=x})
++local forwarded = make(child, "x")
++M.close(child_frame, true, forwarded)
++assert(x.owner == frame2 and x.box == nil)
++
++M.close(frame2, true, wrapper)
++assert(x.owner == nil and x.box.value == 2 and second.captures.x.box == x.box)
++assert(wrapper.captures.first.box.value == first and wrapper.captures.second.box.value == second)
++assert(unused.captures.dead.box == nil and frame2.env == nil)
++
++local failed = {}
++local activation = M.open(failed)
++M.bind(activation, "n", 4)
++local lost = make(failed, "n")
++M.close(activation, false, lost)
++assert(lost.captures.n.box == nil and activation.env == nil, "unwinding must not box")
+diff --git a/commissary/tilly/tests/closures.sh b/commissary/tilly/tests/closures.sh
+new file mode 100644
+index 0000000000000000000000000000000000000000..e9ccc626b660873c6c1d2ff9df7bf872f83d5ef6
+--- /dev/null
++++ b/commissary/tilly/tests/closures.sh
+@@ -0,0 +1,34 @@
++#!/bin/sh
++set -eu
++tilly=$1
++root=$2
++fixture=$root/examples/Closures.tly
++tmp=$(mktemp -d)
++trap 'rm -rf "$tmp"' EXIT
++
++"$tilly" check "$fixture" >"$tmp/out"
++printf 'OK\n' >"$tmp/expected"
++cmp "$tmp/out" "$tmp/expected"
++"$tilly" run "$fixture" >"$tmp/out"
++printf '7\n42\n21\n8\n' >"$tmp/expected"
++cmp "$tmp/out" "$tmp/expected"
++
++reject() {
++    diagnostic=$1
++    shift
++    if "$tilly" "$@" >"$tmp/out" 2>"$tmp/error"; then
++        echo "unexpected success: $*" >&2
++        exit 1
++    fi
++    grep -F "$diagnostic" "$tmp/error" >/dev/null || { cat "$tmp/error" >&2; exit 1; }
++}
++
++sed 's/captures: "put, read"/captures: "put, missing"/' "$fixture" >"$tmp/bad.tly"
++reject 'unknown closure capture missing' check "$tmp/bad.tly"
++sed 's/params: "next"/params: "n"/' "$fixture" >"$tmp/bad.tly"
++reject 'duplicate closure binding n' check "$tmp/bad.tly"
++sed 's/C:Call(name: pair) { Expr:Eval{42}; }/C:Call(name: pair)/' "$fixture" >"$tmp/bad.tly"
++reject 'closure argument count mismatch' run "$tmp/bad.tly"
++sed 's/C:Set(name: n) { Expr:Eval{7}; }/C:Set(name: n) { C:Get{reader}; }/' "$fixture" >"$tmp/bad.tly"
++reject 'requires a scalar of the binding' run "$tmp/bad.tly"
++reject 'CLI procedure cannot return a Closure' run "$fixture" make_pair

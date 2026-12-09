@@ -1,0 +1,1892 @@
+diff --git a/cornerstone/Amalgam8/Amalgam8Base.cpp b/cornerstone/Amalgam8/Amalgam8Base.cpp
+index 2d13a427e..33cb75adb 100644
+--- a/cornerstone/Amalgam8/Amalgam8Base.cpp
++++ b/cornerstone/Amalgam8/Amalgam8Base.cpp
+@@ -1,4 +1,5 @@
+ #include "Amalgam8Base.hpp"
++#include "Amalgamate.hpp"
+ #include "Publication.hpp"
+ 
+ #include <iostream>
+@@ -6,6 +7,9 @@
+ namespace {
+ constexpr auto usage =
+     "usage: amalgam8 [--api|--cli] [--deps] [--bundle] [--include-root DIR] Foo.am8\n"
++    "       amalgam8 --emit-amir [--api|--cli] Foo.am8\n"
++    "       amalgam8 amalgamate [-I DIR] [--external HEADER] -o OUT ENTRY\n"
++    "  --emit-amir        emit checked Foo.amir.json instead of C/C++\n"
+     "  --api              emit Foo.hpp (default)\n"
+     "  --cli              emit a self-contained Foo.cpp with main\n"
+     "  --deps             print the resolved dependency report after publication\n"
+@@ -32,16 +36,60 @@ void report(const am8::Result& result) {
+                   << '\t' << am8::fs::path(fragment.span.file).filename().string()
+                   << ':' << fragment.span.line << ':' << fragment.span.column << '\n';
+ }
++int amalgamate(int argc, char** argv) {
++    constexpr auto help = "usage: amalgam8 amalgamate [-I DIR] [--external HEADER] -o OUT ENTRY\n";
++    am8::AmalgamateOptions options;
++    am8::fs::path input, output;
++    bool positional = false;
++    auto bad = [&](std::string_view message) {
++        std::cerr << "amalgam8 amalgamate: " << message << '\n' << help;
++        return 2;
++    };
++    for (int i = 2; i < argc; ++i) {
++        const std::string_view arg(argv[i]);
++        if (!positional && (arg == "--help" || arg == "-h")) {
++            std::cout << help; return 0;
++        }
++        if (!positional && arg == "--") { positional = true; continue; }
++        if (!positional && (arg == "-I" || arg == "--external" || arg == "-o")) {
++            if (++i == argc || std::string_view(argv[i]).starts_with('-'))
++                return bad("missing value for " + std::string(arg));
++            if (arg == "-I") options.include_roots.emplace_back(argv[i]);
++            else if (arg == "--external") options.external.emplace(argv[i]);
++            else if (!output.empty()) return bad("expected one output");
++            else output = argv[i];
++        } else if (!positional && arg.starts_with("-I") && arg.size() > 2) {
++            options.include_roots.emplace_back(arg.substr(2));
++        } else if (!positional && arg.starts_with('-')) {
++            return bad("unknown option " + std::string(arg));
++        } else if (input.empty()) input = arg;
++        else return bad("expected one entry header");
++    }
++    if (input.empty() || output.empty()) return bad("ENTRY and -o OUT are required");
++    try {
++        if (am8::fs::exists(output) && am8::fs::equivalent(input, output))
++            return bad("output must not overwrite the entry header");
++        options.output_path = output;
++        const auto text = am8::amalgamate_header(input, options);
++        am8::publish(output, text);
++        return 0;
++    } catch (const std::exception& e) {
++        std::cerr << e.what() << '\n';
++        return 1;
++    }
++}
++
+ }
+ 
+ int main(int argc, char** argv) {
+     using namespace am8;
++    if (argc > 1 && std::string_view(argv[1]) == "amalgamate") return amalgamate(argc, argv);
+     auto usage_error = [](std::string_view message) {
+         std::cerr << "amalgam8: " << message << '\n' << usage;
+         return 2;
+     };
+     Options options;
+-    bool selected_mode = false, deps = false, positional = false;
++    bool selected_mode = false, deps = false, emit_amir = false, positional = false;
+     fs::path input;
+     for (int i = 1; i < argc; ++i) {
+         const std::string_view arg(argv[i]);
+@@ -56,6 +104,7 @@ int main(int argc, char** argv) {
+             options.mode = arg == "--cli" ? Mode::cli : Mode::api;
+         } else if (!positional && arg == "--bundle") options.bundle = true;
+         else if (!positional && arg == "--deps") deps = true;
++        else if (!positional && arg == "--emit-amir") emit_amir = true;
+         else if (!positional && arg == "--include-root") {
+             if (++i == argc || std::string_view(argv[i]).starts_with('-'))
+                 return usage_error("--include-root requires a directory");
+@@ -66,7 +115,15 @@ int main(int argc, char** argv) {
+         else return usage_error("expected exactly one input file");
+     }
+     if (input.empty() || input.extension() != ".am8") return usage_error("expected an .am8 input");
++    if (emit_amir && (deps || options.bundle))
++        return usage_error("--emit-amir cannot be combined with --deps or --bundle");
+     try {
++        if (emit_amir) {
++            auto output = input;
++            output.replace_extension(".amir.json");
++            publish(output, export_amir_file(input, options));
++            return 0;
++        }
+         auto result = compile_file(input, options);
+         auto output = input;
+         output.replace_extension(options.mode == Mode::cli ? ".cpp" : ".hpp");
+diff --git a/cornerstone/Amalgam8/Amalgam8Base.hpp b/cornerstone/Amalgam8/Amalgam8Base.hpp
+index 4b70859d4..c808c64cf 100644
+--- a/cornerstone/Amalgam8/Amalgam8Base.hpp
++++ b/cornerstone/Amalgam8/Amalgam8Base.hpp
+@@ -1,5 +1,6 @@
+ #pragma once
+ 
++#include "Amir.hpp"
+ #include "Catalog.hpp"
+ #include "Emitter.hpp"
+ #include "Expansion.hpp"
+@@ -92,7 +93,7 @@ inline std::vector<OpaqueFragment> describe_opaque(const Unit& unit) {
+ }
+ } // namespace detail
+ 
+-inline Result compile(Program program, const Options& options = {}) {
++inline Unit lower_checked(Program program, const Options& options = {}) {
+     if (program.modules.empty() || program.root >= program.modules.size())
+         throw Error("invalid Amalgam8 program: missing root module");
+     for (std::size_t i = 0; i < program.modules.size(); ++i)
+@@ -100,7 +101,11 @@ inline Result compile(Program program, const Options& options = {}) {
+             if (dependency.target >= i)
+                 fail(dependency.span, "invalid program: modules must be in dependency-first order");
+     expand(program, options.native, options.limits);
+-    auto unit = lower(program, detail::Dependencies(options).collect(program));
++    return lower(program, detail::Dependencies(options).collect(program));
++}
++
++inline Result compile(Program program, const Options& options = {}) {
++    auto unit = lower_checked(std::move(program), options);
+     return {emit(unit, options.mode), std::move(unit.dependencies), detail::describe_opaque(unit)};
+ }
+ 
+@@ -117,4 +122,8 @@ inline Result compile_file(const fs::path& input, const Options& options = {}) {
+     return compile(load(input, options.limits), options);
+ }
+ 
++inline std::string export_amir_file(const fs::path& input, const Options& options = {}) {
++    return amir::serialize(lower_checked(load(input, options.limits), options), options.mode);
++}
++
+ } // namespace am8
+diff --git a/cornerstone/Amalgam8/Amalgamate.hpp b/cornerstone/Amalgam8/Amalgamate.hpp
+new file mode 100644
+index 000000000..358891d6f
+--- /dev/null
++++ b/cornerstone/Amalgam8/Amalgamate.hpp
+@@ -0,0 +1,517 @@
++#pragma once
++
++#include "Contracts.hpp"
++
++#include <cstdint>
++#include <fstream>
++
++namespace am8 {
++
++struct AmalgamateOptions {
++    std::vector<fs::path> include_roots;  // Ordered -I directories.
++    std::set<std::string, std::less<>> external;  // Exact include operands.
++    std::optional<fs::path> output_path;          // Protect known input headers from overwrite.
++    std::size_t input_bytes = 16 * 1024 * 1024;   // Unique files, total.
++    std::size_t output_bytes = 64 * 1024 * 1024;
++    std::size_t include_depth = 128;
++};
++
++namespace amalgamation_detail {
++
++struct Edit {
++    enum class Kind { include, once };
++    Kind kind{};
++    std::size_t begin{}, end{}, line{};
++    bool quoted{};
++    std::string name, comments;
++};
++
++struct Header {
++    std::string source;
++    std::size_t start{};
++    std::vector<Edit> edits;
++    std::string once_guard;
++};
++
++inline bool horizontal(char c) {
++    return c == ' ' || c == '\t' || c == '\v' || c == '\f';
++}
++
++inline std::string_view trim(std::string_view text) {
++    while (!text.empty() && horizontal(text.front())) text.remove_prefix(1);
++    while (!text.empty() && horizontal(text.back())) text.remove_suffix(1);
++    return text;
++}
++
++struct Directive {
++    std::size_t hash{}, operand{};
++    std::string_view name;
++};
++
++inline Directive directive(std::string_view line) {
++    std::size_t i = 0;
++    while (i < line.size() && horizontal(line[i])) ++i;
++    const auto hash = i;
++    if (i < line.size() && line[i] == '#') ++i;
++    else if (line.substr(i).starts_with("%:")) i += 2;
++    else return {};
++    while (i < line.size() && horizontal(line[i])) ++i;
++    const auto start = i;
++    if (i < line.size() && letter(line[i])) {
++        ++i;
++        while (i < line.size() && (letter(line[i]) || digit(line[i]))) ++i;
++    }
++    const auto name = line.substr(start, i - start);
++    while (i < line.size() && horizontal(line[i])) ++i;
++    return {hash, i, name};
++}
++
++inline std::size_t newline_width(std::string_view text, std::size_t i) {
++    if (i >= text.size()) return 0;
++    if (text[i] == '\n') return 1;
++    if (text[i] != '\r') return 0;
++    return i + 1 < text.size() && text[i + 1] == '\n' ? 2 : 1;
++}
++
++// Remove line splices and normalize newlines for recognition only. The actual
++// output is assembled from slices of the original bytes, not this view.
++class Scan {
++    Header& header_;
++    Span location_;
++    std::string logical_, visible_;
++    std::vector<std::size_t> offsets_, line_starts_{0}, visible_offsets_;
++    std::vector<std::pair<std::size_t, std::size_t>> comments_;
++    struct Conditional { bool saw_else{}; };
++    std::vector<Conditional> conditional_;
++    bool seen_code_{}, checked_include_operand_{};
++
++    std::size_t line_of(std::size_t logical_offset) const {
++        return static_cast<std::size_t>(std::upper_bound(line_starts_.begin(),
++            line_starts_.end(), offsets_[logical_offset]) - line_starts_.begin());
++    }
++
++    [[noreturn]] void error(std::size_t line, std::string message) const {
++        auto where = location_;
++        where.line = line;
++        fail(where, std::move(message));
++    }
++
++    void phase_two() {
++        const auto text = std::string_view(header_.source);
++        std::size_t line = 1;
++        for (std::size_t i = header_.start; i < text.size();) {
++            if (text[i] == '\0') error(line, "NUL in header");
++            if (text[i] == '?' && i + 2 < text.size() && text[i + 1] == '?' &&
++                std::string_view("=/'()!<>-").find(text[i + 2]) != std::string_view::npos)
++                error(line, "trigraphs are not supported by header amalgamation");
++            if (text[i] == '\\') {
++                auto p = i + 1;
++                while (p < text.size() && horizontal(text[p])) ++p;
++                if (const auto width = newline_width(text, p)) {
++                    i = p + width;
++                    if (i == text.size()) error(line, "line splice reaches end of header");
++                    ++line;
++                    line_starts_.push_back(i);
++                    continue;
++                }
++            }
++            offsets_.push_back(i);
++            if (const auto width = newline_width(text, i)) {
++                logical_.push_back('\n');
++                i += width;
++                ++line;
++                line_starts_.push_back(i);
++            } else {
++                logical_.push_back(text[i++]);
++            }
++        }
++        if (!logical_.empty() && trim(logical_).ends_with('\\'))
++            error(line, "trailing backslash can splice across an inlined header");
++        offsets_.push_back(text.size());
++    }
++
++    void add(std::size_t i, char c) {
++        visible_.push_back(c);
++        visible_offsets_.push_back(i);
++    }
++
++    void add(std::size_t first, std::size_t end) {
++        for (auto i = first; i < end; ++i) add(i, logical_[i]);
++    }
++
++    void edit(Edit::Kind kind, std::size_t from, std::size_t last,
++              bool quoted = false, std::string name = {}) {
++        const auto start = visible_offsets_[from];
++        const auto end = offsets_[visible_offsets_[last]] + 1;
++        Edit edit{kind, offsets_[start], end, line_of(start), quoted,
++                  std::move(name), {}};
++        for (const auto& [a,b] : comments_) {
++            if (a >= edit.begin && b <= edit.end) {
++                edit.comments.append(header_.source, a, b-a);
++                edit.comments.push_back('\n');
++            }
++        }
++        header_.edits.push_back(std::move(edit));
++    }
++
++    void finish_line() {
++        const auto d = directive(visible_);
++        const auto active = trim(visible_);
++        if (!d.name.empty()) {
++            const auto arg = trim(std::string_view(visible_).substr(d.operand));
++            const auto line = line_of(visible_offsets_[d.hash]);
++            if (d.name == "include") {
++                if (arg.empty() || (arg.front() != '"' && arg.front() != '<'))
++                    error(line, "macro-computed #include is not supported");
++                const bool quoted = arg.front() == '"';
++                const auto end = arg.find(quoted ? '"' : '>', 1);
++                if (end == std::string_view::npos || end == 1 || !trim(arg.substr(end + 1)).empty())
++                    error(line, "expected exactly one literal header in #include");
++                const auto name = arg.substr(1, end - 1);
++                if (name.find('\\') != std::string_view::npos)
++                    error(line, "backslashes in header names are not supported");
++                edit(Edit::Kind::include, d.hash, d.operand + end, quoted, std::string(name));
++            } else if (d.name == "include_next" || d.name == "import" || d.name == "embed") {
++                error(line, "unsupported preprocessor directive #" + std::string(d.name));
++            } else if (d.name == "line") {
++                error(line, "#line changes source identity and is not supported");
++            } else if (d.name == "pragma") {
++                const auto begins_word = [](std::string_view text, std::string_view word) {
++                    return text.starts_with(word) &&
++                        (text.size() == word.size() ||
++                         (!letter(text[word.size()]) && !digit(text[word.size()])));
++                };
++                if (begins_word(arg, "once")) {
++                    if (arg != "once") error(line, "extra tokens after #pragma once");
++                    if (seen_code_ || !conditional_.empty())
++                        error(line, "#pragma once must be the first directive or token in its header");
++                    edit(Edit::Kind::once, d.hash, d.operand + arg.size() - 1);
++                } else if (begins_word(arg, "GCC") || begins_word(arg, "clang")) {
++                    const auto space = arg.find_first_of(" \t\v\f");
++                    const auto sub = space == std::string_view::npos ? std::string_view{} : trim(arg.substr(space));
++                    if (begins_word(sub, "system_header") || begins_word(sub, "dependency"))
++                        error(line, "#pragma " + std::string(arg) + " is source-file-sensitive");
++                }
++            } else if (d.name == "if" || d.name == "ifdef" || d.name == "ifndef") {
++                conditional_.push_back({});
++            } else if (d.name == "else" || d.name == "elif" ||
++                       d.name == "elifdef" || d.name == "elifndef") {
++                if (conditional_.empty() || conditional_.back().saw_else)
++                    error(line, "unmatched #" + std::string(d.name));
++                if (d.name == "else") conditional_.back().saw_else = true;
++            } else if (d.name == "endif") {
++                if (conditional_.empty()) error(line, "unmatched #endif");
++                conditional_.pop_back();
++            }
++        } else if (!active.empty() && active.front() == '#' && active.size() > 1 &&
++                   digit(trim(active.substr(1)).front())) {
++            error(line_of(visible_offsets_.front()), "preprocessor line markers are not supported");
++        }
++        seen_code_ = seen_code_ || !active.empty();
++        visible_.clear();
++        visible_offsets_.clear();
++        comments_.clear();
++        checked_include_operand_ = false;
++    }
++
++    static bool raw_prefix(std::string_view id) {
++        return id == "R" || id == "u8R" || id == "uR" || id == "UR" || id == "LR";
++    }
++
++    std::size_t consume_raw(std::size_t quote) const {
++        // C++ reverts splicing and newline translation inside the quotes.
++        const std::string_view source(header_.source);
++        const auto start = offsets_[quote] + 1;
++        const auto open = source.find('(', start);
++        if (open == std::string_view::npos || open - start > 16)
++            error(line_of(quote), "malformed C++ raw string delimiter");
++        const auto delimiter = source.substr(start, open - start);
++        for (const auto c : delimiter)
++            if (horizontal(c) || c == ')' || c == '\\' || c == '\r' || c == '\n')
++                error(line_of(quote), "malformed C++ raw string delimiter");
++        const auto marker = ")" + std::string(delimiter) + "\"";
++        const auto close = source.find(marker, open + 1);
++        if (close == std::string_view::npos)
++            error(line_of(quote), "unterminated C++ raw string");
++        const auto after = close + marker.size();
++        return static_cast<std::size_t>(
++            std::lower_bound(offsets_.begin() + quote, offsets_.end(), after) - offsets_.begin());
++    }
++
++public:
++    Scan(Header& header, const fs::path& path) : header_(header), location_{path.string()} {}
++
++    void run() {
++        phase_two();
++        for (std::size_t i = 0; i < logical_.size();) {
++            const auto c = logical_[i];
++            const std::string_view rest(logical_.data() + i, logical_.size() - i);
++            if (c == '\n') { finish_line(); ++i; continue; }
++            if (rest.starts_with("//")) {
++                while (i < logical_.size() && logical_[i] != '\n') ++i;
++                continue;
++            }
++            if (rest.starts_with("/*")) {
++                const auto end = logical_.find("*/", i + 2);
++                if (end == std::string::npos) error(line_of(i), "unterminated block comment");
++                comments_.emplace_back(offsets_[i], offsets_[end + 1] + 1);
++                add(i, ' ');
++                i = end + 2;
++                continue;
++            }
++            if ((c == '<' || c == '"') && !checked_include_operand_) {
++                checked_include_operand_ = true;
++                const auto d = directive(visible_);
++                if (d.name == "include" && d.operand == visible_.size()) {
++                    // In an include operand, slashes and quotes have header-name
++                    // token semantics rather than ordinary C token semantics.
++                    const auto end = rest.find(c == '<' ? '>' : '"', 1);
++                    const auto nl = rest.find('\n');
++                    if (end == std::string_view::npos || end > nl)
++                        error(line_of(i), "unterminated literal header name");
++                    add(i, i + end + 1);
++                    i += end + 1;
++                    continue;
++                }
++            }
++            if (letter(c)) {
++                auto end = i + 1;
++                while (end < logical_.size() && (letter(logical_[end]) || digit(logical_[end]))) ++end;
++                const auto id = rest.substr(0, end - i);
++                if (id == "__FILE__" || id == "__FILE_NAME__" || id == "__LINE__" ||
++                    id == "__INCLUDE_LEVEL__" || id == "__TIMESTAMP__" ||
++                    id == "__has_include" || id == "__has_include_next" ||
++                    id == "__has_embed" || id == "_Pragma" || id == "__pragma")
++                    error(line_of(i), "source-sensitive construct " + std::string(id) +
++                          " is not supported by header amalgamation");
++                if (id.starts_with("AMALGAM8_ONCE_"))
++                    error(line_of(i), "identifier prefix AMALGAM8_ONCE_ is reserved");
++                if (end < logical_.size() && logical_[end] == '"' && raw_prefix(id)) {
++                    add(i, 'X');  // One non-trivia token; contents cannot be directives.
++                    i = consume_raw(end);
++                } else {
++                    add(i, end);
++                    i = end;
++                }
++                continue;
++            }
++            if (digit(c) || (c == '.' && i + 1 < logical_.size() && digit(logical_[i + 1]))) {
++                auto end = i + 1;
++                while (end < logical_.size()) {
++                    const auto n = logical_[end];
++                    if (letter(n) || digit(n) || n == '.' ||
++                        ((n == '+' || n == '-') && std::string_view("eEpP").find(logical_[end-1]) != std::string_view::npos) ||
++                        (n == '\'' && end + 1 < logical_.size() &&
++                         (letter(logical_[end+1]) || digit(logical_[end+1])))) ++end;
++                    else break;
++                }
++                add(i, end);
++                i = end;
++                continue;
++            }
++            if (c == '"' || c == '\'') {
++                auto end = i + 1;
++                for (; end < logical_.size() && logical_[end] != '\n'; ++end) {
++                    if (logical_[end] == c) break;
++                    if (logical_[end] == '\\' && end + 1 < logical_.size()) ++end;
++                }
++                if (end == logical_.size() || logical_[end] != c)
++                    error(line_of(i), "unterminated quoted literal");
++                add(i, end + 1);
++                i = end + 1;
++                continue;
++            }
++            add(i++, c);
++        }
++        finish_line();
++        if (!conditional_.empty())
++            error(line_starts_.size(), "unterminated preprocessor conditional");
++    }
++};
++
++inline bool inside(const fs::path& path, const fs::path& root) {
++    const auto [r,p] = std::mismatch(root.begin(), root.end(), path.begin(), path.end());
++    (void)p;
++    return r == root.end();
++}
++
++inline std::string guard_for(std::string_view identity, std::string_view contents) {
++    std::uint64_t hash = 14695981039346656037ULL;
++    for (const unsigned char c : identity) hash = (hash ^ c) * 1099511628211ULL;
++    hash = (hash ^ 0) * 1099511628211ULL;
++    for (const unsigned char c : contents) hash = (hash ^ c) * 1099511628211ULL;
++    std::string name = "AMALGAM8_ONCE_0000000000000000";
++    for (std::size_t i = name.size(); i > name.size()-16; hash >>= 4)
++        name[--i] = "0123456789ABCDEF"[hash & 15];
++    return name;
++}
++
++class Bundle {
++    const AmalgamateOptions& options_;
++    fs::path entry_root_;
++    std::vector<fs::path> roots_;
++    std::map<fs::path, Header> headers_;
++    std::map<std::string, fs::path> guards_;
++    std::vector<fs::path> active_;
++    std::size_t input_bytes_{};
++    std::string output_;
++
++    void append(std::string_view bytes, const Span& at) {
++        if (bytes.size() > options_.output_bytes - output_.size())
++            fail(at, "amalgamated header exceeds output limit");
++        output_.append(bytes);
++    }
++
++    void protect_output(const fs::path& input, const Span& at) const {
++        std::error_code ec;
++        if (options_.output_path && fs::equivalent(input, *options_.output_path, ec)) {
++            fail(at, "output must not overwrite an input header: " + input.string());
++        }
++    }
++
++    std::optional<fs::path> resolve(const fs::path& from, const Edit& edit, const Span& at) {
++        const fs::path wanted(edit.name);
++        auto search = roots_;
++        if (edit.quoted) search.insert(search.begin(), from.parent_path());
++        if (options_.external.contains(edit.name)) {
++            if (options_.output_path) {
++                if (wanted.is_absolute()) protect_output(wanted, at);
++                else for (const auto& directory : search) protect_output(directory / wanted, at);
++                if (edit.quoted && !wanted.is_absolute()) {
++                    std::error_code ec;
++                    const auto output = fs::absolute(*options_.output_path, ec);
++                    if (!ec && (output.parent_path() / wanted).lexically_normal() == output.lexically_normal())
++                        fail(at, "output would shadow a retained quoted include: " + edit.name);
++                }
++            }
++            return {};
++        }
++        if (wanted.is_absolute() || wanted.has_root_name())
++            fail(at, "absolute header names require an explicit external rule");
++        for (const auto& directory : search) {
++            const auto candidate = directory / wanted;
++            std::error_code ec;
++            const auto status = fs::status(candidate, ec);
++            if (ec == std::errc::no_such_file_or_directory || ec == std::errc::not_a_directory ||
++                (!ec && !fs::exists(status))) continue;
++            if (ec || !fs::is_regular_file(status))
++                fail(at, "cannot use include '" + edit.name + "' from " + directory.string());
++            auto canonical = fs::canonical(candidate, ec);
++            if (ec || canonical != candidate.lexically_normal())
++                fail(at, "symlinked include paths are not supported: " + edit.name);
++            if (!inside(canonical, entry_root_) &&
++                std::none_of(roots_.begin(), roots_.end(), [&](const auto& root) { return inside(canonical, root); }))
++                fail(at, "include escapes the entry directory and declared include roots: " + edit.name);
++            return canonical;
++        }
++        if (edit.quoted)
++            fail(at, "quoted include not found: " + edit.name + " (declare it external to retain it)");
++        return {};
++    }
++
++    std::string relative_identity(const fs::path& path) const {
++        if (inside(path, entry_root_)) return "entry/" + path.lexically_relative(entry_root_).generic_string();
++        for (std::size_t i = 0; i < roots_.size(); ++i)
++            if (inside(path, roots_[i]))
++                return "root" + std::to_string(i) + "/" + path.lexically_relative(roots_[i]).generic_string();
++        throw Error("amalgamation internal error: header has no include root");
++    }
++
++    const Header& read(const fs::path& path, const Span& at) {
++        if (const auto previous = headers_.find(path); previous != headers_.end())
++            return previous->second;
++        protect_output(path, at);
++        std::error_code ec;
++        const auto size = fs::file_size(path, ec);
++        if (ec || size > options_.input_bytes - input_bytes_ ||
++            size >= static_cast<std::uintmax_t>(std::numeric_limits<std::streamsize>::max()))
++            fail(at, "cannot read header within input limit: " + path.string());
++        Header header;
++        header.source.resize(static_cast<std::size_t>(size) + 1);
++        std::ifstream in(path, std::ios::binary);
++        in.read(header.source.data(), static_cast<std::streamsize>(header.source.size()));
++        if (in.bad() || in.gcount() != static_cast<std::streamsize>(size))
++            fail(at, "header changed or could not be read: " + path.string());
++        header.source.resize(static_cast<std::size_t>(size));
++        input_bytes_ += header.source.size();
++        if (header.source.starts_with("\xEF\xBB\xBF")) header.start = 3;
++        Scan(header, path).run();
++        for (const auto& edit : header.edits) {
++            if (edit.kind != Edit::Kind::once) continue;
++            header.once_guard = guard_for(relative_identity(path), header.source);
++            if (!guards_.emplace(header.once_guard, path).second)
++                fail(at, "generated #pragma once guards collide");
++        }
++        return headers_.emplace(path, std::move(header)).first->second;
++    }
++
++    void emit(const fs::path& path, const Span& at) {
++        const auto& header = read(path, at);
++        const auto repeated = std::find(active_.rbegin(), active_.rend(), path);
++        if (repeated != active_.rend()) {
++            // A leading once guard is already set along any execution that
++            // reaches this back edge. A cycle through such a header can
++            // expand ordinary nodes again, stopping at that guarded edge.
++            if (!header.once_guard.empty()) return;
++            if (std::none_of(active_.rbegin(), repeated, [&](const auto& frame) {
++                    return !headers_.at(frame).once_guard.empty();
++                })) {
++                std::string cycle;
++                for (const auto& frame : active_) cycle += relative_identity(frame) + " -> ";
++                fail(at, "include cycle: " + cycle + relative_identity(path));
++            }
++        }
++        if (active_.size() >= options_.include_depth) fail(at, "include depth limit exceeded");
++        active_.push_back(path);
++        if (!header.once_guard.empty()) {
++            append("#ifndef " + header.once_guard + "\n#define " + header.once_guard + "\n", at);
++        }
++        const std::string_view source(header.source);
++        auto prev = header.start;
++        for (const auto& edit : header.edits) {
++            const Span here{path.string(), edit.begin, edit.end, edit.line, 1};
++            const auto child = edit.kind == Edit::Kind::include ? resolve(path, edit, here) : std::nullopt;
++            if (edit.kind != Edit::Kind::once && !child) continue;
++            append(source.substr(prev, edit.begin - prev), here);
++            append("\n", here); // terminate the directive's leading trivia
++            append(edit.comments, here);
++            if (child) emit(*child, here);
++            prev = edit.end; // retain trailing trivia and its original newline
++        }
++        append(source.substr(prev), at);
++        if (!source.empty() && source.back() != '\n' && source.back() != '\r') append("\n", at);
++        if (!header.once_guard.empty()) append("#endif /* " + header.once_guard + " */\n", at);
++        active_.pop_back();
++    }
++
++public:
++    explicit Bundle(const AmalgamateOptions& options) : options_(options) {}
++
++    std::string run(const fs::path& entry) {
++        std::error_code ec;
++        const auto absolute = fs::absolute(entry, ec);
++        if (ec) throw Error("cannot locate entry header: " + entry.string());
++        const auto path = fs::canonical(absolute, ec);
++        if (ec || !fs::is_regular_file(path, ec))
++            throw Error("cannot open entry header: " + entry.string());
++        if (path != absolute.lexically_normal())
++            throw Error("symlinked entry paths are not supported: " + entry.string());
++        entry_root_ = path.parent_path();
++        for (const auto& root : options_.include_roots) {
++            const auto resolved = fs::canonical(root, ec);
++            if (ec || !fs::is_directory(resolved, ec))
++                throw Error("cannot locate include root: " + root.string());
++            roots_.push_back(resolved);
++        }
++        emit(path, Span{path.string()});
++        return std::move(output_);
++    }
++};
++
++} // namespace amalgamation_detail
++
++inline std::string amalgamate_header(const fs::path& entry, const AmalgamateOptions& options = {}) {
++    return amalgamation_detail::Bundle(options).run(entry);
++}
++
++} // namespace am8
+diff --git a/cornerstone/Amalgam8/Amir.hpp b/cornerstone/Amalgam8/Amir.hpp
+new file mode 100644
+index 000000000..0558fc623
+--- /dev/null
++++ b/cornerstone/Amalgam8/Amir.hpp
+@@ -0,0 +1,209 @@
++#pragma once
++
++#include "Contracts.hpp"
++
++namespace am8::amir {
++namespace detail {
++
++inline void string(std::string& out, std::string_view value) {
++    constexpr std::string_view hex = "0123456789abcdef";
++    out += '"';
++    for (std::size_t i = 0; i < value.size(); ++i) {
++        const auto c = static_cast<unsigned char>(value[i]);
++        if (c >= 0x80) {
++            const unsigned n = c >= 0xc2 && c <= 0xdf ? 2 :
++                               c >= 0xe0 && c <= 0xef ? 3 :
++                               c >= 0xf0 && c <= 0xf4 ? 4 : 0;
++            if (n == 0 || value.size() - i < n)
++                throw Error("cannot export AMIR: invalid UTF-8");
++            const auto next = static_cast<unsigned char>(value[i + 1]);
++            if ((c == 0xe0 && next < 0xa0) || (c == 0xed && next >= 0xa0) ||
++                (c == 0xf0 && next < 0x90) || (c == 0xf4 && next >= 0x90))
++                throw Error("cannot export AMIR: invalid UTF-8");
++            for (unsigned j = 1; j < n; ++j)
++                if ((static_cast<unsigned char>(value[i + j]) & 0xc0) != 0x80)
++                    throw Error("cannot export AMIR: invalid UTF-8");
++            out.append(value.substr(i, n));
++            i += n - 1;
++        } else if (c == '"' || c == '\\') {
++            out += '\\';
++            out += static_cast<char>(c);
++        } else if (c < 0x20) {
++            out += "\\u00";
++            out += hex[c >> 4];
++            out += hex[c & 15];
++        } else out += static_cast<char>(c);
++    }
++    out += '"';
++}
++
++inline void field(std::string& out, std::string_view key, std::string_view value) {
++    string(out, key);
++    out += ':';
++    string(out, value);
++}
++
++inline void span(std::string& out, const Span& s) {
++    out += "{";
++    field(out, "file", s.file);
++    out += ",\"begin\":" + std::to_string(s.begin) + ",\"end\":" + std::to_string(s.end);
++    out += ",\"line\":" + std::to_string(s.line) + ",\"column\":" + std::to_string(s.column);
++    out += "}";
++}
++
++template<class T, class Fn>
++inline void array(std::string& out, const std::vector<T>& values, Fn write) {
++    out += '[';
++    bool first = true;
++    for (const auto& value : values) {
++        if (!first) out += ',';
++        first = false;
++        write(out, value);
++    }
++    out += ']';
++}
++
++template<class T, class Fn>
++inline void optional(std::string& out, const std::optional<T>& value, Fn write) {
++    if (value) write(out, *value);
++    else out += "null";
++}
++
++inline std::string_view kind(TypeKind k) {
++    switch (k) {
++    case TypeKind::named: return "named";
++    case TypeKind::pointer: return "pointer";
++    case TypeKind::array: return "array";
++    case TypeKind::function: return "function";
++    case TypeKind::opaque: return "opaque";
++    }
++    throw Error("unknown AMIR type kind");
++}
++inline std::string_view kind(ExprKind k) {
++    switch (k) {
++    case ExprKind::name: return "name";
++    case ExprKind::number: return "number";
++    case ExprKind::string: return "string";
++    case ExprKind::call: return "call";
++    case ExprKind::unary: return "unary";
++    case ExprKind::binary: return "binary";
++    case ExprKind::field: return "field";
++    case ExprKind::ptr_field: return "ptr_field";
++    case ExprKind::index: return "index";
++    case ExprKind::opaque: return "opaque";
++    }
++    throw Error("unknown AMIR expression kind");
++}
++inline std::string_view kind(StmtKind k) {
++    switch (k) {
++    case StmtKind::block: return "block";
++    case StmtKind::local: return "local";
++    case StmtKind::assign: return "assign";
++    case StmtKind::branch: return "branch";
++    case StmtKind::loop: return "loop";
++    case StmtKind::return_: return "return";
++    case StmtKind::expression: return "expression";
++    case StmtKind::opaque: return "opaque";
++    }
++    throw Error("unknown AMIR statement kind");
++}
++inline std::string_view kind(DeclKind k) {
++    switch (k) {
++    case DeclKind::constant: return "constant";
++    case DeclKind::alias: return "alias";
++    case DeclKind::record: return "record";
++    case DeclKind::enum_: return "enum";
++    case DeclKind::function: return "function";
++    case DeclKind::variable: return "variable";
++    case DeclKind::external: return "external";
++    case DeclKind::raw_c: return "raw_c";
++    case DeclKind::raw_cpp: return "raw_cpp";
++    }
++    throw Error("unknown AMIR declaration kind");
++}
++
++inline void type(std::string& out, const Type& t) {
++    out += '{'; field(out, "kind", kind(t.kind)); out += ',';
++    field(out, "name", t.name);
++    out += t.is_const ? ",\"is_const\":true" : ",\"is_const\":false";
++    out += t.is_volatile ? ",\"is_volatile\":true" : ",\"is_volatile\":false";
++    out += ",\"extent\":" + std::to_string(t.extent) + ",\"children\":";
++    array(out, t.children, type);
++    out += ",\"span\":"; span(out, t.span); out += '}';
++}
++inline void expr(std::string& out, const Expr& e) {
++    out += '{'; field(out, "kind", kind(e.kind)); out += ',';
++    field(out, "text", e.text);
++    out += ",\"children\":"; array(out, e.children, expr);
++    out += ",\"span\":"; span(out, e.span); out += '}';
++}
++inline void stmt(std::string& out, const Stmt& s) {
++    out += '{'; field(out, "kind", kind(s.kind)); out += ',';
++    field(out, "text", s.text);
++    out += ",\"type\":";
++    if (s.kind == StmtKind::local) type(out, s.type); else out += "null";
++    out += ",\"expressions\":"; array(out, s.expressions, expr);
++    out += ",\"children\":"; array(out, s.children, stmt);
++    out += ",\"span\":"; span(out, s.span); out += '}';
++}
++inline void decl(std::string& out, const Decl& d) {
++    out += '{'; field(out, "kind", kind(d.kind)); out += ',';
++    field(out, "name", d.name);
++    out += ",\"type\":";
++    if (d.kind == DeclKind::alias || d.kind == DeclKind::function ||
++        d.kind == DeclKind::variable || d.kind == DeclKind::external) type(out, d.type);
++    else out += "null";
++    out += ",\"parameters\":";
++    array(out, d.parameters, [](std::string& dest, const Parameter& p) {
++        dest += '{'; field(dest, "name", p.name);
++        dest += ",\"type\":"; type(dest, p.type);
++        dest += ",\"span\":"; span(dest, p.span); dest += '}';
++    });
++    out += ",\"enumerators\":";
++    array(out, d.enumerators, [](std::string& dest, const auto& item) {
++        dest += '{'; field(dest, "name", item.first);
++        dest += ",\"value\":"; optional(dest, item.second, expr); dest += '}';
++    });
++    out += ",\"initializer\":"; optional(out, d.initializer, expr);
++    out += ",\"body\":"; optional(out, d.body, stmt);
++    out += ','; field(out, "raw", d.raw);
++    out += d.exported ? ",\"exported\":true" : ",\"exported\":false";
++    out += ",\"span\":"; span(out, d.span); out += '}';
++}
++inline void dep(std::string& out, const Dependency& d) {
++    out += '{'; field(out, "name", d.name); out += ',';
++    field(out, "header", d.header); out += ',';
++    field(out, "context", d.context == Context::c ? "c" : d.context == Context::cpp ? "cpp" : "compiler");
++    out += ','; field(out, "kind", d.kind == DependencyKind::system ? "system" :
++                                   d.kind == DependencyKind::bundled ? "bundled" : "external");
++    out += ','; field(out, "conditions", d.conditions);
++    out += ",\"requires_names\":"; array(out, d.requires_names, string);
++    out += ",\"include_roots\":"; array(out, d.include_roots, string);
++    out += ",\"libraries\":"; array(out, d.libraries, string);
++    out += ','; field(out, "bundled_source", d.bundled_source);
++    out += ','; field(out, "adapter_source", d.adapter_source);
++    out += ",\"span\":"; span(out, d.span); out += '}';
++}
++
++} // namespace detail
++
++inline std::string serialize(const Unit& unit, Mode mode = Mode::api) {
++    using namespace detail;
++    if (mode == Mode::cli && !unit.entry) fail(unit.span, "CLI mode needs an entry");
++    std::string out = "{\"amir\":\"1.0\",\"source_semantics\":\"am8-c\",";
++    field(out, "name", unit.name); out += ',';
++    field(out, "mode", mode == Mode::cli ? "cli" : "api");
++    out += ",\"entry\":";
++    if (unit.entry) {
++        string(out, unit.entry->text);
++        out += unit.entry->raw ? ",\"entry_raw\":true" : ",\"entry_raw\":false";
++        out += ",\"entry_span\":"; span(out, unit.entry->span);
++    } else out += "null";
++    out += ",\"dependencies\":"; array(out, unit.dependencies, dep);
++    out += ",\"declarations\":"; array(out, unit.declarations, decl);
++    out += ",\"span\":"; span(out, unit.span);
++    out += "}\n";
++    return out;
++}
++
++} // namespace am8::amir
+diff --git a/cornerstone/Amalgam8/CMakeLists.txt b/cornerstone/Amalgam8/CMakeLists.txt
+index ffc97c40c..8b6166d3f 100644
+--- a/cornerstone/Amalgam8/CMakeLists.txt
++++ b/cornerstone/Amalgam8/CMakeLists.txt
+@@ -30,7 +30,7 @@ endif()
+ 
+ install(TARGETS amalgam8_compiler EXPORT Amalgam8Targets)
+ install(FILES
+-  Amalgam8Base.hpp Catalog.hpp Contracts.hpp Emitter.hpp Expansion.hpp Frontend.hpp
++  Amalgam8Base.hpp Amalgamate.hpp Amir.hpp Catalog.hpp Contracts.hpp Emitter.hpp Expansion.hpp Frontend.hpp
+   IR.hpp Native.hpp NativeLibraries.hpp Packaging.hpp Semantic.hpp
+   DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/amalgam8)
+ install(DIRECTORY catalog/ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/amalgam8/catalog
+diff --git a/cornerstone/Amalgam8/README.md b/cornerstone/Amalgam8/README.md
+index f7302e569..6069f0aea 100644
+--- a/cornerstone/Amalgam8/README.md
++++ b/cornerstone/Amalgam8/README.md
+@@ -185,3 +185,59 @@ Use `--include-root DIR` to point at the Libstone source root
+ when not running from it. See the [dependency catalog](docs/catalog.md) for
+ facility spellings, targets, and packaging limits, and
+ [verification](docs/verification.md) for tested platforms and gaps.
++
++## Amalgamating an existing header tree
++
++Use the include engine when the input is C or C++ source, not an Amalgam8
++DSL file:
++
++```sh
++amalgam8 amalgamate -I include --external platform.h -o dist/library.h include/library.h
++```
++
++Local includes are expanded at the directive, preserving source and macro
++order and the surrounding conditional. Quoted includes search the including
++file's directory first, then the explicit roots in order. Angle includes
++search the explicit roots; those not found are left to the consumer's compiler.
++Use `--external HEADER` to leave a literal include untouched. Follow the
++generated file's remaining include paths when building a consumer.
++
++This is a source bundler, not a C preprocessor: it does not evaluate conditions
++or expand macros. It can therefore diagnose a missing quoted include even
++inside a disabled branch; list it as external if appropriate. Macro-computed
++includes and unsupported include directives fail instead of producing partial
++output. Repeated, unguarded includes are not deduplicated. Traditional guards
++remain in the output. A leading, unconditional `#pragma once` is lowered to
++a per-header guard; other placements are rejected. Cycles without a recognized
++leading once guard are diagnosed rather than assumed safe. The entry
++directory and declared roots bound the input paths; symlinked include paths
++are unsupported. The tool rejects source-sensitive directives and builtins
++such as `#line`, `__FILE__`, and `__has_include` rather than silently changing
++what they observe. Generated guards reserve the `AMALGAM8_ONCE_`
++prefix. Do not mix the original once-only headers with the amalgamated
++copy in one translation unit. Source locations are not remapped.
++
++## Checked AMIR export and semantic transpilation
++
++```sh
++amalgam8 --emit-amir Library.am8
++PYTHONPATH=cornerstone/Amalgam8/SDK python3 -m am8sdk adapt -t Node \
++  --from-ml Example.ml -o Example.mjs
++```
++
++`--emit-amir` serializes the native compiler's checked unit to
++`Library.amir.json`. It reuses the full import, macro, stage, native-form,
++and name/type checking pipeline instead of the SDK's subset parser. The JSON
++includes source spans and preserves opaque fragments; a successful export
++does not make opaque code portable. Use `--cli` to set the exported mode for
++a unit with an entry point. The existing `--api` and `--cli` source-output
++paths are unchanged when used without `--emit-amir`.
++
++The Node semantic path starts with an explicitly supported ML subset. It
++checks source operations before rendering; integer operations use signed
++BigInt, rather than silently using JavaScript Number. In particular,
++`(-7) / 3` evaluates to `-2n`. This is not a full OCaml/SML frontend or
++an implementation of fixed-width C arithmetic. The legacy SDK renderer
++remains available as a syntax adapter; passing native C-oriented AMIR to it
++does not establish equivalence to the original C program. See the [SDK
++README](SDK/README.md) for the subset and its contract.
+diff --git a/cornerstone/Amalgam8/SDK/README.md b/cornerstone/Amalgam8/SDK/README.md
+index 1bc1e2cd3..b470ae0a2 100644
+--- a/cornerstone/Amalgam8/SDK/README.md
++++ b/cornerstone/Amalgam8/SDK/README.md
+@@ -124,3 +124,45 @@ python3 -m am8sdk validate
+ - [CLI.md](docs/CLI.md) — `python -m am8sdk` subcommands.
+ - [Docs index](docs/README.md).
+ - [Normative contract — `../docs/adapter.md`](../docs/adapter.md) — the source of truth for AMIR, target format, template contract, API and CLI.
++
++## Semantic compilation to Node: the exact-int profile
++
++This is an opt-in compiler path, not the SDK's default syntax adapter. It checks
++a narrow, ML-shaped language before it passes lowered AMIR to `Node.t`:
++
++```sh
++cd cornerstone/Amalgam8/SDK
++python3 -m am8sdk adapt -t Node --from-ml examples/exact-int.ml -o /tmp/exact-int.mjs
++node --input-type=module -e 'import { quotient } from "file:///tmp/exact-int.mjs"; console.log(String(quotient))'
++# -2
++```
++
++The MiniML subset admits sequential top-level `let name [: type] = expression`
++declarations and `type name = type` aliases, with optional `;;` separators and
++nested `(* ... *)` comments. Scalar types are `int` and `bool`. Expressions
++include decimal integers, booleans, earlier values, parentheses, unary `+`/
++`-`/`not`, arithmetic `+ - * / mod`, comparisons `= <> < <= > >=`, and
++short-circuit `&& ||`. The output is an ES module whose values are named
++exports. Duplicate definitions, forward references, and names reserved by
++the Node target are diagnosed.
++
++This profile uses **unbounded mathematical Int**, emitted as JavaScript
++`bigint`, not C or OCaml's machine integers. Division truncates toward zero;
++the remainder has the dividend's sign (or is zero). Division or remainder by
++zero raises `RangeError`; short-circuiting skips unreachable traps. Bool
++operands are checked instead of coerced. Resolved scalar aliases are explicitly
++erased; unsupported constructs are rejected instead of quietly dropped.
++Functions, closures, variants, modules/imports, mutation, FFI and machine-width
++arithmetic are outside this first profile.
++
++To supply AMIR v1 instead, run `python3 -m am8sdk adapt -t Node --semantics
++exact-int input.amir.json`. This is a promise from the AMIR producer that the
++program has this profile's arithmetic semantics. Only API units with ordered
++exported constants and named scalar aliases are accepted. Do not select this
++profile for native C/C++ AMIR where fixed-width behavior matters. There is no
++mandatory AMIR schema change: the MiniML frontend adds a
++`source_semantics: "exact-int"` marker; native C AMIR marked `"am8-c"` is
++rejected by this path. The lowering rewrites checked integer tokens into
++BigInt literals for rendering. The `Node.t` descriptor advertises this
++profile through its optional `semantic_profiles` list. Plain `adapt` and `adapt --from-am8` continue to use legacy
++syntax-only adaptation.
+diff --git a/cornerstone/Amalgam8/SDK/am8sdk/__init__.py b/cornerstone/Amalgam8/SDK/am8sdk/__init__.py
+index 0ca247fb3..58e38b9a9 100644
+--- a/cornerstone/Amalgam8/SDK/am8sdk/__init__.py
++++ b/cornerstone/Amalgam8/SDK/am8sdk/__init__.py
+@@ -7,6 +7,7 @@ Public API (see docs/adapter.md section 5):
+     load_target, load_paradigm, validate_target, validate_paradigm, validate_all
+     Target, Paradigm, TargetError
+     adapt, adapt_file, Renderer
++    parse_miniml, lower_exact_int
+ """
+ 
+ from .amir import (
+@@ -20,6 +21,8 @@ from .targets import (
+     validate_target, validate_paradigm, validate_all,
+ )
+ from .engine import adapt, adapt_file, Renderer
++from .exact import lower_exact_int
++from .miniml import parse_miniml
+ 
+ __version__ = "1.0.0"
+ __all__ = [
+@@ -30,4 +33,5 @@ __all__ = [
+     "list_targets", "list_paradigms", "load_target", "load_paradigm",
+     "validate_target", "validate_paradigm", "validate_all",
+     "adapt", "adapt_file", "Renderer",
++    "parse_miniml", "lower_exact_int",
+ ]
+diff --git a/cornerstone/Amalgam8/SDK/am8sdk/amir.py b/cornerstone/Amalgam8/SDK/am8sdk/amir.py
+index d8ee38af4..3d5aa5075 100644
+--- a/cornerstone/Amalgam8/SDK/am8sdk/amir.py
++++ b/cornerstone/Amalgam8/SDK/am8sdk/amir.py
+@@ -84,7 +84,7 @@ def validate_decl(decl, where, problems):
+         return
+     _check(decl.get("kind") in DECL_KINDS,
+            f"{where}: unknown decl kind {decl.get('kind')!r}", problems)
+-    _check(bool(decl.get("name")),
++    _check(decl.get("kind") in ("raw_c", "raw_cpp") or bool(decl.get("name")),
+            f"{where}: declaration is missing a name", problems)
+     validate_type(decl.get("type"), f"{where}.type", problems)
+     for i, p in enumerate(decl.get("parameters", [])):
+diff --git a/cornerstone/Amalgam8/SDK/am8sdk/cli.py b/cornerstone/Amalgam8/SDK/am8sdk/cli.py
+index 2e92cd6c0..09c319aa3 100644
+--- a/cornerstone/Amalgam8/SDK/am8sdk/cli.py
++++ b/cornerstone/Amalgam8/SDK/am8sdk/cli.py
+@@ -5,6 +5,9 @@ import json
+ import pathlib
+ import sys
+ 
++from .exact import lower_exact_int
++from .miniml import parse_miniml
++
+ from . import (
+     __version__, adapt, adapt_file, default_schema_path, default_targets_dir,
+     load_paradigm, load_target, list_paradigms, list_targets, parse_am8,
+@@ -57,13 +60,21 @@ def cmd_validate(args):
+ 
+ def cmd_adapt(args):
+     d = _targets_dir(args)
++    if args.semantics == "exact-int" and args.from_am8:
++        raise ValueError("--from-am8 has C semantics; provide MiniML or exact-int AMIR")
++    if args.semantics == "syntax" and args.from_ml:
++        raise ValueError("--from-ml requires exact-int semantics")
+     text = pathlib.Path(args.input).read_text(encoding="utf-8")
+     if args.from_am8:
+         amir = parse_am8(text)
++    elif args.from_ml:
++        amir = parse_miniml(text, args.input)
+     else:
+         amir = json.loads(text)
+     target = load_target(d, args.target, schema=None)
+     paradigm = load_paradigm(d, target.data["paradigm"])
++    if args.from_ml or args.semantics == "exact-int":
++        amir = lower_exact_int(amir, target)
+     source = adapt(amir, target, paradigm)
+     if args.output:
+         pathlib.Path(args.output).write_text(source, encoding="utf-8")
+@@ -92,8 +103,13 @@ def build_parser():
+ 
+     a = sub.add_parser("adapt", help="render AMIR (or .am8) into a target language")
+     a.add_argument("--target", "-t", required=True, help="target id, e.g. python")
+-    a.add_argument("--from-am8", action="store_true",
+-                   help="treat INPUT as .am8 source instead of AMIR JSON")
++    modes = a.add_mutually_exclusive_group()
++    modes.add_argument("--from-am8", action="store_true",
++                       help="treat INPUT as .am8 source instead of AMIR JSON")
++    modes.add_argument("--from-ml", action="store_true",
++                       help="parse the MiniML exact-Int/Bool profile (Node only)")
++    a.add_argument("--semantics", choices=("syntax", "exact-int"), default=None,
++                   help="select syntax adaptation or the Node BigInt/Bool profile")
+     a.add_argument("input", metavar="INPUT", help="AMIR .json or .am8 file")
+     a.add_argument("-o", "--output", metavar="OUT", help="write to OUT instead of stdout")
+     a.set_defaults(func=cmd_adapt)
+diff --git a/cornerstone/Amalgam8/SDK/am8sdk/exact.py b/cornerstone/Amalgam8/SDK/am8sdk/exact.py
+new file mode 100644
+index 000000000..9de34f702
+--- /dev/null
++++ b/cornerstone/Amalgam8/SDK/am8sdk/exact.py
+@@ -0,0 +1,151 @@
++"""Semantic lowering for the Node exact-int profile (not C integer lowering)."""
++
++import re
++
++from .amir import AmirError, validate_amir
++
++_IDENTIFIER = re.compile(r"[A-Za-z_][A-Za-z_0-9]*\Z")
++_DECIMAL = re.compile(r"-?[0-9]+\Z")
++_ARITHMETIC = {"+", "-", "*", "/", "%"}
++_ORDERED = {"<", "<=", ">", ">="}
++_EQUALITY = {"==", "!="}
++_LOGICAL = {"&&", "||"}
++
++
++def lower_exact_int(amir, target):
++    """Check closed Int/Bool definitions; lower Ints to JavaScript BigInts.
++
++    Exact integer division truncates toward zero, and % is the corresponding
++    remainder; both throw on zero. This function rejects rather than guesses
++    at C pointer, fixed-width arithmetic, FFI, and runtime representations.
++    """
++    if target.data["id"] != "Node" or "exact-int" not in target.data.get("semantic_profiles", []):
++        raise AmirError("the exact-int profile currently requires the Node target declaring exact-int")
++    if target.data["identifier"]["style"] != "verbatim":
++        raise AmirError("the exact-int profile requires verbatim Node identifiers")
++    try:
++        problems = validate_amir(amir)
++        if problems:
++            raise AmirError("invalid AMIR:\n  " + "\n  ".join(problems))
++        return _lower(amir, target)
++    except (AttributeError, TypeError, RecursionError) as error:
++        raise AmirError("malformed or excessively nested exact-int AMIR") from error
++
++
++def _lower(amir, target):
++    def fail(where, message):
++        raise AmirError(f"{where}: {message}")
++
++    if amir["mode"] != "api" or amir.get("entry") is not None or amir.get("entry_raw"):
++        fail("unit", "exact-int supports API modules only")
++    if amir.get("dependencies"):
++        fail("unit", "external dependencies are unsupported by exact-int")
++    marker = amir.get("source_semantics")
++    if marker not in (None, "exact-int"):
++        fail("unit", f"source semantics {marker!r} cannot lower as exact-int")
++
++    aliases = {"int": "int", "bool": "bool"}
++    bindings = {}
++    reserved = set(target.data["identifier"].get("reserved", []))
++
++    def locate(where, node):
++        span = node.get("span")
++        if isinstance(span, dict) and all(k in span for k in ("file", "line", "column")):
++            return f"{span['file']}:{span['line']}:{span['column']} ({where})"
++        return where
++
++    def declared_type(typ, where):
++        if not typ or typ["kind"] != "named" or typ.get("children") or (
++            typ.get("is_const") or typ.get("is_volatile")
++        ):
++            fail(where, "only unqualified named scalar types are supported")
++        name = typ.get("name")
++        if name not in aliases:
++            fail(where, f"unsupported type {name!r}")
++        return aliases[name]
++
++    def expect(where, actual, expected):
++        if actual != expected:
++            fail(where, f"expected {expected}, got {actual}")
++
++    def lower_expr(expr, where):
++        kind = expr["kind"]
++        located = locate(where, expr)
++        op = expr.get("text", "")
++        args = expr.get("children", [])
++        arity = {"name": 0, "number": 0, "unary": 1, "binary": 2}.get(kind)
++        if arity is None:
++            fail(located, f"unsupported expression {kind!r}")
++        if len(args) != arity:
++            fail(located, f"{kind} requires exactly {arity} operand(s)")
++        if not isinstance(op, str):
++            fail(located, "expression text must be a string")
++        if kind == "name":
++            if op in ("true", "false"):
++                return "bool", {"kind": "name", "text": op}
++            if op not in bindings:
++                fail(located, f"unbound value {op!r}")
++            return bindings[op], {"kind": "name", "text": op}
++        if kind == "number":
++            if _DECIMAL.fullmatch(op) is None:
++                fail(located, f"unsupported integer literal {op!r}; use decimal digits")
++            negative = op.startswith("-")
++            digits = op.lstrip("-").lstrip("0") or "0"
++            numeral = ("-" if negative and digits != "0" else "") + digits
++            return "int", {"kind": "number", "text": numeral + "n"}
++
++        operands = [lower_expr(e, f"{where}.children[{i}]") for i, e in enumerate(args)]
++        types = [item[0] for item in operands]
++        if kind == "unary" and op in ("-", "!"):
++            result = "int" if op == "-" else "bool"
++            expect(located, types[0], result)
++        elif kind == "unary" and op == "+":
++            expect(located, types[0], "int")
++            return operands[0]  # unary + on JavaScript BigInt would throw
++        elif kind == "binary" and op in _ARITHMETIC | _ORDERED:
++            for operand_type in types:
++                expect(located, operand_type, "int")
++            result = "int" if op in _ARITHMETIC else "bool"
++        elif kind == "binary" and op in _EQUALITY:
++            expect(located, types[1], types[0])
++            result = "bool"
++        elif kind == "binary" and op in _LOGICAL:
++            for operand_type in types:
++                expect(located, operand_type, "bool")
++            result = "bool"
++        else:
++            fail(located, f"unsupported {kind} operator {op!r}")
++        return result, dict(kind=kind, text=op, children=[item[1] for item in operands])
++
++    declarations = []
++    for i, decl in enumerate(amir["declarations"]):
++        kind, name = decl["kind"], decl.get("name", "")
++        path = f"declarations[{i}] ({name})"
++        where = locate(path, decl)
++        if kind not in ("alias", "constant"):
++            fail(where, f"unsupported declaration {kind!r}")
++        if not isinstance(name, str) or _IDENTIFIER.fullmatch(name) is None:
++            fail(where, "invalid binding name")
++        if any(decl.get(k) for k in ("body", "parameters", "enumerators", "raw")):
++            fail(where, "unexpected declaration payload")
++        if kind == "alias":
++            if name in aliases:
++                fail(where, f"duplicate type {name!r}")
++            if decl.get("initializer") is not None:
++                fail(where, "type aliases cannot have an initializer")
++            aliases[name] = declared_type(decl.get("type"), where)
++            continue  # explicit, justified erasure after resolving the alias
++        if name in reserved or name in ("true", "false", "null"):
++            fail(where, f"name {name!r} is reserved by the Node target")
++        if name in bindings:
++            fail(where, f"duplicate value {name!r}")
++        if decl.get("initializer") is None:
++            fail(where, "a constant requires an initializer")
++        if not decl.get("exported", True):
++            fail(where, "private declarations are not yet supported")
++        infer, value = lower_expr(decl["initializer"], path + ".initializer")
++        if decl.get("type") is not None:
++            expect(where, infer, declared_type(decl["type"], where))
++        bindings[name] = infer
++        declarations.append(dict(kind="constant", name=name, initializer=value))
++    return dict(amir, name="exact_int_module", declarations=declarations)
+diff --git a/cornerstone/Amalgam8/SDK/am8sdk/miniml.py b/cornerstone/Amalgam8/SDK/am8sdk/miniml.py
+new file mode 100644
+index 000000000..3f9634684
+--- /dev/null
++++ b/cornerstone/Amalgam8/SDK/am8sdk/miniml.py
+@@ -0,0 +1,139 @@
++"""A small ML-shaped source frontend for the exact-int profile."""
++
++import re
++from bisect import bisect_right
++from typing import NamedTuple
++
++from .amir import AmirError, empty_amir
++
++_TOKEN = re.compile(r"[a-z_][A-Za-z0-9_]*|[0-9]+|;;|<=|>=|<>|&&|\|\||[()+*/:=<>-]")
++_NAME = re.compile(r"[a-z_][A-Za-z0-9_]*\Z")
++_KEYWORDS = {"let", "type", "mod", "not", "true", "false", "rec", "if", "then", "else", "in"}
++_OPERATORS = {
++    "||": (1, "||"), "&&": (2, "&&"),
++    "=": (3, "=="), "<>": (3, "!="), "<": (3, "<"), ">": (3, ">"),
++    "<=": (3, "<="), ">=": (3, ">="),
++    "+": (4, "+"), "-": (4, "-"), "*": (5, "*"), "/": (5, "/"), "mod": (5, "%"),
++}
++
++
++class Token(NamedTuple):
++    text: str
++    offset: int
++
++
++def parse_miniml(source, filename="<MiniML>"):
++    """Parse non-recursive value definitions and named scalar type aliases."""
++    lines = [0] + [i + 1 for i, c in enumerate(source) if c == "\n"]
++
++    def span(token):
++        line = bisect_right(lines, token.offset)
++        return dict(file=str(filename), line=line, column=token.offset - lines[line - 1] + 1)
++
++    def error(offset, message):
++        where = span(Token("", offset))
++        return AmirError(f"{filename}:{where['line']}:{where['column']}: {message}")
++
++    tokens = []
++    pos = 0
++    while pos < len(source):
++        if source[pos].isspace():
++            pos += 1
++            continue
++        if source.startswith("(*", pos):
++            start, depth = pos, 1
++            pos += 2
++            while depth and pos < len(source):
++                if source.startswith("(*", pos):
++                    depth += 1
++                    pos += 2
++                elif source.startswith("*)", pos):
++                    depth -= 1
++                    pos += 2
++                else:
++                    pos += 1
++            if depth:
++                raise error(start, "unterminated comment")
++            continue
++        match = _TOKEN.match(source, pos)
++        if not match:
++            raise error(pos, f"unexpected character {source[pos]!r}")
++        tokens.append(Token(match[0], pos))
++        pos = match.end()
++    tokens.append(Token("", len(source)))
++    i = 0
++
++    def peek():
++        return tokens[i].text
++
++    def take():
++        nonlocal i
++        token = tokens[i]
++        if token.text:
++            i += 1
++        return token
++
++    def need(spelling):
++        token = take()
++        if token.text != spelling:
++            raise error(token.offset, f"expected {spelling!r}, got {token.text or 'end of input'!r}")
++
++    def name():
++        token = take()
++        if _NAME.fullmatch(token.text) is None or token.text in _KEYWORDS or token.text == "_":
++            raise error(token.offset, "expected a lowercase identifier")
++        return token.text
++
++    def parse_type():
++        return {"kind": "named", "name": name()}
++
++    def expression(minimum=1):
++        token = take()
++        t = token.text
++        if t in ("+", "-", "not"):
++            expr = dict(kind="unary", text={"not": "!"}.get(t, t),
++                        children=[expression(6)], span=span(token))
++        elif t == "(":
++            expr = expression()
++            need(")")
++        elif t and t[0].isdigit():
++            expr = dict(kind="number", text=t, span=span(token))
++        elif _NAME.fullmatch(t) and t != "_" and (t not in _KEYWORDS or t in ("true", "false")):
++            expr = dict(kind="name", text=t, span=span(token))
++        else:
++            raise error(token.offset, f"expected an expression, got {t or 'end of input'!r}")
++        while peek() in _OPERATORS and _OPERATORS[peek()][0] >= minimum:
++            op = take()
++            precedence, operator = _OPERATORS[op.text]
++            rhs = expression(precedence + 1)
++            expr = dict(kind="binary", text=operator, children=[expr, rhs], span=span(op))
++        return expr
++
++    unit = empty_amir("miniml")
++    unit["source_semantics"] = "exact-int"
++    try:
++        while peek():
++            token = take()
++            if token.text == "let":
++                n = name()
++                typ = None
++                if peek() == ":":
++                    take()
++                    typ = parse_type()
++                need("=")
++                unit["declarations"].append(dict(
++                    kind="constant", name=n, type=typ, initializer=expression(), span=span(token),
++                ))
++            elif token.text == "type":
++                n = name()
++                need("=")
++                unit["declarations"].append(dict(kind="alias", name=n, type=parse_type(), span=span(token)))
++            else:
++                raise error(token.offset, "expected 'let' or 'type'")
++            if peek() == ";;":
++                take()
++            elif peek() not in ("let", "type", ""):
++                raise error(tokens[i].offset, "expected ';;', a new declaration, or end of input")
++    except RecursionError as exc:
++        raise error(tokens[i].offset, "expression nesting is too deep") from exc
++    return unit
+diff --git a/cornerstone/Amalgam8/SDK/am8sdk/targets.py b/cornerstone/Amalgam8/SDK/am8sdk/targets.py
+index d22045a50..a2ec086ad 100644
+--- a/cornerstone/Amalgam8/SDK/am8sdk/targets.py
++++ b/cornerstone/Amalgam8/SDK/am8sdk/targets.py
+@@ -122,6 +122,12 @@ def validate_target(obj, schema=None, stem=None):
+     for hint in obj.get("hints", []):
+         if hint not in PARADIGMS:
+             problems.append(f"target: invalid hint paradigm {hint!r}")
++    profiles = obj.get("semantic_profiles", [])
++    if (not isinstance(profiles, list)
++            or any(not isinstance(p, str) or re.fullmatch(r"[a-z][a-z0-9-]*", p) is None
++                   for p in profiles)
++            or len(profiles) != len(set(profiles))):
++        problems.append("target: semantic_profiles must be a list of unique profile ids")
+     if obj.get("kind") not in ("compiled", "interpreted"):
+         problems.append("target: invalid kind")
+     if not str(obj.get("extension", "")).startswith("."):
+diff --git a/cornerstone/Amalgam8/SDK/examples/exact-int.ml b/cornerstone/Amalgam8/SDK/examples/exact-int.ml
+new file mode 100644
+index 000000000..0cc26f0b2
+--- /dev/null
++++ b/cornerstone/Amalgam8/SDK/examples/exact-int.ml
+@@ -0,0 +1,6 @@
++(* MiniML exact-int profile; this is not machine-width OCaml arithmetic. *)
++type number = int
++let quotient : number = (-7) / 3
++let remainder = (-7) mod 3
++let large = 9007199254740993 + 2
++let ok = quotient = -2 && remainder = -1
+diff --git a/cornerstone/Amalgam8/SDK/tests/test_exact_node.py b/cornerstone/Amalgam8/SDK/tests/test_exact_node.py
+new file mode 100644
+index 000000000..2b594a02a
+--- /dev/null
++++ b/cornerstone/Amalgam8/SDK/tests/test_exact_node.py
+@@ -0,0 +1,117 @@
++"""Semantic acceptance tests, including execution by the real Node runtime."""
++
++import json
++import pathlib
++import shutil
++import subprocess
++import sys
++import tempfile
++import unittest
++
++from am8sdk import Target, adapt, default_targets_dir, load_target
++from am8sdk.amir import AmirError, empty_amir, validate_amir
++from am8sdk.exact import lower_exact_int
++from am8sdk.miniml import parse_miniml
++
++SDK = pathlib.Path(__file__).resolve().parents[1]
++
++
++class TestExactNode(unittest.TestCase):
++    def setUp(self):
++        self.target = load_target(default_targets_dir(), "Node")
++
++    def lower(self, source):
++        return lower_exact_int(parse_miniml(source), self.target)
++
++    def test_explicit_alias_erasure_and_typed_binding_order(self):
++        unit = self.lower("type amount = int;; let n : amount = 007;; let result = +n;;")
++        self.assertEqual(["n", "result"], [d["name"] for d in unit["declarations"]])
++        self.assertIn("export const n = 7n;", adapt(unit, self.target))
++        self.assertIn("export const result = n;", adapt(unit, self.target))
++
++    def test_fail_instead_of_rendering_c_or_untyped_unsupported_constructs(self):
++        for source, diagnostic in (
++            ("let quotient = true / 3", "expected int, got bool"),
++            ("let y = x;; let x = 1", "unbound value"),
++            ("let flag = true;; let flag = false", "duplicate value"),
++            ("let answer : bool = 1", "expected bool"),
++            ("let class = 1", "reserved by the Node target"),
++            ("type t = float;; let x = 3", "unsupported type"),
++            ("let rec f x = x", "expected a lowercase identifier"),
++            ("(* outer (* nested *)", "unterminated comment"),
++        ):
++            with self.subTest(source=source):
++                with self.assertRaisesRegex(AmirError, diagnostic):
++                    self.lower(source)
++        unit = empty_amir()
++        unit["declarations"] = [dict(kind="raw_c", name="", raw="/* source */")]
++        self.assertEqual([], validate_amir(unit))
++        with self.assertRaisesRegex(AmirError, r"unsupported declaration 'raw_c'"):
++            lower_exact_int(unit, self.target)
++        unit["mode"], unit["entry"], unit["entry_raw"] = "cli", "exit(0)", True
++        with self.assertRaisesRegex(AmirError, "API modules only"):
++            lower_exact_int(unit, self.target)
++
++    def test_reject_other_targets(self):
++        with self.assertRaisesRegex(AmirError, "requires the Node target"):
++            lower_exact_int(parse_miniml("let n = 1"),
++                            load_target(default_targets_dir(), "Python"))
++
++    def test_exact_int_marker_and_node_capability(self):
++        unit = parse_miniml("let n = 1")
++        self.assertEqual(unit["source_semantics"], "exact-int")
++        lower_exact_int(unit, self.target)
++        unit["source_semantics"] = "am8-c"
++        with self.assertRaisesRegex(AmirError, "source semantics 'am8-c'"):
++            lower_exact_int(unit, self.target)
++        target = Target(dict(self.target.data, semantic_profiles=[]), self.target.path)
++        with self.assertRaisesRegex(AmirError, "declaring exact-int"):
++            lower_exact_int(empty_amir(), target)
++
++    def test_type_error_has_operator_location(self):
++        unit = parse_miniml("let n = 2\nlet bad = n / true", "input.ml")
++        with self.assertRaisesRegex(AmirError, r"input\.ml:2:13 .*expected int, got bool"):
++            lower_exact_int(unit, self.target)
++
++    @unittest.skipUnless(shutil.which("node"), "Node is required for runtime validation")
++    def test_miniml_cli_and_value_semantics_in_node(self):
++        with tempfile.TemporaryDirectory() as td:
++            td = pathlib.Path(td)
++            src, js, harness = (td / p for p in ("example.ml", "example.mjs", "verify.mjs"))
++            src.write_text("""
++                (* Comments may nest: (* inner *) *)
++                let quotient = (-7) / 3;;
++                let remainder = (-7) mod 3
++                let scaled = 9007199254740993 + 2
++                let guarded = false && (1 / 0 = 0)
++                let ok = not guarded && (quotient = -2)
++            """, encoding="utf-8")
++            subprocess.run([sys.executable, "-m", "am8sdk", "adapt", "-t", "Node",
++                            "--from-ml", str(src), "-o", str(js)],
++                           cwd=SDK, check=True, capture_output=True, timeout=15)
++            harness.write_text("""
++                import assert from 'node:assert/strict';
++                import { quotient, remainder, scaled, guarded, ok } from './example.mjs';
++                assert.equal(quotient, -2n);
++                assert.equal(remainder, -1n);
++                assert.equal(scaled, 9007199254740995n);
++                assert.equal(guarded, false);
++                assert.equal(ok, true);
++            """, encoding="utf-8")
++            subprocess.run(["node", str(harness)], check=True, capture_output=True, timeout=15)
++            # Round-trip through the versioned AMIR interface and use the explicit mode.
++            amir = td / "example.amir.json"
++            amir.write_text(json.dumps(parse_miniml(src.read_text(encoding="utf-8"))),
++                            encoding="utf-8")
++            before = js.read_bytes()
++            subprocess.run([sys.executable, "-m", "am8sdk", "adapt", "-t", "Node",
++                            "--semantics", "exact-int", str(amir), "-o", str(js)],
++                           cwd=SDK, check=True, capture_output=True, timeout=15)
++            self.assertEqual(before, js.read_bytes())
++            src.write_text("let bad = 1 / 0", encoding="utf-8")
++            subprocess.run([sys.executable, "-m", "am8sdk", "adapt", "-t", "Node",
++                            "--from-ml", str(src), "-o", str(js)],
++                           cwd=SDK, check=True, capture_output=True, timeout=15)
++            proc = subprocess.run(["node", str(js)], capture_output=True, text=True, timeout=15)
++            self.assertNotEqual(0, proc.returncode)
++            self.assertIn("RangeError", proc.stderr)
+diff --git a/cornerstone/Amalgam8/targets/Node.t b/cornerstone/Amalgam8/targets/Node.t
+index f553b9282..c0a5e9a64 100644
+--- a/cornerstone/Amalgam8/targets/Node.t
++++ b/cornerstone/Amalgam8/targets/Node.t
+@@ -6,6 +6,7 @@
+   "hints": [],
+   "extension": ".mjs",
+   "kind": "interpreted",
++  "semantic_profiles": ["exact-int"],
+   "identifier": {
+     "style": "verbatim",
+     "reserved": [
+@@ -161,7 +162,7 @@
+   "entry": "process.exitCode = {text}(process.argv.length - 1, process.argv.slice(1));",
+   "notes": [
+     "Emit API declarations as named ES module exports. Supply JavaScript-safe names consistently at bindings and use sites.",
+-    "Arithmetic uses JavaScript Number semantics. Lower integer-specific operations and pointer arithmetic before rendering.",
++    "Legacy adaptation uses JavaScript Number semantics. The exact-int semantic pass instead supplies checked BigInt literals before rendering.",
+     "Type aliases, native declarations, and raw C/C++ have no emitted JavaScript implementation. Resolve native dependencies before rendering."
+   ]
+ }
+diff --git a/cornerstone/Amalgam8/targets/target.schema.json@v1 b/cornerstone/Amalgam8/targets/target.schema.json@v1
+index f2d433e9c..ee81e2dac 100644
+--- a/cornerstone/Amalgam8/targets/target.schema.json@v1
++++ b/cornerstone/Amalgam8/targets/target.schema.json@v1
+@@ -35,6 +35,12 @@
+     },
+     "extension": { "type": "string", "pattern": "^\\.[A-Za-z0-9+]+$" },
+     "kind": { "type": "string", "enum": ["compiled", "interpreted"] },
++    "semantic_profiles": {
++      "type": "array",
++      "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
++      "uniqueItems": true,
++      "description": "Optional semantic profiles for which this renderer is prepared to consume lowered IR."
++    },
+     "identifier": {
+       "type": "object",
+       "additionalProperties": false,
+diff --git a/cornerstone/Amalgam8/tests/CMakeLists.txt b/cornerstone/Amalgam8/tests/CMakeLists.txt
+index 2133a7208..8ae0be9b9 100644
+--- a/cornerstone/Amalgam8/tests/CMakeLists.txt
++++ b/cornerstone/Amalgam8/tests/CMakeLists.txt
+@@ -21,6 +21,14 @@ if(TARGET amalgam8 AND NOT CMAKE_CROSSCOMPILING)
+       "${runner}" "${CMAKE_CURRENT_SOURCE_DIR}/${script}" ${ARGN})
+     set_tests_properties(amalgam8.${name} PROPERTIES TIMEOUT 120)
+   endfunction()
++  amalgam8_script_test(checked_amir "${Python3_EXECUTABLE}" checked_amir.py "$<TARGET_FILE:amalgam8>")
++  add_executable(amalgam8_header_fixture header_amalgamation_driver.cpp)
++  target_link_libraries(amalgam8_header_fixture PRIVATE Amalgam8::compiler)
++  set_target_properties(amalgam8_header_fixture PROPERTIES CXX_EXTENSIONS OFF)
++  libstone_warnings(amalgam8_header_fixture)
++  amalgam8_script_test(header_amalgamation "${Python3_EXECUTABLE}" header_amalgamation.py
++    "$<TARGET_FILE:amalgam8_header_fixture>" "${CMAKE_C_COMPILER}" "${CMAKE_CXX_COMPILER}")
++  amalgam8_script_test(amalgamate_cli "${Python3_EXECUTABLE}" amalgamate_cli.py "$<TARGET_FILE:amalgam8>")
+   amalgam8_script_test(grammar "${Python3_EXECUTABLE}" W1Grammar.py "$<TARGET_FILE:amalgam8>")
+   amalgam8_script_test(emitter sh W4.sh)
+   amalgam8_script_test(examples "${Python3_EXECUTABLE}" W5_examples.py "$<TARGET_FILE:amalgam8>")
+diff --git a/cornerstone/Amalgam8/tests/amalgamate_cli.py b/cornerstone/Amalgam8/tests/amalgamate_cli.py
+new file mode 100644
+index 000000000..4da3d13d3
+--- /dev/null
++++ b/cornerstone/Amalgam8/tests/amalgamate_cli.py
+@@ -0,0 +1,58 @@
++"""Check public CLI options, a detached consumer, and failure atomicity."""
++import os
++from pathlib import Path
++import subprocess
++import sys
++import tempfile
++
++tool = Path(sys.argv[1]).resolve()
++with tempfile.TemporaryDirectory() as tmp:
++    root = Path(tmp)
++    (root / "out").mkdir()
++    (root / "includes").mkdir()
++    item = root / "includes/rows.h"
++    item.write_text("ROW(answer)\n")
++    src = root / "entry.h"
++    src.write_text(
++        '#define ROW(name) enum { name = 20 };\n'
++        '#include <rows.h>\n'
++        '#undef ROW\n'
++        '#define ROW(name) enum { name ## _again = 22 };\n'
++        '#include <rows.h>\n'
++        '#undef ROW\n'
++        '#include "external.h"\n'
++    )
++    out = root / "out/standalone.h"
++    (out.parent / "external.h").write_text("enum { external = 1 };\n")
++    command = [tool, "amalgamate", "-I", root / "includes",
++               "--external", "external.h", "-o", out, src]
++    subprocess.run(command, check=True, capture_output=True)
++    expected = out.read_bytes()
++    assert expected.count(b"ROW(answer)") == 2 and b'<rows.h>' not in expected
++    consumer = out.parent / "consumer.c"
++    consumer.write_text('#include "standalone.h"\n'
++                        'int main(void) { return answer + answer_again + external != 43; }\n')
++    alias = subprocess.run([tool, "amalgamate", "-I", root / "includes",
++                            "--external", "external.h", "-o", item, src],
++                           capture_output=True)
++    assert alias.returncode == 1 and b"output" in alias.stderr, alias.stderr
++    assert item.read_text() == "ROW(answer)\n"
++    external = root / "includes/external.h"
++    external.write_text("enum { original = 1 };\n")
++    blocked = subprocess.run([tool, "amalgamate", "-I", root / "includes",
++                              "--external", "external.h", "-o", external, src],
++                             capture_output=True)
++    assert blocked.returncode == 1 and b"output" in blocked.stderr, blocked.stderr
++    assert external.read_text() == "enum { original = 1 };\n"
++
++    item.unlink()
++    src.write_text("#include DYNAMIC\n")
++    failed = subprocess.run(command, capture_output=True)
++    assert failed.returncode == 1 and b"macro-computed" in failed.stderr, failed.stderr
++    assert out.read_bytes() == expected
++    same_file = subprocess.run([tool, "amalgamate", "-o", src, src], capture_output=True)
++    assert same_file.returncode == 2 and src.read_text() == "#include DYNAMIC\n"
++    exe = out.parent / "consumer"
++    subprocess.run([os.environ.get("CC", "cc"), "-std=c11",
++                    "-Wall", "-Wextra", "-Werror", str(consumer), "-o", str(exe)], check=True)
++    subprocess.run([exe], check=True)
+diff --git a/cornerstone/Amalgam8/tests/checked_amir.py b/cornerstone/Amalgam8/tests/checked_amir.py
+new file mode 100644
+index 000000000..9fd4626b7
+--- /dev/null
++++ b/cornerstone/Amalgam8/tests/checked_amir.py
+@@ -0,0 +1,52 @@
++"""Exercise the actual native executable, not the SDK's subset parser."""
++import json
++from pathlib import Path
++import subprocess
++import sys
++import tempfile
++
++tool = Path(sys.argv[1]).resolve()
++sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "SDK"))
++from am8sdk import load_amir
++
++
++def run(*args, expected=0):
++    p = subprocess.run([str(tool), *map(str, args)], capture_output=True, text=True)
++    assert p.returncode == expected, (args, p.returncode, p.stderr)
++    return p
++
++
++with tempfile.TemporaryDirectory() as temp:
++    root = Path(temp)
++    dep = root / "dep.am8"
++    dep.write_text('(module Dep (export base) (fn int base () (return 40)))\n')
++    src = root / "Export.am8"
++    src.write_text(
++        '(library Export (import "dep.am8" D) (include "stdint.h")\n'
++        ' (stage (quote (fn int staged () (return 2))))\n'
++        ' (fn int answer () (return (+ (call D.base) (call staged)))))\n'
++    )
++    out = src.with_suffix(".amir.json")
++    run("--emit-amir", src)
++    before = out.read_bytes()
++    checked = load_amir(json.loads(before))
++    assert checked["source_semantics"] == "am8-c"
++    assert checked["dependencies"][0]["header"] == "stdint.h"
++    functions = [d for d in checked["declarations"] if d["kind"] == "function"]
++    assert {d["name"] for d in functions} >= {"staged", "answer"}
++    assert any(d["span"]["file"].endswith("dep.am8") for d in functions)
++    assert functions[-1]["body"]["expressions"][0]["kind"] == "binary"
++    run("--emit-amir", src)
++    assert out.read_bytes() == before
++    run(src)
++    assert src.with_suffix(".hpp").is_file()
++    run("--emit-amir", "--cli", src, expected=1)
++    assert out.read_bytes() == before
++    src.write_text('(library Bad (fn int x () (return ()) ))\n')
++    run("--emit-amir", src, expected=1)
++    assert out.read_bytes() == before
++    src.write_text('(library Raw (c "/* \\"quoted\\" */") (cli "return 0;"))\n')
++    run("--emit-amir", "--cli", src)
++    raw = load_amir(json.loads(out.read_bytes()))
++    assert raw["entry_raw"] is True and raw["entry"] == "return 0;"
++    assert raw["declarations"][0]["raw"] == '/* "quoted" */'
+diff --git a/cornerstone/Amalgam8/tests/header_amalgamation.py b/cornerstone/Amalgam8/tests/header_amalgamation.py
+new file mode 100644
+index 000000000..8dc41c5d7
+--- /dev/null
++++ b/cornerstone/Amalgam8/tests/header_amalgamation.py
+@@ -0,0 +1,126 @@
++"""Compile C/C++ consumers of the original tree and the standalone header."""
++import argparse
++from pathlib import Path
++import subprocess
++import tempfile
++
++
++def run(argv, **kwargs):
++    p = subprocess.run(argv, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **kwargs)
++    assert p.returncode == 0, (argv, p.stderr.decode(errors="replace"))
++    return p.stdout
++
++
++def write(path, content):
++    path.parent.mkdir(parents=True, exist_ok=True)
++    path.write_bytes(content if isinstance(content, bytes) else content.encode())
++
++
++def check(driver, cc, cxx):
++    with tempfile.TemporaryDirectory(prefix="am8-headers-") as directory:
++        root = Path(directory)
++        src = root / "src"
++        inc = root / "include"
++        entry = src / "entry.h"
++        write(entry, r'''/* License: preserve this marker. */
++#ifndef ENTRY_H
++#define ENTRY_H
++#include <stddef.h>
++#include "kept.h"
++#include <root.h>
++#define GENERATE(name) enum { name = 20 };
++#include \
++    /* inline license */ "sub/repeat.h"
++#undef GENERATE
++#define GENERATE(name) enum { name##_again = 22 };
++#include /* multiline
++           comment */ "sub/repeat.h"
++#undef GENERATE
++#if MODE
++#include "sub/once.h"
++#endif
++#include "sub/once_alias.h" /* external comment
++                                spanning lines */
++#if MODE
++#include "sub/other.h"
++#else
++#include "sub/other-b.h"
++#endif
++/* #include "fake.h" */
++static const char *literal = "#include \"fake.h\"";
++#endif
++''')
++        write(inc / "root.h", "enum { root_value = 7 };\n")
++        write(inc / "kept.h", "enum { external_value = 8 };\n")
++        write(src / "sub/repeat.h", b"GENERATE(entry)\r\n")
++        write(src / "sub/once.h", "/* another license */\n#pragma once\n"
++                                 '#include "once_alias.h"\n'
++                                 "enum { once_value = 9 };")  # no final newline
++        write(src / "sub/once_alias.h", '#include "once.h"\n')
++        write(src / "sub/other.h", "enum { mode_value = 11 };\n")
++        write(src / "sub/other-b.h", "enum { mode_value = 12 };\n")
++
++        args = [driver, entry, inc]
++        body = run(args)
++        assert run(args) == body
++        for expected in [b"inline license", b"multiline", b"License: preserve",
++                         b"external comment", b'#include "kept.h"', b"#include <stddef.h>",
++                         b"AMALGAM8_ONCE_"]:
++            assert expected in body, expected
++        assert body.count(b"GENERATE(entry)") == 2
++        assert b'#include "sub/' not in body and b"#include <root.h>" not in body
++        standalone = root / "dist" / "entry.h"
++        write(standalone, body)
++        for mode in [0, 1]:
++            for compiler, lang, standard in [(cc, "c", "c11"), (cxx, "c++", "c++20")]:
++                results = []
++                for folder in [src, standalone.parent]:
++                    probe = root / "probe.c"
++                    write(probe, b'#include <stdio.h>\n#include "entry.h"\n#include "entry.h"\n'
++                                 b'int main(void) { printf("%d %d %d %d %d %d %c\\n", entry, '
++                                 b'entry_again, once_value, root_value, external_value, '
++                                 b'mode_value, literal[0]); return 0; }\n')
++                    exe = root / "probe"
++                    run([compiler, "-x", lang, f"-std={standard}", "-Wall", "-Wextra", "-Werror",
++                         f"-DMODE={mode}", "-I", folder, "-I", inc, probe, "-o", exe])
++                    results.append(run([exe]))
++                assert results == [f"20 22 9 7 8 {11 if mode else 12} #\n".encode()] * 2
++
++        raw_entry = src / "raw.hpp"
++        write(raw_entry, 'static auto raw = R"RAW(before\n#include "fake.hpp"\nafter)RAW";\n'
++                         'static auto many = 1\'000;\n#include <root.h>\n')
++        raw_out = root / "raw.hpp"
++        write(raw_out, run([driver, raw_entry, inc]))
++        run([cxx, "-x", "c++", "-std=c++20", "-fsyntax-only", raw_out])
++
++        write(src / "cycle.h", '#include "cycle.h"\n')
++        write(root / "outside.h", "enum { external_file = 14 };\n")
++        (src / "link.h").symlink_to(root / "outside.h")
++        for code, expected in [
++            ("#include WHICH\n", "macro-computed"),
++            ("#include_next <kept.h>\n", "include_next"),
++            ('#include "does-not-exist.h"\n', "quoted include not found"),
++            ('#include "../outside.h"\n', "escapes"),
++            ('#include "link.h"\n', "symlinked"),
++            ('#include "cycle.h"\n', "include cycle"),
++            ("#if FLAG\n#pragma once\n#endif\n", "first directive"),
++            ("#pragma once junk\n", "extra tokens"),
++            ("#pragma GCC system_header\n", "source-file-sensitive"),
++            ("int x = __INCLUDE_LEVEL__;\n", "source-sensitive"),
++            ("#if FLAG\nint z;\n", "unterminated preprocessor conditional"),
++        ]:
++            bad = src / "bad.h"
++            write(bad, code)
++            proc = subprocess.run([driver, bad, inc], capture_output=True)
++            assert proc.returncode == 1 and not proc.stdout
++            assert expected.encode() in proc.stderr, proc.stderr
++            assert b".h:" in proc.stderr, proc.stderr
++
++
++if __name__ == "__main__":
++    parser = argparse.ArgumentParser()
++    parser.add_argument("driver")
++    parser.add_argument("cc")
++    parser.add_argument("cxx")
++    args = parser.parse_args()
++    check(args.driver, args.cc, args.cxx)
+diff --git a/cornerstone/Amalgam8/tests/header_amalgamation_driver.cpp b/cornerstone/Amalgam8/tests/header_amalgamation_driver.cpp
+new file mode 100644
+index 000000000..8daa6614d
+--- /dev/null
++++ b/cornerstone/Amalgam8/tests/header_amalgamation_driver.cpp
+@@ -0,0 +1,16 @@
++#include "Amalgamate.hpp"
++
++#include <iostream>
++
++int main(int argc, char** argv) {
++    if (argc != 3) return 2;
++    am8::AmalgamateOptions options;
++    options.include_roots.push_back(argv[2]);
++    options.external.insert("kept.h");
++    try {
++        std::cout << am8::amalgamate_header(argv[1], options);
++    } catch (const am8::Error& e) {
++        std::cerr << e.what() << '\n';
++        return 1;
++    }
++}

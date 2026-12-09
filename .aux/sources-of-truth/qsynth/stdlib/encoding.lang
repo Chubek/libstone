@@ -1,0 +1,18 @@
+(library encoding
+  (requires base bits pack)
+  (export gray-code from-gray count-ones one-hot? bcd-encode8 bcd-decode8
+          even-parity? odd-parity?)
+  (form (gray-code x) (bit-xor x (shr x 1)))
+  (form (from-gray x)
+    (let ((x (bit-xor x (shr x 1))))
+      (let ((x (bit-xor x (shr x 2))))
+        (let ((x (bit-xor x (shr x 4))))
+          (let ((x (bit-xor x (shr x 8))))
+            x)))))
+  (form (count-ones x) (popcount x))
+  (form (one-hot? x)
+    (if (eq x 0) 0 (eq (bit-and x (sub x 1)) 0)))
+  (form (bcd-encode8 n) (bcd-encode n))
+  (form (bcd-decode8 x) (bcd-decode x))
+  (form (even-parity? x) (eq (parity x) 0))
+  (form (odd-parity? x) (eq (parity x) 1)))

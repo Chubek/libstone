@@ -1,0 +1,80 @@
+From 15700de3736f3900238e53d4dcf1eddfcdbc06ef Mon Sep 17 00:00:00 2001
+From: Jeeves <noreply@openai.com>
+Date: Tue, 8 Dec 2026 23:43:31 +0200
+Subject: [PATCH 06/14] Firestone LibSynth: implement inductive synthesis from
+ examples
+
+---
+ firestone/libsynth/InductiveSynth.hpp  | 37 ++++++++++++++++++++++++++
+ firestone/libsynth/tests/inductive.cpp | 17 ++++++++++++
+ 2 files changed, 54 insertions(+)
+ create mode 100644 firestone/libsynth/tests/inductive.cpp
+
+diff --git a/firestone/libsynth/InductiveSynth.hpp b/firestone/libsynth/InductiveSynth.hpp
+index e69de29bb..354810868 100644
+--- a/firestone/libsynth/InductiveSynth.hpp
++++ b/firestone/libsynth/InductiveSynth.hpp
+@@ -0,0 +1,37 @@
++#ifndef FIRESTONE_LIBSYNTH_INDUCTIVE_SYNTH_HPP
++#define FIRESTONE_LIBSYNTH_INDUCTIVE_SYNTH_HPP
++#include "TypeDirectedSynthesis.hpp"
++#include <map>
++
++namespace libstone::firestone::synth {
++
++enum class Strategy { BottomUp, TypeDirected };
++inline bool agrees_all(const Term& t, std::span<const Example> examples) {
++    return std::all_of(examples.begin(), examples.end(), [&](const Example& e) { return agrees(t, e); });
++}
++
++inline SearchResult synthesize_examples(const Grammar& g, HoleId root, std::span<const Example> examples,
++                                        SearchBudget budget = {}, Strategy strategy = Strategy::BottomUp) {
++    validate_examples(g, root, examples);
++    detail::validate_budget(budget);
++    // Duplicate input tuples with conflicting outputs are unsatisfiable exactly.
++    // Use ordered lookup to avoid quadratic scans and preserve deterministic work.
++    std::map<Inputs, Value> seen;
++    for (const auto& e : examples) {
++        auto [it, fresh] = seen.emplace(e.inputs, e.output);
++        if (!fresh && it->second != e.output) return {};
++    }
++    if (strategy == Strategy::TypeDirected)
++        return synthesize_typed(g, root, budget, [&](const Term& t) { return agrees_all(t, examples); });
++    if (strategy != Strategy::BottomUp) throw std::invalid_argument("invalid synthesis strategy");
++    Term solution;
++    auto report = enumerate_bottom_up(g, root, budget, [&](const Term& t) {
++        if (!agrees_all(t, examples)) return false;
++        solution = t;
++        return true;
++    });
++    return {report.status, solution, report.work};
++}
++
++} // namespace libstone::firestone::synth
++#endif
+diff --git a/firestone/libsynth/tests/inductive.cpp b/firestone/libsynth/tests/inductive.cpp
+new file mode 100644
+index 000000000..3a8b121c0
+--- /dev/null
++++ b/firestone/libsynth/tests/inductive.cpp
+@@ -0,0 +1,17 @@
++#include "InductiveSynth.hpp"
++using namespace libstone::firestone::synth;
++int main() {
++    Grammar g({Sort::Int});
++    auto n = g.add_hole("N", Sort::Int);
++    g.add_leaf(n, Expr::literal(std::int64_t{1}));
++    g.add_leaf(n, Expr::input(0, Sort::Int));
++    g.add_rule(n, Op::Add, {n, n});
++    std::vector<Example> rows{{{std::int64_t{5}}, std::int64_t{6}}, {{std::int64_t{-3}}, std::int64_t{-2}}};
++    for (auto s : {Strategy::BottomUp, Strategy::TypeDirected}) {
++        auto x = synthesize_examples(g, n, rows, {3, 10000, 1000}, s);
++        if (x.status != SearchStatus::Found || !agrees_all(x.term, rows) || x.term->size() != 3) return 1;
++    }
++    rows.push_back({{std::int64_t{5}}, std::int64_t{8}});
++    auto x = synthesize_examples(g, n, rows);
++    return x.status == SearchStatus::Exhausted && x.work == 0 ? 0 : 2;
++}
+-- 
+2.56.1
+

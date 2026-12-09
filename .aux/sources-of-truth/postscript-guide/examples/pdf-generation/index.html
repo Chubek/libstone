@@ -1,0 +1,2068 @@
+
+
+<!DOCTYPE html>
+
+<html lang="en-US">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=Edge">
+
+  <link rel="stylesheet" href="../../assets/css/just-the-docs-default.css">
+
+  <link rel="stylesheet" href="../../assets/css/just-the-docs-head-nav.css" id="jtd-head-nav-stylesheet">
+
+  <style id="jtd-nav-activation">
+  
+
+    .site-nav > ul.nav-list:first-child > li > a,
+    
+    .site-nav > ul.nav-list:first-child > li > ul > li:not(:nth-child(6)) > a,
+    .site-nav > ul.nav-list:first-child > li > ul > li > ul > li a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:not(:first-child) a,
+    .site-nav li.external a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:first-child > li:nth-child(7) > ul > li:nth-child(6) > a {
+      font-weight: 600;
+      text-decoration: none;
+    }.site-nav > ul.nav-list:first-child > li:nth-child(7) > button svg,
+    .site-nav > ul.nav-list:first-child > li:nth-child(7) > ul > li:nth-child(6) > button svg {
+      transform: rotate(-90deg);
+    }.site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(7) > ul.nav-list,
+    .site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(7) > ul.nav-list > li.nav-list-item:nth-child(6) > ul.nav-list {
+      display: block;
+    }
+  </style>
+
+  
+
+  
+    <script src="../../assets/js/vendor/lunr.min.js"></script>
+  
+
+  <script src="../../assets/js/just-the-docs.js"></script>
+
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  
+
+
+
+  <!-- Begin Jekyll SEO tag v2.9.1 -->
+<title>PDF Generation | Claricle PostScript Language Guide</title>
+<meta name="generator" content="Jekyll v4.4.1" />
+<meta property="og:title" content="PDF Generation" />
+<meta property="og:locale" content="en_US" />
+<meta name="description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<meta name="twitter:description" property="og:description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<link rel="canonical" href="index.html" />
+<meta property="og:url" content="https://www.claricle.org/postscript-guide/examples/pdf-generation/" />
+<meta property="og:site_name" content="Claricle PostScript Language Guide" />
+<meta property="og:type" content="website" />
+<meta name="twitter:card" content="summary" />
+<meta name="twitter:title" content="PDF Generation" />
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebPage","description":"Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples","headline":"PDF Generation","publisher":{"@type":"Organization","logo":{"@type":"ImageObject","url":"https://www.claricle.org/postscript-guide/assets/images/logo.svg"}},"url":"https://www.claricle.org/postscript-guide/examples/pdf-generation/"}</script>
+<!-- End Jekyll SEO tag -->
+
+
+  <!-- Favicon links for better browser support -->
+<link rel="icon" type="image/png" sizes="32x32" href="../../assets/images/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="../../assets/images/favicon-16x16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="../../assets/images/apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="../../assets/images/logo.svg">
+
+</head>
+
+<body>
+  <a class="skip-to-main" href="index.html#main-content">Skip to main content</a>
+  <svg xmlns="http://www.w3.org/2000/svg" class="d-none">
+  <symbol id="svg-link" viewBox="0 0 24 24">
+  <title>Link</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-link">
+    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+  </svg>
+</symbol>
+
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+  <title>Menu</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-menu">
+    <line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line>
+  </svg>
+</symbol>
+
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+  <title>Expand</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-chevron-right">
+    <polyline points="9 18 15 12 9 6"></polyline>
+  </svg>
+</symbol>
+
+  <!-- Feather. MIT License: https://github.com/feathericons/feather/blob/master/LICENSE -->
+<symbol id="svg-external-link" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-external-link">
+  <title id="svg-external-link-title">(external link)</title>
+  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line>
+</symbol>
+
+  
+    <symbol id="svg-doc" viewBox="0 0 24 24">
+  <title>Document</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-file">
+    <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline>
+  </svg>
+</symbol>
+
+    <symbol id="svg-search" viewBox="0 0 24 24">
+  <title>Search</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-search">
+    <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+  </svg>
+</symbol>
+
+  
+  
+    <!-- Bootstrap Icons. MIT License: https://github.com/twbs/icons/blob/main/LICENSE.md -->
+<symbol id="svg-copy" viewBox="0 0 16 16">
+  <title>Copy</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard" viewBox="0 0 16 16">
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1h1a1 1 0 0 1 1 1V14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1h1v-1z"/>
+    <path d="M9.5 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3zm-3-1A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3z"/>
+  </svg>
+</symbol>
+<symbol id="svg-copied" viewBox="0 0 16 16">
+  <title>Copied</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard-check-fill" viewBox="0 0 16 16">
+    <path d="M6.5 0A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3Zm3 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3Z"/>
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1A2.5 2.5 0 0 1 9.5 5h-3A2.5 2.5 0 0 1 4 2.5v-1Zm6.854 7.354-3 3a.5.5 0 0 1-.708 0l-1.5-1.5a.5.5 0 0 1 .708-.708L7.5 10.793l2.646-2.647a.5.5 0 0 1 .708.708Z"/>
+  </svg>
+</symbol>
+
+  
+</svg>
+
+  
+    <header class="side-bar">
+  <div class="site-header">
+    <a href="../../index.html" class="site-title lh-tight">
+  <div class="site-logo" role="img" aria-label="Claricle PostScript Language Guide"></div>
+
+</a>
+    <button id="menu-button" class="site-button btn-reset" aria-label="Menu" aria-expanded="false">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-menu"></use></svg>
+    </button>
+  </div>
+
+  <nav aria-label="Main" id="site-nav" class="site-nav">
+  
+  
+    <ul class="nav-list"><li class="nav-list-item"><a href="../../index.html" class="nav-list-link">Home</a></li><li class="nav-list-item"><a href="../../introduction/index.html" class="nav-list-link">Introduction</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Language Syntax submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../syntax/index.html" class="nav-list-link">Language Syntax</a><ul class="nav-list"><li class="nav-list-item"><a href="../../syntax/objects/index.html" class="nav-list-link">Objects</a></li><li class="nav-list-item"><a href="../../syntax/tokens/index.html" class="nav-list-link">Tokens</a></li><li class="nav-list-item"><a href="../../syntax/operators/index.html" class="nav-list-link">Operators</a></li><li class="nav-list-item"><a href="../../syntax/procedures/index.html" class="nav-list-link">Procedures</a></li><li class="nav-list-item"><a href="../../syntax/arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../../syntax/dictionaries/index.html" class="nav-list-link">Dictionaries</a></li><li class="nav-list-item"><a href="../../syntax/strings/index.html" class="nav-list-link">Strings</a></li><li class="nav-list-item"><a href="../../syntax/data-types/index.html" class="nav-list-link">Data Types</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="PostScript Levels submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../levels/index.html" class="nav-list-link">PostScript Levels</a><ul class="nav-list"><li class="nav-list-item"><a href="../../levels/level-1/index.html" class="nav-list-link">PostScript Level 1</a></li><li class="nav-list-item"><a href="../../levels/level-2/index.html" class="nav-list-link">PostScript Level 2</a></li><li class="nav-list-item"><a href="../../levels/level-3/index.html" class="nav-list-link">PostScript Level 3</a></li><li class="nav-list-item"><a href="../../levels/comparison/index.html" class="nav-list-link">Version Comparison</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Usage Guides submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../usage/index.html" class="nav-list-link">Usage Guides</a><ul class="nav-list"><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Basic Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../usage/basic/index.html" class="nav-list-link">Basic Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../../usage/basic/stack-operations/index.html" class="nav-list-link">Stack Operations</a></li><li class="nav-list-item"><a href="../../usage/basic/coordinate-systems/index.html" class="nav-list-link">Coordinate Systems</a></li><li class="nav-list-item"><a href="../../usage/basic/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../usage/basic/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../usage/basic/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../usage/basic/arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../../usage/basic/composite-objects/index.html" class="nav-list-link">Composite Objects</a></li><li class="nav-list-item"><a href="../../usage/basic/procedures/index.html" class="nav-list-link">Procedures</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Advanced Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../usage/advanced/index.html" class="nav-list-link">Advanced Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../../usage/advanced/fonts-text/index.html" class="nav-list-link">Fonts and Text</a></li><li class="nav-list-item"><a href="../../usage/advanced/color-spaces/index.html" class="nav-list-link">Color Spaces</a></li><li class="nav-list-item"><a href="../../usage/advanced/patterns/index.html" class="nav-list-link">Patterns</a></li><li class="nav-list-item"><a href="../../usage/advanced/forms/index.html" class="nav-list-link">Forms</a></li><li class="nav-list-item"><a href="../../usage/advanced/images/index.html" class="nav-list-link">Images</a></li><li class="nav-list-item"><a href="../../usage/advanced/device-control/index.html" class="nav-list-link">Device Control</a></li><li class="nav-list-item"><a href="../../usage/advanced/file-operations/index.html" class="nav-list-link">File Operations</a></li><li class="nav-list-item"><a href="../../usage/advanced/error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../../usage/advanced/resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><a href="../../usage/debugging/index.html" class="nav-list-link">Debugging</a></li><li class="nav-list-item"><a href="../../usage/error-handling/index.html" class="nav-list-link">Error Handling</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Commands submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../commands/index.html" class="nav-list-link">Commands</a><ul class="nav-list"><li class="nav-list-item"><a href="../../commands/stack-manipulation/index.html" class="nav-list-link">Stack Manipulation</a></li><li class="nav-list-item"><a href="../../commands/arithmetic-math/index.html" class="nav-list-link">Arithmetic and Math</a></li><li class="nav-list-item"><a href="../../commands/array-string/index.html" class="nav-list-link">Array and String Operations</a></li><li class="nav-list-item"><a href="../../commands/dictionary/index.html" class="nav-list-link">Dictionary Operations</a></li><li class="nav-list-item"><a href="../../commands/relational-boolean/index.html" class="nav-list-link">Relational and Boolean</a></li><li class="nav-list-item"><a href="../../commands/control-flow/index.html" class="nav-list-link">Control Flow</a></li><li class="nav-list-item"><a href="../../commands/vm/index.html" class="nav-list-link">Virtual Memory</a></li><li class="nav-list-item"><a href="../../commands/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../commands/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../commands/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../commands/font-text/index.html" class="nav-list-link">Font and Text</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Command Reference submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../commands/references/index.html" class="nav-list-link">Command Reference</a><ul class="nav-list"><li class="nav-list-item"><a href="../../commands/references/add/index.html" class="nav-list-link">add</a></li><li class="nav-list-item"><a href="../../commands/references/array/index.html" class="nav-list-link">array</a></li><li class="nav-list-item"><a href="../../commands/references/dict/index.html" class="nav-list-link">dict</a></li><li class="nav-list-item"><a href="../../commands/references/eq/index.html" class="nav-list-link">eq</a></li><li class="nav-list-item"><a href="../../commands/references/fill/index.html" class="nav-list-link">fill</a></li><li class="nav-list-item"><a href="../../commands/references/findfont/index.html" class="nav-list-link">findfont</a></li><li class="nav-list-item"><a href="../../commands/references/gsave/index.html" class="nav-list-link">gsave</a></li><li class="nav-list-item"><a href="../../commands/references/if/index.html" class="nav-list-link">if</a></li><li class="nav-list-item"><a href="../../commands/references/moveto/index.html" class="nav-list-link">moveto</a></li><li class="nav-list-item"><a href="../../commands/references/pop/index.html" class="nav-list-link">pop</a></li><li class="nav-list-item"><a href="../../commands/references/showpage/index.html" class="nav-list-link">showpage</a></li><li class="nav-list-item"><a href="../../commands/references/translate/index.html" class="nav-list-link">translate</a></li><li class="nav-list-item"><a href="../../commands/references/begin/index.html" class="nav-list-link">begin</a></li><li class="nav-list-item"><a href="../../commands/references/brackets/index.html" class="nav-list-link">`[` ... `]` (Array Brackets)</a></li><li class="nav-list-item"><a href="../../commands/references/copypage/index.html" class="nav-list-link">copypage</a></li><li class="nav-list-item"><a href="../../commands/references/eofill/index.html" class="nav-list-link">eofill</a></li><li class="nav-list-item"><a href="../../commands/references/exch/index.html" class="nav-list-link">exch</a></li><li class="nav-list-item"><a href="../../commands/references/grestore/index.html" class="nav-list-link">grestore</a></li><li class="nav-list-item"><a href="../../commands/references/ifelse/index.html" class="nav-list-link">ifelse</a></li><li class="nav-list-item"><a href="../../commands/references/ne/index.html" class="nav-list-link">ne</a></li><li class="nav-list-item"><a href="../../commands/references/rmoveto/index.html" class="nav-list-link">rmoveto</a></li><li class="nav-list-item"><a href="../../commands/references/scale/index.html" class="nav-list-link">scale</a></li><li class="nav-list-item"><a href="../../commands/references/scalefont/index.html" class="nav-list-link">scalefont</a></li><li class="nav-list-item"><a href="../../commands/references/sethsbcolor/index.html" class="nav-list-link">sethsbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/sub/index.html" class="nav-list-link">sub</a></li><li class="nav-list-item"><a href="../../commands/references/dup/index.html" class="nav-list-link">dup</a></li><li class="nav-list-item"><a href="../../commands/references/end/index.html" class="nav-list-link">end</a></li><li class="nav-list-item"><a href="../../commands/references/for/index.html" class="nav-list-link">for</a></li><li class="nav-list-item"><a href="../../commands/references/ge/index.html" class="nav-list-link">ge</a></li><li class="nav-list-item"><a href="../../commands/references/lineto/index.html" class="nav-list-link">lineto</a></li><li class="nav-list-item"><a href="../../commands/references/makefont/index.html" class="nav-list-link">makefont</a></li><li class="nav-list-item"><a href="../../commands/references/mul/index.html" class="nav-list-link">mul</a></li><li class="nav-list-item"><a href="../../commands/references/nulldevice/index.html" class="nav-list-link">nulldevice</a></li><li class="nav-list-item"><a href="../../commands/references/rotate/index.html" class="nav-list-link">rotate</a></li><li class="nav-list-item"><a href="../../commands/references/setgray/index.html" class="nav-list-link">setgray</a></li><li class="nav-list-item"><a href="../../commands/references/ufill/index.html" class="nav-list-link">ufill</a></li><li class="nav-list-item"><a href="../../commands/references/aload/index.html" class="nav-list-link">aload</a></li><li class="nav-list-item"><a href="../../commands/references/concat/index.html" class="nav-list-link">concat</a></li><li class="nav-list-item"><a href="../../commands/references/copy/index.html" class="nav-list-link">copy</a></li><li class="nav-list-item"><a href="../../commands/references/def/index.html" class="nav-list-link">def</a></li><li class="nav-list-item"><a href="../../commands/references/div/index.html" class="nav-list-link">div</a></li><li class="nav-list-item"><a href="../../commands/references/gt/index.html" class="nav-list-link">gt</a></li><li class="nav-list-item"><a href="../../commands/references/repeat/index.html" class="nav-list-link">repeat</a></li><li class="nav-list-item"><a href="../../commands/references/rlineto/index.html" class="nav-list-link">rlineto</a></li><li class="nav-list-item"><a href="../../commands/references/setfont/index.html" class="nav-list-link">setfont</a></li><li class="nav-list-item"><a href="../../commands/references/setlinewidth/index.html" class="nav-list-link">setlinewidth</a></li><li class="nav-list-item"><a href="../../commands/references/ueofill/index.html" class="nav-list-link">ueofill</a></li><li class="nav-list-item"><a href="../../commands/references/astore/index.html" class="nav-list-link">astore</a></li><li class="nav-list-item"><a href="../../commands/references/currentfont/index.html" class="nav-list-link">currentfont</a></li><li class="nav-list-item"><a href="../../commands/references/curveto/index.html" class="nav-list-link">curveto</a></li><li class="nav-list-item"><a href="../../commands/references/idiv/index.html" class="nav-list-link">idiv</a></li><li class="nav-list-item"><a href="../../commands/references/le/index.html" class="nav-list-link">le</a></li><li class="nav-list-item"><a href="../../commands/references/load/index.html" class="nav-list-link">load</a></li><li class="nav-list-item"><a href="../../commands/references/loop/index.html" class="nav-list-link">loop</a></li><li class="nav-list-item"><a href="../../commands/references/matrix/index.html" class="nav-list-link">matrix</a></li><li class="nav-list-item"><a href="../../commands/references/psindex/index.html" class="nav-list-link">index</a></li><li class="nav-list-item"><a href="../../commands/references/setrgbcolor/index.html" class="nav-list-link">setrgbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/stroke/index.html" class="nav-list-link">stroke</a></li><li class="nav-list-item"><a href="../../commands/references/definefont/index.html" class="nav-list-link">definefont</a></li><li class="nav-list-item"><a href="../../commands/references/exit/index.html" class="nav-list-link">exit</a></li><li class="nav-list-item"><a href="../../commands/references/get/index.html" class="nav-list-link">get</a></li><li class="nav-list-item"><a href="../../commands/references/identmatrix/index.html" class="nav-list-link">identmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/lt/index.html" class="nav-list-link">lt</a></li><li class="nav-list-item"><a href="../../commands/references/mod/index.html" class="nav-list-link">mod</a></li><li class="nav-list-item"><a href="../../commands/references/rcurveto/index.html" class="nav-list-link">rcurveto</a></li><li class="nav-list-item"><a href="../../commands/references/roll/index.html" class="nav-list-link">roll</a></li><li class="nav-list-item"><a href="../../commands/references/setlinecap/index.html" class="nav-list-link">setlinecap</a></li><li class="nav-list-item"><a href="../../commands/references/store/index.html" class="nav-list-link">store</a></li><li class="nav-list-item"><a href="../../commands/references/strokepath/index.html" class="nav-list-link">strokepath</a></li><li class="nav-list-item"><a href="../../commands/references/abs/index.html" class="nav-list-link">abs</a></li><li class="nav-list-item"><a href="../../commands/references/and/index.html" class="nav-list-link">and</a></li><li class="nav-list-item"><a href="../../commands/references/arc/index.html" class="nav-list-link">arc</a></li><li class="nav-list-item"><a href="../../commands/references/count/index.html" class="nav-list-link">count</a></li><li class="nav-list-item"><a href="../../commands/references/defaultmatrix/index.html" class="nav-list-link">defaultmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/known/index.html" class="nav-list-link">known</a></li><li class="nav-list-item"><a href="../../commands/references/put/index.html" class="nav-list-link">put</a></li><li class="nav-list-item"><a href="../../commands/references/setlinejoin/index.html" class="nav-list-link">setlinejoin</a></li><li class="nav-list-item"><a href="../../commands/references/stop/index.html" class="nav-list-link">stop</a></li><li class="nav-list-item"><a href="../../commands/references/undefinefont/index.html" class="nav-list-link">undefinefont</a></li><li class="nav-list-item"><a href="../../commands/references/ustroke/index.html" class="nav-list-link">ustroke</a></li><li class="nav-list-item"><a href="../../commands/references/arcn/index.html" class="nav-list-link">arcn</a></li><li class="nav-list-item"><a href="../../commands/references/clear/index.html" class="nav-list-link">clear</a></li><li class="nav-list-item"><a href="../../commands/references/currentmatrix/index.html" class="nav-list-link">currentmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/length/index.html" class="nav-list-link">length</a></li><li class="nav-list-item"><a href="../../commands/references/neg/index.html" class="nav-list-link">neg</a></li><li class="nav-list-item"><a href="../../commands/references/or/index.html" class="nav-list-link">or</a></li><li class="nav-list-item"><a href="../../commands/references/setcmykcolor/index.html" class="nav-list-link">setcmykcolor</a></li><li class="nav-list-item"><a href="../../commands/references/show/index.html" class="nav-list-link">show</a></li><li class="nav-list-item"><a href="../../commands/references/stopped/index.html" class="nav-list-link">stopped</a></li><li class="nav-list-item"><a href="../../commands/references/ustrokepath/index.html" class="nav-list-link">ustrokepath</a></li><li class="nav-list-item"><a href="../../commands/references/where/index.html" class="nav-list-link">where</a></li><li class="nav-list-item"><a href="../../commands/references/arct/index.html" class="nav-list-link">arct</a></li><li class="nav-list-item"><a href="../../commands/references/ashow/index.html" class="nav-list-link">ashow</a></li><li class="nav-list-item"><a href="../../commands/references/ceiling/index.html" class="nav-list-link">ceiling</a></li><li class="nav-list-item"><a href="../../commands/references/clip/index.html" class="nav-list-link">clip</a></li><li class="nav-list-item"><a href="../../commands/references/getinterval/index.html" class="nav-list-link">getinterval</a></li><li class="nav-list-item"><a href="../../commands/references/grestoreall/index.html" class="nav-list-link">grestoreall</a></li><li class="nav-list-item"><a href="../../commands/references/mark/index.html" class="nav-list-link">mark</a></li><li class="nav-list-item"><a href="../../commands/references/quit/index.html" class="nav-list-link">quit</a></li><li class="nav-list-item"><a href="../../commands/references/setmatrix/index.html" class="nav-list-link">setmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/undef/index.html" class="nav-list-link">undef</a></li><li class="nav-list-item"><a href="../../commands/references/xor/index.html" class="nav-list-link">xor</a></li><li class="nav-list-item"><a href="../../commands/references/arcto/index.html" class="nav-list-link">arcto</a></li><li class="nav-list-item"><a href="../../commands/references/cleartomark/index.html" class="nav-list-link">cleartomark</a></li><li class="nav-list-item"><a href="../../commands/references/currentdict/index.html" class="nav-list-link">currentdict</a></li><li class="nav-list-item"><a href="../../commands/references/eoclip/index.html" class="nav-list-link">eoclip</a></li><li class="nav-list-item"><a href="../../commands/references/exec/index.html" class="nav-list-link">exec</a></li><li class="nav-list-item"><a href="../../commands/references/floor/index.html" class="nav-list-link">floor</a></li><li class="nav-list-item"><a href="../../commands/references/gstate/index.html" class="nav-list-link">gstate</a></li><li class="nav-list-item"><a href="../../commands/references/initmatrix/index.html" class="nav-list-link">initmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/not/index.html" class="nav-list-link">not</a></li><li class="nav-list-item"><a href="../../commands/references/putinterval/index.html" class="nav-list-link">putinterval</a></li><li class="nav-list-item"><a href="../../commands/references/widthshow/index.html" class="nav-list-link">widthshow</a></li><li class="nav-list-item"><a href="../../commands/references/awidthshow/index.html" class="nav-list-link">awidthshow</a></li><li class="nav-list-item"><a href="../../commands/references/clippath/index.html" class="nav-list-link">clippath</a></li><li class="nav-list-item"><a href="../../commands/references/closepath/index.html" class="nav-list-link">closepath</a></li><li class="nav-list-item"><a href="../../commands/references/concatmatrix/index.html" class="nav-list-link">concatmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/countdictstack/index.html" class="nav-list-link">countdictstack</a></li><li class="nav-list-item"><a href="../../commands/references/counttomark/index.html" class="nav-list-link">counttomark</a></li><li class="nav-list-item"><a href="../../commands/references/forall/index.html" class="nav-list-link">forall</a></li><li class="nav-list-item"><a href="../../commands/references/round/index.html" class="nav-list-link">round</a></li><li class="nav-list-item"><a href="../../commands/references/setgstate/index.html" class="nav-list-link">setgstate</a></li><li class="nav-list-item"><a href="../../commands/references/true/index.html" class="nav-list-link">true</a></li><li class="nav-list-item"><a href="../../commands/references/currentgstate/index.html" class="nav-list-link">currentgstate</a></li><li class="nav-list-item"><a href="../../commands/references/dictstack/index.html" class="nav-list-link">dictstack</a></li><li class="nav-list-item"><a href="../../commands/references/false/index.html" class="nav-list-link">false</a></li><li class="nav-list-item"><a href="../../commands/references/invertmatrix/index.html" class="nav-list-link">invertmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/kshow/index.html" class="nav-list-link">kshow</a></li><li class="nav-list-item"><a href="../../commands/references/newpath/index.html" class="nav-list-link">newpath</a></li><li class="nav-list-item"><a href="../../commands/references/packedarray/index.html" class="nav-list-link">packedarray</a></li><li class="nav-list-item"><a href="../../commands/references/rectfill/index.html" class="nav-list-link">rectfill</a></li><li class="nav-list-item"><a href="../../commands/references/truncate/index.html" class="nav-list-link">truncate</a></li><li class="nav-list-item"><a href="../../commands/references/cshow/index.html" class="nav-list-link">cshow</a></li><li class="nav-list-item"><a href="../../commands/references/currentpoint/index.html" class="nav-list-link">currentpoint</a></li><li class="nav-list-item"><a href="../../commands/references/maxlength/index.html" class="nav-list-link">maxlength</a></li><li class="nav-list-item"><a href="../../commands/references/rectstroke/index.html" class="nav-list-link">rectstroke</a></li><li class="nav-list-item"><a href="../../commands/references/setdash/index.html" class="nav-list-link">setdash</a></li><li class="nav-list-item"><a href="../../commands/references/sqrt/index.html" class="nav-list-link">sqrt</a></li><li class="nav-list-item"><a href="../../commands/references/string/index.html" class="nav-list-link">string</a></li><li class="nav-list-item"><a href="../../commands/references/transform/index.html" class="nav-list-link">transform</a></li><li class="nav-list-item"><a href="../../commands/references/anchorsearch/index.html" class="nav-list-link">anchorsearch</a></li><li class="nav-list-item"><a href="../../commands/references/currentdash/index.html" class="nav-list-link">currentdash</a></li><li class="nav-list-item"><a href="../../commands/references/exp/index.html" class="nav-list-link">exp</a></li><li class="nav-list-item"><a href="../../commands/references/itransform/index.html" class="nav-list-link">itransform</a></li><li class="nav-list-item"><a href="../../commands/references/rectclip/index.html" class="nav-list-link">rectclip</a></li><li class="nav-list-item"><a href="../../commands/references/stringwidth/index.html" class="nav-list-link">stringwidth</a></li><li class="nav-list-item"><a href="../../commands/references/xyshow/index.html" class="nav-list-link">xyshow</a></li><li class="nav-list-item"><a href="../../commands/references/charpath/index.html" class="nav-list-link">charpath</a></li><li class="nav-list-item"><a href="../../commands/references/dtransform/index.html" class="nav-list-link">dtransform</a></li><li class="nav-list-item"><a href="../../commands/references/ln/index.html" class="nav-list-link">ln</a></li><li class="nav-list-item"><a href="../../commands/references/search/index.html" class="nav-list-link">search</a></li><li class="nav-list-item"><a href="../../commands/references/setmiterlimit/index.html" class="nav-list-link">setmiterlimit</a></li><li class="nav-list-item"><a href="../../commands/references/currentlinewidth/index.html" class="nav-list-link">currentlinewidth</a></li><li class="nav-list-item"><a href="../../commands/references/idtransform/index.html" class="nav-list-link">idtransform</a></li><li class="nav-list-item"><a href="../../commands/references/log/index.html" class="nav-list-link">log</a></li><li class="nav-list-item"><a href="../../commands/references/token/index.html" class="nav-list-link">token</a></li><li class="nav-list-item"><a href="../../commands/references/currentlinecap/index.html" class="nav-list-link">currentlinecap</a></li><li class="nav-list-item"><a href="../../commands/references/cvs/index.html" class="nav-list-link">cvs</a></li><li class="nav-list-item"><a href="../../commands/references/sin/index.html" class="nav-list-link">sin</a></li><li class="nav-list-item"><a href="../../commands/references/cos/index.html" class="nav-list-link">cos</a></li><li class="nav-list-item"><a href="../../commands/references/currentlinejoin/index.html" class="nav-list-link">currentlinejoin</a></li><li class="nav-list-item"><a href="../../commands/references/cvn/index.html" class="nav-list-link">cvn</a></li><li class="nav-list-item"><a href="../../commands/references/atan/index.html" class="nav-list-link">atan</a></li><li class="nav-list-item"><a href="../../commands/references/currentmiterlimit/index.html" class="nav-list-link">currentmiterlimit</a></li><li class="nav-list-item"><a href="../../commands/references/cvi/index.html" class="nav-list-link">cvi</a></li><li class="nav-list-item"><a href="../../commands/references/bitshift/index.html" class="nav-list-link">bitshift</a></li><li class="nav-list-item"><a href="../../commands/references/currentgray/index.html" class="nav-list-link">currentgray</a></li><li class="nav-list-item"><a href="../../commands/references/cvr/index.html" class="nav-list-link">cvr</a></li><li class="nav-list-item"><a href="../../commands/references/currentrgbcolor/index.html" class="nav-list-link">currentrgbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/cvlit/index.html" class="nav-list-link">cvlit</a></li><li class="nav-list-item"><a href="../../commands/references/rand/index.html" class="nav-list-link">rand</a></li><li class="nav-list-item"><a href="../../commands/references/currentcmykcolor/index.html" class="nav-list-link">currentcmykcolor</a></li><li class="nav-list-item"><a href="../../commands/references/cvx/index.html" class="nav-list-link">cvx</a></li><li class="nav-list-item"><a href="../../commands/references/srand/index.html" class="nav-list-link">srand</a></li><li class="nav-list-item"><a href="../../commands/references/currenthsbcolor/index.html" class="nav-list-link">currenthsbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/rrand/index.html" class="nav-list-link">rrand</a></li><li class="nav-list-item"><a href="../../commands/references/type/index.html" class="nav-list-link">type</a></li><li class="nav-list-item"><a href="../../commands/references/xcheck/index.html" class="nav-list-link">xcheck</a></li><li class="nav-list-item"><a href="../../commands/references/rcheck/index.html" class="nav-list-link">rcheck</a></li><li class="nav-list-item"><a href="../../commands/references/wcheck/index.html" class="nav-list-link">wcheck</a></li><li class="nav-list-item"><a href="../../commands/references/currentglobal/index.html" class="nav-list-link">currentglobal</a></li><li class="nav-list-item"><a href="../../commands/references/currentpagedevice/index.html" class="nav-list-link">currentpagedevice</a></li><li class="nav-list-item"><a href="../../commands/references/filter/index.html" class="nav-list-link">filter</a></li><li class="nav-list-item"><a href="../../commands/references/makepattern/index.html" class="nav-list-link">makepattern</a></li><li class="nav-list-item"><a href="../../commands/references/setblackgeneration/index.html" class="nav-list-link">setblackgeneration</a></li><li class="nav-list-item"><a href="../../commands/references/setcolor/index.html" class="nav-list-link">setcolor</a></li><li class="nav-list-item"><a href="../../commands/references/setcolorspace/index.html" class="nav-list-link">setcolorspace</a></li><li class="nav-list-item"><a href="../../commands/references/setglobal/index.html" class="nav-list-link">setglobal</a></li><li class="nav-list-item"><a href="../../commands/references/sethalftone/index.html" class="nav-list-link">sethalftone</a></li><li class="nav-list-item"><a href="../../commands/references/setpacking/index.html" class="nav-list-link">setpacking</a></li><li class="nav-list-item"><a href="../../commands/references/setpagedevice/index.html" class="nav-list-link">setpagedevice</a></li><li class="nav-list-item"><a href="../../commands/references/setpattern/index.html" class="nav-list-link">setpattern</a></li><li class="nav-list-item"><a href="../../commands/references/setsmoothness/index.html" class="nav-list-link">setsmoothness</a></li><li class="nav-list-item"><a href="../../commands/references/setundercolorremoval/index.html" class="nav-list-link">setundercolorremoval</a></li><li class="nav-list-item"><a href="../../commands/references/shfill/index.html" class="nav-list-link">shfill</a></li></ul></li><li class="nav-list-item"><a href="../../commands/color/index.html" class="nav-list-link">Color</a></li><li class="nav-list-item"><a href="../../commands/transformations/index.html" class="nav-list-link">Coordinate Transformations</a></li><li class="nav-list-item"><a href="../../commands/device-output/index.html" class="nav-list-link">Device Output</a></li><li class="nav-list-item"><a href="../../commands/error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../../commands/file-io/index.html" class="nav-list-link">File Io</a></li><li class="nav-list-item"><a href="../../commands/image/index.html" class="nav-list-link">Image</a></li><li class="nav-list-item"><a href="../../commands/resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Practical Examples submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../index.html" class="nav-list-link">Practical Examples</a><ul class="nav-list"><li class="nav-list-item"><a href="../hello-world/index.html" class="nav-list-link">Hello World</a></li><li class="nav-list-item"><a href="../drawing-shapes/index.html" class="nav-list-link">Drawing Shapes</a></li><li class="nav-list-item"><a href="../text-layout/index.html" class="nav-list-link">Text Layout</a></li><li class="nav-list-item"><a href="../color-gradients/index.html" class="nav-list-link">Color Gradients</a></li><li class="nav-list-item"><a href="../image-manipulation/index.html" class="nav-list-link">Image Manipulation</a></li><li class="nav-list-item"><a href="index.html" class="nav-list-link">PDF Generation</a></li></ul></li><li class="nav-list-item"><a href="../../glossary/index.html" class="nav-list-link">Glossary</a></li></ul>
+  
+</nav>
+
+
+<div class="d-md-block d-none site-footer">
+  
+  
+    This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+  
+  </div>
+</header>
+
+  
+  <div class="main" id="top">
+    <div id="main-header" class="main-header">
+  
+    
+
+<div class="search" role="search">
+  <div class="search-input-wrap">
+    <input type="text" id="search-input" class="search-input" tabindex="0" placeholder="Search Claricle PostScript Language Guide" autocomplete="off">
+    <label for="search-input" class="search-label">
+      <span class="sr-only">Search Claricle PostScript Language Guide</span>
+      <svg viewBox="0 0 24 24" class="search-icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+    </label>
+  </div>
+  <div id="search-results" class="search-results"></div>
+</div>
+
+  
+  
+  
+    <nav aria-label="Auxiliary" class="aux-nav">
+  <ul class="aux-nav-list">
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Source
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide/issues" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Report Issues
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://www.adobe.com/jp/print/postscript/pdfs/PLRM.pdf" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Adobe PostScript Language Reference Manual
+        </a>
+      </li>
+    
+  </ul>
+</nav>
+
+  
+</div>
+
+    <div class="main-content-wrap">
+      <nav aria-label="Breadcrumb" class="breadcrumb-nav">
+  <ol class="breadcrumb-nav-list">
+    <li class="breadcrumb-nav-list-item"><a href="../index.html">Practical Examples</a></li>
+    <li class="breadcrumb-nav-list-item"><span>PDF Generation</span></li>
+  </ol>
+</nav>
+
+
+      <div id="main-content" class="main-content">
+        <main>
+          
+            <div id="toc" class="toc">
+<div id="toctitle">Table of Contents</div>
+<ul class="sectlevel1">
+<li><a href="index.html#pdf-generation">1. PDF Generation</a>
+<ul class="sectlevel2">
+<li><a href="index.html#introduction">1.1. Introduction</a></li>
+<li><a href="index.html#basic-pdf-structure">1.2. Basic PDF Structure</a>
+<ul class="sectlevel3">
+<li><a href="index.html#code">1.2.1. Code</a></li>
+<li><a href="index.html#expected-output">1.2.2. Expected Output</a></li>
+<li><a href="index.html#document-info-fields">1.2.3. Document Info Fields</a></li>
+<li><a href="index.html#converting-to-pdf">1.2.4. Converting to PDF</a></li>
+</ul>
+</li>
+<li><a href="index.html#multi-page-pdf-documents">1.3. Multi-page PDF Documents</a>
+<ul class="sectlevel3">
+<li><a href="index.html#code-2">1.3.1. Code</a></li>
+<li><a href="index.html#expected-output-2">1.3.2. Expected Output</a></li>
+<li><a href="index.html#page-management">1.3.3. Page Management</a></li>
+</ul>
+</li>
+<li><a href="index.html#pdf-bookmarks-outline">1.4. PDF Bookmarks (Outline)</a>
+<ul class="sectlevel3">
+<li><a href="index.html#code-3">1.4.1. Code</a></li>
+<li><a href="index.html#expected-output-3">1.4.2. Expected Output</a></li>
+<li><a href="index.html#bookmark-structure">1.4.3. Bookmark Structure</a></li>
+</ul>
+</li>
+<li><a href="index.html#pdf-hyperlinks">1.5. PDF Hyperlinks</a>
+<ul class="sectlevel3">
+<li><a href="index.html#code-4">1.5.1. Code</a></li>
+<li><a href="index.html#expected-output-4">1.5.2. Expected Output</a></li>
+<li><a href="index.html#link-types">1.5.3. Link Types</a></li>
+</ul>
+</li>
+<li><a href="index.html#pdf-with-images-and-graphics">1.6. PDF with Images and Graphics</a>
+<ul class="sectlevel3">
+<li><a href="index.html#code-5">1.6.1. Code</a></li>
+<li><a href="index.html#expected-output-5">1.6.2. Expected Output</a></li>
+<li><a href="index.html#image-integration">1.6.3. Image Integration</a></li>
+</ul>
+</li>
+<li><a href="index.html#pdf-metadata-and-properties">1.7. PDF Metadata and Properties</a>
+<ul class="sectlevel3">
+<li><a href="index.html#code-6">1.7.1. Code</a></li>
+<li><a href="index.html#expected-output-6">1.7.2. Expected Output</a></li>
+<li><a href="index.html#metadata-purposes">1.7.3. Metadata Purposes</a></li>
+</ul>
+</li>
+<li><a href="index.html#troubleshooting">1.8. Troubleshooting</a>
+<ul class="sectlevel3">
+<li><a href="index.html#common-issues">1.8.1. Common Issues</a></li>
+</ul>
+</li>
+<li><a href="index.html#performance-tips">1.9. Performance Tips</a></li>
+<li><a href="index.html#see-also">1.10. See Also</a></li>
+</ul>
+</li>
+</ul>
+</div>
+<div class="sect1">
+<h2 id="pdf-generation">
+  
+  
+    <a href="index.html#pdf-generation" class="anchor-heading" aria-labelledby="pdf-generation"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#pdf-generation"></a>1. PDF Generation
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="paragraph">
+<p>Creating PDF documents from PostScript using pdfmark operators and PDF-specific features.</p>
+</div>
+<div class="sect2">
+<h3 id="introduction">
+  
+  
+    <a href="index.html#introduction" class="anchor-heading" aria-labelledby="introduction"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#introduction"></a>1.1. Introduction
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>While PostScript is a page description language for printing, PDF (Portable Document Format) is based on PostScript but adds document structure features. PostScript can generate PDF through Distiller or Ghostscript using special <code>pdfmark</code> operators to add PDF-specific features like bookmarks, links, and metadata.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="basic-pdf-structure">
+  
+  
+    <a href="index.html#basic-pdf-structure" class="anchor-heading" aria-labelledby="basic-pdf-structure"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#basic-pdf-structure"></a>1.2. Basic PDF Structure
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Understanding PDF document structure and basic pdfmark usage.</p>
+</div>
+<div class="sect3">
+<h4 id="code">
+  
+  
+    <a href="index.html#code" class="anchor-heading" aria-labelledby="code"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#code"></a>1.2.1. Code
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="cp">%!PS-Adobe-3.0</span>
+<span class="cs">%%Title: Basic PDF Document</span>
+<span class="cs">%%Creator: PostScript Language Reference Guide</span>
+<span class="cs">%%CreationDate: (D:20250101120000)</span>
+<span class="cs">%%Pages: 1</span>
+<span class="cs">%%BoundingBox: 0 0 612 792</span>
+
+<span class="c1">% PDF Document Information</span>
+<span class="p">[</span><span class="nv">/Title</span> <span class="s">(My First PDF Document)</span>              <span class="c1">% Document title </span><i class="conum" data-value="1"></i><b>(1)</b>
+ <span class="nv">/Author</span> <span class="s">(John Doe)</span>                          <span class="c1">% Author name </span><i class="conum" data-value="2"></i><b>(2)</b>
+ <span class="nv">/Subject</span> <span class="s">(PostScript to PDF Example)</span>        <span class="c1">% Document subject </span><i class="conum" data-value="3"></i><b>(3)</b>
+ <span class="nv">/Keywords</span> <span class="s">(PostScript PDF Tutorial)</span>         <span class="c1">% Search keywords </span><i class="conum" data-value="4"></i><b>(4)</b>
+ <span class="nv">/Creator</span> <span class="s">(PostScript)</span>                       <span class="c1">% Creating application </span><i class="conum" data-value="5"></i><b>(5)</b>
+ <span class="nv">/DOCINFO</span>                                    <span class="c1">% pdfmark type </span><i class="conum" data-value="6"></i><b>(6)</b>
+ <span class="nf">pdfmark</span>                                     <span class="c1">% Execute pdfmark </span><i class="conum" data-value="7"></i><b>(7)</b>
+
+<span class="c1">% Set page to be US Letter size</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/PageSize</span> <span class="p">[</span><span class="mf">612</span> <span class="mf">792</span><span class="p">]</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+
+<span class="c1">% Page content</span>
+<span class="nv">/Times-Bold</span> <span class="nb">findfont</span> <span class="mf">24</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">100</span> <span class="mf">700</span> <span class="nb">moveto</span>
+<span class="s">(Welcome to PDF Generation)</span> <span class="nb">show</span>
+
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">12</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">100</span> <span class="mf">650</span> <span class="nb">moveto</span>
+<span class="s">(This PostScript file will be converted to PDF)</span> <span class="nb">show</span>
+<span class="mf">100</span> <span class="mf">630</span> <span class="nb">moveto</span>
+<span class="s">(with proper metadata and document structure.)</span> <span class="nb">show</span>
+
+<span class="c1">% Add some graphics</span>
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">500</span> <span class="nb">translate</span>
+  <span class="nb">newpath</span>
+  <span class="mf">0</span> <span class="mf">0</span> <span class="mf">50</span> <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span>
+  <span class="mf">0.8</span> <span class="mf">0.2</span> <span class="mf">0.2</span> <span class="nb">setrgbcolor</span>
+  <span class="nb">fill</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Footer</span>
+<span class="nv">/Times-Italic</span> <span class="nb">findfont</span> <span class="mf">10</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">0</span> <span class="nb">setgray</span>
+<span class="mf">306</span> <span class="mf">50</span> <span class="nb">moveto</span>
+<span class="s">(Page 1)</span> <span class="nb">dup</span> <span class="nb">stringwidth</span> <span class="nb">pop</span> <span class="mf">2</span> <span class="nb">div</span> <span class="nb">neg</span> <span class="mf">0</span> <span class="nb">rmoveto</span> <span class="nb">show</span>
+
+<span class="nb">showpage</span>
+<span class="cs">%%EOF</span></code></pre>
+</div>
+</div>
+<div class="colist arabic">
+<div class="table-wrapper"><table>
+<tr>
+<td><i class="conum" data-value="1"></i><b>1</b></td>
+<td>Set PDF document title (appears in window title bar)</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="2"></i><b>2</b></td>
+<td>Set document author (visible in Properties)</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="3"></i><b>3</b></td>
+<td>Set document subject/description</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="4"></i><b>4</b></td>
+<td>Set keywords for searching and indexing</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="5"></i><b>5</b></td>
+<td>Set creating application name</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="6"></i><b>6</b></td>
+<td><code>/DOCINFO</code> specifies document information pdfmark</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="7"></i><b>7</b></td>
+<td><code>pdfmark</code> operator processes the PDF directive</td>
+</tr>
+</table></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="expected-output">
+  
+  
+    <a href="index.html#expected-output" class="anchor-heading" aria-labelledby="expected-output"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#expected-output"></a>1.2.2. Expected Output
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>When converted to PDF (using Ghostscript or Distiller):</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Single-page PDF document</p>
+</li>
+<li>
+<p>Document properties show title, author, subject, keywords</p>
+</li>
+<li>
+<p>Page displays title, description text, and red circle</p>
+</li>
+<li>
+<p>Page number in footer</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="document-info-fields">
+  
+  
+    <a href="index.html#document-info-fields" class="anchor-heading" aria-labelledby="document-info-fields"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#document-info-fields"></a>1.2.3. Document Info Fields
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Standard PDF metadata fields:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><code>/Title</code> - Document title</p>
+</li>
+<li>
+<p><code>/Author</code> - Author name</p>
+</li>
+<li>
+<p><code>/Subject</code> - Document description</p>
+</li>
+<li>
+<p><code>/Keywords</code> - Search keywords</p>
+</li>
+<li>
+<p><code>/Creator</code> - Application that created the source</p>
+</li>
+<li>
+<p><code>/Producer</code> - PDF conversion tool (set by converter)</p>
+</li>
+<li>
+<p><code>/CreationDate</code> - Creation timestamp</p>
+</li>
+<li>
+<p><code>/ModDate</code> - Modification timestamp</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="converting-to-pdf">
+  
+  
+    <a href="index.html#converting-to-pdf" class="anchor-heading" aria-labelledby="converting-to-pdf"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#converting-to-pdf"></a>1.2.4. Converting to PDF
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Use Ghostscript to convert:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="shell">gs <span class="nt">-dBATCH</span> <span class="nt">-dNOPAUSE</span> <span class="nt">-sDEVICE</span><span class="o">=</span>pdfwrite <span class="se">\</span>
+   <span class="nt">-sOutputFile</span><span class="o">=</span>output.pdf input.ps</code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="multi-page-pdf-documents">
+  
+  
+    <a href="index.html#multi-page-pdf-documents" class="anchor-heading" aria-labelledby="multi-page-pdf-documents"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#multi-page-pdf-documents"></a>1.3. Multi-page PDF Documents
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Creating PDFs with multiple pages and navigation.</p>
+</div>
+<div class="sect3">
+<h4 id="code-2">
+  
+  
+    <a href="index.html#code-2" class="anchor-heading" aria-labelledby="code-2"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#code-2"></a>1.3.1. Code
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="cp">%!PS-Adobe-3.0</span>
+<span class="cs">%%Title: Multi-Page PDF Document</span>
+<span class="cs">%%Pages: 3</span>
+<span class="cs">%%BoundingBox: 0 0 612 792</span>
+
+<span class="c1">% Document setup</span>
+<span class="p">[</span><span class="nv">/Title</span> <span class="s">(Multi-Page PDF Example)</span>
+ <span class="nv">/Author</span> <span class="s">(PostScript Guide)</span>
+ <span class="nv">/Subject</span> <span class="s">(Demonstrating multi-page PDF creation)</span>
+ <span class="nv">/DOCINFO</span>
+ <span class="nf">pdfmark</span>
+
+<span class="c1">% Page template procedure</span>
+<span class="nv">/page</span> <span class="p">{</span>                                     <span class="c1">% title pagenum page </span><i class="conum" data-value="1"></i><b>(1)</b>
+  <span class="nv">/pagenum</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/title</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+  <span class="c1">% Header</span>
+  <span class="nb">gsave</span>
+    <span class="mf">0.9</span> <span class="nb">setgray</span>
+    <span class="mf">0</span> <span class="mf">742</span> <span class="mf">612</span> <span class="mf">50</span> <span class="nf">rectfill</span>
+
+    <span class="mf">0</span> <span class="nb">setgray</span>
+    <span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">18</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+    <span class="mf">50</span> <span class="mf">760</span> <span class="nb">moveto</span>
+    <span class="nf">title</span> <span class="nb">show</span>
+  <span class="nb">grestore</span>
+
+  <span class="c1">% Footer</span>
+  <span class="nb">gsave</span>
+    <span class="mf">0.8</span> <span class="nb">setgray</span>
+    <span class="mf">0</span> <span class="mf">0</span> <span class="mf">612</span> <span class="mf">40</span> <span class="nf">rectfill</span>
+
+    <span class="mf">0</span> <span class="nb">setgray</span>
+    <span class="nv">/Helvetica</span> <span class="nb">findfont</span> <span class="mf">10</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+    <span class="mf">306</span> <span class="mf">15</span> <span class="nb">moveto</span>
+    <span class="s">(Page )</span> <span class="nb">show</span>
+    <span class="nf">pagenum</span> <span class="mf">10</span> <span class="nf">string</span> <span class="nb">cvs</span> <span class="nb">show</span>
+    <span class="s">( of 3)</span> <span class="nb">show</span>
+  <span class="nb">grestore</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Page 1</span>
+<span class="s">(Introduction)</span> <span class="mf">1</span> <span class="nf">page</span>
+
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">14</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">50</span> <span class="mf">650</span> <span class="nb">moveto</span>
+<span class="s">(This is the first page of a multi-page PDF document.)</span> <span class="nb">show</span>
+
+<span class="mf">50</span> <span class="mf">620</span> <span class="nb">moveto</span>
+<span class="s">(Each page has a header and footer for consistency.)</span> <span class="nb">show</span>
+
+<span class="mf">50</span> <span class="mf">580</span> <span class="nb">moveto</span>
+<span class="s">(Navigation features will be added using pdfmarks.)</span> <span class="nb">show</span>
+
+<span class="c1">% Mark as page 1</span>
+<span class="p">[</span><span class="nv">/Page</span> <span class="mf">1</span>                                    <span class="c1">% Page number </span><i class="conum" data-value="2"></i><b>(2)</b>
+ <span class="nv">/View</span> <span class="p">[</span><span class="nv">/XYZ</span> <span class="nf">null</span> <span class="nf">null</span> <span class="nf">null</span><span class="p">]</span>                <span class="c1">% View settings </span><i class="conum" data-value="3"></i><b>(3)</b>
+ <span class="nv">/DEST</span>                                      <span class="c1">% Destination type </span><i class="conum" data-value="4"></i><b>(4)</b>
+ <span class="nf">pdfmark</span>
+
+<span class="nb">showpage</span>
+
+<span class="c1">% Page 2</span>
+<span class="s">(Content)</span> <span class="mf">2</span> <span class="nf">page</span>
+
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">14</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">50</span> <span class="mf">650</span> <span class="nb">moveto</span>
+<span class="s">(This is the second page with more content.)</span> <span class="nb">show</span>
+
+<span class="c1">% Add a simple diagram</span>
+<span class="nb">gsave</span>
+  <span class="mf">200</span> <span class="mf">400</span> <span class="nb">translate</span>
+
+  <span class="c1">% Box</span>
+  <span class="mf">0.7</span> <span class="nb">setgray</span>
+  <span class="mf">0</span> <span class="mf">0</span> <span class="mf">200</span> <span class="mf">100</span> <span class="nf">rectfill</span>
+
+  <span class="c1">% Text</span>
+  <span class="mf">0</span> <span class="nb">setgray</span>
+  <span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">16</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+  <span class="mf">100</span> <span class="mf">50</span> <span class="nb">moveto</span>
+  <span class="s">(Diagram Area)</span> <span class="nb">dup</span> <span class="nb">stringwidth</span> <span class="nb">pop</span> <span class="mf">2</span> <span class="nb">div</span> <span class="nb">neg</span> <span class="mf">0</span> <span class="nb">rmoveto</span> <span class="nb">show</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Mark as page 2</span>
+<span class="p">[</span><span class="nv">/Page</span> <span class="mf">2</span>
+ <span class="nv">/View</span> <span class="p">[</span><span class="nv">/XYZ</span> <span class="nf">null</span> <span class="nf">null</span> <span class="nf">null</span><span class="p">]</span>
+ <span class="nv">/DEST</span>
+ <span class="nf">pdfmark</span>
+
+<span class="nb">showpage</span>
+
+<span class="c1">% Page 3</span>
+<span class="s">(Conclusion)</span> <span class="mf">3</span> <span class="nf">page</span>
+
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">14</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">50</span> <span class="mf">650</span> <span class="nb">moveto</span>
+<span class="s">(This is the final page of the document.)</span> <span class="nb">show</span>
+
+<span class="mf">50</span> <span class="mf">620</span> <span class="nb">moveto</span>
+<span class="s">(Multi-page PDFs maintain consistent formatting.)</span> <span class="nb">show</span>
+
+<span class="c1">% Mark as page 3</span>
+<span class="p">[</span><span class="nv">/Page</span> <span class="mf">3</span>
+ <span class="nv">/View</span> <span class="p">[</span><span class="nv">/XYZ</span> <span class="nf">null</span> <span class="nf">null</span> <span class="nf">null</span><span class="p">]</span>
+ <span class="nv">/DEST</span>
+ <span class="nf">pdfmark</span>
+
+<span class="nb">showpage</span>
+<span class="cs">%%EOF</span></code></pre>
+</div>
+</div>
+<div class="colist arabic">
+<div class="table-wrapper"><table>
+<tr>
+<td><i class="conum" data-value="1"></i><b>1</b></td>
+<td>Define reusable page template procedure</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="2"></i><b>2</b></td>
+<td>Define named destination for this page</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="3"></i><b>3</b></td>
+<td>View settings: XYZ = position (null = unchanged)</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="4"></i><b>4</b></td>
+<td><code>/DEST</code> creates a named destination</td>
+</tr>
+</table></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="expected-output-2">
+  
+  
+    <a href="index.html#expected-output-2" class="anchor-heading" aria-labelledby="expected-output-2"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#expected-output-2"></a>1.3.2. Expected Output
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Three-page PDF with:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Consistent header and footer on each page</p>
+</li>
+<li>
+<p>Page numbers (1 of 3, 2 of 3, 3 of 3)</p>
+</li>
+<li>
+<p>Named destinations for each page</p>
+</li>
+<li>
+<p>Content specific to each page</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="page-management">
+  
+  
+    <a href="index.html#page-management" class="anchor-heading" aria-labelledby="page-management"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#page-management"></a>1.3.3. Page Management
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p><strong>Multiple pages</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Call <code>showpage</code> to output each page</p>
+</li>
+<li>
+<p>Include <code>%%Pages:</code> comment with page count</p>
+</li>
+<li>
+<p>Use page template for consistency</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Named destinations</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Define destinations for pages</p>
+</li>
+<li>
+<p>Used by bookmarks and links</p>
+</li>
+<li>
+<p>Format: <code>/Page N /DEST pdfmark</code></p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="pdf-bookmarks-outline">
+  
+  
+    <a href="index.html#pdf-bookmarks-outline" class="anchor-heading" aria-labelledby="pdf-bookmarks-outline"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#pdf-bookmarks-outline"></a>1.4. PDF Bookmarks (Outline)
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Creating a navigable table of contents.</p>
+</div>
+<div class="sect3">
+<h4 id="code-3">
+  
+  
+    <a href="index.html#code-3" class="anchor-heading" aria-labelledby="code-3"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#code-3"></a>1.4.1. Code
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="cp">%!PS-Adobe-3.0</span>
+<span class="cs">%%Title: PDF with Bookmarks</span>
+<span class="cs">%%Pages: 4</span>
+
+<span class="c1">% Document info</span>
+<span class="p">[</span><span class="nv">/Title</span> <span class="s">(Document with Bookmarks)</span>
+ <span class="nv">/Author</span> <span class="s">(PostScript Guide)</span>
+ <span class="nv">/DOCINFO</span>
+ <span class="nf">pdfmark</span>
+
+<span class="c1">% Create bookmarks (outline)</span>
+<span class="c1">% Top-level bookmark: Chapter 1</span>
+<span class="p">[</span><span class="nv">/Title</span> <span class="s">(Chapter 1: Introduction)</span>               <span class="c1">% Bookmark text </span><i class="conum" data-value="1"></i><b>(1)</b>
+ <span class="nv">/Page</span> <span class="mf">1</span>                                        <span class="c1">% Target page </span><i class="conum" data-value="2"></i><b>(2)</b>
+ <span class="nv">/View</span> <span class="p">[</span><span class="nv">/XYZ</span> <span class="nf">null</span> <span class="nf">null</span> <span class="nf">null</span><span class="p">]</span>                    <span class="c1">% View type </span><i class="conum" data-value="3"></i><b>(3)</b>
+ <span class="nv">/OUT</span>                                           <span class="c1">% Outline (bookmark) </span><i class="conum" data-value="4"></i><b>(4)</b>
+ <span class="nf">pdfmark</span>
+
+<span class="c1">% Sub-bookmark under Chapter 1</span>
+<span class="p">[</span><span class="nv">/Title</span> <span class="s">(1.1 Getting Started)</span>
+ <span class="nv">/Page</span> <span class="mf">1</span>
+ <span class="nv">/View</span> <span class="p">[</span><span class="nv">/XYZ</span> <span class="nf">null</span> <span class="mf">650</span> <span class="nf">null</span><span class="p">]</span>                     <span class="c1">% Specific Y position </span><i class="conum" data-value="5"></i><b>(5)</b>
+ <span class="nv">/Count</span> <span class="mf">0</span>                                       <span class="c1">% No sub-items </span><i class="conum" data-value="6"></i><b>(6)</b>
+ <span class="nv">/OUT</span>
+ <span class="nf">pdfmark</span>
+
+<span class="c1">% Another sub-bookmark</span>
+<span class="p">[</span><span class="nv">/Title</span> <span class="s">(1.2 Basic Concepts)</span>
+ <span class="nv">/Page</span> <span class="mf">1</span>
+ <span class="nv">/View</span> <span class="p">[</span><span class="nv">/XYZ</span> <span class="nf">null</span> <span class="mf">500</span> <span class="nf">null</span><span class="p">]</span>
+ <span class="nv">/Count</span> <span class="mf">0</span>
+ <span class="nv">/OUT</span>
+ <span class="nf">pdfmark</span>
+
+<span class="c1">% Top-level bookmark: Chapter 2</span>
+<span class="p">[</span><span class="nv">/Title</span> <span class="s">(Chapter 2: Advanced Topics)</span>
+ <span class="nv">/Page</span> <span class="mf">2</span>
+ <span class="nv">/View</span> <span class="p">[</span><span class="nv">/XYZ</span> <span class="nf">null</span> <span class="nf">null</span> <span class="nf">null</span><span class="p">]</span>
+ <span class="nv">/Count</span> <span class="mf">2</span>                                       <span class="c1">% Has 2 sub-items </span><i class="conum" data-value="7"></i><b>(7)</b>
+ <span class="nv">/OUT</span>
+ <span class="nf">pdfmark</span>
+
+<span class="c1">% Sub-bookmarks under Chapter 2</span>
+<span class="p">[</span><span class="nv">/Title</span> <span class="s">(2.1 Techniques)</span>
+ <span class="nv">/Page</span> <span class="mf">2</span>
+ <span class="nv">/View</span> <span class="p">[</span><span class="nv">/XYZ</span> <span class="nf">null</span> <span class="mf">650</span> <span class="nf">null</span><span class="p">]</span>
+ <span class="nv">/Count</span> <span class="mf">0</span>
+ <span class="nv">/OUT</span>
+ <span class="nf">pdfmark</span>
+
+<span class="p">[</span><span class="nv">/Title</span> <span class="s">(2.2 Best Practices)</span>
+ <span class="nv">/Page</span> <span class="mf">3</span>
+ <span class="nv">/View</span> <span class="p">[</span><span class="nv">/XYZ</span> <span class="nf">null</span> <span class="nf">null</span> <span class="nf">null</span><span class="p">]</span>
+ <span class="nv">/Count</span> <span class="mf">0</span>
+ <span class="nv">/OUT</span>
+ <span class="nf">pdfmark</span>
+
+<span class="c1">% Chapter 3</span>
+<span class="p">[</span><span class="nv">/Title</span> <span class="s">(Chapter 3: Conclusion)</span>
+ <span class="nv">/Page</span> <span class="mf">4</span>
+ <span class="nv">/View</span> <span class="p">[</span><span class="nv">/XYZ</span> <span class="nf">null</span> <span class="nf">null</span> <span class="nf">null</span><span class="p">]</span>
+ <span class="nv">/OUT</span>
+ <span class="nf">pdfmark</span>
+
+<span class="c1">% Page 1 - Introduction</span>
+<span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">20</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">72</span> <span class="mf">720</span> <span class="nb">moveto</span>
+<span class="s">(Chapter 1: Introduction)</span> <span class="nb">show</span>
+
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">12</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+
+<span class="mf">72</span> <span class="mf">650</span> <span class="nb">moveto</span>
+<span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">14</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="s">(1.1 Getting Started)</span> <span class="nb">show</span>
+
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">12</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">72</span> <span class="mf">620</span> <span class="nb">moveto</span>
+<span class="s">(This section introduces the basic concepts.)</span> <span class="nb">show</span>
+
+<span class="mf">72</span> <span class="mf">500</span> <span class="nb">moveto</span>
+<span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">14</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="s">(1.2 Basic Concepts)</span> <span class="nb">show</span>
+
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">12</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">72</span> <span class="mf">470</span> <span class="nb">moveto</span>
+<span class="s">(Here we cover fundamental principles.)</span> <span class="nb">show</span>
+
+<span class="nb">showpage</span>
+
+<span class="c1">% Page 2 - Advanced Topics</span>
+<span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">20</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">72</span> <span class="mf">720</span> <span class="nb">moveto</span>
+<span class="s">(Chapter 2: Advanced Topics)</span> <span class="nb">show</span>
+
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">12</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+
+<span class="mf">72</span> <span class="mf">650</span> <span class="nb">moveto</span>
+<span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">14</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="s">(2.1 Techniques)</span> <span class="nb">show</span>
+
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">12</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">72</span> <span class="mf">620</span> <span class="nb">moveto</span>
+<span class="s">(Advanced techniques for power users.)</span> <span class="nb">show</span>
+
+<span class="nb">showpage</span>
+
+<span class="c1">% Page 3 - Best Practices</span>
+<span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">14</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">72</span> <span class="mf">720</span> <span class="nb">moveto</span>
+<span class="s">(2.2 Best Practices)</span> <span class="nb">show</span>
+
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">12</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">72</span> <span class="mf">680</span> <span class="nb">moveto</span>
+<span class="s">(Guidelines for effective use.)</span> <span class="nb">show</span>
+
+<span class="nb">showpage</span>
+
+<span class="c1">% Page 4 - Conclusion</span>
+<span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">20</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">72</span> <span class="mf">720</span> <span class="nb">moveto</span>
+<span class="s">(Chapter 3: Conclusion)</span> <span class="nb">show</span>
+
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">12</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">72</span> <span class="mf">680</span> <span class="nb">moveto</span>
+<span class="s">(Summary and final thoughts.)</span> <span class="nb">show</span>
+
+<span class="nb">showpage</span>
+<span class="cs">%%EOF</span></code></pre>
+</div>
+</div>
+<div class="colist arabic">
+<div class="table-wrapper"><table>
+<tr>
+<td><i class="conum" data-value="1"></i><b>1</b></td>
+<td>Bookmark text displayed in PDF viewer</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="2"></i><b>2</b></td>
+<td>Target page number (1-based)</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="3"></i><b>3</b></td>
+<td>View: /XYZ sets position, null means "current"</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="4"></i><b>4</b></td>
+<td><code>/OUT</code> creates outline (bookmark) entry</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="5"></i><b>5</b></td>
+<td>Y coordinate specifies vertical position on page</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="6"></i><b>6</b></td>
+<td><code>/Count 0</code> means no children (leaf node)</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="7"></i><b>7</b></td>
+<td><code>/Count N</code> means N immediate children (expandable)</td>
+</tr>
+</table></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="expected-output-3">
+  
+  
+    <a href="index.html#expected-output-3" class="anchor-heading" aria-labelledby="expected-output-3"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#expected-output-3"></a>1.4.2. Expected Output
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Four-page PDF with hierarchical bookmarks:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Chapter 1: Introduction</p>
+</li>
+<li>
+<p>1.1 Getting Started</p>
+</li>
+<li>
+<p>1.2 Basic Concepts</p>
+</li>
+<li>
+<p>Chapter 2: Advanced Topics</p>
+</li>
+<li>
+<p>2.1 Techniques</p>
+</li>
+<li>
+<p>2.2 Best Practices</p>
+</li>
+<li>
+<p>Chapter 3: Conclusion</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Clicking bookmarks navigates to corresponding pages and positions.</p>
+</div>
+</div>
+<div class="sect3">
+<h4 id="bookmark-structure">
+  
+  
+    <a href="index.html#bookmark-structure" class="anchor-heading" aria-labelledby="bookmark-structure"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#bookmark-structure"></a>1.4.3. Bookmark Structure
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p><strong>Hierarchy</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><code>/Count</code> defines number of children</p>
+</li>
+<li>
+<p>Bookmarks are added in order</p>
+</li>
+<li>
+<p>Nesting determined by Count values</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>View types</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><code>/XYZ</code> - Position: [/XYZ left top zoom]</p>
+</li>
+<li>
+<p><code>/Fit</code> - Fit whole page</p>
+</li>
+<li>
+<p><code>/FitH</code> - Fit horizontally: [/FitH top]</p>
+</li>
+<li>
+<p><code>/FitV</code> - Fit vertically: [/FitV left]</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="pdf-hyperlinks">
+  
+  
+    <a href="index.html#pdf-hyperlinks" class="anchor-heading" aria-labelledby="pdf-hyperlinks"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#pdf-hyperlinks"></a>1.5. PDF Hyperlinks
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Creating clickable links within the document and to external URLs.</p>
+</div>
+<div class="sect3">
+<h4 id="code-4">
+  
+  
+    <a href="index.html#code-4" class="anchor-heading" aria-labelledby="code-4"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#code-4"></a>1.5.1. Code
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="cp">%!PS-Adobe-3.0</span>
+<span class="cs">%%Title: PDF with Hyperlinks</span>
+<span class="cs">%%Pages: 2</span>
+
+<span class="p">[</span><span class="nv">/Title</span> <span class="s">(Document with Hyperlinks)</span>
+ <span class="nv">/DOCINFO</span>
+ <span class="nf">pdfmark</span>
+
+<span class="c1">% Page 1 - Links page</span>
+<span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">18</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">72</span> <span class="mf">720</span> <span class="nb">moveto</span>
+<span class="s">(Hyperlinks in PDF)</span> <span class="nb">show</span>
+
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">12</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+
+<span class="c1">% Internal link to page 2</span>
+<span class="mf">72</span> <span class="mf">650</span> <span class="nb">moveto</span>
+<span class="s">(Click here to go to Page 2)</span> <span class="nb">show</span>
+
+<span class="c1">% Create link annotation</span>
+<span class="p">[</span><span class="nv">/Rect</span> <span class="p">[</span><span class="mf">72</span> <span class="mf">645</span> <span class="mf">240</span> <span class="mf">665</span><span class="p">]</span>                     <span class="c1">% Link rectangle </span><i class="conum" data-value="1"></i><b>(1)</b>
+ <span class="nv">/Border</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span><span class="p">]</span>                            <span class="c1">% No border </span><i class="conum" data-value="2"></i><b>(2)</b>
+ <span class="nv">/Color</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>                             <span class="c1">% Blue color </span><i class="conum" data-value="3"></i><b>(3)</b>
+ <span class="nv">/Action</span> <span class="p">&lt;&lt;</span> <span class="nv">/Subtype</span> <span class="nv">/GoTo</span>                  <span class="c1">% Internal link </span><i class="conum" data-value="4"></i><b>(4)</b>
+            <span class="nv">/Dest</span> <span class="nv">/Page2</span> <span class="p">&gt;&gt;</span>                 <span class="c1">% Destination name </span><i class="conum" data-value="5"></i><b>(5)</b>
+ <span class="nv">/Subtype</span> <span class="nv">/Link</span>                             <span class="c1">% Link type </span><i class="conum" data-value="6"></i><b>(6)</b>
+ <span class="nv">/ANN</span>                                       <span class="c1">% Annotation </span><i class="conum" data-value="7"></i><b>(7)</b>
+ <span class="nf">pdfmark</span>
+
+<span class="c1">% External URL link</span>
+<span class="mf">72</span> <span class="mf">600</span> <span class="nb">moveto</span>
+<span class="s">(Visit PostScript.org)</span> <span class="nb">show</span>
+
+<span class="p">[</span><span class="nv">/Rect</span> <span class="p">[</span><span class="mf">72</span> <span class="mf">595</span> <span class="mf">210</span> <span class="mf">615</span><span class="p">]</span>
+ <span class="nv">/Border</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>                            <span class="c1">% 1-point border</span>
+ <span class="nv">/Color</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">0.5</span> <span class="mf">0</span><span class="p">]</span>                           <span class="c1">% Green</span>
+ <span class="nv">/Action</span> <span class="p">&lt;&lt;</span> <span class="nv">/Subtype</span> <span class="nv">/URI</span>                   <span class="c1">% URL link </span><i class="conum" data-value="8"></i><b>(8)</b>
+            <span class="nv">/URI</span> <span class="s">(https://en.wikipedia.org/wiki/PostScript)</span> <span class="p">&gt;&gt;</span> <i class="conum" data-value="9"></i><b>(9)</b>
+ <span class="nv">/Subtype</span> <span class="nv">/Link</span>
+ <span class="nv">/ANN</span>
+ <span class="nf">pdfmark</span>
+
+<span class="c1">% Email link</span>
+<span class="mf">72</span> <span class="mf">550</span> <span class="nb">moveto</span>
+<span class="s">(Email: support@example.com)</span> <span class="nb">show</span>
+
+<span class="p">[</span><span class="nv">/Rect</span> <span class="p">[</span><span class="mf">117</span> <span class="mf">545</span> <span class="mf">270</span> <span class="mf">565</span><span class="p">]</span>
+ <span class="nv">/Border</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span><span class="p">]</span>
+ <span class="nv">/Color</span> <span class="p">[</span><span class="mf">0.5</span> <span class="mf">0</span> <span class="mf">0</span><span class="p">]</span>                           <span class="c1">% Red</span>
+ <span class="nv">/Action</span> <span class="p">&lt;&lt;</span> <span class="nv">/Subtype</span> <span class="nv">/URI</span>
+            <span class="nv">/URI</span> <span class="s">(mailto:support@example.com)</span> <span class="p">&gt;&gt;</span> <i class="conum" data-value="10"></i><b>(10)</b>
+ <span class="nv">/Subtype</span> <span class="nv">/Link</span>
+ <span class="nv">/ANN</span>
+ <span class="nf">pdfmark</span>
+
+<span class="c1">% Link to specific position on same page</span>
+<span class="mf">72</span> <span class="mf">500</span> <span class="nb">moveto</span>
+<span class="s">(Jump to bottom of this page)</span> <span class="nb">show</span>
+
+<span class="p">[</span><span class="nv">/Rect</span> <span class="p">[</span><span class="mf">72</span> <span class="mf">495</span> <span class="mf">250</span> <span class="mf">515</span><span class="p">]</span>
+ <span class="nv">/Border</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+ <span class="nv">/Color</span> <span class="p">[</span><span class="mf">0.5</span> <span class="mf">0</span> <span class="mf">0.5</span><span class="p">]</span>                         <span class="c1">% Purple</span>
+ <span class="nv">/Action</span> <span class="p">&lt;&lt;</span> <span class="nv">/Subtype</span> <span class="nv">/GoTo</span>
+            <span class="nv">/Dest</span> <span class="p">[</span><span class="nv">/Page</span> <span class="mf">1</span> <span class="nv">/XYZ</span> <span class="nf">null</span> <span class="mf">100</span> <span class="nf">null</span><span class="p">]</span> <span class="p">&gt;&gt;</span> <i class="conum" data-value="11"></i><b>(11)</b>
+ <span class="nv">/Subtype</span> <span class="nv">/Link</span>
+ <span class="nv">/ANN</span>
+ <span class="nf">pdfmark</span>
+
+<span class="c1">% Draw a box at bottom for link target</span>
+<span class="nb">gsave</span>
+  <span class="mf">0.9</span> <span class="nb">setgray</span>
+  <span class="mf">72</span> <span class="mf">80</span> <span class="mf">200</span> <span class="mf">40</span> <span class="nf">rectfill</span>
+  <span class="mf">0</span> <span class="nb">setgray</span>
+  <span class="nv">/Helvetica</span> <span class="nb">findfont</span> <span class="mf">10</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+  <span class="mf">172</span> <span class="mf">95</span> <span class="nb">moveto</span>
+  <span class="s">(Link destination)</span> <span class="nb">dup</span> <span class="nb">stringwidth</span> <span class="nb">pop</span> <span class="mf">2</span> <span class="nb">div</span> <span class="nb">neg</span> <span class="mf">0</span> <span class="nb">rmoveto</span> <span class="nb">show</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Page navigation links</span>
+<span class="mf">72</span> <span class="mf">200</span> <span class="nb">moveto</span>
+<span class="s">(Next page &gt;&gt;)</span> <span class="nb">show</span>
+
+<span class="p">[</span><span class="nv">/Rect</span> <span class="p">[</span><span class="mf">72</span> <span class="mf">195</span> <span class="mf">160</span> <span class="mf">215</span><span class="p">]</span>
+ <span class="nv">/Border</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span><span class="p">]</span>
+ <span class="nv">/Color</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+ <span class="nv">/Action</span> <span class="p">&lt;&lt;</span> <span class="nv">/Subtype</span> <span class="nv">/GoTo</span>
+            <span class="nv">/Dest</span> <span class="nv">/Page2</span> <span class="p">&gt;&gt;</span>
+ <span class="nv">/Subtype</span> <span class="nv">/Link</span>
+ <span class="nv">/ANN</span>
+ <span class="nf">pdfmark</span>
+
+<span class="nb">showpage</span>
+
+<span class="c1">% Page 2 - Target page</span>
+<span class="c1">% Define named destination</span>
+<span class="p">[</span><span class="nv">/Dest</span> <span class="nv">/Page2</span>                               <span class="c1">% Named destination </span><i class="conum" data-value="12"></i><b>(12)</b>
+ <span class="nv">/Page</span> <span class="mf">2</span>
+ <span class="nv">/View</span> <span class="p">[</span><span class="nv">/XYZ</span> <span class="nf">null</span> <span class="nf">null</span> <span class="nf">null</span><span class="p">]</span>
+ <span class="nv">/DEST</span>
+ <span class="nf">pdfmark</span>
+
+<span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">18</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">72</span> <span class="mf">720</span> <span class="nb">moveto</span>
+<span class="s">(Page 2 - Link Target)</span> <span class="nb">show</span>
+
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">12</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">72</span> <span class="mf">680</span> <span class="nb">moveto</span>
+<span class="s">(You arrived here by clicking a link.)</span> <span class="nb">show</span>
+
+<span class="c1">% Back link to page 1</span>
+<span class="mf">72</span> <span class="mf">640</span> <span class="nb">moveto</span>
+<span class="s">(&lt;&lt; Back to Page 1)</span> <span class="nb">show</span>
+
+<span class="p">[</span><span class="nv">/Rect</span> <span class="p">[</span><span class="mf">72</span> <span class="mf">635</span> <span class="mf">200</span> <span class="mf">655</span><span class="p">]</span>
+ <span class="nv">/Border</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span><span class="p">]</span>
+ <span class="nv">/Color</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+ <span class="nv">/Action</span> <span class="p">&lt;&lt;</span> <span class="nv">/Subtype</span> <span class="nv">/GoTo</span>
+            <span class="nv">/Dest</span> <span class="p">[</span><span class="nv">/Page</span> <span class="mf">1</span> <span class="nv">/XYZ</span> <span class="nf">null</span> <span class="nf">null</span> <span class="nf">null</span><span class="p">]</span> <span class="p">&gt;&gt;</span>
+ <span class="nv">/Subtype</span> <span class="nv">/Link</span>
+ <span class="nv">/ANN</span>
+ <span class="nf">pdfmark</span>
+
+<span class="nb">showpage</span>
+<span class="cs">%%EOF</span></code></pre>
+</div>
+</div>
+<div class="colist arabic">
+<div class="table-wrapper"><table>
+<tr>
+<td><i class="conum" data-value="1"></i><b>1</b></td>
+<td>Rectangle coordinates: [left bottom right top]</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="2"></i><b>2</b></td>
+<td>Border: [h-radius v-radius width], [0 0 0] = no border</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="3"></i><b>3</b></td>
+<td>Color in RGB: [red green blue]</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="4"></i><b>4</b></td>
+<td><code>/GoTo</code> action for internal navigation</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="5"></i><b>5</b></td>
+<td><code>/Dest</code> specifies destination name or explicit page</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="6"></i><b>6</b></td>
+<td><code>/Link</code> subtype creates clickable link</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="7"></i><b>7</b></td>
+<td><code>/ANN</code> creates annotation</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="8"></i><b>8</b></td>
+<td><code>/URI</code> action for external links</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="9"></i><b>9</b></td>
+<td>Full URL including protocol (http://, https://, etc.)</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="10"></i><b>10</b></td>
+<td><code>mailto:</code> protocol for email links</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="11"></i><b>11</b></td>
+<td>Explicit destination: [/Page pagenum /ViewType &#8230;&#8203;]</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="12"></i><b>12</b></td>
+<td>Define named destination for linking</td>
+</tr>
+</table></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="expected-output-4">
+  
+  
+    <a href="index.html#expected-output-4" class="anchor-heading" aria-labelledby="expected-output-4"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#expected-output-4"></a>1.5.2. Expected Output
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Two-page PDF with various link types:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Internal link to Page 2</p>
+</li>
+<li>
+<p>External web link (Wikipedia PostScript article)</p>
+</li>
+<li>
+<p>Email link (opens mail client)</p>
+</li>
+<li>
+<p>Link to position on same page</p>
+</li>
+<li>
+<p>Navigation links between pages</p>
+</li>
+<li>
+<p>Back link from Page 2 to Page 1</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="link-types">
+  
+  
+    <a href="index.html#link-types" class="anchor-heading" aria-labelledby="link-types"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#link-types"></a>1.5.3. Link Types
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p><strong>Internal links</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Use <code>/GoTo</code> action</p>
+</li>
+<li>
+<p>Specify destination by name or page</p>
+</li>
+<li>
+<p>Can target specific positions</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>External links</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Use <code>/URI</code> action</p>
+</li>
+<li>
+<p>Support http://, https://, mailto:, ftp:, etc.</p>
+</li>
+<li>
+<p>Open in default application</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Link appearance</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><code>/Border</code> controls border style</p>
+</li>
+<li>
+<p><code>/Color</code> sets link color</p>
+</li>
+<li>
+<p><code>/Rect</code> defines clickable area</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="pdf-with-images-and-graphics">
+  
+  
+    <a href="index.html#pdf-with-images-and-graphics" class="anchor-heading" aria-labelledby="pdf-with-images-and-graphics"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#pdf-with-images-and-graphics"></a>1.6. PDF with Images and Graphics
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Incorporating images into PDF documents.</p>
+</div>
+<div class="sect3">
+<h4 id="code-5">
+  
+  
+    <a href="index.html#code-5" class="anchor-heading" aria-labelledby="code-5"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#code-5"></a>1.6.1. Code
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="cp">%!PS-Adobe-3.0</span>
+<span class="cs">%%Title: PDF with Images</span>
+<span class="cs">%%Pages: 1</span>
+
+<span class="p">[</span><span class="nv">/Title</span> <span class="s">(PDF with Images and Graphics)</span>
+ <span class="nv">/Author</span> <span class="s">(PostScript Guide)</span>
+ <span class="nv">/DOCINFO</span>
+ <span class="nf">pdfmark</span>
+
+<span class="c1">% Title</span>
+<span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">20</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">72</span> <span class="mf">720</span> <span class="nb">moveto</span>
+<span class="s">(Images in PDF Documents)</span> <span class="nb">show</span>
+
+<span class="c1">% Embedded grayscale image</span>
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">12</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">72</span> <span class="mf">670</span> <span class="nb">moveto</span>
+<span class="s">(Grayscale Image:)</span> <span class="nb">show</span>
+
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">600</span> <span class="nb">translate</span>
+  <span class="mf">80</span> <span class="mf">80</span> <span class="nb">scale</span>
+
+  <span class="mf">8</span> <span class="mf">8</span> <span class="mf">8</span>
+  <span class="p">[</span><span class="mf">8</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-8</span> <span class="mf">0</span> <span class="mf">8</span><span class="p">]</span>
+  <span class="p">{</span>
+    <span class="p">&lt;</span>
+      <span class="mf">00</span> <span class="mf">20</span> <span class="mf">40</span> <span class="mf">60</span> <span class="mf">80</span> <span class="nf">A0</span> <span class="nf">C0</span> <span class="nf">E0</span>
+      <span class="mf">10</span> <span class="mf">30</span> <span class="mf">50</span> <span class="mf">70</span> <span class="mf">90</span> <span class="nf">B0</span> <span class="nf">D0</span> <span class="nf">F0</span>
+      <span class="mf">20</span> <span class="mf">40</span> <span class="mf">60</span> <span class="mf">80</span> <span class="nf">A0</span> <span class="nf">C0</span> <span class="nf">E0</span> <span class="nf">FF</span>
+      <span class="mf">30</span> <span class="mf">50</span> <span class="mf">70</span> <span class="mf">90</span> <span class="nf">B0</span> <span class="nf">D0</span> <span class="nf">F0</span> <span class="nf">FF</span>
+      <span class="mf">40</span> <span class="mf">60</span> <span class="mf">80</span> <span class="nf">A0</span> <span class="nf">C0</span> <span class="nf">E0</span> <span class="nf">FF</span> <span class="nf">FF</span>
+      <span class="mf">50</span> <span class="mf">70</span> <span class="mf">90</span> <span class="nf">B0</span> <span class="nf">D0</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span>
+      <span class="mf">60</span> <span class="mf">80</span> <span class="nf">A0</span> <span class="nf">C0</span> <span class="nf">E0</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span>
+      <span class="mf">70</span> <span class="mf">90</span> <span class="nf">B0</span> <span class="nf">D0</span> <span class="nf">F0</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span>
+    <span class="p">&gt;</span>
+  <span class="p">}</span>
+  <span class="nf">image</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% RGB color image</span>
+<span class="mf">72</span> <span class="mf">550</span> <span class="nb">moveto</span>
+<span class="s">(Color Image:)</span> <span class="nb">show</span>
+
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">480</span> <span class="nb">translate</span>
+  <span class="mf">80</span> <span class="mf">80</span> <span class="nb">scale</span>
+
+  <span class="mf">8</span> <span class="mf">8</span> <span class="mf">8</span>
+  <span class="p">[</span><span class="mf">8</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-8</span> <span class="mf">0</span> <span class="mf">8</span><span class="p">]</span>
+  <span class="p">{</span>
+    <span class="p">&lt;</span>
+      <span class="nf">FF0000</span> <span class="nf">00FF00</span> <span class="nf">0000FF</span> <span class="nf">FFFF00</span> <span class="nf">FF00FF</span> <span class="nf">00FFFF</span> <span class="mf">000000</span> <span class="nf">FFFFFF</span>
+      <span class="nf">00FF00</span> <span class="nf">0000FF</span> <span class="nf">FFFF00</span> <span class="nf">FF00FF</span> <span class="nf">00FFFF</span> <span class="mf">000000</span> <span class="nf">FFFFFF</span> <span class="nf">FF0000</span>
+      <span class="nf">0000FF</span> <span class="nf">FFFF00</span> <span class="nf">FF00FF</span> <span class="nf">00FFFF</span> <span class="mf">000000</span> <span class="nf">FFFFFF</span> <span class="nf">FF0000</span> <span class="nf">00FF00</span>
+      <span class="nf">FFFF00</span> <span class="nf">FF00FF</span> <span class="nf">00FFFF</span> <span class="mf">000000</span> <span class="nf">FFFFFF</span> <span class="nf">FF0000</span> <span class="nf">00FF00</span> <span class="nf">0000FF</span>
+      <span class="nf">FF00FF</span> <span class="nf">00FFFF</span> <span class="mf">000000</span> <span class="nf">FFFFFF</span> <span class="nf">FF0000</span> <span class="nf">00FF00</span> <span class="nf">0000FF</span> <span class="nf">FFFF00</span>
+      <span class="nf">00FFFF</span> <span class="mf">000000</span> <span class="nf">FFFFFF</span> <span class="nf">FF0000</span> <span class="nf">00FF00</span> <span class="nf">0000FF</span> <span class="nf">FFFF00</span> <span class="nf">FF00FF</span>
+      <span class="mf">000000</span> <span class="nf">FFFFFF</span> <span class="nf">FF0000</span> <span class="nf">00FF00</span> <span class="nf">0000FF</span> <span class="nf">FFFF00</span> <span class="nf">FF00FF</span> <span class="nf">00FFFF</span>
+      <span class="nf">FFFFFF</span> <span class="nf">FF0000</span> <span class="nf">00FF00</span> <span class="nf">0000FF</span> <span class="nf">FFFF00</span> <span class="nf">FF00FF</span> <span class="nf">00FFFF</span> <span class="mf">000000</span>
+    <span class="p">&gt;</span>
+  <span class="p">}</span>
+  <span class="kc">false</span> <span class="mf">3</span> <span class="nf">colorimage</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Vector graphics with image</span>
+<span class="mf">72</span> <span class="mf">430</span> <span class="nb">moveto</span>
+<span class="s">(Combined Graphics and Images:)</span> <span class="nb">show</span>
+
+<span class="nb">gsave</span>
+  <span class="mf">300</span> <span class="mf">360</span> <span class="nb">translate</span>
+
+  <span class="c1">% Background gradient (vector)</span>
+  <span class="mf">0</span> <span class="mf">1</span> <span class="mf">49</span> <span class="p">{</span>
+    <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nf">i</span> <span class="mf">50</span> <span class="nb">div</span> <span class="mf">0.8</span> <span class="nb">mul</span> <span class="mf">0.2</span> <span class="nb">add</span>
+    <span class="nf">i</span> <span class="mf">50</span> <span class="nb">div</span> <span class="mf">0.5</span> <span class="nb">mul</span> <span class="mf">0.3</span> <span class="nb">add</span>
+    <span class="nf">i</span> <span class="mf">50</span> <span class="nb">div</span> <span class="mf">0.3</span> <span class="nb">mul</span> <span class="mf">0.5</span> <span class="nb">add</span>
+    <span class="nb">setrgbcolor</span>
+    <span class="nf">i</span> <span class="mf">2</span> <span class="nb">mul</span> <span class="mf">0</span> <span class="mf">2</span> <span class="mf">100</span> <span class="nf">rectfill</span>
+  <span class="p">}</span> <span class="kr">for</span>
+
+  <span class="c1">% Overlay image</span>
+  <span class="mf">0.7</span> <span class="nf">.setopacityalpha</span>
+  <span class="mf">50</span> <span class="mf">50</span> <span class="nb">scale</span>
+
+  <span class="mf">4</span> <span class="mf">4</span> <span class="mf">8</span>
+  <span class="p">[</span><span class="mf">4</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-4</span> <span class="mf">0</span> <span class="mf">4</span><span class="p">]</span>
+  <span class="p">{</span>
+    <span class="p">&lt;</span>
+      <span class="nf">FFFFFF</span> <span class="nf">C0C0C0</span> <span class="mf">808080</span> <span class="mf">404040</span>
+      <span class="nf">C0C0C0</span> <span class="mf">808080</span> <span class="mf">404040</span> <span class="mf">000000</span>
+      <span class="mf">808080</span> <span class="mf">404040</span> <span class="mf">000000</span> <span class="mf">404040</span>
+      <span class="mf">404040</span> <span class="mf">000000</span> <span class="mf">404040</span> <span class="mf">808080</span>
+    <span class="p">&gt;</span>
+  <span class="p">}</span>
+  <span class="nf">image</span>
+
+  <span class="mf">1</span> <span class="nf">.setopacityalpha</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Image with caption and frame</span>
+<span class="mf">72</span> <span class="mf">250</span> <span class="nb">moveto</span>
+<span class="s">(Framed Image with Caption:)</span> <span class="nb">show</span>
+
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">130</span> <span class="nb">translate</span>
+
+  <span class="c1">% Frame</span>
+  <span class="mf">-5</span> <span class="mf">-5</span> <span class="mf">110</span> <span class="mf">110</span> <span class="nf">rectstroke</span>
+
+  <span class="c1">% Image</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">scale</span>
+
+  <span class="mf">8</span> <span class="mf">8</span> <span class="mf">8</span>
+  <span class="p">[</span><span class="mf">8</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-8</span> <span class="mf">0</span> <span class="mf">8</span><span class="p">]</span>
+  <span class="p">{</span>
+    <span class="p">&lt;</span>
+      <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span>
+      <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span>
+      <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span>
+      <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span>
+      <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span>
+      <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span>
+      <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span>
+      <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span>
+    <span class="p">&gt;</span>
+  <span class="p">}</span>
+  <span class="nf">image</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Caption</span>
+<span class="nv">/Times-Italic</span> <span class="nb">findfont</span> <span class="mf">10</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">0</span> <span class="nb">setgray</span>
+<span class="mf">100</span> <span class="mf">110</span> <span class="nb">moveto</span>
+<span class="s">(Figure 1: Sample Image)</span> <span class="nb">show</span>
+
+<span class="nb">showpage</span>
+<span class="cs">%%EOF</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="expected-output-5">
+  
+  
+    <a href="index.html#expected-output-5" class="anchor-heading" aria-labelledby="expected-output-5"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#expected-output-5"></a>1.6.2. Expected Output
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Single-page PDF containing:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Grayscale gradient image</p>
+</li>
+<li>
+<p>RGB color image</p>
+</li>
+<li>
+<p>Combined vector graphics and image</p>
+</li>
+<li>
+<p>Framed image with caption</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>All images are embedded in the PDF and display properly across all viewers.</p>
+</div>
+</div>
+<div class="sect3">
+<h4 id="image-integration">
+  
+  
+    <a href="index.html#image-integration" class="anchor-heading" aria-labelledby="image-integration"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#image-integration"></a>1.6.3. Image Integration
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p><strong>Image types in PDF</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Grayscale (1 component)</p>
+</li>
+<li>
+<p>RGB (3 components)</p>
+</li>
+<li>
+<p>CMYK (4 components, for print)</p>
+</li>
+<li>
+<p>Indexed color (palette-based)</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Best practices</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Use appropriate resolution (72-300 DPI)</p>
+</li>
+<li>
+<p>Compress images when possible</p>
+</li>
+<li>
+<p>Embed all required data</p>
+</li>
+<li>
+<p>Consider file size vs. quality</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="pdf-metadata-and-properties">
+  
+  
+    <a href="index.html#pdf-metadata-and-properties" class="anchor-heading" aria-labelledby="pdf-metadata-and-properties"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#pdf-metadata-and-properties"></a>1.7. PDF Metadata and Properties
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Advanced metadata and document properties.</p>
+</div>
+<div class="sect3">
+<h4 id="code-6">
+  
+  
+    <a href="index.html#code-6" class="anchor-heading" aria-labelledby="code-6"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#code-6"></a>1.7.1. Code
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="cp">%!PS-Adobe-3.0</span>
+<span class="cs">%%Title: PDF with Advanced Metadata</span>
+<span class="cs">%%Pages: 1</span>
+
+<span class="c1">% Comprehensive document information</span>
+<span class="p">[</span><span class="nv">/Title</span> <span class="s">(Complete PDF Metadata Example)</span>
+ <span class="nv">/Author</span> <span class="s">(John Doe)</span>
+ <span class="nv">/Subject</span> <span class="s">(Demonstrating PDF metadata capabilities)</span>
+ <span class="nv">/Keywords</span> <span class="s">(PDF metadata PostScript pdfmark properties)</span>
+ <span class="nv">/Creator</span> <span class="s">(PostScript Language Reference Guide)</span>
+ <span class="nv">/CreationDate</span> <span class="s">(D:20250101120000+00'00')</span>   <span class="c1">% ISO 8601 format </span><i class="conum" data-value="1"></i><b>(1)</b>
+ <span class="nv">/ModDate</span> <span class="s">(D:20250101120000+00'00')</span>        <span class="c1">% Modification date</span>
+ <span class="nv">/Trapped</span> <span class="nv">/False</span>                            <span class="c1">% Trapping status </span><i class="conum" data-value="2"></i><b>(2)</b>
+ <span class="nv">/GTS_PDFXVersion</span> <span class="s">(PDF/X-1:2001)</span>            <span class="c1">% PDF/X version </span><i class="conum" data-value="3"></i><b>(3)</b>
+ <span class="nv">/DOCINFO</span>
+ <span class="nf">pdfmark</span>
+
+<span class="c1">% Document view preferences</span>
+<span class="p">[</span><span class="nv">/PageMode</span> <span class="nv">/UseOutlines</span>                     <span class="c1">% Show bookmarks </span><i class="conum" data-value="4"></i><b>(4)</b>
+ <span class="nv">/ViewerPreferences</span> <span class="p">&lt;&lt;</span>
+   <span class="nv">/DisplayDocTitle</span> <span class="kc">true</span>                    <span class="c1">% Show title in window </span><i class="conum" data-value="5"></i><b>(5)</b>
+   <span class="nv">/FitWindow</span> <span class="kc">true</span>                          <span class="c1">% Fit window to page </span><i class="conum" data-value="6"></i><b>(6)</b>
+   <span class="nv">/CenterWindow</span> <span class="kc">true</span>                       <span class="c1">% Center on screen </span><i class="conum" data-value="7"></i><b>(7)</b>
+   <span class="nv">/HideMenubar</span> <span class="kc">false</span>                       <span class="c1">% Keep menubar visible</span>
+   <span class="nv">/HideToolbar</span> <span class="kc">false</span>                       <span class="c1">% Keep toolbar visible</span>
+   <span class="nv">/HideWindowUI</span> <span class="kc">false</span>                      <span class="c1">% Show window controls</span>
+   <span class="nv">/Direction</span> <span class="nv">/L2R</span>                          <span class="c1">% Left-to-right </span><i class="conum" data-value="8"></i><b>(8)</b>
+ <span class="p">&gt;&gt;</span>
+ <span class="nv">/DOCVIEW</span>                                   <span class="c1">% Document view settings </span><i class="conum" data-value="9"></i><b>(9)</b>
+ <span class="nf">pdfmark</span>
+
+<span class="c1">% Page layout</span>
+<span class="p">[</span><span class="nv">/PageLayout</span> <span class="nv">/SinglePage</span>                    <span class="c1">% Display mode </span><i class="conum" data-value="10"></i><b>(10)</b>
+ <span class="nv">/DOCVIEW</span>
+ <span class="nf">pdfmark</span>
+
+<span class="c1">% Document security (optional, for information)</span>
+<span class="c1">% Note: Actual encryption requires PDF writer support</span>
+<span class="c1">% [/CanModify false                         % Prevent modifications</span>
+<span class="c1">%  /CanCopy false                            % Prevent copying</span>
+<span class="c1">%  /CanPrint true                            % Allow printing</span>
+<span class="c1">%  /DOCVIEW</span>
+<span class="c1">%  pdfmark</span>
+
+<span class="c1">% Custom metadata (XMP)</span>
+<span class="c1">% Extended metadata in XML format</span>
+<span class="nf">mark</span>                                        <span class="c1">% Start mark </span><i class="conum" data-value="11"></i><b>(11)</b>
+<span class="p">{</span>
+  <span class="p">&lt;</span><span class="nf">x:xmpmeta</span> <span class="nf">xmlns:x="adobe:ns:meta</span><span class="nv">/"</span><span class="p">&gt;</span>
+    <span class="p">&lt;</span><span class="nf">rdf:RDF</span> <span class="nf">xmlns:rdf="http:</span><span class="err">/</span><span class="nv">/www.w3.org/1999/02/22-rdf-syntax-ns#"</span><span class="p">&gt;</span>
+      <span class="p">&lt;</span><span class="nf">rdf:Description</span> <span class="nf">rdf:about=""</span>
+        <span class="nf">xmlns:dc="http:</span><span class="err">/</span><span class="nv">/purl.org/dc/elements/1.1/"</span>
+        <span class="nf">xmlns:xmp="http:</span><span class="err">/</span><span class="nv">/ns.adobe.com/xap/1.0/"</span><span class="p">&gt;</span>
+        <span class="p">&lt;</span><span class="nf">dc:title</span><span class="p">&gt;</span>
+          <span class="p">&lt;</span><span class="nf">rdf:Alt</span><span class="p">&gt;</span>
+            <span class="p">&lt;</span><span class="nf">rdf:li</span> <span class="nf">xml:lang="x-default"</span><span class="p">&gt;</span><span class="nf">PDF</span> <span class="nf">Metadata</span> <span class="nf">Example</span><span class="p">&lt;</span><span class="nv">/rdf:li</span><span class="p">&gt;</span>
+          <span class="p">&lt;</span><span class="nv">/rdf:Alt</span><span class="p">&gt;</span>
+        <span class="p">&lt;</span><span class="nv">/dc:title</span><span class="p">&gt;</span>
+        <span class="p">&lt;</span><span class="nf">dc:creator</span><span class="p">&gt;</span>
+          <span class="p">&lt;</span><span class="nf">rdf:Seq</span><span class="p">&gt;</span>
+            <span class="p">&lt;</span><span class="nf">rdf:li</span><span class="p">&gt;</span><span class="nf">John</span> <span class="nf">Doe</span><span class="p">&lt;</span><span class="nv">/rdf:li</span><span class="p">&gt;</span>
+          <span class="p">&lt;</span><span class="nv">/rdf:Seq</span><span class="p">&gt;</span>
+        <span class="p">&lt;</span><span class="nv">/dc:creator</span><span class="p">&gt;</span>
+        <span class="p">&lt;</span><span class="nf">dc:description</span><span class="p">&gt;</span>
+          <span class="p">&lt;</span><span class="nf">rdf:Alt</span><span class="p">&gt;</span>
+            <span class="p">&lt;</span><span class="nf">rdf:li</span> <span class="nf">xml:lang="x-default"</span><span class="p">&gt;</span><span class="nf">Example</span> <span class="nf">with</span> <span class="nf">metadata</span><span class="p">&lt;</span><span class="nv">/rdf:li</span><span class="p">&gt;</span>
+          <span class="p">&lt;</span><span class="nv">/rdf:Alt</span><span class="p">&gt;</span>
+        <span class="p">&lt;</span><span class="nv">/dc:description</span><span class="p">&gt;</span>
+        <span class="p">&lt;</span><span class="nf">xmp:CreateDate</span><span class="p">&gt;</span><span class="nf">2025-01-01T12:00:00Z</span><span class="p">&lt;</span><span class="nv">/xmp:CreateDate</span><span class="p">&gt;</span>
+      <span class="p">&lt;</span><span class="nv">/rdf:Description</span><span class="p">&gt;</span>
+    <span class="p">&lt;</span><span class="nv">/rdf:RDF</span><span class="p">&gt;</span>
+  <span class="p">&lt;</span><span class="nv">/x:xmpmeta</span><span class="p">&gt;</span>
+<span class="p">}</span> <span class="nf">stopped</span> <span class="nb">pop</span>                              <span class="c1">% Execute and handle errors</span>
+<span class="nf">cleartomark</span>                                 <span class="c1">% Clear mark</span>
+
+<span class="c1">% Page content showing metadata</span>
+<span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">20</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">72</span> <span class="mf">720</span> <span class="nb">moveto</span>
+<span class="s">(PDF Metadata &amp; Properties)</span> <span class="nb">show</span>
+
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">12</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+
+<span class="mf">72</span> <span class="mf">670</span> <span class="nb">moveto</span>
+<span class="s">(Document Information:)</span> <span class="nb">show</span>
+
+<span class="nv">/Courier</span> <span class="nb">findfont</span> <span class="mf">10</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">90</span> <span class="mf">650</span> <span class="nb">moveto</span> <span class="s">(Title: Complete PDF Metadata Example)</span> <span class="nb">show</span>
+<span class="mf">90</span> <span class="mf">635</span> <span class="nb">moveto</span> <span class="s">(Author: John Doe)</span> <span class="nb">show</span>
+<span class="mf">90</span> <span class="mf">620</span> <span class="nb">moveto</span> <span class="s">(Subject: Demonstrating PDF metadata)</span> <span class="nb">show</span>
+<span class="mf">90</span> <span class="mf">605</span> <span class="nb">moveto</span> <span class="s">(Keywords: PDF metadata PostScript)</span> <span class="nb">show</span>
+
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">12</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">72</span> <span class="mf">570</span> <span class="nb">moveto</span>
+<span class="s">(Viewer Preferences:)</span> <span class="nb">show</span>
+
+<span class="nv">/Courier</span> <span class="nb">findfont</span> <span class="mf">10</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">90</span> <span class="mf">550</span> <span class="nb">moveto</span> <span class="s">(Display: Document title in window)</span> <span class="nb">show</span>
+<span class="mf">90</span> <span class="mf">535</span> <span class="nb">moveto</span> <span class="s">(Window: Fit and center)</span> <span class="nb">show</span>
+<span class="mf">90</span> <span class="mf">520</span> <span class="nb">moveto</span> <span class="s">(Interface: Full UI visible)</span> <span class="nb">show</span>
+<span class="mf">90</span> <span class="mf">505</span> <span class="nb">moveto</span> <span class="s">(Reading: Left-to-right)</span> <span class="nb">show</span>
+
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">12</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">72</span> <span class="mf">470</span> <span class="nb">moveto</span>
+<span class="s">(Page Layout: Single page view)</span> <span class="nb">show</span>
+
+<span class="mf">72</span> <span class="mf">440</span> <span class="nb">moveto</span>
+<span class="s">(These properties are visible in PDF viewer)</span> <span class="nb">show</span>
+<span class="mf">72</span> <span class="mf">425</span> <span class="nb">moveto</span>
+<span class="s">(File &gt; Properties or Document Properties menu.)</span> <span class="nb">show</span>
+
+<span class="nb">showpage</span>
+<span class="cs">%%EOF</span></code></pre>
+</div>
+</div>
+<div class="colist arabic">
+<div class="table-wrapper"><table>
+<tr>
+<td><i class="conum" data-value="1"></i><b>1</b></td>
+<td>Date format: (D:YYYYMMDDHHmmSSOHH&#8217;mm')</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="2"></i><b>2</b></td>
+<td>Trapping status: /True, /False, or /Unknown</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="3"></i><b>3</b></td>
+<td>PDF/X conformance level for print</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="4"></i><b>4</b></td>
+<td>PageMode: /UseNone, /UseOutlines, /UseThumbs, /FullScreen</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="5"></i><b>5</b></td>
+<td>DisplayDocTitle shows title instead of filename</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="6"></i><b>6</b></td>
+<td>FitWindow resizes window to fit page</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="7"></i><b>7</b></td>
+<td>CenterWindow centers PDF window on screen</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="8"></i><b>8</b></td>
+<td>Direction: /L2R (left-to-right) or /R2L (right-to-left)</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="9"></i><b>9</b></td>
+<td><code>/DOCVIEW</code> applies view preferences</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="10"></i><b>10</b></td>
+<td>PageLayout: /SinglePage, /OneColumn, /TwoColumnLeft, etc.</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="11"></i><b>11</b></td>
+<td><code>mark</code> and <code>cleartomark</code> bracket complex data</td>
+</tr>
+</table></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="expected-output-6">
+  
+  
+    <a href="index.html#expected-output-6" class="anchor-heading" aria-labelledby="expected-output-6"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#expected-output-6"></a>1.7.2. Expected Output
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>PDF with comprehensive metadata:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Document info (title, author, etc.)</p>
+</li>
+<li>
+<p>Viewer preferences (window behavior)</p>
+</li>
+<li>
+<p>Page layout settings</p>
+</li>
+<li>
+<p>Custom XMP metadata</p>
+</li>
+<li>
+<p>Properties visible in PDF reader</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="metadata-purposes">
+  
+  
+    <a href="index.html#metadata-purposes" class="anchor-heading" aria-labelledby="metadata-purposes"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#metadata-purposes"></a>1.7.3. Metadata Purposes
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p><strong>Document information</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Identifies document and author</p>
+</li>
+<li>
+<p>Enables searching and cataloging</p>
+</li>
+<li>
+<p>Appears in file properties</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Viewer preferences</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Controls initial view</p>
+</li>
+<li>
+<p>Sets window behavior</p>
+</li>
+<li>
+<p>Configures UI elements</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Security</strong> (implementation-specific):</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Restricts operations</p>
+</li>
+<li>
+<p>Requires password</p>
+</li>
+<li>
+<p>Controls permissions</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="troubleshooting">
+  
+  
+    <a href="index.html#troubleshooting" class="anchor-heading" aria-labelledby="troubleshooting"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#troubleshooting"></a>1.8. Troubleshooting
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="common-issues">
+  
+  
+    <a href="index.html#common-issues" class="anchor-heading" aria-labelledby="common-issues"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#common-issues"></a>1.8.1. Common Issues
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p><strong>pdfmark not working</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Requires conversion tool (Ghostscript/Distiller)</p>
+</li>
+<li>
+<p>Not all viewers support all features</p>
+</li>
+<li>
+<p>Check pdfmark syntax carefully</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Bookmarks not appearing</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Ensure <code>/Count</code> values are correct</p>
+</li>
+<li>
+<p>Bookmarks must be defined before pages</p>
+</li>
+<li>
+<p>Check for matching <code>/Title</code> and <code>/Page</code></p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Links not clickable</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Verify <code>/Rect</code> coordinates match text position</p>
+</li>
+<li>
+<p>Check <code>/Action</code> dictionary syntax</p>
+</li>
+<li>
+<p>Ensure <code>/Subtype /Link</code> is specified</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Metadata not visible</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Check <code>/DOCINFO</code> pdfmark placement</p>
+</li>
+<li>
+<p>Some fields may not display in all viewers</p>
+</li>
+<li>
+<p>Use PDF properties dialog to verify</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Images not embedded</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Ensure complete image data in PostScript</p>
+</li>
+<li>
+<p>Check image operator (image vs. colorimage)</p>
+</li>
+<li>
+<p>Verify data source format</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="performance-tips">
+  
+  
+    <a href="index.html#performance-tips" class="anchor-heading" aria-labelledby="performance-tips"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#performance-tips"></a>1.9. Performance Tips
+  
+  
+</h3>
+    
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Define pdfmarks early</strong>: Place metadata at file start</p>
+</li>
+<li>
+<p><strong>Optimize images</strong>: Use appropriate resolution</p>
+</li>
+<li>
+<p><strong>Minimize bookmark depth</strong>: Limit nesting levels</p>
+</li>
+<li>
+<p><strong>Test conversion</strong>: Verify with target PDF tool</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
+<h3 id="see-also">
+  
+  
+    <a href="index.html#see-also" class="anchor-heading" aria-labelledby="see-also"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#see-also"></a>1.10. See Also
+  
+  
+</h3>
+    
+<div class="ulist">
+<ul>
+<li>
+<p><a href="../hello-world/index.html">Hello World</a> - Basic PostScript structure</p>
+</li>
+<li>
+<p><a href="../image-manipulation/index.html">Image Manipulation</a> - Working with images</p>
+</li>
+<li>
+<p><a href="../text-layout/index.html">Text Layout</a> - Document formatting</p>
+</li>
+<li>
+<p><a href="../../levels/level-2/index.html">Level 2</a> - Advanced features</p>
+</li>
+<li>
+<p><a href="../../levels/level-3/index.html">Level 3</a> - Latest capabilities</p>
+</li>
+<li>
+<p><a href="../index.html">More Examples</a></p>
+</li>
+<li>
+<p><a href="../../commands/index.html">Command Reference</a></p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+
+          
+
+          
+            
+          
+        </main>
+        
+<hr>
+<footer>
+  
+    <p><a href="index.html#top" id="back-to-top">Back to top</a></p>
+  
+
+  <p class="text-small mb-0">Copyright &copy; 2025 Ribose. PostScript is a trademark of Adobe. Distributed under the <a href="https://github.com/claricle/postscript-guide/blob/main/LICENSE">MIT License</a>.</p>
+
+  <div class="d-md-none mt-4 fs-2">
+    
+    
+      This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+    
+  </div>
+</footer>
+
+      </div>
+    </div>
+    
+      
+<button id="search-button" class="search-button btn-reset" aria-label="Focus on search">
+  <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+</button>
+
+
+<div class="search-overlay"></div>
+
+    
+  </div>
+
+  
+</body>
+</html>
+

@@ -1,0 +1,34 @@
+{
+  "name": "tsconfig-reference",
+  "version": "0.0.1",
+  "license": "MIT",
+  "private": true,
+  "scripts": {
+    "generate:json:tsconfig": "tsc --build && node scripts/tsconfig/generateJSON",
+    "generate:json:cli": "tsc --build && node scripts/cli/generateJSON",
+    "generate:json:schema": "tsc --build && node scripts/schema/generateJSON",
+    "generate:json:msbuild": "tsc --build && node scripts/msbuild/generateJSON",
+    "generate:json": "pnpm generate:json:tsconfig && pnpm generate:json:cli && pnpm generate:json:schema && pnpm generate:json:msbuild",
+    "generate:md:tsconfig": "tsc --build && node scripts/tsconfig/generateMarkdown",
+    "generate:md:cli": "tsc --build && node scripts/cli/generateMarkdown",
+    "generate:md:msbuild": "tsc --build && node scripts/msbuild/generateMarkdown",
+    "generate:md": "pnpm generate:md:tsconfig && pnpm generate:md:cli && pnpm generate:md:tsconfig",
+    "download": "node scripts/schema/downloadSchemaBase.js",
+    "bootstrap": "pnpm generate:json",
+    "build": "pnpm generate:json && pnpm generate:md",
+    "test": "pnpm build && pnpm lint",
+    "lint": "node scripts/lint.js"
+  },
+  "prettier": {
+    "printWidth": 100,
+    "semi": true
+  },
+  "devDependencies": {
+    "@types/json-schema": "^7.0.15",
+    "ts-node": "^10.9.2",
+    "typescript": "*",
+    "typescript-for-docs": "npm:typescript@6.0.3",
+    "xml-js": "^1.6.11"
+  },
+  "type": "module"
+}

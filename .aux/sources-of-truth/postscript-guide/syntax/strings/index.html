@@ -1,0 +1,1905 @@
+
+
+<!DOCTYPE html>
+
+<html lang="en-US">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=Edge">
+
+  <link rel="stylesheet" href="../../assets/css/just-the-docs-default.css">
+
+  <link rel="stylesheet" href="../../assets/css/just-the-docs-head-nav.css" id="jtd-head-nav-stylesheet">
+
+  <style id="jtd-nav-activation">
+  
+
+    .site-nav > ul.nav-list:first-child > li > a,
+    
+    .site-nav > ul.nav-list:first-child > li > ul > li:not(:nth-child(7)) > a,
+    .site-nav > ul.nav-list:first-child > li > ul > li > ul > li a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:not(:first-child) a,
+    .site-nav li.external a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:first-child > li:nth-child(3) > ul > li:nth-child(7) > a {
+      font-weight: 600;
+      text-decoration: none;
+    }.site-nav > ul.nav-list:first-child > li:nth-child(3) > button svg,
+    .site-nav > ul.nav-list:first-child > li:nth-child(3) > ul > li:nth-child(7) > button svg {
+      transform: rotate(-90deg);
+    }.site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(3) > ul.nav-list,
+    .site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(3) > ul.nav-list > li.nav-list-item:nth-child(7) > ul.nav-list {
+      display: block;
+    }
+  </style>
+
+  
+
+  
+    <script src="../../assets/js/vendor/lunr.min.js"></script>
+  
+
+  <script src="../../assets/js/just-the-docs.js"></script>
+
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  
+
+
+
+  <!-- Begin Jekyll SEO tag v2.9.1 -->
+<title>Strings | Claricle PostScript Language Guide</title>
+<meta name="generator" content="Jekyll v4.4.1" />
+<meta property="og:title" content="Strings" />
+<meta property="og:locale" content="en_US" />
+<meta name="description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<meta name="twitter:description" property="og:description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<link rel="canonical" href="index.html" />
+<meta property="og:url" content="https://www.claricle.org/postscript-guide/syntax/strings/" />
+<meta property="og:site_name" content="Claricle PostScript Language Guide" />
+<meta property="og:type" content="website" />
+<meta name="twitter:card" content="summary" />
+<meta name="twitter:title" content="Strings" />
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebPage","description":"Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples","headline":"Strings","publisher":{"@type":"Organization","logo":{"@type":"ImageObject","url":"https://www.claricle.org/postscript-guide/assets/images/logo.svg"}},"url":"https://www.claricle.org/postscript-guide/syntax/strings/"}</script>
+<!-- End Jekyll SEO tag -->
+
+
+  <!-- Favicon links for better browser support -->
+<link rel="icon" type="image/png" sizes="32x32" href="../../assets/images/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="../../assets/images/favicon-16x16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="../../assets/images/apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="../../assets/images/logo.svg">
+
+</head>
+
+<body>
+  <a class="skip-to-main" href="index.html#main-content">Skip to main content</a>
+  <svg xmlns="http://www.w3.org/2000/svg" class="d-none">
+  <symbol id="svg-link" viewBox="0 0 24 24">
+  <title>Link</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-link">
+    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+  </svg>
+</symbol>
+
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+  <title>Menu</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-menu">
+    <line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line>
+  </svg>
+</symbol>
+
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+  <title>Expand</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-chevron-right">
+    <polyline points="9 18 15 12 9 6"></polyline>
+  </svg>
+</symbol>
+
+  <!-- Feather. MIT License: https://github.com/feathericons/feather/blob/master/LICENSE -->
+<symbol id="svg-external-link" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-external-link">
+  <title id="svg-external-link-title">(external link)</title>
+  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line>
+</symbol>
+
+  
+    <symbol id="svg-doc" viewBox="0 0 24 24">
+  <title>Document</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-file">
+    <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline>
+  </svg>
+</symbol>
+
+    <symbol id="svg-search" viewBox="0 0 24 24">
+  <title>Search</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-search">
+    <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+  </svg>
+</symbol>
+
+  
+  
+    <!-- Bootstrap Icons. MIT License: https://github.com/twbs/icons/blob/main/LICENSE.md -->
+<symbol id="svg-copy" viewBox="0 0 16 16">
+  <title>Copy</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard" viewBox="0 0 16 16">
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1h1a1 1 0 0 1 1 1V14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1h1v-1z"/>
+    <path d="M9.5 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3zm-3-1A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3z"/>
+  </svg>
+</symbol>
+<symbol id="svg-copied" viewBox="0 0 16 16">
+  <title>Copied</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard-check-fill" viewBox="0 0 16 16">
+    <path d="M6.5 0A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3Zm3 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3Z"/>
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1A2.5 2.5 0 0 1 9.5 5h-3A2.5 2.5 0 0 1 4 2.5v-1Zm6.854 7.354-3 3a.5.5 0 0 1-.708 0l-1.5-1.5a.5.5 0 0 1 .708-.708L7.5 10.793l2.646-2.647a.5.5 0 0 1 .708.708Z"/>
+  </svg>
+</symbol>
+
+  
+</svg>
+
+  
+    <header class="side-bar">
+  <div class="site-header">
+    <a href="../../index.html" class="site-title lh-tight">
+  <div class="site-logo" role="img" aria-label="Claricle PostScript Language Guide"></div>
+
+</a>
+    <button id="menu-button" class="site-button btn-reset" aria-label="Menu" aria-expanded="false">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-menu"></use></svg>
+    </button>
+  </div>
+
+  <nav aria-label="Main" id="site-nav" class="site-nav">
+  
+  
+    <ul class="nav-list"><li class="nav-list-item"><a href="../../index.html" class="nav-list-link">Home</a></li><li class="nav-list-item"><a href="../../introduction/index.html" class="nav-list-link">Introduction</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Language Syntax submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../index.html" class="nav-list-link">Language Syntax</a><ul class="nav-list"><li class="nav-list-item"><a href="../objects/index.html" class="nav-list-link">Objects</a></li><li class="nav-list-item"><a href="../tokens/index.html" class="nav-list-link">Tokens</a></li><li class="nav-list-item"><a href="../operators/index.html" class="nav-list-link">Operators</a></li><li class="nav-list-item"><a href="../procedures/index.html" class="nav-list-link">Procedures</a></li><li class="nav-list-item"><a href="../arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../dictionaries/index.html" class="nav-list-link">Dictionaries</a></li><li class="nav-list-item"><a href="index.html" class="nav-list-link">Strings</a></li><li class="nav-list-item"><a href="../data-types/index.html" class="nav-list-link">Data Types</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="PostScript Levels submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../levels/index.html" class="nav-list-link">PostScript Levels</a><ul class="nav-list"><li class="nav-list-item"><a href="../../levels/level-1/index.html" class="nav-list-link">PostScript Level 1</a></li><li class="nav-list-item"><a href="../../levels/level-2/index.html" class="nav-list-link">PostScript Level 2</a></li><li class="nav-list-item"><a href="../../levels/level-3/index.html" class="nav-list-link">PostScript Level 3</a></li><li class="nav-list-item"><a href="../../levels/comparison/index.html" class="nav-list-link">Version Comparison</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Usage Guides submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../usage/index.html" class="nav-list-link">Usage Guides</a><ul class="nav-list"><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Basic Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../usage/basic/index.html" class="nav-list-link">Basic Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../../usage/basic/stack-operations/index.html" class="nav-list-link">Stack Operations</a></li><li class="nav-list-item"><a href="../../usage/basic/coordinate-systems/index.html" class="nav-list-link">Coordinate Systems</a></li><li class="nav-list-item"><a href="../../usage/basic/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../usage/basic/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../usage/basic/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../usage/basic/arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../../usage/basic/composite-objects/index.html" class="nav-list-link">Composite Objects</a></li><li class="nav-list-item"><a href="../../usage/basic/procedures/index.html" class="nav-list-link">Procedures</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Advanced Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../usage/advanced/index.html" class="nav-list-link">Advanced Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../../usage/advanced/fonts-text/index.html" class="nav-list-link">Fonts and Text</a></li><li class="nav-list-item"><a href="../../usage/advanced/color-spaces/index.html" class="nav-list-link">Color Spaces</a></li><li class="nav-list-item"><a href="../../usage/advanced/patterns/index.html" class="nav-list-link">Patterns</a></li><li class="nav-list-item"><a href="../../usage/advanced/forms/index.html" class="nav-list-link">Forms</a></li><li class="nav-list-item"><a href="../../usage/advanced/images/index.html" class="nav-list-link">Images</a></li><li class="nav-list-item"><a href="../../usage/advanced/device-control/index.html" class="nav-list-link">Device Control</a></li><li class="nav-list-item"><a href="../../usage/advanced/file-operations/index.html" class="nav-list-link">File Operations</a></li><li class="nav-list-item"><a href="../../usage/advanced/error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../../usage/advanced/resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><a href="../../usage/debugging/index.html" class="nav-list-link">Debugging</a></li><li class="nav-list-item"><a href="../../usage/error-handling/index.html" class="nav-list-link">Error Handling</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Commands submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../commands/index.html" class="nav-list-link">Commands</a><ul class="nav-list"><li class="nav-list-item"><a href="../../commands/stack-manipulation/index.html" class="nav-list-link">Stack Manipulation</a></li><li class="nav-list-item"><a href="../../commands/arithmetic-math/index.html" class="nav-list-link">Arithmetic and Math</a></li><li class="nav-list-item"><a href="../../commands/array-string/index.html" class="nav-list-link">Array and String Operations</a></li><li class="nav-list-item"><a href="../../commands/dictionary/index.html" class="nav-list-link">Dictionary Operations</a></li><li class="nav-list-item"><a href="../../commands/relational-boolean/index.html" class="nav-list-link">Relational and Boolean</a></li><li class="nav-list-item"><a href="../../commands/control-flow/index.html" class="nav-list-link">Control Flow</a></li><li class="nav-list-item"><a href="../../commands/vm/index.html" class="nav-list-link">Virtual Memory</a></li><li class="nav-list-item"><a href="../../commands/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../commands/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../commands/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../commands/font-text/index.html" class="nav-list-link">Font and Text</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Command Reference submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../commands/references/index.html" class="nav-list-link">Command Reference</a><ul class="nav-list"><li class="nav-list-item"><a href="../../commands/references/add/index.html" class="nav-list-link">add</a></li><li class="nav-list-item"><a href="../../commands/references/array/index.html" class="nav-list-link">array</a></li><li class="nav-list-item"><a href="../../commands/references/dict/index.html" class="nav-list-link">dict</a></li><li class="nav-list-item"><a href="../../commands/references/eq/index.html" class="nav-list-link">eq</a></li><li class="nav-list-item"><a href="../../commands/references/fill/index.html" class="nav-list-link">fill</a></li><li class="nav-list-item"><a href="../../commands/references/findfont/index.html" class="nav-list-link">findfont</a></li><li class="nav-list-item"><a href="../../commands/references/gsave/index.html" class="nav-list-link">gsave</a></li><li class="nav-list-item"><a href="../../commands/references/if/index.html" class="nav-list-link">if</a></li><li class="nav-list-item"><a href="../../commands/references/moveto/index.html" class="nav-list-link">moveto</a></li><li class="nav-list-item"><a href="../../commands/references/pop/index.html" class="nav-list-link">pop</a></li><li class="nav-list-item"><a href="../../commands/references/showpage/index.html" class="nav-list-link">showpage</a></li><li class="nav-list-item"><a href="../../commands/references/translate/index.html" class="nav-list-link">translate</a></li><li class="nav-list-item"><a href="../../commands/references/begin/index.html" class="nav-list-link">begin</a></li><li class="nav-list-item"><a href="../../commands/references/brackets/index.html" class="nav-list-link">`[` ... `]` (Array Brackets)</a></li><li class="nav-list-item"><a href="../../commands/references/copypage/index.html" class="nav-list-link">copypage</a></li><li class="nav-list-item"><a href="../../commands/references/eofill/index.html" class="nav-list-link">eofill</a></li><li class="nav-list-item"><a href="../../commands/references/exch/index.html" class="nav-list-link">exch</a></li><li class="nav-list-item"><a href="../../commands/references/grestore/index.html" class="nav-list-link">grestore</a></li><li class="nav-list-item"><a href="../../commands/references/ifelse/index.html" class="nav-list-link">ifelse</a></li><li class="nav-list-item"><a href="../../commands/references/ne/index.html" class="nav-list-link">ne</a></li><li class="nav-list-item"><a href="../../commands/references/rmoveto/index.html" class="nav-list-link">rmoveto</a></li><li class="nav-list-item"><a href="../../commands/references/scale/index.html" class="nav-list-link">scale</a></li><li class="nav-list-item"><a href="../../commands/references/scalefont/index.html" class="nav-list-link">scalefont</a></li><li class="nav-list-item"><a href="../../commands/references/sethsbcolor/index.html" class="nav-list-link">sethsbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/sub/index.html" class="nav-list-link">sub</a></li><li class="nav-list-item"><a href="../../commands/references/dup/index.html" class="nav-list-link">dup</a></li><li class="nav-list-item"><a href="../../commands/references/end/index.html" class="nav-list-link">end</a></li><li class="nav-list-item"><a href="../../commands/references/for/index.html" class="nav-list-link">for</a></li><li class="nav-list-item"><a href="../../commands/references/ge/index.html" class="nav-list-link">ge</a></li><li class="nav-list-item"><a href="../../commands/references/lineto/index.html" class="nav-list-link">lineto</a></li><li class="nav-list-item"><a href="../../commands/references/makefont/index.html" class="nav-list-link">makefont</a></li><li class="nav-list-item"><a href="../../commands/references/mul/index.html" class="nav-list-link">mul</a></li><li class="nav-list-item"><a href="../../commands/references/nulldevice/index.html" class="nav-list-link">nulldevice</a></li><li class="nav-list-item"><a href="../../commands/references/rotate/index.html" class="nav-list-link">rotate</a></li><li class="nav-list-item"><a href="../../commands/references/setgray/index.html" class="nav-list-link">setgray</a></li><li class="nav-list-item"><a href="../../commands/references/ufill/index.html" class="nav-list-link">ufill</a></li><li class="nav-list-item"><a href="../../commands/references/aload/index.html" class="nav-list-link">aload</a></li><li class="nav-list-item"><a href="../../commands/references/concat/index.html" class="nav-list-link">concat</a></li><li class="nav-list-item"><a href="../../commands/references/copy/index.html" class="nav-list-link">copy</a></li><li class="nav-list-item"><a href="../../commands/references/def/index.html" class="nav-list-link">def</a></li><li class="nav-list-item"><a href="../../commands/references/div/index.html" class="nav-list-link">div</a></li><li class="nav-list-item"><a href="../../commands/references/gt/index.html" class="nav-list-link">gt</a></li><li class="nav-list-item"><a href="../../commands/references/repeat/index.html" class="nav-list-link">repeat</a></li><li class="nav-list-item"><a href="../../commands/references/rlineto/index.html" class="nav-list-link">rlineto</a></li><li class="nav-list-item"><a href="../../commands/references/setfont/index.html" class="nav-list-link">setfont</a></li><li class="nav-list-item"><a href="../../commands/references/setlinewidth/index.html" class="nav-list-link">setlinewidth</a></li><li class="nav-list-item"><a href="../../commands/references/ueofill/index.html" class="nav-list-link">ueofill</a></li><li class="nav-list-item"><a href="../../commands/references/astore/index.html" class="nav-list-link">astore</a></li><li class="nav-list-item"><a href="../../commands/references/currentfont/index.html" class="nav-list-link">currentfont</a></li><li class="nav-list-item"><a href="../../commands/references/curveto/index.html" class="nav-list-link">curveto</a></li><li class="nav-list-item"><a href="../../commands/references/idiv/index.html" class="nav-list-link">idiv</a></li><li class="nav-list-item"><a href="../../commands/references/le/index.html" class="nav-list-link">le</a></li><li class="nav-list-item"><a href="../../commands/references/load/index.html" class="nav-list-link">load</a></li><li class="nav-list-item"><a href="../../commands/references/loop/index.html" class="nav-list-link">loop</a></li><li class="nav-list-item"><a href="../../commands/references/matrix/index.html" class="nav-list-link">matrix</a></li><li class="nav-list-item"><a href="../../commands/references/psindex/index.html" class="nav-list-link">index</a></li><li class="nav-list-item"><a href="../../commands/references/setrgbcolor/index.html" class="nav-list-link">setrgbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/stroke/index.html" class="nav-list-link">stroke</a></li><li class="nav-list-item"><a href="../../commands/references/definefont/index.html" class="nav-list-link">definefont</a></li><li class="nav-list-item"><a href="../../commands/references/exit/index.html" class="nav-list-link">exit</a></li><li class="nav-list-item"><a href="../../commands/references/get/index.html" class="nav-list-link">get</a></li><li class="nav-list-item"><a href="../../commands/references/identmatrix/index.html" class="nav-list-link">identmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/lt/index.html" class="nav-list-link">lt</a></li><li class="nav-list-item"><a href="../../commands/references/mod/index.html" class="nav-list-link">mod</a></li><li class="nav-list-item"><a href="../../commands/references/rcurveto/index.html" class="nav-list-link">rcurveto</a></li><li class="nav-list-item"><a href="../../commands/references/roll/index.html" class="nav-list-link">roll</a></li><li class="nav-list-item"><a href="../../commands/references/setlinecap/index.html" class="nav-list-link">setlinecap</a></li><li class="nav-list-item"><a href="../../commands/references/store/index.html" class="nav-list-link">store</a></li><li class="nav-list-item"><a href="../../commands/references/strokepath/index.html" class="nav-list-link">strokepath</a></li><li class="nav-list-item"><a href="../../commands/references/abs/index.html" class="nav-list-link">abs</a></li><li class="nav-list-item"><a href="../../commands/references/and/index.html" class="nav-list-link">and</a></li><li class="nav-list-item"><a href="../../commands/references/arc/index.html" class="nav-list-link">arc</a></li><li class="nav-list-item"><a href="../../commands/references/count/index.html" class="nav-list-link">count</a></li><li class="nav-list-item"><a href="../../commands/references/defaultmatrix/index.html" class="nav-list-link">defaultmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/known/index.html" class="nav-list-link">known</a></li><li class="nav-list-item"><a href="../../commands/references/put/index.html" class="nav-list-link">put</a></li><li class="nav-list-item"><a href="../../commands/references/setlinejoin/index.html" class="nav-list-link">setlinejoin</a></li><li class="nav-list-item"><a href="../../commands/references/stop/index.html" class="nav-list-link">stop</a></li><li class="nav-list-item"><a href="../../commands/references/undefinefont/index.html" class="nav-list-link">undefinefont</a></li><li class="nav-list-item"><a href="../../commands/references/ustroke/index.html" class="nav-list-link">ustroke</a></li><li class="nav-list-item"><a href="../../commands/references/arcn/index.html" class="nav-list-link">arcn</a></li><li class="nav-list-item"><a href="../../commands/references/clear/index.html" class="nav-list-link">clear</a></li><li class="nav-list-item"><a href="../../commands/references/currentmatrix/index.html" class="nav-list-link">currentmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/length/index.html" class="nav-list-link">length</a></li><li class="nav-list-item"><a href="../../commands/references/neg/index.html" class="nav-list-link">neg</a></li><li class="nav-list-item"><a href="../../commands/references/or/index.html" class="nav-list-link">or</a></li><li class="nav-list-item"><a href="../../commands/references/setcmykcolor/index.html" class="nav-list-link">setcmykcolor</a></li><li class="nav-list-item"><a href="../../commands/references/show/index.html" class="nav-list-link">show</a></li><li class="nav-list-item"><a href="../../commands/references/stopped/index.html" class="nav-list-link">stopped</a></li><li class="nav-list-item"><a href="../../commands/references/ustrokepath/index.html" class="nav-list-link">ustrokepath</a></li><li class="nav-list-item"><a href="../../commands/references/where/index.html" class="nav-list-link">where</a></li><li class="nav-list-item"><a href="../../commands/references/arct/index.html" class="nav-list-link">arct</a></li><li class="nav-list-item"><a href="../../commands/references/ashow/index.html" class="nav-list-link">ashow</a></li><li class="nav-list-item"><a href="../../commands/references/ceiling/index.html" class="nav-list-link">ceiling</a></li><li class="nav-list-item"><a href="../../commands/references/clip/index.html" class="nav-list-link">clip</a></li><li class="nav-list-item"><a href="../../commands/references/getinterval/index.html" class="nav-list-link">getinterval</a></li><li class="nav-list-item"><a href="../../commands/references/grestoreall/index.html" class="nav-list-link">grestoreall</a></li><li class="nav-list-item"><a href="../../commands/references/mark/index.html" class="nav-list-link">mark</a></li><li class="nav-list-item"><a href="../../commands/references/quit/index.html" class="nav-list-link">quit</a></li><li class="nav-list-item"><a href="../../commands/references/setmatrix/index.html" class="nav-list-link">setmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/undef/index.html" class="nav-list-link">undef</a></li><li class="nav-list-item"><a href="../../commands/references/xor/index.html" class="nav-list-link">xor</a></li><li class="nav-list-item"><a href="../../commands/references/arcto/index.html" class="nav-list-link">arcto</a></li><li class="nav-list-item"><a href="../../commands/references/cleartomark/index.html" class="nav-list-link">cleartomark</a></li><li class="nav-list-item"><a href="../../commands/references/currentdict/index.html" class="nav-list-link">currentdict</a></li><li class="nav-list-item"><a href="../../commands/references/eoclip/index.html" class="nav-list-link">eoclip</a></li><li class="nav-list-item"><a href="../../commands/references/exec/index.html" class="nav-list-link">exec</a></li><li class="nav-list-item"><a href="../../commands/references/floor/index.html" class="nav-list-link">floor</a></li><li class="nav-list-item"><a href="../../commands/references/gstate/index.html" class="nav-list-link">gstate</a></li><li class="nav-list-item"><a href="../../commands/references/initmatrix/index.html" class="nav-list-link">initmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/not/index.html" class="nav-list-link">not</a></li><li class="nav-list-item"><a href="../../commands/references/putinterval/index.html" class="nav-list-link">putinterval</a></li><li class="nav-list-item"><a href="../../commands/references/widthshow/index.html" class="nav-list-link">widthshow</a></li><li class="nav-list-item"><a href="../../commands/references/awidthshow/index.html" class="nav-list-link">awidthshow</a></li><li class="nav-list-item"><a href="../../commands/references/clippath/index.html" class="nav-list-link">clippath</a></li><li class="nav-list-item"><a href="../../commands/references/closepath/index.html" class="nav-list-link">closepath</a></li><li class="nav-list-item"><a href="../../commands/references/concatmatrix/index.html" class="nav-list-link">concatmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/countdictstack/index.html" class="nav-list-link">countdictstack</a></li><li class="nav-list-item"><a href="../../commands/references/counttomark/index.html" class="nav-list-link">counttomark</a></li><li class="nav-list-item"><a href="../../commands/references/forall/index.html" class="nav-list-link">forall</a></li><li class="nav-list-item"><a href="../../commands/references/round/index.html" class="nav-list-link">round</a></li><li class="nav-list-item"><a href="../../commands/references/setgstate/index.html" class="nav-list-link">setgstate</a></li><li class="nav-list-item"><a href="../../commands/references/true/index.html" class="nav-list-link">true</a></li><li class="nav-list-item"><a href="../../commands/references/currentgstate/index.html" class="nav-list-link">currentgstate</a></li><li class="nav-list-item"><a href="../../commands/references/dictstack/index.html" class="nav-list-link">dictstack</a></li><li class="nav-list-item"><a href="../../commands/references/false/index.html" class="nav-list-link">false</a></li><li class="nav-list-item"><a href="../../commands/references/invertmatrix/index.html" class="nav-list-link">invertmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/kshow/index.html" class="nav-list-link">kshow</a></li><li class="nav-list-item"><a href="../../commands/references/newpath/index.html" class="nav-list-link">newpath</a></li><li class="nav-list-item"><a href="../../commands/references/packedarray/index.html" class="nav-list-link">packedarray</a></li><li class="nav-list-item"><a href="../../commands/references/rectfill/index.html" class="nav-list-link">rectfill</a></li><li class="nav-list-item"><a href="../../commands/references/truncate/index.html" class="nav-list-link">truncate</a></li><li class="nav-list-item"><a href="../../commands/references/cshow/index.html" class="nav-list-link">cshow</a></li><li class="nav-list-item"><a href="../../commands/references/currentpoint/index.html" class="nav-list-link">currentpoint</a></li><li class="nav-list-item"><a href="../../commands/references/maxlength/index.html" class="nav-list-link">maxlength</a></li><li class="nav-list-item"><a href="../../commands/references/rectstroke/index.html" class="nav-list-link">rectstroke</a></li><li class="nav-list-item"><a href="../../commands/references/setdash/index.html" class="nav-list-link">setdash</a></li><li class="nav-list-item"><a href="../../commands/references/sqrt/index.html" class="nav-list-link">sqrt</a></li><li class="nav-list-item"><a href="../../commands/references/string/index.html" class="nav-list-link">string</a></li><li class="nav-list-item"><a href="../../commands/references/transform/index.html" class="nav-list-link">transform</a></li><li class="nav-list-item"><a href="../../commands/references/anchorsearch/index.html" class="nav-list-link">anchorsearch</a></li><li class="nav-list-item"><a href="../../commands/references/currentdash/index.html" class="nav-list-link">currentdash</a></li><li class="nav-list-item"><a href="../../commands/references/exp/index.html" class="nav-list-link">exp</a></li><li class="nav-list-item"><a href="../../commands/references/itransform/index.html" class="nav-list-link">itransform</a></li><li class="nav-list-item"><a href="../../commands/references/rectclip/index.html" class="nav-list-link">rectclip</a></li><li class="nav-list-item"><a href="../../commands/references/stringwidth/index.html" class="nav-list-link">stringwidth</a></li><li class="nav-list-item"><a href="../../commands/references/xyshow/index.html" class="nav-list-link">xyshow</a></li><li class="nav-list-item"><a href="../../commands/references/charpath/index.html" class="nav-list-link">charpath</a></li><li class="nav-list-item"><a href="../../commands/references/dtransform/index.html" class="nav-list-link">dtransform</a></li><li class="nav-list-item"><a href="../../commands/references/ln/index.html" class="nav-list-link">ln</a></li><li class="nav-list-item"><a href="../../commands/references/search/index.html" class="nav-list-link">search</a></li><li class="nav-list-item"><a href="../../commands/references/setmiterlimit/index.html" class="nav-list-link">setmiterlimit</a></li><li class="nav-list-item"><a href="../../commands/references/currentlinewidth/index.html" class="nav-list-link">currentlinewidth</a></li><li class="nav-list-item"><a href="../../commands/references/idtransform/index.html" class="nav-list-link">idtransform</a></li><li class="nav-list-item"><a href="../../commands/references/log/index.html" class="nav-list-link">log</a></li><li class="nav-list-item"><a href="../../commands/references/token/index.html" class="nav-list-link">token</a></li><li class="nav-list-item"><a href="../../commands/references/currentlinecap/index.html" class="nav-list-link">currentlinecap</a></li><li class="nav-list-item"><a href="../../commands/references/cvs/index.html" class="nav-list-link">cvs</a></li><li class="nav-list-item"><a href="../../commands/references/sin/index.html" class="nav-list-link">sin</a></li><li class="nav-list-item"><a href="../../commands/references/cos/index.html" class="nav-list-link">cos</a></li><li class="nav-list-item"><a href="../../commands/references/currentlinejoin/index.html" class="nav-list-link">currentlinejoin</a></li><li class="nav-list-item"><a href="../../commands/references/cvn/index.html" class="nav-list-link">cvn</a></li><li class="nav-list-item"><a href="../../commands/references/atan/index.html" class="nav-list-link">atan</a></li><li class="nav-list-item"><a href="../../commands/references/currentmiterlimit/index.html" class="nav-list-link">currentmiterlimit</a></li><li class="nav-list-item"><a href="../../commands/references/cvi/index.html" class="nav-list-link">cvi</a></li><li class="nav-list-item"><a href="../../commands/references/bitshift/index.html" class="nav-list-link">bitshift</a></li><li class="nav-list-item"><a href="../../commands/references/currentgray/index.html" class="nav-list-link">currentgray</a></li><li class="nav-list-item"><a href="../../commands/references/cvr/index.html" class="nav-list-link">cvr</a></li><li class="nav-list-item"><a href="../../commands/references/currentrgbcolor/index.html" class="nav-list-link">currentrgbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/cvlit/index.html" class="nav-list-link">cvlit</a></li><li class="nav-list-item"><a href="../../commands/references/rand/index.html" class="nav-list-link">rand</a></li><li class="nav-list-item"><a href="../../commands/references/currentcmykcolor/index.html" class="nav-list-link">currentcmykcolor</a></li><li class="nav-list-item"><a href="../../commands/references/cvx/index.html" class="nav-list-link">cvx</a></li><li class="nav-list-item"><a href="../../commands/references/srand/index.html" class="nav-list-link">srand</a></li><li class="nav-list-item"><a href="../../commands/references/currenthsbcolor/index.html" class="nav-list-link">currenthsbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/rrand/index.html" class="nav-list-link">rrand</a></li><li class="nav-list-item"><a href="../../commands/references/type/index.html" class="nav-list-link">type</a></li><li class="nav-list-item"><a href="../../commands/references/xcheck/index.html" class="nav-list-link">xcheck</a></li><li class="nav-list-item"><a href="../../commands/references/rcheck/index.html" class="nav-list-link">rcheck</a></li><li class="nav-list-item"><a href="../../commands/references/wcheck/index.html" class="nav-list-link">wcheck</a></li><li class="nav-list-item"><a href="../../commands/references/currentglobal/index.html" class="nav-list-link">currentglobal</a></li><li class="nav-list-item"><a href="../../commands/references/currentpagedevice/index.html" class="nav-list-link">currentpagedevice</a></li><li class="nav-list-item"><a href="../../commands/references/filter/index.html" class="nav-list-link">filter</a></li><li class="nav-list-item"><a href="../../commands/references/makepattern/index.html" class="nav-list-link">makepattern</a></li><li class="nav-list-item"><a href="../../commands/references/setblackgeneration/index.html" class="nav-list-link">setblackgeneration</a></li><li class="nav-list-item"><a href="../../commands/references/setcolor/index.html" class="nav-list-link">setcolor</a></li><li class="nav-list-item"><a href="../../commands/references/setcolorspace/index.html" class="nav-list-link">setcolorspace</a></li><li class="nav-list-item"><a href="../../commands/references/setglobal/index.html" class="nav-list-link">setglobal</a></li><li class="nav-list-item"><a href="../../commands/references/sethalftone/index.html" class="nav-list-link">sethalftone</a></li><li class="nav-list-item"><a href="../../commands/references/setpacking/index.html" class="nav-list-link">setpacking</a></li><li class="nav-list-item"><a href="../../commands/references/setpagedevice/index.html" class="nav-list-link">setpagedevice</a></li><li class="nav-list-item"><a href="../../commands/references/setpattern/index.html" class="nav-list-link">setpattern</a></li><li class="nav-list-item"><a href="../../commands/references/setsmoothness/index.html" class="nav-list-link">setsmoothness</a></li><li class="nav-list-item"><a href="../../commands/references/setundercolorremoval/index.html" class="nav-list-link">setundercolorremoval</a></li><li class="nav-list-item"><a href="../../commands/references/shfill/index.html" class="nav-list-link">shfill</a></li></ul></li><li class="nav-list-item"><a href="../../commands/color/index.html" class="nav-list-link">Color</a></li><li class="nav-list-item"><a href="../../commands/transformations/index.html" class="nav-list-link">Coordinate Transformations</a></li><li class="nav-list-item"><a href="../../commands/device-output/index.html" class="nav-list-link">Device Output</a></li><li class="nav-list-item"><a href="../../commands/error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../../commands/file-io/index.html" class="nav-list-link">File Io</a></li><li class="nav-list-item"><a href="../../commands/image/index.html" class="nav-list-link">Image</a></li><li class="nav-list-item"><a href="../../commands/resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Practical Examples submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../examples/index.html" class="nav-list-link">Practical Examples</a><ul class="nav-list"><li class="nav-list-item"><a href="../../examples/hello-world/index.html" class="nav-list-link">Hello World</a></li><li class="nav-list-item"><a href="../../examples/drawing-shapes/index.html" class="nav-list-link">Drawing Shapes</a></li><li class="nav-list-item"><a href="../../examples/text-layout/index.html" class="nav-list-link">Text Layout</a></li><li class="nav-list-item"><a href="../../examples/color-gradients/index.html" class="nav-list-link">Color Gradients</a></li><li class="nav-list-item"><a href="../../examples/image-manipulation/index.html" class="nav-list-link">Image Manipulation</a></li><li class="nav-list-item"><a href="../../examples/pdf-generation/index.html" class="nav-list-link">PDF Generation</a></li></ul></li><li class="nav-list-item"><a href="../../glossary/index.html" class="nav-list-link">Glossary</a></li></ul>
+  
+</nav>
+
+
+<div class="d-md-block d-none site-footer">
+  
+  
+    This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+  
+  </div>
+</header>
+
+  
+  <div class="main" id="top">
+    <div id="main-header" class="main-header">
+  
+    
+
+<div class="search" role="search">
+  <div class="search-input-wrap">
+    <input type="text" id="search-input" class="search-input" tabindex="0" placeholder="Search Claricle PostScript Language Guide" autocomplete="off">
+    <label for="search-input" class="search-label">
+      <span class="sr-only">Search Claricle PostScript Language Guide</span>
+      <svg viewBox="0 0 24 24" class="search-icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+    </label>
+  </div>
+  <div id="search-results" class="search-results"></div>
+</div>
+
+  
+  
+  
+    <nav aria-label="Auxiliary" class="aux-nav">
+  <ul class="aux-nav-list">
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Source
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide/issues" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Report Issues
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://www.adobe.com/jp/print/postscript/pdfs/PLRM.pdf" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Adobe PostScript Language Reference Manual
+        </a>
+      </li>
+    
+  </ul>
+</nav>
+
+  
+</div>
+
+    <div class="main-content-wrap">
+      <nav aria-label="Breadcrumb" class="breadcrumb-nav">
+  <ol class="breadcrumb-nav-list">
+    <li class="breadcrumb-nav-list-item"><a href="../index.html">Language Syntax</a></li>
+    <li class="breadcrumb-nav-list-item"><span>Strings</span></li>
+  </ol>
+</nav>
+
+
+      <div id="main-content" class="main-content">
+        <main>
+          
+            <div id="toc" class="toc">
+<div id="toctitle">Table of Contents</div>
+<ul class="sectlevel1">
+<li><a href="index.html#strings">1. Strings</a>
+<ul class="sectlevel2">
+<li><a href="index.html#overview">1.1. Overview</a></li>
+<li><a href="index.html#string-types">1.2. String Types</a>
+<ul class="sectlevel3">
+<li><a href="index.html#ascii-strings">1.2.1. ASCII Strings</a></li>
+<li><a href="index.html#hexadecimal-strings">1.2.2. Hexadecimal Strings</a></li>
+<li><a href="index.html#string-type-comparison">1.2.3. String Type Comparison</a></li>
+</ul>
+</li>
+<li><a href="index.html#ascii-string-syntax">1.3. ASCII String Syntax</a>
+<ul class="sectlevel3">
+<li><a href="index.html#basic-characters">1.3.1. Basic Characters</a></li>
+<li><a href="index.html#escape-sequences">1.3.2. Escape Sequences</a></li>
+<li><a href="index.html#balanced-parentheses">1.3.3. Balanced Parentheses</a></li>
+<li><a href="index.html#newlines-in-strings">1.3.4. Newlines in Strings</a></li>
+</ul>
+</li>
+<li><a href="index.html#hexadecimal-string-syntax">1.4. Hexadecimal String Syntax</a>
+<ul class="sectlevel3">
+<li><a href="index.html#hex-digit-pairs">1.4.1. Hex Digit Pairs</a></li>
+<li><a href="index.html#whitespace-handling">1.4.2. Whitespace Handling</a></li>
+<li><a href="index.html#odd-length-hex-strings">1.4.3. Odd-Length Hex Strings</a></li>
+<li><a href="index.html#binary-data">1.4.4. Binary Data</a></li>
+</ul>
+</li>
+<li><a href="index.html#string-operations">1.5. String Operations</a>
+<ul class="sectlevel3">
+<li><a href="index.html#accessing-elements">1.5.1. Accessing Elements</a></li>
+<li><a href="index.html#string-creation">1.5.2. String Creation</a></li>
+</ul>
+</li>
+<li><a href="index.html#string-manipulation-patterns">1.6. String Manipulation Patterns</a>
+<ul class="sectlevel3">
+<li><a href="index.html#string-concatenation">1.6.1. String Concatenation</a></li>
+<li><a href="index.html#string-copying">1.6.2. String Copying</a></li>
+<li><a href="index.html#character-replacement">1.6.3. Character Replacement</a></li>
+<li><a href="index.html#string-trimming">1.6.4. String Trimming</a></li>
+</ul>
+</li>
+<li><a href="index.html#string-searching">1.7. String Searching</a>
+<ul class="sectlevel3">
+<li><a href="index.html#anchorsearch-operator">1.7.1. anchorsearch Operator</a></li>
+<li><a href="index.html#search-operator">1.7.2. search Operator</a></li>
+</ul>
+</li>
+<li><a href="index.html#string-conversion">1.8. String Conversion</a>
+<ul class="sectlevel3">
+<li><a href="index.html#numeric-to-string">1.8.1. Numeric to String</a></li>
+<li><a href="index.html#string-to-numeric">1.8.2. String to Numeric</a></li>
+<li><a href="index.html#name-conversion">1.8.3. Name Conversion</a></li>
+</ul>
+</li>
+<li><a href="index.html#string-encoding">1.9. String Encoding</a>
+<ul class="sectlevel3">
+<li><a href="index.html#ascii-encoding">1.9.1. ASCII Encoding</a></li>
+<li><a href="index.html#extended-ascii">1.9.2. Extended ASCII</a></li>
+<li><a href="index.html#utf-8-considerations">1.9.3. UTF-8 Considerations</a></li>
+</ul>
+</li>
+<li><a href="index.html#string-performance">1.10. String Performance</a>
+<ul class="sectlevel3">
+<li><a href="index.html#string-allocation">1.10.1. String Allocation</a></li>
+<li><a href="index.html#in-place-modification">1.10.2. In-Place Modification</a></li>
+</ul>
+</li>
+<li><a href="index.html#string-best-practices">1.11. String Best Practices</a>
+<ul class="sectlevel3">
+<li><a href="index.html#choose-appropriate-representation">1.11.1. Choose Appropriate Representation</a></li>
+<li><a href="index.html#validate-string-operations">1.11.2. Validate String Operations</a></li>
+<li><a href="index.html#document-string-format">1.11.3. Document String Format</a></li>
+</ul>
+</li>
+<li><a href="index.html#common-string-patterns">1.12. Common String Patterns</a>
+<ul class="sectlevel3">
+<li><a href="index.html#string-builder">1.12.1. String Builder</a></li>
+<li><a href="index.html#string-tokenization">1.12.2. String Tokenization</a></li>
+<li><a href="index.html#case-conversion">1.12.3. Case Conversion</a></li>
+</ul>
+</li>
+<li><a href="index.html#common-pitfalls">1.13. Common Pitfalls</a>
+<ul class="sectlevel3">
+<li><a href="index.html#string-mutability">1.13.1. String Mutability</a></li>
+<li><a href="index.html#index-out-of-bounds">1.13.2. Index Out of Bounds</a></li>
+<li><a href="index.html#string-vs-name-confusion">1.13.3. String vs Name Confusion</a></li>
+<li><a href="index.html#octal-escape-pitfalls">1.13.4. Octal Escape Pitfalls</a></li>
+</ul>
+</li>
+<li><a href="index.html#advanced-string-techniques">1.14. Advanced String Techniques</a>
+<ul class="sectlevel3">
+<li><a href="index.html#string-hashing">1.14.1. String Hashing</a></li>
+<li><a href="index.html#string-interpolation">1.14.2. String Interpolation</a></li>
+<li><a href="index.html#string-comparison">1.14.3. String Comparison</a></li>
+</ul>
+</li>
+<li><a href="index.html#see-also">1.15. See Also</a></li>
+</ul>
+</li>
+</ul>
+</div>
+<div class="sect1">
+<h2 id="strings">
+  
+  
+    <a href="index.html#strings" class="anchor-heading" aria-labelledby="strings"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#strings"></a>1. Strings
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="paragraph">
+<p>Strings are sequences of 8-bit bytes used to represent text and binary data in PostScript. They are versatile composite objects that support both character data and arbitrary binary content.</p>
+</div>
+<div class="sect2">
+<h3 id="overview">
+  
+  
+    <a href="index.html#overview" class="anchor-heading" aria-labelledby="overview"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#overview"></a>1.1. Overview
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>PostScript strings are mutable byte sequences with indexed access. Unlike some languages where strings are immutable, PostScript strings can be modified in place. Strings serve dual purposes: representing text for display and storing binary data for images and other purposes.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="string-types">
+  
+  
+    <a href="index.html#string-types" class="anchor-heading" aria-labelledby="string-types"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#string-types"></a>1.2. String Types
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>PostScript supports two string notations: ASCII strings and hexadecimal strings.</p>
+</div>
+<div class="sect3">
+<h4 id="ascii-strings">
+  
+  
+    <a href="index.html#ascii-strings" class="anchor-heading" aria-labelledby="ascii-strings"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#ascii-strings"></a>1.2.1. ASCII Strings
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>ASCII strings are enclosed in parentheses <code>(</code> and <code>)</code>:</p>
+</div>
+<div class="listingblock">
+<div class="title">ASCII string syntax</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="s">(Hello, World!)</span>             <span class="c1">% Simple text</span>
+<span class="s">(Line 1</span><span class="se">\n</span><span class="s">Line 2)</span>           <span class="c1">% With newline</span>
+<span class="s">()</span>                         <span class="c1">% Empty string</span>
+<span class="s">(Text with (nested) parens)</span> <span class="c1">% Balanced parentheses</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="hexadecimal-strings">
+  
+  
+    <a href="index.html#hexadecimal-strings" class="anchor-heading" aria-labelledby="hexadecimal-strings"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#hexadecimal-strings"></a>1.2.2. Hexadecimal Strings
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Hexadecimal strings are enclosed in angle brackets <code>&lt;</code> and <code>&gt;</code>:</p>
+</div>
+<div class="listingblock">
+<div class="title">Hexadecimal string syntax</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="p">&lt;</span><span class="nf">48656C6C6F</span><span class="p">&gt;</span>               <span class="c1">% "Hello" in hex</span>
+<span class="p">&lt;&gt;</span>                         <span class="c1">% Empty string</span>
+<span class="p">&lt;</span><span class="mf">41</span> <span class="mf">42</span> <span class="mf">43</span><span class="p">&gt;</span>                 <span class="c1">% "ABC" (whitespace ignored)</span>
+<span class="p">&lt;</span><span class="mf">416</span><span class="p">&gt;</span>                      <span class="c1">% "A`" (odd digits padded with 0)</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="string-type-comparison">
+  
+  
+    <a href="index.html#string-type-comparison" class="anchor-heading" aria-labelledby="string-type-comparison"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#string-type-comparison"></a>1.2.3. String Type Comparison
+  
+  
+</h4>
+    
+<div class="table-wrapper"><table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 25%;">
+<col style="width: 25%;">
+<col style="width: 25%;">
+<col style="width: 25%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Aspect</th>
+<th class="tableblock halign-left valign-top">ASCII String</th>
+<th class="tableblock halign-left valign-top">Hex String</th>
+<th class="tableblock halign-left valign-top">Result</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Syntax</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>(&#8230;&#8203;)</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>&lt;&#8230;&#8203;&gt;</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Both create stringtype</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Content</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Characters</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Hex digits</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Same internal format</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Escapes</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Supported</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Not needed</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Both can represent any byte</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Readability</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Text-friendly</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Binary-friendly</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Use case dependent</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Type</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">/stringtype</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">/stringtype</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Identical type</p></td>
+</tr>
+</tbody>
+</table></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="ascii-string-syntax">
+  
+  
+    <a href="index.html#ascii-string-syntax" class="anchor-heading" aria-labelledby="ascii-string-syntax"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#ascii-string-syntax"></a>1.3. ASCII String Syntax
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="basic-characters">
+  
+  
+    <a href="index.html#basic-characters" class="anchor-heading" aria-labelledby="basic-characters"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#basic-characters"></a>1.3.1. Basic Characters
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Most characters can appear literally in ASCII strings:</p>
+</div>
+<div class="listingblock">
+<div class="title">Literal characters</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="s">(ABC)</span>                      <span class="c1">% Letters</span>
+<span class="s">(123)</span>                      <span class="c1">% Digits</span>
+<span class="s">(Hello, World!)</span>           <span class="c1">% Punctuation</span>
+<span class="s">(Symbols: !@#$%^&amp;*)</span>       <span class="c1">% Special characters</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="escape-sequences">
+  
+  
+    <a href="index.html#escape-sequences" class="anchor-heading" aria-labelledby="escape-sequences"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#escape-sequences"></a>1.3.2. Escape Sequences
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Special characters require escape sequences:</p>
+</div>
+<div class="table-wrapper"><table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 16.6666%;">
+<col style="width: 33.3333%;">
+<col style="width: 50.0001%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Sequence</th>
+<th class="tableblock halign-left valign-top">Name</th>
+<th class="tableblock halign-left valign-top">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>\n</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Newline</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Line feed (ASCII 10)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>\r</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Return</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Carriage return (ASCII 13)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>\t</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Tab</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Horizontal tab (ASCII 9)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>\b</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Backspace</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Backspace (ASCII 8)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>\f</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Form feed</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Form feed (ASCII 12)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>\\</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Backslash</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Literal backslash</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>\(</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Left paren</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Literal left parenthesis</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>\)</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Right paren</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Literal right parenthesis</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>\ddd</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Octal</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Byte with octal value (1-3 digits)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>\&lt;newline&gt;</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Continue</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Line continuation (ignored)</p></td>
+</tr>
+</tbody>
+</table></div>
+<div class="listingblock">
+<div class="title">Escape sequence examples</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Control characters</span>
+<span class="s">(Line1</span><span class="se">\n</span><span class="s">Line2)</span>             <span class="c1">% Two lines</span>
+<span class="s">(Tab</span><span class="se">\t</span><span class="s">here)</span>                <span class="c1">% Tab-separated</span>
+<span class="s">(Ring</span><span class="se">\b\b\b</span><span class="s">)</span>               <span class="c1">% Backspace</span>
+
+<span class="c1">% Special characters</span>
+<span class="s">(Backslash: </span><span class="se">\\</span><span class="s">)</span>            <span class="c1">% Single backslash</span>
+<span class="s">(Parens: </span><span class="se">\(\)</span><span class="s">)</span>             <span class="c1">% Literal parentheses</span>
+
+<span class="c1">% Octal codes</span>
+<span class="s">(</span><span class="se">\101\102\103</span><span class="s">)</span>             <span class="c1">% ABC</span>
+<span class="s">(</span><span class="se">\000\377</span><span class="s">)</span>                 <span class="c1">% NULL and 255</span>
+
+<span class="c1">% Line continuation</span>
+<span class="s">(Long string </span><span class="se">\</span><span class="err">
+co</span><span class="se">n</span><span class="s">tinues here)</span>            <span class="c1">% Backslash-newline ignored</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="balanced-parentheses">
+  
+  
+    <a href="index.html#balanced-parentheses" class="anchor-heading" aria-labelledby="balanced-parentheses"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#balanced-parentheses"></a>1.3.3. Balanced Parentheses
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>ASCII strings can contain balanced parentheses without escaping:</p>
+</div>
+<div class="listingblock">
+<div class="title">Nested parentheses</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="s">(This (has) nested (parentheses))</span>      <span class="c1">% OK - balanced</span>
+<span class="s">(Multiple ((nested)) levels)</span>           <span class="c1">% OK - balanced</span>
+<span class="s">(Unbalanced </span><span class="se">\)</span><span class="s"> needs escape)</span>          <span class="c1">% Must escape if unbalanced</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="newlines-in-strings">
+  
+  
+    <a href="index.html#newlines-in-strings" class="anchor-heading" aria-labelledby="newlines-in-strings"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#newlines-in-strings"></a>1.3.4. Newlines in Strings
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Literal newlines can appear in ASCII strings:</p>
+</div>
+<div class="listingblock">
+<div class="title">Multi-line strings</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="s">(This is line one
+and this is line two)</span>
+
+<span class="c1">% Equivalent to:</span>
+<span class="s">(This is line one</span><span class="se">\n</span><span class="s">and this is line two)</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="hexadecimal-string-syntax">
+  
+  
+    <a href="index.html#hexadecimal-string-syntax" class="anchor-heading" aria-labelledby="hexadecimal-string-syntax"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#hexadecimal-string-syntax"></a>1.4. Hexadecimal String Syntax
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="hex-digit-pairs">
+  
+  
+    <a href="index.html#hex-digit-pairs" class="anchor-heading" aria-labelledby="hex-digit-pairs"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#hex-digit-pairs"></a>1.4.1. Hex Digit Pairs
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Each pair of hex digits represents one byte:</p>
+</div>
+<div class="listingblock">
+<div class="title">Hex string structure</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="p">&lt;</span><span class="mf">48</span><span class="p">&gt;</span>                       <span class="c1">% Single byte: 72 (ASCII 'H')</span>
+<span class="p">&lt;</span><span class="mf">4142</span><span class="p">&gt;</span>                     <span class="c1">% Two bytes: "AB"</span>
+<span class="p">&lt;</span><span class="nf">48656C6C6F</span><span class="p">&gt;</span>              <span class="c1">% Five bytes: "Hello"</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="whitespace-handling">
+  
+  
+    <a href="index.html#whitespace-handling" class="anchor-heading" aria-labelledby="whitespace-handling"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#whitespace-handling"></a>1.4.2. Whitespace Handling
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Whitespace is ignored in hex strings:</p>
+</div>
+<div class="listingblock">
+<div class="title">Whitespace in hex strings</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% These are equivalent:</span>
+<i class="conum" data-value="414243"></i><b>(414243)</b>
+<span class="p">&lt;</span><span class="mf">41</span> <span class="mf">42</span> <span class="mf">43</span><span class="p">&gt;</span>
+<span class="p">&lt;</span><span class="mf">41</span>
+ <span class="mf">42</span>
+ <span class="mf">43</span><span class="p">&gt;</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="odd-length-hex-strings">
+  
+  
+    <a href="index.html#odd-length-hex-strings" class="anchor-heading" aria-labelledby="odd-length-hex-strings"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#odd-length-hex-strings"></a>1.4.3. Odd-Length Hex Strings
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Strings with odd number of hex digits are padded with 0:</p>
+</div>
+<div class="listingblock">
+<div class="title">Odd-length handling</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="p">&lt;</span><span class="mf">4</span><span class="p">&gt;</span>                        <span class="c1">% Becomes &lt;40&gt; (64 decimal)</span>
+<span class="p">&lt;</span><span class="mf">41</span> <span class="mf">6</span><span class="p">&gt;</span>                     <span class="c1">% Becomes &lt;41 60&gt; ("A`")</span>
+<span class="p">&lt;</span><span class="mf">123</span><span class="p">&gt;</span>                      <span class="c1">% Becomes &lt;12 30&gt;</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="binary-data">
+  
+  
+    <a href="index.html#binary-data" class="anchor-heading" aria-labelledby="binary-data"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#binary-data"></a>1.4.4. Binary Data
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Hex strings are ideal for binary data:</p>
+</div>
+<div class="listingblock">
+<div class="title">Binary data representation</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Image data</span>
+<span class="p">&lt;</span>
+  <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span>
+  <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span>
+  <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span>
+<span class="p">&gt;</span>
+
+<span class="c1">% Encrypted data</span>
+<span class="p">&lt;</span><span class="nf">9A3B7C4D1E2F</span><span class="p">&gt;</span>
+
+<span class="c1">% Byte sequences</span>
+<span class="p">&lt;</span><span class="mf">00</span> <span class="mf">01</span> <span class="mf">02</span> <span class="mf">03</span> <span class="mf">04</span> <span class="mf">05</span><span class="p">&gt;</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="string-operations">
+  
+  
+    <a href="index.html#string-operations" class="anchor-heading" aria-labelledby="string-operations"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#string-operations"></a>1.5. String Operations
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="accessing-elements">
+  
+  
+    <a href="index.html#accessing-elements" class="anchor-heading" aria-labelledby="accessing-elements"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#accessing-elements"></a>1.5.1. Accessing Elements
+  
+  
+</h4>
+    
+<div class="table-wrapper"><table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 20%;">
+<col style="width: 40%;">
+<col style="width: 40%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Operator</th>
+<th class="tableblock halign-left valign-top">Stack Effect</th>
+<th class="tableblock halign-left valign-top">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>get</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>string index → int</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Get byte at index</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>put</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>string index int → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Set byte at index</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>getinterval</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>string index count → substring</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Extract substring</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>putinterval</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>string1 index string2 → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Replace substring</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>length</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>string → int</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Get string length</p></td>
+</tr>
+</tbody>
+</table></div>
+<div class="listingblock">
+<div class="title">Element access examples</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% get - returns byte value (integer)</span>
+<span class="s">(ABC)</span> <span class="mf">0</span> <span class="nb">get</span>                <span class="c1">% Returns 65 (ASCII 'A')</span>
+<span class="s">(ABC)</span> <span class="mf">1</span> <span class="nb">get</span>                <span class="c1">% Returns 66 (ASCII 'B')</span>
+
+<span class="c1">% put - modifies byte</span>
+<span class="s">(ABC)</span> <span class="nb">dup</span> <span class="mf">0</span> <span class="mf">88</span> <span class="nb">put</span>         <span class="c1">% Changes to (XBC)</span>
+
+<span class="c1">% getinterval - substring</span>
+<span class="s">(Hello, World!)</span> <span class="mf">0</span> <span class="mf">5</span> <span class="nb">getinterval</span>    <span class="c1">% Returns (Hello)</span>
+<span class="s">(Hello, World!)</span> <span class="mf">7</span> <span class="mf">5</span> <span class="nb">getinterval</span>    <span class="c1">% Returns (World)</span>
+
+<span class="c1">% putinterval - replace part</span>
+<span class="s">(Hello, World!)</span> <span class="nb">dup</span> <span class="mf">7</span> <span class="s">(Moon)</span> <span class="nf">putinterval</span>
+<span class="c1">% Result: (Hello, Moon!)</span>
+
+<span class="c1">% length - byte count</span>
+<span class="s">(Hello)</span> <span class="nb">length</span>             <span class="c1">% Returns 5</span>
+<span class="p">&lt;</span><span class="mf">4142</span><span class="p">&gt;</span> <span class="nb">length</span>              <span class="c1">% Returns 2</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="string-creation">
+  
+  
+    <a href="index.html#string-creation" class="anchor-heading" aria-labelledby="string-creation"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#string-creation"></a>1.5.2. String Creation
+  
+  
+</h4>
+    
+<div class="table-wrapper"><table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 20%;">
+<col style="width: 40%;">
+<col style="width: 40%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Operator</th>
+<th class="tableblock halign-left valign-top">Stack Effect</th>
+<th class="tableblock halign-left valign-top">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>string</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>int → string</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Create string of length</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>cvs</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>any string → substring</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Convert to string</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>anchorsearch</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>string seek → post match true | string false</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Search from start</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>search</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>string seek → post match pre true | string false</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Search anywhere</p></td>
+</tr>
+</tbody>
+</table></div>
+<div class="listingblock">
+<div class="title">String creation examples</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Create empty string</span>
+<span class="mf">10</span> <span class="nf">string</span>                  <span class="c1">% 10-byte string (uninitialized)</span>
+
+<span class="c1">% Convert to string</span>
+<span class="mf">42</span> <span class="mf">10</span> <span class="nf">string</span> <span class="nb">cvs</span>           <span class="c1">% Returns (42)</span>
+<span class="nv">/name</span> <span class="mf">10</span> <span class="nf">string</span> <span class="nb">cvs</span>        <span class="c1">% Returns (name)</span>
+<span class="mf">3.14</span> <span class="mf">10</span> <span class="nf">string</span> <span class="nb">cvs</span>         <span class="c1">% Returns (3.14)</span>
+
+<span class="c1">% String operations</span>
+<span class="s">(Hello, World!)</span> <span class="s">(World)</span> <span class="nf">search</span> <span class="p">{</span>
+    <span class="c1">% Found: returns (!) (World) (Hello, )</span>
+    <span class="nb">pop</span> <span class="nb">pop</span> <span class="nb">pop</span>
+<span class="p">}</span> <span class="err">if</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="string-manipulation-patterns">
+  
+  
+    <a href="index.html#string-manipulation-patterns" class="anchor-heading" aria-labelledby="string-manipulation-patterns"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#string-manipulation-patterns"></a>1.6. String Manipulation Patterns
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="string-concatenation">
+  
+  
+    <a href="index.html#string-concatenation" class="anchor-heading" aria-labelledby="string-concatenation"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#string-concatenation"></a>1.6.1. String Concatenation
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Joining strings</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/Concat</span> <span class="p">{</span>
+    <span class="c1">% in: string1 string2</span>
+    <span class="c1">% out: combined-string</span>
+
+    <span class="mf">2</span> <span class="nb">copy</span> <span class="nb">length</span> <span class="nb">exch</span> <span class="nb">length</span> <span class="nb">add</span> <span class="nf">string</span>
+    <span class="nb">dup</span> <span class="mf">0</span> <span class="mf">4</span> <span class="nb">index</span> <span class="nf">putinterval</span>
+    <span class="nb">dup</span> <span class="mf">3</span> <span class="nb">index</span> <span class="nb">length</span> <span class="mf">3</span> <span class="nb">index</span> <span class="nf">putinterval</span>
+    <span class="mf">3</span> <span class="mf">1</span> <span class="nb">roll</span> <span class="nb">pop</span> <span class="nb">pop</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="s">(Hello, )</span> <span class="s">(World!)</span> <span class="nf">Concat</span>  <span class="c1">% Returns (Hello, World!)</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="string-copying">
+  
+  
+    <a href="index.html#string-copying" class="anchor-heading" aria-labelledby="string-copying"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#string-copying"></a>1.6.2. String Copying
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Duplicating strings</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/StringCopy</span> <span class="p">{</span>
+    <span class="c1">% in: string</span>
+    <span class="c1">% out: copy</span>
+
+    <span class="nb">dup</span> <span class="nb">length</span> <span class="nf">string</span>
+    <span class="nb">dup</span> <span class="mf">0</span> <span class="mf">3</span> <span class="nb">index</span> <span class="nf">putinterval</span>
+    <span class="nb">exch</span> <span class="nb">pop</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="s">(Original)</span> <span class="nf">StringCopy</span>      <span class="c1">% Independent copy</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="character-replacement">
+  
+  
+    <a href="index.html#character-replacement" class="anchor-heading" aria-labelledby="character-replacement"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#character-replacement"></a>1.6.3. Character Replacement
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Replace characters</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/ReplaceChar</span> <span class="p">{</span>
+    <span class="c1">% in: string old-char new-char</span>
+    <span class="c1">% out: modified-string (in-place)</span>
+
+    <span class="mf">3</span> <span class="mf">-1</span> <span class="nb">roll</span> <span class="nb">dup</span> <span class="nb">length</span> <span class="mf">0</span> <span class="nb">exch</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+        <span class="mf">2</span> <span class="nb">index</span> <span class="mf">1</span> <span class="nb">index</span> <span class="nb">get</span>    <span class="c1">% Get character</span>
+        <span class="mf">4</span> <span class="nb">index</span> <span class="kr">eq</span> <span class="p">{</span>           <span class="c1">% If matches old</span>
+            <span class="mf">2</span> <span class="nb">index</span> <span class="mf">1</span> <span class="nb">index</span> <span class="mf">3</span> <span class="nb">index</span> <span class="nb">put</span>
+        <span class="p">}</span> <span class="kr">if</span>
+        <span class="nb">pop</span>
+    <span class="p">}</span> <span class="kr">for</span>
+    <span class="nb">pop</span> <span class="nb">pop</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="s">(Hello)</span> <span class="s">(l)</span> <span class="mf">0</span> <span class="nb">get</span> <span class="s">(L)</span> <span class="mf">0</span> <span class="nb">get</span> <span class="nf">ReplaceChar</span>
+<span class="c1">% Returns (HeLLo)</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="string-trimming">
+  
+  
+    <a href="index.html#string-trimming" class="anchor-heading" aria-labelledby="string-trimming"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#string-trimming"></a>1.6.4. String Trimming
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Remove whitespace</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/TrimLeft</span> <span class="p">{</span>
+    <span class="c1">% in: string</span>
+    <span class="c1">% out: trimmed-string</span>
+
+    <span class="nb">dup</span> <span class="mf">0</span> <span class="mf">1</span> <span class="mf">2</span> <span class="nb">index</span> <span class="nb">length</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+        <span class="mf">1</span> <span class="nb">index</span> <span class="nb">exch</span> <span class="nb">get</span>        <span class="c1">% Get character</span>
+        <span class="nb">dup</span> <span class="mf">32</span> <span class="kr">eq</span>              <span class="c1">% Space</span>
+        <span class="nb">exch</span> <span class="mf">9</span> <span class="kr">eq</span> <span class="kr">or</span>           <span class="c1">% Or tab</span>
+        <span class="kr">not</span> <span class="p">{</span> <span class="nb">exit</span> <span class="p">}</span> <span class="kr">if</span>
+        <span class="nb">pop</span>
+    <span class="p">}</span> <span class="kr">for</span>
+
+    <span class="c1">% Create substring from non-space position</span>
+    <span class="mf">1</span> <span class="nb">index</span> <span class="nb">length</span> <span class="mf">1</span> <span class="nb">index</span> <span class="nb">sub</span>
+    <span class="mf">2</span> <span class="nb">index</span> <span class="mf">3</span> <span class="mf">1</span> <span class="nb">roll</span> <span class="nb">getinterval</span>
+    <span class="nb">exch</span> <span class="nb">pop</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="s">(  Hello  )</span> <span class="nf">TrimLeft</span>       <span class="c1">% Returns (Hello  )</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="string-searching">
+  
+  
+    <a href="index.html#string-searching" class="anchor-heading" aria-labelledby="string-searching"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#string-searching"></a>1.7. String Searching
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="anchorsearch-operator">
+  
+  
+    <a href="index.html#anchorsearch-operator" class="anchor-heading" aria-labelledby="anchorsearch-operator"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#anchorsearch-operator"></a>1.7.1. anchorsearch Operator
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Searches from the beginning of a string:</p>
+</div>
+<div class="listingblock">
+<div class="title">Prefix matching</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Success case</span>
+<span class="s">(Hello, World!)</span> <span class="s">(Hello)</span> <span class="nf">anchorsearch</span> <span class="p">{</span>
+    <span class="c1">% Stack: (, World!) (Hello)</span>
+    <span class="nb">exch</span> <span class="nf">=only</span> <span class="s">( ... )</span> <span class="nb">print</span> <span class="nf">=</span>
+<span class="p">}</span> <span class="p">{</span>
+    <span class="s">(Not found)</span> <span class="nf">=</span>
+<span class="p">}</span> <span class="kr">ifelse</span>
+
+<span class="c1">% Failure case</span>
+<span class="s">(Hello, World!)</span> <span class="s">(World)</span> <span class="nf">anchorsearch</span> <span class="p">{</span>
+    <span class="c1">% Not executed</span>
+<span class="p">}</span> <span class="p">{</span>
+    <span class="s">(Not at start)</span> <span class="nf">=</span>
+<span class="p">}</span> <span class="err">ifelse</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="search-operator">
+  
+  
+    <a href="index.html#search-operator" class="anchor-heading" aria-labelledby="search-operator"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#search-operator"></a>1.7.2. search Operator
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Searches anywhere in a string:</p>
+</div>
+<div class="listingblock">
+<div class="title">General search</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Find substring</span>
+<span class="s">(The quick brown fox)</span> <span class="s">(quick)</span> <span class="nf">search</span> <span class="p">{</span>
+    <span class="c1">% Stack: ( brown fox) (quick) (The )</span>
+    <span class="s">(Found at position: )</span> <span class="nb">print</span>
+    <span class="nb">length</span> <span class="nf">=</span>
+<span class="p">}</span> <span class="p">{</span>
+    <span class="s">(Not found)</span> <span class="nf">=</span>
+<span class="p">}</span> <span class="kr">ifelse</span>
+
+<span class="c1">% Multiple occurrences</span>
+<span class="nv">/FindAll</span> <span class="p">{</span>
+    <span class="c1">% in: string pattern</span>
+    <span class="c1">% out: count</span>
+
+    <span class="mf">0</span> <span class="mf">3</span> <span class="mf">1</span> <span class="nb">roll</span>              <span class="c1">% counter</span>
+    <span class="p">{</span>
+        <span class="mf">2</span> <span class="nb">copy</span> <span class="nf">search</span> <span class="p">{</span>
+            <span class="c1">% Found one</span>
+            <span class="nb">pop</span> <span class="nb">pop</span>
+            <span class="nb">length</span> <span class="mf">0</span> <span class="nb">exch</span> <span class="nb">getinterval</span>
+            <span class="mf">3</span> <span class="mf">-1</span> <span class="nb">roll</span> <span class="mf">1</span> <span class="nb">add</span> <span class="mf">3</span> <span class="mf">1</span> <span class="nb">roll</span>
+        <span class="p">}</span> <span class="p">{</span>
+            <span class="nb">pop</span> <span class="nb">pop</span> <span class="nb">exit</span>
+        <span class="p">}</span> <span class="kr">ifelse</span>
+    <span class="p">}</span> <span class="nb">loop</span>
+    <span class="nb">exch</span> <span class="nb">pop</span> <span class="nb">exch</span> <span class="nb">pop</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="s">(aabbaabb)</span> <span class="s">(aa)</span> <span class="nf">FindAll</span>    <span class="c1">% Returns 2</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="string-conversion">
+  
+  
+    <a href="index.html#string-conversion" class="anchor-heading" aria-labelledby="string-conversion"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#string-conversion"></a>1.8. String Conversion
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="numeric-to-string">
+  
+  
+    <a href="index.html#numeric-to-string" class="anchor-heading" aria-labelledby="numeric-to-string"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#numeric-to-string"></a>1.8.1. Numeric to String
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Converting numbers</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Integer conversion</span>
+<span class="mf">42</span> <span class="mf">10</span> <span class="nf">string</span> <span class="nb">cvs</span>           <span class="c1">% (42)</span>
+<span class="mf">-17</span> <span class="mf">10</span> <span class="nf">string</span> <span class="nb">cvs</span>          <span class="c1">% (-17)</span>
+
+<span class="c1">% Real conversion</span>
+<span class="mf">3.14159</span> <span class="mf">20</span> <span class="nf">string</span> <span class="nb">cvs</span>      <span class="c1">% (3.14159)</span>
+<span class="mf">-2.5</span> <span class="mf">10</span> <span class="nf">string</span> <span class="nb">cvs</span>         <span class="c1">% (-2.5)</span>
+
+<span class="c1">% Radix representation</span>
+<span class="nf">16#FF</span> <span class="mf">10</span> <span class="nf">string</span> <span class="nb">cvs</span>        <span class="c1">% (255) - decimal output</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="string-to-numeric">
+  
+  
+    <a href="index.html#string-to-numeric" class="anchor-heading" aria-labelledby="string-to-numeric"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#string-to-numeric"></a>1.8.2. String to Numeric
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Parsing numbers</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Parse integer</span>
+<span class="s">(42)</span> <span class="nb">cvi</span>                   <span class="c1">% Returns 42</span>
+<span class="s">(-17)</span> <span class="nb">cvi</span>                  <span class="c1">% Returns -17</span>
+
+<span class="c1">% Parse real</span>
+<span class="s">(3.14)</span> <span class="nf">cvr</span>                 <span class="c1">% Returns 3.14</span>
+<span class="s">(-2.5)</span> <span class="nf">cvr</span>                 <span class="c1">% Returns -2.5</span>
+
+<span class="c1">% Using token</span>
+<span class="s">(42 3.14)</span> <span class="p">{</span> <span class="nf">token</span> <span class="p">}</span> <span class="nf">stopped</span> <span class="kr">not</span> <span class="p">{</span>
+    <span class="nb">pop</span>                    <span class="c1">% String remainder</span>
+    <span class="c1">% Stack now has: 42 3.14</span>
+<span class="p">}</span> <span class="err">if</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="name-conversion">
+  
+  
+    <a href="index.html#name-conversion" class="anchor-heading" aria-labelledby="name-conversion"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#name-conversion"></a>1.8.3. Name Conversion
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">String to name and back</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% String to name</span>
+<span class="s">(myname)</span> <span class="nf">cvn</span>               <span class="c1">% Returns /myname</span>
+
+<span class="c1">% Name to string</span>
+<span class="nv">/myname</span> <span class="mf">20</span> <span class="nf">string</span> <span class="nb">cvs</span>      <span class="c1">% Returns (myname)</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="string-encoding">
+  
+  
+    <a href="index.html#string-encoding" class="anchor-heading" aria-labelledby="string-encoding"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#string-encoding"></a>1.9. String Encoding
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="ascii-encoding">
+  
+  
+    <a href="index.html#ascii-encoding" class="anchor-heading" aria-labelledby="ascii-encoding"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#ascii-encoding"></a>1.9.1. ASCII Encoding
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Standard ASCII characters (0-127):</p>
+</div>
+<div class="listingblock">
+<div class="title">ASCII character set</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Printable ASCII (32-126)</span>
+<span class="s">(ABCDEFGHIJKLMNOPQRSTUVWXYZ)</span>
+<span class="s">(abcdefghijklmnopqrstuvwxyz)</span>
+<span class="s">(0123456789)</span>
+<span class="s">(!</span><span class="se">\</span><span class="err">"#$%&amp;'</span><span class="se">(</span><span class="s">)</span><span class="nf">*+,-.</span><span class="nv">/:;</span><span class="p">&lt;</span><span class="nf">=</span><span class="p">&gt;</span><span class="nf">?@</span><span class="p">[</span><span class="nf">\\</span><span class="p">]</span><span class="nf">^_`</span><span class="p">{</span><span class="nf">|</span><span class="p">}</span><span class="nf">~</span><span class="err">)</span>
+
+<span class="c1">% Control characters (0-31, 127)</span>
+<span class="p">&lt;</span><span class="mf">00</span> <span class="mf">01</span> <span class="mf">02</span> <span class="mf">03</span> <span class="mf">04</span> <span class="mf">05</span> <span class="mf">06</span> <span class="mf">07</span><span class="p">&gt;</span>  <span class="c1">% NUL SOH STX ETX EOT ENQ ACK BEL</span>
+<span class="p">&lt;</span><span class="mf">08</span> <span class="mf">09</span> <span class="nf">0A</span> <span class="nf">0B</span> <span class="nf">0C</span> <span class="nf">0D</span> <span class="nf">0E</span> <span class="nf">0F</span><span class="p">&gt;</span>  <span class="c1">% BS  HT  LF  VT  FF  CR  SO  SI</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="extended-ascii">
+  
+  
+    <a href="index.html#extended-ascii" class="anchor-heading" aria-labelledby="extended-ascii"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#extended-ascii"></a>1.9.2. Extended ASCII
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Bytes 128-255 represent extended characters:</p>
+</div>
+<div class="listingblock">
+<div class="title">Extended characters</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Latin-1 extended characters</span>
+<span class="p">&lt;</span><span class="nf">C0</span> <span class="nf">C1</span> <span class="nf">C2</span> <span class="nf">C3</span> <span class="nf">C4</span> <span class="nf">C5</span><span class="p">&gt;</span>        <span class="c1">% À Á Â Ã Ä Å</span>
+<span class="p">&lt;</span><span class="nf">E0</span> <span class="nf">E1</span> <span class="nf">E2</span> <span class="nf">E3</span> <span class="nf">E4</span> <span class="nf">E5</span><span class="p">&gt;</span>        <span class="c1">% à á â ã ä å</span>
+
+<span class="c1">% Symbol characters</span>
+<span class="p">&lt;</span><span class="nf">A9</span><span class="p">&gt;</span>                       <span class="c1">% © (copyright)</span>
+<span class="p">&lt;</span><span class="nf">AE</span><span class="p">&gt;</span>                       <span class="c1">% ® (registered)</span>
+<span class="p">&lt;</span><span class="nf">B0</span><span class="p">&gt;</span>                       <span class="c1">% ° (degree)</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="utf-8-considerations">
+  
+  
+    <a href="index.html#utf-8-considerations" class="anchor-heading" aria-labelledby="utf-8-considerations"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#utf-8-considerations"></a>1.9.3. UTF-8 Considerations
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>PostScript strings are byte sequences - UTF-8 requires multi-byte handling:</p>
+</div>
+<div class="listingblock">
+<div class="title">UTF-8 in PostScript</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% UTF-8 encoded string (manual)</span>
+<span class="p">&lt;</span>
+  <span class="mf">48</span> <span class="mf">65</span> <span class="nf">6C</span> <span class="nf">6C</span> <span class="nf">6F</span>          <span class="c1">% "Hello"</span>
+  <span class="mf">20</span>                       <span class="c1">% Space</span>
+  <span class="nf">E4</span> <span class="nf">B8</span> <span class="mf">96</span> <span class="nf">E7</span> <span class="mf">95</span> <span class="nf">8C</span>       <span class="c1">% "世界" (World in Chinese)</span>
+<span class="p">&gt;</span>
+
+<span class="c1">% Length is bytes, not characters</span>
+<span class="nb">dup</span> <span class="nb">length</span> <span class="nf">=</span>               <span class="c1">% 11 bytes (not 8 characters)</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="string-performance">
+  
+  
+    <a href="index.html#string-performance" class="anchor-heading" aria-labelledby="string-performance"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#string-performance"></a>1.10. String Performance
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="string-allocation">
+  
+  
+    <a href="index.html#string-allocation" class="anchor-heading" aria-labelledby="string-allocation"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#string-allocation"></a>1.10.1. String Allocation
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Pre-allocate for efficiency</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% SLOW - repeated concatenation</span>
+<span class="s">()</span>
+<span class="mf">1</span> <span class="mf">1</span> <span class="mf">100</span> <span class="p">{</span>
+    <span class="mf">10</span> <span class="nf">string</span> <span class="nb">cvs</span>
+    <span class="mf">2</span> <span class="nb">copy</span> <span class="nb">length</span> <span class="nb">exch</span> <span class="nb">length</span> <span class="nb">add</span> <span class="nf">string</span>
+    <span class="nb">dup</span> <span class="mf">0</span> <span class="mf">4</span> <span class="nb">index</span> <span class="nf">putinterval</span>
+    <span class="nb">dup</span> <span class="mf">3</span> <span class="nb">index</span> <span class="nb">length</span> <span class="mf">3</span> <span class="nb">index</span> <span class="nf">putinterval</span>
+    <span class="mf">3</span> <span class="mf">1</span> <span class="nb">roll</span> <span class="nb">pop</span> <span class="nb">pop</span>
+<span class="p">}</span> <span class="kr">for</span>
+
+<span class="c1">% FAST - pre-calculate size</span>
+<span class="mf">0</span> <span class="mf">1</span> <span class="mf">1</span> <span class="mf">100</span> <span class="p">{</span>
+    <span class="mf">10</span> <span class="nf">string</span> <span class="nb">cvs</span> <span class="nb">length</span> <span class="nb">add</span>
+<span class="p">}</span> <span class="kr">for</span>
+<span class="nf">string</span>
+<span class="c1">% ... then fill ...</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="in-place-modification">
+  
+  
+    <a href="index.html#in-place-modification" class="anchor-heading" aria-labelledby="in-place-modification"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#in-place-modification"></a>1.10.2. In-Place Modification
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Modify rather than copy</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% SLOW - creates new string</span>
+<span class="s">(HELLO)</span> <span class="nb">dup</span> <span class="nb">length</span> <span class="nf">string</span>
+<span class="mf">0</span> <span class="mf">1</span> <span class="mf">2</span> <span class="nb">index</span> <span class="nb">length</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+    <span class="c1">% Copy and modify</span>
+<span class="p">}</span> <span class="kr">for</span>
+
+<span class="c1">% FAST - modify in place</span>
+<span class="s">(HELLO)</span> <span class="mf">0</span> <span class="mf">1</span> <span class="mf">2</span> <span class="nb">index</span> <span class="nb">length</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+    <span class="mf">2</span> <span class="nb">copy</span> <span class="nb">get</span> <span class="mf">32</span> <span class="nb">add</span>
+    <span class="mf">2</span> <span class="nb">copy</span> <span class="mf">3</span> <span class="mf">1</span> <span class="nb">roll</span> <span class="nb">put</span>
+<span class="p">}</span> <span class="kr">for</span>
+<span class="c1">% Result: (hello)</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="string-best-practices">
+  
+  
+    <a href="index.html#string-best-practices" class="anchor-heading" aria-labelledby="string-best-practices"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#string-best-practices"></a>1.11. String Best Practices
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="choose-appropriate-representation">
+  
+  
+    <a href="index.html#choose-appropriate-representation" class="anchor-heading" aria-labelledby="choose-appropriate-representation"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#choose-appropriate-representation"></a>1.11.1. Choose Appropriate Representation
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">ASCII vs hex strings</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Use ASCII for text</span>
+<span class="s">(Hello, World!)</span>            <span class="c1">% GOOD - readable</span>
+
+<span class="c1">% Use hex for binary data</span>
+<span class="p">&lt;</span><span class="nf">89504E470D0A1A0A</span><span class="p">&gt;</span>        <span class="c1">% PNG signature</span>
+<span class="p">&lt;</span><span class="nf">FEFF</span><span class="p">&gt;</span>                     <span class="c1">% UTF-16 BOM</span>
+
+<span class="c1">% Use hex for control characters</span>
+<span class="p">&lt;</span><span class="mf">00</span> <span class="nf">1B</span> <span class="nf">7F</span><span class="p">&gt;</span>                 <span class="c1">% NUL ESC DEL</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="validate-string-operations">
+  
+  
+    <a href="index.html#validate-string-operations" class="anchor-heading" aria-labelledby="validate-string-operations"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#validate-string-operations"></a>1.11.2. Validate String Operations
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Bounds checking</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/SafeGet</span> <span class="p">{</span>
+    <span class="c1">% in: string index</span>
+    <span class="c1">% out: int or null</span>
+
+    <span class="mf">2</span> <span class="nb">copy</span> <span class="nb">length</span> <span class="kr">ge</span> <span class="p">{</span>
+        <span class="nb">pop</span> <span class="nb">pop</span> <span class="nf">null</span>
+    <span class="p">}</span> <span class="p">{</span>
+        <span class="nb">get</span>
+    <span class="p">}</span> <span class="kr">ifelse</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nv">/SafePut</span> <span class="p">{</span>
+    <span class="c1">% in: string index value</span>
+    <span class="c1">% out: success-bool</span>
+
+    <span class="mf">3</span> <span class="nb">index</span> <span class="mf">2</span> <span class="nb">index</span> <span class="nb">length</span> <span class="kr">ge</span> <span class="p">{</span>
+        <span class="nb">pop</span> <span class="nb">pop</span> <span class="nb">pop</span> <span class="kc">false</span>
+    <span class="p">}</span> <span class="p">{</span>
+        <span class="nb">put</span> <span class="kc">true</span>
+    <span class="p">}</span> <span class="kr">ifelse</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="document-string-format">
+  
+  
+    <a href="index.html#document-string-format" class="anchor-heading" aria-labelledby="document-string-format"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#document-string-format"></a>1.11.3. Document String Format
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Clear documentation</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% GOOD - documented format</span>
+<span class="nv">/ParseRecord</span> <span class="p">{</span>
+    <span class="c1">% in: string (format: "NAME:AGE:CITY")</span>
+    <span class="c1">% out: name age city</span>
+    <span class="c1">% ...</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% POOR - unclear format</span>
+<span class="nv">/ParseRecord</span> <span class="p">{</span>
+    <span class="c1">% in: string</span>
+    <span class="c1">% ...</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="common-string-patterns">
+  
+  
+    <a href="index.html#common-string-patterns" class="anchor-heading" aria-labelledby="common-string-patterns"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#common-string-patterns"></a>1.12. Common String Patterns
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="string-builder">
+  
+  
+    <a href="index.html#string-builder" class="anchor-heading" aria-labelledby="string-builder"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#string-builder"></a>1.12.1. String Builder
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Accumulating string content</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/StringBuilder</span> <span class="p">{</span>
+    <span class="c1">% Create builder</span>
+    <span class="p">&lt;&lt;</span>
+        <span class="nv">/capacity</span> <span class="mf">100</span>
+        <span class="nv">/length</span> <span class="mf">0</span>
+        <span class="nv">/buffer</span> <span class="mf">100</span> <span class="nf">string</span>
+
+        <span class="nv">/append</span> <span class="p">{</span>
+            <span class="c1">% in: builder string</span>
+            <span class="c1">% out: builder</span>
+
+            <span class="c1">% ... implementation ...</span>
+        <span class="p">}</span> <span class="nb">bind</span>
+
+        <span class="nv">/toString</span> <span class="p">{</span>
+            <span class="c1">% in: builder</span>
+            <span class="c1">% out: string</span>
+
+            <span class="c1">% ... implementation ...</span>
+        <span class="p">}</span> <span class="nb">bind</span>
+    <span class="p">&gt;&gt;</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="string-tokenization">
+  
+  
+    <a href="index.html#string-tokenization" class="anchor-heading" aria-labelledby="string-tokenization"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#string-tokenization"></a>1.12.2. String Tokenization
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Splitting strings</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/Split</span> <span class="p">{</span>
+    <span class="c1">% in: string delimiter</span>
+    <span class="c1">% out: array-of-strings</span>
+
+    <span class="nf">mark</span> <span class="mf">3</span> <span class="mf">1</span> <span class="nb">roll</span>           <span class="c1">% Mark for array</span>
+    <span class="p">{</span>
+        <span class="mf">2</span> <span class="nb">copy</span> <span class="nf">search</span> <span class="p">{</span>
+            <span class="c1">% Found delimiter</span>
+            <span class="mf">4</span> <span class="mf">1</span> <span class="nb">roll</span> <span class="nb">pop</span>     <span class="c1">% Keep part before delimiter</span>
+            <span class="nb">exch</span> <span class="nb">pop</span>         <span class="c1">% Remove delimiter</span>
+            <span class="nb">dup</span> <span class="nb">length</span> <span class="mf">0</span> <span class="kr">eq</span> <span class="p">{</span> <span class="nb">exit</span> <span class="p">}</span> <span class="kr">if</span>
+        <span class="p">}</span> <span class="p">{</span>
+            <span class="c1">% No more delimiters</span>
+            <span class="nb">pop</span> <span class="nb">exit</span>
+        <span class="p">}</span> <span class="kr">ifelse</span>
+    <span class="p">}</span> <span class="nb">loop</span>
+    <span class="nb">pop</span>                     <span class="c1">% Remove delimiter</span>
+    <span class="p">]</span> <span class="c1">% Create array</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="s">(one,two,three)</span> <span class="s">(,)</span> <span class="nf">Split</span>  <span class="c1">% Returns [(one) (two) (three)]</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="case-conversion">
+  
+  
+    <a href="index.html#case-conversion" class="anchor-heading" aria-labelledby="case-conversion"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#case-conversion"></a>1.12.3. Case Conversion
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Upper/lower case</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/ToLower</span> <span class="p">{</span>
+    <span class="c1">% in: string</span>
+    <span class="c1">% out: lowercase-string (in-place)</span>
+
+    <span class="mf">0</span> <span class="mf">1</span> <span class="mf">2</span> <span class="nb">index</span> <span class="nb">length</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+        <span class="mf">2</span> <span class="nb">copy</span> <span class="nb">get</span>              <span class="c1">% Get character</span>
+        <span class="nb">dup</span> <span class="mf">65</span> <span class="kr">ge</span> <span class="mf">1</span> <span class="nb">index</span> <span class="mf">90</span> <span class="kr">le</span> <span class="kr">and</span> <span class="p">{</span>  <span class="c1">% A-Z?</span>
+            <span class="mf">32</span> <span class="nb">add</span>              <span class="c1">% Add 32 for lowercase</span>
+            <span class="mf">2</span> <span class="nb">index</span> <span class="mf">3</span> <span class="mf">1</span> <span class="nb">roll</span> <span class="nb">put</span>
+        <span class="p">}</span> <span class="p">{</span>
+            <span class="nb">pop</span> <span class="nb">pop</span>
+        <span class="p">}</span> <span class="kr">ifelse</span>
+    <span class="p">}</span> <span class="kr">for</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="s">(HELLO)</span> <span class="nb">dup</span> <span class="nf">ToLower</span>        <span class="c1">% Returns (hello)</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="common-pitfalls">
+  
+  
+    <a href="index.html#common-pitfalls" class="anchor-heading" aria-labelledby="common-pitfalls"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#common-pitfalls"></a>1.13. Common Pitfalls
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="string-mutability">
+  
+  
+    <a href="index.html#string-mutability" class="anchor-heading" aria-labelledby="string-mutability"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#string-mutability"></a>1.13.1. String Mutability
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Shared string references</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% WRONG - shared reference</span>
+<span class="nv">/str</span> <span class="s">(Hello)</span> <span class="nb">def</span>
+<span class="nv">/copy</span> <span class="nf">str</span> <span class="nb">def</span>
+<span class="nb">copy</span> <span class="mf">0</span> <span class="mf">88</span> <span class="nb">put</span>              <span class="c1">% Modifies both!</span>
+
+<span class="c1">% RIGHT - independent copy</span>
+<span class="nv">/str</span> <span class="s">(Hello)</span> <span class="nb">def</span>
+<span class="nv">/copy</span> <span class="nf">str</span> <span class="nb">dup</span> <span class="nb">length</span> <span class="nf">string</span> <span class="nb">dup</span> <span class="mf">0</span> <span class="mf">3</span> <span class="nb">index</span> <span class="nf">putinterval</span> <span class="nb">exch</span> <span class="nb">pop</span> <span class="nb">def</span>
+<span class="nb">copy</span> <span class="mf">0</span> <span class="mf">88</span> <span class="nb">put</span>              <span class="c1">% Only modifies copy</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="index-out-of-bounds">
+  
+  
+    <a href="index.html#index-out-of-bounds" class="anchor-heading" aria-labelledby="index-out-of-bounds"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#index-out-of-bounds"></a>1.13.2. Index Out of Bounds
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Bounds errors</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% WRONG - no validation</span>
+<span class="s">(ABC)</span> <span class="mf">10</span> <span class="nb">get</span>               <span class="c1">% rangecheck error</span>
+
+<span class="c1">% RIGHT - validate index</span>
+<span class="nv">/str</span> <span class="s">(ABC)</span> <span class="nb">def</span>
+<span class="nv">/idx</span> <span class="mf">10</span> <span class="nb">def</span>
+<span class="nf">idx</span> <span class="mf">0</span> <span class="kr">ge</span> <span class="nf">idx</span> <span class="nf">str</span> <span class="nb">length</span> <span class="kr">lt</span> <span class="kr">and</span> <span class="p">{</span>
+    <span class="nf">str</span> <span class="nf">idx</span> <span class="nb">get</span>
+<span class="p">}</span> <span class="p">{</span>
+    <span class="s">(Index out of bounds)</span> <span class="nf">=</span>
+    <span class="nf">null</span>
+<span class="p">}</span> <span class="err">ifelse</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="string-vs-name-confusion">
+  
+  
+    <a href="index.html#string-vs-name-confusion" class="anchor-heading" aria-labelledby="string-vs-name-confusion"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#string-vs-name-confusion"></a>1.13.3. String vs Name Confusion
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Different types</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% These are DIFFERENT:</span>
+<span class="s">(name)</span>                     <span class="c1">% String object</span>
+<span class="nv">/name</span>                      <span class="c1">% Name object</span>
+<span class="nf">name</span>                       <span class="c1">% Executable name</span>
+
+<span class="c1">% Type checking:</span>
+<span class="s">(name)</span> <span class="nf">type</span>                <span class="c1">% /stringtype</span>
+<span class="nv">/name</span> <span class="nf">type</span>                 <span class="c1">% /nametype</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="octal-escape-pitfalls">
+  
+  
+    <a href="index.html#octal-escape-pitfalls" class="anchor-heading" aria-labelledby="octal-escape-pitfalls"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#octal-escape-pitfalls"></a>1.13.4. Octal Escape Pitfalls
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Octal interpretation</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% WRONG - interpreted as octal</span>
+<span class="s">(</span><span class="se">\100</span><span class="s">)</span>                     <span class="c1">% '@' (64 decimal, not 100)</span>
+
+<span class="c1">% If you want digit 100:</span>
+<span class="s">(</span><span class="se">\061\060\060</span><span class="s">)</span>             <span class="c1">% "100" (three digits)</span>
+
+<span class="c1">% Be explicit:</span>
+<span class="p">&lt;</span><span class="mf">313030</span><span class="p">&gt;</span>                   <span class="c1">% "100" in hex</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="advanced-string-techniques">
+  
+  
+    <a href="index.html#advanced-string-techniques" class="anchor-heading" aria-labelledby="advanced-string-techniques"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#advanced-string-techniques"></a>1.14. Advanced String Techniques
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="string-hashing">
+  
+  
+    <a href="index.html#string-hashing" class="anchor-heading" aria-labelledby="string-hashing"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#string-hashing"></a>1.14.1. String Hashing
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Simple hash function</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/HashString</span> <span class="p">{</span>
+    <span class="c1">% in: string</span>
+    <span class="c1">% out: hash-value</span>
+
+    <span class="mf">0</span> <span class="nb">exch</span>                  <span class="c1">% accumulator</span>
+    <span class="mf">0</span> <span class="nb">exch</span> <span class="p">{</span>
+        <span class="nb">exch</span> <span class="mf">31</span> <span class="nb">mul</span> <span class="nb">add</span>     <span class="c1">% hash = hash * 31 + char</span>
+        <span class="mf">65535</span> <span class="kr">and</span>           <span class="c1">% Keep in range</span>
+        <span class="nb">exch</span>
+    <span class="p">}</span> <span class="kr">forall</span>
+    <span class="nb">pop</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="s">(Hello)</span> <span class="nf">HashString</span>         <span class="c1">% Produces hash value</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="string-interpolation">
+  
+  
+    <a href="index.html#string-interpolation" class="anchor-heading" aria-labelledby="string-interpolation"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#string-interpolation"></a>1.14.2. String Interpolation
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Variable substitution</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/Interpolate</span> <span class="p">{</span>
+    <span class="c1">% in: template-string value-dict</span>
+    <span class="c1">% out: result-string</span>
+
+    <span class="c1">% Simple implementation:</span>
+    <span class="c1">% Replace ${key} with values from dict</span>
+    <span class="c1">% ... implementation ...</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="s">(Hello, ${name}!)</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/name</span> <span class="s">(World)</span> <span class="p">&gt;&gt;</span>
+<span class="nf">Interpolate</span>                <span class="c1">% Returns (Hello, World!)</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="string-comparison">
+  
+  
+    <a href="index.html#string-comparison" class="anchor-heading" aria-labelledby="string-comparison"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#string-comparison"></a>1.14.3. String Comparison
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Case-insensitive comparison</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/StrEqIgnoreCase</span> <span class="p">{</span>
+    <span class="c1">% in: string1 string2</span>
+    <span class="c1">% out: bool</span>
+
+    <span class="mf">2</span> <span class="nb">copy</span> <span class="nb">length</span> <span class="nb">exch</span> <span class="nb">length</span> <span class="kr">ne</span> <span class="p">{</span>
+        <span class="nb">pop</span> <span class="nb">pop</span> <span class="kc">false</span>
+    <span class="p">}</span> <span class="p">{</span>
+        <span class="kc">true</span> <span class="mf">3</span> <span class="mf">1</span> <span class="nb">roll</span>
+        <span class="mf">0</span> <span class="nb">exch</span> <span class="p">{</span>
+            <span class="c1">% Compare characters case-insensitively</span>
+            <span class="mf">2</span> <span class="nb">index</span> <span class="mf">2</span> <span class="nb">index</span> <span class="nb">get</span>    <span class="c1">% Get char from str1</span>
+            <span class="nb">dup</span> <span class="mf">65</span> <span class="kr">ge</span> <span class="mf">1</span> <span class="nb">index</span> <span class="mf">90</span> <span class="kr">le</span> <span class="kr">and</span> <span class="p">{</span> <span class="mf">32</span> <span class="nb">add</span> <span class="p">}</span> <span class="kr">if</span>
+            <span class="mf">3</span> <span class="nb">index</span> <span class="mf">3</span> <span class="nb">index</span> <span class="nb">get</span>    <span class="c1">% Get char from str2</span>
+            <span class="nb">dup</span> <span class="mf">65</span> <span class="kr">ge</span> <span class="mf">1</span> <span class="nb">index</span> <span class="mf">90</span> <span class="kr">le</span> <span class="kr">and</span> <span class="p">{</span> <span class="mf">32</span> <span class="nb">add</span> <span class="p">}</span> <span class="kr">if</span>
+            <span class="kr">ne</span> <span class="p">{</span>
+                <span class="nb">pop</span> <span class="nb">pop</span> <span class="nb">pop</span> <span class="nb">pop</span> <span class="kc">false</span> <span class="nb">exit</span>
+            <span class="p">}</span> <span class="kr">if</span>
+            <span class="mf">1</span> <span class="nb">add</span>
+        <span class="p">}</span> <span class="kr">forall</span>
+        <span class="p">{</span> <span class="nb">pop</span> <span class="nb">pop</span> <span class="p">}</span> <span class="kr">if</span>
+    <span class="p">}</span> <span class="kr">ifelse</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="s">(Hello)</span> <span class="s">(HELLO)</span> <span class="nf">StrEqIgnoreCase</span>  <span class="c1">% true</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="see-also">
+  
+  
+    <a href="index.html#see-also" class="anchor-heading" aria-labelledby="see-also"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#see-also"></a>1.15. See Also
+  
+  
+</h3>
+    
+<div class="ulist">
+<ul>
+<li>
+<p><a href="../tokens/index.html">Tokens</a> - String token syntax</p>
+</li>
+<li>
+<p><a href="../arrays/index.html">Arrays</a> - Similar indexed structure</p>
+</li>
+<li>
+<p><a href="../objects/index.html">Objects</a> - String object model</p>
+</li>
+<li>
+<p><a href="../data-types/index.html">Data Types</a> - String type details</p>
+</li>
+<li>
+<p><a href="../../commands/references/string/index.html">string</a> - Create strings</p>
+</li>
+<li>
+<p><a href="../../commands/references/get/index.html">get</a> - Access bytes</p>
+</li>
+<li>
+<p><a href="../../commands/references/put/index.html">put</a> - Modify bytes</p>
+</li>
+<li>
+<p><a href="../../commands/references/search/index.html">search</a> - Find substrings</p>
+</li>
+<li>
+<p><a href="../../commands/references/anchorsearch/index.html">anchorsearch</a> - Prefix search</p>
+</li>
+<li>
+<p><a href="../../commands/references/cvs/index.html">cvs</a> - Convert to string</p>
+</li>
+<li>
+<p><a href="../index.html">Language Syntax Overview</a></p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+
+          
+
+          
+            
+          
+        </main>
+        
+<hr>
+<footer>
+  
+    <p><a href="index.html#top" id="back-to-top">Back to top</a></p>
+  
+
+  <p class="text-small mb-0">Copyright &copy; 2025 Ribose. PostScript is a trademark of Adobe. Distributed under the <a href="https://github.com/claricle/postscript-guide/blob/main/LICENSE">MIT License</a>.</p>
+
+  <div class="d-md-none mt-4 fs-2">
+    
+    
+      This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+    
+  </div>
+</footer>
+
+      </div>
+    </div>
+    
+      
+<button id="search-button" class="search-button btn-reset" aria-label="Focus on search">
+  <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+</button>
+
+
+<div class="search-overlay"></div>
+
+    
+  </div>
+
+  
+</body>
+</html>
+

@@ -1,0 +1,131 @@
+From 08dc8e94dd61a3c63bda5649e44570a77fd6e250 Mon Sep 17 00:00:00 2001
+From: Jeeves <noreply@openai.com>
+Date: Tue, 8 Dec 2026 23:45:24 +0200
+Subject: [PATCH 13/14] Firestone LibSynth: repair typed programs by bounded
+ single-site replacement
+
+---
+ firestone/libsynth/ProgramRepair.hpp | 85 ++++++++++++++++++++++++++++
+ firestone/libsynth/tests/repair.cpp  | 20 +++++++
+ 2 files changed, 105 insertions(+)
+ create mode 100644 firestone/libsynth/tests/repair.cpp
+
+diff --git a/firestone/libsynth/ProgramRepair.hpp b/firestone/libsynth/ProgramRepair.hpp
+index e69de29bb..247b3365b 100644
+--- a/firestone/libsynth/ProgramRepair.hpp
++++ b/firestone/libsynth/ProgramRepair.hpp
+@@ -0,0 +1,85 @@
++#ifndef FIRESTONE_LIBSYNTH_PROGRAM_REPAIR_HPP
++#define FIRESTONE_LIBSYNTH_PROGRAM_REPAIR_HPP
++#include "InductiveSynth.hpp"
++#include <tuple>
++
++namespace libstone::firestone::synth {
++
++using TermPath = std::vector<std::size_t>;
++struct RepairSite { TermPath path; HoleId replacements; };
++struct RepairResult {
++    SearchStatus status = SearchStatus::Exhausted;
++    Term term; // Under Limit, a non-null term is a valid but not necessarily best repair.
++    std::optional<TermPath> edited; // Empty path denotes the root; nullopt means unchanged.
++    std::size_t cost = 0;
++    std::size_t work = 0;
++};
++
++namespace detail {
++inline Term subtree(const Term& root, std::span<const std::size_t> path) {
++    Term term = root;
++    for (auto k : path) {
++        if (k >= term->args().size()) throw std::invalid_argument("repair path goes outside the term");
++        term = term->args()[k];
++    }
++    return term;
++}
++inline Term replace_subtree(const Term& t, std::span<const std::size_t> path, const Term& replacement) {
++    if (path.empty()) return replacement;
++    auto args = t->args();
++    args[path.front()] = replace_subtree(args[path.front()], path.subspan(1), replacement);
++    return Expr::apply(t->op(), std::move(args));
++}
++inline std::size_t repair_cost(const Term& a, const Term& b) {
++    if (a == b) return 0;
++    if (a->op() != b->op() || a->sort() != b->sort()) return std::max(a->size(), b->size());
++    if (a->op() == Op::Constant) return a->value() != b->value();
++    if (a->op() == Op::Input) return a->input_index() != b->input_index();
++    std::size_t sum = 0;
++    for (std::size_t i = 0; i < a->args().size(); ++i) sum += repair_cost(a->args()[i], b->args()[i]);
++    return sum;
++}
++} // namespace detail
++
++// Search single-site substitutions. Ranking: structural edit cost, total result
++// size, then caller site and grammar enumeration order. The shared budget is
++// charged across sites; tests should include both failures and regressions.
++inline RepairResult repair_program(const Grammar& g, const Term& original,
++                                   std::span<const RepairSite> sites,
++                                   std::span<const Example> tests, SearchBudget budget = {}) {
++    detail::validate_budget(budget);
++    if (!original || !well_typed(original, g.signature()) || tests.empty())
++        throw std::invalid_argument("repair needs a typed original and tests");
++    for (const auto& test : tests)
++        if (!conforms(test.inputs, g.signature()) || sort_of(test.output) != original->sort())
++            throw std::invalid_argument("invalid repair test");
++    for (const auto& site : sites)
++        if (detail::subtree(original, site.path)->sort() != g.hole(site.replacements).sort)
++            throw std::invalid_argument("repair site sort mismatch");
++    if (agrees_all(original, tests)) return {SearchStatus::Found, original, {}, 0, 0};
++
++    RepairResult out;
++    for (const auto& site : sites) {
++        const auto old = detail::subtree(original, site.path);
++        const auto patch = enumerate_bottom_up(g, site.replacements, budget, [&](const Term& repl) {
++            const auto cost = detail::repair_cost(old, repl);
++            const auto size = original->size() - old->size() + repl->size();
++            if (!cost || size > Expr::max_nodes || site.path.size() + repl->depth() > Expr::max_depth ||
++                (out.term && std::tuple{cost, size} >= std::tuple{out.cost, out.term->size()}))
++                return false;
++            auto modified = detail::replace_subtree(original, site.path, repl);
++            if (agrees_all(modified, tests)) {
++                out.term = std::move(modified); out.edited = site.path; out.cost = cost;
++            }
++            return false;
++        });
++        out.work += patch.work;
++        budget.max_work -= patch.work;
++        budget.max_terms -= patch.retained;
++        if (patch.status == SearchStatus::Limit) { out.status = SearchStatus::Limit; return out; }
++    }
++    if (out.term) out.status = SearchStatus::Found;
++    return out;
++}
++} // namespace libstone::firestone::synth
++#endif
+diff --git a/firestone/libsynth/tests/repair.cpp b/firestone/libsynth/tests/repair.cpp
+new file mode 100644
+index 000000000..5bf29ee1c
+--- /dev/null
++++ b/firestone/libsynth/tests/repair.cpp
+@@ -0,0 +1,20 @@
++#include "ProgramRepair.hpp"
++using namespace libstone::firestone::synth;
++int main() {
++    Grammar g({Sort::Int});
++    auto constants = g.add_hole("K", Sort::Int);
++    auto zero = Expr::literal(std::int64_t{0}), one = Expr::literal(std::int64_t{1});
++    auto two = Expr::literal(std::int64_t{2}), input = Expr::input(0, Sort::Int);
++    g.add_leaf(constants,zero); g.add_leaf(constants,one); g.add_leaf(constants,two);
++    auto original = Expr::apply(Op::Add,{input,two});
++    std::vector<Example> tests{{{std::int64_t{2}},std::int64_t{3}},{{std::int64_t{-1}},std::int64_t{0}}};
++    std::vector<RepairSite> sites{{{1},constants},{{},constants}};
++    auto r = repair_program(g, original, sites, tests);
++    if (r.status != SearchStatus::Found || r.cost != 1 || r.edited != TermPath{1} ||
++        term_text(r.term) != "(+ i0 1)" || term_text(original) != "(+ i0 2)") return 1;
++    auto p = repair_program(g, original, sites, tests, {1, 100, 2});
++    if (p.status != SearchStatus::Limit || !agrees_all(p.term, tests)) return 2;
++    auto same = repair_program(g,r.term,sites,tests);
++    if (same.status != SearchStatus::Found || same.edited || same.work) return 3;
++    return 0;
++}
+-- 
+2.56.1
+

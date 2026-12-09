@@ -1,0 +1,2031 @@
+
+
+<!DOCTYPE html>
+
+<html lang="en-US">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=Edge">
+
+  <link rel="stylesheet" href="../../assets/css/just-the-docs-default.css">
+
+  <link rel="stylesheet" href="../../assets/css/just-the-docs-head-nav.css" id="jtd-head-nav-stylesheet">
+
+  <style id="jtd-nav-activation">
+  
+
+    .site-nav > ul.nav-list:first-child > li > a,
+    
+    .site-nav > ul.nav-list:first-child > li > ul > li:not(:nth-child(6)) > a,
+    .site-nav > ul.nav-list:first-child > li > ul > li > ul > li a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:not(:first-child) a,
+    .site-nav li.external a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:first-child > li:nth-child(3) > ul > li:nth-child(6) > a {
+      font-weight: 600;
+      text-decoration: none;
+    }.site-nav > ul.nav-list:first-child > li:nth-child(3) > button svg,
+    .site-nav > ul.nav-list:first-child > li:nth-child(3) > ul > li:nth-child(6) > button svg {
+      transform: rotate(-90deg);
+    }.site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(3) > ul.nav-list,
+    .site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(3) > ul.nav-list > li.nav-list-item:nth-child(6) > ul.nav-list {
+      display: block;
+    }
+  </style>
+
+  
+
+  
+    <script src="../../assets/js/vendor/lunr.min.js"></script>
+  
+
+  <script src="../../assets/js/just-the-docs.js"></script>
+
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  
+
+
+
+  <!-- Begin Jekyll SEO tag v2.9.1 -->
+<title>Dictionaries | Claricle PostScript Language Guide</title>
+<meta name="generator" content="Jekyll v4.4.1" />
+<meta property="og:title" content="Dictionaries" />
+<meta property="og:locale" content="en_US" />
+<meta name="description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<meta name="twitter:description" property="og:description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<link rel="canonical" href="index.html" />
+<meta property="og:url" content="https://www.claricle.org/postscript-guide/syntax/dictionaries/" />
+<meta property="og:site_name" content="Claricle PostScript Language Guide" />
+<meta property="og:type" content="website" />
+<meta name="twitter:card" content="summary" />
+<meta name="twitter:title" content="Dictionaries" />
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebPage","description":"Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples","headline":"Dictionaries","publisher":{"@type":"Organization","logo":{"@type":"ImageObject","url":"https://www.claricle.org/postscript-guide/assets/images/logo.svg"}},"url":"https://www.claricle.org/postscript-guide/syntax/dictionaries/"}</script>
+<!-- End Jekyll SEO tag -->
+
+
+  <!-- Favicon links for better browser support -->
+<link rel="icon" type="image/png" sizes="32x32" href="../../assets/images/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="../../assets/images/favicon-16x16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="../../assets/images/apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="../../assets/images/logo.svg">
+
+</head>
+
+<body>
+  <a class="skip-to-main" href="index.html#main-content">Skip to main content</a>
+  <svg xmlns="http://www.w3.org/2000/svg" class="d-none">
+  <symbol id="svg-link" viewBox="0 0 24 24">
+  <title>Link</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-link">
+    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+  </svg>
+</symbol>
+
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+  <title>Menu</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-menu">
+    <line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line>
+  </svg>
+</symbol>
+
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+  <title>Expand</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-chevron-right">
+    <polyline points="9 18 15 12 9 6"></polyline>
+  </svg>
+</symbol>
+
+  <!-- Feather. MIT License: https://github.com/feathericons/feather/blob/master/LICENSE -->
+<symbol id="svg-external-link" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-external-link">
+  <title id="svg-external-link-title">(external link)</title>
+  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line>
+</symbol>
+
+  
+    <symbol id="svg-doc" viewBox="0 0 24 24">
+  <title>Document</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-file">
+    <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline>
+  </svg>
+</symbol>
+
+    <symbol id="svg-search" viewBox="0 0 24 24">
+  <title>Search</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-search">
+    <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+  </svg>
+</symbol>
+
+  
+  
+    <!-- Bootstrap Icons. MIT License: https://github.com/twbs/icons/blob/main/LICENSE.md -->
+<symbol id="svg-copy" viewBox="0 0 16 16">
+  <title>Copy</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard" viewBox="0 0 16 16">
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1h1a1 1 0 0 1 1 1V14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1h1v-1z"/>
+    <path d="M9.5 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3zm-3-1A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3z"/>
+  </svg>
+</symbol>
+<symbol id="svg-copied" viewBox="0 0 16 16">
+  <title>Copied</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard-check-fill" viewBox="0 0 16 16">
+    <path d="M6.5 0A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3Zm3 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3Z"/>
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1A2.5 2.5 0 0 1 9.5 5h-3A2.5 2.5 0 0 1 4 2.5v-1Zm6.854 7.354-3 3a.5.5 0 0 1-.708 0l-1.5-1.5a.5.5 0 0 1 .708-.708L7.5 10.793l2.646-2.647a.5.5 0 0 1 .708.708Z"/>
+  </svg>
+</symbol>
+
+  
+</svg>
+
+  
+    <header class="side-bar">
+  <div class="site-header">
+    <a href="../../index.html" class="site-title lh-tight">
+  <div class="site-logo" role="img" aria-label="Claricle PostScript Language Guide"></div>
+
+</a>
+    <button id="menu-button" class="site-button btn-reset" aria-label="Menu" aria-expanded="false">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-menu"></use></svg>
+    </button>
+  </div>
+
+  <nav aria-label="Main" id="site-nav" class="site-nav">
+  
+  
+    <ul class="nav-list"><li class="nav-list-item"><a href="../../index.html" class="nav-list-link">Home</a></li><li class="nav-list-item"><a href="../../introduction/index.html" class="nav-list-link">Introduction</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Language Syntax submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../index.html" class="nav-list-link">Language Syntax</a><ul class="nav-list"><li class="nav-list-item"><a href="../objects/index.html" class="nav-list-link">Objects</a></li><li class="nav-list-item"><a href="../tokens/index.html" class="nav-list-link">Tokens</a></li><li class="nav-list-item"><a href="../operators/index.html" class="nav-list-link">Operators</a></li><li class="nav-list-item"><a href="../procedures/index.html" class="nav-list-link">Procedures</a></li><li class="nav-list-item"><a href="../arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="index.html" class="nav-list-link">Dictionaries</a></li><li class="nav-list-item"><a href="../strings/index.html" class="nav-list-link">Strings</a></li><li class="nav-list-item"><a href="../data-types/index.html" class="nav-list-link">Data Types</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="PostScript Levels submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../levels/index.html" class="nav-list-link">PostScript Levels</a><ul class="nav-list"><li class="nav-list-item"><a href="../../levels/level-1/index.html" class="nav-list-link">PostScript Level 1</a></li><li class="nav-list-item"><a href="../../levels/level-2/index.html" class="nav-list-link">PostScript Level 2</a></li><li class="nav-list-item"><a href="../../levels/level-3/index.html" class="nav-list-link">PostScript Level 3</a></li><li class="nav-list-item"><a href="../../levels/comparison/index.html" class="nav-list-link">Version Comparison</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Usage Guides submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../usage/index.html" class="nav-list-link">Usage Guides</a><ul class="nav-list"><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Basic Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../usage/basic/index.html" class="nav-list-link">Basic Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../../usage/basic/stack-operations/index.html" class="nav-list-link">Stack Operations</a></li><li class="nav-list-item"><a href="../../usage/basic/coordinate-systems/index.html" class="nav-list-link">Coordinate Systems</a></li><li class="nav-list-item"><a href="../../usage/basic/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../usage/basic/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../usage/basic/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../usage/basic/arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../../usage/basic/composite-objects/index.html" class="nav-list-link">Composite Objects</a></li><li class="nav-list-item"><a href="../../usage/basic/procedures/index.html" class="nav-list-link">Procedures</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Advanced Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../usage/advanced/index.html" class="nav-list-link">Advanced Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../../usage/advanced/fonts-text/index.html" class="nav-list-link">Fonts and Text</a></li><li class="nav-list-item"><a href="../../usage/advanced/color-spaces/index.html" class="nav-list-link">Color Spaces</a></li><li class="nav-list-item"><a href="../../usage/advanced/patterns/index.html" class="nav-list-link">Patterns</a></li><li class="nav-list-item"><a href="../../usage/advanced/forms/index.html" class="nav-list-link">Forms</a></li><li class="nav-list-item"><a href="../../usage/advanced/images/index.html" class="nav-list-link">Images</a></li><li class="nav-list-item"><a href="../../usage/advanced/device-control/index.html" class="nav-list-link">Device Control</a></li><li class="nav-list-item"><a href="../../usage/advanced/file-operations/index.html" class="nav-list-link">File Operations</a></li><li class="nav-list-item"><a href="../../usage/advanced/error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../../usage/advanced/resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><a href="../../usage/debugging/index.html" class="nav-list-link">Debugging</a></li><li class="nav-list-item"><a href="../../usage/error-handling/index.html" class="nav-list-link">Error Handling</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Commands submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../commands/index.html" class="nav-list-link">Commands</a><ul class="nav-list"><li class="nav-list-item"><a href="../../commands/stack-manipulation/index.html" class="nav-list-link">Stack Manipulation</a></li><li class="nav-list-item"><a href="../../commands/arithmetic-math/index.html" class="nav-list-link">Arithmetic and Math</a></li><li class="nav-list-item"><a href="../../commands/array-string/index.html" class="nav-list-link">Array and String Operations</a></li><li class="nav-list-item"><a href="../../commands/dictionary/index.html" class="nav-list-link">Dictionary Operations</a></li><li class="nav-list-item"><a href="../../commands/relational-boolean/index.html" class="nav-list-link">Relational and Boolean</a></li><li class="nav-list-item"><a href="../../commands/control-flow/index.html" class="nav-list-link">Control Flow</a></li><li class="nav-list-item"><a href="../../commands/vm/index.html" class="nav-list-link">Virtual Memory</a></li><li class="nav-list-item"><a href="../../commands/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../commands/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../commands/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../commands/font-text/index.html" class="nav-list-link">Font and Text</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Command Reference submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../commands/references/index.html" class="nav-list-link">Command Reference</a><ul class="nav-list"><li class="nav-list-item"><a href="../../commands/references/add/index.html" class="nav-list-link">add</a></li><li class="nav-list-item"><a href="../../commands/references/array/index.html" class="nav-list-link">array</a></li><li class="nav-list-item"><a href="../../commands/references/dict/index.html" class="nav-list-link">dict</a></li><li class="nav-list-item"><a href="../../commands/references/eq/index.html" class="nav-list-link">eq</a></li><li class="nav-list-item"><a href="../../commands/references/fill/index.html" class="nav-list-link">fill</a></li><li class="nav-list-item"><a href="../../commands/references/findfont/index.html" class="nav-list-link">findfont</a></li><li class="nav-list-item"><a href="../../commands/references/gsave/index.html" class="nav-list-link">gsave</a></li><li class="nav-list-item"><a href="../../commands/references/if/index.html" class="nav-list-link">if</a></li><li class="nav-list-item"><a href="../../commands/references/moveto/index.html" class="nav-list-link">moveto</a></li><li class="nav-list-item"><a href="../../commands/references/pop/index.html" class="nav-list-link">pop</a></li><li class="nav-list-item"><a href="../../commands/references/showpage/index.html" class="nav-list-link">showpage</a></li><li class="nav-list-item"><a href="../../commands/references/translate/index.html" class="nav-list-link">translate</a></li><li class="nav-list-item"><a href="../../commands/references/begin/index.html" class="nav-list-link">begin</a></li><li class="nav-list-item"><a href="../../commands/references/brackets/index.html" class="nav-list-link">`[` ... `]` (Array Brackets)</a></li><li class="nav-list-item"><a href="../../commands/references/copypage/index.html" class="nav-list-link">copypage</a></li><li class="nav-list-item"><a href="../../commands/references/eofill/index.html" class="nav-list-link">eofill</a></li><li class="nav-list-item"><a href="../../commands/references/exch/index.html" class="nav-list-link">exch</a></li><li class="nav-list-item"><a href="../../commands/references/grestore/index.html" class="nav-list-link">grestore</a></li><li class="nav-list-item"><a href="../../commands/references/ifelse/index.html" class="nav-list-link">ifelse</a></li><li class="nav-list-item"><a href="../../commands/references/ne/index.html" class="nav-list-link">ne</a></li><li class="nav-list-item"><a href="../../commands/references/rmoveto/index.html" class="nav-list-link">rmoveto</a></li><li class="nav-list-item"><a href="../../commands/references/scale/index.html" class="nav-list-link">scale</a></li><li class="nav-list-item"><a href="../../commands/references/scalefont/index.html" class="nav-list-link">scalefont</a></li><li class="nav-list-item"><a href="../../commands/references/sethsbcolor/index.html" class="nav-list-link">sethsbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/sub/index.html" class="nav-list-link">sub</a></li><li class="nav-list-item"><a href="../../commands/references/dup/index.html" class="nav-list-link">dup</a></li><li class="nav-list-item"><a href="../../commands/references/end/index.html" class="nav-list-link">end</a></li><li class="nav-list-item"><a href="../../commands/references/for/index.html" class="nav-list-link">for</a></li><li class="nav-list-item"><a href="../../commands/references/ge/index.html" class="nav-list-link">ge</a></li><li class="nav-list-item"><a href="../../commands/references/lineto/index.html" class="nav-list-link">lineto</a></li><li class="nav-list-item"><a href="../../commands/references/makefont/index.html" class="nav-list-link">makefont</a></li><li class="nav-list-item"><a href="../../commands/references/mul/index.html" class="nav-list-link">mul</a></li><li class="nav-list-item"><a href="../../commands/references/nulldevice/index.html" class="nav-list-link">nulldevice</a></li><li class="nav-list-item"><a href="../../commands/references/rotate/index.html" class="nav-list-link">rotate</a></li><li class="nav-list-item"><a href="../../commands/references/setgray/index.html" class="nav-list-link">setgray</a></li><li class="nav-list-item"><a href="../../commands/references/ufill/index.html" class="nav-list-link">ufill</a></li><li class="nav-list-item"><a href="../../commands/references/aload/index.html" class="nav-list-link">aload</a></li><li class="nav-list-item"><a href="../../commands/references/concat/index.html" class="nav-list-link">concat</a></li><li class="nav-list-item"><a href="../../commands/references/copy/index.html" class="nav-list-link">copy</a></li><li class="nav-list-item"><a href="../../commands/references/def/index.html" class="nav-list-link">def</a></li><li class="nav-list-item"><a href="../../commands/references/div/index.html" class="nav-list-link">div</a></li><li class="nav-list-item"><a href="../../commands/references/gt/index.html" class="nav-list-link">gt</a></li><li class="nav-list-item"><a href="../../commands/references/repeat/index.html" class="nav-list-link">repeat</a></li><li class="nav-list-item"><a href="../../commands/references/rlineto/index.html" class="nav-list-link">rlineto</a></li><li class="nav-list-item"><a href="../../commands/references/setfont/index.html" class="nav-list-link">setfont</a></li><li class="nav-list-item"><a href="../../commands/references/setlinewidth/index.html" class="nav-list-link">setlinewidth</a></li><li class="nav-list-item"><a href="../../commands/references/ueofill/index.html" class="nav-list-link">ueofill</a></li><li class="nav-list-item"><a href="../../commands/references/astore/index.html" class="nav-list-link">astore</a></li><li class="nav-list-item"><a href="../../commands/references/currentfont/index.html" class="nav-list-link">currentfont</a></li><li class="nav-list-item"><a href="../../commands/references/curveto/index.html" class="nav-list-link">curveto</a></li><li class="nav-list-item"><a href="../../commands/references/idiv/index.html" class="nav-list-link">idiv</a></li><li class="nav-list-item"><a href="../../commands/references/le/index.html" class="nav-list-link">le</a></li><li class="nav-list-item"><a href="../../commands/references/load/index.html" class="nav-list-link">load</a></li><li class="nav-list-item"><a href="../../commands/references/loop/index.html" class="nav-list-link">loop</a></li><li class="nav-list-item"><a href="../../commands/references/matrix/index.html" class="nav-list-link">matrix</a></li><li class="nav-list-item"><a href="../../commands/references/psindex/index.html" class="nav-list-link">index</a></li><li class="nav-list-item"><a href="../../commands/references/setrgbcolor/index.html" class="nav-list-link">setrgbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/stroke/index.html" class="nav-list-link">stroke</a></li><li class="nav-list-item"><a href="../../commands/references/definefont/index.html" class="nav-list-link">definefont</a></li><li class="nav-list-item"><a href="../../commands/references/exit/index.html" class="nav-list-link">exit</a></li><li class="nav-list-item"><a href="../../commands/references/get/index.html" class="nav-list-link">get</a></li><li class="nav-list-item"><a href="../../commands/references/identmatrix/index.html" class="nav-list-link">identmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/lt/index.html" class="nav-list-link">lt</a></li><li class="nav-list-item"><a href="../../commands/references/mod/index.html" class="nav-list-link">mod</a></li><li class="nav-list-item"><a href="../../commands/references/rcurveto/index.html" class="nav-list-link">rcurveto</a></li><li class="nav-list-item"><a href="../../commands/references/roll/index.html" class="nav-list-link">roll</a></li><li class="nav-list-item"><a href="../../commands/references/setlinecap/index.html" class="nav-list-link">setlinecap</a></li><li class="nav-list-item"><a href="../../commands/references/store/index.html" class="nav-list-link">store</a></li><li class="nav-list-item"><a href="../../commands/references/strokepath/index.html" class="nav-list-link">strokepath</a></li><li class="nav-list-item"><a href="../../commands/references/abs/index.html" class="nav-list-link">abs</a></li><li class="nav-list-item"><a href="../../commands/references/and/index.html" class="nav-list-link">and</a></li><li class="nav-list-item"><a href="../../commands/references/arc/index.html" class="nav-list-link">arc</a></li><li class="nav-list-item"><a href="../../commands/references/count/index.html" class="nav-list-link">count</a></li><li class="nav-list-item"><a href="../../commands/references/defaultmatrix/index.html" class="nav-list-link">defaultmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/known/index.html" class="nav-list-link">known</a></li><li class="nav-list-item"><a href="../../commands/references/put/index.html" class="nav-list-link">put</a></li><li class="nav-list-item"><a href="../../commands/references/setlinejoin/index.html" class="nav-list-link">setlinejoin</a></li><li class="nav-list-item"><a href="../../commands/references/stop/index.html" class="nav-list-link">stop</a></li><li class="nav-list-item"><a href="../../commands/references/undefinefont/index.html" class="nav-list-link">undefinefont</a></li><li class="nav-list-item"><a href="../../commands/references/ustroke/index.html" class="nav-list-link">ustroke</a></li><li class="nav-list-item"><a href="../../commands/references/arcn/index.html" class="nav-list-link">arcn</a></li><li class="nav-list-item"><a href="../../commands/references/clear/index.html" class="nav-list-link">clear</a></li><li class="nav-list-item"><a href="../../commands/references/currentmatrix/index.html" class="nav-list-link">currentmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/length/index.html" class="nav-list-link">length</a></li><li class="nav-list-item"><a href="../../commands/references/neg/index.html" class="nav-list-link">neg</a></li><li class="nav-list-item"><a href="../../commands/references/or/index.html" class="nav-list-link">or</a></li><li class="nav-list-item"><a href="../../commands/references/setcmykcolor/index.html" class="nav-list-link">setcmykcolor</a></li><li class="nav-list-item"><a href="../../commands/references/show/index.html" class="nav-list-link">show</a></li><li class="nav-list-item"><a href="../../commands/references/stopped/index.html" class="nav-list-link">stopped</a></li><li class="nav-list-item"><a href="../../commands/references/ustrokepath/index.html" class="nav-list-link">ustrokepath</a></li><li class="nav-list-item"><a href="../../commands/references/where/index.html" class="nav-list-link">where</a></li><li class="nav-list-item"><a href="../../commands/references/arct/index.html" class="nav-list-link">arct</a></li><li class="nav-list-item"><a href="../../commands/references/ashow/index.html" class="nav-list-link">ashow</a></li><li class="nav-list-item"><a href="../../commands/references/ceiling/index.html" class="nav-list-link">ceiling</a></li><li class="nav-list-item"><a href="../../commands/references/clip/index.html" class="nav-list-link">clip</a></li><li class="nav-list-item"><a href="../../commands/references/getinterval/index.html" class="nav-list-link">getinterval</a></li><li class="nav-list-item"><a href="../../commands/references/grestoreall/index.html" class="nav-list-link">grestoreall</a></li><li class="nav-list-item"><a href="../../commands/references/mark/index.html" class="nav-list-link">mark</a></li><li class="nav-list-item"><a href="../../commands/references/quit/index.html" class="nav-list-link">quit</a></li><li class="nav-list-item"><a href="../../commands/references/setmatrix/index.html" class="nav-list-link">setmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/undef/index.html" class="nav-list-link">undef</a></li><li class="nav-list-item"><a href="../../commands/references/xor/index.html" class="nav-list-link">xor</a></li><li class="nav-list-item"><a href="../../commands/references/arcto/index.html" class="nav-list-link">arcto</a></li><li class="nav-list-item"><a href="../../commands/references/cleartomark/index.html" class="nav-list-link">cleartomark</a></li><li class="nav-list-item"><a href="../../commands/references/currentdict/index.html" class="nav-list-link">currentdict</a></li><li class="nav-list-item"><a href="../../commands/references/eoclip/index.html" class="nav-list-link">eoclip</a></li><li class="nav-list-item"><a href="../../commands/references/exec/index.html" class="nav-list-link">exec</a></li><li class="nav-list-item"><a href="../../commands/references/floor/index.html" class="nav-list-link">floor</a></li><li class="nav-list-item"><a href="../../commands/references/gstate/index.html" class="nav-list-link">gstate</a></li><li class="nav-list-item"><a href="../../commands/references/initmatrix/index.html" class="nav-list-link">initmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/not/index.html" class="nav-list-link">not</a></li><li class="nav-list-item"><a href="../../commands/references/putinterval/index.html" class="nav-list-link">putinterval</a></li><li class="nav-list-item"><a href="../../commands/references/widthshow/index.html" class="nav-list-link">widthshow</a></li><li class="nav-list-item"><a href="../../commands/references/awidthshow/index.html" class="nav-list-link">awidthshow</a></li><li class="nav-list-item"><a href="../../commands/references/clippath/index.html" class="nav-list-link">clippath</a></li><li class="nav-list-item"><a href="../../commands/references/closepath/index.html" class="nav-list-link">closepath</a></li><li class="nav-list-item"><a href="../../commands/references/concatmatrix/index.html" class="nav-list-link">concatmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/countdictstack/index.html" class="nav-list-link">countdictstack</a></li><li class="nav-list-item"><a href="../../commands/references/counttomark/index.html" class="nav-list-link">counttomark</a></li><li class="nav-list-item"><a href="../../commands/references/forall/index.html" class="nav-list-link">forall</a></li><li class="nav-list-item"><a href="../../commands/references/round/index.html" class="nav-list-link">round</a></li><li class="nav-list-item"><a href="../../commands/references/setgstate/index.html" class="nav-list-link">setgstate</a></li><li class="nav-list-item"><a href="../../commands/references/true/index.html" class="nav-list-link">true</a></li><li class="nav-list-item"><a href="../../commands/references/currentgstate/index.html" class="nav-list-link">currentgstate</a></li><li class="nav-list-item"><a href="../../commands/references/dictstack/index.html" class="nav-list-link">dictstack</a></li><li class="nav-list-item"><a href="../../commands/references/false/index.html" class="nav-list-link">false</a></li><li class="nav-list-item"><a href="../../commands/references/invertmatrix/index.html" class="nav-list-link">invertmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/kshow/index.html" class="nav-list-link">kshow</a></li><li class="nav-list-item"><a href="../../commands/references/newpath/index.html" class="nav-list-link">newpath</a></li><li class="nav-list-item"><a href="../../commands/references/packedarray/index.html" class="nav-list-link">packedarray</a></li><li class="nav-list-item"><a href="../../commands/references/rectfill/index.html" class="nav-list-link">rectfill</a></li><li class="nav-list-item"><a href="../../commands/references/truncate/index.html" class="nav-list-link">truncate</a></li><li class="nav-list-item"><a href="../../commands/references/cshow/index.html" class="nav-list-link">cshow</a></li><li class="nav-list-item"><a href="../../commands/references/currentpoint/index.html" class="nav-list-link">currentpoint</a></li><li class="nav-list-item"><a href="../../commands/references/maxlength/index.html" class="nav-list-link">maxlength</a></li><li class="nav-list-item"><a href="../../commands/references/rectstroke/index.html" class="nav-list-link">rectstroke</a></li><li class="nav-list-item"><a href="../../commands/references/setdash/index.html" class="nav-list-link">setdash</a></li><li class="nav-list-item"><a href="../../commands/references/sqrt/index.html" class="nav-list-link">sqrt</a></li><li class="nav-list-item"><a href="../../commands/references/string/index.html" class="nav-list-link">string</a></li><li class="nav-list-item"><a href="../../commands/references/transform/index.html" class="nav-list-link">transform</a></li><li class="nav-list-item"><a href="../../commands/references/anchorsearch/index.html" class="nav-list-link">anchorsearch</a></li><li class="nav-list-item"><a href="../../commands/references/currentdash/index.html" class="nav-list-link">currentdash</a></li><li class="nav-list-item"><a href="../../commands/references/exp/index.html" class="nav-list-link">exp</a></li><li class="nav-list-item"><a href="../../commands/references/itransform/index.html" class="nav-list-link">itransform</a></li><li class="nav-list-item"><a href="../../commands/references/rectclip/index.html" class="nav-list-link">rectclip</a></li><li class="nav-list-item"><a href="../../commands/references/stringwidth/index.html" class="nav-list-link">stringwidth</a></li><li class="nav-list-item"><a href="../../commands/references/xyshow/index.html" class="nav-list-link">xyshow</a></li><li class="nav-list-item"><a href="../../commands/references/charpath/index.html" class="nav-list-link">charpath</a></li><li class="nav-list-item"><a href="../../commands/references/dtransform/index.html" class="nav-list-link">dtransform</a></li><li class="nav-list-item"><a href="../../commands/references/ln/index.html" class="nav-list-link">ln</a></li><li class="nav-list-item"><a href="../../commands/references/search/index.html" class="nav-list-link">search</a></li><li class="nav-list-item"><a href="../../commands/references/setmiterlimit/index.html" class="nav-list-link">setmiterlimit</a></li><li class="nav-list-item"><a href="../../commands/references/currentlinewidth/index.html" class="nav-list-link">currentlinewidth</a></li><li class="nav-list-item"><a href="../../commands/references/idtransform/index.html" class="nav-list-link">idtransform</a></li><li class="nav-list-item"><a href="../../commands/references/log/index.html" class="nav-list-link">log</a></li><li class="nav-list-item"><a href="../../commands/references/token/index.html" class="nav-list-link">token</a></li><li class="nav-list-item"><a href="../../commands/references/currentlinecap/index.html" class="nav-list-link">currentlinecap</a></li><li class="nav-list-item"><a href="../../commands/references/cvs/index.html" class="nav-list-link">cvs</a></li><li class="nav-list-item"><a href="../../commands/references/sin/index.html" class="nav-list-link">sin</a></li><li class="nav-list-item"><a href="../../commands/references/cos/index.html" class="nav-list-link">cos</a></li><li class="nav-list-item"><a href="../../commands/references/currentlinejoin/index.html" class="nav-list-link">currentlinejoin</a></li><li class="nav-list-item"><a href="../../commands/references/cvn/index.html" class="nav-list-link">cvn</a></li><li class="nav-list-item"><a href="../../commands/references/atan/index.html" class="nav-list-link">atan</a></li><li class="nav-list-item"><a href="../../commands/references/currentmiterlimit/index.html" class="nav-list-link">currentmiterlimit</a></li><li class="nav-list-item"><a href="../../commands/references/cvi/index.html" class="nav-list-link">cvi</a></li><li class="nav-list-item"><a href="../../commands/references/bitshift/index.html" class="nav-list-link">bitshift</a></li><li class="nav-list-item"><a href="../../commands/references/currentgray/index.html" class="nav-list-link">currentgray</a></li><li class="nav-list-item"><a href="../../commands/references/cvr/index.html" class="nav-list-link">cvr</a></li><li class="nav-list-item"><a href="../../commands/references/currentrgbcolor/index.html" class="nav-list-link">currentrgbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/cvlit/index.html" class="nav-list-link">cvlit</a></li><li class="nav-list-item"><a href="../../commands/references/rand/index.html" class="nav-list-link">rand</a></li><li class="nav-list-item"><a href="../../commands/references/currentcmykcolor/index.html" class="nav-list-link">currentcmykcolor</a></li><li class="nav-list-item"><a href="../../commands/references/cvx/index.html" class="nav-list-link">cvx</a></li><li class="nav-list-item"><a href="../../commands/references/srand/index.html" class="nav-list-link">srand</a></li><li class="nav-list-item"><a href="../../commands/references/currenthsbcolor/index.html" class="nav-list-link">currenthsbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/rrand/index.html" class="nav-list-link">rrand</a></li><li class="nav-list-item"><a href="../../commands/references/type/index.html" class="nav-list-link">type</a></li><li class="nav-list-item"><a href="../../commands/references/xcheck/index.html" class="nav-list-link">xcheck</a></li><li class="nav-list-item"><a href="../../commands/references/rcheck/index.html" class="nav-list-link">rcheck</a></li><li class="nav-list-item"><a href="../../commands/references/wcheck/index.html" class="nav-list-link">wcheck</a></li><li class="nav-list-item"><a href="../../commands/references/currentglobal/index.html" class="nav-list-link">currentglobal</a></li><li class="nav-list-item"><a href="../../commands/references/currentpagedevice/index.html" class="nav-list-link">currentpagedevice</a></li><li class="nav-list-item"><a href="../../commands/references/filter/index.html" class="nav-list-link">filter</a></li><li class="nav-list-item"><a href="../../commands/references/makepattern/index.html" class="nav-list-link">makepattern</a></li><li class="nav-list-item"><a href="../../commands/references/setblackgeneration/index.html" class="nav-list-link">setblackgeneration</a></li><li class="nav-list-item"><a href="../../commands/references/setcolor/index.html" class="nav-list-link">setcolor</a></li><li class="nav-list-item"><a href="../../commands/references/setcolorspace/index.html" class="nav-list-link">setcolorspace</a></li><li class="nav-list-item"><a href="../../commands/references/setglobal/index.html" class="nav-list-link">setglobal</a></li><li class="nav-list-item"><a href="../../commands/references/sethalftone/index.html" class="nav-list-link">sethalftone</a></li><li class="nav-list-item"><a href="../../commands/references/setpacking/index.html" class="nav-list-link">setpacking</a></li><li class="nav-list-item"><a href="../../commands/references/setpagedevice/index.html" class="nav-list-link">setpagedevice</a></li><li class="nav-list-item"><a href="../../commands/references/setpattern/index.html" class="nav-list-link">setpattern</a></li><li class="nav-list-item"><a href="../../commands/references/setsmoothness/index.html" class="nav-list-link">setsmoothness</a></li><li class="nav-list-item"><a href="../../commands/references/setundercolorremoval/index.html" class="nav-list-link">setundercolorremoval</a></li><li class="nav-list-item"><a href="../../commands/references/shfill/index.html" class="nav-list-link">shfill</a></li></ul></li><li class="nav-list-item"><a href="../../commands/color/index.html" class="nav-list-link">Color</a></li><li class="nav-list-item"><a href="../../commands/transformations/index.html" class="nav-list-link">Coordinate Transformations</a></li><li class="nav-list-item"><a href="../../commands/device-output/index.html" class="nav-list-link">Device Output</a></li><li class="nav-list-item"><a href="../../commands/error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../../commands/file-io/index.html" class="nav-list-link">File Io</a></li><li class="nav-list-item"><a href="../../commands/image/index.html" class="nav-list-link">Image</a></li><li class="nav-list-item"><a href="../../commands/resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Practical Examples submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../examples/index.html" class="nav-list-link">Practical Examples</a><ul class="nav-list"><li class="nav-list-item"><a href="../../examples/hello-world/index.html" class="nav-list-link">Hello World</a></li><li class="nav-list-item"><a href="../../examples/drawing-shapes/index.html" class="nav-list-link">Drawing Shapes</a></li><li class="nav-list-item"><a href="../../examples/text-layout/index.html" class="nav-list-link">Text Layout</a></li><li class="nav-list-item"><a href="../../examples/color-gradients/index.html" class="nav-list-link">Color Gradients</a></li><li class="nav-list-item"><a href="../../examples/image-manipulation/index.html" class="nav-list-link">Image Manipulation</a></li><li class="nav-list-item"><a href="../../examples/pdf-generation/index.html" class="nav-list-link">PDF Generation</a></li></ul></li><li class="nav-list-item"><a href="../../glossary/index.html" class="nav-list-link">Glossary</a></li></ul>
+  
+</nav>
+
+
+<div class="d-md-block d-none site-footer">
+  
+  
+    This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+  
+  </div>
+</header>
+
+  
+  <div class="main" id="top">
+    <div id="main-header" class="main-header">
+  
+    
+
+<div class="search" role="search">
+  <div class="search-input-wrap">
+    <input type="text" id="search-input" class="search-input" tabindex="0" placeholder="Search Claricle PostScript Language Guide" autocomplete="off">
+    <label for="search-input" class="search-label">
+      <span class="sr-only">Search Claricle PostScript Language Guide</span>
+      <svg viewBox="0 0 24 24" class="search-icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+    </label>
+  </div>
+  <div id="search-results" class="search-results"></div>
+</div>
+
+  
+  
+  
+    <nav aria-label="Auxiliary" class="aux-nav">
+  <ul class="aux-nav-list">
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Source
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide/issues" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Report Issues
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://www.adobe.com/jp/print/postscript/pdfs/PLRM.pdf" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Adobe PostScript Language Reference Manual
+        </a>
+      </li>
+    
+  </ul>
+</nav>
+
+  
+</div>
+
+    <div class="main-content-wrap">
+      <nav aria-label="Breadcrumb" class="breadcrumb-nav">
+  <ol class="breadcrumb-nav-list">
+    <li class="breadcrumb-nav-list-item"><a href="../index.html">Language Syntax</a></li>
+    <li class="breadcrumb-nav-list-item"><span>Dictionaries</span></li>
+  </ol>
+</nav>
+
+
+      <div id="main-content" class="main-content">
+        <main>
+          
+            <div id="toc" class="toc">
+<div id="toctitle">Table of Contents</div>
+<ul class="sectlevel1">
+<li><a href="index.html#dictionaries">1. Dictionaries</a>
+<ul class="sectlevel2">
+<li><a href="index.html#overview">1.1. Overview</a></li>
+<li><a href="index.html#dictionary-characteristics">1.2. Dictionary Characteristics</a>
+<ul class="sectlevel3">
+<li><a href="index.html#associative-array">1.2.1. Associative Array</a></li>
+<li><a href="index.html#key-value-pairs">1.2.2. Key-Value Pairs</a></li>
+<li><a href="index.html#composite-object">1.2.3. Composite Object</a></li>
+</ul>
+</li>
+<li><a href="index.html#dictionary-creation">1.3. Dictionary Creation</a>
+<ul class="sectlevel3">
+<li><a href="index.html#using-dict-operator">1.3.1. Using dict Operator</a></li>
+<li><a href="index.html#level-2-dictionary-syntax">1.3.2. Level 2 Dictionary Syntax</a></li>
+<li><a href="index.html#building-dictionaries-step-by-step">1.3.3. Building Dictionaries Step by Step</a></li>
+</ul>
+</li>
+<li><a href="index.html#dictionary-operations">1.4. Dictionary Operations</a>
+<ul class="sectlevel3">
+<li><a href="index.html#basic-operations">1.4.1. Basic Operations</a></li>
+<li><a href="index.html#dictionary-stack-operations">1.4.2. Dictionary Stack Operations</a></li>
+</ul>
+</li>
+<li><a href="index.html#the-dictionary-stack">1.5. The Dictionary Stack</a>
+<ul class="sectlevel3">
+<li><a href="index.html#stack-structure">1.5.1. Stack Structure</a></li>
+<li><a href="index.html#name-resolution">1.5.2. Name Resolution</a></li>
+<li><a href="index.html#scope-management">1.5.3. Scope Management</a></li>
+</ul>
+</li>
+<li><a href="index.html#standard-dictionaries">1.6. Standard Dictionaries</a>
+<ul class="sectlevel3">
+<li><a href="index.html#systemdict">1.6.1. systemdict</a></li>
+<li><a href="index.html#userdict">1.6.2. userdict</a></li>
+<li><a href="index.html#globaldict-level-2">1.6.3. globaldict (Level 2+)</a></li>
+<li><a href="index.html#error-dictionary">1.6.4. $error Dictionary</a></li>
+<li><a href="index.html#statusdict">1.6.5. statusdict</a></li>
+</ul>
+</li>
+<li><a href="index.html#dictionary-patterns">1.7. Dictionary Patterns</a>
+<ul class="sectlevel3">
+<li><a href="index.html#local-variables">1.7.1. Local Variables</a></li>
+<li><a href="index.html#configuration-dictionary">1.7.2. Configuration Dictionary</a></li>
+<li><a href="index.html#object-like-structures">1.7.3. Object-Like Structures</a></li>
+<li><a href="index.html#namespace-management">1.7.4. Namespace Management</a></li>
+</ul>
+</li>
+<li><a href="index.html#dictionary-iteration">1.8. Dictionary Iteration</a>
+<ul class="sectlevel3">
+<li><a href="index.html#using-forall">1.8.1. Using forall</a></li>
+<li><a href="index.html#filtering-entries">1.8.2. Filtering Entries</a></li>
+</ul>
+</li>
+<li><a href="index.html#dictionary-copying">1.9. Dictionary Copying</a>
+<ul class="sectlevel3">
+<li><a href="index.html#shallow-copy">1.9.1. Shallow Copy</a></li>
+<li><a href="index.html#merging-dictionaries">1.9.2. Merging Dictionaries</a></li>
+</ul>
+</li>
+<li><a href="index.html#dictionary-lookup-optimization">1.10. Dictionary Lookup Optimization</a>
+<ul class="sectlevel3">
+<li><a href="index.html#where-operator">1.10.1. where Operator</a></li>
+<li><a href="index.html#cached-lookups">1.10.2. Cached Lookups</a></li>
+</ul>
+</li>
+<li><a href="index.html#dictionary-scoping-patterns">1.11. Dictionary Scoping Patterns</a>
+<ul class="sectlevel3">
+<li><a href="index.html#saverestore-pattern">1.11.1. Save/Restore Pattern</a></li>
+<li><a href="index.html#beginend-pattern">1.11.2. Begin/End Pattern</a></li>
+<li><a href="index.html#isolated-scope">1.11.3. Isolated Scope</a></li>
+</ul>
+</li>
+<li><a href="index.html#dictionary-as-data-structure">1.12. Dictionary as Data Structure</a>
+<ul class="sectlevel3">
+<li><a href="index.html#hash-table-behavior">1.12.1. Hash Table Behavior</a></li>
+<li><a href="index.html#set-implementation">1.12.2. Set Implementation</a></li>
+<li><a href="index.html#sparse-array">1.12.3. Sparse Array</a></li>
+</ul>
+</li>
+<li><a href="index.html#dictionary-performance">1.13. Dictionary Performance</a>
+<ul class="sectlevel3">
+<li><a href="index.html#capacity-planning">1.13.1. Capacity Planning</a></li>
+<li><a href="index.html#growth-behavior">1.13.2. Growth Behavior</a></li>
+</ul>
+</li>
+<li><a href="index.html#dictionary-best-practices">1.14. Dictionary Best Practices</a>
+<ul class="sectlevel3">
+<li><a href="index.html#naming-conventions">1.14.1. Naming Conventions</a></li>
+<li><a href="index.html#scope-management-2">1.14.2. Scope Management</a></li>
+<li><a href="index.html#resource-management">1.14.3. Resource Management</a></li>
+</ul>
+</li>
+<li><a href="index.html#common-pitfalls">1.15. Common Pitfalls</a>
+<ul class="sectlevel3">
+<li><a href="index.html#dictionary-stack-imbalance">1.15.1. Dictionary Stack Imbalance</a></li>
+<li><a href="index.html#key-type-confusion">1.15.2. Key Type Confusion</a></li>
+<li><a href="index.html#scope-leakage">1.15.3. Scope Leakage</a></li>
+<li><a href="index.html#dictionary-modification-during-iteration">1.15.4. Dictionary Modification During Iteration</a></li>
+</ul>
+</li>
+<li><a href="index.html#advanced-dictionary-techniques">1.16. Advanced Dictionary Techniques</a>
+<ul class="sectlevel3">
+<li><a href="index.html#method-dispatch">1.16.1. Method Dispatch</a></li>
+<li><a href="index.html#prototype-based-inheritance">1.16.2. Prototype-Based Inheritance</a></li>
+<li><a href="index.html#memoization">1.16.3. Memoization</a></li>
+</ul>
+</li>
+<li><a href="index.html#see-also">1.17. See Also</a></li>
+</ul>
+</li>
+</ul>
+</div>
+<div class="sect1">
+<h2 id="dictionaries">
+  
+  
+    <a href="index.html#dictionaries" class="anchor-heading" aria-labelledby="dictionaries"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#dictionaries"></a>1. Dictionaries
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="paragraph">
+<p>Dictionaries are associative arrays that store key-value pairs. They are fundamental to PostScript&#8217;s name resolution system, variable scoping, and object-oriented features. Understanding dictionaries is essential for advanced PostScript programming.</p>
+</div>
+<div class="sect2">
+<h3 id="overview">
+  
+  
+    <a href="index.html#overview" class="anchor-heading" aria-labelledby="overview"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#overview"></a>1.1. Overview
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>A dictionary is a composite object that maps keys to values. Keys are typically names, but can be any object. Dictionaries provide fast lookup, dynamic binding, and hierarchical scoping through the dictionary stack.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="dictionary-characteristics">
+  
+  
+    <a href="index.html#dictionary-characteristics" class="anchor-heading" aria-labelledby="dictionary-characteristics"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#dictionary-characteristics"></a>1.2. Dictionary Characteristics
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="associative-array">
+  
+  
+    <a href="index.html#associative-array" class="anchor-heading" aria-labelledby="associative-array"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#associative-array"></a>1.2.1. Associative Array
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Dictionaries store pairs of keys and values:</p>
+</div>
+<div class="listingblock">
+<div class="title">Dictionary structure</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="p">&lt;&lt;</span> <span class="nv">/name</span> <span class="s">(John)</span> <span class="nv">/age</span> <span class="mf">30</span> <span class="p">&gt;&gt;</span>      <span class="c1">% Dictionary with two entries</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/x</span> <span class="mf">42</span> <span class="nv">/y</span> <span class="mf">100</span> <span class="p">&gt;&gt;</span>              <span class="c1">% Coordinate dictionary</span>
+<span class="p">&lt;&lt;</span> <span class="p">&gt;&gt;</span>                            <span class="c1">% Empty dictionary</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="key-value-pairs">
+  
+  
+    <a href="index.html#key-value-pairs" class="anchor-heading" aria-labelledby="key-value-pairs"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#key-value-pairs"></a>1.2.2. Key-Value Pairs
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Each entry in a dictionary associates a key with a value:</p>
+</div>
+<div class="listingblock">
+<div class="title">Key-value associations</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Key: /myname → Value: 42</span>
+<span class="nv">/myname</span> <span class="mf">42</span> <span class="nb">def</span>
+
+<span class="c1">% Key: /proc → Value: { 1 add }</span>
+<span class="nv">/proc</span> <span class="p">{</span> <span class="mf">1</span> <span class="nb">add</span> <span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Any object can be a value</span>
+<span class="nv">/data</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span><span class="p">]</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="composite-object">
+  
+  
+    <a href="index.html#composite-object" class="anchor-heading" aria-labelledby="composite-object"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#composite-object"></a>1.2.3. Composite Object
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Dictionaries are composite objects with:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Capacity</strong>: Maximum number of entries it can hold</p>
+</li>
+<li>
+<p><strong>Length</strong>: Current number of entries</p>
+</li>
+<li>
+<p><strong>Access</strong>: Read/write permissions</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="dictionary-creation">
+  
+  
+    <a href="index.html#dictionary-creation" class="anchor-heading" aria-labelledby="dictionary-creation"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#dictionary-creation"></a>1.3. Dictionary Creation
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="using-dict-operator">
+  
+  
+    <a href="index.html#using-dict-operator" class="anchor-heading" aria-labelledby="using-dict-operator"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#using-dict-operator"></a>1.3.1. Using dict Operator
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>The <code>dict</code> operator creates a dictionary with specified capacity:</p>
+</div>
+<div class="listingblock">
+<div class="title">Creating with dict</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="mf">10</span> <span class="nb">dict</span>             <span class="c1">% Create dictionary with capacity 10</span>
+<span class="mf">0</span> <span class="nb">dict</span>              <span class="c1">% Empty dictionary (minimal capacity)</span>
+<span class="mf">100</span> <span class="nb">dict</span>            <span class="c1">% Large dictionary</span>
+
+<span class="c1">% Capacity vs length</span>
+<span class="mf">10</span> <span class="nb">dict</span>
+<span class="nb">dup</span> <span class="nv">/a</span> <span class="mf">1</span> <span class="nb">put</span>
+<span class="nb">dup</span> <span class="nv">/b</span> <span class="mf">2</span> <span class="nb">put</span>
+<span class="nb">dup</span> <span class="nf">maxlength</span>       <span class="c1">% Returns 10 (capacity)</span>
+<span class="nb">length</span>              <span class="c1">% Returns 2 (current entries)</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="level-2-dictionary-syntax">
+  
+  
+    <a href="index.html#level-2-dictionary-syntax" class="anchor-heading" aria-labelledby="level-2-dictionary-syntax"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#level-2-dictionary-syntax"></a>1.3.2. Level 2 Dictionary Syntax
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Level 2+ supports inline dictionary creation with <code>&lt;&lt; &gt;&gt;</code>:</p>
+</div>
+<div class="listingblock">
+<div class="title">Inline dictionary syntax</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Basic syntax</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/key</span> <span class="nf">value</span> <span class="p">&gt;&gt;</span>
+
+<span class="c1">% Multiple entries</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/x</span> <span class="mf">10</span> <span class="nv">/y</span> <span class="mf">20</span> <span class="nv">/z</span> <span class="mf">30</span> <span class="p">&gt;&gt;</span>
+
+<span class="c1">% Mixed types</span>
+<span class="p">&lt;&lt;</span>
+    <span class="nv">/name</span> <span class="s">(PostScript)</span>
+    <span class="nv">/version</span> <span class="mf">3</span>
+    <span class="nv">/active</span> <span class="kc">true</span>
+    <span class="nv">/data</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span><span class="p">]</span>
+<span class="p">&gt;&gt;</span>
+
+<span class="c1">% Nested dictionaries</span>
+<span class="p">&lt;&lt;</span>
+    <span class="nv">/outer</span> <span class="p">&lt;&lt;</span>
+        <span class="nv">/inner</span> <span class="mf">42</span>
+    <span class="p">&gt;&gt;</span>
+<span class="p">&gt;&gt;</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="building-dictionaries-step-by-step">
+  
+  
+    <a href="index.html#building-dictionaries-step-by-step" class="anchor-heading" aria-labelledby="building-dictionaries-step-by-step"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#building-dictionaries-step-by-step"></a>1.3.3. Building Dictionaries Step by Step
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Programmatic dictionary construction</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Create and populate</span>
+<span class="mf">10</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/x</span> <span class="mf">100</span> <span class="nb">def</span>
+    <span class="nv">/y</span> <span class="mf">200</span> <span class="nb">def</span>
+    <span class="nv">/color</span> <span class="s">(red)</span> <span class="nb">def</span>
+<span class="nf">currentdict</span> <span class="nb">end</span>     <span class="c1">% Returns populated dictionary</span>
+
+<span class="c1">% Or using put</span>
+<span class="mf">10</span> <span class="nb">dict</span>
+<span class="nb">dup</span> <span class="nv">/x</span> <span class="mf">100</span> <span class="nb">put</span>
+<span class="nb">dup</span> <span class="nv">/y</span> <span class="mf">200</span> <span class="nb">put</span>
+<span class="nb">dup</span> <span class="nv">/color</span> <span class="s">(red)</span> <span class="err">put</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="dictionary-operations">
+  
+  
+    <a href="index.html#dictionary-operations" class="anchor-heading" aria-labelledby="dictionary-operations"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#dictionary-operations"></a>1.4. Dictionary Operations
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="basic-operations">
+  
+  
+    <a href="index.html#basic-operations" class="anchor-heading" aria-labelledby="basic-operations"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#basic-operations"></a>1.4.1. Basic Operations
+  
+  
+</h4>
+    
+<div class="table-wrapper"><table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 20%;">
+<col style="width: 40%;">
+<col style="width: 40%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Operator</th>
+<th class="tableblock halign-left valign-top">Stack Effect</th>
+<th class="tableblock halign-left valign-top">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>dict</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>int → dict</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Create dictionary</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>length</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>dict → int</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Get entry count</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>maxlength</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>dict → int</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Get capacity</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>begin</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>dict → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Push onto dict stack</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>end</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>- → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Pop from dict stack</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>def</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>key value → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Define in current dict</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>load</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>key → value</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Look up value</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>store</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>key value → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Store in dict on stack</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>get</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>dict key → value</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Get value from dict</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>put</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>dict key value → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Put value in dict</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>known</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>dict key → bool</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Test if key exists</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>undef</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>dict key → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Remove key from dict</p></td>
+</tr>
+</tbody>
+</table></div>
+<div class="listingblock">
+<div class="title">Basic operation examples</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Create and populate</span>
+<span class="mf">5</span> <span class="nb">dict</span> <span class="nb">dup</span>
+<span class="nb">dup</span> <span class="nv">/x</span> <span class="mf">10</span> <span class="nb">put</span>
+<span class="nb">dup</span> <span class="nv">/y</span> <span class="mf">20</span> <span class="nb">put</span>
+
+<span class="c1">% Access</span>
+<span class="nb">dup</span> <span class="nv">/x</span> <span class="nb">get</span>          <span class="c1">% Returns 10</span>
+<span class="nb">dup</span> <span class="nv">/x</span> <span class="nf">known</span>        <span class="c1">% Returns true</span>
+<span class="nb">dup</span> <span class="nv">/z</span> <span class="nf">known</span>        <span class="c1">% Returns false</span>
+
+<span class="c1">% Modify</span>
+<span class="nb">dup</span> <span class="nv">/x</span> <span class="mf">99</span> <span class="nb">put</span>       <span class="c1">% Change x to 99</span>
+
+<span class="c1">% Remove</span>
+<span class="nb">dup</span> <span class="nv">/x</span> <span class="nf">undef</span>        <span class="c1">% Delete x entry</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="dictionary-stack-operations">
+  
+  
+    <a href="index.html#dictionary-stack-operations" class="anchor-heading" aria-labelledby="dictionary-stack-operations"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#dictionary-stack-operations"></a>1.4.2. Dictionary Stack Operations
+  
+  
+</h4>
+    
+<div class="table-wrapper"><table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 20%;">
+<col style="width: 40%;">
+<col style="width: 40%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Operator</th>
+<th class="tableblock halign-left valign-top">Stack Effect</th>
+<th class="tableblock halign-left valign-top">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>begin</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>dict → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Push dict onto dict stack</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>end</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>- → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Pop dict from dict stack</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>countdictstack</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>- → int</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Count dict stack depth</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>dictstack</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>array → subarray</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Copy dict stack to array</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>currentdict</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>- → dict</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Get topmost dict</p></td>
+</tr>
+</tbody>
+</table></div>
+<div class="listingblock">
+<div class="title">Dictionary stack examples</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Stack depth</span>
+<span class="nf">countdictstack</span>      <span class="c1">% Returns initial depth</span>
+
+<span class="c1">% Push dictionary</span>
+<span class="mf">10</span> <span class="nb">dict</span> <span class="nb">begin</span>
+<span class="nf">countdictstack</span>      <span class="c1">% Depth increased by 1</span>
+
+<span class="c1">% Get current dict</span>
+<span class="nf">currentdict</span> <span class="nv">/x</span> <span class="mf">42</span> <span class="nb">put</span>
+
+<span class="c1">% Pop dictionary</span>
+<span class="nb">end</span>
+<span class="nf">countdictstack</span>      <span class="c1">% Back to initial depth</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="the-dictionary-stack">
+  
+  
+    <a href="index.html#the-dictionary-stack" class="anchor-heading" aria-labelledby="the-dictionary-stack"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#the-dictionary-stack"></a>1.5. The Dictionary Stack
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="stack-structure">
+  
+  
+    <a href="index.html#stack-structure" class="anchor-heading" aria-labelledby="stack-structure"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#stack-structure"></a>1.5.1. Stack Structure
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>PostScript maintains a stack of dictionaries for name resolution:</p>
+</div>
+<div class="listingblock">
+<div class="title">Dictionary stack hierarchy</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="text">Dictionary Stack (top to bottom):
+┌─────────────────────┐
+│  User Dictionary    │ ← Most recent begin
+├─────────────────────┤
+│  Local Dictionary   │
+├─────────────────────┤
+│  Global Dictionary  │
+├─────────────────────┤
+│  User Dict          │
+├─────────────────────┤
+│  System Dict        │ ← Bottom (always present)
+└─────────────────────┘</code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="name-resolution">
+  
+  
+    <a href="index.html#name-resolution" class="anchor-heading" aria-labelledby="name-resolution"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#name-resolution"></a>1.5.2. Name Resolution
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>When a name is executed, PostScript searches the dictionary stack top to bottom:</p>
+</div>
+<div class="listingblock">
+<div class="title">Name lookup process</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% systemdict has: /add → &lt;operator&gt;</span>
+<span class="c1">% userdict is empty</span>
+
+<span class="c1">% Lookup finds add in systemdict</span>
+<span class="nb">add</span>                 <span class="c1">% Uses built-in operator</span>
+
+<span class="c1">% Override in userdict</span>
+<span class="nv">/add</span> <span class="p">{</span> <span class="nb">mul</span> <span class="p">}</span> <span class="nb">def</span>    <span class="c1">% Define in current dict</span>
+
+<span class="c1">% Now lookup finds add in userdict first</span>
+<span class="nb">add</span>                 <span class="c1">% Uses redefined version (multiply)</span>
+
+<span class="c1">% Original still in systemdict</span>
+<span class="nf">systemdict</span> <span class="nv">/add</span> <span class="nb">get</span> <span class="nb">exec</span>  <span class="c1">% Uses original add</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="scope-management">
+  
+  
+    <a href="index.html#scope-management" class="anchor-heading" aria-labelledby="scope-management"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#scope-management"></a>1.5.3. Scope Management
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Creating scoped contexts</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Global scope</span>
+<span class="nv">/x</span> <span class="mf">100</span> <span class="nb">def</span>
+
+<span class="c1">% Local scope</span>
+<span class="mf">10</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/x</span> <span class="mf">42</span> <span class="nb">def</span>       <span class="c1">% Local x shadows global</span>
+    <span class="nf">x</span>               <span class="c1">% Returns 42 (local)</span>
+<span class="nb">end</span>
+
+<span class="c1">% Back to global scope</span>
+<span class="nf">x</span>                   <span class="c1">% Returns 100 (global)</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="standard-dictionaries">
+  
+  
+    <a href="index.html#standard-dictionaries" class="anchor-heading" aria-labelledby="standard-dictionaries"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#standard-dictionaries"></a>1.6. Standard Dictionaries
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="systemdict">
+  
+  
+    <a href="index.html#systemdict" class="anchor-heading" aria-labelledby="systemdict"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#systemdict"></a>1.6.1. systemdict
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Contains all built-in operators and PostScript language features:</p>
+</div>
+<div class="listingblock">
+<div class="title">systemdict contents</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Access systemdict</span>
+<span class="nf">systemdict</span> <span class="nv">/add</span> <span class="nf">known</span>       <span class="c1">% true</span>
+<span class="nf">systemdict</span> <span class="nv">/moveto</span> <span class="nf">known</span>    <span class="c1">% true</span>
+<span class="nf">systemdict</span> <span class="nb">length</span>           <span class="c1">% Large number (all operators)</span>
+
+<span class="c1">% Get operator</span>
+<span class="nf">systemdict</span> <span class="nv">/add</span> <span class="nb">get</span>         <span class="c1">% Returns add operator</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="userdict">
+  
+  
+    <a href="index.html#userdict" class="anchor-heading" aria-labelledby="userdict"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#userdict"></a>1.6.2. userdict
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>The default dictionary for user definitions:</p>
+</div>
+<div class="listingblock">
+<div class="title">userdict usage</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Definitions go in userdict by default</span>
+<span class="nv">/myvar</span> <span class="mf">42</span> <span class="nb">def</span>
+
+<span class="c1">% Equivalent to:</span>
+<span class="nf">userdict</span> <span class="nv">/myvar</span> <span class="mf">42</span> <span class="nb">put</span>
+
+<span class="c1">% Access</span>
+<span class="nf">userdict</span> <span class="nv">/myvar</span> <span class="nb">get</span>         <span class="c1">% Returns 42</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="globaldict-level-2">
+  
+  
+    <a href="index.html#globaldict-level-2" class="anchor-heading" aria-labelledby="globaldict-level-2"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#globaldict-level-2"></a>1.6.3. globaldict (Level 2+)
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Persistent dictionary across jobs:</p>
+</div>
+<div class="listingblock">
+<div class="title">globaldict in Level 2+</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Check VM mode</span>
+<span class="nf">currentglobal</span>               <span class="c1">% false (local VM)</span>
+
+<span class="c1">% Switch to global VM</span>
+<span class="kc">true</span> <span class="nf">setglobal</span>
+<span class="nf">globaldict</span> <span class="nv">/persistent</span> <span class="mf">42</span> <span class="nb">put</span>
+<span class="kc">false</span> <span class="nf">setglobal</span>
+
+<span class="c1">% Value persists across jobs</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="error-dictionary">
+  
+  
+    <a href="index.html#error-dictionary" class="anchor-heading" aria-labelledby="error-dictionary"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#error-dictionary"></a>1.6.4. $error Dictionary
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Contains error handling information:</p>
+</div>
+<div class="listingblock">
+<div class="title">Error information</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% After an error occurs</span>
+<span class="nf">$error</span> <span class="nv">/newerror</span> <span class="nb">get</span>        <span class="c1">% true if error occurred</span>
+<span class="nf">$error</span> <span class="nv">/errorname</span> <span class="nb">get</span>       <span class="c1">% Name of error</span>
+<span class="nf">$error</span> <span class="nv">/command</span> <span class="nb">get</span>         <span class="c1">% Command that caused error</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="statusdict">
+  
+  
+    <a href="index.html#statusdict" class="anchor-heading" aria-labelledby="statusdict"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#statusdict"></a>1.6.5. statusdict
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Device and system status information:</p>
+</div>
+<div class="listingblock">
+<div class="title">Status queries</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nf">statusdict</span> <span class="nv">/product</span> <span class="nb">get</span>     <span class="c1">% Device name</span>
+<span class="nf">statusdict</span> <span class="nv">/version</span> <span class="nb">get</span>     <span class="c1">% Version info</span>
+<span class="nf">statusdict</span> <span class="nv">/resolution</span> <span class="nb">get</span>  <span class="c1">% Device resolution</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="dictionary-patterns">
+  
+  
+    <a href="index.html#dictionary-patterns" class="anchor-heading" aria-labelledby="dictionary-patterns"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#dictionary-patterns"></a>1.7. Dictionary Patterns
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="local-variables">
+  
+  
+    <a href="index.html#local-variables" class="anchor-heading" aria-labelledby="local-variables"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#local-variables"></a>1.7.1. Local Variables
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Dictionary-based locals</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/MyProc</span> <span class="p">{</span>
+    <span class="c1">% in: x y z</span>
+
+    <span class="c1">% Create local scope</span>
+    <span class="mf">3</span> <span class="nb">dict</span> <span class="nb">begin</span>
+        <span class="nv">/z</span> <span class="nb">exch</span> <span class="nb">def</span>
+        <span class="nv">/y</span> <span class="nb">exch</span> <span class="nb">def</span>
+        <span class="nv">/x</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+        <span class="c1">% Use local variables</span>
+        <span class="nf">x</span> <span class="nf">y</span> <span class="nb">add</span> <span class="nf">z</span> <span class="nb">mul</span>
+    <span class="nb">end</span>
+    <span class="c1">% out: result</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span> <span class="nf">MyProc</span>                <span class="c1">% Returns (1+2)*3 = 9</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="configuration-dictionary">
+  
+  
+    <a href="index.html#configuration-dictionary" class="anchor-heading" aria-labelledby="configuration-dictionary"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#configuration-dictionary"></a>1.7.2. Configuration Dictionary
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Storing configuration</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/Config</span> <span class="p">&lt;&lt;</span>
+    <span class="nv">/PageWidth</span> <span class="mf">612</span>
+    <span class="nv">/PageHeight</span> <span class="mf">792</span>
+    <span class="nv">/Margin</span> <span class="mf">72</span>
+    <span class="nv">/Font</span> <span class="nv">/Times-Roman</span>
+    <span class="nv">/FontSize</span> <span class="mf">12</span>
+    <span class="nv">/Color</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span><span class="p">]</span>
+<span class="p">&gt;&gt;</span> <span class="nb">def</span>
+
+<span class="c1">% Access configuration</span>
+<span class="nf">Config</span> <span class="nv">/PageWidth</span> <span class="nb">get</span>       <span class="c1">% Returns 612</span>
+<span class="nf">Config</span> <span class="nv">/Font</span> <span class="nb">get</span>           <span class="c1">% Returns /Times-Roman</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="object-like-structures">
+  
+  
+    <a href="index.html#object-like-structures" class="anchor-heading" aria-labelledby="object-like-structures"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#object-like-structures"></a>1.7.3. Object-Like Structures
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Dictionary as object</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/MakePoint</span> <span class="p">{</span>
+    <span class="c1">% in: x y</span>
+    <span class="c1">% out: point-dict</span>
+
+    <span class="p">&lt;&lt;</span>
+        <span class="nv">/x</span> <span class="mf">3</span> <span class="mf">-1</span> <span class="nb">roll</span>
+        <span class="nv">/y</span> <span class="mf">3</span> <span class="mf">-1</span> <span class="nb">roll</span>
+        <span class="nv">/distance</span> <span class="p">{</span>
+            <span class="c1">% Closure over x and y</span>
+            <span class="nf">x</span> <span class="nb">dup</span> <span class="nb">mul</span> <span class="nf">y</span> <span class="nb">dup</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="nb">sqrt</span>
+        <span class="p">}</span> <span class="nb">bind</span>
+    <span class="p">&gt;&gt;</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Create point</span>
+<span class="mf">10</span> <span class="mf">20</span> <span class="nf">MakePoint</span> <span class="nv">/pt</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+<span class="c1">% Access fields</span>
+<span class="nf">pt</span> <span class="nv">/x</span> <span class="nb">get</span>                   <span class="c1">% Returns 10</span>
+<span class="nf">pt</span> <span class="nv">/y</span> <span class="nb">get</span>                   <span class="c1">% Returns 20</span>
+
+<span class="c1">% Call method</span>
+<span class="nf">pt</span> <span class="nv">/distance</span> <span class="nb">get</span> <span class="nb">exec</span>       <span class="c1">% Returns distance from origin</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="namespace-management">
+  
+  
+    <a href="index.html#namespace-management" class="anchor-heading" aria-labelledby="namespace-management"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#namespace-management"></a>1.7.4. Namespace Management
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Module pattern</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Create module dictionary</span>
+<span class="nv">/MyModule</span> <span class="mf">50</span> <span class="nb">dict</span> <span class="nb">def</span>
+<span class="nf">MyModule</span> <span class="nb">begin</span>
+    <span class="c1">% Private helpers (not exported)</span>
+    <span class="nv">/_helper</span> <span class="p">{</span> <span class="mf">2</span> <span class="nb">mul</span> <span class="p">}</span> <span class="nb">def</span>
+
+    <span class="c1">% Public interface</span>
+    <span class="nv">/PublicFunc</span> <span class="p">{</span>
+        <span class="nf">_helper</span> <span class="mf">1</span> <span class="nb">add</span>
+    <span class="p">}</span> <span class="nb">def</span>
+
+    <span class="nv">/PublicVar</span> <span class="mf">42</span> <span class="nb">def</span>
+<span class="nb">end</span>
+
+<span class="c1">% Use module</span>
+<span class="nf">MyModule</span> <span class="nv">/PublicFunc</span> <span class="nb">get</span> <span class="nb">exec</span>
+<span class="nf">MyModule</span> <span class="nv">/PublicVar</span> <span class="nb">get</span>
+<span class="c1">% MyModule /_helper get        % Can access but not intended</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="dictionary-iteration">
+  
+  
+    <a href="index.html#dictionary-iteration" class="anchor-heading" aria-labelledby="dictionary-iteration"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#dictionary-iteration"></a>1.8. Dictionary Iteration
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="using-forall">
+  
+  
+    <a href="index.html#using-forall" class="anchor-heading" aria-labelledby="using-forall"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#using-forall"></a>1.8.1. Using forall
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Iterating dictionary entries</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Print all entries</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/a</span> <span class="mf">1</span> <span class="nv">/b</span> <span class="mf">2</span> <span class="nv">/c</span> <span class="mf">3</span> <span class="p">&gt;&gt;</span> <span class="p">{</span>
+    <span class="c1">% Stack: key value</span>
+    <span class="nb">exch</span> <span class="nf">=only</span> <span class="s">( : )</span> <span class="nb">print</span> <span class="nf">=</span>
+<span class="p">}</span> <span class="kr">forall</span>
+
+<span class="c1">% Count entries (alternative to length)</span>
+<span class="mf">0</span> <span class="p">&lt;&lt;</span> <span class="nv">/a</span> <span class="mf">1</span> <span class="nv">/b</span> <span class="mf">2</span> <span class="nv">/c</span> <span class="mf">3</span> <span class="p">&gt;&gt;</span> <span class="p">{</span>
+    <span class="nb">pop</span> <span class="nb">pop</span> <span class="mf">1</span> <span class="nb">add</span>
+<span class="p">}</span> <span class="kr">forall</span>                    <span class="c1">% Returns 3</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="filtering-entries">
+  
+  
+    <a href="index.html#filtering-entries" class="anchor-heading" aria-labelledby="filtering-entries"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#filtering-entries"></a>1.8.2. Filtering Entries
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Selecting dictionary entries</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Copy entries matching condition</span>
+<span class="p">&lt;&lt;</span>
+    <span class="nv">/a</span> <span class="mf">10</span>
+    <span class="nv">/b</span> <span class="mf">20</span>
+    <span class="nv">/c</span> <span class="mf">30</span>
+    <span class="nv">/d</span> <span class="mf">40</span>
+<span class="p">&gt;&gt;</span>
+<span class="mf">10</span> <span class="nb">dict</span> <span class="nb">exch</span> <span class="p">{</span>
+    <span class="c1">% Copy only entries with values &gt; 15</span>
+    <span class="mf">1</span> <span class="nb">index</span> <span class="mf">15</span> <span class="kr">gt</span> <span class="p">{</span>
+        <span class="mf">3</span> <span class="nb">copy</span> <span class="nb">pop</span> <span class="nb">put</span>
+    <span class="p">}</span> <span class="p">{</span>
+        <span class="nb">pop</span> <span class="nb">pop</span>
+    <span class="p">}</span> <span class="kr">ifelse</span>
+<span class="p">}</span> <span class="kr">forall</span>
+<span class="c1">% Result: &lt;&lt; /b 20 /c 30 /d 40 &gt;&gt;</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="dictionary-copying">
+  
+  
+    <a href="index.html#dictionary-copying" class="anchor-heading" aria-labelledby="dictionary-copying"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#dictionary-copying"></a>1.9. Dictionary Copying
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="shallow-copy">
+  
+  
+    <a href="index.html#shallow-copy" class="anchor-heading" aria-labelledby="shallow-copy"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#shallow-copy"></a>1.9.1. Shallow Copy
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Copying dictionary</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/source</span> <span class="p">&lt;&lt;</span> <span class="nv">/a</span> <span class="mf">1</span> <span class="nv">/b</span> <span class="mf">2</span> <span class="nv">/c</span> <span class="mf">3</span> <span class="p">&gt;&gt;</span> <span class="nb">def</span>
+
+<span class="c1">% Method 1: Copy entries</span>
+<span class="nf">source</span> <span class="nb">dup</span> <span class="nb">length</span> <span class="nb">dict</span> <span class="nb">exch</span> <span class="p">{</span>
+    <span class="mf">3</span> <span class="nb">copy</span> <span class="nb">pop</span> <span class="nb">put</span>
+<span class="p">}</span> <span class="kr">forall</span>
+
+<span class="c1">% Method 2: Using copy (Level 2+)</span>
+<span class="nf">source</span> <span class="nb">dup</span> <span class="nb">length</span> <span class="nb">dict</span> <span class="err">copy</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="merging-dictionaries">
+  
+  
+    <a href="index.html#merging-dictionaries" class="anchor-heading" aria-labelledby="merging-dictionaries"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#merging-dictionaries"></a>1.9.2. Merging Dictionaries
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Combining dictionaries</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/Merge</span> <span class="p">{</span>
+    <span class="c1">% in: dict1 dict2</span>
+    <span class="c1">% out: merged-dict</span>
+
+    <span class="c1">% Create result dict</span>
+    <span class="mf">2</span> <span class="nb">copy</span> <span class="nb">length</span> <span class="nb">exch</span> <span class="nb">length</span> <span class="nb">add</span> <span class="nb">dict</span>
+
+    <span class="c1">% Copy first dictionary</span>
+    <span class="mf">3</span> <span class="mf">1</span> <span class="nb">roll</span> <span class="p">{</span>
+        <span class="mf">3</span> <span class="nb">copy</span> <span class="nb">pop</span> <span class="nb">put</span>
+    <span class="p">}</span> <span class="kr">forall</span>
+
+    <span class="c1">% Copy second dictionary (may override)</span>
+    <span class="nb">exch</span> <span class="p">{</span>
+        <span class="mf">3</span> <span class="nb">copy</span> <span class="nb">pop</span> <span class="nb">put</span>
+    <span class="p">}</span> <span class="kr">forall</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="p">&lt;&lt;</span> <span class="nv">/a</span> <span class="mf">1</span> <span class="nv">/b</span> <span class="mf">2</span> <span class="p">&gt;&gt;</span> <span class="p">&lt;&lt;</span> <span class="nv">/c</span> <span class="mf">3</span> <span class="nv">/d</span> <span class="mf">4</span> <span class="p">&gt;&gt;</span> <span class="nf">Merge</span>
+<span class="c1">% Result: &lt;&lt; /a 1 /b 2 /c 3 /d 4 &gt;&gt;</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="dictionary-lookup-optimization">
+  
+  
+    <a href="index.html#dictionary-lookup-optimization" class="anchor-heading" aria-labelledby="dictionary-lookup-optimization"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#dictionary-lookup-optimization"></a>1.10. Dictionary Lookup Optimization
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="where-operator">
+  
+  
+    <a href="index.html#where-operator" class="anchor-heading" aria-labelledby="where-operator"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#where-operator"></a>1.10.1. where Operator
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Find which dictionary contains a key:</p>
+</div>
+<div class="listingblock">
+<div class="title">Finding definitions</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% where: key → dict true | false</span>
+
+<span class="nv">/add</span> <span class="nf">where</span> <span class="p">{</span>
+    <span class="c1">% Found, dict is on stack</span>
+    <span class="nv">/add</span> <span class="nb">get</span> <span class="nf">type</span> <span class="nf">=</span>         <span class="c1">% /operatortype</span>
+<span class="p">}</span> <span class="p">{</span>
+    <span class="c1">% Not found</span>
+    <span class="s">(Undefined)</span> <span class="nf">=</span>
+<span class="p">}</span> <span class="kr">ifelse</span>
+
+<span class="c1">% Check custom definition</span>
+<span class="nv">/myvar</span> <span class="nf">where</span> <span class="p">{</span>
+    <span class="nb">pop</span> <span class="nv">/myvar</span> <span class="nb">get</span>
+<span class="p">}</span> <span class="p">{</span>
+    <span class="mf">0</span>                       <span class="c1">% Default value</span>
+<span class="p">}</span> <span class="err">ifelse</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="cached-lookups">
+  
+  
+    <a href="index.html#cached-lookups" class="anchor-heading" aria-labelledby="cached-lookups"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#cached-lookups"></a>1.10.2. Cached Lookups
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Cache frequently used values</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% SLOW - repeated lookup</span>
+<span class="nv">/MyProc</span> <span class="p">{</span>
+    <span class="nv">/Config</span> <span class="nf">where</span> <span class="p">{</span> <span class="nb">pop</span> <span class="nf">Config</span> <span class="nv">/Value</span> <span class="nb">get</span> <span class="p">}</span> <span class="kr">if</span>
+    <span class="c1">% ... use Value multiple times ...</span>
+    <span class="nv">/Config</span> <span class="nf">where</span> <span class="p">{</span> <span class="nb">pop</span> <span class="nf">Config</span> <span class="nv">/Value</span> <span class="nb">get</span> <span class="p">}</span> <span class="kr">if</span>
+    <span class="nv">/Config</span> <span class="nf">where</span> <span class="p">{</span> <span class="nb">pop</span> <span class="nf">Config</span> <span class="nv">/Value</span> <span class="nb">get</span> <span class="p">}</span> <span class="kr">if</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% FAST - cache the value</span>
+<span class="nv">/MyProc</span> <span class="p">{</span>
+    <span class="nv">/Config</span> <span class="nf">where</span> <span class="p">{</span>
+        <span class="nb">pop</span> <span class="nf">Config</span> <span class="nv">/Value</span> <span class="nb">get</span>
+        <span class="nb">dup</span> <span class="nb">dup</span>                 <span class="c1">% Use cached value</span>
+    <span class="p">}</span> <span class="kr">if</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="dictionary-scoping-patterns">
+  
+  
+    <a href="index.html#dictionary-scoping-patterns" class="anchor-heading" aria-labelledby="dictionary-scoping-patterns"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#dictionary-scoping-patterns"></a>1.11. Dictionary Scoping Patterns
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="saverestore-pattern">
+  
+  
+    <a href="index.html#saverestore-pattern" class="anchor-heading" aria-labelledby="saverestore-pattern"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#saverestore-pattern"></a>1.11.1. Save/Restore Pattern
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Temporary definitions</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Save state</span>
+<span class="nb">save</span>
+
+<span class="c1">% Make temporary changes</span>
+<span class="nv">/temp-dict</span> <span class="mf">20</span> <span class="nb">dict</span> <span class="nb">def</span>
+<span class="nf">temp-dict</span> <span class="nb">begin</span>
+    <span class="nv">/x</span> <span class="mf">100</span> <span class="nb">def</span>
+    <span class="nv">/y</span> <span class="mf">200</span> <span class="nb">def</span>
+    <span class="c1">% ... use x and y ...</span>
+<span class="nb">end</span>
+
+<span class="c1">% Restore state (removes temp-dict)</span>
+<span class="err">restore</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="beginend-pattern">
+  
+  
+    <a href="index.html#beginend-pattern" class="anchor-heading" aria-labelledby="beginend-pattern"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#beginend-pattern"></a>1.11.2. Begin/End Pattern
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Scoped execution</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/WithContext</span> <span class="p">{</span>
+    <span class="c1">% in: dict proc</span>
+
+    <span class="nb">exch</span> <span class="nb">begin</span>
+        <span class="nb">exec</span>
+    <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/x</span> <span class="mf">10</span> <span class="nv">/y</span> <span class="mf">20</span> <span class="p">&gt;&gt;</span> <span class="p">{</span>
+    <span class="c1">% x and y available here</span>
+    <span class="nf">x</span> <span class="nf">y</span> <span class="nb">add</span>
+<span class="p">}</span> <span class="nf">WithContext</span>               <span class="c1">% Returns 30</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="isolated-scope">
+  
+  
+    <a href="index.html#isolated-scope" class="anchor-heading" aria-labelledby="isolated-scope"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#isolated-scope"></a>1.11.3. Isolated Scope
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Creating isolated context</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/IsolatedExec</span> <span class="p">{</span>
+    <span class="c1">% in: proc</span>
+
+    <span class="c1">% Save current dict stack depth</span>
+    <span class="nf">countdictstack</span> <span class="nb">exch</span>
+
+    <span class="c1">% Create isolated environment</span>
+    <span class="mf">10</span> <span class="nb">dict</span> <span class="nb">begin</span>
+        <span class="c1">% Execute procedure</span>
+        <span class="nf">stopped</span> <span class="p">{</span>
+            <span class="c1">% Handle errors</span>
+        <span class="p">}</span> <span class="kr">if</span>
+    <span class="nb">end</span>
+
+    <span class="c1">% Restore dict stack depth</span>
+    <span class="nf">countdictstack</span> <span class="nb">exch</span> <span class="nb">sub</span> <span class="p">{</span>
+        <span class="nb">end</span>
+    <span class="p">}</span> <span class="nb">repeat</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="dictionary-as-data-structure">
+  
+  
+    <a href="index.html#dictionary-as-data-structure" class="anchor-heading" aria-labelledby="dictionary-as-data-structure"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#dictionary-as-data-structure"></a>1.12. Dictionary as Data Structure
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="hash-table-behavior">
+  
+  
+    <a href="index.html#hash-table-behavior" class="anchor-heading" aria-labelledby="hash-table-behavior"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#hash-table-behavior"></a>1.12.1. Hash Table Behavior
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Dictionaries provide O(1) average lookup time:</p>
+</div>
+<div class="listingblock">
+<div class="title">Fast lookup</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Create large lookup table</span>
+<span class="mf">1000</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="mf">0</span> <span class="mf">1</span> <span class="mf">999</span> <span class="p">{</span>
+        <span class="nb">dup</span> <span class="nb">dup</span> <span class="mf">100</span> <span class="nf">string</span> <span class="nb">cvs</span>
+        <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="p">}</span> <span class="kr">for</span>
+<span class="nf">currentdict</span> <span class="nb">end</span> <span class="nv">/lookup</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+<span class="c1">% Fast access</span>
+<span class="nf">lookup</span> <span class="s">(500)</span> <span class="nb">load</span>           <span class="c1">% Quick lookup</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="set-implementation">
+  
+  
+    <a href="index.html#set-implementation" class="anchor-heading" aria-labelledby="set-implementation"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#set-implementation"></a>1.12.2. Set Implementation
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Using dictionary as set</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/MakeSet</span> <span class="p">{</span>
+    <span class="c1">% in: array</span>
+    <span class="c1">% out: set-dict</span>
+
+    <span class="nb">dup</span> <span class="nb">length</span> <span class="nb">dict</span> <span class="nb">exch</span> <span class="p">{</span>
+        <span class="mf">1</span> <span class="nb">index</span> <span class="nb">exch</span> <span class="nf">null</span> <span class="nb">put</span>
+    <span class="p">}</span> <span class="kr">forall</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nv">/Contains</span> <span class="p">{</span>
+    <span class="c1">% in: set key</span>
+    <span class="c1">% out: bool</span>
+
+    <span class="nb">exch</span> <span class="nf">known</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span> <span class="mf">4</span> <span class="mf">5</span><span class="p">]</span> <span class="nf">MakeSet</span> <span class="nv">/myset</span> <span class="nb">exch</span> <span class="nb">def</span>
+<span class="nf">myset</span> <span class="mf">3</span> <span class="nf">Contains</span>            <span class="c1">% true</span>
+<span class="nf">myset</span> <span class="mf">10</span> <span class="nf">Contains</span>           <span class="c1">% false</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="sparse-array">
+  
+  
+    <a href="index.html#sparse-array" class="anchor-heading" aria-labelledby="sparse-array"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#sparse-array"></a>1.12.3. Sparse Array
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Dictionary as sparse array</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/SparseArray</span> <span class="mf">100</span> <span class="nb">dict</span> <span class="nb">def</span>
+
+<span class="c1">% Set values at arbitrary indices</span>
+<span class="nf">SparseArray</span> <span class="mf">1000</span> <span class="s">(value1000)</span> <span class="nb">put</span>
+<span class="nf">SparseArray</span> <span class="mf">5000</span> <span class="s">(value5000)</span> <span class="nb">put</span>
+<span class="nf">SparseArray</span> <span class="mf">10000</span> <span class="s">(value10000)</span> <span class="nb">put</span>
+
+<span class="c1">% Retrieve</span>
+<span class="nf">SparseArray</span> <span class="mf">5000</span> <span class="nb">get</span>        <span class="c1">% (value5000)</span>
+<span class="nf">SparseArray</span> <span class="mf">2000</span> <span class="nf">known</span>      <span class="c1">% false</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="dictionary-performance">
+  
+  
+    <a href="index.html#dictionary-performance" class="anchor-heading" aria-labelledby="dictionary-performance"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#dictionary-performance"></a>1.13. Dictionary Performance
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="capacity-planning">
+  
+  
+    <a href="index.html#capacity-planning" class="anchor-heading" aria-labelledby="capacity-planning"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#capacity-planning"></a>1.13.1. Capacity Planning
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Choosing initial capacity</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% POOR - will need to grow</span>
+<span class="mf">5</span> <span class="nb">dict</span>
+<span class="c1">% ... add 100 entries (slow)</span>
+
+<span class="c1">% GOOD - right-sized from start</span>
+<span class="mf">100</span> <span class="nb">dict</span>
+<span class="c1">% ... add 100 entries (fast)</span>
+
+<span class="c1">% Size to expected entries + ~20%</span>
+<span class="nv">/expected-entries</span> <span class="mf">80</span> <span class="nb">def</span>
+<span class="nf">expected-entries</span> <span class="mf">1.2</span> <span class="nb">mul</span> <span class="nb">cvi</span> <span class="err">dict</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="growth-behavior">
+  
+  
+    <a href="index.html#growth-behavior" class="anchor-heading" aria-labelledby="growth-behavior"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#growth-behavior"></a>1.13.2. Growth Behavior
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Dictionaries automatically grow when full:</p>
+</div>
+<div class="listingblock">
+<div class="title">Automatic growth</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Small initial capacity</span>
+<span class="mf">5</span> <span class="nb">dict</span> <span class="nb">dup</span>
+<span class="nb">dup</span> <span class="nv">/a</span> <span class="mf">1</span> <span class="nb">put</span>
+<span class="nb">dup</span> <span class="nv">/b</span> <span class="mf">2</span> <span class="nb">put</span>
+<span class="nb">dup</span> <span class="nv">/c</span> <span class="mf">3</span> <span class="nb">put</span>
+<span class="nb">dup</span> <span class="nv">/d</span> <span class="mf">4</span> <span class="nb">put</span>
+<span class="nb">dup</span> <span class="nv">/e</span> <span class="mf">5</span> <span class="nb">put</span>
+<span class="nb">dup</span> <span class="nf">maxlength</span> <span class="nf">=</span>         <span class="c1">% 5</span>
+<span class="nb">dup</span> <span class="nv">/f</span> <span class="mf">6</span> <span class="nb">put</span>           <span class="c1">% Causes growth</span>
+<span class="nf">maxlength</span> <span class="nf">=</span>             <span class="c1">% Larger (implementation-dependent)</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="dictionary-best-practices">
+  
+  
+    <a href="index.html#dictionary-best-practices" class="anchor-heading" aria-labelledby="dictionary-best-practices"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#dictionary-best-practices"></a>1.14. Dictionary Best Practices
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="naming-conventions">
+  
+  
+    <a href="index.html#naming-conventions" class="anchor-heading" aria-labelledby="naming-conventions"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#naming-conventions"></a>1.14.1. Naming Conventions
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Key naming standards</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Use descriptive names</span>
+<span class="nv">/PageWidth</span> <span class="mf">612</span> <span class="nb">def</span>          <span class="c1">% GOOD</span>
+<span class="nv">/pw</span> <span class="mf">612</span> <span class="nb">def</span>                 <span class="c1">% POOR</span>
+
+<span class="c1">% Prefix private entries</span>
+<span class="nv">/_internalHelper</span> <span class="p">{</span> <span class="p">}</span> <span class="nb">def</span>    <span class="c1">% Private</span>
+<span class="nv">/PublicAPI</span> <span class="p">{</span> <span class="p">}</span> <span class="nb">def</span>          <span class="c1">% Public</span>
+
+<span class="c1">% Use namespaces for modules</span>
+<span class="nv">/MyModule.Init</span> <span class="p">{</span> <span class="p">}</span> <span class="nb">def</span>
+<span class="nv">/MyModule.Process</span> <span class="p">{</span> <span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="scope-management-2">
+  
+  
+    <a href="index.html#scope-management-2" class="anchor-heading" aria-labelledby="scope-management-2"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#scope-management-2"></a>1.14.2. Scope Management
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Clean scope handling</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% GOOD - explicit scope</span>
+<span class="mf">10</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="c1">% ... definitions ...</span>
+<span class="nb">end</span>
+
+<span class="c1">% BAD - leaked scope</span>
+<span class="mf">10</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="c1">% ... definitions ...</span>
+<span class="c1">% Missing end - dict stays on stack!</span>
+
+<span class="c1">% BETTER - guaranteed cleanup</span>
+<span class="mf">10</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="p">{</span>
+        <span class="c1">% ... work ...</span>
+    <span class="p">}</span> <span class="nf">stopped</span> <span class="nb">pop</span>
+<span class="err">end</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="resource-management">
+  
+  
+    <a href="index.html#resource-management" class="anchor-heading" aria-labelledby="resource-management"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#resource-management"></a>1.14.3. Resource Management
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Dictionary cleanup</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Clear large dictionary when done</span>
+<span class="nv">/bigdict</span> <span class="mf">1000</span> <span class="nb">dict</span> <span class="nb">def</span>
+<span class="c1">% ... use bigdict ...</span>
+<span class="nf">bigdict</span> <span class="nb">begin</span>
+    <span class="p">{</span> <span class="nf">currentdict</span> <span class="p">{</span> <span class="nb">pop</span> <span class="nf">undef</span> <span class="p">}</span> <span class="kr">forall</span> <span class="p">}</span> <span class="nf">stopped</span> <span class="nb">pop</span>
+<span class="nb">end</span>
+<span class="c1">% or</span>
+<span class="nv">/bigdict</span> <span class="nf">null</span> <span class="nb">def</span>          <span class="c1">% Release reference</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="common-pitfalls">
+  
+  
+    <a href="index.html#common-pitfalls" class="anchor-heading" aria-labelledby="common-pitfalls"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#common-pitfalls"></a>1.15. Common Pitfalls
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="dictionary-stack-imbalance">
+  
+  
+    <a href="index.html#dictionary-stack-imbalance" class="anchor-heading" aria-labelledby="dictionary-stack-imbalance"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#dictionary-stack-imbalance"></a>1.15.1. Dictionary Stack Imbalance
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Unmatched begin/end</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% WRONG - missing end</span>
+<span class="mf">10</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/x</span> <span class="mf">42</span> <span class="nb">def</span>
+    <span class="c1">% ... more code ...</span>
+<span class="c1">% Dictionary stays on stack!</span>
+
+<span class="c1">% RIGHT - balanced</span>
+<span class="mf">10</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/x</span> <span class="mf">42</span> <span class="nb">def</span>
+<span class="nb">end</span>                         <span class="c1">% Properly removed</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="key-type-confusion">
+  
+  
+    <a href="index.html#key-type-confusion" class="anchor-heading" aria-labelledby="key-type-confusion"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#key-type-confusion"></a>1.15.2. Key Type Confusion
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Name vs string keys</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% These are DIFFERENT:</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/name</span> <span class="mf">42</span> <span class="p">&gt;&gt;</span> <span class="nv">/name</span> <span class="nb">get</span>    <span class="c1">% Works: 42</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/name</span> <span class="mf">42</span> <span class="p">&gt;&gt;</span> <span class="s">(name)</span> <span class="nb">get</span>   <span class="c1">% Error: string ≠ name</span>
+
+<span class="c1">% Keys must match exactly</span>
+<span class="nv">/dict</span> <span class="mf">10</span> <span class="nb">dict</span> <span class="nb">def</span>
+<span class="nb">dict</span> <span class="nv">/key</span> <span class="mf">1</span> <span class="nb">put</span>
+<span class="nb">dict</span> <span class="nv">/key</span> <span class="nb">get</span>               <span class="c1">% OK</span>
+<span class="nb">dict</span> <span class="s">(key)</span> <span class="nf">cvn</span> <span class="nb">get</span>         <span class="c1">% OK (converted to name)</span>
+<span class="nb">dict</span> <span class="s">(key)</span> <span class="nb">get</span>             <span class="c1">% ERROR</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="scope-leakage">
+  
+  
+    <a href="index.html#scope-leakage" class="anchor-heading" aria-labelledby="scope-leakage"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#scope-leakage"></a>1.15.3. Scope Leakage
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Variables in wrong scope</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% WRONG - pollutes current dict</span>
+<span class="nv">/GlobalProc</span> <span class="p">{</span>
+    <span class="nv">/x</span> <span class="mf">42</span> <span class="nb">def</span>              <span class="c1">% Defines in current dict</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% RIGHT - uses local dict</span>
+<span class="nv">/LocalProc</span> <span class="p">{</span>
+    <span class="mf">1</span> <span class="nb">dict</span> <span class="nb">begin</span>
+        <span class="nv">/x</span> <span class="mf">42</span> <span class="nb">def</span>          <span class="c1">% Local to this dict</span>
+        <span class="nf">x</span>                   <span class="c1">% Use it</span>
+    <span class="nb">end</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="dictionary-modification-during-iteration">
+  
+  
+    <a href="index.html#dictionary-modification-during-iteration" class="anchor-heading" aria-labelledby="dictionary-modification-during-iteration"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#dictionary-modification-during-iteration"></a>1.15.4. Dictionary Modification During Iteration
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Iterator invalidation</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% DANGEROUS</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/a</span> <span class="mf">1</span> <span class="nv">/b</span> <span class="mf">2</span> <span class="nv">/c</span> <span class="mf">3</span> <span class="p">&gt;&gt;</span> <span class="p">{</span>
+    <span class="nb">pop</span>                     <span class="c1">% Key</span>
+    <span class="nb">dup</span> <span class="s">(remove)</span> <span class="kr">eq</span> <span class="p">{</span>
+        <span class="nf">currentdict</span> <span class="nb">exch</span> <span class="nf">undef</span>  <span class="c1">% Modifying during iteration!</span>
+    <span class="p">}</span> <span class="kr">if</span>
+<span class="p">}</span> <span class="kr">forall</span>
+
+<span class="c1">% SAFE - collect keys first</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/a</span> <span class="mf">1</span> <span class="nv">/b</span> <span class="mf">2</span> <span class="nv">/c</span> <span class="mf">3</span> <span class="p">&gt;&gt;</span>
+<span class="p">[</span> <span class="nb">exch</span> <span class="p">{</span> <span class="nb">pop</span> <span class="p">}</span> <span class="kr">forall</span> <span class="p">]</span>     <span class="c1">% Collect all keys</span>
+<span class="p">{</span> <span class="nf">...</span> <span class="p">}</span> <span class="kr">forall</span>              <span class="c1">% Now safe to modify</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="advanced-dictionary-techniques">
+  
+  
+    <a href="index.html#advanced-dictionary-techniques" class="anchor-heading" aria-labelledby="advanced-dictionary-techniques"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#advanced-dictionary-techniques"></a>1.16. Advanced Dictionary Techniques
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="method-dispatch">
+  
+  
+    <a href="index.html#method-dispatch" class="anchor-heading" aria-labelledby="method-dispatch"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#method-dispatch"></a>1.16.1. Method Dispatch
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Dynamic dispatch table</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/Object</span> <span class="p">&lt;&lt;</span>
+    <span class="nv">/type</span> <span class="nv">/MyObject</span>
+    <span class="nv">/data</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span><span class="p">]</span>
+
+    <span class="nv">/Methods</span> <span class="p">&lt;&lt;</span>
+        <span class="nv">/print</span> <span class="p">{</span>
+            <span class="s">(Object: )</span> <span class="nb">print</span>
+            <span class="nf">Object</span> <span class="nv">/data</span> <span class="nb">get</span> <span class="nf">=</span>
+        <span class="p">}</span> <span class="nb">bind</span>
+
+        <span class="nv">/size</span> <span class="p">{</span>
+            <span class="nf">Object</span> <span class="nv">/data</span> <span class="nb">get</span> <span class="nb">length</span>
+        <span class="p">}</span> <span class="nb">bind</span>
+    <span class="p">&gt;&gt;</span>
+<span class="p">&gt;&gt;</span> <span class="nb">def</span>
+
+<span class="c1">% Invoke method</span>
+<span class="nf">Object</span> <span class="nv">/Methods</span> <span class="nb">get</span> <span class="nv">/print</span> <span class="nb">get</span> <span class="nb">exec</span>
+<span class="nf">Object</span> <span class="nv">/Methods</span> <span class="nb">get</span> <span class="nv">/size</span> <span class="nb">get</span> <span class="err">exec</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="prototype-based-inheritance">
+  
+  
+    <a href="index.html#prototype-based-inheritance" class="anchor-heading" aria-labelledby="prototype-based-inheritance"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#prototype-based-inheritance"></a>1.16.2. Prototype-Based Inheritance
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Prototype chain</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/Prototype</span> <span class="p">&lt;&lt;</span>
+    <span class="nv">/sharedMethod</span> <span class="p">{</span> <span class="s">(From prototype)</span> <span class="nf">=</span> <span class="p">}</span> <span class="nb">bind</span>
+<span class="p">&gt;&gt;</span> <span class="nb">def</span>
+
+<span class="nv">/Instance</span> <span class="p">&lt;&lt;</span>
+    <span class="nv">/prototype</span> <span class="nf">Prototype</span>
+    <span class="nv">/instanceData</span> <span class="mf">42</span>
+<span class="p">&gt;&gt;</span> <span class="nb">def</span>
+
+<span class="c1">% Lookup with fallback</span>
+<span class="nv">/Lookup</span> <span class="p">{</span>
+    <span class="c1">% in: object key</span>
+    <span class="c1">% out: value</span>
+
+    <span class="mf">2</span> <span class="nb">copy</span> <span class="nf">known</span> <span class="p">{</span>
+        <span class="nb">get</span>
+    <span class="p">}</span> <span class="p">{</span>
+        <span class="nb">exch</span> <span class="nv">/prototype</span> <span class="nb">get</span>
+        <span class="nb">exch</span> <span class="nf">Lookup</span>         <span class="c1">% Recursive lookup</span>
+    <span class="p">}</span> <span class="kr">ifelse</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nf">Instance</span> <span class="nv">/sharedMethod</span> <span class="nf">Lookup</span> <span class="err">exec</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="memoization">
+  
+  
+    <a href="index.html#memoization" class="anchor-heading" aria-labelledby="memoization"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#memoization"></a>1.16.3. Memoization
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Caching computed values</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/FibonacciMemo</span> <span class="p">&lt;&lt;</span> <span class="p">&gt;&gt;</span> <span class="nb">def</span>
+
+<span class="nv">/Fibonacci</span> <span class="p">{</span>
+    <span class="c1">% in: n</span>
+    <span class="c1">% out: fib(n)</span>
+
+    <span class="c1">% Check cache</span>
+    <span class="nf">FibonacciMemo</span> <span class="mf">1</span> <span class="nb">index</span> <span class="nf">known</span> <span class="p">{</span>
+        <span class="nf">FibonacciMemo</span> <span class="nb">exch</span> <span class="nb">get</span>
+    <span class="p">}</span> <span class="p">{</span>
+        <span class="c1">% Compute</span>
+        <span class="nb">dup</span> <span class="mf">2</span> <span class="kr">lt</span> <span class="p">{</span>
+            <span class="c1">% Base case</span>
+        <span class="p">}</span> <span class="p">{</span>
+            <span class="nb">dup</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="nf">Fibonacci</span>
+            <span class="nb">exch</span> <span class="mf">2</span> <span class="nb">sub</span> <span class="nf">Fibonacci</span>
+            <span class="nb">add</span>
+        <span class="p">}</span> <span class="kr">ifelse</span>
+
+        <span class="c1">% Store in cache</span>
+        <span class="nb">dup</span>
+        <span class="nf">FibonacciMemo</span> <span class="mf">3</span> <span class="mf">1</span> <span class="nb">roll</span> <span class="nb">put</span>
+    <span class="p">}</span> <span class="kr">ifelse</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="see-also">
+  
+  
+    <a href="index.html#see-also" class="anchor-heading" aria-labelledby="see-also"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#see-also"></a>1.17. See Also
+  
+  
+</h3>
+    
+<div class="ulist">
+<ul>
+<li>
+<p><a href="../objects/index.html">Objects</a> - Dictionary object model</p>
+</li>
+<li>
+<p><a href="../arrays/index.html">Arrays</a> - Similar composite structure</p>
+</li>
+<li>
+<p><a href="../procedures/index.html">Procedures</a> - Local variables with dictionaries</p>
+</li>
+<li>
+<p><a href="../operators/index.html">Operators</a> - Dictionary operators</p>
+</li>
+<li>
+<p><a href="../tokens/index.html">Tokens</a> - Name syntax for keys</p>
+</li>
+<li>
+<p><a href="../../commands/references/dict/index.html">dict</a> - Create dictionaries</p>
+</li>
+<li>
+<p><a href="../../commands/references/begin/index.html">begin</a> - Push onto dict stack</p>
+</li>
+<li>
+<p><a href="../../commands/references/end/index.html">end</a> - Pop from dict stack</p>
+</li>
+<li>
+<p><a href="../../commands/references/def/index.html">def</a> - Define entries</p>
+</li>
+<li>
+<p><a href="../../commands/references/load/index.html">load</a> - Look up values</p>
+</li>
+<li>
+<p><a href="../../commands/references/where/index.html">where</a> - Find definitions</p>
+</li>
+<li>
+<p><a href="../index.html">Language Syntax Overview</a></p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+
+          
+
+          
+            
+          
+        </main>
+        
+<hr>
+<footer>
+  
+    <p><a href="index.html#top" id="back-to-top">Back to top</a></p>
+  
+
+  <p class="text-small mb-0">Copyright &copy; 2025 Ribose. PostScript is a trademark of Adobe. Distributed under the <a href="https://github.com/claricle/postscript-guide/blob/main/LICENSE">MIT License</a>.</p>
+
+  <div class="d-md-none mt-4 fs-2">
+    
+    
+      This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+    
+  </div>
+</footer>
+
+      </div>
+    </div>
+    
+      
+<button id="search-button" class="search-button btn-reset" aria-label="Focus on search">
+  <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+</button>
+
+
+<div class="search-overlay"></div>
+
+    
+  </div>
+
+  
+</body>
+</html>
+

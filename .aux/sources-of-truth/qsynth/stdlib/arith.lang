@@ -1,0 +1,17 @@
+(library arith
+  (requires base)
+  (export min3 max3 median3 sum4 distance clamp255 saturating-add3
+          mean3 weighted2)
+  (form (min3 a b c) (min (min a b) c))
+  (form (max3 a b c) (max (max a b) c))
+  (form (median3 a b c)
+    (max (min a b) (min (max a b) c)))
+  (form (sum4 a b c d) (add (add3 a b c) d))
+  (form (distance a b) (absdiff a b))
+  (form (clamp255 x) (clamp x 0 255))
+  (form (saturating-add3 a b c)
+    (saturating-add (saturating-add a b) c))
+  (form (mean3 a b c)
+    (avg-floor (avg-floor a b) c))
+  (form (weighted2 a b wa wb)
+    (div (add (mul a wa) (mul b wb)) (add wa wb))))

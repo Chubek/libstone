@@ -1,0 +1,130 @@
+From bb9f5e816e51889c41ae5e797321bea2c8be26e6 Mon Sep 17 00:00:00 2001
+From: Jeeves <noreply@openai.com>
+Date: Tue, 8 Dec 2026 23:43:31 +0200
+Subject: [PATCH 04/14] Firestone LibSynth: implement goal-directed typed
+ synthesis
+
+---
+ firestone/libsynth/TypeDirectedSynthesis.hpp | 87 ++++++++++++++++++++
+ firestone/libsynth/tests/type_directed.cpp   | 17 ++++
+ 2 files changed, 104 insertions(+)
+ create mode 100644 firestone/libsynth/tests/type_directed.cpp
+
+diff --git a/firestone/libsynth/TypeDirectedSynthesis.hpp b/firestone/libsynth/TypeDirectedSynthesis.hpp
+index e69de29bb..ce10ba78e 100644
+--- a/firestone/libsynth/TypeDirectedSynthesis.hpp
++++ b/firestone/libsynth/TypeDirectedSynthesis.hpp
+@@ -0,0 +1,87 @@
++#ifndef FIRESTONE_LIBSYNTH_TYPE_DIRECTED_SYNTHESIS_HPP
++#define FIRESTONE_LIBSYNTH_TYPE_DIRECTED_SYNTHESIS_HPP
++#include "BottomUpEnumeration.hpp"
++
++namespace libstone::firestone::synth {
++
++// Goal-directed exact-size search: only request subgoals reachable from root.
++// Minimum inhabitant sizes prune impossible rule/size combinations.
++template<class Predicate>
++SearchResult synthesize_typed(const Grammar& g, HoleId root, SearchBudget budget,
++                              Predicate&& accept) {
++    (void)g.hole(root);
++    detail::validate_budget(budget);
++    detail::SearchMeter meter{budget, {}};
++    const auto infinity = budget.max_size + 1;
++    std::vector<std::size_t> minimum(g.holes().size(), infinity);
++    bool changed = true;
++    while (changed) {
++        changed = false;
++        for (HoleId h = 0; h < minimum.size(); ++h) {
++            for (const auto& r : g.hole(h).rules) {
++                if (!meter.tick()) return {SearchStatus::Limit, {}, meter.report.work};
++                std::size_t cost = 1;
++                for (auto k : r.operands) cost += minimum[k];
++                if (cost < minimum[h]) { minimum[h] = cost; changed = true; }
++            }
++        }
++    }
++    struct Cell { bool started = false; std::vector<Term> terms; };
++    std::vector<std::vector<Cell>> cache(g.holes().size(), std::vector<Cell>(infinity));
++    Term answer;
++    auto build = [&](auto&& recurse, HoleId h, std::size_t n) -> bool {
++        if (!meter.tick()) return false;
++        if (n < minimum[h]) return true;
++        auto& cell = cache[h][n];
++        if (cell.started) return true;
++        cell.started = true;
++        std::unordered_set<std::string> seen;
++        auto emit = [&](Term t) {
++            if (!meter.tick()) return false;
++            if (!seen.insert(term_text(t)).second) return true;
++            if (!meter.retain()) return false;
++            if (h == root && accept(t)) { answer = t; return false; }
++            cell.terms.push_back(std::move(t));
++            return true;
++        };
++        for (const auto& rule : g.hole(h).rules) {
++            if (!meter.tick()) return false;
++            if (rule.leaf) {
++                if (n == 1 && !emit(rule.leaf)) return false;
++                continue;
++            }
++            std::vector<Term> args;
++            auto compose = [&](auto&& self, std::size_t left) -> bool {
++                if (!meter.tick()) return false;
++                const auto p = args.size();
++                if (p == rule.operands.size())
++                    return left != 0 || emit(Expr::apply(rule.op, args));
++                std::size_t tail = 0;
++                for (std::size_t i = p + 1; i < rule.operands.size(); ++i)
++                    tail += minimum[rule.operands[i]];
++                const auto k = rule.operands[p];
++                if (left < tail + minimum[k]) return true;
++                const auto high = left - tail;
++                const auto low = p + 1 == rule.operands.size() ? high : minimum[k];
++                for (auto count = low; count <= high; ++count) {
++                    if (!recurse(recurse, k, count)) return false;
++                    for (const auto& x : cache[k][count].terms) {
++                        args.push_back(x);
++                        const auto ok = self(self, left - count);
++                        args.pop_back();
++                        if (!ok) return false;
++                    }
++                }
++                return true;
++            };
++            if (!compose(compose, n - 1)) return false;
++        }
++        return true;
++    };
++    for (std::size_t n = minimum[root]; n <= budget.max_size; ++n)
++        if (!build(build, root, n))
++            return {answer ? SearchStatus::Found : SearchStatus::Limit, answer, meter.report.work};
++    return {SearchStatus::Exhausted, {}, meter.report.work};
++}
++} // namespace libstone::firestone::synth
++#endif
+diff --git a/firestone/libsynth/tests/type_directed.cpp b/firestone/libsynth/tests/type_directed.cpp
+new file mode 100644
+index 000000000..8613fcc8c
+--- /dev/null
++++ b/firestone/libsynth/tests/type_directed.cpp
+@@ -0,0 +1,17 @@
++#include "TypeDirectedSynthesis.hpp"
++using namespace libstone::firestone::synth;
++int main() {
++    Grammar g({Sort::Int});
++    auto a = g.add_hole("R", Sort::Int), b = g.add_hole("L", Sort::Int);
++    auto dead = g.add_hole("Dead", Sort::Int);
++    g.add_rule(dead, Op::Add, {dead, dead});
++    g.add_rule(a, Op::Add, {dead, a});
++    g.add_rule(a, Op::Add, {b, b});
++    g.add_leaf(b, Expr::input(0, Sort::Int));
++    auto r = synthesize_typed(g, a, {}, [](const Term& t){ return agrees(t, {{std::int64_t{3}}, std::int64_t{6}}); });
++    if (r.status != SearchStatus::Found || term_text(r.term) != "(+ i0 i0)") return 1;
++    if (synthesize_typed(g, dead, {}, [](const Term&){return true;}).status != SearchStatus::Exhausted)
++        return 2;
++    return synthesize_typed(g, a, {3, 0, 100}, [](const Term&){return true;}).status ==
++           SearchStatus::Limit ? 0 : 3;
++}
+-- 
+2.56.1
+

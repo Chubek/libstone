@@ -1,0 +1,1917 @@
+
+
+<!DOCTYPE html>
+
+<html lang="en-US">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=Edge">
+
+  <link rel="stylesheet" href="../../../assets/css/just-the-docs-default.css">
+
+  <link rel="stylesheet" href="../../../assets/css/just-the-docs-head-nav.css" id="jtd-head-nav-stylesheet">
+
+  <style id="jtd-nav-activation">
+  
+
+    .site-nav > ul.nav-list:first-child > li > a,
+    .site-nav > ul.nav-list:first-child > li > ul > li > a,
+    
+    .site-nav > ul.nav-list:first-child > li > ul > li > ul > li:not(:nth-child(4)) > a,
+    .site-nav > ul.nav-list:first-child > li > ul > li > ul > li > ul > li a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:not(:first-child) a,
+    .site-nav li.external a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:first-child > li:nth-child(5) > ul > li:nth-child(1) > ul > li:nth-child(4) > a {
+      font-weight: 600;
+      text-decoration: none;
+    }.site-nav > ul.nav-list:first-child > li:nth-child(5) > button svg,
+    .site-nav > ul.nav-list:first-child > li:nth-child(5) > ul > li:nth-child(1) > button svg,
+    .site-nav > ul.nav-list:first-child > li:nth-child(5) > ul > li:nth-child(1) > ul > li:nth-child(4) > button svg {
+      transform: rotate(-90deg);
+    }.site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(5) > ul.nav-list,
+    .site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(5) > ul.nav-list > li.nav-list-item:nth-child(1) > ul.nav-list,
+    .site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(5) > ul.nav-list > li.nav-list-item:nth-child(1) > ul.nav-list > li.nav-list-item:nth-child(4) > ul.nav-list {
+      display: block;
+    }
+  </style>
+
+  
+
+  
+    <script src="../../../assets/js/vendor/lunr.min.js"></script>
+  
+
+  <script src="../../../assets/js/just-the-docs.js"></script>
+
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  
+
+
+
+  <!-- Begin Jekyll SEO tag v2.9.1 -->
+<title>Path Construction | Claricle PostScript Language Guide</title>
+<meta name="generator" content="Jekyll v4.4.1" />
+<meta property="og:title" content="Path Construction" />
+<meta property="og:locale" content="en_US" />
+<meta name="description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<meta name="twitter:description" property="og:description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<link rel="canonical" href="index.html" />
+<meta property="og:url" content="https://www.claricle.org/postscript-guide/usage/basic/path-construction/" />
+<meta property="og:site_name" content="Claricle PostScript Language Guide" />
+<meta property="og:type" content="website" />
+<meta name="twitter:card" content="summary" />
+<meta name="twitter:title" content="Path Construction" />
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebPage","description":"Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples","headline":"Path Construction","publisher":{"@type":"Organization","logo":{"@type":"ImageObject","url":"https://www.claricle.org/postscript-guide/assets/images/logo.svg"}},"url":"https://www.claricle.org/postscript-guide/usage/basic/path-construction/"}</script>
+<!-- End Jekyll SEO tag -->
+
+
+  <!-- Favicon links for better browser support -->
+<link rel="icon" type="image/png" sizes="32x32" href="../../../assets/images/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="../../../assets/images/favicon-16x16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="../../../assets/images/apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="../../../assets/images/logo.svg">
+
+</head>
+
+<body>
+  <a class="skip-to-main" href="index.html#main-content">Skip to main content</a>
+  <svg xmlns="http://www.w3.org/2000/svg" class="d-none">
+  <symbol id="svg-link" viewBox="0 0 24 24">
+  <title>Link</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-link">
+    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+  </svg>
+</symbol>
+
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+  <title>Menu</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-menu">
+    <line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line>
+  </svg>
+</symbol>
+
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+  <title>Expand</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-chevron-right">
+    <polyline points="9 18 15 12 9 6"></polyline>
+  </svg>
+</symbol>
+
+  <!-- Feather. MIT License: https://github.com/feathericons/feather/blob/master/LICENSE -->
+<symbol id="svg-external-link" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-external-link">
+  <title id="svg-external-link-title">(external link)</title>
+  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line>
+</symbol>
+
+  
+    <symbol id="svg-doc" viewBox="0 0 24 24">
+  <title>Document</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-file">
+    <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline>
+  </svg>
+</symbol>
+
+    <symbol id="svg-search" viewBox="0 0 24 24">
+  <title>Search</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-search">
+    <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+  </svg>
+</symbol>
+
+  
+  
+    <!-- Bootstrap Icons. MIT License: https://github.com/twbs/icons/blob/main/LICENSE.md -->
+<symbol id="svg-copy" viewBox="0 0 16 16">
+  <title>Copy</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard" viewBox="0 0 16 16">
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1h1a1 1 0 0 1 1 1V14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1h1v-1z"/>
+    <path d="M9.5 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3zm-3-1A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3z"/>
+  </svg>
+</symbol>
+<symbol id="svg-copied" viewBox="0 0 16 16">
+  <title>Copied</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard-check-fill" viewBox="0 0 16 16">
+    <path d="M6.5 0A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3Zm3 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3Z"/>
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1A2.5 2.5 0 0 1 9.5 5h-3A2.5 2.5 0 0 1 4 2.5v-1Zm6.854 7.354-3 3a.5.5 0 0 1-.708 0l-1.5-1.5a.5.5 0 0 1 .708-.708L7.5 10.793l2.646-2.647a.5.5 0 0 1 .708.708Z"/>
+  </svg>
+</symbol>
+
+  
+</svg>
+
+  
+    <header class="side-bar">
+  <div class="site-header">
+    <a href="../../../index.html" class="site-title lh-tight">
+  <div class="site-logo" role="img" aria-label="Claricle PostScript Language Guide"></div>
+
+</a>
+    <button id="menu-button" class="site-button btn-reset" aria-label="Menu" aria-expanded="false">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-menu"></use></svg>
+    </button>
+  </div>
+
+  <nav aria-label="Main" id="site-nav" class="site-nav">
+  
+  
+    <ul class="nav-list"><li class="nav-list-item"><a href="../../../index.html" class="nav-list-link">Home</a></li><li class="nav-list-item"><a href="../../../introduction/index.html" class="nav-list-link">Introduction</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Language Syntax submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../syntax/index.html" class="nav-list-link">Language Syntax</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../syntax/objects/index.html" class="nav-list-link">Objects</a></li><li class="nav-list-item"><a href="../../../syntax/tokens/index.html" class="nav-list-link">Tokens</a></li><li class="nav-list-item"><a href="../../../syntax/operators/index.html" class="nav-list-link">Operators</a></li><li class="nav-list-item"><a href="../../../syntax/procedures/index.html" class="nav-list-link">Procedures</a></li><li class="nav-list-item"><a href="../../../syntax/arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../../../syntax/dictionaries/index.html" class="nav-list-link">Dictionaries</a></li><li class="nav-list-item"><a href="../../../syntax/strings/index.html" class="nav-list-link">Strings</a></li><li class="nav-list-item"><a href="../../../syntax/data-types/index.html" class="nav-list-link">Data Types</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="PostScript Levels submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../levels/index.html" class="nav-list-link">PostScript Levels</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../levels/level-1/index.html" class="nav-list-link">PostScript Level 1</a></li><li class="nav-list-item"><a href="../../../levels/level-2/index.html" class="nav-list-link">PostScript Level 2</a></li><li class="nav-list-item"><a href="../../../levels/level-3/index.html" class="nav-list-link">PostScript Level 3</a></li><li class="nav-list-item"><a href="../../../levels/comparison/index.html" class="nav-list-link">Version Comparison</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Usage Guides submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../index.html" class="nav-list-link">Usage Guides</a><ul class="nav-list"><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Basic Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../index.html" class="nav-list-link">Basic Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../stack-operations/index.html" class="nav-list-link">Stack Operations</a></li><li class="nav-list-item"><a href="../coordinate-systems/index.html" class="nav-list-link">Coordinate Systems</a></li><li class="nav-list-item"><a href="../graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../composite-objects/index.html" class="nav-list-link">Composite Objects</a></li><li class="nav-list-item"><a href="../procedures/index.html" class="nav-list-link">Procedures</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Advanced Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../advanced/index.html" class="nav-list-link">Advanced Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../../advanced/fonts-text/index.html" class="nav-list-link">Fonts and Text</a></li><li class="nav-list-item"><a href="../../advanced/color-spaces/index.html" class="nav-list-link">Color Spaces</a></li><li class="nav-list-item"><a href="../../advanced/patterns/index.html" class="nav-list-link">Patterns</a></li><li class="nav-list-item"><a href="../../advanced/forms/index.html" class="nav-list-link">Forms</a></li><li class="nav-list-item"><a href="../../advanced/images/index.html" class="nav-list-link">Images</a></li><li class="nav-list-item"><a href="../../advanced/device-control/index.html" class="nav-list-link">Device Control</a></li><li class="nav-list-item"><a href="../../advanced/file-operations/index.html" class="nav-list-link">File Operations</a></li><li class="nav-list-item"><a href="../../advanced/error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../../advanced/resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><a href="../../debugging/index.html" class="nav-list-link">Debugging</a></li><li class="nav-list-item"><a href="../../error-handling/index.html" class="nav-list-link">Error Handling</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Commands submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../commands/index.html" class="nav-list-link">Commands</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../commands/stack-manipulation/index.html" class="nav-list-link">Stack Manipulation</a></li><li class="nav-list-item"><a href="../../../commands/arithmetic-math/index.html" class="nav-list-link">Arithmetic and Math</a></li><li class="nav-list-item"><a href="../../../commands/array-string/index.html" class="nav-list-link">Array and String Operations</a></li><li class="nav-list-item"><a href="../../../commands/dictionary/index.html" class="nav-list-link">Dictionary Operations</a></li><li class="nav-list-item"><a href="../../../commands/relational-boolean/index.html" class="nav-list-link">Relational and Boolean</a></li><li class="nav-list-item"><a href="../../../commands/control-flow/index.html" class="nav-list-link">Control Flow</a></li><li class="nav-list-item"><a href="../../../commands/vm/index.html" class="nav-list-link">Virtual Memory</a></li><li class="nav-list-item"><a href="../../../commands/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../../commands/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../../commands/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../../commands/font-text/index.html" class="nav-list-link">Font and Text</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Command Reference submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../commands/references/index.html" class="nav-list-link">Command Reference</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../commands/references/add/index.html" class="nav-list-link">add</a></li><li class="nav-list-item"><a href="../../../commands/references/array/index.html" class="nav-list-link">array</a></li><li class="nav-list-item"><a href="../../../commands/references/dict/index.html" class="nav-list-link">dict</a></li><li class="nav-list-item"><a href="../../../commands/references/eq/index.html" class="nav-list-link">eq</a></li><li class="nav-list-item"><a href="../../../commands/references/fill/index.html" class="nav-list-link">fill</a></li><li class="nav-list-item"><a href="../../../commands/references/findfont/index.html" class="nav-list-link">findfont</a></li><li class="nav-list-item"><a href="../../../commands/references/gsave/index.html" class="nav-list-link">gsave</a></li><li class="nav-list-item"><a href="../../../commands/references/if/index.html" class="nav-list-link">if</a></li><li class="nav-list-item"><a href="../../../commands/references/moveto/index.html" class="nav-list-link">moveto</a></li><li class="nav-list-item"><a href="../../../commands/references/pop/index.html" class="nav-list-link">pop</a></li><li class="nav-list-item"><a href="../../../commands/references/showpage/index.html" class="nav-list-link">showpage</a></li><li class="nav-list-item"><a href="../../../commands/references/translate/index.html" class="nav-list-link">translate</a></li><li class="nav-list-item"><a href="../../../commands/references/begin/index.html" class="nav-list-link">begin</a></li><li class="nav-list-item"><a href="../../../commands/references/brackets/index.html" class="nav-list-link">`[` ... `]` (Array Brackets)</a></li><li class="nav-list-item"><a href="../../../commands/references/copypage/index.html" class="nav-list-link">copypage</a></li><li class="nav-list-item"><a href="../../../commands/references/eofill/index.html" class="nav-list-link">eofill</a></li><li class="nav-list-item"><a href="../../../commands/references/exch/index.html" class="nav-list-link">exch</a></li><li class="nav-list-item"><a href="../../../commands/references/grestore/index.html" class="nav-list-link">grestore</a></li><li class="nav-list-item"><a href="../../../commands/references/ifelse/index.html" class="nav-list-link">ifelse</a></li><li class="nav-list-item"><a href="../../../commands/references/ne/index.html" class="nav-list-link">ne</a></li><li class="nav-list-item"><a href="../../../commands/references/rmoveto/index.html" class="nav-list-link">rmoveto</a></li><li class="nav-list-item"><a href="../../../commands/references/scale/index.html" class="nav-list-link">scale</a></li><li class="nav-list-item"><a href="../../../commands/references/scalefont/index.html" class="nav-list-link">scalefont</a></li><li class="nav-list-item"><a href="../../../commands/references/sethsbcolor/index.html" class="nav-list-link">sethsbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/sub/index.html" class="nav-list-link">sub</a></li><li class="nav-list-item"><a href="../../../commands/references/dup/index.html" class="nav-list-link">dup</a></li><li class="nav-list-item"><a href="../../../commands/references/end/index.html" class="nav-list-link">end</a></li><li class="nav-list-item"><a href="../../../commands/references/for/index.html" class="nav-list-link">for</a></li><li class="nav-list-item"><a href="../../../commands/references/ge/index.html" class="nav-list-link">ge</a></li><li class="nav-list-item"><a href="../../../commands/references/lineto/index.html" class="nav-list-link">lineto</a></li><li class="nav-list-item"><a href="../../../commands/references/makefont/index.html" class="nav-list-link">makefont</a></li><li class="nav-list-item"><a href="../../../commands/references/mul/index.html" class="nav-list-link">mul</a></li><li class="nav-list-item"><a href="../../../commands/references/nulldevice/index.html" class="nav-list-link">nulldevice</a></li><li class="nav-list-item"><a href="../../../commands/references/rotate/index.html" class="nav-list-link">rotate</a></li><li class="nav-list-item"><a href="../../../commands/references/setgray/index.html" class="nav-list-link">setgray</a></li><li class="nav-list-item"><a href="../../../commands/references/ufill/index.html" class="nav-list-link">ufill</a></li><li class="nav-list-item"><a href="../../../commands/references/aload/index.html" class="nav-list-link">aload</a></li><li class="nav-list-item"><a href="../../../commands/references/concat/index.html" class="nav-list-link">concat</a></li><li class="nav-list-item"><a href="../../../commands/references/copy/index.html" class="nav-list-link">copy</a></li><li class="nav-list-item"><a href="../../../commands/references/def/index.html" class="nav-list-link">def</a></li><li class="nav-list-item"><a href="../../../commands/references/div/index.html" class="nav-list-link">div</a></li><li class="nav-list-item"><a href="../../../commands/references/gt/index.html" class="nav-list-link">gt</a></li><li class="nav-list-item"><a href="../../../commands/references/repeat/index.html" class="nav-list-link">repeat</a></li><li class="nav-list-item"><a href="../../../commands/references/rlineto/index.html" class="nav-list-link">rlineto</a></li><li class="nav-list-item"><a href="../../../commands/references/setfont/index.html" class="nav-list-link">setfont</a></li><li class="nav-list-item"><a href="../../../commands/references/setlinewidth/index.html" class="nav-list-link">setlinewidth</a></li><li class="nav-list-item"><a href="../../../commands/references/ueofill/index.html" class="nav-list-link">ueofill</a></li><li class="nav-list-item"><a href="../../../commands/references/astore/index.html" class="nav-list-link">astore</a></li><li class="nav-list-item"><a href="../../../commands/references/currentfont/index.html" class="nav-list-link">currentfont</a></li><li class="nav-list-item"><a href="../../../commands/references/curveto/index.html" class="nav-list-link">curveto</a></li><li class="nav-list-item"><a href="../../../commands/references/idiv/index.html" class="nav-list-link">idiv</a></li><li class="nav-list-item"><a href="../../../commands/references/le/index.html" class="nav-list-link">le</a></li><li class="nav-list-item"><a href="../../../commands/references/load/index.html" class="nav-list-link">load</a></li><li class="nav-list-item"><a href="../../../commands/references/loop/index.html" class="nav-list-link">loop</a></li><li class="nav-list-item"><a href="../../../commands/references/matrix/index.html" class="nav-list-link">matrix</a></li><li class="nav-list-item"><a href="../../../commands/references/psindex/index.html" class="nav-list-link">index</a></li><li class="nav-list-item"><a href="../../../commands/references/setrgbcolor/index.html" class="nav-list-link">setrgbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/stroke/index.html" class="nav-list-link">stroke</a></li><li class="nav-list-item"><a href="../../../commands/references/definefont/index.html" class="nav-list-link">definefont</a></li><li class="nav-list-item"><a href="../../../commands/references/exit/index.html" class="nav-list-link">exit</a></li><li class="nav-list-item"><a href="../../../commands/references/get/index.html" class="nav-list-link">get</a></li><li class="nav-list-item"><a href="../../../commands/references/identmatrix/index.html" class="nav-list-link">identmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/lt/index.html" class="nav-list-link">lt</a></li><li class="nav-list-item"><a href="../../../commands/references/mod/index.html" class="nav-list-link">mod</a></li><li class="nav-list-item"><a href="../../../commands/references/rcurveto/index.html" class="nav-list-link">rcurveto</a></li><li class="nav-list-item"><a href="../../../commands/references/roll/index.html" class="nav-list-link">roll</a></li><li class="nav-list-item"><a href="../../../commands/references/setlinecap/index.html" class="nav-list-link">setlinecap</a></li><li class="nav-list-item"><a href="../../../commands/references/store/index.html" class="nav-list-link">store</a></li><li class="nav-list-item"><a href="../../../commands/references/strokepath/index.html" class="nav-list-link">strokepath</a></li><li class="nav-list-item"><a href="../../../commands/references/abs/index.html" class="nav-list-link">abs</a></li><li class="nav-list-item"><a href="../../../commands/references/and/index.html" class="nav-list-link">and</a></li><li class="nav-list-item"><a href="../../../commands/references/arc/index.html" class="nav-list-link">arc</a></li><li class="nav-list-item"><a href="../../../commands/references/count/index.html" class="nav-list-link">count</a></li><li class="nav-list-item"><a href="../../../commands/references/defaultmatrix/index.html" class="nav-list-link">defaultmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/known/index.html" class="nav-list-link">known</a></li><li class="nav-list-item"><a href="../../../commands/references/put/index.html" class="nav-list-link">put</a></li><li class="nav-list-item"><a href="../../../commands/references/setlinejoin/index.html" class="nav-list-link">setlinejoin</a></li><li class="nav-list-item"><a href="../../../commands/references/stop/index.html" class="nav-list-link">stop</a></li><li class="nav-list-item"><a href="../../../commands/references/undefinefont/index.html" class="nav-list-link">undefinefont</a></li><li class="nav-list-item"><a href="../../../commands/references/ustroke/index.html" class="nav-list-link">ustroke</a></li><li class="nav-list-item"><a href="../../../commands/references/arcn/index.html" class="nav-list-link">arcn</a></li><li class="nav-list-item"><a href="../../../commands/references/clear/index.html" class="nav-list-link">clear</a></li><li class="nav-list-item"><a href="../../../commands/references/currentmatrix/index.html" class="nav-list-link">currentmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/length/index.html" class="nav-list-link">length</a></li><li class="nav-list-item"><a href="../../../commands/references/neg/index.html" class="nav-list-link">neg</a></li><li class="nav-list-item"><a href="../../../commands/references/or/index.html" class="nav-list-link">or</a></li><li class="nav-list-item"><a href="../../../commands/references/setcmykcolor/index.html" class="nav-list-link">setcmykcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/show/index.html" class="nav-list-link">show</a></li><li class="nav-list-item"><a href="../../../commands/references/stopped/index.html" class="nav-list-link">stopped</a></li><li class="nav-list-item"><a href="../../../commands/references/ustrokepath/index.html" class="nav-list-link">ustrokepath</a></li><li class="nav-list-item"><a href="../../../commands/references/where/index.html" class="nav-list-link">where</a></li><li class="nav-list-item"><a href="../../../commands/references/arct/index.html" class="nav-list-link">arct</a></li><li class="nav-list-item"><a href="../../../commands/references/ashow/index.html" class="nav-list-link">ashow</a></li><li class="nav-list-item"><a href="../../../commands/references/ceiling/index.html" class="nav-list-link">ceiling</a></li><li class="nav-list-item"><a href="../../../commands/references/clip/index.html" class="nav-list-link">clip</a></li><li class="nav-list-item"><a href="../../../commands/references/getinterval/index.html" class="nav-list-link">getinterval</a></li><li class="nav-list-item"><a href="../../../commands/references/grestoreall/index.html" class="nav-list-link">grestoreall</a></li><li class="nav-list-item"><a href="../../../commands/references/mark/index.html" class="nav-list-link">mark</a></li><li class="nav-list-item"><a href="../../../commands/references/quit/index.html" class="nav-list-link">quit</a></li><li class="nav-list-item"><a href="../../../commands/references/setmatrix/index.html" class="nav-list-link">setmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/undef/index.html" class="nav-list-link">undef</a></li><li class="nav-list-item"><a href="../../../commands/references/xor/index.html" class="nav-list-link">xor</a></li><li class="nav-list-item"><a href="../../../commands/references/arcto/index.html" class="nav-list-link">arcto</a></li><li class="nav-list-item"><a href="../../../commands/references/cleartomark/index.html" class="nav-list-link">cleartomark</a></li><li class="nav-list-item"><a href="../../../commands/references/currentdict/index.html" class="nav-list-link">currentdict</a></li><li class="nav-list-item"><a href="../../../commands/references/eoclip/index.html" class="nav-list-link">eoclip</a></li><li class="nav-list-item"><a href="../../../commands/references/exec/index.html" class="nav-list-link">exec</a></li><li class="nav-list-item"><a href="../../../commands/references/floor/index.html" class="nav-list-link">floor</a></li><li class="nav-list-item"><a href="../../../commands/references/gstate/index.html" class="nav-list-link">gstate</a></li><li class="nav-list-item"><a href="../../../commands/references/initmatrix/index.html" class="nav-list-link">initmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/not/index.html" class="nav-list-link">not</a></li><li class="nav-list-item"><a href="../../../commands/references/putinterval/index.html" class="nav-list-link">putinterval</a></li><li class="nav-list-item"><a href="../../../commands/references/widthshow/index.html" class="nav-list-link">widthshow</a></li><li class="nav-list-item"><a href="../../../commands/references/awidthshow/index.html" class="nav-list-link">awidthshow</a></li><li class="nav-list-item"><a href="../../../commands/references/clippath/index.html" class="nav-list-link">clippath</a></li><li class="nav-list-item"><a href="../../../commands/references/closepath/index.html" class="nav-list-link">closepath</a></li><li class="nav-list-item"><a href="../../../commands/references/concatmatrix/index.html" class="nav-list-link">concatmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/countdictstack/index.html" class="nav-list-link">countdictstack</a></li><li class="nav-list-item"><a href="../../../commands/references/counttomark/index.html" class="nav-list-link">counttomark</a></li><li class="nav-list-item"><a href="../../../commands/references/forall/index.html" class="nav-list-link">forall</a></li><li class="nav-list-item"><a href="../../../commands/references/round/index.html" class="nav-list-link">round</a></li><li class="nav-list-item"><a href="../../../commands/references/setgstate/index.html" class="nav-list-link">setgstate</a></li><li class="nav-list-item"><a href="../../../commands/references/true/index.html" class="nav-list-link">true</a></li><li class="nav-list-item"><a href="../../../commands/references/currentgstate/index.html" class="nav-list-link">currentgstate</a></li><li class="nav-list-item"><a href="../../../commands/references/dictstack/index.html" class="nav-list-link">dictstack</a></li><li class="nav-list-item"><a href="../../../commands/references/false/index.html" class="nav-list-link">false</a></li><li class="nav-list-item"><a href="../../../commands/references/invertmatrix/index.html" class="nav-list-link">invertmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/kshow/index.html" class="nav-list-link">kshow</a></li><li class="nav-list-item"><a href="../../../commands/references/newpath/index.html" class="nav-list-link">newpath</a></li><li class="nav-list-item"><a href="../../../commands/references/packedarray/index.html" class="nav-list-link">packedarray</a></li><li class="nav-list-item"><a href="../../../commands/references/rectfill/index.html" class="nav-list-link">rectfill</a></li><li class="nav-list-item"><a href="../../../commands/references/truncate/index.html" class="nav-list-link">truncate</a></li><li class="nav-list-item"><a href="../../../commands/references/cshow/index.html" class="nav-list-link">cshow</a></li><li class="nav-list-item"><a href="../../../commands/references/currentpoint/index.html" class="nav-list-link">currentpoint</a></li><li class="nav-list-item"><a href="../../../commands/references/maxlength/index.html" class="nav-list-link">maxlength</a></li><li class="nav-list-item"><a href="../../../commands/references/rectstroke/index.html" class="nav-list-link">rectstroke</a></li><li class="nav-list-item"><a href="../../../commands/references/setdash/index.html" class="nav-list-link">setdash</a></li><li class="nav-list-item"><a href="../../../commands/references/sqrt/index.html" class="nav-list-link">sqrt</a></li><li class="nav-list-item"><a href="../../../commands/references/string/index.html" class="nav-list-link">string</a></li><li class="nav-list-item"><a href="../../../commands/references/transform/index.html" class="nav-list-link">transform</a></li><li class="nav-list-item"><a href="../../../commands/references/anchorsearch/index.html" class="nav-list-link">anchorsearch</a></li><li class="nav-list-item"><a href="../../../commands/references/currentdash/index.html" class="nav-list-link">currentdash</a></li><li class="nav-list-item"><a href="../../../commands/references/exp/index.html" class="nav-list-link">exp</a></li><li class="nav-list-item"><a href="../../../commands/references/itransform/index.html" class="nav-list-link">itransform</a></li><li class="nav-list-item"><a href="../../../commands/references/rectclip/index.html" class="nav-list-link">rectclip</a></li><li class="nav-list-item"><a href="../../../commands/references/stringwidth/index.html" class="nav-list-link">stringwidth</a></li><li class="nav-list-item"><a href="../../../commands/references/xyshow/index.html" class="nav-list-link">xyshow</a></li><li class="nav-list-item"><a href="../../../commands/references/charpath/index.html" class="nav-list-link">charpath</a></li><li class="nav-list-item"><a href="../../../commands/references/dtransform/index.html" class="nav-list-link">dtransform</a></li><li class="nav-list-item"><a href="../../../commands/references/ln/index.html" class="nav-list-link">ln</a></li><li class="nav-list-item"><a href="../../../commands/references/search/index.html" class="nav-list-link">search</a></li><li class="nav-list-item"><a href="../../../commands/references/setmiterlimit/index.html" class="nav-list-link">setmiterlimit</a></li><li class="nav-list-item"><a href="../../../commands/references/currentlinewidth/index.html" class="nav-list-link">currentlinewidth</a></li><li class="nav-list-item"><a href="../../../commands/references/idtransform/index.html" class="nav-list-link">idtransform</a></li><li class="nav-list-item"><a href="../../../commands/references/log/index.html" class="nav-list-link">log</a></li><li class="nav-list-item"><a href="../../../commands/references/token/index.html" class="nav-list-link">token</a></li><li class="nav-list-item"><a href="../../../commands/references/currentlinecap/index.html" class="nav-list-link">currentlinecap</a></li><li class="nav-list-item"><a href="../../../commands/references/cvs/index.html" class="nav-list-link">cvs</a></li><li class="nav-list-item"><a href="../../../commands/references/sin/index.html" class="nav-list-link">sin</a></li><li class="nav-list-item"><a href="../../../commands/references/cos/index.html" class="nav-list-link">cos</a></li><li class="nav-list-item"><a href="../../../commands/references/currentlinejoin/index.html" class="nav-list-link">currentlinejoin</a></li><li class="nav-list-item"><a href="../../../commands/references/cvn/index.html" class="nav-list-link">cvn</a></li><li class="nav-list-item"><a href="../../../commands/references/atan/index.html" class="nav-list-link">atan</a></li><li class="nav-list-item"><a href="../../../commands/references/currentmiterlimit/index.html" class="nav-list-link">currentmiterlimit</a></li><li class="nav-list-item"><a href="../../../commands/references/cvi/index.html" class="nav-list-link">cvi</a></li><li class="nav-list-item"><a href="../../../commands/references/bitshift/index.html" class="nav-list-link">bitshift</a></li><li class="nav-list-item"><a href="../../../commands/references/currentgray/index.html" class="nav-list-link">currentgray</a></li><li class="nav-list-item"><a href="../../../commands/references/cvr/index.html" class="nav-list-link">cvr</a></li><li class="nav-list-item"><a href="../../../commands/references/currentrgbcolor/index.html" class="nav-list-link">currentrgbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/cvlit/index.html" class="nav-list-link">cvlit</a></li><li class="nav-list-item"><a href="../../../commands/references/rand/index.html" class="nav-list-link">rand</a></li><li class="nav-list-item"><a href="../../../commands/references/currentcmykcolor/index.html" class="nav-list-link">currentcmykcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/cvx/index.html" class="nav-list-link">cvx</a></li><li class="nav-list-item"><a href="../../../commands/references/srand/index.html" class="nav-list-link">srand</a></li><li class="nav-list-item"><a href="../../../commands/references/currenthsbcolor/index.html" class="nav-list-link">currenthsbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/rrand/index.html" class="nav-list-link">rrand</a></li><li class="nav-list-item"><a href="../../../commands/references/type/index.html" class="nav-list-link">type</a></li><li class="nav-list-item"><a href="../../../commands/references/xcheck/index.html" class="nav-list-link">xcheck</a></li><li class="nav-list-item"><a href="../../../commands/references/rcheck/index.html" class="nav-list-link">rcheck</a></li><li class="nav-list-item"><a href="../../../commands/references/wcheck/index.html" class="nav-list-link">wcheck</a></li><li class="nav-list-item"><a href="../../../commands/references/currentglobal/index.html" class="nav-list-link">currentglobal</a></li><li class="nav-list-item"><a href="../../../commands/references/currentpagedevice/index.html" class="nav-list-link">currentpagedevice</a></li><li class="nav-list-item"><a href="../../../commands/references/filter/index.html" class="nav-list-link">filter</a></li><li class="nav-list-item"><a href="../../../commands/references/makepattern/index.html" class="nav-list-link">makepattern</a></li><li class="nav-list-item"><a href="../../../commands/references/setblackgeneration/index.html" class="nav-list-link">setblackgeneration</a></li><li class="nav-list-item"><a href="../../../commands/references/setcolor/index.html" class="nav-list-link">setcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/setcolorspace/index.html" class="nav-list-link">setcolorspace</a></li><li class="nav-list-item"><a href="../../../commands/references/setglobal/index.html" class="nav-list-link">setglobal</a></li><li class="nav-list-item"><a href="../../../commands/references/sethalftone/index.html" class="nav-list-link">sethalftone</a></li><li class="nav-list-item"><a href="../../../commands/references/setpacking/index.html" class="nav-list-link">setpacking</a></li><li class="nav-list-item"><a href="../../../commands/references/setpagedevice/index.html" class="nav-list-link">setpagedevice</a></li><li class="nav-list-item"><a href="../../../commands/references/setpattern/index.html" class="nav-list-link">setpattern</a></li><li class="nav-list-item"><a href="../../../commands/references/setsmoothness/index.html" class="nav-list-link">setsmoothness</a></li><li class="nav-list-item"><a href="../../../commands/references/setundercolorremoval/index.html" class="nav-list-link">setundercolorremoval</a></li><li class="nav-list-item"><a href="../../../commands/references/shfill/index.html" class="nav-list-link">shfill</a></li></ul></li><li class="nav-list-item"><a href="../../../commands/color/index.html" class="nav-list-link">Color</a></li><li class="nav-list-item"><a href="../../../commands/transformations/index.html" class="nav-list-link">Coordinate Transformations</a></li><li class="nav-list-item"><a href="../../../commands/device-output/index.html" class="nav-list-link">Device Output</a></li><li class="nav-list-item"><a href="../../../commands/error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../../../commands/file-io/index.html" class="nav-list-link">File Io</a></li><li class="nav-list-item"><a href="../../../commands/image/index.html" class="nav-list-link">Image</a></li><li class="nav-list-item"><a href="../../../commands/resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Practical Examples submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../examples/index.html" class="nav-list-link">Practical Examples</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../examples/hello-world/index.html" class="nav-list-link">Hello World</a></li><li class="nav-list-item"><a href="../../../examples/drawing-shapes/index.html" class="nav-list-link">Drawing Shapes</a></li><li class="nav-list-item"><a href="../../../examples/text-layout/index.html" class="nav-list-link">Text Layout</a></li><li class="nav-list-item"><a href="../../../examples/color-gradients/index.html" class="nav-list-link">Color Gradients</a></li><li class="nav-list-item"><a href="../../../examples/image-manipulation/index.html" class="nav-list-link">Image Manipulation</a></li><li class="nav-list-item"><a href="../../../examples/pdf-generation/index.html" class="nav-list-link">PDF Generation</a></li></ul></li><li class="nav-list-item"><a href="../../../glossary/index.html" class="nav-list-link">Glossary</a></li></ul>
+  
+</nav>
+
+
+<div class="d-md-block d-none site-footer">
+  
+  
+    This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+  
+  </div>
+</header>
+
+  
+  <div class="main" id="top">
+    <div id="main-header" class="main-header">
+  
+    
+
+<div class="search" role="search">
+  <div class="search-input-wrap">
+    <input type="text" id="search-input" class="search-input" tabindex="0" placeholder="Search Claricle PostScript Language Guide" autocomplete="off">
+    <label for="search-input" class="search-label">
+      <span class="sr-only">Search Claricle PostScript Language Guide</span>
+      <svg viewBox="0 0 24 24" class="search-icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+    </label>
+  </div>
+  <div id="search-results" class="search-results"></div>
+</div>
+
+  
+  
+  
+    <nav aria-label="Auxiliary" class="aux-nav">
+  <ul class="aux-nav-list">
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Source
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide/issues" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Report Issues
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://www.adobe.com/jp/print/postscript/pdfs/PLRM.pdf" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Adobe PostScript Language Reference Manual
+        </a>
+      </li>
+    
+  </ul>
+</nav>
+
+  
+</div>
+
+    <div class="main-content-wrap">
+      <nav aria-label="Breadcrumb" class="breadcrumb-nav">
+  <ol class="breadcrumb-nav-list">
+    <li class="breadcrumb-nav-list-item"><a href="../../index.html">Usage Guides</a></li>
+    <li class="breadcrumb-nav-list-item"><a href="../index.html">Basic Usage</a></li>
+    <li class="breadcrumb-nav-list-item"><span>Path Construction</span></li>
+  </ol>
+</nav>
+
+
+      <div id="main-content" class="main-content">
+        <main>
+          
+            <div id="toc" class="toc">
+<div id="toctitle">Table of Contents</div>
+<ul class="sectlevel1">
+<li><a href="index.html#path-construction">1. Path Construction</a>
+<ul class="sectlevel2">
+<li><a href="index.html#overview">1.1. Overview</a></li>
+<li><a href="index.html#path-concepts">1.2. Path Concepts</a>
+<ul class="sectlevel3">
+<li><a href="index.html#the-current-path">1.2.1. The Current Path</a></li>
+<li><a href="index.html#the-current-point">1.2.2. The Current Point</a></li>
+<li><a href="index.html#subpaths">1.2.3. Subpaths</a></li>
+<li><a href="index.html#open-vs-closed-paths">1.2.4. Open vs. Closed Paths</a></li>
+</ul>
+</li>
+<li><a href="index.html#basic-path-construction">1.3. Basic Path Construction</a>
+<ul class="sectlevel3">
+<li><a href="index.html#starting-a-new-path-newpath">1.3.1. Starting a New Path: <code>newpath</code></a></li>
+<li><a href="index.html#moving-moveto">1.3.2. Moving: <code>moveto</code></a></li>
+<li><a href="index.html#relative-moving-rmoveto">1.3.3. Relative Moving: <code>rmoveto</code></a></li>
+<li><a href="index.html#drawing-lines-lineto">1.3.4. Drawing Lines: <code>lineto</code></a></li>
+<li><a href="index.html#relative-lines-rlineto">1.3.5. Relative Lines: <code>rlineto</code></a></li>
+<li><a href="index.html#closing-paths-closepath">1.3.6. Closing Paths: <code>closepath</code></a></li>
+</ul>
+</li>
+<li><a href="index.html#curved-path-segments">1.4. Curved Path Segments</a>
+<ul class="sectlevel3">
+<li><a href="index.html#bézier-curves-curveto">1.4.1. Bézier Curves: <code>curveto</code></a></li>
+<li><a href="index.html#relative-bézier-curves-rcurveto">1.4.2. Relative Bézier Curves: <code>rcurveto</code></a></li>
+<li><a href="index.html#arc-segments-arc">1.4.3. Arc Segments: <code>arc</code></a></li>
+<li><a href="index.html#clockwise-arc-arcn">1.4.4. Clockwise Arc: <code>arcn</code></a></li>
+<li><a href="index.html#arc-through-point-arct">1.4.5. Arc Through Point: <code>arct</code></a></li>
+<li><a href="index.html#arc-to-point-arcto">1.4.6. Arc To Point: <code>arcto</code></a></li>
+</ul>
+</li>
+<li><a href="index.html#common-path-shapes">1.5. Common Path Shapes</a>
+<ul class="sectlevel3">
+<li><a href="index.html#rectangle">1.5.1. Rectangle</a></li>
+<li><a href="index.html#circle">1.5.2. Circle</a></li>
+<li><a href="index.html#rounded-rectangle">1.5.3. Rounded Rectangle</a></li>
+<li><a href="index.html#regular-polygon">1.5.4. Regular Polygon</a></li>
+<li><a href="index.html#star">1.5.5. Star</a></li>
+</ul>
+</li>
+<li><a href="index.html#path-manipulation">1.6. Path Manipulation</a>
+<ul class="sectlevel3">
+<li><a href="index.html#reversing-path-direction-reversepath">1.6.1. Reversing Path Direction: <code>reversepath</code></a></li>
+<li><a href="index.html#converting-stroke-to-path-strokepath">1.6.2. Converting Stroke to Path: <code>strokepath</code></a></li>
+<li><a href="index.html#flattening-curves-flattenpath">1.6.3. Flattening Curves: <code>flattenpath</code></a></li>
+<li><a href="index.html#getting-path-information-pathforall">1.6.4. Getting Path Information: <code>pathforall</code></a></li>
+<li><a href="index.html#path-bounding-box-pathbbox">1.6.5. Path Bounding Box: <code>pathbbox</code></a></li>
+</ul>
+</li>
+<li><a href="index.html#advanced-path-techniques">1.7. Advanced Path Techniques</a>
+<ul class="sectlevel3">
+<li><a href="index.html#compound-paths-with-holes">1.7.1. Compound Paths with Holes</a></li>
+<li><a href="index.html#path-clipping">1.7.2. Path Clipping</a></li>
+<li><a href="index.html#text-as-paths-charpath">1.7.3. Text as Paths: <code>charpath</code></a></li>
+<li><a href="index.html#dashed-paths">1.7.4. Dashed Paths</a></li>
+</ul>
+</li>
+<li><a href="index.html#path-construction-patterns">1.8. Path Construction Patterns</a>
+<ul class="sectlevel3">
+<li><a href="index.html#pattern-1-path-builder">1.8.1. Pattern 1: Path Builder</a></li>
+<li><a href="index.html#pattern-2-parametric-curves">1.8.2. Pattern 2: Parametric Curves</a></li>
+<li><a href="index.html#pattern-3-morphing-shapes">1.8.3. Pattern 3: Morphing Shapes</a></li>
+<li><a href="index.html#pattern-4-constrained-paths">1.8.4. Pattern 4: Constrained Paths</a></li>
+</ul>
+</li>
+<li><a href="index.html#practical-examples">1.9. Practical Examples</a>
+<ul class="sectlevel3">
+<li><a href="index.html#example-1-grid-pattern">1.9.1. Example 1: Grid Pattern</a></li>
+<li><a href="index.html#example-2-flow-chart-connector">1.9.2. Example 2: Flow Chart Connector</a></li>
+<li><a href="index.html#example-3-pie-chart-slice">1.9.3. Example 3: Pie Chart Slice</a></li>
+<li><a href="index.html#example-4-arrow-path">1.9.4. Example 4: Arrow Path</a></li>
+</ul>
+</li>
+<li><a href="index.html#best-practices">1.10. Best Practices</a>
+<ul class="sectlevel3">
+<li><a href="index.html#always-start-with-newpath">1.10.1. Always Start with <code>newpath</code></a></li>
+<li><a href="index.html#close-paths-when-appropriate">1.10.2. Close Paths When Appropriate</a></li>
+<li><a href="index.html#use-relative-coordinates-for-reusability">1.10.3. Use Relative Coordinates for Reusability</a></li>
+<li><a href="index.html#separate-path-construction-from-rendering">1.10.4. Separate Path Construction from Rendering</a></li>
+</ul>
+</li>
+<li><a href="index.html#common-pitfalls">1.11. Common Pitfalls</a>
+<ul class="sectlevel3">
+<li><a href="index.html#forgetting-current-point">1.11.1. Forgetting Current Point</a></li>
+<li><a href="index.html#not-clearing-path-with-newpath">1.11.2. Not Clearing Path with <code>newpath</code></a></li>
+<li><a href="index.html#incorrect-arc-direction">1.11.3. Incorrect Arc Direction</a></li>
+</ul>
+</li>
+<li><a href="index.html#see-also">1.12. See Also</a></li>
+</ul>
+</li>
+</ul>
+</div>
+<div class="sect1">
+<h2 id="path-construction">
+  
+  
+    <a href="index.html#path-construction" class="anchor-heading" aria-labelledby="path-construction"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#path-construction"></a>1. Path Construction
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="paragraph">
+<p>Paths are the fundamental building blocks of all vector graphics in PostScript. Understanding how to construct and manipulate paths is essential for creating any visual output.</p>
+</div>
+<div class="sect2">
+<h3 id="overview">
+  
+  
+    <a href="index.html#overview" class="anchor-heading" aria-labelledby="overview"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#overview"></a>1.1. Overview
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>A path is a mathematical description of shapes made up of straight lines and curves. Paths exist in user space and can be:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Stroked</strong> - Drawn as an outline</p>
+</li>
+<li>
+<p><strong>Filled</strong> - Filled with color</p>
+</li>
+<li>
+<p><strong>Clipped</strong> - Used to restrict drawing area</p>
+</li>
+<li>
+<p><strong>Converted</strong> - Used as character outlines</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Paths are built step-by-step by adding elements, then rendered with painting operators.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="path-concepts">
+  
+  
+    <a href="index.html#path-concepts" class="anchor-heading" aria-labelledby="path-concepts"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#path-concepts"></a>1.2. Path Concepts
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="the-current-path">
+  
+  
+    <a href="index.html#the-current-path" class="anchor-heading" aria-labelledby="the-current-path"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#the-current-path"></a>1.2.1. The Current Path
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>PostScript maintains a single current path that you build incrementally:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nb">newpath</span>           <span class="c1">% Clear current path</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>    <span class="c1">% Start new subpath</span>
+<span class="mf">200</span> <span class="mf">100</span> <span class="nb">lineto</span>    <span class="c1">% Add line segment</span>
+<span class="mf">200</span> <span class="mf">200</span> <span class="nb">lineto</span>    <span class="c1">% Add another segment</span>
+<span class="c1">% Path exists but is not visible yet</span>
+<span class="nb">stroke</span>            <span class="c1">% Now render the path</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="the-current-point">
+  
+  
+    <a href="index.html#the-current-point" class="anchor-heading" aria-labelledby="the-current-point"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#the-current-point"></a>1.2.2. The Current Point
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>The current point is the end of the last path segment:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nb">newpath</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>    <span class="c1">% Current point: (100, 100)</span>
+<span class="mf">200</span> <span class="mf">100</span> <span class="nb">lineto</span>    <span class="c1">% Current point: (200, 100)</span>
+<span class="mf">200</span> <span class="mf">200</span> <span class="nb">lineto</span>    <span class="c1">% Current point: (200, 200)</span>
+
+<span class="nb">currentpoint</span>      <span class="c1">% Returns: 200 200</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="subpaths">
+  
+  
+    <a href="index.html#subpaths" class="anchor-heading" aria-labelledby="subpaths"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#subpaths"></a>1.2.3. Subpaths
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>A path can contain multiple disconnected subpaths:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nb">newpath</span>
+<span class="c1">% First subpath</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="mf">200</span> <span class="mf">100</span> <span class="nb">lineto</span>
+<span class="mf">200</span> <span class="mf">200</span> <span class="nb">lineto</span>
+
+<span class="c1">% Second subpath</span>
+<span class="mf">300</span> <span class="mf">300</span> <span class="nb">moveto</span>
+<span class="mf">400</span> <span class="mf">300</span> <span class="nb">lineto</span>
+<span class="mf">400</span> <span class="mf">400</span> <span class="nb">lineto</span>
+
+<span class="nb">stroke</span>  <span class="c1">% Both subpaths are stroked</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="open-vs-closed-paths">
+  
+  
+    <a href="index.html#open-vs-closed-paths" class="anchor-heading" aria-labelledby="open-vs-closed-paths"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#open-vs-closed-paths"></a>1.2.4. Open vs. Closed Paths
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Paths can be open or closed:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Open path</span>
+<span class="nb">newpath</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="mf">200</span> <span class="mf">100</span> <span class="nb">lineto</span>
+<span class="mf">200</span> <span class="mf">200</span> <span class="nb">lineto</span>
+<span class="nb">stroke</span>  <span class="c1">% Does not connect back to start</span>
+
+<span class="c1">% Closed path</span>
+<span class="nb">newpath</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="mf">200</span> <span class="mf">100</span> <span class="nb">lineto</span>
+<span class="mf">200</span> <span class="mf">200</span> <span class="nb">lineto</span>
+<span class="nb">closepath</span>  <span class="c1">% Connects back to (100, 100)</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="basic-path-construction">
+  
+  
+    <a href="index.html#basic-path-construction" class="anchor-heading" aria-labelledby="basic-path-construction"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#basic-path-construction"></a>1.3. Basic Path Construction
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="starting-a-new-path-newpath">
+  
+  
+    <a href="index.html#starting-a-new-path-newpath" class="anchor-heading" aria-labelledby="starting-a-new-path-newpath"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#starting-a-new-path-newpath"></a>1.3.1. Starting a New Path: <code>newpath</code>
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Clears the current path and resets the current point:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nb">newpath</span>  <span class="c1">% Start with clean slate</span>
+<span class="c1">% currentpoint would cause error - no current point yet</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="moving-moveto">
+  
+  
+    <a href="index.html#moving-moveto" class="anchor-heading" aria-labelledby="moving-moveto"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#moving-moveto"></a>1.3.2. Moving: <code>moveto</code>
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Begins a new subpath at specified coordinates:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nb">newpath</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>    <span class="c1">% Absolute coordinates</span>
+<span class="c1">% Current point is now (100, 100)</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="relative-moving-rmoveto">
+  
+  
+    <a href="index.html#relative-moving-rmoveto" class="anchor-heading" aria-labelledby="relative-moving-rmoveto"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#relative-moving-rmoveto"></a>1.3.3. Relative Moving: <code>rmoveto</code>
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Moves relative to current point:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nb">newpath</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>    <span class="c1">% Start at (100, 100)</span>
+<span class="mf">50</span> <span class="mf">0</span> <span class="nb">rmoveto</span>      <span class="c1">% Move to (150, 100)</span>
+<span class="mf">0</span> <span class="mf">50</span> <span class="nb">rmoveto</span>      <span class="c1">% Move to (150, 150)</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="drawing-lines-lineto">
+  
+  
+    <a href="index.html#drawing-lines-lineto" class="anchor-heading" aria-labelledby="drawing-lines-lineto"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#drawing-lines-lineto"></a>1.3.4. Drawing Lines: <code>lineto</code>
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Adds a straight line from current point to specified coordinates:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nb">newpath</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="mf">200</span> <span class="mf">100</span> <span class="nb">lineto</span>    <span class="c1">% Horizontal line</span>
+<span class="mf">200</span> <span class="mf">200</span> <span class="nb">lineto</span>    <span class="c1">% Vertical line</span>
+<span class="mf">100</span> <span class="mf">200</span> <span class="nb">lineto</span>    <span class="c1">% Back horizontally</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="relative-lines-rlineto">
+  
+  
+    <a href="index.html#relative-lines-rlineto" class="anchor-heading" aria-labelledby="relative-lines-rlineto"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#relative-lines-rlineto"></a>1.3.5. Relative Lines: <code>rlineto</code>
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Adds line relative to current point:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nb">newpath</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="mf">100</span> <span class="mf">0</span> <span class="nb">rlineto</span>     <span class="c1">% 100 points right</span>
+<span class="mf">0</span> <span class="mf">100</span> <span class="nb">rlineto</span>     <span class="c1">% 100 points up</span>
+<span class="mf">-100</span> <span class="mf">0</span> <span class="nb">rlineto</span>    <span class="c1">% 100 points left</span>
+<span class="nb">closepath</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="closing-paths-closepath">
+  
+  
+    <a href="index.html#closing-paths-closepath" class="anchor-heading" aria-labelledby="closing-paths-closepath"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#closing-paths-closepath"></a>1.3.6. Closing Paths: <code>closepath</code>
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Adds a line from current point back to subpath start:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nb">newpath</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="mf">200</span> <span class="mf">100</span> <span class="nb">lineto</span>
+<span class="mf">200</span> <span class="mf">200</span> <span class="nb">lineto</span>
+<span class="mf">100</span> <span class="mf">200</span> <span class="nb">lineto</span>
+<span class="nb">closepath</span>         <span class="c1">% Closes back to (100, 100)</span>
+<span class="c1">% Forms a complete rectangle</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="curved-path-segments">
+  
+  
+    <a href="index.html#curved-path-segments" class="anchor-heading" aria-labelledby="curved-path-segments"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#curved-path-segments"></a>1.4. Curved Path Segments
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="bézier-curves-curveto">
+  
+  
+    <a href="index.html#bézier-curves-curveto" class="anchor-heading" aria-labelledby="bézier-curves-curveto"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#bézier-curves-curveto"></a>1.4.1. Bézier Curves: <code>curveto</code>
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Creates a cubic Bézier curve using two control points:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% curveto: x1 y1 x2 y2 x3 y3 curveto</span>
+<span class="c1">% (x1,y1) = first control point</span>
+<span class="c1">% (x2,y2) = second control point</span>
+<span class="c1">% (x3,y3) = end point</span>
+
+<span class="nb">newpath</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="mf">150</span> <span class="mf">50</span> <span class="mf">200</span> <span class="mf">50</span> <span class="mf">250</span> <span class="mf">100</span> <span class="nb">curveto</span>  <span class="c1">% S-curve</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Smooth curve example:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nb">newpath</span>
+<span class="mf">50</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="mf">100</span> <span class="mf">50</span> <span class="mf">150</span> <span class="mf">150</span> <span class="mf">200</span> <span class="mf">100</span> <span class="nb">curveto</span>   <span class="c1">% Wave</span>
+<span class="mf">200</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="mf">250</span> <span class="mf">50</span> <span class="mf">300</span> <span class="mf">150</span> <span class="mf">350</span> <span class="mf">100</span> <span class="nb">curveto</span>   <span class="c1">% Another wave</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="relative-bézier-curves-rcurveto">
+  
+  
+    <a href="index.html#relative-bézier-curves-rcurveto" class="anchor-heading" aria-labelledby="relative-bézier-curves-rcurveto"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#relative-bézier-curves-rcurveto"></a>1.4.2. Relative Bézier Curves: <code>rcurveto</code>
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Bézier curve with relative coordinates:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nb">newpath</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="mf">50</span> <span class="mf">-50</span> <span class="mf">100</span> <span class="mf">-50</span> <span class="mf">150</span> <span class="mf">0</span> <span class="nb">rcurveto</span>  <span class="c1">% All relative to (100, 100)</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="arc-segments-arc">
+  
+  
+    <a href="index.html#arc-segments-arc" class="anchor-heading" aria-labelledby="arc-segments-arc"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#arc-segments-arc"></a>1.4.3. Arc Segments: <code>arc</code>
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Creates a circular arc (counter-clockwise):</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% arc: x y radius startAngle endAngle arc</span>
+<span class="nb">newpath</span>
+<span class="mf">200</span> <span class="mf">200</span> <span class="mf">50</span> <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span>  <span class="c1">% Complete circle</span>
+<span class="nb">stroke</span>
+
+<span class="nb">newpath</span>
+<span class="mf">200</span> <span class="mf">200</span> <span class="mf">50</span> <span class="mf">0</span> <span class="mf">90</span> <span class="nb">arc</span>   <span class="c1">% Quarter circle</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Important: <code>arc</code> adds a line from current point to arc start if current point exists:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nb">newpath</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="mf">200</span> <span class="mf">200</span> <span class="mf">50</span> <span class="mf">0</span> <span class="mf">180</span> <span class="nb">arc</span>  <span class="c1">% Line from (100,100) to arc start</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="clockwise-arc-arcn">
+  
+  
+    <a href="index.html#clockwise-arc-arcn" class="anchor-heading" aria-labelledby="clockwise-arc-arcn"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#clockwise-arc-arcn"></a>1.4.4. Clockwise Arc: <code>arcn</code>
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Creates arc in clockwise direction:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% arcn: x y radius startAngle endAngle arcn</span>
+<span class="nb">newpath</span>
+<span class="mf">200</span> <span class="mf">200</span> <span class="mf">50</span> <span class="mf">0</span> <span class="mf">90</span> <span class="nb">arcn</span>  <span class="c1">% Clockwise from 0° to 90°</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="arc-through-point-arct">
+  
+  
+    <a href="index.html#arc-through-point-arct" class="anchor-heading" aria-labelledby="arc-through-point-arct"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#arc-through-point-arct"></a>1.4.5. Arc Through Point: <code>arct</code>
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Creates arc tangent to two lines:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% arct: x1 y1 x2 y2 radius arct</span>
+<span class="c1">% Creates arc of given radius tangent to:</span>
+<span class="c1">% - Line from current point to (x1,y1)</span>
+<span class="c1">% - Line from (x1,y1) to (x2,y2)</span>
+
+<span class="nb">newpath</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="mf">200</span> <span class="mf">100</span> <span class="mf">300</span> <span class="mf">200</span> <span class="mf">20</span> <span class="nf">arct</span>  <span class="c1">% Rounded corner</span>
+<span class="mf">300</span> <span class="mf">200</span> <span class="nb">lineto</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="arc-to-point-arcto">
+  
+  
+    <a href="index.html#arc-to-point-arcto" class="anchor-heading" aria-labelledby="arc-to-point-arcto"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#arc-to-point-arcto"></a>1.4.6. Arc To Point: <code>arcto</code>
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Similar to <code>arct</code> but returns tangent points:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% arcto: x1 y1 x2 y2 radius arcto -&gt; xt1 yt1 xt2 yt2</span>
+<span class="nb">newpath</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="mf">200</span> <span class="mf">100</span> <span class="mf">200</span> <span class="mf">200</span> <span class="mf">30</span> <span class="nf">arcto</span>  <span class="c1">% Returns 4 values</span>
+<span class="nb">pop</span> <span class="nb">pop</span> <span class="nb">pop</span> <span class="nb">pop</span>            <span class="c1">% Discard if not needed</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="common-path-shapes">
+  
+  
+    <a href="index.html#common-path-shapes" class="anchor-heading" aria-labelledby="common-path-shapes"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#common-path-shapes"></a>1.5. Common Path Shapes
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="rectangle">
+  
+  
+    <a href="index.html#rectangle" class="anchor-heading" aria-labelledby="rectangle"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#rectangle"></a>1.5.1. Rectangle
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Building a rectangle manually:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Rectangle: x y width height</span>
+<span class="nv">/rectangle</span> <span class="p">{</span>
+  <span class="mf">4</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/h</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/w</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/y</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/x</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nb">newpath</span>
+    <span class="nf">x</span> <span class="nf">y</span> <span class="nb">moveto</span>
+    <span class="nf">w</span> <span class="mf">0</span> <span class="nb">rlineto</span>
+    <span class="mf">0</span> <span class="nf">h</span> <span class="nb">rlineto</span>
+    <span class="nf">w</span> <span class="nb">neg</span> <span class="mf">0</span> <span class="nb">rlineto</span>
+    <span class="nb">closepath</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="mf">100</span> <span class="mf">100</span> <span class="mf">200</span> <span class="mf">150</span> <span class="nf">rectangle</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="circle">
+  
+  
+    <a href="index.html#circle" class="anchor-heading" aria-labelledby="circle"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#circle"></a>1.5.2. Circle
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Circle: x y radius</span>
+<span class="nv">/circle</span> <span class="p">{</span>
+  <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="mf">200</span> <span class="mf">200</span> <span class="mf">50</span> <span class="nf">circle</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="rounded-rectangle">
+  
+  
+    <a href="index.html#rounded-rectangle" class="anchor-heading" aria-labelledby="rounded-rectangle"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#rounded-rectangle"></a>1.5.3. Rounded Rectangle
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Rounded rectangle: x y width height radius</span>
+<span class="nv">/roundrect</span> <span class="p">{</span>
+  <span class="mf">5</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/r</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/h</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/w</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/y</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/x</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nb">newpath</span>
+    <span class="nf">x</span> <span class="nf">r</span> <span class="nb">add</span> <span class="nf">y</span> <span class="nb">moveto</span>
+    <span class="nf">x</span> <span class="nf">w</span> <span class="nb">add</span> <span class="nf">y</span> <span class="nf">x</span> <span class="nf">w</span> <span class="nb">add</span> <span class="nf">y</span> <span class="nf">h</span> <span class="nb">add</span> <span class="nf">r</span> <span class="nf">arcto</span> <span class="mf">4</span> <span class="p">{</span><span class="nb">pop</span><span class="p">}</span> <span class="nb">repeat</span>
+    <span class="nf">x</span> <span class="nf">w</span> <span class="nb">add</span> <span class="nf">y</span> <span class="nf">h</span> <span class="nb">add</span> <span class="nf">x</span> <span class="nf">y</span> <span class="nf">h</span> <span class="nb">add</span> <span class="nf">r</span> <span class="nf">arcto</span> <span class="mf">4</span> <span class="p">{</span><span class="nb">pop</span><span class="p">}</span> <span class="nb">repeat</span>
+    <span class="nf">x</span> <span class="nf">y</span> <span class="nf">h</span> <span class="nb">add</span> <span class="nf">x</span> <span class="nf">y</span> <span class="nf">r</span> <span class="nf">arcto</span> <span class="mf">4</span> <span class="p">{</span><span class="nb">pop</span><span class="p">}</span> <span class="nb">repeat</span>
+    <span class="nf">x</span> <span class="nf">y</span> <span class="nf">x</span> <span class="nf">w</span> <span class="nb">add</span> <span class="nf">y</span> <span class="nf">r</span> <span class="nf">arcto</span> <span class="mf">4</span> <span class="p">{</span><span class="nb">pop</span><span class="p">}</span> <span class="nb">repeat</span>
+    <span class="nb">closepath</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="mf">100</span> <span class="mf">100</span> <span class="mf">200</span> <span class="mf">150</span> <span class="mf">20</span> <span class="nf">roundrect</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="regular-polygon">
+  
+  
+    <a href="index.html#regular-polygon" class="anchor-heading" aria-labelledby="regular-polygon"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#regular-polygon"></a>1.5.4. Regular Polygon
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Regular polygon: x y radius sides startAngle</span>
+<span class="nv">/polygon</span> <span class="p">{</span>
+  <span class="mf">5</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/angle</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/n</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/r</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/y</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/x</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nb">newpath</span>
+    <span class="nv">/angleStep</span> <span class="mf">360</span> <span class="nf">n</span> <span class="nb">div</span> <span class="nb">def</span>
+    <span class="nf">x</span> <span class="nf">y</span> <span class="nb">moveto</span>
+    <span class="nf">x</span> <span class="nf">r</span> <span class="nf">angle</span> <span class="nb">cos</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="nf">y</span> <span class="nf">r</span> <span class="nf">angle</span> <span class="nb">sin</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="nb">moveto</span>
+    <span class="mf">1</span> <span class="mf">1</span> <span class="nf">n</span> <span class="p">{</span>
+      <span class="nb">pop</span>
+      <span class="nv">/angle</span> <span class="nf">angle</span> <span class="nf">angleStep</span> <span class="nb">add</span> <span class="nb">def</span>
+      <span class="nf">x</span> <span class="nf">r</span> <span class="nf">angle</span> <span class="nb">cos</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="nf">y</span> <span class="nf">r</span> <span class="nf">angle</span> <span class="nb">sin</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="nb">lineto</span>
+    <span class="p">}</span> <span class="kr">for</span>
+    <span class="nb">closepath</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Pentagon</span>
+<span class="mf">200</span> <span class="mf">200</span> <span class="mf">50</span> <span class="mf">5</span> <span class="mf">90</span> <span class="nf">polygon</span>
+<span class="nb">stroke</span>
+
+<span class="c1">% Hexagon</span>
+<span class="mf">300</span> <span class="mf">300</span> <span class="mf">50</span> <span class="mf">6</span> <span class="mf">0</span> <span class="nf">polygon</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="star">
+  
+  
+    <a href="index.html#star" class="anchor-heading" aria-labelledby="star"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#star"></a>1.5.5. Star
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% 5-pointed star: x y outerRadius innerRadius</span>
+<span class="nv">/star5</span> <span class="p">{</span>
+  <span class="mf">4</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/ir</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/or</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/y</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/x</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nb">newpath</span>
+    <span class="nv">/angle</span> <span class="mf">90</span> <span class="nb">def</span>
+    <span class="nf">x</span> <span class="kr">or</span> <span class="nf">angle</span> <span class="nb">cos</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="nf">y</span> <span class="kr">or</span> <span class="nf">angle</span> <span class="nb">sin</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="nb">moveto</span>
+
+    <span class="mf">0</span> <span class="mf">1</span> <span class="mf">4</span> <span class="p">{</span>
+      <span class="nb">pop</span>
+      <span class="nv">/angle</span> <span class="nf">angle</span> <span class="mf">72</span> <span class="nb">sub</span> <span class="nb">def</span>
+      <span class="nf">x</span> <span class="nf">ir</span> <span class="nf">angle</span> <span class="mf">36</span> <span class="nb">sub</span> <span class="nb">cos</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="nf">y</span> <span class="nf">ir</span> <span class="nf">angle</span> <span class="mf">36</span> <span class="nb">sub</span> <span class="nb">sin</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="nb">lineto</span>
+      <span class="nf">x</span> <span class="kr">or</span> <span class="nf">angle</span> <span class="nb">cos</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="nf">y</span> <span class="kr">or</span> <span class="nf">angle</span> <span class="nb">sin</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="nb">lineto</span>
+    <span class="p">}</span> <span class="kr">for</span>
+    <span class="nb">closepath</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="mf">200</span> <span class="mf">200</span> <span class="mf">80</span> <span class="mf">30</span> <span class="nf">star5</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="path-manipulation">
+  
+  
+    <a href="index.html#path-manipulation" class="anchor-heading" aria-labelledby="path-manipulation"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#path-manipulation"></a>1.6. Path Manipulation
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="reversing-path-direction-reversepath">
+  
+  
+    <a href="index.html#reversing-path-direction-reversepath" class="anchor-heading" aria-labelledby="reversing-path-direction-reversepath"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#reversing-path-direction-reversepath"></a>1.6.1. Reversing Path Direction: <code>reversepath</code>
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Reverses the direction of the current path:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nb">newpath</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="mf">200</span> <span class="mf">100</span> <span class="nb">lineto</span>
+<span class="mf">200</span> <span class="mf">200</span> <span class="nb">lineto</span>
+<span class="nf">reversepath</span>  <span class="c1">% Now goes: (200,200)-&gt;(200,100)-&gt;(100,100)</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="converting-stroke-to-path-strokepath">
+  
+  
+    <a href="index.html#converting-stroke-to-path-strokepath" class="anchor-heading" aria-labelledby="converting-stroke-to-path-strokepath"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#converting-stroke-to-path-strokepath"></a>1.6.2. Converting Stroke to Path: <code>strokepath</code>
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Converts stroked outline to a fillable path:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nb">newpath</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="mf">200</span> <span class="mf">200</span> <span class="nb">lineto</span>
+<span class="mf">10</span> <span class="nb">setlinewidth</span>
+<span class="nb">strokepath</span>    <span class="c1">% Path is now the outline of the stroke</span>
+<span class="nb">fill</span>          <span class="c1">% Fill the stroke outline</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="flattening-curves-flattenpath">
+  
+  
+    <a href="index.html#flattening-curves-flattenpath" class="anchor-heading" aria-labelledby="flattening-curves-flattenpath"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#flattening-curves-flattenpath"></a>1.6.3. Flattening Curves: <code>flattenpath</code>
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Converts curves to straight line segments:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nb">newpath</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="mf">200</span> <span class="mf">100</span> <span class="mf">250</span> <span class="mf">200</span> <span class="mf">150</span> <span class="mf">200</span> <span class="nb">curveto</span>
+<span class="nf">flattenpath</span>   <span class="c1">% Curve becomes multiple line segments</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="getting-path-information-pathforall">
+  
+  
+    <a href="index.html#getting-path-information-pathforall" class="anchor-heading" aria-labelledby="getting-path-information-pathforall"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#getting-path-information-pathforall"></a>1.6.4. Getting Path Information: <code>pathforall</code>
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Iterate through path segments:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% pathforall: moveto lineto curveto closepath pathforall</span>
+<span class="c1">% Executes procedures for each path element</span>
+
+<span class="p">{</span>  <span class="c1">% moveto procedure</span>
+  <span class="s">(Move to: )</span> <span class="nb">print</span> <span class="nb">exch</span> <span class="nf">=string</span> <span class="nb">cvs</span> <span class="nb">print</span> <span class="s">( )</span> <span class="nb">print</span> <span class="nf">=string</span> <span class="nb">cvs</span> <span class="nb">print</span> <span class="s">()</span>
+<span class="p">}</span>
+<span class="p">{</span>  <span class="c1">% lineto procedure</span>
+  <span class="s">(Line to: )</span> <span class="nb">print</span> <span class="nb">exch</span> <span class="nf">=string</span> <span class="nb">cvs</span> <span class="nb">print</span> <span class="s">( )</span> <span class="nb">print</span> <span class="nf">=string</span> <span class="nb">cvs</span> <span class="nb">print</span> <span class="s">()</span>
+<span class="p">}</span>
+<span class="p">{</span>  <span class="c1">% curveto procedure</span>
+  <span class="s">(Curve)</span> <span class="nb">print</span>
+<span class="p">}</span>
+<span class="p">{</span>  <span class="c1">% closepath procedure</span>
+  <span class="s">(Close)</span> <span class="nb">print</span>
+<span class="p">}</span>
+<span class="err">pathforall</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="path-bounding-box-pathbbox">
+  
+  
+    <a href="index.html#path-bounding-box-pathbbox" class="anchor-heading" aria-labelledby="path-bounding-box-pathbbox"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#path-bounding-box-pathbbox"></a>1.6.5. Path Bounding Box: <code>pathbbox</code>
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Gets the bounding box of the current path:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nb">newpath</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="mf">200</span> <span class="mf">100</span> <span class="nb">lineto</span>
+<span class="mf">200</span> <span class="mf">200</span> <span class="nb">lineto</span>
+<span class="mf">100</span> <span class="mf">200</span> <span class="nb">lineto</span>
+<span class="nb">closepath</span>
+
+<span class="nb">pathbbox</span>  <span class="c1">% Returns: llx lly urx ury</span>
+<span class="c1">% Stack: 100 100 200 200</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="advanced-path-techniques">
+  
+  
+    <a href="index.html#advanced-path-techniques" class="anchor-heading" aria-labelledby="advanced-path-techniques"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#advanced-path-techniques"></a>1.7. Advanced Path Techniques
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="compound-paths-with-holes">
+  
+  
+    <a href="index.html#compound-paths-with-holes" class="anchor-heading" aria-labelledby="compound-paths-with-holes"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#compound-paths-with-holes"></a>1.7.1. Compound Paths with Holes
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Create shapes with holes using subpaths:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Outer rectangle</span>
+<span class="nb">newpath</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="mf">300</span> <span class="mf">100</span> <span class="nb">lineto</span>
+<span class="mf">300</span> <span class="mf">300</span> <span class="nb">lineto</span>
+<span class="mf">100</span> <span class="mf">300</span> <span class="nb">lineto</span>
+<span class="nb">closepath</span>
+
+<span class="c1">% Inner rectangle (hole) - reverse direction</span>
+<span class="mf">200</span> <span class="mf">200</span> <span class="nb">moveto</span>
+<span class="mf">200</span> <span class="mf">150</span> <span class="nb">lineto</span>
+<span class="mf">150</span> <span class="mf">150</span> <span class="nb">lineto</span>
+<span class="mf">150</span> <span class="mf">200</span> <span class="nb">lineto</span>
+<span class="nb">closepath</span>
+
+<span class="c1">% Fill with even-odd rule</span>
+<span class="err">eofill</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="path-clipping">
+  
+  
+    <a href="index.html#path-clipping" class="anchor-heading" aria-labelledby="path-clipping"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#path-clipping"></a>1.7.2. Path Clipping
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Use paths to define clipping regions:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nb">gsave</span>
+  <span class="c1">% Create clipping path</span>
+  <span class="nb">newpath</span>
+  <span class="mf">200</span> <span class="mf">200</span> <span class="mf">100</span> <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span>
+  <span class="nb">clip</span>
+  <span class="nb">newpath</span>  <span class="c1">% Start new path for drawing</span>
+
+  <span class="c1">% Only visible inside circle</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="mf">200</span> <span class="mf">200</span> <span class="nf">rectfill</span>
+<span class="err">grestore</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="text-as-paths-charpath">
+  
+  
+    <a href="index.html#text-as-paths-charpath" class="anchor-heading" aria-labelledby="text-as-paths-charpath"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#text-as-paths-charpath"></a>1.7.3. Text as Paths: <code>charpath</code>
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Convert text to paths:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nb">newpath</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">72</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="s">(HELLO)</span> <span class="kc">true</span> <span class="nb">charpath</span>  <span class="c1">% true = stroke outline</span>
+<span class="mf">2</span> <span class="nb">setlinewidth</span>
+<span class="nb">stroke</span>
+
+<span class="c1">% Or fill the character paths</span>
+<span class="nb">newpath</span>
+<span class="mf">100</span> <span class="mf">200</span> <span class="nb">moveto</span>
+<span class="s">(WORLD)</span> <span class="kc">false</span> <span class="nb">charpath</span>  <span class="c1">% false = fill outline</span>
+<span class="err">fill</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="dashed-paths">
+  
+  
+    <a href="index.html#dashed-paths" class="anchor-heading" aria-labelledby="dashed-paths"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#dashed-paths"></a>1.7.4. Dashed Paths
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Create dashed lines with custom patterns:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nb">newpath</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="mf">300</span> <span class="mf">100</span> <span class="nb">lineto</span>
+
+<span class="c1">% Set dash pattern</span>
+<span class="p">[</span><span class="mf">10</span> <span class="mf">5</span> <span class="mf">2</span> <span class="mf">5</span><span class="p">]</span> <span class="mf">0</span> <span class="nb">setdash</span>
+<span class="mf">2</span> <span class="nb">setlinewidth</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="path-construction-patterns">
+  
+  
+    <a href="index.html#path-construction-patterns" class="anchor-heading" aria-labelledby="path-construction-patterns"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#path-construction-patterns"></a>1.8. Path Construction Patterns
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="pattern-1-path-builder">
+  
+  
+    <a href="index.html#pattern-1-path-builder" class="anchor-heading" aria-labelledby="pattern-1-path-builder"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#pattern-1-path-builder"></a>1.8.1. Pattern 1: Path Builder
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Construct complex paths programmatically:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/pathBuilder</span> <span class="p">{</span>
+  <span class="mf">10</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/segments</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nb">newpath</span>
+    <span class="nf">segments</span> <span class="p">{</span>
+      <span class="nb">aload</span> <span class="nb">pop</span>
+      <span class="nv">/type</span> <span class="nb">exch</span> <span class="nb">def</span>
+      <span class="nf">type</span> <span class="s">(M)</span> <span class="kr">eq</span> <span class="p">{</span> <span class="nb">moveto</span> <span class="p">}</span> <span class="kr">if</span>
+      <span class="nf">type</span> <span class="s">(L)</span> <span class="kr">eq</span> <span class="p">{</span> <span class="nb">lineto</span> <span class="p">}</span> <span class="kr">if</span>
+      <span class="nf">type</span> <span class="s">(C)</span> <span class="kr">eq</span> <span class="p">{</span> <span class="nb">curveto</span> <span class="p">}</span> <span class="kr">if</span>
+      <span class="nf">type</span> <span class="s">(Z)</span> <span class="kr">eq</span> <span class="p">{</span> <span class="nb">closepath</span> <span class="p">}</span> <span class="kr">if</span>
+    <span class="p">}</span> <span class="kr">forall</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="p">[</span>
+  <span class="p">[</span><span class="s">(M)</span> <span class="mf">100</span> <span class="mf">100</span><span class="p">]</span>
+  <span class="p">[</span><span class="s">(L)</span> <span class="mf">200</span> <span class="mf">100</span><span class="p">]</span>
+  <span class="p">[</span><span class="s">(L)</span> <span class="mf">200</span> <span class="mf">200</span><span class="p">]</span>
+  <span class="p">[</span><span class="s">(L)</span> <span class="mf">100</span> <span class="mf">200</span><span class="p">]</span>
+  <span class="p">[</span><span class="s">(Z)</span><span class="p">]</span>
+<span class="p">]</span> <span class="nf">pathBuilder</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="pattern-2-parametric-curves">
+  
+  
+    <a href="index.html#pattern-2-parametric-curves" class="anchor-heading" aria-labelledby="pattern-2-parametric-curves"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#pattern-2-parametric-curves"></a>1.8.2. Pattern 2: Parametric Curves
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Generate curves from mathematical functions:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Draw sine wave</span>
+<span class="nv">/sineWave</span> <span class="p">{</span>
+  <span class="nb">newpath</span>
+  <span class="mf">0</span> <span class="mf">1</span> <span class="mf">360</span> <span class="p">{</span>
+    <span class="nv">/x</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nf">x</span> <span class="mf">200</span> <span class="nb">div</span> <span class="nb">dup</span>
+    <span class="mf">100</span> <span class="nb">mul</span> <span class="nb">sin</span> <span class="mf">50</span> <span class="nb">mul</span>
+    <span class="mf">200</span> <span class="nb">add</span> <span class="nb">exch</span> <span class="mf">100</span> <span class="nb">add</span> <span class="nb">exch</span>
+    <span class="nf">x</span> <span class="mf">0</span> <span class="kr">eq</span> <span class="p">{</span> <span class="nb">moveto</span> <span class="p">}</span> <span class="p">{</span> <span class="nb">lineto</span> <span class="p">}</span> <span class="kr">ifelse</span>
+  <span class="p">}</span> <span class="kr">for</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nf">sineWave</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="pattern-3-morphing-shapes">
+  
+  
+    <a href="index.html#pattern-3-morphing-shapes" class="anchor-heading" aria-labelledby="pattern-3-morphing-shapes"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#pattern-3-morphing-shapes"></a>1.8.3. Pattern 3: Morphing Shapes
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Interpolate between two paths:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Morph from circle to square</span>
+<span class="nv">/morphShape</span> <span class="p">{</span>  <span class="c1">% t (0-1)</span>
+  <span class="mf">1</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/t</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nb">newpath</span>
+
+    <span class="mf">0</span> <span class="mf">15</span> <span class="mf">345</span> <span class="p">{</span>
+      <span class="nv">/angle</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+      <span class="c1">% Circle point</span>
+      <span class="nv">/cx</span> <span class="mf">100</span> <span class="nf">angle</span> <span class="nb">cos</span> <span class="nb">mul</span> <span class="nb">def</span>
+      <span class="nv">/cy</span> <span class="mf">100</span> <span class="nf">angle</span> <span class="nb">sin</span> <span class="nb">mul</span> <span class="nb">def</span>
+
+      <span class="c1">% Square point (approximate)</span>
+      <span class="nv">/sx</span> <span class="mf">100</span> <span class="nf">angle</span> <span class="nb">cos</span> <span class="nb">mul</span> <span class="nb">abs</span> <span class="nf">angle</span> <span class="nb">cos</span> <span class="nb">mul</span> <span class="nb">def</span>
+      <span class="nv">/sy</span> <span class="mf">100</span> <span class="nf">angle</span> <span class="nb">sin</span> <span class="nb">mul</span> <span class="nb">abs</span> <span class="nf">angle</span> <span class="nb">sin</span> <span class="nb">mul</span> <span class="nb">def</span>
+
+      <span class="c1">% Interpolate</span>
+      <span class="nf">cx</span> <span class="mf">1</span> <span class="nf">t</span> <span class="nb">sub</span> <span class="nb">mul</span> <span class="nf">sx</span> <span class="nf">t</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="mf">200</span> <span class="nb">add</span>
+      <span class="nf">cy</span> <span class="mf">1</span> <span class="nf">t</span> <span class="nb">sub</span> <span class="nb">mul</span> <span class="nf">sy</span> <span class="nf">t</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="mf">200</span> <span class="nb">add</span>
+
+      <span class="nf">angle</span> <span class="mf">0</span> <span class="kr">eq</span> <span class="p">{</span> <span class="nb">moveto</span> <span class="p">}</span> <span class="p">{</span> <span class="nb">lineto</span> <span class="p">}</span> <span class="kr">ifelse</span>
+    <span class="p">}</span> <span class="kr">for</span>
+    <span class="nb">closepath</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Draw morphing sequence</span>
+<span class="mf">0</span> <span class="mf">0.2</span> <span class="mf">1</span> <span class="p">{</span>
+  <span class="nb">gsave</span>
+    <span class="mf">0</span> <span class="nf">morphShape</span>
+    <span class="nb">stroke</span>
+  <span class="nb">grestore</span>
+<span class="p">}</span> <span class="err">for</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="pattern-4-constrained-paths">
+  
+  
+    <a href="index.html#pattern-4-constrained-paths" class="anchor-heading" aria-labelledby="pattern-4-constrained-paths"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#pattern-4-constrained-paths"></a>1.8.4. Pattern 4: Constrained Paths
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Build paths with constraints:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Path that stays within bounds</span>
+<span class="nv">/constrainedLine</span> <span class="p">{</span>  <span class="c1">% x1 y1 x2 y2 minX minY maxX maxY</span>
+  <span class="mf">8</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/maxY</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/maxX</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/minY</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/minX</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/y2</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/x2</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/y1</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/x1</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="c1">% Clamp endpoints</span>
+    <span class="nv">/x1</span> <span class="nf">x1</span> <span class="nf">minX</span> <span class="nf">maxX</span> <span class="nf">clamp</span> <span class="nb">def</span>
+    <span class="nv">/y1</span> <span class="nf">y1</span> <span class="nf">minY</span> <span class="nf">maxY</span> <span class="nf">clamp</span> <span class="nb">def</span>
+    <span class="nv">/x2</span> <span class="nf">x2</span> <span class="nf">minX</span> <span class="nf">maxX</span> <span class="nf">clamp</span> <span class="nb">def</span>
+    <span class="nv">/y2</span> <span class="nf">y2</span> <span class="nf">minY</span> <span class="nf">maxY</span> <span class="nf">clamp</span> <span class="nb">def</span>
+
+    <span class="nb">newpath</span>
+    <span class="nf">x1</span> <span class="nf">y1</span> <span class="nb">moveto</span>
+    <span class="nf">x2</span> <span class="nf">y2</span> <span class="nb">lineto</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nv">/clamp</span> <span class="p">{</span>  <span class="c1">% value min max -&gt; clampedValue</span>
+  <span class="mf">2</span> <span class="nb">copy</span> <span class="kr">gt</span> <span class="p">{</span> <span class="nb">exch</span> <span class="p">}</span> <span class="kr">if</span> <span class="nb">pop</span>
+  <span class="mf">2</span> <span class="nb">copy</span> <span class="kr">lt</span> <span class="p">{</span> <span class="nb">exch</span> <span class="p">}</span> <span class="kr">if</span> <span class="nb">pop</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="practical-examples">
+  
+  
+    <a href="index.html#practical-examples" class="anchor-heading" aria-labelledby="practical-examples"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#practical-examples"></a>1.9. Practical Examples
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="example-1-grid-pattern">
+  
+  
+    <a href="index.html#example-1-grid-pattern" class="anchor-heading" aria-labelledby="example-1-grid-pattern"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#example-1-grid-pattern"></a>1.9.1. Example 1: Grid Pattern
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Draw a grid</span>
+<span class="nv">/drawGrid</span> <span class="p">{</span>  <span class="c1">% spacing width height</span>
+  <span class="mf">3</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/h</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/w</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/s</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="mf">0.5</span> <span class="nb">setgray</span>
+    <span class="mf">0.5</span> <span class="nb">setlinewidth</span>
+
+    <span class="c1">% Vertical lines</span>
+    <span class="mf">0</span> <span class="nf">s</span> <span class="nf">w</span> <span class="p">{</span>
+      <span class="nb">dup</span> <span class="mf">0</span> <span class="nb">moveto</span> <span class="nf">h</span> <span class="nb">lineto</span> <span class="nb">stroke</span>
+    <span class="p">}</span> <span class="kr">for</span>
+
+    <span class="c1">% Horizontal lines</span>
+    <span class="mf">0</span> <span class="nf">s</span> <span class="nf">h</span> <span class="p">{</span>
+      <span class="nb">dup</span> <span class="mf">0</span> <span class="nb">exch</span> <span class="nb">moveto</span> <span class="nf">w</span> <span class="nb">exch</span> <span class="nb">lineto</span> <span class="nb">stroke</span>
+    <span class="p">}</span> <span class="kr">for</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="mf">20</span> <span class="mf">400</span> <span class="mf">400</span> <span class="err">drawGrid</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="example-2-flow-chart-connector">
+  
+  
+    <a href="index.html#example-2-flow-chart-connector" class="anchor-heading" aria-labelledby="example-2-flow-chart-connector"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#example-2-flow-chart-connector"></a>1.9.2. Example 2: Flow Chart Connector
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Connector with rounded corners</span>
+<span class="nv">/connector</span> <span class="p">{</span>  <span class="c1">% x1 y1 x2 y2 radius</span>
+  <span class="mf">5</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/r</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/y2</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/x2</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/y1</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/x1</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nb">newpath</span>
+    <span class="nf">x1</span> <span class="nf">y1</span> <span class="nb">moveto</span>
+
+    <span class="c1">% Horizontal then vertical with rounded corner</span>
+    <span class="nf">x2</span> <span class="nf">r</span> <span class="nb">sub</span> <span class="nf">y1</span> <span class="nb">lineto</span>
+    <span class="nf">x2</span> <span class="nf">y1</span> <span class="nf">x2</span> <span class="nf">y2</span> <span class="nf">r</span> <span class="nb">sub</span> <span class="nf">r</span> <span class="nf">arct</span> <span class="mf">4</span> <span class="p">{</span><span class="nb">pop</span><span class="p">}</span> <span class="nb">repeat</span>
+    <span class="nf">x2</span> <span class="nf">y2</span> <span class="nb">lineto</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="mf">100</span> <span class="mf">100</span> <span class="mf">300</span> <span class="mf">200</span> <span class="mf">15</span> <span class="nf">connector</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="example-3-pie-chart-slice">
+  
+  
+    <a href="index.html#example-3-pie-chart-slice" class="anchor-heading" aria-labelledby="example-3-pie-chart-slice"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#example-3-pie-chart-slice"></a>1.9.3. Example 3: Pie Chart Slice
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Pie slice: centerX centerY radius startAngle endAngle</span>
+<span class="nv">/pieSlice</span> <span class="p">{</span>
+  <span class="mf">5</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/endAngle</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/startAngle</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/r</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/cy</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/cx</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nb">newpath</span>
+    <span class="nf">cx</span> <span class="nf">cy</span> <span class="nb">moveto</span>
+    <span class="nf">cx</span> <span class="nf">cy</span> <span class="nf">r</span> <span class="nf">startAngle</span> <span class="nf">endAngle</span> <span class="nb">arc</span>
+    <span class="nb">closepath</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Draw pie chart</span>
+<span class="mf">200</span> <span class="mf">200</span> <span class="mf">100</span> <span class="mf">0</span> <span class="mf">60</span> <span class="nf">pieSlice</span> <span class="nb">fill</span>
+<span class="mf">200</span> <span class="mf">200</span> <span class="mf">100</span> <span class="mf">60</span> <span class="mf">180</span> <span class="nf">pieSlice</span> <span class="nb">fill</span>
+<span class="mf">200</span> <span class="mf">200</span> <span class="mf">100</span> <span class="mf">180</span> <span class="mf">360</span> <span class="nf">pieSlice</span> <span class="err">fill</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="example-4-arrow-path">
+  
+  
+    <a href="index.html#example-4-arrow-path" class="anchor-heading" aria-labelledby="example-4-arrow-path"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#example-4-arrow-path"></a>1.9.4. Example 4: Arrow Path
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Arrow from (x1,y1) to (x2,y2) with given head size</span>
+<span class="nv">/arrow</span> <span class="p">{</span>  <span class="c1">% x1 y1 x2 y2 headSize</span>
+  <span class="mf">5</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/hs</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/y2</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/x2</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/y1</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/x1</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="c1">% Calculate angle</span>
+    <span class="nv">/dx</span> <span class="nf">x2</span> <span class="nf">x1</span> <span class="nb">sub</span> <span class="nb">def</span>
+    <span class="nv">/dy</span> <span class="nf">y2</span> <span class="nf">y1</span> <span class="nb">sub</span> <span class="nb">def</span>
+    <span class="nv">/angle</span> <span class="nf">dy</span> <span class="nf">dx</span> <span class="nb">atan</span> <span class="nb">def</span>
+
+    <span class="c1">% Draw shaft</span>
+    <span class="nb">newpath</span>
+    <span class="nf">x1</span> <span class="nf">y1</span> <span class="nb">moveto</span>
+    <span class="nf">x2</span> <span class="nf">y2</span> <span class="nb">lineto</span>
+    <span class="nb">stroke</span>
+
+    <span class="c1">% Draw head</span>
+    <span class="nb">newpath</span>
+    <span class="nf">x2</span> <span class="nf">y2</span> <span class="nb">moveto</span>
+    <span class="nf">x2</span> <span class="nf">hs</span> <span class="nf">angle</span> <span class="mf">180</span> <span class="nb">add</span> <span class="mf">30</span> <span class="nb">add</span> <span class="nb">cos</span> <span class="nb">mul</span> <span class="nb">add</span>
+    <span class="nf">y2</span> <span class="nf">hs</span> <span class="nf">angle</span> <span class="mf">180</span> <span class="nb">add</span> <span class="mf">30</span> <span class="nb">add</span> <span class="nb">sin</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="nb">lineto</span>
+    <span class="nf">x2</span> <span class="nf">y2</span> <span class="nb">lineto</span>
+    <span class="nf">x2</span> <span class="nf">hs</span> <span class="nf">angle</span> <span class="mf">180</span> <span class="nb">add</span> <span class="mf">30</span> <span class="nb">sub</span> <span class="nb">cos</span> <span class="nb">mul</span> <span class="nb">add</span>
+    <span class="nf">y2</span> <span class="nf">hs</span> <span class="nf">angle</span> <span class="mf">180</span> <span class="nb">add</span> <span class="mf">30</span> <span class="nb">sub</span> <span class="nb">sin</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="nb">lineto</span>
+    <span class="nb">closepath</span>
+    <span class="nb">fill</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="mf">100</span> <span class="mf">100</span> <span class="mf">300</span> <span class="mf">200</span> <span class="mf">15</span> <span class="err">arrow</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="best-practices">
+  
+  
+    <a href="index.html#best-practices" class="anchor-heading" aria-labelledby="best-practices"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#best-practices"></a>1.10. Best Practices
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="always-start-with-newpath">
+  
+  
+    <a href="index.html#always-start-with-newpath" class="anchor-heading" aria-labelledby="always-start-with-newpath"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#always-start-with-newpath"></a>1.10.1. Always Start with <code>newpath</code>
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good</span>
+<span class="nb">newpath</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="mf">200</span> <span class="mf">200</span> <span class="nb">lineto</span>
+<span class="nb">stroke</span>
+
+<span class="c1">% Risky - might add to existing path</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="mf">200</span> <span class="mf">200</span> <span class="nb">lineto</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="close-paths-when-appropriate">
+  
+  
+    <a href="index.html#close-paths-when-appropriate" class="anchor-heading" aria-labelledby="close-paths-when-appropriate"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#close-paths-when-appropriate"></a>1.10.2. Close Paths When Appropriate
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: explicitly closed</span>
+<span class="nb">newpath</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="mf">200</span> <span class="mf">100</span> <span class="nb">lineto</span>
+<span class="mf">200</span> <span class="mf">200</span> <span class="nb">lineto</span>
+<span class="mf">100</span> <span class="mf">200</span> <span class="nb">lineto</span>
+<span class="nb">closepath</span>
+<span class="nb">fill</span>
+
+<span class="c1">% OK for strokes but not ideal for fills</span>
+<span class="nb">newpath</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="mf">200</span> <span class="mf">100</span> <span class="nb">lineto</span>
+<span class="mf">200</span> <span class="mf">200</span> <span class="nb">lineto</span>
+<span class="mf">100</span> <span class="mf">200</span> <span class="nb">lineto</span>
+<span class="nb">fill</span>  <span class="c1">% PostScript closes automatically for fill</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="use-relative-coordinates-for-reusability">
+  
+  
+    <a href="index.html#use-relative-coordinates-for-reusability" class="anchor-heading" aria-labelledby="use-relative-coordinates-for-reusability"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#use-relative-coordinates-for-reusability"></a>1.10.3. Use Relative Coordinates for Reusability
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: reusable shape</span>
+<span class="nv">/square</span> <span class="p">{</span>  <span class="c1">% size</span>
+  <span class="nb">dup</span> <span class="mf">0</span> <span class="nb">rlineto</span>
+  <span class="nb">dup</span> <span class="mf">0</span> <span class="nb">exch</span> <span class="nb">rlineto</span>
+  <span class="nb">neg</span> <span class="nb">dup</span> <span class="nb">rlineto</span>
+  <span class="mf">0</span> <span class="nb">exch</span> <span class="nb">rlineto</span>
+  <span class="nb">closepath</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Use anywhere</span>
+<span class="nb">newpath</span> <span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span> <span class="mf">50</span> <span class="nf">square</span>
+
+<span class="c1">% Bad: hardcoded positions</span>
+<span class="nv">/square</span> <span class="p">{</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+  <span class="mf">150</span> <span class="mf">100</span> <span class="nb">lineto</span>
+  <span class="c1">% ... not reusable</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="separate-path-construction-from-rendering">
+  
+  
+    <a href="index.html#separate-path-construction-from-rendering" class="anchor-heading" aria-labelledby="separate-path-construction-from-rendering"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#separate-path-construction-from-rendering"></a>1.10.4. Separate Path Construction from Rendering
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: path construction separate from rendering</span>
+<span class="nv">/buildCircle</span> <span class="p">{</span>
+  <span class="nb">newpath</span>
+  <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nv">/renderFilled</span> <span class="p">{</span>
+  <span class="nb">gsave</span>
+    <span class="mf">0.8</span> <span class="mf">0.2</span> <span class="mf">0.2</span> <span class="nb">setrgbcolor</span>
+    <span class="nb">fill</span>
+  <span class="nb">grestore</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nv">/renderStroked</span> <span class="p">{</span>
+  <span class="nb">gsave</span>
+    <span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>
+    <span class="mf">2</span> <span class="nb">setlinewidth</span>
+    <span class="nb">stroke</span>
+  <span class="nb">grestore</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Use flexibly</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="mf">50</span> <span class="nf">buildCircle</span> <span class="nf">renderFilled</span>
+<span class="mf">200</span> <span class="mf">200</span> <span class="mf">50</span> <span class="nf">buildCircle</span> <span class="err">renderStroked</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="common-pitfalls">
+  
+  
+    <a href="index.html#common-pitfalls" class="anchor-heading" aria-labelledby="common-pitfalls"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#common-pitfalls"></a>1.11. Common Pitfalls
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="forgetting-current-point">
+  
+  
+    <a href="index.html#forgetting-current-point" class="anchor-heading" aria-labelledby="forgetting-current-point"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#forgetting-current-point"></a>1.11.1. Forgetting Current Point
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Wrong: no current point</span>
+<span class="nb">newpath</span>
+<span class="nb">lineto</span>  <span class="c1">% ERROR: nocurrentpoint</span>
+
+<span class="c1">% Correct</span>
+<span class="nb">newpath</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="mf">200</span> <span class="mf">200</span> <span class="err">lineto</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="not-clearing-path-with-newpath">
+  
+  
+    <a href="index.html#not-clearing-path-with-newpath" class="anchor-heading" aria-labelledby="not-clearing-path-with-newpath"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#not-clearing-path-with-newpath"></a>1.11.2. Not Clearing Path with <code>newpath</code>
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Wrong: paths accumulate</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="mf">200</span> <span class="mf">100</span> <span class="nb">lineto</span>
+<span class="nb">stroke</span>
+
+<span class="mf">300</span> <span class="mf">300</span> <span class="nb">moveto</span>  <span class="c1">% Still part of previous path!</span>
+<span class="mf">400</span> <span class="mf">400</span> <span class="nb">lineto</span>
+<span class="nb">stroke</span>  <span class="c1">% Draws both paths</span>
+
+<span class="c1">% Correct</span>
+<span class="nb">newpath</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="mf">200</span> <span class="mf">100</span> <span class="nb">lineto</span>
+<span class="nb">stroke</span>
+
+<span class="nb">newpath</span>  <span class="c1">% Clear previous path</span>
+<span class="mf">300</span> <span class="mf">300</span> <span class="nb">moveto</span>
+<span class="mf">400</span> <span class="mf">400</span> <span class="nb">lineto</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="incorrect-arc-direction">
+  
+  
+    <a href="index.html#incorrect-arc-direction" class="anchor-heading" aria-labelledby="incorrect-arc-direction"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#incorrect-arc-direction"></a>1.11.3. Incorrect Arc Direction
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Creates unexpected results</span>
+<span class="nb">newpath</span>
+<span class="mf">200</span> <span class="mf">200</span> <span class="mf">100</span> <span class="mf">90</span> <span class="mf">0</span> <span class="nb">arc</span>  <span class="c1">% Draws 270° arc (90° to 0° counterclockwise)</span>
+
+<span class="c1">% Use arcn for clockwise</span>
+<span class="nb">newpath</span>
+<span class="mf">200</span> <span class="mf">200</span> <span class="mf">100</span> <span class="mf">90</span> <span class="mf">0</span> <span class="nb">arcn</span>  <span class="c1">% Draws 90° arc clockwise</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="see-also">
+  
+  
+    <a href="index.html#see-also" class="anchor-heading" aria-labelledby="see-also"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#see-also"></a>1.12. See Also
+  
+  
+</h3>
+    
+<div class="ulist">
+<ul>
+<li>
+<p><a href="../painting/index.html">Painting</a> - Rendering paths</p>
+</li>
+<li>
+<p><a href="../coordinate-systems/index.html">Coordinate Systems</a> - User space coordinates</p>
+</li>
+<li>
+<p><a href="../../../commands/references/index.html">Path Construction Commands</a> - Complete command reference</p>
+</li>
+<li>
+<p><a href="../../../commands/references/moveto/index.html">moveto</a> - Move to point</p>
+</li>
+<li>
+<p><a href="../../../commands/references/lineto/index.html">lineto</a> - Draw line</p>
+</li>
+<li>
+<p><a href="../../../commands/references/arc/index.html">arc</a> - Draw arc</p>
+</li>
+<li>
+<p><a href="../../../commands/references/curveto/index.html">curveto</a> - Draw curve</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+
+          
+
+          
+            
+          
+        </main>
+        
+<hr>
+<footer>
+  
+    <p><a href="index.html#top" id="back-to-top">Back to top</a></p>
+  
+
+  <p class="text-small mb-0">Copyright &copy; 2025 Ribose. PostScript is a trademark of Adobe. Distributed under the <a href="https://github.com/claricle/postscript-guide/blob/main/LICENSE">MIT License</a>.</p>
+
+  <div class="d-md-none mt-4 fs-2">
+    
+    
+      This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+    
+  </div>
+</footer>
+
+      </div>
+    </div>
+    
+      
+<button id="search-button" class="search-button btn-reset" aria-label="Focus on search">
+  <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+</button>
+
+
+<div class="search-overlay"></div>
+
+    
+  </div>
+
+  
+</body>
+</html>
+

@@ -1,0 +1,8 @@
+(library random
+  (requires base bits hash)
+  (export random-step random-byte random-bit random-range random-zero)
+  (form (random-step x) (lcg-nr x))
+  (form (random-byte x) (high-byte (lcg-nr x)))
+  (form (random-bit x) (bit-and (lcg-nr x) 1))
+  (form (random-range x bound) (rem (lcg-nr x) bound))
+  (form (random-zero x) (eq (lcg-nr x) 0)))

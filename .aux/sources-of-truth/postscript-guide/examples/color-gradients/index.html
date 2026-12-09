@@ -1,0 +1,2158 @@
+
+
+<!DOCTYPE html>
+
+<html lang="en-US">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=Edge">
+
+  <link rel="stylesheet" href="../../assets/css/just-the-docs-default.css">
+
+  <link rel="stylesheet" href="../../assets/css/just-the-docs-head-nav.css" id="jtd-head-nav-stylesheet">
+
+  <style id="jtd-nav-activation">
+  
+
+    .site-nav > ul.nav-list:first-child > li > a,
+    
+    .site-nav > ul.nav-list:first-child > li > ul > li:not(:nth-child(4)) > a,
+    .site-nav > ul.nav-list:first-child > li > ul > li > ul > li a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:not(:first-child) a,
+    .site-nav li.external a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:first-child > li:nth-child(7) > ul > li:nth-child(4) > a {
+      font-weight: 600;
+      text-decoration: none;
+    }.site-nav > ul.nav-list:first-child > li:nth-child(7) > button svg,
+    .site-nav > ul.nav-list:first-child > li:nth-child(7) > ul > li:nth-child(4) > button svg {
+      transform: rotate(-90deg);
+    }.site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(7) > ul.nav-list,
+    .site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(7) > ul.nav-list > li.nav-list-item:nth-child(4) > ul.nav-list {
+      display: block;
+    }
+  </style>
+
+  
+
+  
+    <script src="../../assets/js/vendor/lunr.min.js"></script>
+  
+
+  <script src="../../assets/js/just-the-docs.js"></script>
+
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  
+
+
+
+  <!-- Begin Jekyll SEO tag v2.9.1 -->
+<title>Color Gradients | Claricle PostScript Language Guide</title>
+<meta name="generator" content="Jekyll v4.4.1" />
+<meta property="og:title" content="Color Gradients" />
+<meta property="og:locale" content="en_US" />
+<meta name="description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<meta name="twitter:description" property="og:description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<link rel="canonical" href="index.html" />
+<meta property="og:url" content="https://www.claricle.org/postscript-guide/examples/color-gradients/" />
+<meta property="og:site_name" content="Claricle PostScript Language Guide" />
+<meta property="og:type" content="website" />
+<meta name="twitter:card" content="summary" />
+<meta name="twitter:title" content="Color Gradients" />
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebPage","description":"Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples","headline":"Color Gradients","publisher":{"@type":"Organization","logo":{"@type":"ImageObject","url":"https://www.claricle.org/postscript-guide/assets/images/logo.svg"}},"url":"https://www.claricle.org/postscript-guide/examples/color-gradients/"}</script>
+<!-- End Jekyll SEO tag -->
+
+
+  <!-- Favicon links for better browser support -->
+<link rel="icon" type="image/png" sizes="32x32" href="../../assets/images/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="../../assets/images/favicon-16x16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="../../assets/images/apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="../../assets/images/logo.svg">
+
+</head>
+
+<body>
+  <a class="skip-to-main" href="index.html#main-content">Skip to main content</a>
+  <svg xmlns="http://www.w3.org/2000/svg" class="d-none">
+  <symbol id="svg-link" viewBox="0 0 24 24">
+  <title>Link</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-link">
+    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+  </svg>
+</symbol>
+
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+  <title>Menu</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-menu">
+    <line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line>
+  </svg>
+</symbol>
+
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+  <title>Expand</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-chevron-right">
+    <polyline points="9 18 15 12 9 6"></polyline>
+  </svg>
+</symbol>
+
+  <!-- Feather. MIT License: https://github.com/feathericons/feather/blob/master/LICENSE -->
+<symbol id="svg-external-link" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-external-link">
+  <title id="svg-external-link-title">(external link)</title>
+  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line>
+</symbol>
+
+  
+    <symbol id="svg-doc" viewBox="0 0 24 24">
+  <title>Document</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-file">
+    <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline>
+  </svg>
+</symbol>
+
+    <symbol id="svg-search" viewBox="0 0 24 24">
+  <title>Search</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-search">
+    <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+  </svg>
+</symbol>
+
+  
+  
+    <!-- Bootstrap Icons. MIT License: https://github.com/twbs/icons/blob/main/LICENSE.md -->
+<symbol id="svg-copy" viewBox="0 0 16 16">
+  <title>Copy</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard" viewBox="0 0 16 16">
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1h1a1 1 0 0 1 1 1V14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1h1v-1z"/>
+    <path d="M9.5 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3zm-3-1A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3z"/>
+  </svg>
+</symbol>
+<symbol id="svg-copied" viewBox="0 0 16 16">
+  <title>Copied</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard-check-fill" viewBox="0 0 16 16">
+    <path d="M6.5 0A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3Zm3 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3Z"/>
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1A2.5 2.5 0 0 1 9.5 5h-3A2.5 2.5 0 0 1 4 2.5v-1Zm6.854 7.354-3 3a.5.5 0 0 1-.708 0l-1.5-1.5a.5.5 0 0 1 .708-.708L7.5 10.793l2.646-2.647a.5.5 0 0 1 .708.708Z"/>
+  </svg>
+</symbol>
+
+  
+</svg>
+
+  
+    <header class="side-bar">
+  <div class="site-header">
+    <a href="../../index.html" class="site-title lh-tight">
+  <div class="site-logo" role="img" aria-label="Claricle PostScript Language Guide"></div>
+
+</a>
+    <button id="menu-button" class="site-button btn-reset" aria-label="Menu" aria-expanded="false">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-menu"></use></svg>
+    </button>
+  </div>
+
+  <nav aria-label="Main" id="site-nav" class="site-nav">
+  
+  
+    <ul class="nav-list"><li class="nav-list-item"><a href="../../index.html" class="nav-list-link">Home</a></li><li class="nav-list-item"><a href="../../introduction/index.html" class="nav-list-link">Introduction</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Language Syntax submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../syntax/index.html" class="nav-list-link">Language Syntax</a><ul class="nav-list"><li class="nav-list-item"><a href="../../syntax/objects/index.html" class="nav-list-link">Objects</a></li><li class="nav-list-item"><a href="../../syntax/tokens/index.html" class="nav-list-link">Tokens</a></li><li class="nav-list-item"><a href="../../syntax/operators/index.html" class="nav-list-link">Operators</a></li><li class="nav-list-item"><a href="../../syntax/procedures/index.html" class="nav-list-link">Procedures</a></li><li class="nav-list-item"><a href="../../syntax/arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../../syntax/dictionaries/index.html" class="nav-list-link">Dictionaries</a></li><li class="nav-list-item"><a href="../../syntax/strings/index.html" class="nav-list-link">Strings</a></li><li class="nav-list-item"><a href="../../syntax/data-types/index.html" class="nav-list-link">Data Types</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="PostScript Levels submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../levels/index.html" class="nav-list-link">PostScript Levels</a><ul class="nav-list"><li class="nav-list-item"><a href="../../levels/level-1/index.html" class="nav-list-link">PostScript Level 1</a></li><li class="nav-list-item"><a href="../../levels/level-2/index.html" class="nav-list-link">PostScript Level 2</a></li><li class="nav-list-item"><a href="../../levels/level-3/index.html" class="nav-list-link">PostScript Level 3</a></li><li class="nav-list-item"><a href="../../levels/comparison/index.html" class="nav-list-link">Version Comparison</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Usage Guides submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../usage/index.html" class="nav-list-link">Usage Guides</a><ul class="nav-list"><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Basic Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../usage/basic/index.html" class="nav-list-link">Basic Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../../usage/basic/stack-operations/index.html" class="nav-list-link">Stack Operations</a></li><li class="nav-list-item"><a href="../../usage/basic/coordinate-systems/index.html" class="nav-list-link">Coordinate Systems</a></li><li class="nav-list-item"><a href="../../usage/basic/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../usage/basic/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../usage/basic/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../usage/basic/arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../../usage/basic/composite-objects/index.html" class="nav-list-link">Composite Objects</a></li><li class="nav-list-item"><a href="../../usage/basic/procedures/index.html" class="nav-list-link">Procedures</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Advanced Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../usage/advanced/index.html" class="nav-list-link">Advanced Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../../usage/advanced/fonts-text/index.html" class="nav-list-link">Fonts and Text</a></li><li class="nav-list-item"><a href="../../usage/advanced/color-spaces/index.html" class="nav-list-link">Color Spaces</a></li><li class="nav-list-item"><a href="../../usage/advanced/patterns/index.html" class="nav-list-link">Patterns</a></li><li class="nav-list-item"><a href="../../usage/advanced/forms/index.html" class="nav-list-link">Forms</a></li><li class="nav-list-item"><a href="../../usage/advanced/images/index.html" class="nav-list-link">Images</a></li><li class="nav-list-item"><a href="../../usage/advanced/device-control/index.html" class="nav-list-link">Device Control</a></li><li class="nav-list-item"><a href="../../usage/advanced/file-operations/index.html" class="nav-list-link">File Operations</a></li><li class="nav-list-item"><a href="../../usage/advanced/error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../../usage/advanced/resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><a href="../../usage/debugging/index.html" class="nav-list-link">Debugging</a></li><li class="nav-list-item"><a href="../../usage/error-handling/index.html" class="nav-list-link">Error Handling</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Commands submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../commands/index.html" class="nav-list-link">Commands</a><ul class="nav-list"><li class="nav-list-item"><a href="../../commands/stack-manipulation/index.html" class="nav-list-link">Stack Manipulation</a></li><li class="nav-list-item"><a href="../../commands/arithmetic-math/index.html" class="nav-list-link">Arithmetic and Math</a></li><li class="nav-list-item"><a href="../../commands/array-string/index.html" class="nav-list-link">Array and String Operations</a></li><li class="nav-list-item"><a href="../../commands/dictionary/index.html" class="nav-list-link">Dictionary Operations</a></li><li class="nav-list-item"><a href="../../commands/relational-boolean/index.html" class="nav-list-link">Relational and Boolean</a></li><li class="nav-list-item"><a href="../../commands/control-flow/index.html" class="nav-list-link">Control Flow</a></li><li class="nav-list-item"><a href="../../commands/vm/index.html" class="nav-list-link">Virtual Memory</a></li><li class="nav-list-item"><a href="../../commands/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../commands/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../commands/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../commands/font-text/index.html" class="nav-list-link">Font and Text</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Command Reference submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../commands/references/index.html" class="nav-list-link">Command Reference</a><ul class="nav-list"><li class="nav-list-item"><a href="../../commands/references/add/index.html" class="nav-list-link">add</a></li><li class="nav-list-item"><a href="../../commands/references/array/index.html" class="nav-list-link">array</a></li><li class="nav-list-item"><a href="../../commands/references/dict/index.html" class="nav-list-link">dict</a></li><li class="nav-list-item"><a href="../../commands/references/eq/index.html" class="nav-list-link">eq</a></li><li class="nav-list-item"><a href="../../commands/references/fill/index.html" class="nav-list-link">fill</a></li><li class="nav-list-item"><a href="../../commands/references/findfont/index.html" class="nav-list-link">findfont</a></li><li class="nav-list-item"><a href="../../commands/references/gsave/index.html" class="nav-list-link">gsave</a></li><li class="nav-list-item"><a href="../../commands/references/if/index.html" class="nav-list-link">if</a></li><li class="nav-list-item"><a href="../../commands/references/moveto/index.html" class="nav-list-link">moveto</a></li><li class="nav-list-item"><a href="../../commands/references/pop/index.html" class="nav-list-link">pop</a></li><li class="nav-list-item"><a href="../../commands/references/showpage/index.html" class="nav-list-link">showpage</a></li><li class="nav-list-item"><a href="../../commands/references/translate/index.html" class="nav-list-link">translate</a></li><li class="nav-list-item"><a href="../../commands/references/begin/index.html" class="nav-list-link">begin</a></li><li class="nav-list-item"><a href="../../commands/references/brackets/index.html" class="nav-list-link">`[` ... `]` (Array Brackets)</a></li><li class="nav-list-item"><a href="../../commands/references/copypage/index.html" class="nav-list-link">copypage</a></li><li class="nav-list-item"><a href="../../commands/references/eofill/index.html" class="nav-list-link">eofill</a></li><li class="nav-list-item"><a href="../../commands/references/exch/index.html" class="nav-list-link">exch</a></li><li class="nav-list-item"><a href="../../commands/references/grestore/index.html" class="nav-list-link">grestore</a></li><li class="nav-list-item"><a href="../../commands/references/ifelse/index.html" class="nav-list-link">ifelse</a></li><li class="nav-list-item"><a href="../../commands/references/ne/index.html" class="nav-list-link">ne</a></li><li class="nav-list-item"><a href="../../commands/references/rmoveto/index.html" class="nav-list-link">rmoveto</a></li><li class="nav-list-item"><a href="../../commands/references/scale/index.html" class="nav-list-link">scale</a></li><li class="nav-list-item"><a href="../../commands/references/scalefont/index.html" class="nav-list-link">scalefont</a></li><li class="nav-list-item"><a href="../../commands/references/sethsbcolor/index.html" class="nav-list-link">sethsbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/sub/index.html" class="nav-list-link">sub</a></li><li class="nav-list-item"><a href="../../commands/references/dup/index.html" class="nav-list-link">dup</a></li><li class="nav-list-item"><a href="../../commands/references/end/index.html" class="nav-list-link">end</a></li><li class="nav-list-item"><a href="../../commands/references/for/index.html" class="nav-list-link">for</a></li><li class="nav-list-item"><a href="../../commands/references/ge/index.html" class="nav-list-link">ge</a></li><li class="nav-list-item"><a href="../../commands/references/lineto/index.html" class="nav-list-link">lineto</a></li><li class="nav-list-item"><a href="../../commands/references/makefont/index.html" class="nav-list-link">makefont</a></li><li class="nav-list-item"><a href="../../commands/references/mul/index.html" class="nav-list-link">mul</a></li><li class="nav-list-item"><a href="../../commands/references/nulldevice/index.html" class="nav-list-link">nulldevice</a></li><li class="nav-list-item"><a href="../../commands/references/rotate/index.html" class="nav-list-link">rotate</a></li><li class="nav-list-item"><a href="../../commands/references/setgray/index.html" class="nav-list-link">setgray</a></li><li class="nav-list-item"><a href="../../commands/references/ufill/index.html" class="nav-list-link">ufill</a></li><li class="nav-list-item"><a href="../../commands/references/aload/index.html" class="nav-list-link">aload</a></li><li class="nav-list-item"><a href="../../commands/references/concat/index.html" class="nav-list-link">concat</a></li><li class="nav-list-item"><a href="../../commands/references/copy/index.html" class="nav-list-link">copy</a></li><li class="nav-list-item"><a href="../../commands/references/def/index.html" class="nav-list-link">def</a></li><li class="nav-list-item"><a href="../../commands/references/div/index.html" class="nav-list-link">div</a></li><li class="nav-list-item"><a href="../../commands/references/gt/index.html" class="nav-list-link">gt</a></li><li class="nav-list-item"><a href="../../commands/references/repeat/index.html" class="nav-list-link">repeat</a></li><li class="nav-list-item"><a href="../../commands/references/rlineto/index.html" class="nav-list-link">rlineto</a></li><li class="nav-list-item"><a href="../../commands/references/setfont/index.html" class="nav-list-link">setfont</a></li><li class="nav-list-item"><a href="../../commands/references/setlinewidth/index.html" class="nav-list-link">setlinewidth</a></li><li class="nav-list-item"><a href="../../commands/references/ueofill/index.html" class="nav-list-link">ueofill</a></li><li class="nav-list-item"><a href="../../commands/references/astore/index.html" class="nav-list-link">astore</a></li><li class="nav-list-item"><a href="../../commands/references/currentfont/index.html" class="nav-list-link">currentfont</a></li><li class="nav-list-item"><a href="../../commands/references/curveto/index.html" class="nav-list-link">curveto</a></li><li class="nav-list-item"><a href="../../commands/references/idiv/index.html" class="nav-list-link">idiv</a></li><li class="nav-list-item"><a href="../../commands/references/le/index.html" class="nav-list-link">le</a></li><li class="nav-list-item"><a href="../../commands/references/load/index.html" class="nav-list-link">load</a></li><li class="nav-list-item"><a href="../../commands/references/loop/index.html" class="nav-list-link">loop</a></li><li class="nav-list-item"><a href="../../commands/references/matrix/index.html" class="nav-list-link">matrix</a></li><li class="nav-list-item"><a href="../../commands/references/psindex/index.html" class="nav-list-link">index</a></li><li class="nav-list-item"><a href="../../commands/references/setrgbcolor/index.html" class="nav-list-link">setrgbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/stroke/index.html" class="nav-list-link">stroke</a></li><li class="nav-list-item"><a href="../../commands/references/definefont/index.html" class="nav-list-link">definefont</a></li><li class="nav-list-item"><a href="../../commands/references/exit/index.html" class="nav-list-link">exit</a></li><li class="nav-list-item"><a href="../../commands/references/get/index.html" class="nav-list-link">get</a></li><li class="nav-list-item"><a href="../../commands/references/identmatrix/index.html" class="nav-list-link">identmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/lt/index.html" class="nav-list-link">lt</a></li><li class="nav-list-item"><a href="../../commands/references/mod/index.html" class="nav-list-link">mod</a></li><li class="nav-list-item"><a href="../../commands/references/rcurveto/index.html" class="nav-list-link">rcurveto</a></li><li class="nav-list-item"><a href="../../commands/references/roll/index.html" class="nav-list-link">roll</a></li><li class="nav-list-item"><a href="../../commands/references/setlinecap/index.html" class="nav-list-link">setlinecap</a></li><li class="nav-list-item"><a href="../../commands/references/store/index.html" class="nav-list-link">store</a></li><li class="nav-list-item"><a href="../../commands/references/strokepath/index.html" class="nav-list-link">strokepath</a></li><li class="nav-list-item"><a href="../../commands/references/abs/index.html" class="nav-list-link">abs</a></li><li class="nav-list-item"><a href="../../commands/references/and/index.html" class="nav-list-link">and</a></li><li class="nav-list-item"><a href="../../commands/references/arc/index.html" class="nav-list-link">arc</a></li><li class="nav-list-item"><a href="../../commands/references/count/index.html" class="nav-list-link">count</a></li><li class="nav-list-item"><a href="../../commands/references/defaultmatrix/index.html" class="nav-list-link">defaultmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/known/index.html" class="nav-list-link">known</a></li><li class="nav-list-item"><a href="../../commands/references/put/index.html" class="nav-list-link">put</a></li><li class="nav-list-item"><a href="../../commands/references/setlinejoin/index.html" class="nav-list-link">setlinejoin</a></li><li class="nav-list-item"><a href="../../commands/references/stop/index.html" class="nav-list-link">stop</a></li><li class="nav-list-item"><a href="../../commands/references/undefinefont/index.html" class="nav-list-link">undefinefont</a></li><li class="nav-list-item"><a href="../../commands/references/ustroke/index.html" class="nav-list-link">ustroke</a></li><li class="nav-list-item"><a href="../../commands/references/arcn/index.html" class="nav-list-link">arcn</a></li><li class="nav-list-item"><a href="../../commands/references/clear/index.html" class="nav-list-link">clear</a></li><li class="nav-list-item"><a href="../../commands/references/currentmatrix/index.html" class="nav-list-link">currentmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/length/index.html" class="nav-list-link">length</a></li><li class="nav-list-item"><a href="../../commands/references/neg/index.html" class="nav-list-link">neg</a></li><li class="nav-list-item"><a href="../../commands/references/or/index.html" class="nav-list-link">or</a></li><li class="nav-list-item"><a href="../../commands/references/setcmykcolor/index.html" class="nav-list-link">setcmykcolor</a></li><li class="nav-list-item"><a href="../../commands/references/show/index.html" class="nav-list-link">show</a></li><li class="nav-list-item"><a href="../../commands/references/stopped/index.html" class="nav-list-link">stopped</a></li><li class="nav-list-item"><a href="../../commands/references/ustrokepath/index.html" class="nav-list-link">ustrokepath</a></li><li class="nav-list-item"><a href="../../commands/references/where/index.html" class="nav-list-link">where</a></li><li class="nav-list-item"><a href="../../commands/references/arct/index.html" class="nav-list-link">arct</a></li><li class="nav-list-item"><a href="../../commands/references/ashow/index.html" class="nav-list-link">ashow</a></li><li class="nav-list-item"><a href="../../commands/references/ceiling/index.html" class="nav-list-link">ceiling</a></li><li class="nav-list-item"><a href="../../commands/references/clip/index.html" class="nav-list-link">clip</a></li><li class="nav-list-item"><a href="../../commands/references/getinterval/index.html" class="nav-list-link">getinterval</a></li><li class="nav-list-item"><a href="../../commands/references/grestoreall/index.html" class="nav-list-link">grestoreall</a></li><li class="nav-list-item"><a href="../../commands/references/mark/index.html" class="nav-list-link">mark</a></li><li class="nav-list-item"><a href="../../commands/references/quit/index.html" class="nav-list-link">quit</a></li><li class="nav-list-item"><a href="../../commands/references/setmatrix/index.html" class="nav-list-link">setmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/undef/index.html" class="nav-list-link">undef</a></li><li class="nav-list-item"><a href="../../commands/references/xor/index.html" class="nav-list-link">xor</a></li><li class="nav-list-item"><a href="../../commands/references/arcto/index.html" class="nav-list-link">arcto</a></li><li class="nav-list-item"><a href="../../commands/references/cleartomark/index.html" class="nav-list-link">cleartomark</a></li><li class="nav-list-item"><a href="../../commands/references/currentdict/index.html" class="nav-list-link">currentdict</a></li><li class="nav-list-item"><a href="../../commands/references/eoclip/index.html" class="nav-list-link">eoclip</a></li><li class="nav-list-item"><a href="../../commands/references/exec/index.html" class="nav-list-link">exec</a></li><li class="nav-list-item"><a href="../../commands/references/floor/index.html" class="nav-list-link">floor</a></li><li class="nav-list-item"><a href="../../commands/references/gstate/index.html" class="nav-list-link">gstate</a></li><li class="nav-list-item"><a href="../../commands/references/initmatrix/index.html" class="nav-list-link">initmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/not/index.html" class="nav-list-link">not</a></li><li class="nav-list-item"><a href="../../commands/references/putinterval/index.html" class="nav-list-link">putinterval</a></li><li class="nav-list-item"><a href="../../commands/references/widthshow/index.html" class="nav-list-link">widthshow</a></li><li class="nav-list-item"><a href="../../commands/references/awidthshow/index.html" class="nav-list-link">awidthshow</a></li><li class="nav-list-item"><a href="../../commands/references/clippath/index.html" class="nav-list-link">clippath</a></li><li class="nav-list-item"><a href="../../commands/references/closepath/index.html" class="nav-list-link">closepath</a></li><li class="nav-list-item"><a href="../../commands/references/concatmatrix/index.html" class="nav-list-link">concatmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/countdictstack/index.html" class="nav-list-link">countdictstack</a></li><li class="nav-list-item"><a href="../../commands/references/counttomark/index.html" class="nav-list-link">counttomark</a></li><li class="nav-list-item"><a href="../../commands/references/forall/index.html" class="nav-list-link">forall</a></li><li class="nav-list-item"><a href="../../commands/references/round/index.html" class="nav-list-link">round</a></li><li class="nav-list-item"><a href="../../commands/references/setgstate/index.html" class="nav-list-link">setgstate</a></li><li class="nav-list-item"><a href="../../commands/references/true/index.html" class="nav-list-link">true</a></li><li class="nav-list-item"><a href="../../commands/references/currentgstate/index.html" class="nav-list-link">currentgstate</a></li><li class="nav-list-item"><a href="../../commands/references/dictstack/index.html" class="nav-list-link">dictstack</a></li><li class="nav-list-item"><a href="../../commands/references/false/index.html" class="nav-list-link">false</a></li><li class="nav-list-item"><a href="../../commands/references/invertmatrix/index.html" class="nav-list-link">invertmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/kshow/index.html" class="nav-list-link">kshow</a></li><li class="nav-list-item"><a href="../../commands/references/newpath/index.html" class="nav-list-link">newpath</a></li><li class="nav-list-item"><a href="../../commands/references/packedarray/index.html" class="nav-list-link">packedarray</a></li><li class="nav-list-item"><a href="../../commands/references/rectfill/index.html" class="nav-list-link">rectfill</a></li><li class="nav-list-item"><a href="../../commands/references/truncate/index.html" class="nav-list-link">truncate</a></li><li class="nav-list-item"><a href="../../commands/references/cshow/index.html" class="nav-list-link">cshow</a></li><li class="nav-list-item"><a href="../../commands/references/currentpoint/index.html" class="nav-list-link">currentpoint</a></li><li class="nav-list-item"><a href="../../commands/references/maxlength/index.html" class="nav-list-link">maxlength</a></li><li class="nav-list-item"><a href="../../commands/references/rectstroke/index.html" class="nav-list-link">rectstroke</a></li><li class="nav-list-item"><a href="../../commands/references/setdash/index.html" class="nav-list-link">setdash</a></li><li class="nav-list-item"><a href="../../commands/references/sqrt/index.html" class="nav-list-link">sqrt</a></li><li class="nav-list-item"><a href="../../commands/references/string/index.html" class="nav-list-link">string</a></li><li class="nav-list-item"><a href="../../commands/references/transform/index.html" class="nav-list-link">transform</a></li><li class="nav-list-item"><a href="../../commands/references/anchorsearch/index.html" class="nav-list-link">anchorsearch</a></li><li class="nav-list-item"><a href="../../commands/references/currentdash/index.html" class="nav-list-link">currentdash</a></li><li class="nav-list-item"><a href="../../commands/references/exp/index.html" class="nav-list-link">exp</a></li><li class="nav-list-item"><a href="../../commands/references/itransform/index.html" class="nav-list-link">itransform</a></li><li class="nav-list-item"><a href="../../commands/references/rectclip/index.html" class="nav-list-link">rectclip</a></li><li class="nav-list-item"><a href="../../commands/references/stringwidth/index.html" class="nav-list-link">stringwidth</a></li><li class="nav-list-item"><a href="../../commands/references/xyshow/index.html" class="nav-list-link">xyshow</a></li><li class="nav-list-item"><a href="../../commands/references/charpath/index.html" class="nav-list-link">charpath</a></li><li class="nav-list-item"><a href="../../commands/references/dtransform/index.html" class="nav-list-link">dtransform</a></li><li class="nav-list-item"><a href="../../commands/references/ln/index.html" class="nav-list-link">ln</a></li><li class="nav-list-item"><a href="../../commands/references/search/index.html" class="nav-list-link">search</a></li><li class="nav-list-item"><a href="../../commands/references/setmiterlimit/index.html" class="nav-list-link">setmiterlimit</a></li><li class="nav-list-item"><a href="../../commands/references/currentlinewidth/index.html" class="nav-list-link">currentlinewidth</a></li><li class="nav-list-item"><a href="../../commands/references/idtransform/index.html" class="nav-list-link">idtransform</a></li><li class="nav-list-item"><a href="../../commands/references/log/index.html" class="nav-list-link">log</a></li><li class="nav-list-item"><a href="../../commands/references/token/index.html" class="nav-list-link">token</a></li><li class="nav-list-item"><a href="../../commands/references/currentlinecap/index.html" class="nav-list-link">currentlinecap</a></li><li class="nav-list-item"><a href="../../commands/references/cvs/index.html" class="nav-list-link">cvs</a></li><li class="nav-list-item"><a href="../../commands/references/sin/index.html" class="nav-list-link">sin</a></li><li class="nav-list-item"><a href="../../commands/references/cos/index.html" class="nav-list-link">cos</a></li><li class="nav-list-item"><a href="../../commands/references/currentlinejoin/index.html" class="nav-list-link">currentlinejoin</a></li><li class="nav-list-item"><a href="../../commands/references/cvn/index.html" class="nav-list-link">cvn</a></li><li class="nav-list-item"><a href="../../commands/references/atan/index.html" class="nav-list-link">atan</a></li><li class="nav-list-item"><a href="../../commands/references/currentmiterlimit/index.html" class="nav-list-link">currentmiterlimit</a></li><li class="nav-list-item"><a href="../../commands/references/cvi/index.html" class="nav-list-link">cvi</a></li><li class="nav-list-item"><a href="../../commands/references/bitshift/index.html" class="nav-list-link">bitshift</a></li><li class="nav-list-item"><a href="../../commands/references/currentgray/index.html" class="nav-list-link">currentgray</a></li><li class="nav-list-item"><a href="../../commands/references/cvr/index.html" class="nav-list-link">cvr</a></li><li class="nav-list-item"><a href="../../commands/references/currentrgbcolor/index.html" class="nav-list-link">currentrgbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/cvlit/index.html" class="nav-list-link">cvlit</a></li><li class="nav-list-item"><a href="../../commands/references/rand/index.html" class="nav-list-link">rand</a></li><li class="nav-list-item"><a href="../../commands/references/currentcmykcolor/index.html" class="nav-list-link">currentcmykcolor</a></li><li class="nav-list-item"><a href="../../commands/references/cvx/index.html" class="nav-list-link">cvx</a></li><li class="nav-list-item"><a href="../../commands/references/srand/index.html" class="nav-list-link">srand</a></li><li class="nav-list-item"><a href="../../commands/references/currenthsbcolor/index.html" class="nav-list-link">currenthsbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/rrand/index.html" class="nav-list-link">rrand</a></li><li class="nav-list-item"><a href="../../commands/references/type/index.html" class="nav-list-link">type</a></li><li class="nav-list-item"><a href="../../commands/references/xcheck/index.html" class="nav-list-link">xcheck</a></li><li class="nav-list-item"><a href="../../commands/references/rcheck/index.html" class="nav-list-link">rcheck</a></li><li class="nav-list-item"><a href="../../commands/references/wcheck/index.html" class="nav-list-link">wcheck</a></li><li class="nav-list-item"><a href="../../commands/references/currentglobal/index.html" class="nav-list-link">currentglobal</a></li><li class="nav-list-item"><a href="../../commands/references/currentpagedevice/index.html" class="nav-list-link">currentpagedevice</a></li><li class="nav-list-item"><a href="../../commands/references/filter/index.html" class="nav-list-link">filter</a></li><li class="nav-list-item"><a href="../../commands/references/makepattern/index.html" class="nav-list-link">makepattern</a></li><li class="nav-list-item"><a href="../../commands/references/setblackgeneration/index.html" class="nav-list-link">setblackgeneration</a></li><li class="nav-list-item"><a href="../../commands/references/setcolor/index.html" class="nav-list-link">setcolor</a></li><li class="nav-list-item"><a href="../../commands/references/setcolorspace/index.html" class="nav-list-link">setcolorspace</a></li><li class="nav-list-item"><a href="../../commands/references/setglobal/index.html" class="nav-list-link">setglobal</a></li><li class="nav-list-item"><a href="../../commands/references/sethalftone/index.html" class="nav-list-link">sethalftone</a></li><li class="nav-list-item"><a href="../../commands/references/setpacking/index.html" class="nav-list-link">setpacking</a></li><li class="nav-list-item"><a href="../../commands/references/setpagedevice/index.html" class="nav-list-link">setpagedevice</a></li><li class="nav-list-item"><a href="../../commands/references/setpattern/index.html" class="nav-list-link">setpattern</a></li><li class="nav-list-item"><a href="../../commands/references/setsmoothness/index.html" class="nav-list-link">setsmoothness</a></li><li class="nav-list-item"><a href="../../commands/references/setundercolorremoval/index.html" class="nav-list-link">setundercolorremoval</a></li><li class="nav-list-item"><a href="../../commands/references/shfill/index.html" class="nav-list-link">shfill</a></li></ul></li><li class="nav-list-item"><a href="../../commands/color/index.html" class="nav-list-link">Color</a></li><li class="nav-list-item"><a href="../../commands/transformations/index.html" class="nav-list-link">Coordinate Transformations</a></li><li class="nav-list-item"><a href="../../commands/device-output/index.html" class="nav-list-link">Device Output</a></li><li class="nav-list-item"><a href="../../commands/error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../../commands/file-io/index.html" class="nav-list-link">File Io</a></li><li class="nav-list-item"><a href="../../commands/image/index.html" class="nav-list-link">Image</a></li><li class="nav-list-item"><a href="../../commands/resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Practical Examples submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../index.html" class="nav-list-link">Practical Examples</a><ul class="nav-list"><li class="nav-list-item"><a href="../hello-world/index.html" class="nav-list-link">Hello World</a></li><li class="nav-list-item"><a href="../drawing-shapes/index.html" class="nav-list-link">Drawing Shapes</a></li><li class="nav-list-item"><a href="../text-layout/index.html" class="nav-list-link">Text Layout</a></li><li class="nav-list-item"><a href="index.html" class="nav-list-link">Color Gradients</a></li><li class="nav-list-item"><a href="../image-manipulation/index.html" class="nav-list-link">Image Manipulation</a></li><li class="nav-list-item"><a href="../pdf-generation/index.html" class="nav-list-link">PDF Generation</a></li></ul></li><li class="nav-list-item"><a href="../../glossary/index.html" class="nav-list-link">Glossary</a></li></ul>
+  
+</nav>
+
+
+<div class="d-md-block d-none site-footer">
+  
+  
+    This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+  
+  </div>
+</header>
+
+  
+  <div class="main" id="top">
+    <div id="main-header" class="main-header">
+  
+    
+
+<div class="search" role="search">
+  <div class="search-input-wrap">
+    <input type="text" id="search-input" class="search-input" tabindex="0" placeholder="Search Claricle PostScript Language Guide" autocomplete="off">
+    <label for="search-input" class="search-label">
+      <span class="sr-only">Search Claricle PostScript Language Guide</span>
+      <svg viewBox="0 0 24 24" class="search-icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+    </label>
+  </div>
+  <div id="search-results" class="search-results"></div>
+</div>
+
+  
+  
+  
+    <nav aria-label="Auxiliary" class="aux-nav">
+  <ul class="aux-nav-list">
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Source
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide/issues" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Report Issues
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://www.adobe.com/jp/print/postscript/pdfs/PLRM.pdf" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Adobe PostScript Language Reference Manual
+        </a>
+      </li>
+    
+  </ul>
+</nav>
+
+  
+</div>
+
+    <div class="main-content-wrap">
+      <nav aria-label="Breadcrumb" class="breadcrumb-nav">
+  <ol class="breadcrumb-nav-list">
+    <li class="breadcrumb-nav-list-item"><a href="../index.html">Practical Examples</a></li>
+    <li class="breadcrumb-nav-list-item"><span>Color Gradients</span></li>
+  </ol>
+</nav>
+
+
+      <div id="main-content" class="main-content">
+        <main>
+          
+            <div id="toc" class="toc">
+<div id="toctitle">Table of Contents</div>
+<ul class="sectlevel1">
+<li><a href="index.html#color-gradients">1. Color Gradients</a>
+<ul class="sectlevel2">
+<li><a href="index.html#introduction">1.1. Introduction</a></li>
+<li><a href="index.html#basic-color-spaces">1.2. Basic Color Spaces</a>
+<ul class="sectlevel3">
+<li><a href="index.html#code">1.2.1. Code</a></li>
+<li><a href="index.html#expected-output">1.2.2. Expected Output</a></li>
+<li><a href="index.html#color-space-characteristics">1.2.3. Color Space Characteristics</a></li>
+</ul>
+</li>
+<li><a href="index.html#linear-gradients-manual">1.3. Linear Gradients (Manual)</a>
+<ul class="sectlevel3">
+<li><a href="index.html#code-2">1.3.1. Code</a></li>
+<li><a href="index.html#expected-output-2">1.3.2. Expected Output</a></li>
+<li><a href="index.html#manual-gradient-techniques">1.3.3. Manual Gradient Techniques</a></li>
+</ul>
+</li>
+<li><a href="index.html#smooth-shading-level-2">1.4. Smooth Shading (Level 2+)</a>
+<ul class="sectlevel3">
+<li><a href="index.html#code-3">1.4.1. Code</a></li>
+<li><a href="index.html#expected-output-3">1.4.2. Expected Output</a></li>
+<li><a href="index.html#shading-function-types">1.4.3. Shading Function Types</a></li>
+</ul>
+</li>
+<li><a href="index.html#gradient-fills-for-shapes">1.5. Gradient Fills for Shapes</a>
+<ul class="sectlevel3">
+<li><a href="index.html#code-4">1.5.1. Code</a></li>
+<li><a href="index.html#expected-output-4">1.5.2. Expected Output</a></li>
+<li><a href="index.html#shape-gradient-workflow">1.5.3. Shape Gradient Workflow</a></li>
+</ul>
+</li>
+<li><a href="index.html#transparency-and-blending-level-3">1.6. Transparency and Blending (Level 3)</a>
+<ul class="sectlevel3">
+<li><a href="index.html#code-5">1.6.1. Code</a></li>
+<li><a href="index.html#expected-output-5">1.6.2. Expected Output</a></li>
+<li><a href="index.html#transparency-notes">1.6.3. Transparency Notes</a></li>
+</ul>
+</li>
+<li><a href="index.html#troubleshooting">1.7. Troubleshooting</a>
+<ul class="sectlevel3">
+<li><a href="index.html#common-issues">1.7.1. Common Issues</a></li>
+</ul>
+</li>
+<li><a href="index.html#performance-tips">1.8. Performance Tips</a></li>
+<li><a href="index.html#see-also">1.9. See Also</a></li>
+</ul>
+</li>
+</ul>
+</div>
+<div class="sect1">
+<h2 id="color-gradients">
+  
+  
+    <a href="index.html#color-gradients" class="anchor-heading" aria-labelledby="color-gradients"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#color-gradients"></a>1. Color Gradients
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="paragraph">
+<p>Advanced color techniques including gradients, shading, and color space manipulation.</p>
+</div>
+<div class="sect2">
+<h3 id="introduction">
+  
+  
+    <a href="index.html#introduction" class="anchor-heading" aria-labelledby="introduction"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#introduction"></a>1.1. Introduction
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>PostScript provides sophisticated color control through multiple color spaces and gradient capabilities. This guide covers everything from basic color manipulation to advanced shading functions available in PostScript Level 2 and 3.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="basic-color-spaces">
+  
+  
+    <a href="index.html#basic-color-spaces" class="anchor-heading" aria-labelledby="basic-color-spaces"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#basic-color-spaces"></a>1.2. Basic Color Spaces
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Understanding RGB, CMYK, HSB, and grayscale color models.</p>
+</div>
+<div class="sect3">
+<h4 id="code">
+  
+  
+    <a href="index.html#code" class="anchor-heading" aria-labelledby="code"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#code"></a>1.2.1. Code
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="cp">%!PS-Adobe-3.0</span>
+
+<span class="c1">% Grayscale (0 = black, 1 = white)</span>
+<span class="nv">/y</span> <span class="mf">750</span> <span class="nb">def</span>
+<span class="mf">0</span> <span class="mf">1</span> <span class="mf">10</span> <span class="p">{</span>                                <span class="c1">% Create gray scale </span><i class="conum" data-value="1"></i><b>(1)</b>
+  <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nb">gsave</span>
+    <span class="nf">i</span> <span class="mf">10</span> <span class="nb">div</span> <span class="nb">setgray</span>                    <span class="c1">% Gray level from 0 to 1 </span><i class="conum" data-value="2"></i><b>(2)</b>
+    <span class="mf">50</span> <span class="nf">i</span> <span class="mf">50</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="mf">700</span> <span class="mf">40</span> <span class="mf">40</span> <span class="nf">rectfill</span>  <span class="c1">% Draw square</span>
+  <span class="nb">grestore</span>
+<span class="p">}</span> <span class="kr">for</span>
+
+<span class="c1">% Label</span>
+<span class="mf">0</span> <span class="nb">setgray</span>
+<span class="nv">/Helvetica</span> <span class="nb">findfont</span> <span class="mf">10</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">50</span> <span class="nf">y</span> <span class="nb">moveto</span>
+<span class="s">(Grayscale: 0.0 to 1.0)</span> <span class="nb">show</span>
+
+<span class="c1">% RGB Color (Red, Green, Blue)</span>
+<span class="nv">/y</span> <span class="mf">650</span> <span class="nb">def</span>
+
+<span class="c1">% Pure red</span>
+<span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>                       <span class="c1">% R G B values </span><i class="conum" data-value="3"></i><b>(3)</b>
+<span class="mf">50</span> <span class="mf">600</span> <span class="mf">40</span> <span class="mf">40</span> <span class="nf">rectfill</span>
+
+<span class="c1">% Pure green</span>
+<span class="mf">0</span> <span class="mf">1</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>
+<span class="mf">100</span> <span class="mf">600</span> <span class="mf">40</span> <span class="mf">40</span> <span class="nf">rectfill</span>
+
+<span class="c1">% Pure blue</span>
+<span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span> <span class="nb">setrgbcolor</span>
+<span class="mf">150</span> <span class="mf">600</span> <span class="mf">40</span> <span class="mf">40</span> <span class="nf">rectfill</span>
+
+<span class="c1">% Cyan (Green + Blue)</span>
+<span class="mf">0</span> <span class="mf">1</span> <span class="mf">1</span> <span class="nb">setrgbcolor</span>
+<span class="mf">200</span> <span class="mf">600</span> <span class="mf">40</span> <span class="mf">40</span> <span class="nf">rectfill</span>
+
+<span class="c1">% Magenta (Red + Blue)</span>
+<span class="mf">1</span> <span class="mf">0</span> <span class="mf">1</span> <span class="nb">setrgbcolor</span>
+<span class="mf">250</span> <span class="mf">600</span> <span class="mf">40</span> <span class="mf">40</span> <span class="nf">rectfill</span>
+
+<span class="c1">% Yellow (Red + Green)</span>
+<span class="mf">1</span> <span class="mf">1</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>
+<span class="mf">300</span> <span class="mf">600</span> <span class="mf">40</span> <span class="mf">40</span> <span class="nf">rectfill</span>
+
+<span class="c1">% White (all on)</span>
+<span class="mf">1</span> <span class="mf">1</span> <span class="mf">1</span> <span class="nb">setrgbcolor</span>
+<span class="mf">350</span> <span class="mf">600</span> <span class="mf">40</span> <span class="mf">40</span> <span class="nf">rectfill</span>
+
+<span class="c1">% Mixed color</span>
+<span class="mf">0.8</span> <span class="mf">0.4</span> <span class="mf">0.2</span> <span class="nb">setrgbcolor</span>                 <span class="c1">% Orange</span>
+<span class="mf">400</span> <span class="mf">600</span> <span class="mf">40</span> <span class="mf">40</span> <span class="nf">rectfill</span>
+
+<span class="c1">% Label</span>
+<span class="mf">0</span> <span class="nb">setgray</span>
+<span class="nv">/Helvetica</span> <span class="nb">findfont</span> <span class="mf">10</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">50</span> <span class="nf">y</span> <span class="nb">moveto</span>
+<span class="s">(RGB: Red, Green, Blue </span><span class="se">\(</span><span class="s">0.0-1.0 each</span><span class="se">\)</span><span class="s">)</span> <span class="nb">show</span>
+
+<span class="c1">% CMYK Color (Cyan, Magenta, Yellow, Black)</span>
+<span class="nv">/y</span> <span class="mf">550</span> <span class="nb">def</span>
+
+<span class="c1">% Pure cyan</span>
+<span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nf">setcmykcolor</span>                    <span class="c1">% C M Y K values </span><i class="conum" data-value="4"></i><b>(4)</b>
+<span class="mf">50</span> <span class="mf">500</span> <span class="mf">40</span> <span class="mf">40</span> <span class="nf">rectfill</span>
+
+<span class="c1">% Pure magenta</span>
+<span class="mf">0</span> <span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nf">setcmykcolor</span>
+<span class="mf">100</span> <span class="mf">500</span> <span class="mf">40</span> <span class="mf">40</span> <span class="nf">rectfill</span>
+
+<span class="c1">% Pure yellow</span>
+<span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span> <span class="mf">0</span> <span class="nf">setcmykcolor</span>
+<span class="mf">150</span> <span class="mf">500</span> <span class="mf">40</span> <span class="mf">40</span> <span class="nf">rectfill</span>
+
+<span class="c1">% Pure black</span>
+<span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span> <span class="nf">setcmykcolor</span>
+<span class="mf">200</span> <span class="mf">500</span> <span class="mf">40</span> <span class="mf">40</span> <span class="nf">rectfill</span>
+
+<span class="c1">% Red (M + Y)</span>
+<span class="mf">0</span> <span class="mf">1</span> <span class="mf">1</span> <span class="mf">0</span> <span class="nf">setcmykcolor</span>
+<span class="mf">250</span> <span class="mf">500</span> <span class="mf">40</span> <span class="mf">40</span> <span class="nf">rectfill</span>
+
+<span class="c1">% Green (C + Y)</span>
+<span class="mf">1</span> <span class="mf">0</span> <span class="mf">1</span> <span class="mf">0</span> <span class="nf">setcmykcolor</span>
+<span class="mf">300</span> <span class="mf">500</span> <span class="mf">40</span> <span class="mf">40</span> <span class="nf">rectfill</span>
+
+<span class="c1">% Blue (C + M)</span>
+<span class="mf">1</span> <span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nf">setcmykcolor</span>
+<span class="mf">350</span> <span class="mf">500</span> <span class="mf">40</span> <span class="mf">40</span> <span class="nf">rectfill</span>
+
+<span class="c1">% Rich black (C + M + Y + K)</span>
+<span class="mf">0.5</span> <span class="mf">0.5</span> <span class="mf">0.5</span> <span class="mf">1</span> <span class="nf">setcmykcolor</span>
+<span class="mf">400</span> <span class="mf">500</span> <span class="mf">40</span> <span class="mf">40</span> <span class="nf">rectfill</span>
+
+<span class="c1">% Label</span>
+<span class="mf">0</span> <span class="nb">setgray</span>
+<span class="mf">50</span> <span class="nf">y</span> <span class="nb">moveto</span>
+<span class="s">(CMYK: Cyan, Magenta, Yellow, Black </span><span class="se">\(</span><span class="s">0.0-1.0 each</span><span class="se">\)</span><span class="s">)</span> <span class="nb">show</span>
+
+<span class="c1">% HSB Color (Hue, Saturation, Brightness)</span>
+<span class="nv">/y</span> <span class="mf">450</span> <span class="nb">def</span>
+
+<span class="c1">% Hue spectrum at full saturation and brightness</span>
+<span class="mf">0</span> <span class="mf">1</span> <span class="mf">11</span> <span class="p">{</span>
+  <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nf">i</span> <span class="mf">12</span> <span class="nb">div</span> <span class="mf">1</span> <span class="mf">1</span> <span class="nf">sethsbcolor</span>                <span class="c1">% H S B values </span><i class="conum" data-value="5"></i><b>(5)</b>
+  <span class="mf">50</span> <span class="nf">i</span> <span class="mf">30</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="mf">400</span> <span class="mf">40</span> <span class="mf">40</span> <span class="nf">rectfill</span>
+<span class="p">}</span> <span class="kr">for</span>
+
+<span class="c1">% Label</span>
+<span class="mf">0</span> <span class="nb">setgray</span>
+<span class="mf">50</span> <span class="nf">y</span> <span class="nb">moveto</span>
+<span class="s">(HSB: Hue </span><span class="se">\(</span><span class="s">0-1 = 0-360°</span><span class="se">\)</span><span class="s">, Saturation, Brightness)</span> <span class="nb">show</span>
+
+<span class="c1">% Saturation variation (same hue)</span>
+<span class="nv">/y</span> <span class="mf">350</span> <span class="nb">def</span>
+<span class="mf">0</span> <span class="mf">1</span> <span class="mf">10</span> <span class="p">{</span>
+  <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="mf">0.5</span> <span class="nf">i</span> <span class="mf">10</span> <span class="nb">div</span> <span class="mf">1</span> <span class="nf">sethsbcolor</span>              <span class="c1">% Hue=0.5 (cyan), varying S</span>
+  <span class="mf">50</span> <span class="nf">i</span> <span class="mf">40</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="mf">300</span> <span class="mf">40</span> <span class="mf">40</span> <span class="nf">rectfill</span>
+<span class="p">}</span> <span class="kr">for</span>
+
+<span class="mf">0</span> <span class="nb">setgray</span>
+<span class="mf">50</span> <span class="nf">y</span> <span class="nb">moveto</span>
+<span class="s">(Saturation variation: 0.0 </span><span class="se">\(</span><span class="s">gray</span><span class="se">\)</span><span class="s"> to 1.0 </span><span class="se">\(</span><span class="s">full color</span><span class="se">\)</span><span class="s">)</span> <span class="nb">show</span>
+
+<span class="c1">% Brightness variation (same hue)</span>
+<span class="nv">/y</span> <span class="mf">250</span> <span class="nb">def</span>
+<span class="mf">0</span> <span class="mf">1</span> <span class="mf">10</span> <span class="p">{</span>
+  <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="mf">0.0</span> <span class="mf">1</span> <span class="nf">i</span> <span class="mf">10</span> <span class="nb">div</span> <span class="nf">sethsbcolor</span>              <span class="c1">% Hue=0 (red), varying B</span>
+  <span class="mf">50</span> <span class="nf">i</span> <span class="mf">40</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="mf">200</span> <span class="mf">40</span> <span class="mf">40</span> <span class="nf">rectfill</span>
+<span class="p">}</span> <span class="kr">for</span>
+
+<span class="mf">0</span> <span class="nb">setgray</span>
+<span class="mf">50</span> <span class="nf">y</span> <span class="nb">moveto</span>
+<span class="s">(Brightness variation: 0.0 </span><span class="se">\(</span><span class="s">black</span><span class="se">\)</span><span class="s"> to 1.0 </span><span class="se">\(</span><span class="s">bright</span><span class="se">\)</span><span class="s">)</span> <span class="nb">show</span>
+
+<span class="c1">% Color conversion example</span>
+<span class="nv">/y</span> <span class="mf">150</span> <span class="nb">def</span>
+<span class="mf">0</span> <span class="nb">setgray</span>
+<span class="nv">/Helvetica</span> <span class="nb">findfont</span> <span class="mf">10</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">50</span> <span class="nf">y</span> <span class="nb">moveto</span>
+<span class="s">(Color space conversions:)</span> <span class="nb">show</span>
+
+<span class="c1">% Same visual color in different spaces</span>
+<span class="nv">/y</span> <span class="nf">y</span> <span class="mf">20</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="mf">0.8</span> <span class="mf">0.2</span> <span class="mf">0.1</span> <span class="nb">setrgbcolor</span>                   <span class="c1">% RGB orange</span>
+<span class="mf">50</span> <span class="nf">y</span> <span class="mf">10</span> <span class="nb">sub</span> <span class="mf">30</span> <span class="mf">30</span> <span class="nf">rectfill</span>
+
+<span class="mf">0.8</span> <span class="mf">0.2</span> <span class="mf">0.1</span> <span class="nb">setrgbcolor</span>
+<span class="mf">50</span> <span class="nf">y</span> <span class="nb">moveto</span>
+<span class="s">(RGB: 0.8, 0.2, 0.1)</span> <span class="nb">show</span>
+
+<span class="mf">0</span> <span class="mf">0.75</span> <span class="mf">0.875</span> <span class="mf">0.2</span> <span class="nf">setcmykcolor</span>             <span class="c1">% Equivalent CMYK</span>
+<span class="mf">150</span> <span class="nf">y</span> <span class="mf">10</span> <span class="nb">sub</span> <span class="mf">30</span> <span class="mf">30</span> <span class="nf">rectfill</span>
+
+<span class="mf">0</span> <span class="nb">setgray</span>
+<span class="mf">150</span> <span class="nf">y</span> <span class="nb">moveto</span>
+<span class="s">(CMYK: 0, 0.75, 0.875, 0.2)</span> <span class="nb">show</span>
+
+<span class="mf">0.028</span> <span class="mf">0.75</span> <span class="mf">0.8</span> <span class="nf">sethsbcolor</span>                <span class="c1">% Equivalent HSB</span>
+<span class="mf">300</span> <span class="nf">y</span> <span class="mf">10</span> <span class="nb">sub</span> <span class="mf">30</span> <span class="mf">30</span> <span class="nf">rectfill</span>
+
+<span class="mf">0</span> <span class="nb">setgray</span>
+<span class="mf">300</span> <span class="nf">y</span> <span class="nb">moveto</span>
+<span class="s">(HSB: 0.028, 0.75, 0.8)</span> <span class="nb">show</span>
+
+<span class="err">showpage</span></code></pre>
+</div>
+</div>
+<div class="colist arabic">
+<div class="table-wrapper"><table>
+<tr>
+<td><i class="conum" data-value="1"></i><b>1</b></td>
+<td>Loop to create grayscale spectrum</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="2"></i><b>2</b></td>
+<td>Use <a href="../../commands/references/setgray/index.html"><code>setgray</code></a> for grayscale (0=black, 1=white)</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="3"></i><b>3</b></td>
+<td>Use <a href="../../commands/references/setrgbcolor/index.html"><code>setrgbcolor</code></a> for red, green, blue (0.0-1.0 each)</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="4"></i><b>4</b></td>
+<td>Use <a href="../../commands/references/setcmykcolor/index.html"><code>setcmykcolor</code></a> for cyan, magenta, yellow, black</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="5"></i><b>5</b></td>
+<td>Use <a href="../../commands/references/sethsbcolor/index.html"><code>sethsbcolor</code></a> for hue (0-1 = 0-360°), saturation, brightness</td>
+</tr>
+</table></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="expected-output">
+  
+  
+    <a href="index.html#expected-output" class="anchor-heading" aria-labelledby="expected-output"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#expected-output"></a>1.2.2. Expected Output
+  
+  
+</h4>
+    
+<div class="ulist">
+<ul>
+<li>
+<p>Grayscale gradient from black to white</p>
+</li>
+<li>
+<p>RGB primary and secondary colors</p>
+</li>
+<li>
+<p>CMYK primary colors and combinations</p>
+</li>
+<li>
+<p>HSB hue spectrum at full saturation</p>
+</li>
+<li>
+<p>Saturation and brightness variations</p>
+</li>
+<li>
+<p>Same color shown in RGB, CMYK, and HSB</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="color-space-characteristics">
+  
+  
+    <a href="index.html#color-space-characteristics" class="anchor-heading" aria-labelledby="color-space-characteristics"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#color-space-characteristics"></a>1.2.3. Color Space Characteristics
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p><strong>Grayscale</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Single value: 0 (black) to 1 (white)</p>
+</li>
+<li>
+<p>Device-independent</p>
+</li>
+<li>
+<p>Efficient for monochrome output</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>RGB</strong> (Red, Green, Blue):</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Additive color model</p>
+</li>
+<li>
+<p>Used for screens/displays</p>
+</li>
+<li>
+<p>Three values: 0.0-1.0 each</p>
+</li>
+<li>
+<p>(0,0,0) = black, (1,1,1) = white</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>CMYK</strong> (Cyan, Magenta, Yellow, Black):</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Subtractive color model</p>
+</li>
+<li>
+<p>Used for printing</p>
+</li>
+<li>
+<p>Four values: 0.0-1.0 each</p>
+</li>
+<li>
+<p>(0,0,0,0) = white paper, (0,0,0,1) = black ink</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>HSB</strong> (Hue, Saturation, Brightness):</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Intuitive color selection</p>
+</li>
+<li>
+<p>Hue: 0-1 represents 0-360° color wheel</p>
+</li>
+<li>
+<p>Saturation: 0 (gray) to 1 (pure color)</p>
+</li>
+<li>
+<p>Brightness: 0 (black) to 1 (bright)</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="linear-gradients-manual">
+  
+  
+    <a href="index.html#linear-gradients-manual" class="anchor-heading" aria-labelledby="linear-gradients-manual"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#linear-gradients-manual"></a>1.3. Linear Gradients (Manual)
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Creating smooth color transitions using multiple rectangles.</p>
+</div>
+<div class="sect3">
+<h4 id="code-2">
+  
+  
+    <a href="index.html#code-2" class="anchor-heading" aria-labelledby="code-2"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#code-2"></a>1.3.1. Code
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="cp">%!PS-Adobe-3.0</span>
+
+<span class="c1">% Simple grayscale gradient</span>
+<span class="nv">/gradient</span> <span class="p">{</span>                             <span class="c1">% x y width height steps gradient </span><i class="conum" data-value="1"></i><b>(1)</b>
+  <span class="nv">/steps</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/h</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/w</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/y</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/x</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+  <span class="nv">/stepwidth</span> <span class="nf">w</span> <span class="nf">steps</span> <span class="nb">div</span> <span class="nb">def</span>            <span class="c1">% Width of each bar</span>
+
+  <span class="mf">0</span> <span class="mf">1</span> <span class="nf">steps</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>                     <span class="c1">% Loop through steps</span>
+    <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nf">i</span> <span class="nf">steps</span> <span class="nb">div</span> <span class="nb">setgray</span>                 <span class="c1">% Set gray level </span><i class="conum" data-value="2"></i><b>(2)</b>
+    <span class="nf">x</span> <span class="nf">i</span> <span class="nf">stepwidth</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="nf">y</span> <span class="nf">stepwidth</span> <span class="nf">h</span> <span class="nf">rectfill</span> <i class="conum" data-value="3"></i><b>(3)</b>
+  <span class="p">}</span> <span class="kr">for</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Horizontal grayscale gradient</span>
+<span class="mf">100</span> <span class="mf">700</span> <span class="mf">400</span> <span class="mf">50</span> <span class="mf">100</span> <span class="nf">gradient</span>
+
+<span class="c1">% Vertical grayscale gradient</span>
+<span class="nv">/vgradient</span> <span class="p">{</span>                            <span class="c1">% x y width height steps vgradient</span>
+  <span class="nv">/steps</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/h</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/w</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/y</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/x</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+  <span class="nv">/stepheight</span> <span class="nf">h</span> <span class="nf">steps</span> <span class="nb">div</span> <span class="nb">def</span>
+
+  <span class="mf">0</span> <span class="mf">1</span> <span class="nf">steps</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+    <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nf">i</span> <span class="nf">steps</span> <span class="nb">div</span> <span class="nb">setgray</span>
+    <span class="nf">x</span> <span class="nf">y</span> <span class="nf">i</span> <span class="nf">stepheight</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="nf">w</span> <span class="nf">stepheight</span> <span class="nf">rectfill</span>
+  <span class="p">}</span> <span class="kr">for</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="mf">100</span> <span class="mf">600</span> <span class="mf">50</span> <span class="mf">400</span> <span class="mf">100</span> <span class="nf">vgradient</span>
+
+<span class="c1">% RGB gradient (red to blue)</span>
+<span class="nv">/rgbgradient</span> <span class="p">{</span>                          <span class="c1">% x y w h steps r1 g1 b1 r2 g2 b2 </span><i class="conum" data-value="4"></i><b>(4)</b>
+  <span class="nv">/b2</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/g2</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/r2</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/b1</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/g1</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/r1</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/steps</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/h</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/w</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/y</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/x</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+  <span class="nv">/stepwidth</span> <span class="nf">w</span> <span class="nf">steps</span> <span class="nb">div</span> <span class="nb">def</span>
+
+  <span class="mf">0</span> <span class="mf">1</span> <span class="nf">steps</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+    <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/t</span> <span class="nf">i</span> <span class="nf">steps</span> <span class="nb">div</span> <span class="nb">def</span>                  <span class="c1">% Interpolation factor </span><i class="conum" data-value="5"></i><b>(5)</b>
+
+    <span class="c1">% Interpolate each color component</span>
+    <span class="nf">r1</span> <span class="nf">r2</span> <span class="nf">r1</span> <span class="nb">sub</span> <span class="nf">t</span> <span class="nb">mul</span> <span class="nb">add</span>              <span class="c1">% r1 + (r2-r1) * t </span><i class="conum" data-value="6"></i><b>(6)</b>
+    <span class="nf">g1</span> <span class="nf">g2</span> <span class="nf">g1</span> <span class="nb">sub</span> <span class="nf">t</span> <span class="nb">mul</span> <span class="nb">add</span>
+    <span class="nf">b1</span> <span class="nf">b2</span> <span class="nf">b1</span> <span class="nb">sub</span> <span class="nf">t</span> <span class="nb">mul</span> <span class="nb">add</span>
+    <span class="nb">setrgbcolor</span>
+
+    <span class="nf">x</span> <span class="nf">i</span> <span class="nf">stepwidth</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="nf">y</span> <span class="nf">stepwidth</span> <span class="nf">h</span> <span class="nf">rectfill</span>
+  <span class="p">}</span> <span class="kr">for</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Red to blue gradient</span>
+<span class="mf">200</span> <span class="mf">600</span> <span class="mf">300</span> <span class="mf">50</span> <span class="mf">100</span>
+<span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span>  <span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span>                            <span class="c1">% RGB start and end colors</span>
+<span class="nf">rgbgradient</span>
+
+<span class="c1">% Multi-stop gradient (red -&gt; yellow -&gt; green)</span>
+<span class="nv">/y</span> <span class="mf">520</span> <span class="nb">def</span>
+<span class="mf">0</span> <span class="mf">1</span> <span class="mf">49</span> <span class="p">{</span>                                <span class="c1">% First half: red to yellow</span>
+  <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/t</span> <span class="nf">i</span> <span class="mf">50</span> <span class="nb">div</span> <span class="nb">def</span>
+  <span class="mf">1</span> <span class="nf">t</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>                     <span class="c1">% R constant, G increases</span>
+  <span class="mf">200</span> <span class="nf">i</span> <span class="mf">3</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="nf">y</span> <span class="mf">3</span> <span class="mf">50</span> <span class="nf">rectfill</span>
+<span class="p">}</span> <span class="kr">for</span>
+
+<span class="mf">0</span> <span class="mf">1</span> <span class="mf">50</span> <span class="p">{</span>                                <span class="c1">% Second half: yellow to green</span>
+  <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/t</span> <span class="nf">i</span> <span class="mf">50</span> <span class="nb">div</span> <span class="nb">def</span>
+  <span class="mf">1</span> <span class="nf">t</span> <span class="nb">sub</span> <span class="mf">1</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>               <span class="c1">% R decreases, G constant</span>
+  <span class="mf">350</span> <span class="nf">i</span> <span class="mf">3</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="nf">y</span> <span class="mf">3</span> <span class="mf">50</span> <span class="nf">rectfill</span>
+<span class="p">}</span> <span class="kr">for</span>
+
+<span class="c1">% Radial gradient (manual approximation)</span>
+<span class="nv">/radialgradient</span> <span class="p">{</span>                       <span class="c1">% cx cy radius steps </span><i class="conum" data-value="7"></i><b>(7)</b>
+  <span class="nv">/steps</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/maxradius</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/cy</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/cx</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+  <span class="nf">steps</span> <span class="mf">-1</span> <span class="mf">0</span> <span class="p">{</span>                          <span class="c1">% Draw from outside to inside </span><i class="conum" data-value="8"></i><b>(8)</b>
+    <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/t</span> <span class="nf">i</span> <span class="nf">steps</span> <span class="nb">div</span> <span class="nb">def</span>
+
+    <span class="nf">t</span> <span class="nb">setgray</span>
+    <span class="nb">newpath</span>
+    <span class="nf">cx</span> <span class="nf">cy</span> <span class="nf">maxradius</span> <span class="nf">t</span> <span class="nb">mul</span> <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span>     <span class="c1">% Shrinking circles </span><i class="conum" data-value="9"></i><b>(9)</b>
+    <span class="nb">fill</span>
+  <span class="p">}</span> <span class="kr">for</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Centered radial gradient</span>
+<span class="mf">350</span> <span class="mf">400</span> <span class="mf">75</span> <span class="mf">50</span> <span class="nf">radialgradient</span>
+
+<span class="c1">% Conical gradient (color wheel)</span>
+<span class="nv">/conicalgradient</span> <span class="p">{</span>                      <span class="c1">% cx cy radius </span><i class="conum" data-value="10"></i><b>(10)</b>
+  <span class="nv">/radius</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/cy</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/cx</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+  <span class="mf">0</span> <span class="mf">1</span> <span class="mf">359</span> <span class="p">{</span>                             <span class="c1">% One degree per segment</span>
+    <span class="nv">/angle</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nf">angle</span> <span class="mf">360</span> <span class="nb">div</span> <span class="mf">1</span> <span class="mf">1</span> <span class="nf">sethsbcolor</span>       <span class="c1">% Hue varies with angle </span><i class="conum" data-value="11"></i><b>(11)</b>
+
+    <span class="nb">newpath</span>
+    <span class="nf">cx</span> <span class="nf">cy</span> <span class="nb">moveto</span>
+    <span class="nf">cx</span> <span class="nf">cy</span> <span class="nf">radius</span> <span class="nf">angle</span> <span class="nb">dup</span> <span class="mf">1</span> <span class="nb">add</span> <span class="nb">arc</span>    <span class="c1">% 1-degree wedge </span><i class="conum" data-value="12"></i><b>(12)</b>
+    <span class="nb">closepath</span>
+    <span class="nb">fill</span>
+  <span class="p">}</span> <span class="kr">for</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Color wheel</span>
+<span class="mf">350</span> <span class="mf">250</span> <span class="mf">60</span> <span class="nf">conicalgradient</span>
+
+<span class="c1">% Two-color diagonal gradient</span>
+<span class="nv">/diaggradient</span> <span class="p">{</span>                         <span class="c1">% x y w h steps </span><i class="conum" data-value="13"></i><b>(13)</b>
+  <span class="nv">/steps</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/h</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/w</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/y0</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/x0</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+  <span class="nb">gsave</span>
+    <span class="nf">x0</span> <span class="nf">y0</span> <span class="nb">translate</span>
+
+    <span class="mf">0</span> <span class="mf">1</span> <span class="nf">steps</span> <span class="p">{</span>
+      <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+      <span class="nv">/t</span> <span class="nf">i</span> <span class="nf">steps</span> <span class="nb">div</span> <span class="nb">def</span>
+
+      <span class="c1">% Color from dark blue to light yellow</span>
+      <span class="mf">0.2</span> <span class="nf">t</span> <span class="mf">0.6</span> <span class="nb">mul</span> <span class="nb">add</span>                 <span class="c1">% R: 0.2 to 0.8</span>
+      <span class="mf">0.2</span> <span class="nf">t</span> <span class="mf">0.6</span> <span class="nb">mul</span> <span class="nb">add</span>                 <span class="c1">% G: 0.2 to 0.8</span>
+      <span class="mf">0.6</span> <span class="nf">t</span> <span class="mf">0.4</span> <span class="nb">mul</span> <span class="nb">sub</span>                 <span class="c1">% B: 0.6 to 0.2</span>
+      <span class="nb">setrgbcolor</span>
+
+      <span class="c1">% Draw diagonal stripe</span>
+      <span class="nb">newpath</span>
+      <span class="mf">0</span> <span class="nf">i</span> <span class="nf">h</span> <span class="nb">mul</span> <span class="nf">steps</span> <span class="nb">div</span> <span class="nb">moveto</span>
+      <span class="nf">w</span> <span class="nf">i</span> <span class="nf">h</span> <span class="nb">mul</span> <span class="nf">steps</span> <span class="nb">div</span> <span class="nb">sub</span> <span class="mf">0</span> <span class="nb">rlineto</span>
+      <span class="nf">w</span> <span class="nf">steps</span> <span class="nb">div</span> <span class="nb">dup</span> <span class="nb">rlineto</span>
+      <span class="mf">0</span> <span class="nb">exch</span> <span class="nb">neg</span> <span class="nf">w</span> <span class="nf">steps</span> <span class="nb">div</span> <span class="nb">sub</span> <span class="nb">exch</span> <span class="nb">rlineto</span>
+      <span class="nb">closepath</span>
+      <span class="nb">fill</span>
+    <span class="p">}</span> <span class="kr">for</span>
+  <span class="nb">grestore</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Apply diagonal gradient</span>
+<span class="mf">100</span> <span class="mf">150</span> <span class="mf">200</span> <span class="mf">150</span> <span class="mf">50</span> <span class="nf">diaggradient</span>
+
+<span class="err">showpage</span></code></pre>
+</div>
+</div>
+<div class="colist arabic">
+<div class="table-wrapper"><table>
+<tr>
+<td><i class="conum" data-value="1"></i><b>1</b></td>
+<td>Define procedure for horizontal gradient with parameters</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="2"></i><b>2</b></td>
+<td>Calculate gray level based on position in gradient</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="3"></i><b>3</b></td>
+<td>Draw thin rectangle at calculated position</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="4"></i><b>4</b></td>
+<td>RGB gradient requires start and end colors (6 values)</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="5"></i><b>5</b></td>
+<td>Calculate interpolation factor t from 0 to 1</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="6"></i><b>6</b></td>
+<td>Linear interpolation formula: start + (end - start) × t</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="7"></i><b>7</b></td>
+<td>Radial gradient draws concentric circles</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="8"></i><b>8</b></td>
+<td>Draw from outside to inside so inner circles paint over outer</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="9"></i><b>9</b></td>
+<td>Radius decreases with each step</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="10"></i><b>10</b></td>
+<td>Conical gradient creates color wheel effect</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="11"></i><b>11</b></td>
+<td>Map angle to hue value in HSB color space</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="12"></i><b>12</b></td>
+<td>Draw thin wedge for each degree</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="13"></i><b>13</b></td>
+<td>Diagonal gradient requires coordinate transformation</td>
+</tr>
+</table></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="expected-output-2">
+  
+  
+    <a href="index.html#expected-output-2" class="anchor-heading" aria-labelledby="expected-output-2"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#expected-output-2"></a>1.3.2. Expected Output
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Various manual gradient types:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Horizontal grayscale gradient</p>
+</li>
+<li>
+<p>Vertical grayscale gradient</p>
+</li>
+<li>
+<p>Red to blue horizontal gradient</p>
+</li>
+<li>
+<p>Multi-stop gradient (red → yellow → green)</p>
+</li>
+<li>
+<p>Radial gradient (dark center to light edge)</p>
+</li>
+<li>
+<p>Conical gradient (color wheel)</p>
+</li>
+<li>
+<p>Diagonal two-color gradient</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="manual-gradient-techniques">
+  
+  
+    <a href="index.html#manual-gradient-techniques" class="anchor-heading" aria-labelledby="manual-gradient-techniques"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#manual-gradient-techniques"></a>1.3.3. Manual Gradient Techniques
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p><strong>Linear gradients</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Divide area into steps</p>
+</li>
+<li>
+<p>Calculate color for each step</p>
+</li>
+<li>
+<p>Draw rectangles at each position</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Radial gradients</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Draw concentric circles</p>
+</li>
+<li>
+<p>Start from outside, work inward</p>
+</li>
+<li>
+<p>Vary color and radius</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Color interpolation</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Linear: <code>start + (end - start) × t</code></p>
+</li>
+<li>
+<p>Where t goes from 0 to 1</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="smooth-shading-level-2">
+  
+  
+    <a href="index.html#smooth-shading-level-2" class="anchor-heading" aria-labelledby="smooth-shading-level-2"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#smooth-shading-level-2"></a>1.4. Smooth Shading (Level 2+)
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Using PostScript Level 2 and 3 shading functions for smooth gradients.</p>
+</div>
+<div class="sect3">
+<h4 id="code-3">
+  
+  
+    <a href="index.html#code-3" class="anchor-heading" aria-labelledby="code-3"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#code-3"></a>1.4.1. Code
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="cp">%!PS-Adobe-3.0</span>
+<span class="cs">%%LanguageLevel: 2</span>
+
+<span class="c1">% Note: Shading requires PostScript Level 2 or higher</span>
+
+<span class="c1">% Axial shading (linear gradient)</span>
+<span class="p">&lt;&lt;</span>
+  <span class="nv">/ShadingType</span> <span class="mf">2</span>                        <span class="c1">% Axial (linear) shading </span><i class="conum" data-value="1"></i><b>(1)</b>
+  <span class="nv">/ColorSpace</span> <span class="nv">/DeviceRGB</span>                <span class="c1">% RGB color space </span><i class="conum" data-value="2"></i><b>(2)</b>
+  <span class="nv">/Coords</span> <span class="p">[</span><span class="mf">100</span> <span class="mf">650</span> <span class="mf">400</span> <span class="mf">650</span><span class="p">]</span>             <span class="c1">% Start point, end point </span><i class="conum" data-value="3"></i><b>(3)</b>
+  <span class="nv">/Function</span> <span class="p">&lt;&lt;</span>                          <span class="c1">% Color function </span><i class="conum" data-value="4"></i><b>(4)</b>
+    <span class="nv">/FunctionType</span> <span class="mf">2</span>                     <span class="c1">% Exponential interpolation </span><i class="conum" data-value="5"></i><b>(5)</b>
+    <span class="nv">/Domain</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>                       <span class="c1">% Input range</span>
+    <span class="nv">/C0</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span><span class="p">]</span>                         <span class="c1">% Start color (red) </span><i class="conum" data-value="6"></i><b>(6)</b>
+    <span class="nv">/C1</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>                         <span class="c1">% End color (blue) </span><i class="conum" data-value="7"></i><b>(7)</b>
+    <span class="nv">/N</span> <span class="mf">1</span>                                <span class="c1">% Linear interpolation </span><i class="conum" data-value="8"></i><b>(8)</b>
+  <span class="p">&gt;&gt;</span>
+  <span class="nv">/Extend</span> <span class="p">[</span><span class="kc">true</span> <span class="kc">true</span><span class="p">]</span>                   <span class="c1">% Extend beyond endpoints </span><i class="conum" data-value="9"></i><b>(9)</b>
+<span class="p">&gt;&gt;</span> <span class="nb">shfill</span>                               <span class="c1">% Fill with shading </span><i class="conum" data-value="10"></i><b>(10)</b>
+
+<span class="c1">% Radial shading (circular gradient)</span>
+<span class="p">&lt;&lt;</span>
+  <span class="nv">/ShadingType</span> <span class="mf">3</span>                        <span class="c1">% Radial shading </span><i class="conum" data-value="11"></i><b>(11)</b>
+  <span class="nv">/ColorSpace</span> <span class="nv">/DeviceRGB</span>
+  <span class="nv">/Coords</span> <span class="p">[</span><span class="mf">250</span> <span class="mf">500</span> <span class="mf">0</span> <span class="mf">250</span> <span class="mf">500</span> <span class="mf">80</span><span class="p">]</span>        <span class="c1">% x0 y0 r0 x1 y1 r1 </span><i class="conum" data-value="12"></i><b>(12)</b>
+  <span class="nv">/Function</span> <span class="p">&lt;&lt;</span>
+    <span class="nv">/FunctionType</span> <span class="mf">2</span>
+    <span class="nv">/Domain</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+    <span class="nv">/C0</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">1</span> <span class="mf">0</span><span class="p">]</span>                         <span class="c1">% Yellow center</span>
+    <span class="nv">/C1</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span><span class="p">]</span>                         <span class="c1">% Red edge</span>
+    <span class="nv">/N</span> <span class="mf">1</span>
+  <span class="p">&gt;&gt;</span>
+  <span class="nv">/Extend</span> <span class="p">[</span><span class="kc">true</span> <span class="kc">true</span><span class="p">]</span>
+<span class="p">&gt;&gt;</span> <span class="nb">shfill</span>
+
+<span class="c1">% Multi-color gradient using stitching function</span>
+<span class="p">&lt;&lt;</span>
+  <span class="nv">/ShadingType</span> <span class="mf">2</span>
+  <span class="nv">/ColorSpace</span> <span class="nv">/DeviceRGB</span>
+  <span class="nv">/Coords</span> <span class="p">[</span><span class="mf">100</span> <span class="mf">400</span> <span class="mf">400</span> <span class="mf">400</span><span class="p">]</span>
+  <span class="nv">/Function</span> <span class="p">&lt;&lt;</span>
+    <span class="nv">/FunctionType</span> <span class="mf">3</span>                     <span class="c1">% Stitching function </span><i class="conum" data-value="13"></i><b>(13)</b>
+    <span class="nv">/Domain</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+    <span class="nv">/Functions</span> <span class="p">[</span>                        <span class="c1">% Array of functions </span><i class="conum" data-value="14"></i><b>(14)</b>
+      <span class="p">&lt;&lt;</span>
+        <span class="nv">/FunctionType</span> <span class="mf">2</span>
+        <span class="nv">/Domain</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+        <span class="nv">/C0</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span><span class="p">]</span>                     <span class="c1">% Red</span>
+        <span class="nv">/C1</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">1</span> <span class="mf">0</span><span class="p">]</span>                     <span class="c1">% Yellow</span>
+        <span class="nv">/N</span> <span class="mf">1</span>
+      <span class="p">&gt;&gt;</span>
+      <span class="p">&lt;&lt;</span>
+        <span class="nv">/FunctionType</span> <span class="mf">2</span>
+        <span class="nv">/Domain</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+        <span class="nv">/C0</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">1</span> <span class="mf">0</span><span class="p">]</span>                     <span class="c1">% Yellow</span>
+        <span class="nv">/C1</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span> <span class="mf">0</span><span class="p">]</span>                     <span class="c1">% Green</span>
+        <span class="nv">/N</span> <span class="mf">1</span>
+      <span class="p">&gt;&gt;</span>
+      <span class="p">&lt;&lt;</span>
+        <span class="nv">/FunctionType</span> <span class="mf">2</span>
+        <span class="nv">/Domain</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+        <span class="nv">/C0</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span> <span class="mf">0</span><span class="p">]</span>                     <span class="c1">% Green</span>
+        <span class="nv">/C1</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>                     <span class="c1">% Blue</span>
+        <span class="nv">/N</span> <span class="mf">1</span>
+      <span class="p">&gt;&gt;</span>
+    <span class="p">]</span>
+    <span class="nv">/Bounds</span> <span class="p">[</span><span class="mf">0.33</span> <span class="mf">0.67</span><span class="p">]</span>                 <span class="c1">% Transition points </span><i class="conum" data-value="15"></i><b>(15)</b>
+    <span class="nv">/Encode</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span> <span class="mf">0</span> <span class="mf">1</span> <span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>               <span class="c1">% Sub-function ranges </span><i class="conum" data-value="16"></i><b>(16)</b>
+  <span class="p">&gt;&gt;</span>
+<span class="p">&gt;&gt;</span> <span class="nb">shfill</span>
+
+<span class="c1">% Coons patch mesh (complex gradients, Level 3)</span>
+<span class="c1">% Simplified example - actual mesh is more complex</span>
+<span class="p">&lt;&lt;</span>
+  <span class="nv">/ShadingType</span> <span class="mf">6</span>                        <span class="c1">% Coons patch mesh </span><i class="conum" data-value="17"></i><b>(17)</b>
+  <span class="nv">/ColorSpace</span> <span class="nv">/DeviceRGB</span>
+  <span class="nv">/DataSource</span> <span class="p">[</span>
+    <span class="mf">0</span>                                   <span class="c1">% Flag</span>
+    <span class="mf">100</span> <span class="mf">250</span> <span class="mf">300</span> <span class="mf">250</span> <span class="mf">300</span> <span class="mf">150</span> <span class="mf">100</span> <span class="mf">150</span>     <span class="c1">% Patch corners </span><i class="conum" data-value="18"></i><b>(18)</b>
+    <span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span>  <span class="mf">0</span> <span class="mf">1</span> <span class="mf">0</span>  <span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span>  <span class="mf">1</span> <span class="mf">1</span> <span class="mf">0</span>          <span class="c1">% Corner colors </span><i class="conum" data-value="19"></i><b>(19)</b>
+  <span class="p">]</span>
+<span class="p">&gt;&gt;</span> <span class="nb">shfill</span>
+
+<span class="c1">% Gradient in clipped shape</span>
+<span class="nb">gsave</span>
+  <span class="c1">% Define clipping path</span>
+  <span class="nb">newpath</span>
+  <span class="mf">450</span> <span class="mf">500</span> <span class="mf">60</span> <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span>
+  <span class="nb">clip</span>                                  <span class="c1">% Clip to circle </span><i class="conum" data-value="20"></i><b>(20)</b>
+
+  <span class="c1">% Apply gradient within clip</span>
+  <span class="p">&lt;&lt;</span>
+    <span class="nv">/ShadingType</span> <span class="mf">2</span>
+    <span class="nv">/ColorSpace</span> <span class="nv">/DeviceRGB</span>
+    <span class="nv">/Coords</span> <span class="p">[</span><span class="mf">420</span> <span class="mf">470</span> <span class="mf">480</span> <span class="mf">530</span><span class="p">]</span>           <span class="c1">% Diagonal gradient</span>
+    <span class="nv">/Function</span> <span class="p">&lt;&lt;</span>
+      <span class="nv">/FunctionType</span> <span class="mf">2</span>
+      <span class="nv">/Domain</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+      <span class="nv">/C0</span> <span class="p">[</span><span class="mf">0.2</span> <span class="mf">0.8</span> <span class="mf">1</span><span class="p">]</span>                   <span class="c1">% Light cyan</span>
+      <span class="nv">/C1</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">0.2</span> <span class="mf">0.6</span><span class="p">]</span>                   <span class="c1">% Dark blue</span>
+      <span class="nv">/N</span> <span class="mf">1</span>
+    <span class="p">&gt;&gt;</span>
+  <span class="p">&gt;&gt;</span> <span class="nb">shfill</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Text with gradient fill</span>
+<span class="nb">gsave</span>
+  <span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">48</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+
+  <span class="c1">% Convert text to path</span>
+  <span class="nb">newpath</span>
+  <span class="mf">100</span> <span class="mf">50</span> <span class="nb">moveto</span>
+  <span class="s">(GRADIENT)</span> <span class="kc">false</span> <span class="nb">charpath</span>             <span class="c1">% Text outline </span><i class="conum" data-value="21"></i><b>(21)</b>
+  <span class="nb">clip</span>                                  <span class="c1">% Clip to text</span>
+
+  <span class="c1">% Fill with gradient</span>
+  <span class="p">&lt;&lt;</span>
+    <span class="nv">/ShadingType</span> <span class="mf">2</span>
+    <span class="nv">/ColorSpace</span> <span class="nv">/DeviceRGB</span>
+    <span class="nv">/Coords</span> <span class="p">[</span><span class="mf">100</span> <span class="mf">50</span> <span class="mf">450</span> <span class="mf">50</span><span class="p">]</span>
+    <span class="nv">/Function</span> <span class="p">&lt;&lt;</span>
+      <span class="nv">/FunctionType</span> <span class="mf">2</span>
+      <span class="nv">/Domain</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+      <span class="nv">/C0</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">0.5</span> <span class="mf">0</span><span class="p">]</span>                     <span class="c1">% Orange</span>
+      <span class="nv">/C1</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">0</span> <span class="mf">0.5</span><span class="p">]</span>                     <span class="c1">% Pink</span>
+      <span class="nv">/N</span> <span class="mf">1</span>
+    <span class="p">&gt;&gt;</span>
+  <span class="p">&gt;&gt;</span> <span class="nb">shfill</span>
+<span class="nb">grestore</span>
+
+<span class="nb">showpage</span>
+<span class="cs">%%EOF</span></code></pre>
+</div>
+</div>
+<div class="colist arabic">
+<div class="table-wrapper"><table>
+<tr>
+<td><i class="conum" data-value="1"></i><b>1</b></td>
+<td>ShadingType 2 = axial (linear) shading</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="2"></i><b>2</b></td>
+<td>ColorSpace defines color model</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="3"></i><b>3</b></td>
+<td>Coords: [x0 y0 x1 y1] defines gradient axis</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="4"></i><b>4</b></td>
+<td>Function defines color transition</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="5"></i><b>5</b></td>
+<td>FunctionType 2 = exponential interpolation</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="6"></i><b>6</b></td>
+<td>C0 = color at start of gradient</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="7"></i><b>7</b></td>
+<td>C1 = color at end of gradient</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="8"></i><b>8</b></td>
+<td>N = 1 for linear, &gt;1 for exponential</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="9"></i><b>9</b></td>
+<td>Extend gradient beyond endpoints if true</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="10"></i><b>10</b></td>
+<td><code>shfill</code> fills current path with shading</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="11"></i><b>11</b></td>
+<td>ShadingType 3 = radial (circular) shading</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="12"></i><b>12</b></td>
+<td>Coords: [x0 y0 r0 x1 y1 r1] defines start/end circles</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="13"></i><b>13</b></td>
+<td>FunctionType 3 = stitching (multiple segments)</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="14"></i><b>14</b></td>
+<td>Array of sub-functions for each segment</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="15"></i><b>15</b></td>
+<td>Bounds define transition points between segments</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="16"></i><b>16</b></td>
+<td>Encode maps input to each sub-function</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="17"></i><b>17</b></td>
+<td>ShadingType 6 = Coons patch mesh (Level 3)</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="18"></i><b>18</b></td>
+<td>Define patch corner coordinates</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="19"></i><b>19</b></td>
+<td>Define colors at each corner</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="20"></i><b>20</b></td>
+<td>Use <a href="../../commands/references/clip/index.html"><code>clip</code></a> to restrict gradient to shape</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="21"></i><b>21</b></td>
+<td>Use <a href="../../commands/references/charpath/index.html"><code>charpath</code></a> to convert text to path</td>
+</tr>
+</table></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="expected-output-3">
+  
+  
+    <a href="index.html#expected-output-3" class="anchor-heading" aria-labelledby="expected-output-3"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#expected-output-3"></a>1.4.2. Expected Output
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Smooth, high-quality gradients:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Linear red-to-blue gradient</p>
+</li>
+<li>
+<p>Radial yellow-to-red gradient</p>
+</li>
+<li>
+<p>Multi-color gradient (red → yellow → green → blue)</p>
+</li>
+<li>
+<p>Coons patch mesh gradient</p>
+</li>
+<li>
+<p>Circular gradient clipped to circle</p>
+</li>
+<li>
+<p>Text filled with orange-to-pink gradient</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="shading-function-types">
+  
+  
+    <a href="index.html#shading-function-types" class="anchor-heading" aria-labelledby="shading-function-types"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#shading-function-types"></a>1.4.3. Shading Function Types
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p><strong>ShadingType 2</strong> (Axial/Linear):</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Straight-line gradient</p>
+</li>
+<li>
+<p>Defined by two points</p>
+</li>
+<li>
+<p>Color interpolates along axis</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>ShadingType 3</strong> (Radial):</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Circular gradient</p>
+</li>
+<li>
+<p>Defined by two circles (can be concentric)</p>
+</li>
+<li>
+<p>Color interpolates radially</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>ShadingType 6</strong> (Coons Patch):</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Complex tensor product</p>
+</li>
+<li>
+<p>Four-sided patches with color at corners</p>
+</li>
+<li>
+<p>Smooth transitions</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="gradient-fills-for-shapes">
+  
+  
+    <a href="index.html#gradient-fills-for-shapes" class="anchor-heading" aria-labelledby="gradient-fills-for-shapes"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#gradient-fills-for-shapes"></a>1.5. Gradient Fills for Shapes
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Applying gradients to various geometric shapes.</p>
+</div>
+<div class="sect3">
+<h4 id="code-4">
+  
+  
+    <a href="index.html#code-4" class="anchor-heading" aria-labelledby="code-4"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#code-4"></a>1.5.1. Code
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="cp">%!PS-Adobe-3.0</span>
+<span class="cs">%%LanguageLevel: 2</span>
+
+<span class="c1">% Square with diagonal gradient</span>
+<span class="nb">gsave</span>
+  <span class="nb">newpath</span>
+  <span class="mf">100</span> <span class="mf">700</span> <span class="mf">100</span> <span class="mf">100</span> <span class="nf">rectstroke</span>            <span class="c1">% Draw outline</span>
+
+  <span class="nb">newpath</span>
+  <span class="mf">100</span> <span class="mf">700</span> <span class="nb">moveto</span>
+  <span class="mf">100</span> <span class="mf">0</span> <span class="nb">rlineto</span>
+  <span class="mf">0</span> <span class="mf">100</span> <span class="nb">rlineto</span>
+  <span class="mf">-100</span> <span class="mf">0</span> <span class="nb">rlineto</span>
+  <span class="nb">closepath</span>
+  <span class="nb">clip</span>                                  <span class="c1">% Clip to square </span><i class="conum" data-value="1"></i><b>(1)</b>
+
+  <span class="p">&lt;&lt;</span>
+    <span class="nv">/ShadingType</span> <span class="mf">2</span>
+    <span class="nv">/ColorSpace</span> <span class="nv">/DeviceRGB</span>
+    <span class="nv">/Coords</span> <span class="p">[</span><span class="mf">100</span> <span class="mf">700</span> <span class="mf">200</span> <span class="mf">800</span><span class="p">]</span>
+    <span class="nv">/Function</span> <span class="p">&lt;&lt;</span>
+      <span class="nv">/FunctionType</span> <span class="mf">2</span>
+      <span class="nv">/Domain</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+      <span class="nv">/C0</span> <span class="p">[</span><span class="mf">0.8</span> <span class="mf">0.2</span> <span class="mf">0.2</span><span class="p">]</span>                 <span class="c1">% Dark red</span>
+      <span class="nv">/C1</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">0.8</span> <span class="mf">0.8</span><span class="p">]</span>                   <span class="c1">% Light pink</span>
+      <span class="nv">/N</span> <span class="mf">1</span>
+    <span class="p">&gt;&gt;</span>
+  <span class="p">&gt;&gt;</span> <span class="nb">shfill</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Circle with radial gradient</span>
+<span class="nb">gsave</span>
+  <span class="nb">newpath</span>
+  <span class="mf">300</span> <span class="mf">750</span> <span class="mf">50</span> <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span>
+  <span class="nb">gsave</span>
+    <span class="nb">clip</span>
+
+    <span class="p">&lt;&lt;</span>
+      <span class="nv">/ShadingType</span> <span class="mf">3</span>
+      <span class="nv">/ColorSpace</span> <span class="nv">/DeviceRGB</span>
+      <span class="nv">/Coords</span> <span class="p">[</span><span class="mf">300</span> <span class="mf">750</span> <span class="mf">0</span> <span class="mf">300</span> <span class="mf">750</span> <span class="mf">50</span><span class="p">]</span>
+      <span class="nv">/Function</span> <span class="p">&lt;&lt;</span>
+        <span class="nv">/FunctionType</span> <span class="mf">2</span>
+        <span class="nv">/Domain</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+        <span class="nv">/C0</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">1</span> <span class="mf">1</span><span class="p">]</span>                     <span class="c1">% White center</span>
+        <span class="nv">/C1</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">0.5</span> <span class="mf">1</span><span class="p">]</span>                   <span class="c1">% Blue edge</span>
+        <span class="nv">/N</span> <span class="mf">1</span>
+      <span class="p">&gt;&gt;</span>
+    <span class="p">&gt;&gt;</span> <span class="nb">shfill</span>
+  <span class="nb">grestore</span>
+
+  <span class="mf">0</span> <span class="nb">setgray</span>
+  <span class="mf">1</span> <span class="nb">setlinewidth</span>
+  <span class="nb">stroke</span>                                <span class="c1">% Stroke after gradient </span><i class="conum" data-value="2"></i><b>(2)</b>
+<span class="nb">grestore</span>
+
+<span class="c1">% Star with gradient</span>
+<span class="nb">gsave</span>
+  <span class="mf">450</span> <span class="mf">750</span> <span class="nb">translate</span>
+
+  <span class="c1">% Create star path</span>
+  <span class="nb">newpath</span>
+  <span class="mf">0</span> <span class="mf">50</span> <span class="nb">moveto</span>
+  <span class="mf">1</span> <span class="mf">1</span> <span class="mf">5</span> <span class="p">{</span>
+    <span class="nb">pop</span>
+    <span class="mf">144</span> <span class="nb">rotate</span>
+    <span class="mf">0</span> <span class="mf">50</span> <span class="nb">lineto</span>
+  <span class="p">}</span> <span class="kr">for</span>
+  <span class="nb">closepath</span>
+
+  <span class="nb">gsave</span>
+    <span class="nb">clip</span>
+
+    <span class="p">&lt;&lt;</span>
+      <span class="nv">/ShadingType</span> <span class="mf">2</span>
+      <span class="nv">/ColorSpace</span> <span class="nv">/DeviceRGB</span>
+      <span class="nv">/Coords</span> <span class="p">[</span><span class="mf">450</span> <span class="mf">700</span> <span class="mf">450</span> <span class="mf">800</span><span class="p">]</span>
+      <span class="nv">/Function</span> <span class="p">&lt;&lt;</span>
+        <span class="nv">/FunctionType</span> <span class="mf">2</span>
+        <span class="nv">/Domain</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+        <span class="nv">/C0</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">0.8</span> <span class="mf">0</span><span class="p">]</span>                   <span class="c1">% Gold</span>
+        <span class="nv">/C1</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">1</span> <span class="mf">0.6</span><span class="p">]</span>                   <span class="c1">% Light yellow</span>
+        <span class="nv">/N</span> <span class="mf">1</span>
+      <span class="p">&gt;&gt;</span>
+    <span class="p">&gt;&gt;</span> <span class="nb">shfill</span>
+  <span class="nb">grestore</span>
+
+  <span class="mf">0</span> <span class="nb">setgray</span>
+  <span class="nb">stroke</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Heart with gradient</span>
+<span class="nb">gsave</span>
+  <span class="nb">newpath</span>
+  <span class="mf">150</span> <span class="mf">550</span> <span class="nb">moveto</span>
+  <span class="mf">150</span> <span class="mf">600</span> <span class="mf">100</span> <span class="mf">625</span> <span class="mf">75</span> <span class="mf">625</span> <span class="nb">curveto</span>
+  <span class="mf">50</span> <span class="mf">625</span> <span class="mf">25</span> <span class="mf">600</span> <span class="mf">25</span> <span class="mf">575</span> <span class="nb">curveto</span>
+  <span class="mf">25</span> <span class="mf">540</span> <span class="mf">50</span> <span class="mf">520</span> <span class="mf">75</span> <span class="mf">520</span> <span class="nb">curveto</span>
+  <span class="mf">100</span> <span class="mf">520</span> <span class="mf">125</span> <span class="mf">530</span> <span class="mf">150</span> <span class="mf">550</span> <span class="nb">curveto</span>
+
+  <span class="mf">150</span> <span class="mf">550</span> <span class="nb">moveto</span>
+  <span class="mf">175</span> <span class="mf">530</span> <span class="mf">200</span> <span class="mf">520</span> <span class="mf">225</span> <span class="mf">520</span> <span class="nb">curveto</span>
+  <span class="mf">250</span> <span class="mf">520</span> <span class="mf">275</span> <span class="mf">540</span> <span class="mf">275</span> <span class="mf">575</span> <span class="nb">curveto</span>
+  <span class="mf">275</span> <span class="mf">600</span> <span class="mf">250</span> <span class="mf">625</span> <span class="mf">225</span> <span class="mf">625</span> <span class="nb">curveto</span>
+  <span class="mf">200</span> <span class="mf">625</span> <span class="mf">150</span> <span class="mf">600</span> <span class="mf">150</span> <span class="mf">550</span> <span class="nb">curveto</span>
+
+  <span class="nb">gsave</span>
+    <span class="nb">clip</span>
+
+    <span class="p">&lt;&lt;</span>
+      <span class="nv">/ShadingType</span> <span class="mf">3</span>
+      <span class="nv">/ColorSpace</span> <span class="nv">/DeviceRGB</span>
+      <span class="nv">/Coords</span> <span class="p">[</span><span class="mf">150</span> <span class="mf">570</span> <span class="mf">0</span> <span class="mf">150</span> <span class="mf">570</span> <span class="mf">80</span><span class="p">]</span>
+      <span class="nv">/Function</span> <span class="p">&lt;&lt;</span>
+        <span class="nv">/FunctionType</span> <span class="mf">2</span>
+        <span class="nv">/Domain</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+        <span class="nv">/C0</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">0.7</span> <span class="mf">0.7</span><span class="p">]</span>                 <span class="c1">% Light pink</span>
+        <span class="nv">/C1</span> <span class="p">[</span><span class="mf">0.8</span> <span class="mf">0</span> <span class="mf">0</span><span class="p">]</span>                   <span class="c1">% Dark red</span>
+        <span class="nv">/N</span> <span class="mf">1</span>
+      <span class="p">&gt;&gt;</span>
+    <span class="p">&gt;&gt;</span> <span class="nb">shfill</span>
+  <span class="nb">grestore</span>
+
+  <span class="mf">0.5</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>
+  <span class="mf">2</span> <span class="nb">setlinewidth</span>
+  <span class="nb">stroke</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Multiple shapes with coordinated gradient</span>
+<span class="nb">gsave</span>
+  <span class="c1">% Define shared gradient</span>
+  <span class="nv">/mygradient</span> <span class="p">&lt;&lt;</span> <i class="conum" data-value="3"></i><b>(3)</b>
+    <span class="nv">/ShadingType</span> <span class="mf">2</span>
+    <span class="nv">/ColorSpace</span> <span class="nv">/DeviceRGB</span>
+    <span class="nv">/Coords</span> <span class="p">[</span><span class="mf">350</span> <span class="mf">500</span> <span class="mf">550</span> <span class="mf">600</span><span class="p">]</span>           <span class="c1">% Diagonal across all shapes</span>
+    <span class="nv">/Function</span> <span class="p">&lt;&lt;</span>
+      <span class="nv">/FunctionType</span> <span class="mf">2</span>
+      <span class="nv">/Domain</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+      <span class="nv">/C0</span> <span class="p">[</span><span class="mf">0.2</span> <span class="mf">0.2</span> <span class="mf">0.8</span><span class="p">]</span>                 <span class="c1">% Dark blue</span>
+      <span class="nv">/C1</span> <span class="p">[</span><span class="mf">0.8</span> <span class="mf">0.2</span> <span class="mf">0.8</span><span class="p">]</span>                 <span class="c1">% Purple</span>
+      <span class="nv">/N</span> <span class="mf">1</span>
+    <span class="p">&gt;&gt;</span>
+  <span class="p">&gt;&gt;</span> <span class="nb">def</span>
+
+  <span class="c1">% Rectangle</span>
+  <span class="nb">newpath</span>
+  <span class="mf">370</span> <span class="mf">520</span> <span class="mf">60</span> <span class="mf">60</span> <span class="nf">rectstroke</span>
+  <span class="nb">newpath</span>
+  <span class="mf">370</span> <span class="mf">520</span> <span class="mf">60</span> <span class="mf">60</span> <span class="nf">rectclip</span>
+  <span class="nf">mygradient</span> <span class="nb">shfill</span>
+
+  <span class="c1">% Circle</span>
+  <span class="nb">newpath</span>
+  <span class="mf">480</span> <span class="mf">550</span> <span class="mf">30</span> <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span>
+  <span class="nb">gsave</span>
+    <span class="nb">clip</span>
+    <span class="nf">mygradient</span> <span class="nb">shfill</span>
+  <span class="nb">grestore</span>
+  <span class="mf">0</span> <span class="nb">setgray</span>
+  <span class="nb">stroke</span>
+
+  <span class="c1">% Triangle</span>
+  <span class="nb">newpath</span>
+  <span class="mf">400</span> <span class="mf">470</span> <span class="nb">moveto</span>
+  <span class="mf">430</span> <span class="mf">520</span> <span class="nb">lineto</span>
+  <span class="mf">370</span> <span class="mf">520</span> <span class="nb">lineto</span>
+  <span class="nb">closepath</span>
+  <span class="nb">gsave</span>
+    <span class="nb">clip</span>
+    <span class="nf">mygradient</span> <span class="nb">shfill</span>
+  <span class="nb">grestore</span>
+  <span class="mf">0</span> <span class="nb">setgray</span>
+  <span class="nb">stroke</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Concentric circles with different gradients</span>
+<span class="nb">gsave</span> <i class="conum" data-value="4"></i><b>(4)</b>
+  <span class="mf">150</span> <span class="mf">300</span> <span class="nb">translate</span>
+
+  <span class="c1">% Outer circle</span>
+  <span class="nb">newpath</span>
+  <span class="mf">0</span> <span class="mf">0</span> <span class="mf">80</span> <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span>
+  <span class="nb">gsave</span>
+    <span class="nb">clip</span>
+    <span class="p">&lt;&lt;</span>
+      <span class="nv">/ShadingType</span> <span class="mf">3</span>
+      <span class="nv">/ColorSpace</span> <span class="nv">/DeviceRGB</span>
+      <span class="nv">/Coords</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">80</span><span class="p">]</span>
+      <span class="nv">/Function</span> <span class="p">&lt;&lt;</span>
+        <span class="nv">/FunctionType</span> <span class="mf">2</span>
+        <span class="nv">/Domain</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+        <span class="nv">/C0</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">0.5</span> <span class="mf">0</span><span class="p">]</span>                   <span class="c1">% Orange center</span>
+        <span class="nv">/C1</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">1</span> <span class="mf">0</span><span class="p">]</span>                     <span class="c1">% Yellow edge</span>
+        <span class="nv">/N</span> <span class="mf">1</span>
+      <span class="p">&gt;&gt;</span>
+    <span class="p">&gt;&gt;</span> <span class="nb">shfill</span>
+  <span class="nb">grestore</span>
+  <span class="nb">stroke</span>
+
+  <span class="c1">% Middle circle</span>
+  <span class="nb">newpath</span>
+  <span class="mf">0</span> <span class="mf">0</span> <span class="mf">50</span> <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span>
+  <span class="nb">gsave</span>
+    <span class="nb">clip</span>
+    <span class="p">&lt;&lt;</span>
+      <span class="nv">/ShadingType</span> <span class="mf">3</span>
+      <span class="nv">/ColorSpace</span> <span class="nv">/DeviceRGB</span>
+      <span class="nv">/Coords</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">50</span><span class="p">]</span>
+      <span class="nv">/Function</span> <span class="p">&lt;&lt;</span>
+        <span class="nv">/FunctionType</span> <span class="mf">2</span>
+        <span class="nv">/Domain</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+        <span class="nv">/C0</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span> <span class="mf">0.5</span><span class="p">]</span>                   <span class="c1">% Cyan center</span>
+        <span class="nv">/C1</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">0.5</span> <span class="mf">1</span><span class="p">]</span>                   <span class="c1">% Blue edge</span>
+        <span class="nv">/N</span> <span class="mf">1</span>
+      <span class="p">&gt;&gt;</span>
+    <span class="p">&gt;&gt;</span> <span class="nb">shfill</span>
+  <span class="nb">grestore</span>
+  <span class="nb">stroke</span>
+
+  <span class="c1">% Inner circle</span>
+  <span class="nb">newpath</span>
+  <span class="mf">0</span> <span class="mf">0</span> <span class="mf">20</span> <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span>
+  <span class="nb">gsave</span>
+    <span class="nb">clip</span>
+    <span class="p">&lt;&lt;</span>
+      <span class="nv">/ShadingType</span> <span class="mf">3</span>
+      <span class="nv">/ColorSpace</span> <span class="nv">/DeviceRGB</span>
+      <span class="nv">/Coords</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">20</span><span class="p">]</span>
+      <span class="nv">/Function</span> <span class="p">&lt;&lt;</span>
+        <span class="nv">/FunctionType</span> <span class="mf">2</span>
+        <span class="nv">/Domain</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+        <span class="nv">/C0</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">1</span> <span class="mf">1</span><span class="p">]</span>                     <span class="c1">% White center</span>
+        <span class="nv">/C1</span> <span class="p">[</span><span class="mf">1</span> <span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>                     <span class="c1">% Magenta edge</span>
+        <span class="nv">/N</span> <span class="mf">1</span>
+      <span class="p">&gt;&gt;</span>
+    <span class="p">&gt;&gt;</span> <span class="nb">shfill</span>
+  <span class="nb">grestore</span>
+  <span class="nb">stroke</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Wave pattern with gradient</span>
+<span class="nb">gsave</span>
+  <span class="mf">350</span> <span class="mf">200</span> <span class="nb">translate</span>
+
+  <span class="nb">newpath</span>
+  <span class="mf">0</span> <span class="mf">0</span> <span class="nb">moveto</span>
+  <span class="mf">0</span> <span class="mf">10</span> <span class="mf">200</span> <span class="p">{</span>
+    <span class="nv">/x</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nf">x</span> <span class="nf">x</span> <span class="mf">15</span> <span class="nb">div</span> <span class="nb">sin</span> <span class="mf">30</span> <span class="nb">mul</span> <span class="nb">lineto</span>
+  <span class="p">}</span> <span class="kr">for</span>
+  <span class="mf">0</span> <span class="mf">60</span> <span class="nb">lineto</span>
+  <span class="mf">200</span> <span class="mf">60</span> <span class="nb">lineto</span>
+  <span class="nb">closepath</span>
+
+  <span class="nb">gsave</span>
+    <span class="nb">clip</span>
+    <span class="p">&lt;&lt;</span>
+      <span class="nv">/ShadingType</span> <span class="mf">2</span>
+      <span class="nv">/ColorSpace</span> <span class="nv">/DeviceRGB</span>
+      <span class="nv">/Coords</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">0</span> <span class="mf">200</span> <span class="mf">0</span><span class="p">]</span>
+      <span class="nv">/Function</span> <span class="p">&lt;&lt;</span>
+        <span class="nv">/FunctionType</span> <span class="mf">3</span>
+        <span class="nv">/Domain</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+        <span class="nv">/Functions</span> <span class="p">[</span>
+          <span class="p">&lt;&lt;</span>
+            <span class="nv">/FunctionType</span> <span class="mf">2</span>
+            <span class="nv">/Domain</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+            <span class="nv">/C0</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">0.5</span> <span class="mf">1</span><span class="p">]</span>
+            <span class="nv">/C1</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span> <span class="mf">1</span><span class="p">]</span>
+            <span class="nv">/N</span> <span class="mf">1</span>
+          <span class="p">&gt;&gt;</span>
+          <span class="p">&lt;&lt;</span>
+            <span class="nv">/FunctionType</span> <span class="mf">2</span>
+            <span class="nv">/Domain</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+            <span class="nv">/C0</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span> <span class="mf">1</span><span class="p">]</span>
+            <span class="nv">/C1</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span> <span class="mf">0.5</span><span class="p">]</span>
+            <span class="nv">/N</span> <span class="mf">1</span>
+          <span class="p">&gt;&gt;</span>
+        <span class="p">]</span>
+        <span class="nv">/Bounds</span> <span class="p">[</span><span class="mf">0.5</span><span class="p">]</span>
+        <span class="nv">/Encode</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span> <span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+      <span class="p">&gt;&gt;</span>
+    <span class="p">&gt;&gt;</span> <span class="nb">shfill</span>
+  <span class="nb">grestore</span>
+
+  <span class="mf">0</span> <span class="nb">setgray</span>
+  <span class="nb">stroke</span>
+<span class="nb">grestore</span>
+
+<span class="nb">showpage</span>
+<span class="cs">%%EOF</span></code></pre>
+</div>
+</div>
+<div class="colist arabic">
+<div class="table-wrapper"><table>
+<tr>
+<td><i class="conum" data-value="1"></i><b>1</b></td>
+<td>Clip to shape before applying gradient</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="2"></i><b>2</b></td>
+<td>Stroke after gradient to add outline</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="3"></i><b>3</b></td>
+<td>Use same gradient for multiple shapes by storing in variable</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="4"></i><b>4</b></td>
+<td>Nested clips create layered effects</td>
+</tr>
+</table></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="expected-output-4">
+  
+  
+    <a href="index.html#expected-output-4" class="anchor-heading" aria-labelledby="expected-output-4"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#expected-output-4"></a>1.5.2. Expected Output
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Various shapes with gradients:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Square with diagonal gradient</p>
+</li>
+<li>
+<p>Circle with radial gradient from white center</p>
+</li>
+<li>
+<p>Five-pointed star with gold gradient</p>
+</li>
+<li>
+<p>Heart with pink-to-red gradient</p>
+</li>
+<li>
+<p>Multiple shapes with shared diagonal gradient</p>
+</li>
+<li>
+<p>Concentric circles with different gradients</p>
+</li>
+<li>
+<p>Wave shape with multi-stop gradient</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="shape-gradient-workflow">
+  
+  
+    <a href="index.html#shape-gradient-workflow" class="anchor-heading" aria-labelledby="shape-gradient-workflow"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#shape-gradient-workflow"></a>1.5.3. Shape Gradient Workflow
+  
+  
+</h4>
+    
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p>Define the shape path with standard operators</p>
+</li>
+<li>
+<p>Use <code>clip</code> to restrict subsequent drawing</p>
+</li>
+<li>
+<p>Apply gradient with <code>shfill</code></p>
+</li>
+<li>
+<p>Use <code>grestore</code> to release clip</p>
+</li>
+<li>
+<p>Optionally stroke outline</p>
+</li>
+</ol>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="transparency-and-blending-level-3">
+  
+  
+    <a href="index.html#transparency-and-blending-level-3" class="anchor-heading" aria-labelledby="transparency-and-blending-level-3"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#transparency-and-blending-level-3"></a>1.6. Transparency and Blending (Level 3)
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Advanced transparency effects available in PostScript Level 3.</p>
+</div>
+<div class="sect3">
+<h4 id="code-5">
+  
+  
+    <a href="index.html#code-5" class="anchor-heading" aria-labelledby="code-5"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#code-5"></a>1.6.1. Code
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="cp">%!PS-Adobe-3.0</span>
+<span class="cs">%%LanguageLevel: 3</span>
+
+<span class="c1">% Note: Transparency requires PostScript Level 3</span>
+
+<span class="c1">% Simple transparency</span>
+<span class="nb">gsave</span>
+  <span class="c1">% Opaque background</span>
+  <span class="mf">0.8</span> <span class="mf">0.8</span> <span class="mf">1</span> <span class="nb">setrgbcolor</span>
+  <span class="mf">100</span> <span class="mf">600</span> <span class="mf">200</span> <span class="mf">150</span> <span class="nf">rectfill</span>
+
+  <span class="c1">% Semi-transparent overlay</span>
+  <span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>
+  <span class="nv">/TransparentGroup</span> <span class="kc">true</span> <span class="nb">def</span>            <span class="c1">% Enable transparency </span><i class="conum" data-value="1"></i><b>(1)</b>
+  <span class="mf">.5</span> <span class="nf">.setopacityalpha</span>                   <span class="c1">% 50% opacity </span><i class="conum" data-value="2"></i><b>(2)</b>
+  <span class="mf">150</span> <span class="mf">650</span> <span class="mf">200</span> <span class="mf">150</span> <span class="nf">rectfill</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Gradient with transparency</span>
+<span class="nb">gsave</span>
+  <span class="mf">350</span> <span class="mf">600</span> <span class="nb">translate</span>
+
+  <span class="c1">% Background pattern</span>
+  <span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>
+  <span class="mf">0</span> <span class="mf">10</span> <span class="mf">200</span> <span class="p">{</span>
+    <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nf">i</span> <span class="mf">10</span> <span class="nb">mod</span> <span class="mf">0</span> <span class="kr">eq</span> <span class="p">{</span>
+      <span class="nf">i</span> <span class="mf">0</span> <span class="mf">10</span> <span class="mf">150</span> <span class="nf">rectfill</span>
+    <span class="p">}</span> <span class="kr">if</span>
+  <span class="p">}</span> <span class="kr">for</span>
+
+  <span class="c1">% Gradient with varying transparency</span>
+  <span class="mf">0</span> <span class="mf">1</span> <span class="mf">19</span> <span class="p">{</span>
+    <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/t</span> <span class="nf">i</span> <span class="mf">20</span> <span class="nb">div</span> <span class="nb">def</span>
+
+    <span class="mf">1</span> <span class="mf">0.5</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>
+    <span class="nf">t</span> <span class="nf">.setopacityalpha</span>                  <span class="c1">% Varying opacity </span><i class="conum" data-value="3"></i><b>(3)</b>
+    <span class="nf">i</span> <span class="mf">10</span> <span class="nb">mul</span> <span class="mf">0</span> <span class="mf">10</span> <span class="mf">150</span> <span class="nf">rectfill</span>
+  <span class="p">}</span> <span class="kr">for</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Blend modes</span>
+<span class="nv">/blendmodes</span> <span class="p">[</span>
+  <span class="nv">/Normal</span> <span class="nv">/Multiply</span> <span class="nv">/Screen</span> <span class="nv">/Overlay</span>
+  <span class="nv">/Darken</span> <span class="nv">/Lighten</span> <span class="nv">/ColorDodge</span> <span class="nv">/ColorBurn</span>
+  <span class="nv">/HardLight</span> <span class="nv">/SoftLight</span> <span class="nv">/Difference</span> <span class="nv">/Exclusion</span>
+<span class="p">]</span> <span class="nb">def</span>
+
+<span class="c1">% Demonstrate blend modes</span>
+<span class="mf">0</span> <span class="mf">1</span> <span class="mf">11</span> <span class="p">{</span>
+  <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+  <span class="nb">gsave</span>
+    <span class="mf">100</span> <span class="nf">i</span> <span class="mf">70</span> <span class="nb">add</span> <span class="nb">mul</span> <span class="mf">450</span> <span class="nb">translate</span>
+
+    <span class="c1">% Background circle</span>
+    <span class="mf">0.8</span> <span class="mf">0.2</span> <span class="mf">0.2</span> <span class="nb">setrgbcolor</span>
+    <span class="nb">newpath</span>
+    <span class="mf">-15</span> <span class="mf">0</span> <span class="mf">20</span> <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span>
+    <span class="nb">fill</span>
+
+    <span class="c1">% Overlapping circle with blend mode</span>
+    <span class="nf">blendmodes</span> <span class="nf">i</span> <span class="nb">get</span> <span class="nf">.setblendmode</span>      <span class="c1">% Set blend mode </span><i class="conum" data-value="4"></i><b>(4)</b>
+    <span class="mf">0.2</span> <span class="mf">0.2</span> <span class="mf">0.8</span> <span class="nb">setrgbcolor</span>
+    <span class="mf">.7</span> <span class="nf">.setopacityalpha</span>
+    <span class="nb">newpath</span>
+    <span class="mf">15</span> <span class="mf">0</span> <span class="mf">20</span> <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span>
+    <span class="nb">fill</span>
+
+    <span class="c1">% Label</span>
+    <span class="nv">/Normal</span> <span class="nf">.setblendmode</span>
+    <span class="mf">1</span> <span class="nf">.setopacityalpha</span>
+    <span class="mf">0</span> <span class="nb">setgray</span>
+    <span class="nv">/Helvetica</span> <span class="nb">findfont</span> <span class="mf">8</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+    <span class="mf">-25</span> <span class="mf">-30</span> <span class="nb">moveto</span>
+    <span class="nf">blendmodes</span> <span class="nf">i</span> <span class="nb">get</span> <span class="mf">20</span> <span class="nf">string</span> <span class="nb">cvs</span> <span class="nb">show</span>
+  <span class="nb">grestore</span>
+<span class="p">}</span> <span class="kr">for</span>
+
+<span class="nb">showpage</span>
+<span class="cs">%%EOF</span></code></pre>
+</div>
+</div>
+<div class="colist arabic">
+<div class="table-wrapper"><table>
+<tr>
+<td><i class="conum" data-value="1"></i><b>1</b></td>
+<td>Enable transparency group</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="2"></i><b>2</b></td>
+<td>Use <code>.setopacityalpha</code> for transparency (0=invisible, 1=opaque)</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="3"></i><b>3</b></td>
+<td>Vary opacity for each rectangle</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="4"></i><b>4</b></td>
+<td>Use <code>.setblendmode</code> to set compositing mode</td>
+</tr>
+</table></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="expected-output-5">
+  
+  
+    <a href="index.html#expected-output-5" class="anchor-heading" aria-labelledby="expected-output-5"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#expected-output-5"></a>1.6.2. Expected Output
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Transparency demonstrations:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Semi-transparent red rectangle over blue background</p>
+</li>
+<li>
+<p>Gradient with varying transparency levels</p>
+</li>
+<li>
+<p>Twelve blend mode examples showing different compositing methods</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="transparency-notes">
+  
+  
+    <a href="index.html#transparency-notes" class="anchor-heading" aria-labelledby="transparency-notes"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#transparency-notes"></a>1.6.3. Transparency Notes
+  
+  
+</h4>
+    
+<div class="ulist">
+<ul>
+<li>
+<p>Requires PostScript Level 3</p>
+</li>
+<li>
+<p><code>.setopacityalpha</code> controls transparency</p>
+</li>
+<li>
+<p>Blend modes control how colors combine</p>
+</li>
+<li>
+<p>Transparency groups prevent unwanted interactions</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="troubleshooting">
+  
+  
+    <a href="index.html#troubleshooting" class="anchor-heading" aria-labelledby="troubleshooting"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#troubleshooting"></a>1.7. Troubleshooting
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="common-issues">
+  
+  
+    <a href="index.html#common-issues" class="anchor-heading" aria-labelledby="common-issues"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#common-issues"></a>1.7.1. Common Issues
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p><strong>Colors not appearing</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Check color values are in range 0.0-1.0</p>
+</li>
+<li>
+<p>Ensure color is set before fill/stroke</p>
+</li>
+<li>
+<p>Verify correct color space (RGB, CMYK, HSB, Gray)</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Gradients not smooth</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Increase number of steps in manual gradients</p>
+</li>
+<li>
+<p>Use shading functions (Level 2+) for true smooth gradients</p>
+</li>
+<li>
+<p>Check that FunctionType and parameters are correct</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Shading not working</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Verify PostScript level: <code>%%LanguageLevel: 2</code> or higher</p>
+</li>
+<li>
+<p>Check dictionary syntax (all required keys present)</p>
+</li>
+<li>
+<p>Ensure coordinates are correct for shading type</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Wrong colors in output</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>RGB vs CMYK: Different color spaces produce different results</p>
+</li>
+<li>
+<p>Check if output device supports requested color space</p>
+</li>
+<li>
+<p>Some printers convert RGB to CMYK automatically</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Transparency not working</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Requires PostScript Level 3</p>
+</li>
+<li>
+<p>Check that <code>.setopacityalpha</code> is supported</p>
+</li>
+<li>
+<p>Verify transparency group is enabled</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="performance-tips">
+  
+  
+    <a href="index.html#performance-tips" class="anchor-heading" aria-labelledby="performance-tips"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#performance-tips"></a>1.8. Performance Tips
+  
+  
+</h3>
+    
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Use shading functions</strong> instead of manual gradients when possible</p>
+</li>
+<li>
+<p><strong>Minimize color changes</strong>: Group same-color operations</p>
+</li>
+<li>
+<p><strong>Cache color values</strong>: Store frequently used colors in variables</p>
+</li>
+<li>
+<p><strong>Simplify gradients</strong>: Fewer steps when quality allows</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
+<h3 id="see-also">
+  
+  
+    <a href="index.html#see-also" class="anchor-heading" aria-labelledby="see-also"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#see-also"></a>1.9. See Also
+  
+  
+</h3>
+    
+<div class="ulist">
+<ul>
+<li>
+<p><a href="../drawing-shapes/index.html">Drawing Shapes</a> - Shapes to fill with gradients</p>
+</li>
+<li>
+<p><a href="../text-layout/index.html">Text Layout</a> - Gradient text effects</p>
+</li>
+<li>
+<p><a href="../image-manipulation/index.html">Image Manipulation</a> - Color in images</p>
+</li>
+<li>
+<p><a href="../../levels/level-2/index.html">Level 2</a> - Shading functions</p>
+</li>
+<li>
+<p><a href="../../levels/level-3/index.html">Level 3</a> - Transparency</p>
+</li>
+<li>
+<p><a href="../../commands/references/setrgbcolor/index.html">setrgbcolor</a> - RGB colors</p>
+</li>
+<li>
+<p><a href="../../commands/references/setcmykcolor/index.html">setcmykcolor</a> - CMYK colors</p>
+</li>
+<li>
+<p><a href="../../commands/references/sethsbcolor/index.html">sethsbcolor</a> - HSB colors</p>
+</li>
+<li>
+<p><a href="../index.html">More Examples</a></p>
+</li>
+<li>
+<p><a href="../../commands/index.html">Command Reference</a></p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+
+          
+
+          
+            
+          
+        </main>
+        
+<hr>
+<footer>
+  
+    <p><a href="index.html#top" id="back-to-top">Back to top</a></p>
+  
+
+  <p class="text-small mb-0">Copyright &copy; 2025 Ribose. PostScript is a trademark of Adobe. Distributed under the <a href="https://github.com/claricle/postscript-guide/blob/main/LICENSE">MIT License</a>.</p>
+
+  <div class="d-md-none mt-4 fs-2">
+    
+    
+      This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+    
+  </div>
+</footer>
+
+      </div>
+    </div>
+    
+      
+<button id="search-button" class="search-button btn-reset" aria-label="Focus on search">
+  <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+</button>
+
+
+<div class="search-overlay"></div>
+
+    
+  </div>
+
+  
+</body>
+</html>
+

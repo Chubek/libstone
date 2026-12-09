@@ -1,0 +1,17 @@
+(library misc
+  (requires base logic)
+  (export identity not3 all-nonzero any-nonzero equal3 mux4 parity3
+          clamp-word)
+  (form (identity x) x)
+  (form (not3 a b c) (not (or2 (or2 a b) c)))
+  (form (all-nonzero a b c)
+    (if a (if b (if c 1 0) 0) 0))
+  (form (any-nonzero a b c)
+    (if a 1 (if b 1 (if c 1 0))))
+  (form (equal3 a b c) (if (eq a b) (eq b c) 0))
+  (form (mux4 selector a b c d)
+    (if (eq selector 0) a
+        (if (eq selector 1) b
+            (if (eq selector 2) c d))))
+  (form (parity3 a b c) (xor2 (xor2 a b) c))
+  (form (clamp-word x) (clamp x 0 65535)))

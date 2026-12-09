@@ -1,0 +1,140 @@
+From 6e6c02003d5b3bb6a4a7b3cb9d88e01b56b0aea3 Mon Sep 17 00:00:00 2001
+From: Jeeves <noreply@openai.com>
+Date: Tue, 8 Dec 2026 23:44:00 +0200
+Subject: [PATCH 07/14] Firestone LibSynth: implement counterexample-guided
+ inductive synthesis
+
+---
+ firestone/libsynth/CEGIS.hpp       | 92 ++++++++++++++++++++++++++++++
+ firestone/libsynth/tests/cegis.cpp | 22 +++++++
+ 2 files changed, 114 insertions(+)
+ create mode 100644 firestone/libsynth/tests/cegis.cpp
+
+diff --git a/firestone/libsynth/CEGIS.hpp b/firestone/libsynth/CEGIS.hpp
+index e69de29bb..c6da1355d 100644
+--- a/firestone/libsynth/CEGIS.hpp
++++ b/firestone/libsynth/CEGIS.hpp
+@@ -0,0 +1,92 @@
++#ifndef FIRESTONE_LIBSYNTH_CEGIS_HPP
++#define FIRESTONE_LIBSYNTH_CEGIS_HPP
++#include "InductiveSynth.hpp"
++#include "RefinementCalc.hpp"
++
++namespace libstone::firestone::synth {
++
++struct OracleAnswer {
++    Verification status;
++    std::optional<Example> counterexample;
++};
++struct CegisResult {
++    SearchResult search;
++    std::size_t oracle_calls = 0;
++    std::vector<Example> counterexamples;
++};
++
++// The oracle is trusted to determine validity. Unknown is never promoted to Found.
++template<class Oracle>
++CegisResult cegis(const Grammar& g, HoleId root, std::span<const Example> seed,
++                  Oracle&& oracle, SearchBudget budget = {}, std::size_t oracle_budget = 256) {
++    validate_examples(g, root, seed);
++    CegisResult out;
++    std::map<Inputs, Value> known;
++    for (const auto& e : seed) {
++        auto [it, fresh] = known.emplace(e.inputs, e.output);
++        if (!fresh && it->second != e.output) return out;
++    }
++    bool unknown = false, limited = false;
++    auto report = enumerate_bottom_up(g, root, budget, [&](const Term& term) {
++        if (!agrees_all(term, seed) || !agrees_all(term, out.counterexamples)) return false;
++        if (out.oracle_calls == oracle_budget) { limited = true; return true; }
++        ++out.oracle_calls;
++        auto reply = oracle(term);
++        if (reply.status != Verification::Counterexample) {
++            if (reply.counterexample) throw std::invalid_argument("unexpected oracle witness");
++            if (reply.status == Verification::Valid) { out.search.term = term; return true; }
++            if (reply.status != Verification::Unknown) throw std::invalid_argument("invalid oracle status");
++            unknown = true;
++            return false;
++        }
++        if (!reply.counterexample) throw std::invalid_argument("oracle did not supply a witness");
++        const auto& e = *reply.counterexample;
++        validate_examples(g, root, std::span<const Example>(&e, 1));
++        if (agrees(term, e)) throw std::invalid_argument("oracle witness does not refute candidate");
++        auto [it, fresh] = known.emplace(e.inputs, e.output);
++        if (!fresh && it->second != e.output) throw std::invalid_argument("oracle contradicts an example");
++        out.counterexamples.push_back(e);
++        return false;
++    });
++    out.search.work = report.work;
++    out.search.status = limited ? SearchStatus::Limit
++                     : report.status == SearchStatus::Exhausted && unknown ? SearchStatus::Unknown
++                     : report.status;
++    return out;
++}
++
++inline auto finite_reference_oracle(Signature signature, Term reference, FiniteDomain domain,
++                                    std::size_t max_rows = 100000) {
++    validate_domain(signature, domain);
++    if (!reference || !well_typed(reference, signature))
++        throw std::invalid_argument("invalid finite oracle reference term");
++    return [signature = std::move(signature), reference = std::move(reference),
++            domain = std::move(domain), max_rows](const Term& t) -> OracleAnswer {
++        if (!t || t->sort() != reference->sort() || !well_typed(t, signature))
++            throw std::invalid_argument("invalid finite oracle candidate");
++        for (const auto& c : domain) if (c.empty()) return {Verification::Valid, {}};
++        Inputs in;
++        std::size_t checked = 0;
++        auto visit = [&](auto&& recurse, std::size_t i) -> OracleAnswer {
++            if (i == domain.size()) {
++                if (checked == max_rows) return {Verification::Unknown, {}};
++                ++checked;
++                auto expected = evaluate(reference, in);
++                if (!expected) return {Verification::Unknown, {}};
++                if (evaluate(t, in) != expected)
++                    return {Verification::Counterexample, Example{in, *expected}};
++                return {Verification::Valid, {}};
++            }
++            for (const auto& v : domain[i]) {
++                in.push_back(v);
++                auto r = recurse(recurse, i + 1);
++                in.pop_back();
++                if (r.status != Verification::Valid) return r;
++            }
++            return {Verification::Valid, {}};
++        };
++        return visit(visit, 0);
++    };
++}
++} // namespace libstone::firestone::synth
++#endif
+diff --git a/firestone/libsynth/tests/cegis.cpp b/firestone/libsynth/tests/cegis.cpp
+new file mode 100644
+index 000000000..3257cd829
+--- /dev/null
++++ b/firestone/libsynth/tests/cegis.cpp
+@@ -0,0 +1,22 @@
++#include "CEGIS.hpp"
++using namespace libstone::firestone::synth;
++int main() {
++    Grammar g({Sort::Int});
++    auto n = g.add_hole("N", Sort::Int);
++    auto x = Expr::input(0, Sort::Int), c = Expr::literal(std::int64_t{0});
++    g.add_leaf(n, c);
++    g.add_leaf(n, x);
++    auto oracle = finite_reference_oracle(g.signature(), x, {{std::int64_t{0}, std::int64_t{3}}});
++    auto r = cegis(g, n, {}, oracle, {1, 100, 100});
++    if (r.search.status != SearchStatus::Found || r.search.term != x ||
++        r.counterexamples.size() != 1 || r.oracle_calls != 2) return 1;
++    auto unknown = cegis(g, n, {}, [](const Term&){return OracleAnswer{Verification::Unknown, {}};});
++    if (unknown.search.status != SearchStatus::Unknown || unknown.search.term) return 2;
++    if (cegis(g, n, {}, oracle, {1, 100, 100}, 1).search.status != SearchStatus::Limit) return 3;
++    try {
++        (void)cegis(g, n, {}, [](const Term&) {
++            return OracleAnswer{Verification::Counterexample, Example{{std::int64_t{0}}, std::int64_t{0}}};
++        });
++    } catch (const std::invalid_argument&) { return 0; }
++    return 4;
++}
+-- 
+2.56.1
+

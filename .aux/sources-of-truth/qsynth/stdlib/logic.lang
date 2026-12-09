@@ -1,0 +1,11 @@
+(library logic
+  (requires base)
+  (export and2 or2 xor2 nand2 nor2 implies iff choose2)
+  (form (and2 a b) (if a (bool b) 0))
+  (form (or2 a b) (if a 1 (bool b)))
+  (form (xor2 a b) (if a (not b) (bool b)))
+  (form (nand2 a b) (not (and2 a b)))
+  (form (nor2 a b) (not (or2 a b)))
+  (form (implies a b) (if a (bool b) 1))
+  (form (iff a b) (not (xor2 a b)))
+  (form (choose2 condition yes no) (if condition yes no)))

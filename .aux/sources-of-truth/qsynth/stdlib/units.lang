@@ -1,0 +1,13 @@
+(library units
+  (requires base)
+  (export percent8 celsius-to-fahrenheit fahrenheit-to-celsius scale8
+          meters-to-centimeters seconds-to-centiseconds)
+  (form (percent8 part whole) (div (mul part 100) whole))
+  (form (celsius-to-fahrenheit celsius)
+    (add (div (mul celsius 9) 5) 32))
+  (form (fahrenheit-to-celsius fahrenheit)
+    (div (mul (sub fahrenheit 32) 5) 9))
+  (form (scale8 value numerator denominator)
+    (div (mul value numerator) denominator))
+  (form (meters-to-centimeters meters) (mul meters 100))
+  (form (seconds-to-centiseconds seconds) (mul seconds 100)))

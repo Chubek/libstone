@@ -1,0 +1,2181 @@
+
+
+<!DOCTYPE html>
+
+<html lang="en-US">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=Edge">
+
+  <link rel="stylesheet" href="../../../assets/css/just-the-docs-default.css">
+
+  <link rel="stylesheet" href="../../../assets/css/just-the-docs-head-nav.css" id="jtd-head-nav-stylesheet">
+
+  <style id="jtd-nav-activation">
+  
+
+    .site-nav > ul.nav-list:first-child > li > a,
+    .site-nav > ul.nav-list:first-child > li > ul > li > a,
+    
+    .site-nav > ul.nav-list:first-child > li > ul > li > ul > li:not(:nth-child(7)) > a,
+    .site-nav > ul.nav-list:first-child > li > ul > li > ul > li > ul > li a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:not(:first-child) a,
+    .site-nav li.external a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:first-child > li:nth-child(5) > ul > li:nth-child(2) > ul > li:nth-child(7) > a {
+      font-weight: 600;
+      text-decoration: none;
+    }.site-nav > ul.nav-list:first-child > li:nth-child(5) > button svg,
+    .site-nav > ul.nav-list:first-child > li:nth-child(5) > ul > li:nth-child(2) > button svg,
+    .site-nav > ul.nav-list:first-child > li:nth-child(5) > ul > li:nth-child(2) > ul > li:nth-child(7) > button svg {
+      transform: rotate(-90deg);
+    }.site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(5) > ul.nav-list,
+    .site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(5) > ul.nav-list > li.nav-list-item:nth-child(2) > ul.nav-list,
+    .site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(5) > ul.nav-list > li.nav-list-item:nth-child(2) > ul.nav-list > li.nav-list-item:nth-child(7) > ul.nav-list {
+      display: block;
+    }
+  </style>
+
+  
+
+  
+    <script src="../../../assets/js/vendor/lunr.min.js"></script>
+  
+
+  <script src="../../../assets/js/just-the-docs.js"></script>
+
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  
+
+
+
+  <!-- Begin Jekyll SEO tag v2.9.1 -->
+<title>File Operations | Claricle PostScript Language Guide</title>
+<meta name="generator" content="Jekyll v4.4.1" />
+<meta property="og:title" content="File Operations" />
+<meta property="og:locale" content="en_US" />
+<meta name="description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<meta name="twitter:description" property="og:description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<link rel="canonical" href="index.html" />
+<meta property="og:url" content="https://www.claricle.org/postscript-guide/usage/advanced/file-operations/" />
+<meta property="og:site_name" content="Claricle PostScript Language Guide" />
+<meta property="og:type" content="website" />
+<meta name="twitter:card" content="summary" />
+<meta name="twitter:title" content="File Operations" />
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebPage","description":"Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples","headline":"File Operations","publisher":{"@type":"Organization","logo":{"@type":"ImageObject","url":"https://www.claricle.org/postscript-guide/assets/images/logo.svg"}},"url":"https://www.claricle.org/postscript-guide/usage/advanced/file-operations/"}</script>
+<!-- End Jekyll SEO tag -->
+
+
+  <!-- Favicon links for better browser support -->
+<link rel="icon" type="image/png" sizes="32x32" href="../../../assets/images/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="../../../assets/images/favicon-16x16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="../../../assets/images/apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="../../../assets/images/logo.svg">
+
+</head>
+
+<body>
+  <a class="skip-to-main" href="index.html#main-content">Skip to main content</a>
+  <svg xmlns="http://www.w3.org/2000/svg" class="d-none">
+  <symbol id="svg-link" viewBox="0 0 24 24">
+  <title>Link</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-link">
+    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+  </svg>
+</symbol>
+
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+  <title>Menu</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-menu">
+    <line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line>
+  </svg>
+</symbol>
+
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+  <title>Expand</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-chevron-right">
+    <polyline points="9 18 15 12 9 6"></polyline>
+  </svg>
+</symbol>
+
+  <!-- Feather. MIT License: https://github.com/feathericons/feather/blob/master/LICENSE -->
+<symbol id="svg-external-link" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-external-link">
+  <title id="svg-external-link-title">(external link)</title>
+  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line>
+</symbol>
+
+  
+    <symbol id="svg-doc" viewBox="0 0 24 24">
+  <title>Document</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-file">
+    <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline>
+  </svg>
+</symbol>
+
+    <symbol id="svg-search" viewBox="0 0 24 24">
+  <title>Search</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-search">
+    <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+  </svg>
+</symbol>
+
+  
+  
+    <!-- Bootstrap Icons. MIT License: https://github.com/twbs/icons/blob/main/LICENSE.md -->
+<symbol id="svg-copy" viewBox="0 0 16 16">
+  <title>Copy</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard" viewBox="0 0 16 16">
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1h1a1 1 0 0 1 1 1V14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1h1v-1z"/>
+    <path d="M9.5 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3zm-3-1A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3z"/>
+  </svg>
+</symbol>
+<symbol id="svg-copied" viewBox="0 0 16 16">
+  <title>Copied</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard-check-fill" viewBox="0 0 16 16">
+    <path d="M6.5 0A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3Zm3 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3Z"/>
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1A2.5 2.5 0 0 1 9.5 5h-3A2.5 2.5 0 0 1 4 2.5v-1Zm6.854 7.354-3 3a.5.5 0 0 1-.708 0l-1.5-1.5a.5.5 0 0 1 .708-.708L7.5 10.793l2.646-2.647a.5.5 0 0 1 .708.708Z"/>
+  </svg>
+</symbol>
+
+  
+</svg>
+
+  
+    <header class="side-bar">
+  <div class="site-header">
+    <a href="../../../index.html" class="site-title lh-tight">
+  <div class="site-logo" role="img" aria-label="Claricle PostScript Language Guide"></div>
+
+</a>
+    <button id="menu-button" class="site-button btn-reset" aria-label="Menu" aria-expanded="false">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-menu"></use></svg>
+    </button>
+  </div>
+
+  <nav aria-label="Main" id="site-nav" class="site-nav">
+  
+  
+    <ul class="nav-list"><li class="nav-list-item"><a href="../../../index.html" class="nav-list-link">Home</a></li><li class="nav-list-item"><a href="../../../introduction/index.html" class="nav-list-link">Introduction</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Language Syntax submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../syntax/index.html" class="nav-list-link">Language Syntax</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../syntax/objects/index.html" class="nav-list-link">Objects</a></li><li class="nav-list-item"><a href="../../../syntax/tokens/index.html" class="nav-list-link">Tokens</a></li><li class="nav-list-item"><a href="../../../syntax/operators/index.html" class="nav-list-link">Operators</a></li><li class="nav-list-item"><a href="../../../syntax/procedures/index.html" class="nav-list-link">Procedures</a></li><li class="nav-list-item"><a href="../../../syntax/arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../../../syntax/dictionaries/index.html" class="nav-list-link">Dictionaries</a></li><li class="nav-list-item"><a href="../../../syntax/strings/index.html" class="nav-list-link">Strings</a></li><li class="nav-list-item"><a href="../../../syntax/data-types/index.html" class="nav-list-link">Data Types</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="PostScript Levels submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../levels/index.html" class="nav-list-link">PostScript Levels</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../levels/level-1/index.html" class="nav-list-link">PostScript Level 1</a></li><li class="nav-list-item"><a href="../../../levels/level-2/index.html" class="nav-list-link">PostScript Level 2</a></li><li class="nav-list-item"><a href="../../../levels/level-3/index.html" class="nav-list-link">PostScript Level 3</a></li><li class="nav-list-item"><a href="../../../levels/comparison/index.html" class="nav-list-link">Version Comparison</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Usage Guides submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../index.html" class="nav-list-link">Usage Guides</a><ul class="nav-list"><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Basic Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../basic/index.html" class="nav-list-link">Basic Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../../basic/stack-operations/index.html" class="nav-list-link">Stack Operations</a></li><li class="nav-list-item"><a href="../../basic/coordinate-systems/index.html" class="nav-list-link">Coordinate Systems</a></li><li class="nav-list-item"><a href="../../basic/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../basic/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../basic/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../basic/arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../../basic/composite-objects/index.html" class="nav-list-link">Composite Objects</a></li><li class="nav-list-item"><a href="../../basic/procedures/index.html" class="nav-list-link">Procedures</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Advanced Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../index.html" class="nav-list-link">Advanced Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../fonts-text/index.html" class="nav-list-link">Fonts and Text</a></li><li class="nav-list-item"><a href="../color-spaces/index.html" class="nav-list-link">Color Spaces</a></li><li class="nav-list-item"><a href="../patterns/index.html" class="nav-list-link">Patterns</a></li><li class="nav-list-item"><a href="../forms/index.html" class="nav-list-link">Forms</a></li><li class="nav-list-item"><a href="../images/index.html" class="nav-list-link">Images</a></li><li class="nav-list-item"><a href="../device-control/index.html" class="nav-list-link">Device Control</a></li><li class="nav-list-item"><a href="index.html" class="nav-list-link">File Operations</a></li><li class="nav-list-item"><a href="../error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><a href="../../debugging/index.html" class="nav-list-link">Debugging</a></li><li class="nav-list-item"><a href="../../error-handling/index.html" class="nav-list-link">Error Handling</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Commands submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../commands/index.html" class="nav-list-link">Commands</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../commands/stack-manipulation/index.html" class="nav-list-link">Stack Manipulation</a></li><li class="nav-list-item"><a href="../../../commands/arithmetic-math/index.html" class="nav-list-link">Arithmetic and Math</a></li><li class="nav-list-item"><a href="../../../commands/array-string/index.html" class="nav-list-link">Array and String Operations</a></li><li class="nav-list-item"><a href="../../../commands/dictionary/index.html" class="nav-list-link">Dictionary Operations</a></li><li class="nav-list-item"><a href="../../../commands/relational-boolean/index.html" class="nav-list-link">Relational and Boolean</a></li><li class="nav-list-item"><a href="../../../commands/control-flow/index.html" class="nav-list-link">Control Flow</a></li><li class="nav-list-item"><a href="../../../commands/vm/index.html" class="nav-list-link">Virtual Memory</a></li><li class="nav-list-item"><a href="../../../commands/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../../commands/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../../commands/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../../commands/font-text/index.html" class="nav-list-link">Font and Text</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Command Reference submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../commands/references/index.html" class="nav-list-link">Command Reference</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../commands/references/add/index.html" class="nav-list-link">add</a></li><li class="nav-list-item"><a href="../../../commands/references/array/index.html" class="nav-list-link">array</a></li><li class="nav-list-item"><a href="../../../commands/references/dict/index.html" class="nav-list-link">dict</a></li><li class="nav-list-item"><a href="../../../commands/references/eq/index.html" class="nav-list-link">eq</a></li><li class="nav-list-item"><a href="../../../commands/references/fill/index.html" class="nav-list-link">fill</a></li><li class="nav-list-item"><a href="../../../commands/references/findfont/index.html" class="nav-list-link">findfont</a></li><li class="nav-list-item"><a href="../../../commands/references/gsave/index.html" class="nav-list-link">gsave</a></li><li class="nav-list-item"><a href="../../../commands/references/if/index.html" class="nav-list-link">if</a></li><li class="nav-list-item"><a href="../../../commands/references/moveto/index.html" class="nav-list-link">moveto</a></li><li class="nav-list-item"><a href="../../../commands/references/pop/index.html" class="nav-list-link">pop</a></li><li class="nav-list-item"><a href="../../../commands/references/showpage/index.html" class="nav-list-link">showpage</a></li><li class="nav-list-item"><a href="../../../commands/references/translate/index.html" class="nav-list-link">translate</a></li><li class="nav-list-item"><a href="../../../commands/references/begin/index.html" class="nav-list-link">begin</a></li><li class="nav-list-item"><a href="../../../commands/references/brackets/index.html" class="nav-list-link">`[` ... `]` (Array Brackets)</a></li><li class="nav-list-item"><a href="../../../commands/references/copypage/index.html" class="nav-list-link">copypage</a></li><li class="nav-list-item"><a href="../../../commands/references/eofill/index.html" class="nav-list-link">eofill</a></li><li class="nav-list-item"><a href="../../../commands/references/exch/index.html" class="nav-list-link">exch</a></li><li class="nav-list-item"><a href="../../../commands/references/grestore/index.html" class="nav-list-link">grestore</a></li><li class="nav-list-item"><a href="../../../commands/references/ifelse/index.html" class="nav-list-link">ifelse</a></li><li class="nav-list-item"><a href="../../../commands/references/ne/index.html" class="nav-list-link">ne</a></li><li class="nav-list-item"><a href="../../../commands/references/rmoveto/index.html" class="nav-list-link">rmoveto</a></li><li class="nav-list-item"><a href="../../../commands/references/scale/index.html" class="nav-list-link">scale</a></li><li class="nav-list-item"><a href="../../../commands/references/scalefont/index.html" class="nav-list-link">scalefont</a></li><li class="nav-list-item"><a href="../../../commands/references/sethsbcolor/index.html" class="nav-list-link">sethsbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/sub/index.html" class="nav-list-link">sub</a></li><li class="nav-list-item"><a href="../../../commands/references/dup/index.html" class="nav-list-link">dup</a></li><li class="nav-list-item"><a href="../../../commands/references/end/index.html" class="nav-list-link">end</a></li><li class="nav-list-item"><a href="../../../commands/references/for/index.html" class="nav-list-link">for</a></li><li class="nav-list-item"><a href="../../../commands/references/ge/index.html" class="nav-list-link">ge</a></li><li class="nav-list-item"><a href="../../../commands/references/lineto/index.html" class="nav-list-link">lineto</a></li><li class="nav-list-item"><a href="../../../commands/references/makefont/index.html" class="nav-list-link">makefont</a></li><li class="nav-list-item"><a href="../../../commands/references/mul/index.html" class="nav-list-link">mul</a></li><li class="nav-list-item"><a href="../../../commands/references/nulldevice/index.html" class="nav-list-link">nulldevice</a></li><li class="nav-list-item"><a href="../../../commands/references/rotate/index.html" class="nav-list-link">rotate</a></li><li class="nav-list-item"><a href="../../../commands/references/setgray/index.html" class="nav-list-link">setgray</a></li><li class="nav-list-item"><a href="../../../commands/references/ufill/index.html" class="nav-list-link">ufill</a></li><li class="nav-list-item"><a href="../../../commands/references/aload/index.html" class="nav-list-link">aload</a></li><li class="nav-list-item"><a href="../../../commands/references/concat/index.html" class="nav-list-link">concat</a></li><li class="nav-list-item"><a href="../../../commands/references/copy/index.html" class="nav-list-link">copy</a></li><li class="nav-list-item"><a href="../../../commands/references/def/index.html" class="nav-list-link">def</a></li><li class="nav-list-item"><a href="../../../commands/references/div/index.html" class="nav-list-link">div</a></li><li class="nav-list-item"><a href="../../../commands/references/gt/index.html" class="nav-list-link">gt</a></li><li class="nav-list-item"><a href="../../../commands/references/repeat/index.html" class="nav-list-link">repeat</a></li><li class="nav-list-item"><a href="../../../commands/references/rlineto/index.html" class="nav-list-link">rlineto</a></li><li class="nav-list-item"><a href="../../../commands/references/setfont/index.html" class="nav-list-link">setfont</a></li><li class="nav-list-item"><a href="../../../commands/references/setlinewidth/index.html" class="nav-list-link">setlinewidth</a></li><li class="nav-list-item"><a href="../../../commands/references/ueofill/index.html" class="nav-list-link">ueofill</a></li><li class="nav-list-item"><a href="../../../commands/references/astore/index.html" class="nav-list-link">astore</a></li><li class="nav-list-item"><a href="../../../commands/references/currentfont/index.html" class="nav-list-link">currentfont</a></li><li class="nav-list-item"><a href="../../../commands/references/curveto/index.html" class="nav-list-link">curveto</a></li><li class="nav-list-item"><a href="../../../commands/references/idiv/index.html" class="nav-list-link">idiv</a></li><li class="nav-list-item"><a href="../../../commands/references/le/index.html" class="nav-list-link">le</a></li><li class="nav-list-item"><a href="../../../commands/references/load/index.html" class="nav-list-link">load</a></li><li class="nav-list-item"><a href="../../../commands/references/loop/index.html" class="nav-list-link">loop</a></li><li class="nav-list-item"><a href="../../../commands/references/matrix/index.html" class="nav-list-link">matrix</a></li><li class="nav-list-item"><a href="../../../commands/references/psindex/index.html" class="nav-list-link">index</a></li><li class="nav-list-item"><a href="../../../commands/references/setrgbcolor/index.html" class="nav-list-link">setrgbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/stroke/index.html" class="nav-list-link">stroke</a></li><li class="nav-list-item"><a href="../../../commands/references/definefont/index.html" class="nav-list-link">definefont</a></li><li class="nav-list-item"><a href="../../../commands/references/exit/index.html" class="nav-list-link">exit</a></li><li class="nav-list-item"><a href="../../../commands/references/get/index.html" class="nav-list-link">get</a></li><li class="nav-list-item"><a href="../../../commands/references/identmatrix/index.html" class="nav-list-link">identmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/lt/index.html" class="nav-list-link">lt</a></li><li class="nav-list-item"><a href="../../../commands/references/mod/index.html" class="nav-list-link">mod</a></li><li class="nav-list-item"><a href="../../../commands/references/rcurveto/index.html" class="nav-list-link">rcurveto</a></li><li class="nav-list-item"><a href="../../../commands/references/roll/index.html" class="nav-list-link">roll</a></li><li class="nav-list-item"><a href="../../../commands/references/setlinecap/index.html" class="nav-list-link">setlinecap</a></li><li class="nav-list-item"><a href="../../../commands/references/store/index.html" class="nav-list-link">store</a></li><li class="nav-list-item"><a href="../../../commands/references/strokepath/index.html" class="nav-list-link">strokepath</a></li><li class="nav-list-item"><a href="../../../commands/references/abs/index.html" class="nav-list-link">abs</a></li><li class="nav-list-item"><a href="../../../commands/references/and/index.html" class="nav-list-link">and</a></li><li class="nav-list-item"><a href="../../../commands/references/arc/index.html" class="nav-list-link">arc</a></li><li class="nav-list-item"><a href="../../../commands/references/count/index.html" class="nav-list-link">count</a></li><li class="nav-list-item"><a href="../../../commands/references/defaultmatrix/index.html" class="nav-list-link">defaultmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/known/index.html" class="nav-list-link">known</a></li><li class="nav-list-item"><a href="../../../commands/references/put/index.html" class="nav-list-link">put</a></li><li class="nav-list-item"><a href="../../../commands/references/setlinejoin/index.html" class="nav-list-link">setlinejoin</a></li><li class="nav-list-item"><a href="../../../commands/references/stop/index.html" class="nav-list-link">stop</a></li><li class="nav-list-item"><a href="../../../commands/references/undefinefont/index.html" class="nav-list-link">undefinefont</a></li><li class="nav-list-item"><a href="../../../commands/references/ustroke/index.html" class="nav-list-link">ustroke</a></li><li class="nav-list-item"><a href="../../../commands/references/arcn/index.html" class="nav-list-link">arcn</a></li><li class="nav-list-item"><a href="../../../commands/references/clear/index.html" class="nav-list-link">clear</a></li><li class="nav-list-item"><a href="../../../commands/references/currentmatrix/index.html" class="nav-list-link">currentmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/length/index.html" class="nav-list-link">length</a></li><li class="nav-list-item"><a href="../../../commands/references/neg/index.html" class="nav-list-link">neg</a></li><li class="nav-list-item"><a href="../../../commands/references/or/index.html" class="nav-list-link">or</a></li><li class="nav-list-item"><a href="../../../commands/references/setcmykcolor/index.html" class="nav-list-link">setcmykcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/show/index.html" class="nav-list-link">show</a></li><li class="nav-list-item"><a href="../../../commands/references/stopped/index.html" class="nav-list-link">stopped</a></li><li class="nav-list-item"><a href="../../../commands/references/ustrokepath/index.html" class="nav-list-link">ustrokepath</a></li><li class="nav-list-item"><a href="../../../commands/references/where/index.html" class="nav-list-link">where</a></li><li class="nav-list-item"><a href="../../../commands/references/arct/index.html" class="nav-list-link">arct</a></li><li class="nav-list-item"><a href="../../../commands/references/ashow/index.html" class="nav-list-link">ashow</a></li><li class="nav-list-item"><a href="../../../commands/references/ceiling/index.html" class="nav-list-link">ceiling</a></li><li class="nav-list-item"><a href="../../../commands/references/clip/index.html" class="nav-list-link">clip</a></li><li class="nav-list-item"><a href="../../../commands/references/getinterval/index.html" class="nav-list-link">getinterval</a></li><li class="nav-list-item"><a href="../../../commands/references/grestoreall/index.html" class="nav-list-link">grestoreall</a></li><li class="nav-list-item"><a href="../../../commands/references/mark/index.html" class="nav-list-link">mark</a></li><li class="nav-list-item"><a href="../../../commands/references/quit/index.html" class="nav-list-link">quit</a></li><li class="nav-list-item"><a href="../../../commands/references/setmatrix/index.html" class="nav-list-link">setmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/undef/index.html" class="nav-list-link">undef</a></li><li class="nav-list-item"><a href="../../../commands/references/xor/index.html" class="nav-list-link">xor</a></li><li class="nav-list-item"><a href="../../../commands/references/arcto/index.html" class="nav-list-link">arcto</a></li><li class="nav-list-item"><a href="../../../commands/references/cleartomark/index.html" class="nav-list-link">cleartomark</a></li><li class="nav-list-item"><a href="../../../commands/references/currentdict/index.html" class="nav-list-link">currentdict</a></li><li class="nav-list-item"><a href="../../../commands/references/eoclip/index.html" class="nav-list-link">eoclip</a></li><li class="nav-list-item"><a href="../../../commands/references/exec/index.html" class="nav-list-link">exec</a></li><li class="nav-list-item"><a href="../../../commands/references/floor/index.html" class="nav-list-link">floor</a></li><li class="nav-list-item"><a href="../../../commands/references/gstate/index.html" class="nav-list-link">gstate</a></li><li class="nav-list-item"><a href="../../../commands/references/initmatrix/index.html" class="nav-list-link">initmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/not/index.html" class="nav-list-link">not</a></li><li class="nav-list-item"><a href="../../../commands/references/putinterval/index.html" class="nav-list-link">putinterval</a></li><li class="nav-list-item"><a href="../../../commands/references/widthshow/index.html" class="nav-list-link">widthshow</a></li><li class="nav-list-item"><a href="../../../commands/references/awidthshow/index.html" class="nav-list-link">awidthshow</a></li><li class="nav-list-item"><a href="../../../commands/references/clippath/index.html" class="nav-list-link">clippath</a></li><li class="nav-list-item"><a href="../../../commands/references/closepath/index.html" class="nav-list-link">closepath</a></li><li class="nav-list-item"><a href="../../../commands/references/concatmatrix/index.html" class="nav-list-link">concatmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/countdictstack/index.html" class="nav-list-link">countdictstack</a></li><li class="nav-list-item"><a href="../../../commands/references/counttomark/index.html" class="nav-list-link">counttomark</a></li><li class="nav-list-item"><a href="../../../commands/references/forall/index.html" class="nav-list-link">forall</a></li><li class="nav-list-item"><a href="../../../commands/references/round/index.html" class="nav-list-link">round</a></li><li class="nav-list-item"><a href="../../../commands/references/setgstate/index.html" class="nav-list-link">setgstate</a></li><li class="nav-list-item"><a href="../../../commands/references/true/index.html" class="nav-list-link">true</a></li><li class="nav-list-item"><a href="../../../commands/references/currentgstate/index.html" class="nav-list-link">currentgstate</a></li><li class="nav-list-item"><a href="../../../commands/references/dictstack/index.html" class="nav-list-link">dictstack</a></li><li class="nav-list-item"><a href="../../../commands/references/false/index.html" class="nav-list-link">false</a></li><li class="nav-list-item"><a href="../../../commands/references/invertmatrix/index.html" class="nav-list-link">invertmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/kshow/index.html" class="nav-list-link">kshow</a></li><li class="nav-list-item"><a href="../../../commands/references/newpath/index.html" class="nav-list-link">newpath</a></li><li class="nav-list-item"><a href="../../../commands/references/packedarray/index.html" class="nav-list-link">packedarray</a></li><li class="nav-list-item"><a href="../../../commands/references/rectfill/index.html" class="nav-list-link">rectfill</a></li><li class="nav-list-item"><a href="../../../commands/references/truncate/index.html" class="nav-list-link">truncate</a></li><li class="nav-list-item"><a href="../../../commands/references/cshow/index.html" class="nav-list-link">cshow</a></li><li class="nav-list-item"><a href="../../../commands/references/currentpoint/index.html" class="nav-list-link">currentpoint</a></li><li class="nav-list-item"><a href="../../../commands/references/maxlength/index.html" class="nav-list-link">maxlength</a></li><li class="nav-list-item"><a href="../../../commands/references/rectstroke/index.html" class="nav-list-link">rectstroke</a></li><li class="nav-list-item"><a href="../../../commands/references/setdash/index.html" class="nav-list-link">setdash</a></li><li class="nav-list-item"><a href="../../../commands/references/sqrt/index.html" class="nav-list-link">sqrt</a></li><li class="nav-list-item"><a href="../../../commands/references/string/index.html" class="nav-list-link">string</a></li><li class="nav-list-item"><a href="../../../commands/references/transform/index.html" class="nav-list-link">transform</a></li><li class="nav-list-item"><a href="../../../commands/references/anchorsearch/index.html" class="nav-list-link">anchorsearch</a></li><li class="nav-list-item"><a href="../../../commands/references/currentdash/index.html" class="nav-list-link">currentdash</a></li><li class="nav-list-item"><a href="../../../commands/references/exp/index.html" class="nav-list-link">exp</a></li><li class="nav-list-item"><a href="../../../commands/references/itransform/index.html" class="nav-list-link">itransform</a></li><li class="nav-list-item"><a href="../../../commands/references/rectclip/index.html" class="nav-list-link">rectclip</a></li><li class="nav-list-item"><a href="../../../commands/references/stringwidth/index.html" class="nav-list-link">stringwidth</a></li><li class="nav-list-item"><a href="../../../commands/references/xyshow/index.html" class="nav-list-link">xyshow</a></li><li class="nav-list-item"><a href="../../../commands/references/charpath/index.html" class="nav-list-link">charpath</a></li><li class="nav-list-item"><a href="../../../commands/references/dtransform/index.html" class="nav-list-link">dtransform</a></li><li class="nav-list-item"><a href="../../../commands/references/ln/index.html" class="nav-list-link">ln</a></li><li class="nav-list-item"><a href="../../../commands/references/search/index.html" class="nav-list-link">search</a></li><li class="nav-list-item"><a href="../../../commands/references/setmiterlimit/index.html" class="nav-list-link">setmiterlimit</a></li><li class="nav-list-item"><a href="../../../commands/references/currentlinewidth/index.html" class="nav-list-link">currentlinewidth</a></li><li class="nav-list-item"><a href="../../../commands/references/idtransform/index.html" class="nav-list-link">idtransform</a></li><li class="nav-list-item"><a href="../../../commands/references/log/index.html" class="nav-list-link">log</a></li><li class="nav-list-item"><a href="../../../commands/references/token/index.html" class="nav-list-link">token</a></li><li class="nav-list-item"><a href="../../../commands/references/currentlinecap/index.html" class="nav-list-link">currentlinecap</a></li><li class="nav-list-item"><a href="../../../commands/references/cvs/index.html" class="nav-list-link">cvs</a></li><li class="nav-list-item"><a href="../../../commands/references/sin/index.html" class="nav-list-link">sin</a></li><li class="nav-list-item"><a href="../../../commands/references/cos/index.html" class="nav-list-link">cos</a></li><li class="nav-list-item"><a href="../../../commands/references/currentlinejoin/index.html" class="nav-list-link">currentlinejoin</a></li><li class="nav-list-item"><a href="../../../commands/references/cvn/index.html" class="nav-list-link">cvn</a></li><li class="nav-list-item"><a href="../../../commands/references/atan/index.html" class="nav-list-link">atan</a></li><li class="nav-list-item"><a href="../../../commands/references/currentmiterlimit/index.html" class="nav-list-link">currentmiterlimit</a></li><li class="nav-list-item"><a href="../../../commands/references/cvi/index.html" class="nav-list-link">cvi</a></li><li class="nav-list-item"><a href="../../../commands/references/bitshift/index.html" class="nav-list-link">bitshift</a></li><li class="nav-list-item"><a href="../../../commands/references/currentgray/index.html" class="nav-list-link">currentgray</a></li><li class="nav-list-item"><a href="../../../commands/references/cvr/index.html" class="nav-list-link">cvr</a></li><li class="nav-list-item"><a href="../../../commands/references/currentrgbcolor/index.html" class="nav-list-link">currentrgbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/cvlit/index.html" class="nav-list-link">cvlit</a></li><li class="nav-list-item"><a href="../../../commands/references/rand/index.html" class="nav-list-link">rand</a></li><li class="nav-list-item"><a href="../../../commands/references/currentcmykcolor/index.html" class="nav-list-link">currentcmykcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/cvx/index.html" class="nav-list-link">cvx</a></li><li class="nav-list-item"><a href="../../../commands/references/srand/index.html" class="nav-list-link">srand</a></li><li class="nav-list-item"><a href="../../../commands/references/currenthsbcolor/index.html" class="nav-list-link">currenthsbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/rrand/index.html" class="nav-list-link">rrand</a></li><li class="nav-list-item"><a href="../../../commands/references/type/index.html" class="nav-list-link">type</a></li><li class="nav-list-item"><a href="../../../commands/references/xcheck/index.html" class="nav-list-link">xcheck</a></li><li class="nav-list-item"><a href="../../../commands/references/rcheck/index.html" class="nav-list-link">rcheck</a></li><li class="nav-list-item"><a href="../../../commands/references/wcheck/index.html" class="nav-list-link">wcheck</a></li><li class="nav-list-item"><a href="../../../commands/references/currentglobal/index.html" class="nav-list-link">currentglobal</a></li><li class="nav-list-item"><a href="../../../commands/references/currentpagedevice/index.html" class="nav-list-link">currentpagedevice</a></li><li class="nav-list-item"><a href="../../../commands/references/filter/index.html" class="nav-list-link">filter</a></li><li class="nav-list-item"><a href="../../../commands/references/makepattern/index.html" class="nav-list-link">makepattern</a></li><li class="nav-list-item"><a href="../../../commands/references/setblackgeneration/index.html" class="nav-list-link">setblackgeneration</a></li><li class="nav-list-item"><a href="../../../commands/references/setcolor/index.html" class="nav-list-link">setcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/setcolorspace/index.html" class="nav-list-link">setcolorspace</a></li><li class="nav-list-item"><a href="../../../commands/references/setglobal/index.html" class="nav-list-link">setglobal</a></li><li class="nav-list-item"><a href="../../../commands/references/sethalftone/index.html" class="nav-list-link">sethalftone</a></li><li class="nav-list-item"><a href="../../../commands/references/setpacking/index.html" class="nav-list-link">setpacking</a></li><li class="nav-list-item"><a href="../../../commands/references/setpagedevice/index.html" class="nav-list-link">setpagedevice</a></li><li class="nav-list-item"><a href="../../../commands/references/setpattern/index.html" class="nav-list-link">setpattern</a></li><li class="nav-list-item"><a href="../../../commands/references/setsmoothness/index.html" class="nav-list-link">setsmoothness</a></li><li class="nav-list-item"><a href="../../../commands/references/setundercolorremoval/index.html" class="nav-list-link">setundercolorremoval</a></li><li class="nav-list-item"><a href="../../../commands/references/shfill/index.html" class="nav-list-link">shfill</a></li></ul></li><li class="nav-list-item"><a href="../../../commands/color/index.html" class="nav-list-link">Color</a></li><li class="nav-list-item"><a href="../../../commands/transformations/index.html" class="nav-list-link">Coordinate Transformations</a></li><li class="nav-list-item"><a href="../../../commands/device-output/index.html" class="nav-list-link">Device Output</a></li><li class="nav-list-item"><a href="../../../commands/error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../../../commands/file-io/index.html" class="nav-list-link">File Io</a></li><li class="nav-list-item"><a href="../../../commands/image/index.html" class="nav-list-link">Image</a></li><li class="nav-list-item"><a href="../../../commands/resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Practical Examples submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../examples/index.html" class="nav-list-link">Practical Examples</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../examples/hello-world/index.html" class="nav-list-link">Hello World</a></li><li class="nav-list-item"><a href="../../../examples/drawing-shapes/index.html" class="nav-list-link">Drawing Shapes</a></li><li class="nav-list-item"><a href="../../../examples/text-layout/index.html" class="nav-list-link">Text Layout</a></li><li class="nav-list-item"><a href="../../../examples/color-gradients/index.html" class="nav-list-link">Color Gradients</a></li><li class="nav-list-item"><a href="../../../examples/image-manipulation/index.html" class="nav-list-link">Image Manipulation</a></li><li class="nav-list-item"><a href="../../../examples/pdf-generation/index.html" class="nav-list-link">PDF Generation</a></li></ul></li><li class="nav-list-item"><a href="../../../glossary/index.html" class="nav-list-link">Glossary</a></li></ul>
+  
+</nav>
+
+
+<div class="d-md-block d-none site-footer">
+  
+  
+    This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+  
+  </div>
+</header>
+
+  
+  <div class="main" id="top">
+    <div id="main-header" class="main-header">
+  
+    
+
+<div class="search" role="search">
+  <div class="search-input-wrap">
+    <input type="text" id="search-input" class="search-input" tabindex="0" placeholder="Search Claricle PostScript Language Guide" autocomplete="off">
+    <label for="search-input" class="search-label">
+      <span class="sr-only">Search Claricle PostScript Language Guide</span>
+      <svg viewBox="0 0 24 24" class="search-icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+    </label>
+  </div>
+  <div id="search-results" class="search-results"></div>
+</div>
+
+  
+  
+  
+    <nav aria-label="Auxiliary" class="aux-nav">
+  <ul class="aux-nav-list">
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Source
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide/issues" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Report Issues
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://www.adobe.com/jp/print/postscript/pdfs/PLRM.pdf" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Adobe PostScript Language Reference Manual
+        </a>
+      </li>
+    
+  </ul>
+</nav>
+
+  
+</div>
+
+    <div class="main-content-wrap">
+      <nav aria-label="Breadcrumb" class="breadcrumb-nav">
+  <ol class="breadcrumb-nav-list">
+    <li class="breadcrumb-nav-list-item"><a href="../../index.html">Usage Guides</a></li>
+    <li class="breadcrumb-nav-list-item"><a href="../index.html">Advanced Usage</a></li>
+    <li class="breadcrumb-nav-list-item"><span>File Operations</span></li>
+  </ol>
+</nav>
+
+
+      <div id="main-content" class="main-content">
+        <main>
+          
+            <div id="toc" class="toc">
+<div id="toctitle">Table of Contents</div>
+<ul class="sectlevel1">
+<li><a href="index.html#file-operations">1. File Operations</a>
+<ul class="sectlevel2">
+<li><a href="index.html#overview">1.1. Overview</a></li>
+<li><a href="index.html#file-basics">1.2. File Basics</a>
+<ul class="sectlevel3">
+<li><a href="index.html#opening-files">1.2.1. Opening Files</a></li>
+<li><a href="index.html#closing-files">1.2.2. Closing Files</a></li>
+<li><a href="index.html#file-status">1.2.3. File Status</a></li>
+</ul>
+</li>
+<li><a href="index.html#reading-from-files">1.3. Reading from Files</a>
+<ul class="sectlevel3">
+<li><a href="index.html#reading-strings">1.3.1. Reading Strings</a></li>
+<li><a href="index.html#reading-lines">1.3.2. Reading Lines</a></li>
+<li><a href="index.html#reading-tokens">1.3.3. Reading Tokens</a></li>
+<li><a href="index.html#reading-binary-data">1.3.4. Reading Binary Data</a></li>
+</ul>
+</li>
+<li><a href="index.html#writing-to-files">1.4. Writing to Files</a>
+<ul class="sectlevel3">
+<li><a href="index.html#writing-strings">1.4.1. Writing Strings</a></li>
+<li><a href="index.html#writing-lines">1.4.2. Writing Lines</a></li>
+<li><a href="index.html#writing-formatted-data">1.4.3. Writing Formatted Data</a></li>
+<li><a href="index.html#print-to-file">1.4.4. Print to File</a></li>
+</ul>
+</li>
+<li><a href="index.html#standard-io">1.5. Standard I/O</a>
+<ul class="sectlevel3">
+<li><a href="index.html#standard-input">1.5.1. Standard Input</a></li>
+<li><a href="index.html#standard-output">1.5.2. Standard Output</a></li>
+<li><a href="index.html#standard-error">1.5.3. Standard Error</a></li>
+</ul>
+</li>
+<li><a href="index.html#file-filters">1.6. File Filters</a>
+<ul class="sectlevel3">
+<li><a href="index.html#ascii85-encoding">1.6.1. ASCII85 Encoding</a></li>
+<li><a href="index.html#hexadecimal-encoding">1.6.2. Hexadecimal Encoding</a></li>
+<li><a href="index.html#run-length-encoding">1.6.3. Run-Length Encoding</a></li>
+<li><a href="index.html#lzw-compression">1.6.4. LZW Compression</a></li>
+</ul>
+</li>
+<li><a href="index.html#temporary-files">1.7. Temporary Files</a>
+<ul class="sectlevel3">
+<li><a href="index.html#creating-temp-files">1.7.1. Creating Temp Files</a></li>
+<li><a href="index.html#string-streams">1.7.2. String Streams</a></li>
+</ul>
+</li>
+<li><a href="index.html#file-positioning">1.8. File Positioning</a>
+<ul class="sectlevel3">
+<li><a href="index.html#file-position">1.8.1. File Position</a></li>
+<li><a href="index.html#setting-position">1.8.2. Setting Position</a></li>
+<li><a href="index.html#rewinding-files">1.8.3. Rewinding Files</a></li>
+</ul>
+</li>
+<li><a href="index.html#loading-external-code">1.9. Loading External Code</a>
+<ul class="sectlevel3">
+<li><a href="index.html#running-external-scripts">1.9.1. Running External Scripts</a></li>
+<li><a href="index.html#including-libraries">1.9.2. Including Libraries</a></li>
+<li><a href="index.html#resource-files">1.9.3. Resource Files</a></li>
+</ul>
+</li>
+<li><a href="index.html#data-files">1.10. Data Files</a>
+<ul class="sectlevel3">
+<li><a href="index.html#csv-file-reading">1.10.1. CSV File Reading</a></li>
+<li><a href="index.html#configuration-files">1.10.2. Configuration Files</a></li>
+<li><a href="index.html#json-like-data">1.10.3. JSON-like Data</a></li>
+</ul>
+</li>
+<li><a href="index.html#file-management">1.11. File Management</a>
+<ul class="sectlevel3">
+<li><a href="index.html#file-existence-check">1.11.1. File Existence Check</a></li>
+<li><a href="index.html#file-copy">1.11.2. File Copy</a></li>
+<li><a href="index.html#file-append">1.11.3. File Append</a></li>
+</ul>
+</li>
+<li><a href="index.html#binary-file-operations">1.12. Binary File Operations</a>
+<ul class="sectlevel3">
+<li><a href="index.html#writing-binary-data">1.12.1. Writing Binary Data</a></li>
+<li><a href="index.html#reading-binary-data-2">1.12.2. Reading Binary Data</a></li>
+</ul>
+</li>
+<li><a href="index.html#practical-examples">1.13. Practical Examples</a>
+<ul class="sectlevel3">
+<li><a href="index.html#example-1-log-file-writer">1.13.1. Example 1: Log File Writer</a></li>
+<li><a href="index.html#example-2-data-exporter">1.13.2. Example 2: Data Exporter</a></li>
+<li><a href="index.html#example-3-template-processor">1.13.3. Example 3: Template Processor</a></li>
+<li><a href="index.html#example-4-batch-file-processor">1.13.4. Example 4: Batch File Processor</a></li>
+</ul>
+</li>
+<li><a href="index.html#error-handling">1.14. Error Handling</a>
+<ul class="sectlevel3">
+<li><a href="index.html#safe-file-operations">1.14.1. Safe File Operations</a></li>
+<li><a href="index.html#file-operation-with-cleanup">1.14.2. File Operation with Cleanup</a></li>
+</ul>
+</li>
+<li><a href="index.html#performance-tips">1.15. Performance Tips</a>
+<ul class="sectlevel3">
+<li><a href="index.html#buffer-size">1.15.1. Buffer Size</a></li>
+<li><a href="index.html#batch-writes">1.15.2. Batch Writes</a></li>
+<li><a href="index.html#close-files-promptly">1.15.3. Close Files Promptly</a></li>
+</ul>
+</li>
+<li><a href="index.html#best-practices">1.16. Best Practices</a>
+<ul class="sectlevel3">
+<li><a href="index.html#always-close-files">1.16.1. Always Close Files</a></li>
+<li><a href="index.html#check-file-operations">1.16.2. Check File Operations</a></li>
+<li><a href="index.html#use-appropriate-access-modes">1.16.3. Use Appropriate Access Modes</a></li>
+</ul>
+</li>
+<li><a href="index.html#common-pitfalls">1.17. Common Pitfalls</a>
+<ul class="sectlevel3">
+<li><a href="index.html#not-closing-files">1.17.1. Not Closing Files</a></li>
+<li><a href="index.html#wrong-string-size">1.17.2. Wrong String Size</a></li>
+<li><a href="index.html#forgetting-eof-check">1.17.3. Forgetting EOF Check</a></li>
+</ul>
+</li>
+<li><a href="index.html#see-also">1.18. See Also</a></li>
+</ul>
+</li>
+</ul>
+</div>
+<div class="sect1">
+<h2 id="file-operations">
+  
+  
+    <a href="index.html#file-operations" class="anchor-heading" aria-labelledby="file-operations"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#file-operations"></a>1. File Operations
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="paragraph">
+<p>PostScript provides comprehensive file I/O capabilities for reading and writing data, managing resources, and creating modular programs. Understanding file operations is essential for advanced PostScript programming.</p>
+</div>
+<div class="sect2">
+<h3 id="overview">
+  
+  
+    <a href="index.html#overview" class="anchor-heading" aria-labelledby="overview"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#overview"></a>1.1. Overview
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>File operations in PostScript include:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>File access</strong> - Opening, reading, and writing files</p>
+</li>
+<li>
+<p><strong>Standard I/O</strong> - stdin, stdout, stderr</p>
+</li>
+<li>
+<p><strong>Filters</strong> - Data encoding/decoding</p>
+</li>
+<li>
+<p><strong>String operations</strong> - String-based I/O</p>
+</li>
+<li>
+<p><strong>Resource loading</strong> - External data and code</p>
+</li>
+<li>
+<p><strong>Temporary storage</strong> - Working with file buffers</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>PostScript treats files as streams of bytes that can be read, written, or both.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="file-basics">
+  
+  
+    <a href="index.html#file-basics" class="anchor-heading" aria-labelledby="file-basics"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#file-basics"></a>1.2. File Basics
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="opening-files">
+  
+  
+    <a href="index.html#opening-files" class="anchor-heading" aria-labelledby="opening-files"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#opening-files"></a>1.2.1. Opening Files
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% file: filename access file</span>
+<span class="c1">% access: (r)ead, (w)rite, (r+) read/write</span>
+
+<span class="c1">% Open for reading</span>
+<span class="s">(input.ps)</span> <span class="s">(r)</span> <span class="nf">file</span> <span class="nv">/inputFile</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+<span class="c1">% Open for writing</span>
+<span class="s">(output.dat)</span> <span class="s">(w)</span> <span class="nf">file</span> <span class="nv">/outputFile</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+<span class="c1">% Open for read/write</span>
+<span class="s">(data.tmp)</span> <span class="s">(r+)</span> <span class="nf">file</span> <span class="nv">/dataFile</span> <span class="nb">exch</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="closing-files">
+  
+  
+    <a href="index.html#closing-files" class="anchor-heading" aria-labelledby="closing-files"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#closing-files"></a>1.2.2. Closing Files
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% closefile: file closefile</span>
+
+<span class="nf">inputFile</span> <span class="nf">closefile</span>
+<span class="nf">outputFile</span> <span class="nf">closefile</span>
+<span class="nf">dataFile</span> <span class="err">closefile</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="file-status">
+  
+  
+    <a href="index.html#file-status" class="anchor-heading" aria-labelledby="file-status"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#file-status"></a>1.2.3. File Status
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% status: file status -&gt; boolean</span>
+
+<span class="nf">inputFile</span> <span class="nf">status</span> <span class="p">{</span>
+  <span class="s">(File is open)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="p">{</span>
+  <span class="s">(File is closed)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="err">ifelse</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="reading-from-files">
+  
+  
+    <a href="index.html#reading-from-files" class="anchor-heading" aria-labelledby="reading-from-files"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#reading-from-files"></a>1.3. Reading from Files
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="reading-strings">
+  
+  
+    <a href="index.html#reading-strings" class="anchor-heading" aria-labelledby="reading-strings"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#reading-strings"></a>1.3.1. Reading Strings
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% read: file read -&gt; int true | false</span>
+<span class="c1">% Reads one byte</span>
+
+<span class="s">(input.txt)</span> <span class="s">(r)</span> <span class="nf">file</span> <span class="nv">/f</span> <span class="nb">exch</span> <span class="nb">def</span>
+<span class="nf">f</span> <span class="nf">read</span> <span class="p">{</span>
+  <span class="nf">=</span>  <span class="c1">% Print the byte</span>
+<span class="p">}</span> <span class="p">{</span>
+  <span class="s">(End of file)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="kr">ifelse</span>
+<span class="nf">f</span> <span class="err">closefile</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="reading-lines">
+  
+  
+    <a href="index.html#reading-lines" class="anchor-heading" aria-labelledby="reading-lines"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#reading-lines"></a>1.3.2. Reading Lines
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% readline: file string readline -&gt; substring true | false</span>
+
+<span class="s">(input.txt)</span> <span class="s">(r)</span> <span class="nf">file</span> <span class="nv">/f</span> <span class="nb">exch</span> <span class="nb">def</span>
+<span class="mf">256</span> <span class="nf">string</span> <span class="nv">/buffer</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+<span class="c1">% Read one line</span>
+<span class="nf">f</span> <span class="nf">buffer</span> <span class="nf">readline</span> <span class="p">{</span>
+  <span class="c1">% Got a line</span>
+  <span class="nb">print</span>
+<span class="p">}</span> <span class="p">{</span>
+  <span class="s">(End of file)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="kr">ifelse</span>
+
+<span class="nf">f</span> <span class="err">closefile</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Reading all lines:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/readAllLines</span> <span class="p">{</span>  <span class="c1">% filename -&gt; -</span>
+  <span class="s">(r)</span> <span class="nf">file</span>
+  <span class="mf">256</span> <span class="nf">string</span>
+
+  <span class="p">{</span>
+    <span class="mf">2</span> <span class="nb">copy</span> <span class="nf">readline</span> <span class="kr">not</span> <span class="p">{</span> <span class="nb">exit</span> <span class="p">}</span> <span class="kr">if</span>
+    <span class="nb">print</span> <span class="s">(</span><span class="se">\n</span><span class="s">)</span> <span class="nb">print</span>
+  <span class="p">}</span> <span class="nb">loop</span>
+
+  <span class="nb">pop</span> <span class="nf">closefile</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="s">(myfile.txt)</span> <span class="err">readAllLines</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="reading-tokens">
+  
+  
+    <a href="index.html#reading-tokens" class="anchor-heading" aria-labelledby="reading-tokens"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#reading-tokens"></a>1.3.3. Reading Tokens
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% token: string token -&gt; post any true | false</span>
+<span class="c1">% token: file token -&gt; any true | false</span>
+
+<span class="s">(data.ps)</span> <span class="s">(r)</span> <span class="nf">file</span> <span class="nv">/f</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+<span class="c1">% Read PostScript tokens</span>
+<span class="nf">f</span> <span class="nf">token</span> <span class="p">{</span>
+  <span class="c1">% Got token</span>
+  <span class="nf">=</span>  <span class="c1">% Print it</span>
+
+  <span class="c1">% Read another</span>
+  <span class="nf">f</span> <span class="nf">token</span> <span class="p">{</span>
+    <span class="nf">=</span>
+  <span class="p">}</span> <span class="kr">if</span>
+<span class="p">}</span> <span class="kr">if</span>
+
+<span class="nf">f</span> <span class="err">closefile</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="reading-binary-data">
+  
+  
+    <a href="index.html#reading-binary-data" class="anchor-heading" aria-labelledby="reading-binary-data"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#reading-binary-data"></a>1.3.4. Reading Binary Data
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% readstring: file string readstring -&gt; substring boolean</span>
+
+<span class="s">(binary.dat)</span> <span class="s">(r)</span> <span class="nf">file</span> <span class="nv">/f</span> <span class="nb">exch</span> <span class="nb">def</span>
+<span class="mf">1024</span> <span class="nf">string</span> <span class="nv">/buffer</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+<span class="nf">f</span> <span class="nf">buffer</span> <span class="nf">readstring</span> <span class="p">{</span>
+  <span class="c1">% Read full buffer</span>
+  <span class="s">(Read )</span> <span class="nb">print</span> <span class="nb">dup</span> <span class="nb">length</span> <span class="nf">=</span>
+<span class="p">}</span> <span class="p">{</span>
+  <span class="c1">% Read partial (EOF)</span>
+  <span class="s">(Read )</span> <span class="nb">print</span> <span class="nb">dup</span> <span class="nb">length</span> <span class="nf">=</span> <span class="s">(bytes before EOF)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="kr">ifelse</span>
+
+<span class="nf">f</span> <span class="err">closefile</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="writing-to-files">
+  
+  
+    <a href="index.html#writing-to-files" class="anchor-heading" aria-labelledby="writing-to-files"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#writing-to-files"></a>1.4. Writing to Files
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="writing-strings">
+  
+  
+    <a href="index.html#writing-strings" class="anchor-heading" aria-labelledby="writing-strings"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#writing-strings"></a>1.4.1. Writing Strings
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% write: file int write</span>
+
+<span class="s">(output.txt)</span> <span class="s">(w)</span> <span class="nf">file</span> <span class="nv">/f</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+<span class="c1">% Write bytes</span>
+<span class="nf">f</span> <span class="mf">72</span> <span class="nf">write</span>  <span class="c1">% 'H'</span>
+<span class="nf">f</span> <span class="mf">105</span> <span class="nf">write</span> <span class="c1">% 'i'</span>
+<span class="nf">f</span> <span class="mf">10</span> <span class="nf">write</span>  <span class="c1">% newline</span>
+
+<span class="nf">f</span> <span class="err">closefile</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="writing-lines">
+  
+  
+    <a href="index.html#writing-lines" class="anchor-heading" aria-labelledby="writing-lines"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#writing-lines"></a>1.4.2. Writing Lines
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% writestring: file string writestring</span>
+
+<span class="s">(output.txt)</span> <span class="s">(w)</span> <span class="nf">file</span> <span class="nv">/f</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+<span class="nf">f</span> <span class="s">(Hello, World!)</span> <span class="nf">writestring</span>
+<span class="nf">f</span> <span class="s">(</span><span class="se">\n</span><span class="s">)</span> <span class="nf">writestring</span>
+<span class="nf">f</span> <span class="s">(Second line)</span> <span class="nf">writestring</span>
+<span class="nf">f</span> <span class="s">(</span><span class="se">\n</span><span class="s">)</span> <span class="nf">writestring</span>
+
+<span class="nf">f</span> <span class="err">closefile</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="writing-formatted-data">
+  
+  
+    <a href="index.html#writing-formatted-data" class="anchor-heading" aria-labelledby="writing-formatted-data"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#writing-formatted-data"></a>1.4.3. Writing Formatted Data
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/writeFormatted</span> <span class="p">{</span>  <span class="c1">% file values... count template -&gt; -</span>
+  <span class="mf">3</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/template</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/count</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/f</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="c1">% Write formatted output</span>
+    <span class="nf">count</span> <span class="p">{</span>
+      <span class="nf">template</span>
+      <span class="nb">exch</span> <span class="nf">=string</span> <span class="nb">cvs</span>
+      <span class="nf">concatstrings</span>
+      <span class="nf">f</span> <span class="nb">exch</span> <span class="nf">writestring</span>
+    <span class="p">}</span> <span class="nb">repeat</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="s">(output.txt)</span> <span class="s">(w)</span> <span class="nf">file</span> <span class="nv">/f</span> <span class="nb">exch</span> <span class="nb">def</span>
+<span class="nf">f</span> <span class="mf">42</span> <span class="mf">99</span> <span class="mf">2</span> <span class="s">(Value: %</span><span class="se">\n</span><span class="s">)</span> <span class="nf">writeFormatted</span>
+<span class="nf">f</span> <span class="err">closefile</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="print-to-file">
+  
+  
+    <a href="index.html#print-to-file" class="anchor-heading" aria-labelledby="print-to-file"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#print-to-file"></a>1.4.4. Print to File
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/printToFile</span> <span class="p">{</span>  <span class="c1">% filename string -&gt; -</span>
+  <span class="mf">2</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/str</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/fname</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nf">fname</span> <span class="s">(w)</span> <span class="nf">file</span>
+    <span class="nb">dup</span> <span class="nf">str</span> <span class="nf">writestring</span>
+    <span class="nf">closefile</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="s">(output.txt)</span> <span class="s">(Hello from PostScript!)</span> <span class="err">printToFile</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="standard-io">
+  
+  
+    <a href="index.html#standard-io" class="anchor-heading" aria-labelledby="standard-io"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#standard-io"></a>1.5. Standard I/O
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="standard-input">
+  
+  
+    <a href="index.html#standard-input" class="anchor-heading" aria-labelledby="standard-input"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#standard-input"></a>1.5.1. Standard Input
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Read from stdin</span>
+<span class="s">(%stdin)</span> <span class="s">(r)</span> <span class="nf">file</span> <span class="nv">/stdin</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+<span class="nf">stdin</span> <span class="mf">256</span> <span class="nf">string</span> <span class="nf">readline</span> <span class="p">{</span>
+  <span class="s">(You entered: )</span> <span class="nb">print</span>
+  <span class="nb">print</span>
+<span class="p">}</span> <span class="kr">if</span>
+
+<span class="nf">stdin</span> <span class="err">closefile</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="standard-output">
+  
+  
+    <a href="index.html#standard-output" class="anchor-heading" aria-labelledby="standard-output"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#standard-output"></a>1.5.2. Standard Output
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Write to stdout</span>
+<span class="s">(%stdout)</span> <span class="s">(w)</span> <span class="nf">file</span> <span class="nv">/stdout</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+<span class="nf">stdout</span> <span class="s">(Output to stdout</span><span class="se">\n</span><span class="s">)</span> <span class="nf">writestring</span>
+<span class="nf">stdout</span> <span class="nf">closefile</span>
+
+<span class="c1">% Or use print operator (writes to stdout)</span>
+<span class="s">(Hello, stdout!)</span> <span class="err">print</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="standard-error">
+  
+  
+    <a href="index.html#standard-error" class="anchor-heading" aria-labelledby="standard-error"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#standard-error"></a>1.5.3. Standard Error
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Write to stderr</span>
+<span class="s">(%stderr)</span> <span class="s">(w)</span> <span class="nf">file</span> <span class="nv">/stderr</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+<span class="nf">stderr</span> <span class="s">(Error message</span><span class="se">\n</span><span class="s">)</span> <span class="nf">writestring</span>
+<span class="nf">stderr</span> <span class="err">closefile</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="file-filters">
+  
+  
+    <a href="index.html#file-filters" class="anchor-heading" aria-labelledby="file-filters"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#file-filters"></a>1.6. File Filters
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="ascii85-encoding">
+  
+  
+    <a href="index.html#ascii85-encoding" class="anchor-heading" aria-labelledby="ascii85-encoding"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#ascii85-encoding"></a>1.6.1. ASCII85 Encoding
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Encode data to ASCII85</span>
+<span class="s">(output.a85)</span> <span class="s">(w)</span> <span class="nf">file</span>
+<span class="nv">/ASCII85Encode</span> <span class="nf">filter</span> <span class="nv">/encoded</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+<span class="nf">encoded</span> <span class="s">(Raw data to encode)</span> <span class="nf">writestring</span>
+<span class="nf">encoded</span> <span class="nf">closefile</span>
+
+<span class="c1">% Decode ASCII85</span>
+<span class="s">(input.a85)</span> <span class="s">(r)</span> <span class="nf">file</span>
+<span class="nv">/ASCII85Decode</span> <span class="nf">filter</span> <span class="nv">/decoded</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+<span class="mf">256</span> <span class="nf">string</span> <span class="nv">/buffer</span> <span class="nb">exch</span> <span class="nb">def</span>
+<span class="nf">decoded</span> <span class="nf">buffer</span> <span class="nf">readstring</span> <span class="nb">pop</span>
+<span class="nf">decoded</span> <span class="err">closefile</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="hexadecimal-encoding">
+  
+  
+    <a href="index.html#hexadecimal-encoding" class="anchor-heading" aria-labelledby="hexadecimal-encoding"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#hexadecimal-encoding"></a>1.6.2. Hexadecimal Encoding
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% ASCIIHexEncode filter</span>
+<span class="s">(output.hex)</span> <span class="s">(w)</span> <span class="nf">file</span>
+<span class="nv">/ASCIIHexEncode</span> <span class="nf">filter</span> <span class="nv">/hexFile</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+<span class="nf">hexFile</span> <span class="s">(Data)</span> <span class="nf">writestring</span>
+<span class="nf">hexFile</span> <span class="nf">closefile</span>
+
+<span class="c1">% ASCIIHexDecode filter</span>
+<span class="s">(input.hex)</span> <span class="s">(r)</span> <span class="nf">file</span>
+<span class="nv">/ASCIIHexDecode</span> <span class="nf">filter</span> <span class="nv">/hexIn</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+<span class="mf">256</span> <span class="nf">string</span> <span class="nf">hexIn</span> <span class="nb">exch</span> <span class="nf">readstring</span> <span class="nb">pop</span>
+<span class="nf">hexIn</span> <span class="err">closefile</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="run-length-encoding">
+  
+  
+    <a href="index.html#run-length-encoding" class="anchor-heading" aria-labelledby="run-length-encoding"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#run-length-encoding"></a>1.6.3. Run-Length Encoding
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% RunLengthEncode filter</span>
+<span class="s">(output.rle)</span> <span class="s">(w)</span> <span class="nf">file</span>
+<span class="nv">/RunLengthEncode</span> <span class="nf">filter</span> <span class="nv">/rleFile</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+<span class="nf">rleFile</span> <span class="s">(Repeated data...)</span> <span class="nf">writestring</span>
+<span class="nf">rleFile</span> <span class="nf">closefile</span>
+
+<span class="c1">% RunLengthDecode filter</span>
+<span class="s">(input.rle)</span> <span class="s">(r)</span> <span class="nf">file</span>
+<span class="nv">/RunLengthDecode</span> <span class="nf">filter</span> <span class="nv">/rleIn</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+<span class="mf">1024</span> <span class="nf">string</span> <span class="nf">rleIn</span> <span class="nb">exch</span> <span class="nf">readstring</span> <span class="nb">pop</span>
+<span class="nf">rleIn</span> <span class="err">closefile</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="lzw-compression">
+  
+  
+    <a href="index.html#lzw-compression" class="anchor-heading" aria-labelledby="lzw-compression"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#lzw-compression"></a>1.6.4. LZW Compression
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% LZWEncode filter</span>
+<span class="s">(output.lzw)</span> <span class="s">(w)</span> <span class="nf">file</span>
+<span class="nv">/LZWEncode</span> <span class="nf">filter</span> <span class="nv">/lzwFile</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+<span class="nf">lzwFile</span> <span class="s">(Compressed data)</span> <span class="nf">writestring</span>
+<span class="nf">lzwFile</span> <span class="nf">closefile</span>
+
+<span class="c1">% LZWDecode filter</span>
+<span class="s">(input.lzw)</span> <span class="s">(r)</span> <span class="nf">file</span>
+<span class="nv">/LZWDecode</span> <span class="nf">filter</span> <span class="nv">/lzwIn</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+<span class="mf">2048</span> <span class="nf">string</span> <span class="nf">lzwIn</span> <span class="nb">exch</span> <span class="nf">readstring</span> <span class="nb">pop</span>
+<span class="nf">lzwIn</span> <span class="err">closefile</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="temporary-files">
+  
+  
+    <a href="index.html#temporary-files" class="anchor-heading" aria-labelledby="temporary-files"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#temporary-files"></a>1.7. Temporary Files
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="creating-temp-files">
+  
+  
+    <a href="index.html#creating-temp-files" class="anchor-heading" aria-labelledby="creating-temp-files"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#creating-temp-files"></a>1.7.1. Creating Temp Files
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/createTempFile</span> <span class="p">{</span>  <span class="c1">% -&gt; file</span>
+  <span class="c1">% Generate temp filename</span>
+  <span class="nv">/tempName</span>
+    <span class="s">(%temp_)</span>
+    <span class="nb">rand</span> <span class="nf">=string</span> <span class="nb">cvs</span>
+    <span class="s">(.dat)</span>
+    <span class="mf">3</span> <span class="nf">string</span> <span class="nb">copy</span>
+    <span class="nf">concatstrings</span> <span class="nb">exch</span> <span class="nf">concatstrings</span>
+  <span class="nb">def</span>
+
+  <span class="nf">tempName</span> <span class="s">(w+)</span> <span class="nf">file</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="nf">createTempFile</span> <span class="nv">/temp</span> <span class="nb">exch</span> <span class="nb">def</span>
+<span class="nf">temp</span> <span class="s">(Temporary data)</span> <span class="nf">writestring</span>
+<span class="nf">temp</span> <span class="err">closefile</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="string-streams">
+  
+  
+    <a href="index.html#string-streams" class="anchor-heading" aria-labelledby="string-streams"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#string-streams"></a>1.7.2. String Streams
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Use string as file-like object</span>
+<span class="nv">/data</span> <span class="mf">1024</span> <span class="nf">string</span> <span class="nb">def</span>
+
+<span class="c1">% Write to string</span>
+<span class="nf">data</span> <span class="mf">0</span> <span class="s">(Hello)</span> <span class="nf">putinterval</span>
+
+<span class="c1">% Read from string</span>
+<span class="nf">data</span> <span class="mf">0</span> <span class="mf">5</span> <span class="nb">getinterval</span>
+<span class="c1">% Returns: (Hello)</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="file-positioning">
+  
+  
+    <a href="index.html#file-positioning" class="anchor-heading" aria-labelledby="file-positioning"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#file-positioning"></a>1.8. File Positioning
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="file-position">
+  
+  
+    <a href="index.html#file-position" class="anchor-heading" aria-labelledby="file-position"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#file-position"></a>1.8.1. File Position
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% fileposition: file -&gt; position</span>
+
+<span class="s">(data.txt)</span> <span class="s">(r)</span> <span class="nf">file</span> <span class="nv">/f</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+<span class="c1">% Get current position</span>
+<span class="nf">f</span> <span class="nf">fileposition</span> <span class="nf">=</span>  <span class="c1">% Prints current offset</span>
+
+<span class="c1">% Read some data</span>
+<span class="nf">f</span> <span class="mf">256</span> <span class="nf">string</span> <span class="nf">readline</span> <span class="nb">pop</span>
+
+<span class="c1">% Check new position</span>
+<span class="nf">f</span> <span class="nf">fileposition</span> <span class="nf">=</span>
+
+<span class="nf">f</span> <span class="err">closefile</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="setting-position">
+  
+  
+    <a href="index.html#setting-position" class="anchor-heading" aria-labelledby="setting-position"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#setting-position"></a>1.8.2. Setting Position
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% setfileposition: file position setfileposition</span>
+
+<span class="s">(data.txt)</span> <span class="s">(r+)</span> <span class="nf">file</span> <span class="nv">/f</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+<span class="c1">% Seek to position 100</span>
+<span class="nf">f</span> <span class="mf">100</span> <span class="nf">setfileposition</span>
+
+<span class="c1">% Read from that position</span>
+<span class="nf">f</span> <span class="mf">256</span> <span class="nf">string</span> <span class="nf">readline</span> <span class="nb">pop</span>
+
+<span class="nf">f</span> <span class="err">closefile</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="rewinding-files">
+  
+  
+    <a href="index.html#rewinding-files" class="anchor-heading" aria-labelledby="rewinding-files"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#rewinding-files"></a>1.8.3. Rewinding Files
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/rewindFile</span> <span class="p">{</span>  <span class="c1">% file -&gt; -</span>
+  <span class="mf">0</span> <span class="nf">setfileposition</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="nf">f</span> <span class="err">rewindFile</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="loading-external-code">
+  
+  
+    <a href="index.html#loading-external-code" class="anchor-heading" aria-labelledby="loading-external-code"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#loading-external-code"></a>1.9. Loading External Code
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="running-external-scripts">
+  
+  
+    <a href="index.html#running-external-scripts" class="anchor-heading" aria-labelledby="running-external-scripts"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#running-external-scripts"></a>1.9.1. Running External Scripts
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% run: filename run</span>
+<span class="c1">% Executes PostScript file</span>
+
+<span class="s">(library.ps)</span> <span class="nb">run</span>
+
+<span class="c1">% Or with error handling</span>
+<span class="s">(script.ps)</span> <span class="p">{</span>
+  <span class="nb">run</span>
+<span class="p">}</span> <span class="nf">stopped</span> <span class="p">{</span>
+  <span class="s">(Error loading script)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="err">if</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="including-libraries">
+  
+  
+    <a href="index.html#including-libraries" class="anchor-heading" aria-labelledby="including-libraries"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#including-libraries"></a>1.9.2. Including Libraries
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/includeLibrary</span> <span class="p">{</span>  <span class="c1">% filename -&gt; -</span>
+  <span class="nb">dup</span>
+  <span class="p">{</span>
+    <span class="nb">run</span>
+  <span class="p">}</span> <span class="nf">stopped</span> <span class="p">{</span>
+    <span class="nb">pop</span>
+    <span class="s">( not found)</span> <span class="nb">exch</span> <span class="nf">concatstrings</span> <span class="nb">print</span>
+  <span class="p">}</span> <span class="p">{</span>
+    <span class="nb">pop</span>
+  <span class="p">}</span> <span class="kr">ifelse</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="s">(utils.ps)</span> <span class="nf">includeLibrary</span>
+<span class="s">(graphics.ps)</span> <span class="err">includeLibrary</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="resource-files">
+  
+  
+    <a href="index.html#resource-files" class="anchor-heading" aria-labelledby="resource-files"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#resource-files"></a>1.9.3. Resource Files
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/loadResource</span> <span class="p">{</span>  <span class="c1">% resourceName -&gt; -</span>
+  <span class="mf">1</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/name</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="c1">% Try different locations</span>
+    <span class="p">[</span>
+      <span class="s">(resources/)</span> <span class="nf">name</span> <span class="nf">concatstrings</span>
+      <span class="s">(lib/)</span> <span class="nf">name</span> <span class="nf">concatstrings</span>
+      <span class="nf">name</span>
+    <span class="p">]</span> <span class="p">{</span>
+      <span class="nb">dup</span> <span class="nf">status</span> <span class="p">{</span>
+        <span class="nb">run</span>
+        <span class="nb">exit</span>
+      <span class="p">}</span> <span class="p">{</span>
+        <span class="nb">pop</span>
+      <span class="p">}</span> <span class="kr">ifelse</span>
+    <span class="p">}</span> <span class="kr">forall</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="s">(colors.ps)</span> <span class="err">loadResource</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="data-files">
+  
+  
+    <a href="index.html#data-files" class="anchor-heading" aria-labelledby="data-files"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#data-files"></a>1.10. Data Files
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="csv-file-reading">
+  
+  
+    <a href="index.html#csv-file-reading" class="anchor-heading" aria-labelledby="csv-file-reading"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#csv-file-reading"></a>1.10.1. CSV File Reading
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/readCSV</span> <span class="p">{</span>  <span class="c1">% filename -&gt; array</span>
+  <span class="mf">10</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/lines</span> <span class="p">[]</span> <span class="nb">def</span>
+
+    <span class="s">(r)</span> <span class="nf">file</span>
+    <span class="mf">256</span> <span class="nf">string</span>
+
+    <span class="p">{</span>
+      <span class="mf">2</span> <span class="nb">copy</span> <span class="nf">readline</span> <span class="kr">not</span> <span class="p">{</span> <span class="nb">exit</span> <span class="p">}</span> <span class="kr">if</span>
+
+      <span class="c1">% Parse CSV line</span>
+      <span class="s">(,)</span> <span class="p">{</span>
+        <span class="nf">search</span> <span class="p">{</span>
+          <span class="c1">% Found comma</span>
+          <span class="nv">/lines</span> <span class="p">[</span> <span class="nf">lines</span> <span class="nb">aload</span> <span class="nb">pop</span> <span class="mf">4</span> <span class="mf">-1</span> <span class="nb">roll</span> <span class="p">]</span> <span class="nb">def</span>
+        <span class="p">}</span> <span class="p">{</span>
+          <span class="c1">% Last field</span>
+          <span class="nv">/lines</span> <span class="p">[</span> <span class="nf">lines</span> <span class="nb">aload</span> <span class="nb">pop</span> <span class="p">]</span> <span class="nb">def</span>
+          <span class="nb">exit</span>
+        <span class="p">}</span> <span class="kr">ifelse</span>
+      <span class="p">}</span> <span class="nb">loop</span>
+    <span class="p">}</span> <span class="nb">loop</span>
+
+    <span class="nb">pop</span> <span class="nf">closefile</span>
+    <span class="nf">lines</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="s">(data.csv)</span> <span class="err">readCSV</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="configuration-files">
+  
+  
+    <a href="index.html#configuration-files" class="anchor-heading" aria-labelledby="configuration-files"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#configuration-files"></a>1.10.2. Configuration Files
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/loadConfig</span> <span class="p">{</span>  <span class="c1">% filename -&gt; dict</span>
+  <span class="mf">10</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/config</span> <span class="mf">20</span> <span class="nb">dict</span> <span class="nb">def</span>
+
+    <span class="s">(r)</span> <span class="nf">file</span> <span class="nv">/f</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="mf">256</span> <span class="nf">string</span> <span class="nv">/line</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="p">{</span>
+      <span class="nf">f</span> <span class="nf">line</span> <span class="nf">readline</span> <span class="kr">not</span> <span class="p">{</span> <span class="nb">exit</span> <span class="p">}</span> <span class="kr">if</span>
+
+      <span class="c1">% Parse key=value</span>
+      <span class="s">(=)</span> <span class="nf">search</span> <span class="p">{</span>
+        <span class="c1">% Found =</span>
+        <span class="nv">/value</span> <span class="nb">exch</span> <span class="nb">def</span>
+        <span class="nb">pop</span>  <span class="c1">% Discard =</span>
+        <span class="nv">/key</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+        <span class="c1">% Store in config</span>
+        <span class="nf">config</span> <span class="nf">key</span> <span class="nf">value</span> <span class="nb">put</span>
+      <span class="p">}</span> <span class="p">{</span>
+        <span class="c1">% No =, skip line</span>
+        <span class="nb">pop</span>
+      <span class="p">}</span> <span class="kr">ifelse</span>
+    <span class="p">}</span> <span class="nb">loop</span>
+
+    <span class="nf">f</span> <span class="nf">closefile</span>
+    <span class="nf">config</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="s">(config.txt)</span> <span class="nf">loadConfig</span> <span class="nv">/settings</span> <span class="nb">exch</span> <span class="nb">def</span>
+<span class="nf">settings</span> <span class="nv">/server</span> <span class="nb">get</span> <span class="err">print</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="json-like-data">
+  
+  
+    <a href="index.html#json-like-data" class="anchor-heading" aria-labelledby="json-like-data"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#json-like-data"></a>1.10.3. JSON-like Data
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/parseSimpleJSON</span> <span class="p">{</span>  <span class="c1">% string -&gt; dict</span>
+  <span class="c1">% Simplified JSON parser</span>
+  <span class="c1">% Format: {key: value, key: value}</span>
+
+  <span class="mf">20</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/result</span> <span class="mf">10</span> <span class="nb">dict</span> <span class="nb">def</span>
+
+    <span class="c1">% Remove braces</span>
+    <span class="nb">dup</span> <span class="mf">0</span> <span class="nb">get</span> <span class="mf">123</span> <span class="kr">eq</span> <span class="p">{</span> <span class="mf">1</span> <span class="nb">exch</span> <span class="nb">length</span> <span class="mf">2</span> <span class="nb">sub</span> <span class="nb">getinterval</span> <span class="p">}</span> <span class="kr">if</span>
+
+    <span class="c1">% Split by comma</span>
+    <span class="p">{</span>
+      <span class="s">(,)</span> <span class="nf">search</span> <span class="p">{</span>
+        <span class="c1">% Parse key:value pair</span>
+        <span class="s">(:)</span> <span class="nf">search</span> <span class="p">{</span>
+          <span class="nv">/value</span> <span class="nb">exch</span> <span class="nb">def</span>
+          <span class="nb">pop</span>
+          <span class="nv">/key</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+          <span class="c1">% Clean and store</span>
+          <span class="nf">result</span>
+          <span class="nf">key</span> <span class="nf">strip</span>
+          <span class="nf">value</span> <span class="nf">strip</span>
+          <span class="nb">put</span>
+        <span class="p">}</span> <span class="kr">if</span>
+      <span class="p">}</span> <span class="p">{</span>
+        <span class="c1">% Last pair</span>
+        <span class="s">(:)</span> <span class="nf">search</span> <span class="p">{</span>
+          <span class="nv">/value</span> <span class="nb">exch</span> <span class="nb">def</span>
+          <span class="nb">pop</span>
+          <span class="nv">/key</span> <span class="nb">exch</span> <span class="nb">def</span>
+          <span class="nf">result</span> <span class="nf">key</span> <span class="nf">strip</span> <span class="nf">value</span> <span class="nf">strip</span> <span class="nb">put</span>
+        <span class="p">}</span> <span class="kr">if</span>
+        <span class="nb">exit</span>
+      <span class="p">}</span> <span class="kr">ifelse</span>
+    <span class="p">}</span> <span class="nb">loop</span>
+
+    <span class="nf">result</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nv">/strip</span> <span class="p">{</span>  <span class="c1">% string -&gt; trimmedString</span>
+  <span class="c1">% Remove leading/trailing spaces</span>
+  <span class="nb">dup</span> <span class="nb">length</span> <span class="mf">0</span> <span class="kr">gt</span> <span class="p">{</span>
+    <span class="nb">dup</span> <span class="mf">0</span> <span class="nb">get</span> <span class="mf">32</span> <span class="kr">eq</span> <span class="p">{</span>
+      <span class="mf">1</span> <span class="nb">exch</span> <span class="nb">length</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="nb">getinterval</span> <span class="nf">strip</span>
+    <span class="p">}</span> <span class="kr">if</span>
+  <span class="p">}</span> <span class="kr">if</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="file-management">
+  
+  
+    <a href="index.html#file-management" class="anchor-heading" aria-labelledby="file-management"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#file-management"></a>1.11. File Management
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="file-existence-check">
+  
+  
+    <a href="index.html#file-existence-check" class="anchor-heading" aria-labelledby="file-existence-check"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#file-existence-check"></a>1.11.1. File Existence Check
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/fileExists</span> <span class="p">{</span>  <span class="c1">% filename -&gt; boolean</span>
+  <span class="p">{</span>
+    <span class="s">(r)</span> <span class="nf">file</span> <span class="nf">closefile</span>
+    <span class="kc">true</span>
+  <span class="p">}</span> <span class="nf">stopped</span> <span class="p">{</span>
+    <span class="nb">pop</span> <span class="kc">false</span>
+  <span class="p">}</span> <span class="kr">ifelse</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="s">(myfile.txt)</span> <span class="nf">fileExists</span> <span class="p">{</span>
+  <span class="s">(File exists)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="p">{</span>
+  <span class="s">(File not found)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="err">ifelse</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="file-copy">
+  
+  
+    <a href="index.html#file-copy" class="anchor-heading" aria-labelledby="file-copy"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#file-copy"></a>1.11.2. File Copy
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/copyFile</span> <span class="p">{</span>  <span class="c1">% srcFile dstFile -&gt; -</span>
+  <span class="mf">2</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/dst</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/src</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nf">src</span> <span class="s">(r)</span> <span class="nf">file</span> <span class="nv">/inFile</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nf">dst</span> <span class="s">(w)</span> <span class="nf">file</span> <span class="nv">/outFile</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="mf">1024</span> <span class="nf">string</span> <span class="nv">/buffer</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="p">{</span>
+      <span class="nf">inFile</span> <span class="nf">buffer</span> <span class="nf">readstring</span> <span class="p">{</span>
+        <span class="nf">outFile</span> <span class="nb">exch</span> <span class="nf">writestring</span>
+      <span class="p">}</span> <span class="p">{</span>
+        <span class="nf">outFile</span> <span class="nb">exch</span> <span class="nf">writestring</span>
+        <span class="nb">exit</span>
+      <span class="p">}</span> <span class="kr">ifelse</span>
+    <span class="p">}</span> <span class="nb">loop</span>
+
+    <span class="nf">inFile</span> <span class="nf">closefile</span>
+    <span class="nf">outFile</span> <span class="nf">closefile</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="s">(source.txt)</span> <span class="s">(destination.txt)</span> <span class="err">copyFile</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="file-append">
+  
+  
+    <a href="index.html#file-append" class="anchor-heading" aria-labelledby="file-append"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#file-append"></a>1.11.3. File Append
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/appendToFile</span> <span class="p">{</span>  <span class="c1">% filename string -&gt; -</span>
+  <span class="mf">2</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/str</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/fname</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nf">fname</span> <span class="s">(a)</span> <span class="nf">file</span>
+    <span class="nb">dup</span> <span class="nf">str</span> <span class="nf">writestring</span>
+    <span class="nf">closefile</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="s">(log.txt)</span> <span class="s">(New log entry</span><span class="se">\n</span><span class="s">)</span> <span class="err">appendToFile</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="binary-file-operations">
+  
+  
+    <a href="index.html#binary-file-operations" class="anchor-heading" aria-labelledby="binary-file-operations"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#binary-file-operations"></a>1.12. Binary File Operations
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="writing-binary-data">
+  
+  
+    <a href="index.html#writing-binary-data" class="anchor-heading" aria-labelledby="writing-binary-data"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#writing-binary-data"></a>1.12.1. Writing Binary Data
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/writeBinary</span> <span class="p">{</span>  <span class="c1">% filename data -&gt; -</span>
+  <span class="mf">2</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/data</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/fname</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nf">fname</span> <span class="s">(w)</span> <span class="nf">file</span> <span class="nv">/f</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nf">data</span> <span class="p">{</span>
+      <span class="nf">f</span> <span class="nb">exch</span> <span class="nf">write</span>
+    <span class="p">}</span> <span class="kr">forall</span>
+
+    <span class="nf">f</span> <span class="nf">closefile</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="s">(binary.dat)</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">255</span> <span class="mf">128</span> <span class="mf">64</span> <span class="mf">32</span><span class="p">]</span> <span class="err">writeBinary</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="reading-binary-data-2">
+  
+  
+    <a href="index.html#reading-binary-data-2" class="anchor-heading" aria-labelledby="reading-binary-data-2"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#reading-binary-data-2"></a>1.12.2. Reading Binary Data
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/readBinary</span> <span class="p">{</span>  <span class="c1">% filename size -&gt; array</span>
+  <span class="mf">2</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/size</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/fname</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nf">fname</span> <span class="s">(r)</span> <span class="nf">file</span> <span class="nv">/f</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nf">size</span> <span class="nf">string</span> <span class="nv">/buffer</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nf">f</span> <span class="nf">buffer</span> <span class="nf">readstring</span> <span class="nb">pop</span>
+    <span class="nf">f</span> <span class="nf">closefile</span>
+
+    <span class="p">[</span>
+      <span class="mf">0</span> <span class="mf">1</span> <span class="nf">buffer</span> <span class="nb">length</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+        <span class="nf">buffer</span> <span class="nb">exch</span> <span class="nb">get</span>
+      <span class="p">}</span> <span class="kr">for</span>
+    <span class="p">]</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="s">(binary.dat)</span> <span class="mf">100</span> <span class="err">readBinary</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="practical-examples">
+  
+  
+    <a href="index.html#practical-examples" class="anchor-heading" aria-labelledby="practical-examples"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#practical-examples"></a>1.13. Practical Examples
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="example-1-log-file-writer">
+  
+  
+    <a href="index.html#example-1-log-file-writer" class="anchor-heading" aria-labelledby="example-1-log-file-writer"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#example-1-log-file-writer"></a>1.13.1. Example 1: Log File Writer
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/Logger</span> <span class="p">{</span>
+  <span class="mf">10</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/logFile</span> <span class="nf">null</span> <span class="nb">def</span>
+    <span class="nv">/filename</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nv">/open</span> <span class="p">{</span>
+      <span class="nf">filename</span> <span class="s">(a)</span> <span class="nf">file</span> <span class="nv">/logFile</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="p">}</span> <span class="nb">def</span>
+
+    <span class="nv">/close</span> <span class="p">{</span>
+      <span class="nf">logFile</span> <span class="nf">null</span> <span class="kr">ne</span> <span class="p">{</span>
+        <span class="nf">logFile</span> <span class="nf">closefile</span>
+        <span class="nv">/logFile</span> <span class="nf">null</span> <span class="nb">def</span>
+      <span class="p">}</span> <span class="kr">if</span>
+    <span class="p">}</span> <span class="nb">def</span>
+
+    <span class="nv">/log</span> <span class="p">{</span>  <span class="c1">% message level -&gt; -</span>
+      <span class="mf">2</span> <span class="nb">dict</span> <span class="nb">begin</span>
+        <span class="nv">/level</span> <span class="nb">exch</span> <span class="nb">def</span>
+        <span class="nv">/msg</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+        <span class="nf">logFile</span> <span class="nf">null</span> <span class="kr">eq</span> <span class="p">{</span> <span class="nf">open</span> <span class="p">}</span> <span class="kr">if</span>
+
+        <span class="c1">% Format: [timestamp] LEVEL: message</span>
+        <span class="nf">logFile</span> <span class="s">([)</span> <span class="nf">writestring</span>
+        <span class="nf">logFile</span> <span class="nf">realtime</span> <span class="nf">=string</span> <span class="nb">cvs</span> <span class="nf">writestring</span>
+        <span class="nf">logFile</span> <span class="s">(] )</span> <span class="nf">writestring</span>
+        <span class="nf">logFile</span> <span class="nf">level</span> <span class="nf">writestring</span>
+        <span class="nf">logFile</span> <span class="s">(: )</span> <span class="nf">writestring</span>
+        <span class="nf">logFile</span> <span class="nf">msg</span> <span class="nf">writestring</span>
+        <span class="nf">logFile</span> <span class="s">(</span><span class="se">\n</span><span class="s">)</span> <span class="nf">writestring</span>
+      <span class="nb">end</span>
+    <span class="p">}</span> <span class="nb">def</span>
+
+    <span class="nf">currentdict</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="s">(app.log)</span> <span class="nf">Logger</span> <span class="nv">/logger</span> <span class="nb">exch</span> <span class="nb">def</span>
+<span class="nf">logger</span> <span class="nv">/log</span> <span class="s">(Application started)</span> <span class="s">(INFO)</span> <span class="nb">exec</span>
+<span class="nf">logger</span> <span class="nv">/log</span> <span class="s">(Processing data)</span> <span class="s">(DEBUG)</span> <span class="nb">exec</span>
+<span class="nf">logger</span> <span class="nv">/log</span> <span class="s">(Error occurred)</span> <span class="s">(ERROR)</span> <span class="nb">exec</span>
+<span class="nf">logger</span> <span class="nv">/close</span> <span class="err">exec</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="example-2-data-exporter">
+  
+  
+    <a href="index.html#example-2-data-exporter" class="anchor-heading" aria-labelledby="example-2-data-exporter"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#example-2-data-exporter"></a>1.13.2. Example 2: Data Exporter
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/DataExporter</span> <span class="p">{</span>
+  <span class="mf">10</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/data</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/filename</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nv">/exportCSV</span> <span class="p">{</span>
+      <span class="nf">filename</span> <span class="s">(w)</span> <span class="nf">file</span> <span class="nv">/f</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+      <span class="c1">% Write header</span>
+      <span class="nf">f</span> <span class="s">(X,Y,Value</span><span class="se">\n</span><span class="s">)</span> <span class="nf">writestring</span>
+
+      <span class="c1">% Write data</span>
+      <span class="nf">data</span> <span class="p">{</span>
+        <span class="nb">aload</span> <span class="nb">pop</span>
+        <span class="nf">f</span> <span class="nb">exch</span> <span class="nf">=string</span> <span class="nb">cvs</span> <span class="nf">writestring</span>
+        <span class="nf">f</span> <span class="s">(,)</span> <span class="nf">writestring</span>
+        <span class="nf">f</span> <span class="nb">exch</span> <span class="nf">=string</span> <span class="nb">cvs</span> <span class="nf">writestring</span>
+        <span class="nf">f</span> <span class="s">(,)</span> <span class="nf">writestring</span>
+        <span class="nf">f</span> <span class="nb">exch</span> <span class="nf">=string</span> <span class="nb">cvs</span> <span class="nf">writestring</span>
+        <span class="nf">f</span> <span class="s">(</span><span class="se">\n</span><span class="s">)</span> <span class="nf">writestring</span>
+      <span class="p">}</span> <span class="kr">forall</span>
+
+      <span class="nf">f</span> <span class="nf">closefile</span>
+    <span class="p">}</span> <span class="nb">def</span>
+
+    <span class="nf">currentdict</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="p">[</span>
+  <span class="p">[</span><span class="mf">10</span> <span class="mf">20</span> <span class="mf">100</span><span class="p">]</span>
+  <span class="p">[</span><span class="mf">30</span> <span class="mf">40</span> <span class="mf">200</span><span class="p">]</span>
+  <span class="p">[</span><span class="mf">50</span> <span class="mf">60</span> <span class="mf">300</span><span class="p">]</span>
+<span class="p">]</span> <span class="s">(data.csv)</span> <span class="nf">DataExporter</span> <span class="nv">/exporter</span> <span class="nb">exch</span> <span class="nb">def</span>
+<span class="nf">exporter</span> <span class="nv">/exportCSV</span> <span class="err">exec</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="example-3-template-processor">
+  
+  
+    <a href="index.html#example-3-template-processor" class="anchor-heading" aria-labelledby="example-3-template-processor"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#example-3-template-processor"></a>1.13.3. Example 3: Template Processor
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="p">{</span><span class="c1">% raw %}</span>
+<span class="nv">/processTemplate</span> <span class="p">{</span>  <span class="c1">% templateFile dataDict outputFile -&gt; -</span>
+  <span class="mf">3</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/outFile</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/data</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/tmplFile</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nf">tmplFile</span> <span class="s">(r)</span> <span class="nf">file</span> <span class="nv">/inF</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nf">outFile</span> <span class="s">(w)</span> <span class="nf">file</span> <span class="nv">/outF</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="mf">256</span> <span class="nf">string</span> <span class="nv">/line</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="p">{</span>
+      <span class="nf">inF</span> <span class="nf">line</span> <span class="nf">readline</span> <span class="kr">not</span> <span class="p">{</span> <span class="nb">exit</span> <span class="p">}</span> <span class="kr">if</span>
+
+      <span class="c1">% Replace {{key}} with value</span>
+      <span class="p">{</span>
+        <span class="s">({{)</span> <span class="nf">search</span> <span class="kr">not</span> <span class="p">{</span> <span class="nb">exit</span> <span class="p">}</span> <span class="kr">if</span>
+
+        <span class="c1">% Write before match</span>
+        <span class="nf">outF</span> <span class="nb">exch</span> <span class="nf">writestring</span>
+        <span class="nb">pop</span>  <span class="c1">% Discard {{</span>
+
+        <span class="s">(}})</span> <span class="nf">search</span> <span class="p">{</span>
+          <span class="c1">% Found closing }}</span>
+          <span class="nv">/key</span> <span class="nb">exch</span> <span class="nb">def</span>
+          <span class="nb">pop</span>  <span class="c1">% Discard }}</span>
+
+          <span class="c1">% Write replacement</span>
+          <span class="nf">data</span> <span class="nf">key</span> <span class="nf">known</span> <span class="p">{</span>
+            <span class="nf">outF</span> <span class="nf">data</span> <span class="nf">key</span> <span class="nb">get</span> <span class="nf">writestring</span>
+          <span class="p">}</span> <span class="p">{</span>
+            <span class="nf">outF</span> <span class="s">({{)</span> <span class="nf">writestring</span>
+            <span class="nf">outF</span> <span class="nf">key</span> <span class="nf">writestring</span>
+            <span class="nf">outF</span> <span class="s">(}})</span> <span class="nf">writestring</span>
+          <span class="p">}</span> <span class="kr">ifelse</span>
+        <span class="p">}</span> <span class="p">{</span>
+          <span class="c1">% No closing }}</span>
+          <span class="nf">outF</span> <span class="s">({{)</span> <span class="nf">writestring</span>
+        <span class="p">}</span> <span class="kr">ifelse</span>
+      <span class="p">}</span> <span class="nb">loop</span>
+
+      <span class="c1">% Write rest of line</span>
+      <span class="nf">outF</span> <span class="nb">exch</span> <span class="nf">writestring</span>
+      <span class="nf">outF</span> <span class="s">(</span><span class="se">\n</span><span class="s">)</span> <span class="nf">writestring</span>
+    <span class="p">}</span> <span class="nb">loop</span>
+
+    <span class="nf">inF</span> <span class="nf">closefile</span>
+    <span class="nf">outF</span> <span class="nf">closefile</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="p">&lt;&lt;</span>
+  <span class="nv">/name</span> <span class="s">(John Doe)</span>
+  <span class="nv">/email</span> <span class="s">(john@example.com)</span>
+<span class="p">&gt;&gt;</span> <span class="s">(template.txt)</span> <span class="s">(output.txt)</span> <span class="nf">processTemplate</span>
+<span class="p">{</span><span class="c1">% endraw %}</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="example-4-batch-file-processor">
+  
+  
+    <a href="index.html#example-4-batch-file-processor" class="anchor-heading" aria-labelledby="example-4-batch-file-processor"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#example-4-batch-file-processor"></a>1.13.4. Example 4: Batch File Processor
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/processBatch</span> <span class="p">{</span>  <span class="c1">% directory pattern processor -&gt; -</span>
+  <span class="mf">3</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/proc</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/pattern</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/dir</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="c1">% List files matching pattern</span>
+    <span class="c1">% (simplified - actual file listing is system-dependent)</span>
+    <span class="p">[</span>
+      <span class="s">(file1.txt)</span>
+      <span class="s">(file2.txt)</span>
+      <span class="s">(file3.txt)</span>
+    <span class="p">]</span> <span class="p">{</span>
+      <span class="nv">/filename</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+      <span class="c1">% Process each file</span>
+      <span class="nf">dir</span> <span class="nf">filename</span> <span class="nf">concatstrings</span> <span class="nf">proc</span> <span class="nb">exec</span>
+    <span class="p">}</span> <span class="kr">forall</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="s">(data/)</span> <span class="s">(*.txt)</span> <span class="p">{</span>
+  <span class="nb">dup</span> <span class="nb">print</span> <span class="s">( processed)</span> <span class="nb">print</span> <span class="s">(</span><span class="se">\n</span><span class="s">)</span> <span class="nb">print</span>
+  <span class="c1">% Process file here</span>
+<span class="p">}</span> <span class="err">processBatch</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="error-handling">
+  
+  
+    <a href="index.html#error-handling" class="anchor-heading" aria-labelledby="error-handling"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#error-handling"></a>1.14. Error Handling
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="safe-file-operations">
+  
+  
+    <a href="index.html#safe-file-operations" class="anchor-heading" aria-labelledby="safe-file-operations"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#safe-file-operations"></a>1.14.1. Safe File Operations
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/safeFileOpen</span> <span class="p">{</span>  <span class="c1">% filename mode -&gt; file true | false</span>
+  <span class="mf">2</span> <span class="nb">copy</span>
+  <span class="p">{</span>
+    <span class="nf">file</span>
+    <span class="kc">true</span>
+  <span class="p">}</span> <span class="nf">stopped</span> <span class="p">{</span>
+    <span class="nb">pop</span> <span class="nb">pop</span> <span class="nb">pop</span>
+    <span class="kc">false</span>
+  <span class="p">}</span> <span class="kr">ifelse</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="s">(myfile.txt)</span> <span class="s">(r)</span> <span class="nf">safeFileOpen</span> <span class="p">{</span>
+  <span class="nv">/f</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="c1">% Use file</span>
+  <span class="nf">f</span> <span class="nf">closefile</span>
+<span class="p">}</span> <span class="p">{</span>
+  <span class="s">(Could not open file)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="err">ifelse</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="file-operation-with-cleanup">
+  
+  
+    <a href="index.html#file-operation-with-cleanup" class="anchor-heading" aria-labelledby="file-operation-with-cleanup"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#file-operation-with-cleanup"></a>1.14.2. File Operation with Cleanup
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/withFile</span> <span class="p">{</span>  <span class="c1">% filename mode proc -&gt; -</span>
+  <span class="mf">3</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/proc</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/mode</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/fname</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nf">fname</span> <span class="nf">mode</span> <span class="nf">file</span> <span class="nv">/f</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="p">{</span>
+      <span class="nf">f</span> <span class="nf">proc</span> <span class="nb">exec</span>
+    <span class="p">}</span> <span class="nf">stopped</span> <span class="p">{</span>
+      <span class="c1">% Ensure file is closed on error</span>
+      <span class="nf">f</span> <span class="nf">closefile</span>
+      <span class="s">(File operation failed)</span> <span class="nb">print</span>
+    <span class="p">}</span> <span class="p">{</span>
+      <span class="nf">f</span> <span class="nf">closefile</span>
+    <span class="p">}</span> <span class="kr">ifelse</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="s">(data.txt)</span> <span class="s">(r)</span> <span class="p">{</span>
+  <span class="mf">256</span> <span class="nf">string</span> <span class="nf">readline</span> <span class="p">{</span>
+    <span class="nb">print</span>
+  <span class="p">}</span> <span class="kr">if</span>
+<span class="p">}</span> <span class="err">withFile</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="performance-tips">
+  
+  
+    <a href="index.html#performance-tips" class="anchor-heading" aria-labelledby="performance-tips"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#performance-tips"></a>1.15. Performance Tips
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="buffer-size">
+  
+  
+    <a href="index.html#buffer-size" class="anchor-heading" aria-labelledby="buffer-size"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#buffer-size"></a>1.15.1. Buffer Size
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: appropriate buffer</span>
+<span class="mf">4096</span> <span class="nf">string</span> <span class="nv">/buffer</span> <span class="nb">exch</span> <span class="nb">def</span>
+<span class="nf">file</span> <span class="nf">buffer</span> <span class="nf">readstring</span>
+
+<span class="c1">% Bad: tiny buffer (many reads)</span>
+<span class="mf">10</span> <span class="nf">string</span> <span class="nv">/buffer</span> <span class="nb">exch</span> <span class="nb">def</span>
+<span class="nf">file</span> <span class="nf">buffer</span> <span class="err">readstring</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="batch-writes">
+  
+  
+    <a href="index.html#batch-writes" class="anchor-heading" aria-labelledby="batch-writes"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#batch-writes"></a>1.15.2. Batch Writes
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: batch writes</span>
+<span class="nf">file</span> <span class="s">(Line 1</span><span class="se">\n</span><span class="s">)</span> <span class="s">(Line 2</span><span class="se">\n</span><span class="s">)</span> <span class="s">(Line 3</span><span class="se">\n</span><span class="s">)</span>
+<span class="nf">concatstrings</span> <span class="nb">exch</span> <span class="nf">concatstrings</span>
+<span class="nf">writestring</span>
+
+<span class="c1">% Less efficient: many small writes</span>
+<span class="nf">file</span> <span class="s">(Line 1</span><span class="se">\n</span><span class="s">)</span> <span class="nf">writestring</span>
+<span class="nf">file</span> <span class="s">(Line 2</span><span class="se">\n</span><span class="s">)</span> <span class="nf">writestring</span>
+<span class="nf">file</span> <span class="s">(Line 3</span><span class="se">\n</span><span class="s">)</span> <span class="err">writestring</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="close-files-promptly">
+  
+  
+    <a href="index.html#close-files-promptly" class="anchor-heading" aria-labelledby="close-files-promptly"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#close-files-promptly"></a>1.15.3. Close Files Promptly
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: close when done</span>
+<span class="nf">file</span> <span class="nb">dup</span> <span class="nf">...</span> <span class="nf">closefile</span>
+
+<span class="c1">% Bad: keep open unnecessarily</span>
+<span class="nf">file</span> <span class="nv">/f</span> <span class="nb">exch</span> <span class="nb">def</span>
+<span class="c1">% ... long time</span>
+<span class="nf">f</span> <span class="err">closefile</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="best-practices">
+  
+  
+    <a href="index.html#best-practices" class="anchor-heading" aria-labelledby="best-practices"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#best-practices"></a>1.16. Best Practices
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="always-close-files">
+  
+  
+    <a href="index.html#always-close-files" class="anchor-heading" aria-labelledby="always-close-files"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#always-close-files"></a>1.16.1. Always Close Files
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: guaranteed close</span>
+<span class="s">(file.txt)</span> <span class="s">(r)</span> <span class="nf">file</span>
+<span class="nb">dup</span>
+<span class="c1">% ... use file</span>
+<span class="nf">closefile</span>
+
+<span class="c1">% Better: with error handling</span>
+<span class="p">{</span>
+  <span class="s">(file.txt)</span> <span class="s">(r)</span> <span class="nf">file</span>
+  <span class="nb">dup</span>
+  <span class="c1">% ... use file</span>
+  <span class="nf">closefile</span>
+<span class="p">}</span> <span class="nf">stopped</span> <span class="p">{</span>
+  <span class="nb">pop</span>
+  <span class="s">(Error)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="err">if</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="check-file-operations">
+  
+  
+    <a href="index.html#check-file-operations" class="anchor-heading" aria-labelledby="check-file-operations"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#check-file-operations"></a>1.16.2. Check File Operations
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: check results</span>
+<span class="nf">file</span> <span class="nf">string</span> <span class="nf">readline</span> <span class="p">{</span>
+  <span class="c1">% Success</span>
+<span class="p">}</span> <span class="p">{</span>
+  <span class="c1">% EOF or error</span>
+<span class="p">}</span> <span class="kr">ifelse</span>
+
+<span class="c1">% Bad: assume success</span>
+<span class="nf">file</span> <span class="nf">string</span> <span class="nf">readline</span> <span class="nb">pop</span>
+<span class="c1">% May fail silently</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="use-appropriate-access-modes">
+  
+  
+    <a href="index.html#use-appropriate-access-modes" class="anchor-heading" aria-labelledby="use-appropriate-access-modes"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#use-appropriate-access-modes"></a>1.16.3. Use Appropriate Access Modes
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: correct mode</span>
+<span class="s">(input.txt)</span> <span class="s">(r)</span> <span class="nf">file</span>   <span class="c1">% Read-only</span>
+<span class="s">(output.txt)</span> <span class="s">(w)</span> <span class="nf">file</span>  <span class="c1">% Write-only</span>
+<span class="s">(data.txt)</span> <span class="s">(r+)</span> <span class="nf">file</span>   <span class="c1">% Read-write</span>
+
+<span class="c1">% Bad: wrong mode</span>
+<span class="s">(input.txt)</span> <span class="s">(w)</span> <span class="nf">file</span>   <span class="c1">% Truncates!</span>
+<span class="s">(output.txt)</span> <span class="s">(r)</span> <span class="nf">file</span>  <span class="c1">% Can't write</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="common-pitfalls">
+  
+  
+    <a href="index.html#common-pitfalls" class="anchor-heading" aria-labelledby="common-pitfalls"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#common-pitfalls"></a>1.17. Common Pitfalls
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="not-closing-files">
+  
+  
+    <a href="index.html#not-closing-files" class="anchor-heading" aria-labelledby="not-closing-files"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#not-closing-files"></a>1.17.1. Not Closing Files
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Wrong: file leak</span>
+<span class="s">(file.txt)</span> <span class="s">(r)</span> <span class="nf">file</span>
+<span class="c1">% ... forget to close</span>
+
+<span class="c1">% Correct</span>
+<span class="s">(file.txt)</span> <span class="s">(r)</span> <span class="nf">file</span>
+<span class="nb">dup</span>
+<span class="c1">% ... use file</span>
+<span class="err">closefile</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="wrong-string-size">
+  
+  
+    <a href="index.html#wrong-string-size" class="anchor-heading" aria-labelledby="wrong-string-size"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#wrong-string-size"></a>1.17.2. Wrong String Size
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Wrong: buffer too small</span>
+<span class="nf">file</span> <span class="mf">10</span> <span class="nf">string</span> <span class="nf">readline</span>  <span class="c1">% May truncate</span>
+
+<span class="c1">% Correct: adequate buffer</span>
+<span class="nf">file</span> <span class="mf">256</span> <span class="nf">string</span> <span class="err">readline</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="forgetting-eof-check">
+  
+  
+    <a href="index.html#forgetting-eof-check" class="anchor-heading" aria-labelledby="forgetting-eof-check"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#forgetting-eof-check"></a>1.17.3. Forgetting EOF Check
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Wrong: assumes data available</span>
+<span class="nf">file</span> <span class="nf">string</span> <span class="nf">readline</span> <span class="nb">pop</span>
+<span class="c1">% May fail at EOF</span>
+
+<span class="c1">% Correct: check EOF</span>
+<span class="nf">file</span> <span class="nf">string</span> <span class="nf">readline</span> <span class="p">{</span>
+  <span class="c1">% Got data</span>
+<span class="p">}</span> <span class="p">{</span>
+  <span class="c1">% EOF</span>
+<span class="p">}</span> <span class="err">ifelse</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="see-also">
+  
+  
+    <a href="index.html#see-also" class="anchor-heading" aria-labelledby="see-also"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#see-also"></a>1.18. See Also
+  
+  
+</h3>
+    
+<div class="ulist">
+<ul>
+<li>
+<p><a href="../error-handling/index.html">Error Handling</a> - File operation errors</p>
+</li>
+<li>
+<p><a href="../resource-management/index.html">Resource Management</a> - Managing file resources</p>
+</li>
+<li>
+<p><a href="../../basic/procedures/index.html">Procedures</a> - File processing procedures</p>
+</li>
+<li>
+<p><a href="../../../commands/index.html">Command Reference</a> - File operators</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+
+          
+
+          
+            
+          
+        </main>
+        
+<hr>
+<footer>
+  
+    <p><a href="index.html#top" id="back-to-top">Back to top</a></p>
+  
+
+  <p class="text-small mb-0">Copyright &copy; 2025 Ribose. PostScript is a trademark of Adobe. Distributed under the <a href="https://github.com/claricle/postscript-guide/blob/main/LICENSE">MIT License</a>.</p>
+
+  <div class="d-md-none mt-4 fs-2">
+    
+    
+      This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+    
+  </div>
+</footer>
+
+      </div>
+    </div>
+    
+      
+<button id="search-button" class="search-button btn-reset" aria-label="Focus on search">
+  <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+</button>
+
+
+<div class="search-overlay"></div>
+
+    
+  </div>
+
+  
+</body>
+</html>
+

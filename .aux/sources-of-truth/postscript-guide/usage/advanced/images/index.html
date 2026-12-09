@@ -1,0 +1,1934 @@
+
+
+<!DOCTYPE html>
+
+<html lang="en-US">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=Edge">
+
+  <link rel="stylesheet" href="../../../assets/css/just-the-docs-default.css">
+
+  <link rel="stylesheet" href="../../../assets/css/just-the-docs-head-nav.css" id="jtd-head-nav-stylesheet">
+
+  <style id="jtd-nav-activation">
+  
+
+    .site-nav > ul.nav-list:first-child > li > a,
+    .site-nav > ul.nav-list:first-child > li > ul > li > a,
+    
+    .site-nav > ul.nav-list:first-child > li > ul > li > ul > li:not(:nth-child(5)) > a,
+    .site-nav > ul.nav-list:first-child > li > ul > li > ul > li > ul > li a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:not(:first-child) a,
+    .site-nav li.external a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:first-child > li:nth-child(5) > ul > li:nth-child(2) > ul > li:nth-child(5) > a {
+      font-weight: 600;
+      text-decoration: none;
+    }.site-nav > ul.nav-list:first-child > li:nth-child(5) > button svg,
+    .site-nav > ul.nav-list:first-child > li:nth-child(5) > ul > li:nth-child(2) > button svg,
+    .site-nav > ul.nav-list:first-child > li:nth-child(5) > ul > li:nth-child(2) > ul > li:nth-child(5) > button svg {
+      transform: rotate(-90deg);
+    }.site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(5) > ul.nav-list,
+    .site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(5) > ul.nav-list > li.nav-list-item:nth-child(2) > ul.nav-list,
+    .site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(5) > ul.nav-list > li.nav-list-item:nth-child(2) > ul.nav-list > li.nav-list-item:nth-child(5) > ul.nav-list {
+      display: block;
+    }
+  </style>
+
+  
+
+  
+    <script src="../../../assets/js/vendor/lunr.min.js"></script>
+  
+
+  <script src="../../../assets/js/just-the-docs.js"></script>
+
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  
+
+
+
+  <!-- Begin Jekyll SEO tag v2.9.1 -->
+<title>Images | Claricle PostScript Language Guide</title>
+<meta name="generator" content="Jekyll v4.4.1" />
+<meta property="og:title" content="Images" />
+<meta property="og:locale" content="en_US" />
+<meta name="description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<meta name="twitter:description" property="og:description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<link rel="canonical" href="index.html" />
+<meta property="og:url" content="https://www.claricle.org/postscript-guide/usage/advanced/images/" />
+<meta property="og:site_name" content="Claricle PostScript Language Guide" />
+<meta property="og:type" content="website" />
+<meta name="twitter:card" content="summary" />
+<meta name="twitter:title" content="Images" />
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebPage","description":"Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples","headline":"Images","publisher":{"@type":"Organization","logo":{"@type":"ImageObject","url":"https://www.claricle.org/postscript-guide/assets/images/logo.svg"}},"url":"https://www.claricle.org/postscript-guide/usage/advanced/images/"}</script>
+<!-- End Jekyll SEO tag -->
+
+
+  <!-- Favicon links for better browser support -->
+<link rel="icon" type="image/png" sizes="32x32" href="../../../assets/images/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="../../../assets/images/favicon-16x16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="../../../assets/images/apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="../../../assets/images/logo.svg">
+
+</head>
+
+<body>
+  <a class="skip-to-main" href="index.html#main-content">Skip to main content</a>
+  <svg xmlns="http://www.w3.org/2000/svg" class="d-none">
+  <symbol id="svg-link" viewBox="0 0 24 24">
+  <title>Link</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-link">
+    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+  </svg>
+</symbol>
+
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+  <title>Menu</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-menu">
+    <line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line>
+  </svg>
+</symbol>
+
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+  <title>Expand</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-chevron-right">
+    <polyline points="9 18 15 12 9 6"></polyline>
+  </svg>
+</symbol>
+
+  <!-- Feather. MIT License: https://github.com/feathericons/feather/blob/master/LICENSE -->
+<symbol id="svg-external-link" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-external-link">
+  <title id="svg-external-link-title">(external link)</title>
+  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line>
+</symbol>
+
+  
+    <symbol id="svg-doc" viewBox="0 0 24 24">
+  <title>Document</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-file">
+    <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline>
+  </svg>
+</symbol>
+
+    <symbol id="svg-search" viewBox="0 0 24 24">
+  <title>Search</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-search">
+    <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+  </svg>
+</symbol>
+
+  
+  
+    <!-- Bootstrap Icons. MIT License: https://github.com/twbs/icons/blob/main/LICENSE.md -->
+<symbol id="svg-copy" viewBox="0 0 16 16">
+  <title>Copy</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard" viewBox="0 0 16 16">
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1h1a1 1 0 0 1 1 1V14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1h1v-1z"/>
+    <path d="M9.5 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3zm-3-1A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3z"/>
+  </svg>
+</symbol>
+<symbol id="svg-copied" viewBox="0 0 16 16">
+  <title>Copied</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard-check-fill" viewBox="0 0 16 16">
+    <path d="M6.5 0A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3Zm3 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3Z"/>
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1A2.5 2.5 0 0 1 9.5 5h-3A2.5 2.5 0 0 1 4 2.5v-1Zm6.854 7.354-3 3a.5.5 0 0 1-.708 0l-1.5-1.5a.5.5 0 0 1 .708-.708L7.5 10.793l2.646-2.647a.5.5 0 0 1 .708.708Z"/>
+  </svg>
+</symbol>
+
+  
+</svg>
+
+  
+    <header class="side-bar">
+  <div class="site-header">
+    <a href="../../../index.html" class="site-title lh-tight">
+  <div class="site-logo" role="img" aria-label="Claricle PostScript Language Guide"></div>
+
+</a>
+    <button id="menu-button" class="site-button btn-reset" aria-label="Menu" aria-expanded="false">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-menu"></use></svg>
+    </button>
+  </div>
+
+  <nav aria-label="Main" id="site-nav" class="site-nav">
+  
+  
+    <ul class="nav-list"><li class="nav-list-item"><a href="../../../index.html" class="nav-list-link">Home</a></li><li class="nav-list-item"><a href="../../../introduction/index.html" class="nav-list-link">Introduction</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Language Syntax submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../syntax/index.html" class="nav-list-link">Language Syntax</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../syntax/objects/index.html" class="nav-list-link">Objects</a></li><li class="nav-list-item"><a href="../../../syntax/tokens/index.html" class="nav-list-link">Tokens</a></li><li class="nav-list-item"><a href="../../../syntax/operators/index.html" class="nav-list-link">Operators</a></li><li class="nav-list-item"><a href="../../../syntax/procedures/index.html" class="nav-list-link">Procedures</a></li><li class="nav-list-item"><a href="../../../syntax/arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../../../syntax/dictionaries/index.html" class="nav-list-link">Dictionaries</a></li><li class="nav-list-item"><a href="../../../syntax/strings/index.html" class="nav-list-link">Strings</a></li><li class="nav-list-item"><a href="../../../syntax/data-types/index.html" class="nav-list-link">Data Types</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="PostScript Levels submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../levels/index.html" class="nav-list-link">PostScript Levels</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../levels/level-1/index.html" class="nav-list-link">PostScript Level 1</a></li><li class="nav-list-item"><a href="../../../levels/level-2/index.html" class="nav-list-link">PostScript Level 2</a></li><li class="nav-list-item"><a href="../../../levels/level-3/index.html" class="nav-list-link">PostScript Level 3</a></li><li class="nav-list-item"><a href="../../../levels/comparison/index.html" class="nav-list-link">Version Comparison</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Usage Guides submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../index.html" class="nav-list-link">Usage Guides</a><ul class="nav-list"><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Basic Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../basic/index.html" class="nav-list-link">Basic Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../../basic/stack-operations/index.html" class="nav-list-link">Stack Operations</a></li><li class="nav-list-item"><a href="../../basic/coordinate-systems/index.html" class="nav-list-link">Coordinate Systems</a></li><li class="nav-list-item"><a href="../../basic/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../basic/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../basic/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../basic/arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../../basic/composite-objects/index.html" class="nav-list-link">Composite Objects</a></li><li class="nav-list-item"><a href="../../basic/procedures/index.html" class="nav-list-link">Procedures</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Advanced Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../index.html" class="nav-list-link">Advanced Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../fonts-text/index.html" class="nav-list-link">Fonts and Text</a></li><li class="nav-list-item"><a href="../color-spaces/index.html" class="nav-list-link">Color Spaces</a></li><li class="nav-list-item"><a href="../patterns/index.html" class="nav-list-link">Patterns</a></li><li class="nav-list-item"><a href="../forms/index.html" class="nav-list-link">Forms</a></li><li class="nav-list-item"><a href="index.html" class="nav-list-link">Images</a></li><li class="nav-list-item"><a href="../device-control/index.html" class="nav-list-link">Device Control</a></li><li class="nav-list-item"><a href="../file-operations/index.html" class="nav-list-link">File Operations</a></li><li class="nav-list-item"><a href="../error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><a href="../../debugging/index.html" class="nav-list-link">Debugging</a></li><li class="nav-list-item"><a href="../../error-handling/index.html" class="nav-list-link">Error Handling</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Commands submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../commands/index.html" class="nav-list-link">Commands</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../commands/stack-manipulation/index.html" class="nav-list-link">Stack Manipulation</a></li><li class="nav-list-item"><a href="../../../commands/arithmetic-math/index.html" class="nav-list-link">Arithmetic and Math</a></li><li class="nav-list-item"><a href="../../../commands/array-string/index.html" class="nav-list-link">Array and String Operations</a></li><li class="nav-list-item"><a href="../../../commands/dictionary/index.html" class="nav-list-link">Dictionary Operations</a></li><li class="nav-list-item"><a href="../../../commands/relational-boolean/index.html" class="nav-list-link">Relational and Boolean</a></li><li class="nav-list-item"><a href="../../../commands/control-flow/index.html" class="nav-list-link">Control Flow</a></li><li class="nav-list-item"><a href="../../../commands/vm/index.html" class="nav-list-link">Virtual Memory</a></li><li class="nav-list-item"><a href="../../../commands/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../../commands/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../../commands/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../../commands/font-text/index.html" class="nav-list-link">Font and Text</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Command Reference submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../commands/references/index.html" class="nav-list-link">Command Reference</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../commands/references/add/index.html" class="nav-list-link">add</a></li><li class="nav-list-item"><a href="../../../commands/references/array/index.html" class="nav-list-link">array</a></li><li class="nav-list-item"><a href="../../../commands/references/dict/index.html" class="nav-list-link">dict</a></li><li class="nav-list-item"><a href="../../../commands/references/eq/index.html" class="nav-list-link">eq</a></li><li class="nav-list-item"><a href="../../../commands/references/fill/index.html" class="nav-list-link">fill</a></li><li class="nav-list-item"><a href="../../../commands/references/findfont/index.html" class="nav-list-link">findfont</a></li><li class="nav-list-item"><a href="../../../commands/references/gsave/index.html" class="nav-list-link">gsave</a></li><li class="nav-list-item"><a href="../../../commands/references/if/index.html" class="nav-list-link">if</a></li><li class="nav-list-item"><a href="../../../commands/references/moveto/index.html" class="nav-list-link">moveto</a></li><li class="nav-list-item"><a href="../../../commands/references/pop/index.html" class="nav-list-link">pop</a></li><li class="nav-list-item"><a href="../../../commands/references/showpage/index.html" class="nav-list-link">showpage</a></li><li class="nav-list-item"><a href="../../../commands/references/translate/index.html" class="nav-list-link">translate</a></li><li class="nav-list-item"><a href="../../../commands/references/begin/index.html" class="nav-list-link">begin</a></li><li class="nav-list-item"><a href="../../../commands/references/brackets/index.html" class="nav-list-link">`[` ... `]` (Array Brackets)</a></li><li class="nav-list-item"><a href="../../../commands/references/copypage/index.html" class="nav-list-link">copypage</a></li><li class="nav-list-item"><a href="../../../commands/references/eofill/index.html" class="nav-list-link">eofill</a></li><li class="nav-list-item"><a href="../../../commands/references/exch/index.html" class="nav-list-link">exch</a></li><li class="nav-list-item"><a href="../../../commands/references/grestore/index.html" class="nav-list-link">grestore</a></li><li class="nav-list-item"><a href="../../../commands/references/ifelse/index.html" class="nav-list-link">ifelse</a></li><li class="nav-list-item"><a href="../../../commands/references/ne/index.html" class="nav-list-link">ne</a></li><li class="nav-list-item"><a href="../../../commands/references/rmoveto/index.html" class="nav-list-link">rmoveto</a></li><li class="nav-list-item"><a href="../../../commands/references/scale/index.html" class="nav-list-link">scale</a></li><li class="nav-list-item"><a href="../../../commands/references/scalefont/index.html" class="nav-list-link">scalefont</a></li><li class="nav-list-item"><a href="../../../commands/references/sethsbcolor/index.html" class="nav-list-link">sethsbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/sub/index.html" class="nav-list-link">sub</a></li><li class="nav-list-item"><a href="../../../commands/references/dup/index.html" class="nav-list-link">dup</a></li><li class="nav-list-item"><a href="../../../commands/references/end/index.html" class="nav-list-link">end</a></li><li class="nav-list-item"><a href="../../../commands/references/for/index.html" class="nav-list-link">for</a></li><li class="nav-list-item"><a href="../../../commands/references/ge/index.html" class="nav-list-link">ge</a></li><li class="nav-list-item"><a href="../../../commands/references/lineto/index.html" class="nav-list-link">lineto</a></li><li class="nav-list-item"><a href="../../../commands/references/makefont/index.html" class="nav-list-link">makefont</a></li><li class="nav-list-item"><a href="../../../commands/references/mul/index.html" class="nav-list-link">mul</a></li><li class="nav-list-item"><a href="../../../commands/references/nulldevice/index.html" class="nav-list-link">nulldevice</a></li><li class="nav-list-item"><a href="../../../commands/references/rotate/index.html" class="nav-list-link">rotate</a></li><li class="nav-list-item"><a href="../../../commands/references/setgray/index.html" class="nav-list-link">setgray</a></li><li class="nav-list-item"><a href="../../../commands/references/ufill/index.html" class="nav-list-link">ufill</a></li><li class="nav-list-item"><a href="../../../commands/references/aload/index.html" class="nav-list-link">aload</a></li><li class="nav-list-item"><a href="../../../commands/references/concat/index.html" class="nav-list-link">concat</a></li><li class="nav-list-item"><a href="../../../commands/references/copy/index.html" class="nav-list-link">copy</a></li><li class="nav-list-item"><a href="../../../commands/references/def/index.html" class="nav-list-link">def</a></li><li class="nav-list-item"><a href="../../../commands/references/div/index.html" class="nav-list-link">div</a></li><li class="nav-list-item"><a href="../../../commands/references/gt/index.html" class="nav-list-link">gt</a></li><li class="nav-list-item"><a href="../../../commands/references/repeat/index.html" class="nav-list-link">repeat</a></li><li class="nav-list-item"><a href="../../../commands/references/rlineto/index.html" class="nav-list-link">rlineto</a></li><li class="nav-list-item"><a href="../../../commands/references/setfont/index.html" class="nav-list-link">setfont</a></li><li class="nav-list-item"><a href="../../../commands/references/setlinewidth/index.html" class="nav-list-link">setlinewidth</a></li><li class="nav-list-item"><a href="../../../commands/references/ueofill/index.html" class="nav-list-link">ueofill</a></li><li class="nav-list-item"><a href="../../../commands/references/astore/index.html" class="nav-list-link">astore</a></li><li class="nav-list-item"><a href="../../../commands/references/currentfont/index.html" class="nav-list-link">currentfont</a></li><li class="nav-list-item"><a href="../../../commands/references/curveto/index.html" class="nav-list-link">curveto</a></li><li class="nav-list-item"><a href="../../../commands/references/idiv/index.html" class="nav-list-link">idiv</a></li><li class="nav-list-item"><a href="../../../commands/references/le/index.html" class="nav-list-link">le</a></li><li class="nav-list-item"><a href="../../../commands/references/load/index.html" class="nav-list-link">load</a></li><li class="nav-list-item"><a href="../../../commands/references/loop/index.html" class="nav-list-link">loop</a></li><li class="nav-list-item"><a href="../../../commands/references/matrix/index.html" class="nav-list-link">matrix</a></li><li class="nav-list-item"><a href="../../../commands/references/psindex/index.html" class="nav-list-link">index</a></li><li class="nav-list-item"><a href="../../../commands/references/setrgbcolor/index.html" class="nav-list-link">setrgbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/stroke/index.html" class="nav-list-link">stroke</a></li><li class="nav-list-item"><a href="../../../commands/references/definefont/index.html" class="nav-list-link">definefont</a></li><li class="nav-list-item"><a href="../../../commands/references/exit/index.html" class="nav-list-link">exit</a></li><li class="nav-list-item"><a href="../../../commands/references/get/index.html" class="nav-list-link">get</a></li><li class="nav-list-item"><a href="../../../commands/references/identmatrix/index.html" class="nav-list-link">identmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/lt/index.html" class="nav-list-link">lt</a></li><li class="nav-list-item"><a href="../../../commands/references/mod/index.html" class="nav-list-link">mod</a></li><li class="nav-list-item"><a href="../../../commands/references/rcurveto/index.html" class="nav-list-link">rcurveto</a></li><li class="nav-list-item"><a href="../../../commands/references/roll/index.html" class="nav-list-link">roll</a></li><li class="nav-list-item"><a href="../../../commands/references/setlinecap/index.html" class="nav-list-link">setlinecap</a></li><li class="nav-list-item"><a href="../../../commands/references/store/index.html" class="nav-list-link">store</a></li><li class="nav-list-item"><a href="../../../commands/references/strokepath/index.html" class="nav-list-link">strokepath</a></li><li class="nav-list-item"><a href="../../../commands/references/abs/index.html" class="nav-list-link">abs</a></li><li class="nav-list-item"><a href="../../../commands/references/and/index.html" class="nav-list-link">and</a></li><li class="nav-list-item"><a href="../../../commands/references/arc/index.html" class="nav-list-link">arc</a></li><li class="nav-list-item"><a href="../../../commands/references/count/index.html" class="nav-list-link">count</a></li><li class="nav-list-item"><a href="../../../commands/references/defaultmatrix/index.html" class="nav-list-link">defaultmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/known/index.html" class="nav-list-link">known</a></li><li class="nav-list-item"><a href="../../../commands/references/put/index.html" class="nav-list-link">put</a></li><li class="nav-list-item"><a href="../../../commands/references/setlinejoin/index.html" class="nav-list-link">setlinejoin</a></li><li class="nav-list-item"><a href="../../../commands/references/stop/index.html" class="nav-list-link">stop</a></li><li class="nav-list-item"><a href="../../../commands/references/undefinefont/index.html" class="nav-list-link">undefinefont</a></li><li class="nav-list-item"><a href="../../../commands/references/ustroke/index.html" class="nav-list-link">ustroke</a></li><li class="nav-list-item"><a href="../../../commands/references/arcn/index.html" class="nav-list-link">arcn</a></li><li class="nav-list-item"><a href="../../../commands/references/clear/index.html" class="nav-list-link">clear</a></li><li class="nav-list-item"><a href="../../../commands/references/currentmatrix/index.html" class="nav-list-link">currentmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/length/index.html" class="nav-list-link">length</a></li><li class="nav-list-item"><a href="../../../commands/references/neg/index.html" class="nav-list-link">neg</a></li><li class="nav-list-item"><a href="../../../commands/references/or/index.html" class="nav-list-link">or</a></li><li class="nav-list-item"><a href="../../../commands/references/setcmykcolor/index.html" class="nav-list-link">setcmykcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/show/index.html" class="nav-list-link">show</a></li><li class="nav-list-item"><a href="../../../commands/references/stopped/index.html" class="nav-list-link">stopped</a></li><li class="nav-list-item"><a href="../../../commands/references/ustrokepath/index.html" class="nav-list-link">ustrokepath</a></li><li class="nav-list-item"><a href="../../../commands/references/where/index.html" class="nav-list-link">where</a></li><li class="nav-list-item"><a href="../../../commands/references/arct/index.html" class="nav-list-link">arct</a></li><li class="nav-list-item"><a href="../../../commands/references/ashow/index.html" class="nav-list-link">ashow</a></li><li class="nav-list-item"><a href="../../../commands/references/ceiling/index.html" class="nav-list-link">ceiling</a></li><li class="nav-list-item"><a href="../../../commands/references/clip/index.html" class="nav-list-link">clip</a></li><li class="nav-list-item"><a href="../../../commands/references/getinterval/index.html" class="nav-list-link">getinterval</a></li><li class="nav-list-item"><a href="../../../commands/references/grestoreall/index.html" class="nav-list-link">grestoreall</a></li><li class="nav-list-item"><a href="../../../commands/references/mark/index.html" class="nav-list-link">mark</a></li><li class="nav-list-item"><a href="../../../commands/references/quit/index.html" class="nav-list-link">quit</a></li><li class="nav-list-item"><a href="../../../commands/references/setmatrix/index.html" class="nav-list-link">setmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/undef/index.html" class="nav-list-link">undef</a></li><li class="nav-list-item"><a href="../../../commands/references/xor/index.html" class="nav-list-link">xor</a></li><li class="nav-list-item"><a href="../../../commands/references/arcto/index.html" class="nav-list-link">arcto</a></li><li class="nav-list-item"><a href="../../../commands/references/cleartomark/index.html" class="nav-list-link">cleartomark</a></li><li class="nav-list-item"><a href="../../../commands/references/currentdict/index.html" class="nav-list-link">currentdict</a></li><li class="nav-list-item"><a href="../../../commands/references/eoclip/index.html" class="nav-list-link">eoclip</a></li><li class="nav-list-item"><a href="../../../commands/references/exec/index.html" class="nav-list-link">exec</a></li><li class="nav-list-item"><a href="../../../commands/references/floor/index.html" class="nav-list-link">floor</a></li><li class="nav-list-item"><a href="../../../commands/references/gstate/index.html" class="nav-list-link">gstate</a></li><li class="nav-list-item"><a href="../../../commands/references/initmatrix/index.html" class="nav-list-link">initmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/not/index.html" class="nav-list-link">not</a></li><li class="nav-list-item"><a href="../../../commands/references/putinterval/index.html" class="nav-list-link">putinterval</a></li><li class="nav-list-item"><a href="../../../commands/references/widthshow/index.html" class="nav-list-link">widthshow</a></li><li class="nav-list-item"><a href="../../../commands/references/awidthshow/index.html" class="nav-list-link">awidthshow</a></li><li class="nav-list-item"><a href="../../../commands/references/clippath/index.html" class="nav-list-link">clippath</a></li><li class="nav-list-item"><a href="../../../commands/references/closepath/index.html" class="nav-list-link">closepath</a></li><li class="nav-list-item"><a href="../../../commands/references/concatmatrix/index.html" class="nav-list-link">concatmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/countdictstack/index.html" class="nav-list-link">countdictstack</a></li><li class="nav-list-item"><a href="../../../commands/references/counttomark/index.html" class="nav-list-link">counttomark</a></li><li class="nav-list-item"><a href="../../../commands/references/forall/index.html" class="nav-list-link">forall</a></li><li class="nav-list-item"><a href="../../../commands/references/round/index.html" class="nav-list-link">round</a></li><li class="nav-list-item"><a href="../../../commands/references/setgstate/index.html" class="nav-list-link">setgstate</a></li><li class="nav-list-item"><a href="../../../commands/references/true/index.html" class="nav-list-link">true</a></li><li class="nav-list-item"><a href="../../../commands/references/currentgstate/index.html" class="nav-list-link">currentgstate</a></li><li class="nav-list-item"><a href="../../../commands/references/dictstack/index.html" class="nav-list-link">dictstack</a></li><li class="nav-list-item"><a href="../../../commands/references/false/index.html" class="nav-list-link">false</a></li><li class="nav-list-item"><a href="../../../commands/references/invertmatrix/index.html" class="nav-list-link">invertmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/kshow/index.html" class="nav-list-link">kshow</a></li><li class="nav-list-item"><a href="../../../commands/references/newpath/index.html" class="nav-list-link">newpath</a></li><li class="nav-list-item"><a href="../../../commands/references/packedarray/index.html" class="nav-list-link">packedarray</a></li><li class="nav-list-item"><a href="../../../commands/references/rectfill/index.html" class="nav-list-link">rectfill</a></li><li class="nav-list-item"><a href="../../../commands/references/truncate/index.html" class="nav-list-link">truncate</a></li><li class="nav-list-item"><a href="../../../commands/references/cshow/index.html" class="nav-list-link">cshow</a></li><li class="nav-list-item"><a href="../../../commands/references/currentpoint/index.html" class="nav-list-link">currentpoint</a></li><li class="nav-list-item"><a href="../../../commands/references/maxlength/index.html" class="nav-list-link">maxlength</a></li><li class="nav-list-item"><a href="../../../commands/references/rectstroke/index.html" class="nav-list-link">rectstroke</a></li><li class="nav-list-item"><a href="../../../commands/references/setdash/index.html" class="nav-list-link">setdash</a></li><li class="nav-list-item"><a href="../../../commands/references/sqrt/index.html" class="nav-list-link">sqrt</a></li><li class="nav-list-item"><a href="../../../commands/references/string/index.html" class="nav-list-link">string</a></li><li class="nav-list-item"><a href="../../../commands/references/transform/index.html" class="nav-list-link">transform</a></li><li class="nav-list-item"><a href="../../../commands/references/anchorsearch/index.html" class="nav-list-link">anchorsearch</a></li><li class="nav-list-item"><a href="../../../commands/references/currentdash/index.html" class="nav-list-link">currentdash</a></li><li class="nav-list-item"><a href="../../../commands/references/exp/index.html" class="nav-list-link">exp</a></li><li class="nav-list-item"><a href="../../../commands/references/itransform/index.html" class="nav-list-link">itransform</a></li><li class="nav-list-item"><a href="../../../commands/references/rectclip/index.html" class="nav-list-link">rectclip</a></li><li class="nav-list-item"><a href="../../../commands/references/stringwidth/index.html" class="nav-list-link">stringwidth</a></li><li class="nav-list-item"><a href="../../../commands/references/xyshow/index.html" class="nav-list-link">xyshow</a></li><li class="nav-list-item"><a href="../../../commands/references/charpath/index.html" class="nav-list-link">charpath</a></li><li class="nav-list-item"><a href="../../../commands/references/dtransform/index.html" class="nav-list-link">dtransform</a></li><li class="nav-list-item"><a href="../../../commands/references/ln/index.html" class="nav-list-link">ln</a></li><li class="nav-list-item"><a href="../../../commands/references/search/index.html" class="nav-list-link">search</a></li><li class="nav-list-item"><a href="../../../commands/references/setmiterlimit/index.html" class="nav-list-link">setmiterlimit</a></li><li class="nav-list-item"><a href="../../../commands/references/currentlinewidth/index.html" class="nav-list-link">currentlinewidth</a></li><li class="nav-list-item"><a href="../../../commands/references/idtransform/index.html" class="nav-list-link">idtransform</a></li><li class="nav-list-item"><a href="../../../commands/references/log/index.html" class="nav-list-link">log</a></li><li class="nav-list-item"><a href="../../../commands/references/token/index.html" class="nav-list-link">token</a></li><li class="nav-list-item"><a href="../../../commands/references/currentlinecap/index.html" class="nav-list-link">currentlinecap</a></li><li class="nav-list-item"><a href="../../../commands/references/cvs/index.html" class="nav-list-link">cvs</a></li><li class="nav-list-item"><a href="../../../commands/references/sin/index.html" class="nav-list-link">sin</a></li><li class="nav-list-item"><a href="../../../commands/references/cos/index.html" class="nav-list-link">cos</a></li><li class="nav-list-item"><a href="../../../commands/references/currentlinejoin/index.html" class="nav-list-link">currentlinejoin</a></li><li class="nav-list-item"><a href="../../../commands/references/cvn/index.html" class="nav-list-link">cvn</a></li><li class="nav-list-item"><a href="../../../commands/references/atan/index.html" class="nav-list-link">atan</a></li><li class="nav-list-item"><a href="../../../commands/references/currentmiterlimit/index.html" class="nav-list-link">currentmiterlimit</a></li><li class="nav-list-item"><a href="../../../commands/references/cvi/index.html" class="nav-list-link">cvi</a></li><li class="nav-list-item"><a href="../../../commands/references/bitshift/index.html" class="nav-list-link">bitshift</a></li><li class="nav-list-item"><a href="../../../commands/references/currentgray/index.html" class="nav-list-link">currentgray</a></li><li class="nav-list-item"><a href="../../../commands/references/cvr/index.html" class="nav-list-link">cvr</a></li><li class="nav-list-item"><a href="../../../commands/references/currentrgbcolor/index.html" class="nav-list-link">currentrgbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/cvlit/index.html" class="nav-list-link">cvlit</a></li><li class="nav-list-item"><a href="../../../commands/references/rand/index.html" class="nav-list-link">rand</a></li><li class="nav-list-item"><a href="../../../commands/references/currentcmykcolor/index.html" class="nav-list-link">currentcmykcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/cvx/index.html" class="nav-list-link">cvx</a></li><li class="nav-list-item"><a href="../../../commands/references/srand/index.html" class="nav-list-link">srand</a></li><li class="nav-list-item"><a href="../../../commands/references/currenthsbcolor/index.html" class="nav-list-link">currenthsbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/rrand/index.html" class="nav-list-link">rrand</a></li><li class="nav-list-item"><a href="../../../commands/references/type/index.html" class="nav-list-link">type</a></li><li class="nav-list-item"><a href="../../../commands/references/xcheck/index.html" class="nav-list-link">xcheck</a></li><li class="nav-list-item"><a href="../../../commands/references/rcheck/index.html" class="nav-list-link">rcheck</a></li><li class="nav-list-item"><a href="../../../commands/references/wcheck/index.html" class="nav-list-link">wcheck</a></li><li class="nav-list-item"><a href="../../../commands/references/currentglobal/index.html" class="nav-list-link">currentglobal</a></li><li class="nav-list-item"><a href="../../../commands/references/currentpagedevice/index.html" class="nav-list-link">currentpagedevice</a></li><li class="nav-list-item"><a href="../../../commands/references/filter/index.html" class="nav-list-link">filter</a></li><li class="nav-list-item"><a href="../../../commands/references/makepattern/index.html" class="nav-list-link">makepattern</a></li><li class="nav-list-item"><a href="../../../commands/references/setblackgeneration/index.html" class="nav-list-link">setblackgeneration</a></li><li class="nav-list-item"><a href="../../../commands/references/setcolor/index.html" class="nav-list-link">setcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/setcolorspace/index.html" class="nav-list-link">setcolorspace</a></li><li class="nav-list-item"><a href="../../../commands/references/setglobal/index.html" class="nav-list-link">setglobal</a></li><li class="nav-list-item"><a href="../../../commands/references/sethalftone/index.html" class="nav-list-link">sethalftone</a></li><li class="nav-list-item"><a href="../../../commands/references/setpacking/index.html" class="nav-list-link">setpacking</a></li><li class="nav-list-item"><a href="../../../commands/references/setpagedevice/index.html" class="nav-list-link">setpagedevice</a></li><li class="nav-list-item"><a href="../../../commands/references/setpattern/index.html" class="nav-list-link">setpattern</a></li><li class="nav-list-item"><a href="../../../commands/references/setsmoothness/index.html" class="nav-list-link">setsmoothness</a></li><li class="nav-list-item"><a href="../../../commands/references/setundercolorremoval/index.html" class="nav-list-link">setundercolorremoval</a></li><li class="nav-list-item"><a href="../../../commands/references/shfill/index.html" class="nav-list-link">shfill</a></li></ul></li><li class="nav-list-item"><a href="../../../commands/color/index.html" class="nav-list-link">Color</a></li><li class="nav-list-item"><a href="../../../commands/transformations/index.html" class="nav-list-link">Coordinate Transformations</a></li><li class="nav-list-item"><a href="../../../commands/device-output/index.html" class="nav-list-link">Device Output</a></li><li class="nav-list-item"><a href="../../../commands/error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../../../commands/file-io/index.html" class="nav-list-link">File Io</a></li><li class="nav-list-item"><a href="../../../commands/image/index.html" class="nav-list-link">Image</a></li><li class="nav-list-item"><a href="../../../commands/resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Practical Examples submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../examples/index.html" class="nav-list-link">Practical Examples</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../examples/hello-world/index.html" class="nav-list-link">Hello World</a></li><li class="nav-list-item"><a href="../../../examples/drawing-shapes/index.html" class="nav-list-link">Drawing Shapes</a></li><li class="nav-list-item"><a href="../../../examples/text-layout/index.html" class="nav-list-link">Text Layout</a></li><li class="nav-list-item"><a href="../../../examples/color-gradients/index.html" class="nav-list-link">Color Gradients</a></li><li class="nav-list-item"><a href="../../../examples/image-manipulation/index.html" class="nav-list-link">Image Manipulation</a></li><li class="nav-list-item"><a href="../../../examples/pdf-generation/index.html" class="nav-list-link">PDF Generation</a></li></ul></li><li class="nav-list-item"><a href="../../../glossary/index.html" class="nav-list-link">Glossary</a></li></ul>
+  
+</nav>
+
+
+<div class="d-md-block d-none site-footer">
+  
+  
+    This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+  
+  </div>
+</header>
+
+  
+  <div class="main" id="top">
+    <div id="main-header" class="main-header">
+  
+    
+
+<div class="search" role="search">
+  <div class="search-input-wrap">
+    <input type="text" id="search-input" class="search-input" tabindex="0" placeholder="Search Claricle PostScript Language Guide" autocomplete="off">
+    <label for="search-input" class="search-label">
+      <span class="sr-only">Search Claricle PostScript Language Guide</span>
+      <svg viewBox="0 0 24 24" class="search-icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+    </label>
+  </div>
+  <div id="search-results" class="search-results"></div>
+</div>
+
+  
+  
+  
+    <nav aria-label="Auxiliary" class="aux-nav">
+  <ul class="aux-nav-list">
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Source
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide/issues" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Report Issues
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://www.adobe.com/jp/print/postscript/pdfs/PLRM.pdf" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Adobe PostScript Language Reference Manual
+        </a>
+      </li>
+    
+  </ul>
+</nav>
+
+  
+</div>
+
+    <div class="main-content-wrap">
+      <nav aria-label="Breadcrumb" class="breadcrumb-nav">
+  <ol class="breadcrumb-nav-list">
+    <li class="breadcrumb-nav-list-item"><a href="../../index.html">Usage Guides</a></li>
+    <li class="breadcrumb-nav-list-item"><a href="../index.html">Advanced Usage</a></li>
+    <li class="breadcrumb-nav-list-item"><span>Images</span></li>
+  </ol>
+</nav>
+
+
+      <div id="main-content" class="main-content">
+        <main>
+          
+            <div id="toc" class="toc">
+<div id="toctitle">Table of Contents</div>
+<ul class="sectlevel1">
+<li><a href="index.html#images">1. Images</a>
+<ul class="sectlevel2">
+<li><a href="index.html#overview">1.1. Overview</a></li>
+<li><a href="index.html#basic-image-syntax">1.2. Basic Image Syntax</a>
+<ul class="sectlevel3">
+<li><a href="index.html#the-image-operator">1.2.1. The <code>image</code> Operator</a></li>
+<li><a href="index.html#image-transformation-matrix">1.2.2. Image Transformation Matrix</a></li>
+<li><a href="index.html#image-data-source">1.2.3. Image Data Source</a></li>
+</ul>
+</li>
+<li><a href="index.html#color-images">1.3. Color Images</a>
+<ul class="sectlevel3">
+<li><a href="index.html#rgb-images-colorimage">1.3.1. RGB Images (<code>colorimage</code>)</a></li>
+<li><a href="index.html#cmyk-images">1.3.2. CMYK Images</a></li>
+</ul>
+</li>
+<li><a href="index.html#image-positioning-and-scaling">1.4. Image Positioning and Scaling</a>
+<ul class="sectlevel3">
+<li><a href="index.html#positioning-images">1.4.1. Positioning Images</a></li>
+<li><a href="index.html#fitting-image-to-area">1.4.2. Fitting Image to Area</a></li>
+<li><a href="index.html#tiling-images">1.4.3. Tiling Images</a></li>
+</ul>
+</li>
+<li><a href="index.html#image-data-formats">1.5. Image Data Formats</a>
+<ul class="sectlevel3">
+<li><a href="index.html#ascii-hexadecimal">1.5.1. ASCII Hexadecimal</a></li>
+<li><a href="index.html#ascii85-encoding">1.5.2. ASCII85 Encoding</a></li>
+<li><a href="index.html#binary-data">1.5.3. Binary Data</a></li>
+</ul>
+</li>
+<li><a href="index.html#image-masking">1.6. Image Masking</a>
+<ul class="sectlevel3">
+<li><a href="index.html#image-mask-1-bit-transparency">1.6.1. Image Mask (1-bit transparency)</a></li>
+<li><a href="index.html#masked-image">1.6.2. Masked Image</a></li>
+</ul>
+</li>
+<li><a href="index.html#practical-image-examples">1.7. Practical Image Examples</a>
+<ul class="sectlevel3">
+<li><a href="index.html#example-1-gradient-image">1.7.1. Example 1: Gradient Image</a></li>
+<li><a href="index.html#example-2-checkerboard-pattern">1.7.2. Example 2: Checkerboard Pattern</a></li>
+<li><a href="index.html#example-3-qr-code-style-pattern">1.7.3. Example 3: QR Code Style Pattern</a></li>
+<li><a href="index.html#example-4-image-border">1.7.4. Example 4: Image Border</a></li>
+</ul>
+</li>
+<li><a href="index.html#image-filters-and-effects">1.8. Image Filters and Effects</a>
+<ul class="sectlevel3">
+<li><a href="index.html#invert-image">1.8.1. Invert Image</a></li>
+<li><a href="index.html#grayscale-conversion">1.8.2. Grayscale Conversion</a></li>
+<li><a href="index.html#brightness-adjustment">1.8.3. Brightness Adjustment</a></li>
+<li><a href="index.html#threshold-effect">1.8.4. Threshold Effect</a></li>
+</ul>
+</li>
+<li><a href="index.html#image-optimization">1.9. Image Optimization</a>
+<ul class="sectlevel3">
+<li><a href="index.html#downsampling">1.9.1. Downsampling</a></li>
+<li><a href="index.html#image-compression">1.9.2. Image Compression</a></li>
+</ul>
+</li>
+<li><a href="index.html#working-with-image-dictionaries">1.10. Working with Image Dictionaries</a>
+<ul class="sectlevel3">
+<li><a href="index.html#image-dictionary-format">1.10.1. Image Dictionary Format</a></li>
+<li><a href="index.html#color-image-dictionary">1.10.2. Color Image Dictionary</a></li>
+</ul>
+</li>
+<li><a href="index.html#image-data-generation">1.11. Image Data Generation</a>
+<ul class="sectlevel3">
+<li><a href="index.html#procedural-images">1.11.1. Procedural Images</a></li>
+<li><a href="index.html#noise-image">1.11.2. Noise Image</a></li>
+<li><a href="index.html#plasma-effect">1.11.3. Plasma Effect</a></li>
+</ul>
+</li>
+<li><a href="index.html#image-transformations">1.12. Image Transformations</a>
+<ul class="sectlevel3">
+<li><a href="index.html#mirrored-image">1.12.1. Mirrored Image</a></li>
+<li><a href="index.html#rotated-image">1.12.2. Rotated Image</a></li>
+<li><a href="index.html#perspective-transform">1.12.3. Perspective Transform</a></li>
+</ul>
+</li>
+<li><a href="index.html#advanced-image-techniques">1.13. Advanced Image Techniques</a>
+<ul class="sectlevel3">
+<li><a href="index.html#image-mosaic">1.13.1. Image Mosaic</a></li>
+<li><a href="index.html#image-outline">1.13.2. Image Outline</a></li>
+</ul>
+</li>
+<li><a href="index.html#performance-tips">1.14. Performance Tips</a>
+<ul class="sectlevel3">
+<li><a href="index.html#optimize-image-size">1.14.1. Optimize Image Size</a></li>
+<li><a href="index.html#use-appropriate-bit-depth">1.14.2. Use Appropriate Bit Depth</a></li>
+<li><a href="index.html#stream-large-images">1.14.3. Stream Large Images</a></li>
+</ul>
+</li>
+<li><a href="index.html#best-practices">1.15. Best Practices</a>
+<ul class="sectlevel3">
+<li><a href="index.html#always-specify-image-matrix">1.15.1. Always Specify Image Matrix</a></li>
+<li><a href="index.html#use-appropriate-color-space">1.15.2. Use Appropriate Color Space</a></li>
+<li><a href="index.html#proper-state-management">1.15.3. Proper State Management</a></li>
+</ul>
+</li>
+<li><a href="index.html#common-pitfalls">1.16. Common Pitfalls</a>
+<ul class="sectlevel3">
+<li><a href="index.html#wrong-matrix-orientation">1.16.1. Wrong Matrix Orientation</a></li>
+<li><a href="index.html#mismatched-data-size">1.16.2. Mismatched Data Size</a></li>
+<li><a href="index.html#forgetting-color-count">1.16.3. Forgetting Color Count</a></li>
+</ul>
+</li>
+<li><a href="index.html#see-also">1.17. See Also</a></li>
+</ul>
+</li>
+</ul>
+</div>
+<div class="sect1">
+<h2 id="images">
+  
+  
+    <a href="index.html#images" class="anchor-heading" aria-labelledby="images"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#images"></a>1. Images
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="paragraph">
+<p>PostScript provides powerful capabilities for including and manipulating raster images. Understanding image handling is essential for documents containing photographs, scanned content, and bitmap graphics.</p>
+</div>
+<div class="sect2">
+<h3 id="overview">
+  
+  
+    <a href="index.html#overview" class="anchor-heading" aria-labelledby="overview"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#overview"></a>1.1. Overview
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>PostScript image capabilities include:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Bitmap images</strong> - Grayscale and color raster images</p>
+</li>
+<li>
+<p><strong>Image transformations</strong> - Scaling, rotating, and skewing</p>
+</li>
+<li>
+<p><strong>Color models</strong> - RGB, CMYK, and indexed color</p>
+</li>
+<li>
+<p><strong>Compression</strong> - Various encoding schemes</p>
+</li>
+<li>
+<p><strong>Masking</strong> - Transparency and clipping with images</p>
+</li>
+<li>
+<p><strong>Sampling</strong> - Resolution and interpolation</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Images in PostScript are defined by:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Dimensions</strong> - Width and height in pixels</p>
+</li>
+<li>
+<p><strong>Bit depth</strong> - Bits per sample (1, 2, 4, 8, 12)</p>
+</li>
+<li>
+<p><strong>Color space</strong> - Gray, RGB, CMYK, etc.</p>
+</li>
+<li>
+<p><strong>Data source</strong> - Inline or procedural</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
+<h3 id="basic-image-syntax">
+  
+  
+    <a href="index.html#basic-image-syntax" class="anchor-heading" aria-labelledby="basic-image-syntax"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#basic-image-syntax"></a>1.2. Basic Image Syntax
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="the-image-operator">
+  
+  
+    <a href="index.html#the-image-operator" class="anchor-heading" aria-labelledby="the-image-operator"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#the-image-operator"></a>1.2.1. The <code>image</code> Operator
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Basic grayscale image:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% image: width height bits/sample matrix datasource image</span>
+
+<span class="c1">% Simple 8x8 grayscale image</span>
+<span class="mf">8</span> <span class="mf">8</span>                      <span class="c1">% Width, height</span>
+<span class="mf">8</span>                        <span class="c1">% 8 bits per sample</span>
+<span class="p">[</span><span class="mf">8</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-8</span> <span class="mf">0</span> <span class="mf">8</span><span class="p">]</span>          <span class="c1">% Transformation matrix</span>
+<span class="p">{&lt;</span><span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span>
+  <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span>
+  <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span>
+  <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span>
+  <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span>
+  <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span>
+  <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span>
+  <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span><span class="p">&gt;}</span>
+<span class="err">image</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="image-transformation-matrix">
+  
+  
+    <a href="index.html#image-transformation-matrix" class="anchor-heading" aria-labelledby="image-transformation-matrix"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#image-transformation-matrix"></a>1.2.2. Image Transformation Matrix
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>The matrix transforms image space to user space:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% [a b c d tx ty]</span>
+<span class="c1">% For standard image (top-down):</span>
+<span class="c1">% [width 0 0 -height 0 height]</span>
+
+<span class="c1">% Example: 100x100 pixel image</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="mf">8</span>
+<span class="p">[</span><span class="mf">100</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-100</span> <span class="mf">0</span> <span class="mf">100</span><span class="p">]</span>  <span class="c1">% Standard orientation</span>
+<span class="p">{&lt;</span><span class="nf">...data...</span><span class="p">&gt;}</span>
+<span class="err">image</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="image-data-source">
+  
+  
+    <a href="index.html#image-data-source" class="anchor-heading" aria-labelledby="image-data-source"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#image-data-source"></a>1.2.3. Image Data Source
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Data can be provided in several ways:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% 1. Hexadecimal string</span>
+<span class="p">{&lt;</span><span class="nf">FFFF0000</span><span class="p">&gt;}</span>
+
+<span class="c1">% 2. Procedure returning strings</span>
+<span class="p">{</span>
+  <span class="nf">currentfile</span> <span class="mf">10</span> <span class="nf">string</span> <span class="nf">readhexstring</span>
+  <span class="nb">pop</span>
+<span class="p">}</span>
+
+<span class="c1">% 3. File or filter</span>
+<span class="nf">imageFile</span>
+
+<span class="c1">% 4. Inline data</span>
+<span class="nf">currentfile</span> <span class="nv">/ASCII85Decode</span> <span class="err">filter</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="color-images">
+  
+  
+    <a href="index.html#color-images" class="anchor-heading" aria-labelledby="color-images"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#color-images"></a>1.3. Color Images
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="rgb-images-colorimage">
+  
+  
+    <a href="index.html#rgb-images-colorimage" class="anchor-heading" aria-labelledby="rgb-images-colorimage"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#rgb-images-colorimage"></a>1.3.1. RGB Images (<code>colorimage</code>)
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% colorimage: width height bits/sample matrix</span>
+<span class="c1">%              datasource ncolors multiproc colorimage</span>
+
+<span class="c1">% RGB image (3 components)</span>
+<span class="mf">4</span> <span class="mf">4</span>                      <span class="c1">% 4x4 pixels</span>
+<span class="mf">8</span>                        <span class="c1">% 8 bits per sample</span>
+<span class="p">[</span><span class="mf">4</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-4</span> <span class="mf">0</span> <span class="mf">4</span><span class="p">]</span>          <span class="c1">% Matrix</span>
+<span class="p">{&lt;</span><span class="nf">FF0000</span> <span class="nf">00FF00</span> <span class="nf">0000FF</span> <span class="nf">FFFFFF</span>
+  <span class="mf">000000</span> <span class="nf">FF00FF</span> <span class="nf">FFFF00</span> <span class="nf">00FFFF</span>
+  <span class="mf">808080</span> <span class="nf">FF8000</span> <span class="nf">80FF00</span> <span class="nf">8000FF</span>
+  <span class="nf">C0C0C0</span> <span class="mf">404040</span> <span class="nf">F0F0F0</span> <span class="nf">0F0F0F</span><span class="p">&gt;}</span>
+<span class="kc">false</span>                    <span class="c1">% Single data source</span>
+<span class="mf">3</span>                        <span class="c1">% 3 color components</span>
+<span class="err">colorimage</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Multiple data sources:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Separate R, G, B sources</span>
+<span class="mf">4</span> <span class="mf">4</span> <span class="mf">8</span>
+<span class="p">[</span><span class="mf">4</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-4</span> <span class="mf">0</span> <span class="mf">4</span><span class="p">]</span>
+<span class="p">{&lt;</span><span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span><span class="p">&gt;}</span>  <span class="c1">% Red channel</span>
+<span class="p">{&lt;</span><span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span><span class="p">&gt;}</span>  <span class="c1">% Green channel</span>
+<span class="p">{&lt;</span><span class="mf">00</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="nf">FF</span><span class="p">&gt;}</span>  <span class="c1">% Blue channel</span>
+<span class="kc">true</span>             <span class="c1">% Multiple sources</span>
+<span class="mf">3</span>
+<span class="err">colorimage</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="cmyk-images">
+  
+  
+    <a href="index.html#cmyk-images" class="anchor-heading" aria-labelledby="cmyk-images"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#cmyk-images"></a>1.3.2. CMYK Images
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% CMYK: 4 color components</span>
+<span class="mf">4</span> <span class="mf">4</span> <span class="mf">8</span>
+<span class="p">[</span><span class="mf">4</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-4</span> <span class="mf">0</span> <span class="mf">4</span><span class="p">]</span>
+<span class="p">{&lt;</span><span class="nf">data...</span><span class="p">&gt;}</span>
+<span class="kc">false</span>
+<span class="mf">4</span>                <span class="c1">% 4 components (C,M,Y,K)</span>
+<span class="err">colorimage</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="image-positioning-and-scaling">
+  
+  
+    <a href="index.html#image-positioning-and-scaling" class="anchor-heading" aria-labelledby="image-positioning-and-scaling"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#image-positioning-and-scaling"></a>1.4. Image Positioning and Scaling
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="positioning-images">
+  
+  
+    <a href="index.html#positioning-images" class="anchor-heading" aria-labelledby="positioning-images"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#positioning-images"></a>1.4.1. Positioning Images
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Use coordinate transformations:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nb">gsave</span>
+  <span class="c1">% Position at (100, 100)</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">translate</span>
+
+  <span class="c1">% Scale to 200x150 points</span>
+  <span class="mf">200</span> <span class="mf">150</span> <span class="nb">scale</span>
+
+  <span class="c1">% Draw 1x1 unit image</span>
+  <span class="c1">% (will be scaled to 200x150)</span>
+  <span class="mf">1</span> <span class="mf">1</span> <span class="mf">8</span>
+  <span class="p">[</span><span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-1</span> <span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+  <span class="p">{&lt;</span><span class="nf">...data...</span><span class="p">&gt;}</span>
+  <span class="nf">image</span>
+<span class="err">grestore</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="fitting-image-to-area">
+  
+  
+    <a href="index.html#fitting-image-to-area" class="anchor-heading" aria-labelledby="fitting-image-to-area"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#fitting-image-to-area"></a>1.4.2. Fitting Image to Area
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/fitImage</span> <span class="p">{</span>  <span class="c1">% imgWidth imgHeight areaWidth areaHeight -&gt; -</span>
+  <span class="mf">4</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/areaH</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/areaW</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/imgH</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/imgW</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="c1">% Calculate scale (maintain aspect ratio)</span>
+    <span class="nv">/scaleX</span> <span class="nf">areaW</span> <span class="nf">imgW</span> <span class="nb">div</span> <span class="nb">def</span>
+    <span class="nv">/scaleY</span> <span class="nf">areaH</span> <span class="nf">imgH</span> <span class="nb">div</span> <span class="nb">def</span>
+    <span class="nv">/scale</span> <span class="nf">scaleX</span> <span class="nf">scaleY</span> <span class="kr">lt</span> <span class="p">{</span> <span class="nf">scaleX</span> <span class="p">}</span> <span class="p">{</span> <span class="nf">scaleY</span> <span class="p">}</span> <span class="kr">ifelse</span> <span class="nb">def</span>
+
+    <span class="c1">% Center in area</span>
+    <span class="nv">/offsetX</span> <span class="nf">areaW</span> <span class="nf">imgW</span> <span class="nb">scale</span> <span class="nb">mul</span> <span class="nb">sub</span> <span class="mf">2</span> <span class="nb">div</span> <span class="nb">def</span>
+    <span class="nv">/offsetY</span> <span class="nf">areaH</span> <span class="nf">imgH</span> <span class="nb">scale</span> <span class="nb">mul</span> <span class="nb">sub</span> <span class="mf">2</span> <span class="nb">div</span> <span class="nb">def</span>
+
+    <span class="nb">gsave</span>
+      <span class="nf">offsetX</span> <span class="nf">offsetY</span> <span class="nb">translate</span>
+      <span class="nf">imgW</span> <span class="nb">scale</span> <span class="nb">mul</span> <span class="nf">imgH</span> <span class="nb">scale</span> <span class="nb">mul</span> <span class="nb">scale</span>
+
+      <span class="c1">% Draw image here</span>
+      <span class="c1">% 1 1 8 [1 0 0 -1 0 1] {...} image</span>
+    <span class="nb">grestore</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="tiling-images">
+  
+  
+    <a href="index.html#tiling-images" class="anchor-heading" aria-labelledby="tiling-images"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#tiling-images"></a>1.4.3. Tiling Images
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/tileImage</span> <span class="p">{</span>  <span class="c1">% imgProc tileW tileH -&gt; -</span>
+  <span class="mf">3</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/h</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/w</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/img</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="mf">0</span> <span class="nf">h</span> <span class="mf">500</span> <span class="p">{</span>
+      <span class="nv">/y</span> <span class="nb">exch</span> <span class="nb">def</span>
+      <span class="mf">0</span> <span class="nf">w</span> <span class="mf">500</span> <span class="p">{</span>
+        <span class="nv">/x</span> <span class="nb">exch</span> <span class="nb">def</span>
+        <span class="nb">gsave</span>
+          <span class="nf">x</span> <span class="nf">y</span> <span class="nb">translate</span>
+          <span class="nf">img</span> <span class="nb">exec</span>
+        <span class="nb">grestore</span>
+      <span class="p">}</span> <span class="kr">for</span>
+    <span class="p">}</span> <span class="kr">for</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="image-data-formats">
+  
+  
+    <a href="index.html#image-data-formats" class="anchor-heading" aria-labelledby="image-data-formats"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#image-data-formats"></a>1.5. Image Data Formats
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="ascii-hexadecimal">
+  
+  
+    <a href="index.html#ascii-hexadecimal" class="anchor-heading" aria-labelledby="ascii-hexadecimal"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#ascii-hexadecimal"></a>1.5.1. ASCII Hexadecimal
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Most portable format:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Each byte as two hex digits</span>
+<span class="mf">8</span> <span class="mf">8</span> <span class="mf">8</span>
+<span class="p">[</span><span class="mf">8</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-8</span> <span class="mf">0</span> <span class="mf">8</span><span class="p">]</span>
+<span class="p">{&lt;</span>
+  <span class="mf">00</span> <span class="mf">10</span> <span class="mf">20</span> <span class="mf">30</span> <span class="mf">40</span> <span class="mf">50</span> <span class="mf">60</span> <span class="mf">70</span>
+  <span class="mf">80</span> <span class="mf">90</span> <span class="nf">A0</span> <span class="nf">B0</span> <span class="nf">C0</span> <span class="nf">D0</span> <span class="nf">E0</span> <span class="nf">F0</span>
+  <span class="c1">% ... more data</span>
+<span class="p">&gt;}</span>
+<span class="err">image</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="ascii85-encoding">
+  
+  
+    <a href="index.html#ascii85-encoding" class="anchor-heading" aria-labelledby="ascii85-encoding"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#ascii85-encoding"></a>1.5.2. ASCII85 Encoding
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>More compact ASCII representation:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="mf">8</span> <span class="mf">8</span> <span class="mf">8</span>
+<span class="p">[</span><span class="mf">8</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-8</span> <span class="mf">0</span> <span class="mf">8</span><span class="p">]</span>
+<span class="nf">currentfile</span> <span class="nv">/ASCII85Decode</span> <span class="nf">filter</span>
+<span class="nf">image</span>
+
+<span class="c1">% ASCII85 encoded data follows</span>
+<span class="nf">Ascii85EncodedDataHere~</span><span class="p">&gt;</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="binary-data">
+  
+  
+    <a href="index.html#binary-data" class="anchor-heading" aria-labelledby="binary-data"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#binary-data"></a>1.5.3. Binary Data
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Most compact (not always portable):</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Binary data (if interpreter supports it)</span>
+<span class="mf">8</span> <span class="mf">8</span> <span class="mf">8</span>
+<span class="p">[</span><span class="mf">8</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-8</span> <span class="mf">0</span> <span class="mf">8</span><span class="p">]</span>
+<span class="nf">currentfile</span> <span class="nv">/ASCIIHexDecode</span> <span class="nf">filter</span>
+<span class="nf">image</span>
+
+<span class="c1">% Hex data</span>
+<span class="err">0001020304050607...</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="image-masking">
+  
+  
+    <a href="index.html#image-masking" class="anchor-heading" aria-labelledby="image-masking"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#image-masking"></a>1.6. Image Masking
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="image-mask-1-bit-transparency">
+  
+  
+    <a href="index.html#image-mask-1-bit-transparency" class="anchor-heading" aria-labelledby="image-mask-1-bit-transparency"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#image-mask-1-bit-transparency"></a>1.6.1. Image Mask (1-bit transparency)
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% imagemask: width height polarity matrix datasource imagemask</span>
+
+<span class="c1">% Create mask (1 bit per pixel)</span>
+<span class="mf">8</span> <span class="mf">8</span>
+<span class="kc">true</span>                     <span class="c1">% true = 1 bits are painted</span>
+<span class="p">[</span><span class="mf">8</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-8</span> <span class="mf">0</span> <span class="mf">8</span><span class="p">]</span>
+<span class="p">{&lt;</span><span class="mf">81</span> <span class="mf">42</span> <span class="mf">24</span> <span class="mf">18</span> <span class="mf">18</span> <span class="mf">24</span> <span class="mf">42</span> <span class="mf">81</span><span class="p">&gt;}</span>  <span class="c1">% Checkerboard mask</span>
+<span class="err">imagemask</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Using mask with color:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nb">gsave</span>
+  <span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>  <span class="c1">% Red</span>
+
+  <span class="c1">% Mask determines which pixels are painted</span>
+  <span class="mf">8</span> <span class="mf">8</span> <span class="kc">true</span>
+  <span class="p">[</span><span class="mf">8</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-8</span> <span class="mf">0</span> <span class="mf">8</span><span class="p">]</span>
+  <span class="p">{&lt;</span><span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="nf">FF</span> <span class="mf">00</span><span class="p">&gt;}</span>
+  <span class="nf">imagemask</span>
+<span class="err">grestore</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="masked-image">
+  
+  
+    <a href="index.html#masked-image" class="anchor-heading" aria-labelledby="masked-image"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#masked-image"></a>1.6.2. Masked Image
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Image with transparency mask:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Draw background</span>
+<span class="mf">0.9</span> <span class="mf">0.9</span> <span class="mf">0.9</span> <span class="nb">setrgbcolor</span>
+<span class="mf">0</span> <span class="mf">0</span> <span class="mf">100</span> <span class="mf">100</span> <span class="nf">rectfill</span>
+
+<span class="c1">% Draw masked image</span>
+<span class="p">&lt;&lt;</span>
+  <span class="nv">/ImageType</span> <span class="mf">1</span>
+  <span class="nv">/Width</span> <span class="mf">8</span>
+  <span class="nv">/Height</span> <span class="mf">8</span>
+  <span class="nv">/ImageMatrix</span> <span class="p">[</span><span class="mf">8</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-8</span> <span class="mf">0</span> <span class="mf">8</span><span class="p">]</span>
+  <span class="nv">/BitsPerComponent</span> <span class="mf">8</span>
+  <span class="nv">/Decode</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+  <span class="nv">/DataSource</span> <span class="p">{&lt;</span><span class="nf">FF808080404020201010080804040202</span><span class="p">&gt;}</span>
+  <span class="nv">/Mask</span> <span class="p">{&lt;</span><span class="mf">81422418182442</span> <span class="mf">81</span><span class="p">&gt;}</span>
+<span class="p">&gt;&gt;</span> <span class="err">image</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="practical-image-examples">
+  
+  
+    <a href="index.html#practical-image-examples" class="anchor-heading" aria-labelledby="practical-image-examples"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#practical-image-examples"></a>1.7. Practical Image Examples
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="example-1-gradient-image">
+  
+  
+    <a href="index.html#example-1-gradient-image" class="anchor-heading" aria-labelledby="example-1-gradient-image"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#example-1-gradient-image"></a>1.7.1. Example 1: Gradient Image
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/gradientImage</span> <span class="p">{</span>  <span class="c1">% width height -&gt; -</span>
+  <span class="mf">2</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/h</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/w</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nf">w</span> <span class="nf">h</span> <span class="mf">8</span>
+    <span class="p">[</span><span class="nf">w</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nf">h</span> <span class="nb">neg</span> <span class="mf">0</span> <span class="nf">h</span><span class="p">]</span>
+    <span class="p">{</span>
+      <span class="c1">% Generate gradient data</span>
+      <span class="mf">0</span> <span class="mf">1</span> <span class="nf">w</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+        <span class="nv">/x</span> <span class="nb">exch</span> <span class="nb">def</span>
+        <span class="nf">x</span> <span class="nf">w</span> <span class="nb">div</span> <span class="mf">255</span> <span class="nb">mul</span> <span class="nb">cvi</span>
+        <span class="mf">1</span> <span class="nf">string</span> <span class="nb">dup</span> <span class="mf">0</span> <span class="mf">4</span> <span class="mf">-1</span> <span class="nb">roll</span> <span class="nb">put</span>
+      <span class="p">}</span> <span class="kr">for</span>
+    <span class="p">}</span>
+    <span class="nf">image</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">translate</span>
+  <span class="mf">200</span> <span class="mf">100</span> <span class="nb">scale</span>
+  <span class="mf">1</span> <span class="mf">1</span> <span class="nf">gradientImage</span>
+<span class="err">grestore</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="example-2-checkerboard-pattern">
+  
+  
+    <a href="index.html#example-2-checkerboard-pattern" class="anchor-heading" aria-labelledby="example-2-checkerboard-pattern"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#example-2-checkerboard-pattern"></a>1.7.2. Example 2: Checkerboard Pattern
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/checkerImage</span> <span class="p">{</span>  <span class="c1">% size -&gt; -</span>
+  <span class="mf">1</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/size</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nf">size</span> <span class="nf">size</span> <span class="mf">1</span>
+    <span class="p">[</span><span class="nf">size</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nf">size</span> <span class="nb">neg</span> <span class="mf">0</span> <span class="nf">size</span><span class="p">]</span>
+    <span class="p">{</span>
+      <span class="c1">% Generate checkerboard</span>
+      <span class="mf">0</span> <span class="mf">1</span> <span class="nf">size</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+        <span class="nv">/y</span> <span class="nb">exch</span> <span class="nb">def</span>
+        <span class="mf">0</span> <span class="mf">1</span> <span class="nf">size</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+          <span class="nv">/x</span> <span class="nb">exch</span> <span class="nb">def</span>
+          <span class="nf">x</span> <span class="nf">y</span> <span class="nb">add</span> <span class="mf">2</span> <span class="nb">mod</span> <span class="mf">0</span> <span class="kr">eq</span> <span class="p">{</span> <span class="p">&lt;</span><span class="nf">FF</span><span class="p">&gt;</span> <span class="p">}</span> <span class="p">{</span> <span class="p">&lt;</span><span class="mf">00</span><span class="p">&gt;</span> <span class="p">}</span> <span class="kr">ifelse</span>
+        <span class="p">}</span> <span class="kr">for</span>
+      <span class="p">}</span> <span class="kr">for</span>
+    <span class="p">}</span>
+    <span class="nf">image</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">translate</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">scale</span>
+  <span class="mf">8</span> <span class="nf">checkerImage</span>
+<span class="err">grestore</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="example-3-qr-code-style-pattern">
+  
+  
+    <a href="index.html#example-3-qr-code-style-pattern" class="anchor-heading" aria-labelledby="example-3-qr-code-style-pattern"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#example-3-qr-code-style-pattern"></a>1.7.3. Example 3: QR Code Style Pattern
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/qrPattern</span> <span class="p">{</span>  <span class="c1">% size -&gt; -</span>
+  <span class="mf">1</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/s</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nf">s</span> <span class="nf">s</span> <span class="mf">1</span>
+    <span class="p">[</span><span class="nf">s</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nf">s</span> <span class="nb">neg</span> <span class="mf">0</span> <span class="nf">s</span><span class="p">]</span>
+    <span class="p">{</span>
+      <span class="c1">% Generate random pattern</span>
+      <span class="mf">0</span> <span class="mf">1</span> <span class="nf">s</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+        <span class="nb">pop</span>
+        <span class="mf">0</span> <span class="mf">1</span> <span class="nf">s</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+          <span class="nb">pop</span>
+          <span class="nb">rand</span> <span class="mf">2147483647</span> <span class="nb">div</span> <span class="mf">0.5</span> <span class="kr">gt</span> <span class="p">{</span> <span class="p">&lt;</span><span class="nf">FF</span><span class="p">&gt;</span> <span class="p">}</span> <span class="p">{</span> <span class="p">&lt;</span><span class="mf">00</span><span class="p">&gt;</span> <span class="p">}</span> <span class="kr">ifelse</span>
+        <span class="p">}</span> <span class="kr">for</span>
+      <span class="p">}</span> <span class="kr">for</span>
+    <span class="p">}</span>
+    <span class="nf">image</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">translate</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">scale</span>
+  <span class="mf">32</span> <span class="nf">qrPattern</span>
+<span class="err">grestore</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="example-4-image-border">
+  
+  
+    <a href="index.html#example-4-image-border" class="anchor-heading" aria-labelledby="example-4-image-border"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#example-4-image-border"></a>1.7.4. Example 4: Image Border
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/framedImage</span> <span class="p">{</span>  <span class="c1">% imageProc borderWidth -&gt; -</span>
+  <span class="mf">2</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/border</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/img</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nb">gsave</span>
+      <span class="c1">% Draw border</span>
+      <span class="mf">0</span> <span class="nb">setgray</span>
+      <span class="nf">border</span> <span class="nb">neg</span> <span class="nb">dup</span> <span class="nb">moveto</span>
+      <span class="nf">border</span> <span class="mf">2</span> <span class="nb">mul</span> <span class="mf">0</span> <span class="nb">rlineto</span>
+      <span class="mf">0</span> <span class="nf">border</span> <span class="mf">2</span> <span class="nb">mul</span> <span class="nb">rlineto</span>
+      <span class="nf">border</span> <span class="mf">-2</span> <span class="nb">mul</span> <span class="mf">0</span> <span class="nb">rlineto</span>
+      <span class="nb">closepath</span>
+      <span class="mf">2</span> <span class="nb">setlinewidth</span>
+      <span class="nb">stroke</span>
+
+      <span class="c1">% Draw image</span>
+      <span class="nf">img</span> <span class="nb">exec</span>
+    <span class="nb">grestore</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="p">{</span>
+  <span class="mf">1</span> <span class="mf">1</span> <span class="mf">8</span>
+  <span class="p">[</span><span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-1</span> <span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+  <span class="p">{&lt;</span><span class="nf">...data...</span><span class="p">&gt;}</span>
+  <span class="nf">image</span>
+<span class="p">}</span> <span class="mf">5</span> <span class="err">framedImage</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="image-filters-and-effects">
+  
+  
+    <a href="index.html#image-filters-and-effects" class="anchor-heading" aria-labelledby="image-filters-and-effects"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#image-filters-and-effects"></a>1.8. Image Filters and Effects
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="invert-image">
+  
+  
+    <a href="index.html#invert-image" class="anchor-heading" aria-labelledby="invert-image"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#invert-image"></a>1.8.1. Invert Image
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/invertImage</span> <span class="p">{</span>  <span class="c1">% imgProc -&gt; -</span>
+  <span class="nb">gsave</span>
+    <span class="c1">% Invert by using XOR-like effect</span>
+    <span class="mf">1</span> <span class="nb">setgray</span>
+    <span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span> <span class="mf">1</span> <span class="nf">rectfill</span>
+
+    <span class="c1">% Subtract mode (simulated)</span>
+    <span class="c1">% Draw image</span>
+    <span class="nb">exec</span>
+  <span class="nb">grestore</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="grayscale-conversion">
+  
+  
+    <a href="index.html#grayscale-conversion" class="anchor-heading" aria-labelledby="grayscale-conversion"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#grayscale-conversion"></a>1.8.2. Grayscale Conversion
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% For RGB image, convert to grayscale</span>
+<span class="nv">/rgb2gray</span> <span class="p">{</span>  <span class="c1">% r g b -&gt; gray</span>
+  <span class="mf">0.299</span> <span class="nb">mul</span>     <span class="c1">% Red weight</span>
+  <span class="nb">exch</span> <span class="mf">0.587</span> <span class="nb">mul</span> <span class="nb">add</span>  <span class="c1">% Green weight</span>
+  <span class="nb">exch</span> <span class="mf">0.114</span> <span class="nb">mul</span> <span class="nb">add</span>  <span class="c1">% Blue weight</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="brightness-adjustment">
+  
+  
+    <a href="index.html#brightness-adjustment" class="anchor-heading" aria-labelledby="brightness-adjustment"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#brightness-adjustment"></a>1.8.3. Brightness Adjustment
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/brightenImage</span> <span class="p">{</span>  <span class="c1">% imgProc amount -&gt; -</span>
+  <span class="mf">2</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/bright</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/img</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nb">gsave</span>
+      <span class="c1">% Adjust brightness</span>
+      <span class="mf">1</span> <span class="nf">bright</span> <span class="nb">add</span> <span class="nb">dup</span> <span class="nb">dup</span> <span class="nb">setrgbcolor</span>
+
+      <span class="c1">% Multiply mode (simulated)</span>
+      <span class="nf">img</span> <span class="nb">exec</span>
+    <span class="nb">grestore</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="threshold-effect">
+  
+  
+    <a href="index.html#threshold-effect" class="anchor-heading" aria-labelledby="threshold-effect"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#threshold-effect"></a>1.8.4. Threshold Effect
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/thresholdImage</span> <span class="p">{</span>  <span class="c1">% threshold -&gt; -</span>
+  <span class="mf">1</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/thresh</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="mf">8</span> <span class="mf">8</span> <span class="mf">1</span>  <span class="c1">% 1 bit per pixel</span>
+    <span class="p">[</span><span class="mf">8</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-8</span> <span class="mf">0</span> <span class="mf">8</span><span class="p">]</span>
+    <span class="p">{</span>
+      <span class="c1">% Read original data, apply threshold</span>
+      <span class="nf">currentfile</span> <span class="mf">8</span> <span class="nf">string</span> <span class="nf">readhexstring</span> <span class="nb">pop</span>
+      <span class="p">{</span>
+        <span class="nf">thresh</span> <span class="kr">gt</span> <span class="p">{</span> <span class="mf">1</span> <span class="p">}</span> <span class="p">{</span> <span class="mf">0</span> <span class="p">}</span> <span class="kr">ifelse</span>
+      <span class="p">}</span> <span class="kr">forall</span>
+    <span class="p">}</span>
+    <span class="nf">image</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="image-optimization">
+  
+  
+    <a href="index.html#image-optimization" class="anchor-heading" aria-labelledby="image-optimization"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#image-optimization"></a>1.9. Image Optimization
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="downsampling">
+  
+  
+    <a href="index.html#downsampling" class="anchor-heading" aria-labelledby="downsampling"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#downsampling"></a>1.9.1. Downsampling
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/downsampleImage</span> <span class="p">{</span>  <span class="c1">% factor -&gt; -</span>
+  <span class="mf">1</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/factor</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="c1">% Original: 800x600</span>
+    <span class="c1">% Factor: 2</span>
+    <span class="c1">% Result: 400x300</span>
+
+    <span class="mf">800</span> <span class="nf">factor</span> <span class="nb">div</span> <span class="nb">cvi</span>
+    <span class="mf">600</span> <span class="nf">factor</span> <span class="nb">div</span> <span class="nb">cvi</span>
+    <span class="mf">8</span>
+    <span class="p">[</span><span class="mf">800</span> <span class="nf">factor</span> <span class="nb">div</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">600</span> <span class="nf">factor</span> <span class="nb">div</span> <span class="nb">neg</span> <span class="mf">0</span> <span class="mf">600</span> <span class="nf">factor</span> <span class="nb">div</span><span class="p">]</span>
+    <span class="p">{</span>
+      <span class="c1">% Sample every nth pixel</span>
+      <span class="c1">% (simplified - real downsampling is more complex)</span>
+    <span class="p">}</span>
+    <span class="nf">image</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="image-compression">
+  
+  
+    <a href="index.html#image-compression" class="anchor-heading" aria-labelledby="image-compression"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#image-compression"></a>1.9.2. Image Compression
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Using filters for compression</span>
+
+<span class="c1">% RLE (Run-Length Encoding)</span>
+<span class="p">&lt;&lt;</span>
+  <span class="nv">/ImageType</span> <span class="mf">1</span>
+  <span class="nv">/Width</span> <span class="mf">100</span>
+  <span class="nv">/Height</span> <span class="mf">100</span>
+  <span class="nv">/BitsPerComponent</span> <span class="mf">8</span>
+  <span class="nv">/Decode</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+  <span class="nv">/ImageMatrix</span> <span class="p">[</span><span class="mf">100</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-100</span> <span class="mf">0</span> <span class="mf">100</span><span class="p">]</span>
+  <span class="nv">/DataSource</span> <span class="nf">currentfile</span> <span class="nv">/RunLengthDecode</span> <span class="nf">filter</span>
+<span class="p">&gt;&gt;</span> <span class="nf">image</span>
+<span class="c1">% RLE data here</span>
+
+<span class="c1">% LZW Compression</span>
+<span class="p">&lt;&lt;</span>
+  <span class="nv">/ImageType</span> <span class="mf">1</span>
+  <span class="nv">/Width</span> <span class="mf">100</span>
+  <span class="nv">/Height</span> <span class="mf">100</span>
+  <span class="nv">/BitsPerComponent</span> <span class="mf">8</span>
+  <span class="nv">/Decode</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>
+  <span class="nv">/ImageMatrix</span> <span class="p">[</span><span class="mf">100</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-100</span> <span class="mf">0</span> <span class="mf">100</span><span class="p">]</span>
+  <span class="nv">/DataSource</span> <span class="nf">currentfile</span> <span class="nv">/LZWDecode</span> <span class="nf">filter</span>
+<span class="p">&gt;&gt;</span> <span class="nf">image</span>
+<span class="c1">% LZW data here</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="working-with-image-dictionaries">
+  
+  
+    <a href="index.html#working-with-image-dictionaries" class="anchor-heading" aria-labelledby="working-with-image-dictionaries"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#working-with-image-dictionaries"></a>1.10. Working with Image Dictionaries
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="image-dictionary-format">
+  
+  
+    <a href="index.html#image-dictionary-format" class="anchor-heading" aria-labelledby="image-dictionary-format"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#image-dictionary-format"></a>1.10.1. Image Dictionary Format
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="p">&lt;&lt;</span>
+  <span class="nv">/ImageType</span> <span class="mf">1</span>              <span class="c1">% Type of image</span>
+  <span class="nv">/Width</span> <span class="mf">100</span>                <span class="c1">% Width in pixels</span>
+  <span class="nv">/Height</span> <span class="mf">100</span>               <span class="c1">% Height in pixels</span>
+  <span class="nv">/ImageMatrix</span> <span class="p">[</span><span class="mf">100</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-100</span> <span class="mf">0</span> <span class="mf">100</span><span class="p">]</span>  <span class="c1">% Transform</span>
+  <span class="nv">/BitsPerComponent</span> <span class="mf">8</span>       <span class="c1">% Bits per sample</span>
+  <span class="nv">/Decode</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>            <span class="c1">% Decode array</span>
+  <span class="nv">/DataSource</span> <span class="nf">currentfile</span>   <span class="c1">% Data source</span>
+  <span class="nv">/Interpolate</span> <span class="kc">false</span>        <span class="c1">% Interpolation</span>
+<span class="p">&gt;&gt;</span> <span class="err">image</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="color-image-dictionary">
+  
+  
+    <a href="index.html#color-image-dictionary" class="anchor-heading" aria-labelledby="color-image-dictionary"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#color-image-dictionary"></a>1.10.2. Color Image Dictionary
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="p">&lt;&lt;</span>
+  <span class="nv">/ImageType</span> <span class="mf">1</span>
+  <span class="nv">/Width</span> <span class="mf">50</span>
+  <span class="nv">/Height</span> <span class="mf">50</span>
+  <span class="nv">/ImageMatrix</span> <span class="p">[</span><span class="mf">50</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-50</span> <span class="mf">0</span> <span class="mf">50</span><span class="p">]</span>
+  <span class="nv">/BitsPerComponent</span> <span class="mf">8</span>
+  <span class="nv">/Decode</span> <span class="p">[</span><span class="mf">0</span> <span class="mf">1</span> <span class="mf">0</span> <span class="mf">1</span> <span class="mf">0</span> <span class="mf">1</span><span class="p">]</span>    <span class="c1">% RGB decode ranges</span>
+  <span class="nv">/DataSource</span> <span class="nf">currentfile</span>
+  <span class="nv">/Interpolate</span> <span class="kc">true</span>         <span class="c1">% Smooth scaling</span>
+<span class="p">&gt;&gt;</span> <span class="kc">false</span> <span class="mf">3</span> <span class="err">colorimage</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="image-data-generation">
+  
+  
+    <a href="index.html#image-data-generation" class="anchor-heading" aria-labelledby="image-data-generation"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#image-data-generation"></a>1.11. Image Data Generation
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="procedural-images">
+  
+  
+    <a href="index.html#procedural-images" class="anchor-heading" aria-labelledby="procedural-images"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#procedural-images"></a>1.11.1. Procedural Images
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/proceduralImage</span> <span class="p">{</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="mf">8</span>
+  <span class="p">[</span><span class="mf">100</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-100</span> <span class="mf">0</span> <span class="mf">100</span><span class="p">]</span>
+  <span class="p">{</span>
+    <span class="c1">% Generate image data procedurally</span>
+    <span class="mf">0</span> <span class="mf">1</span> <span class="mf">99</span> <span class="p">{</span>
+      <span class="nv">/y</span> <span class="nb">exch</span> <span class="nb">def</span>
+      <span class="mf">0</span> <span class="mf">1</span> <span class="mf">99</span> <span class="p">{</span>
+        <span class="nv">/x</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+        <span class="c1">% Calculate pixel value</span>
+        <span class="nf">x</span> <span class="nf">y</span> <span class="nb">add</span> <span class="mf">2</span> <span class="nb">mod</span> <span class="mf">255</span> <span class="nb">mul</span>
+        <span class="mf">1</span> <span class="nf">string</span> <span class="nb">dup</span> <span class="mf">0</span> <span class="mf">4</span> <span class="mf">-1</span> <span class="nb">roll</span> <span class="nb">put</span>
+      <span class="p">}</span> <span class="kr">for</span>
+    <span class="p">}</span> <span class="kr">for</span>
+  <span class="p">}</span>
+  <span class="nf">image</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="noise-image">
+  
+  
+    <a href="index.html#noise-image" class="anchor-heading" aria-labelledby="noise-image"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#noise-image"></a>1.11.2. Noise Image
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/noiseImage</span> <span class="p">{</span>  <span class="c1">% width height -&gt; -</span>
+  <span class="mf">2</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/h</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/w</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nf">w</span> <span class="nf">h</span> <span class="mf">8</span>
+    <span class="p">[</span><span class="nf">w</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nf">h</span> <span class="nb">neg</span> <span class="mf">0</span> <span class="nf">h</span><span class="p">]</span>
+    <span class="p">{</span>
+      <span class="c1">% Random noise</span>
+      <span class="mf">0</span> <span class="mf">1</span> <span class="nf">w</span> <span class="nf">h</span> <span class="nb">mul</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+        <span class="nb">pop</span>
+        <span class="nb">rand</span> <span class="mf">255</span> <span class="nb">mul</span> <span class="mf">2147483647</span> <span class="nb">div</span> <span class="nb">cvi</span>
+        <span class="mf">1</span> <span class="nf">string</span> <span class="nb">dup</span> <span class="mf">0</span> <span class="mf">4</span> <span class="mf">-1</span> <span class="nb">roll</span> <span class="nb">put</span>
+      <span class="p">}</span> <span class="kr">for</span>
+    <span class="p">}</span>
+    <span class="nf">image</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="mf">50</span> <span class="mf">50</span> <span class="err">noiseImage</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="plasma-effect">
+  
+  
+    <a href="index.html#plasma-effect" class="anchor-heading" aria-labelledby="plasma-effect"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#plasma-effect"></a>1.11.3. Plasma Effect
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/plasmaImage</span> <span class="p">{</span>  <span class="c1">% width height -&gt; -</span>
+  <span class="mf">2</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/h</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/w</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nf">w</span> <span class="nf">h</span> <span class="mf">8</span>
+    <span class="p">[</span><span class="nf">w</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nf">h</span> <span class="nb">neg</span> <span class="mf">0</span> <span class="nf">h</span><span class="p">]</span>
+    <span class="p">{</span>
+      <span class="mf">0</span> <span class="mf">1</span> <span class="nf">h</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+        <span class="nv">/y</span> <span class="nb">exch</span> <span class="nb">def</span>
+        <span class="mf">0</span> <span class="mf">1</span> <span class="nf">w</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+          <span class="nv">/x</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+          <span class="c1">% Plasma calculation</span>
+          <span class="nf">x</span> <span class="nf">w</span> <span class="nb">div</span> <span class="mf">360</span> <span class="nb">mul</span> <span class="nb">sin</span>
+          <span class="nf">y</span> <span class="nf">h</span> <span class="nb">div</span> <span class="mf">360</span> <span class="nb">mul</span> <span class="nb">sin</span> <span class="nb">add</span>
+          <span class="mf">2</span> <span class="nb">div</span> <span class="mf">1</span> <span class="nb">add</span> <span class="mf">127.5</span> <span class="nb">mul</span> <span class="nb">cvi</span>
+          <span class="mf">1</span> <span class="nf">string</span> <span class="nb">dup</span> <span class="mf">0</span> <span class="mf">4</span> <span class="mf">-1</span> <span class="nb">roll</span> <span class="nb">put</span>
+        <span class="p">}</span> <span class="kr">for</span>
+      <span class="p">}</span> <span class="kr">for</span>
+    <span class="p">}</span>
+    <span class="nf">image</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="image-transformations">
+  
+  
+    <a href="index.html#image-transformations" class="anchor-heading" aria-labelledby="image-transformations"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#image-transformations"></a>1.12. Image Transformations
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="mirrored-image">
+  
+  
+    <a href="index.html#mirrored-image" class="anchor-heading" aria-labelledby="mirrored-image"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#mirrored-image"></a>1.12.1. Mirrored Image
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/mirrorImage</span> <span class="p">{</span>  <span class="c1">% imageProc direction -&gt; -</span>
+  <span class="c1">% direction: 0=horizontal, 1=vertical</span>
+  <span class="mf">2</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/dir</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/img</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nb">gsave</span>
+      <span class="nf">dir</span> <span class="mf">0</span> <span class="kr">eq</span> <span class="p">{</span>
+        <span class="c1">% Horizontal mirror</span>
+        <span class="mf">-1</span> <span class="mf">1</span> <span class="nb">scale</span>
+        <span class="mf">-1</span> <span class="mf">0</span> <span class="nb">translate</span>
+      <span class="p">}</span> <span class="p">{</span>
+        <span class="c1">% Vertical mirror</span>
+        <span class="mf">1</span> <span class="mf">-1</span> <span class="nb">scale</span>
+        <span class="mf">0</span> <span class="mf">-1</span> <span class="nb">translate</span>
+      <span class="p">}</span> <span class="kr">ifelse</span>
+
+      <span class="nf">img</span> <span class="nb">exec</span>
+    <span class="nb">grestore</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="rotated-image">
+  
+  
+    <a href="index.html#rotated-image" class="anchor-heading" aria-labelledby="rotated-image"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#rotated-image"></a>1.12.2. Rotated Image
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/rotateImage</span> <span class="p">{</span>  <span class="c1">% imageProc angle -&gt; -</span>
+  <span class="mf">2</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/angle</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/img</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nb">gsave</span>
+      <span class="mf">0.5</span> <span class="mf">0.5</span> <span class="nb">translate</span>
+      <span class="nf">angle</span> <span class="nb">rotate</span>
+      <span class="mf">-0.5</span> <span class="mf">-0.5</span> <span class="nb">translate</span>
+      <span class="nf">img</span> <span class="nb">exec</span>
+    <span class="nb">grestore</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="perspective-transform">
+  
+  
+    <a href="index.html#perspective-transform" class="anchor-heading" aria-labelledby="perspective-transform"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#perspective-transform"></a>1.12.3. Perspective Transform
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/perspectiveImage</span> <span class="p">{</span>  <span class="c1">% imageProc skewX skewY -&gt; -</span>
+  <span class="mf">3</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/skewY</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/skewX</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/img</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nb">gsave</span>
+      <span class="p">[</span><span class="mf">1</span> <span class="nf">skewY</span> <span class="nf">skewX</span> <span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span><span class="p">]</span> <span class="nb">concat</span>
+      <span class="nf">img</span> <span class="nb">exec</span>
+    <span class="nb">grestore</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="advanced-image-techniques">
+  
+  
+    <a href="index.html#advanced-image-techniques" class="anchor-heading" aria-labelledby="advanced-image-techniques"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#advanced-image-techniques"></a>1.13. Advanced Image Techniques
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="image-mosaic">
+  
+  
+    <a href="index.html#image-mosaic" class="anchor-heading" aria-labelledby="image-mosaic"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#image-mosaic"></a>1.13.1. Image Mosaic
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/imageMosaic</span> <span class="p">{</span>  <span class="c1">% imageProc tileSize -&gt; -</span>
+  <span class="mf">2</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/size</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/img</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="mf">0</span> <span class="nf">size</span> <span class="mf">100</span> <span class="p">{</span>
+      <span class="nv">/y</span> <span class="nb">exch</span> <span class="nb">def</span>
+      <span class="mf">0</span> <span class="nf">size</span> <span class="mf">100</span> <span class="p">{</span>
+        <span class="nv">/x</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+        <span class="nb">gsave</span>
+          <span class="nf">x</span> <span class="nf">y</span> <span class="nb">translate</span>
+          <span class="nf">size</span> <span class="nf">size</span> <span class="nb">scale</span>
+
+          <span class="c1">% Small version of image</span>
+          <span class="mf">0.1</span> <span class="mf">0.1</span> <span class="nb">scale</span>
+          <span class="nf">img</span> <span class="nb">exec</span>
+        <span class="nb">grestore</span>
+      <span class="p">}</span> <span class="kr">for</span>
+    <span class="p">}</span> <span class="kr">for</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="image-outline">
+  
+  
+    <a href="index.html#image-outline" class="anchor-heading" aria-labelledby="image-outline"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#image-outline"></a>1.13.2. Image Outline
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/imageOutline</span> <span class="p">{</span>  <span class="c1">% imageProc -&gt; -</span>
+  <span class="nb">gsave</span>
+    <span class="c1">% Draw image as path outline</span>
+    <span class="mf">1</span> <span class="nb">setlinewidth</span>
+    <span class="mf">0</span> <span class="nb">setgray</span>
+
+    <span class="c1">% Convert to path and stroke</span>
+    <span class="c1">% (simplified - actual edge detection is complex)</span>
+    <span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span> <span class="mf">1</span> <span class="nf">rectstroke</span>
+  <span class="nb">grestore</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="performance-tips">
+  
+  
+    <a href="index.html#performance-tips" class="anchor-heading" aria-labelledby="performance-tips"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#performance-tips"></a>1.14. Performance Tips
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="optimize-image-size">
+  
+  
+    <a href="index.html#optimize-image-size" class="anchor-heading" aria-labelledby="optimize-image-size"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#optimize-image-size"></a>1.14.1. Optimize Image Size
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Bad: huge image for small display</span>
+<span class="mf">2400</span> <span class="mf">1800</span> <span class="mf">8</span>  <span class="c1">% 2400x1800 pixels</span>
+<span class="p">[</span><span class="mf">2400</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-1800</span> <span class="mf">0</span> <span class="mf">1800</span><span class="p">]</span>
+<span class="p">{</span><span class="nf">...massive</span> <span class="nf">data...</span><span class="p">}</span>
+<span class="nf">image</span>
+
+<span class="c1">% Good: appropriate resolution</span>
+<span class="mf">300</span> <span class="mf">225</span> <span class="mf">8</span>    <span class="c1">% 300x225 pixels (scaled)</span>
+<span class="p">[</span><span class="mf">300</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-225</span> <span class="mf">0</span> <span class="mf">225</span><span class="p">]</span>
+<span class="p">{</span><span class="nf">...reasonable</span> <span class="nf">data...</span><span class="p">}</span>
+<span class="err">image</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="use-appropriate-bit-depth">
+  
+  
+    <a href="index.html#use-appropriate-bit-depth" class="anchor-heading" aria-labelledby="use-appropriate-bit-depth"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#use-appropriate-bit-depth"></a>1.14.2. Use Appropriate Bit Depth
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Bad: 8-bit for simple pattern</span>
+<span class="mf">8</span> <span class="mf">8</span> <span class="mf">8</span>
+<span class="p">[</span><span class="mf">8</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-8</span> <span class="mf">0</span> <span class="mf">8</span><span class="p">]</span>
+<span class="p">{&lt;</span><span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span> <span class="mf">00</span><span class="p">&gt;}</span>
+<span class="nf">image</span>
+
+<span class="c1">% Good: 1-bit for binary pattern</span>
+<span class="mf">8</span> <span class="mf">8</span> <span class="mf">1</span>
+<span class="p">[</span><span class="mf">8</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-8</span> <span class="mf">0</span> <span class="mf">8</span><span class="p">]</span>
+<span class="p">{&lt;</span><span class="nf">FF</span> <span class="mf">00</span><span class="p">&gt;}</span>
+<span class="err">image</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="stream-large-images">
+  
+  
+    <a href="index.html#stream-large-images" class="anchor-heading" aria-labelledby="stream-large-images"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#stream-large-images"></a>1.14.3. Stream Large Images
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: stream from file</span>
+<span class="nv">/imageFile</span> <span class="s">(image.dat)</span> <span class="s">(r)</span> <span class="nf">file</span> <span class="nb">def</span>
+
+<span class="mf">100</span> <span class="mf">100</span> <span class="mf">8</span>
+<span class="p">[</span><span class="mf">100</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-100</span> <span class="mf">0</span> <span class="mf">100</span><span class="p">]</span>
+<span class="nf">imageFile</span>
+<span class="nf">image</span>
+
+<span class="nf">imageFile</span> <span class="err">closefile</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="best-practices">
+  
+  
+    <a href="index.html#best-practices" class="anchor-heading" aria-labelledby="best-practices"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#best-practices"></a>1.15. Best Practices
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="always-specify-image-matrix">
+  
+  
+    <a href="index.html#always-specify-image-matrix" class="anchor-heading" aria-labelledby="always-specify-image-matrix"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#always-specify-image-matrix"></a>1.15.1. Always Specify Image Matrix
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: explicit matrix</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="mf">8</span>
+<span class="p">[</span><span class="mf">100</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-100</span> <span class="mf">0</span> <span class="mf">100</span><span class="p">]</span>
+<span class="p">{&lt;</span><span class="nf">...</span><span class="p">&gt;}</span>
+<span class="nf">image</span>
+
+<span class="c1">% Bad: relying on defaults</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="mf">8</span>
+<span class="nb">matrix</span>
+<span class="p">{&lt;</span><span class="nf">...</span><span class="p">&gt;}</span>
+<span class="err">image</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="use-appropriate-color-space">
+  
+  
+    <a href="index.html#use-appropriate-color-space" class="anchor-heading" aria-labelledby="use-appropriate-color-space"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#use-appropriate-color-space"></a>1.15.2. Use Appropriate Color Space
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: grayscale for B&amp;W</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="mf">8</span>
+<span class="p">[</span><span class="mf">100</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-100</span> <span class="mf">0</span> <span class="mf">100</span><span class="p">]</span>
+<span class="p">{&lt;</span><span class="nf">...</span><span class="p">&gt;}</span>
+<span class="nf">image</span>
+
+<span class="c1">% Bad: RGB for B&amp;W</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="mf">8</span>
+<span class="p">[</span><span class="mf">100</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-100</span> <span class="mf">0</span> <span class="mf">100</span><span class="p">]</span>
+<span class="p">{&lt;</span><span class="nf">...</span><span class="p">&gt;}</span>
+<span class="kc">false</span> <span class="mf">3</span>
+<span class="err">colorimage</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="proper-state-management">
+  
+  
+    <a href="index.html#proper-state-management" class="anchor-heading" aria-labelledby="proper-state-management"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#proper-state-management"></a>1.15.3. Proper State Management
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: isolated transformation</span>
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">translate</span>
+  <span class="mf">200</span> <span class="mf">150</span> <span class="nb">scale</span>
+  <span class="c1">% Draw image</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Bad: permanent transformation</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">translate</span>
+<span class="mf">200</span> <span class="mf">150</span> <span class="nb">scale</span>
+<span class="c1">% Affects everything after</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="common-pitfalls">
+  
+  
+    <a href="index.html#common-pitfalls" class="anchor-heading" aria-labelledby="common-pitfalls"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#common-pitfalls"></a>1.16. Common Pitfalls
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="wrong-matrix-orientation">
+  
+  
+    <a href="index.html#wrong-matrix-orientation" class="anchor-heading" aria-labelledby="wrong-matrix-orientation"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#wrong-matrix-orientation"></a>1.16.1. Wrong Matrix Orientation
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Wrong: upside-down image</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="mf">8</span>
+<span class="p">[</span><span class="mf">100</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">100</span> <span class="mf">0</span> <span class="mf">0</span><span class="p">]</span>  <span class="c1">% Positive y scale</span>
+<span class="p">{&lt;</span><span class="nf">...</span><span class="p">&gt;}</span>
+<span class="nf">image</span>
+
+<span class="c1">% Correct: proper orientation</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="mf">8</span>
+<span class="p">[</span><span class="mf">100</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-100</span> <span class="mf">0</span> <span class="mf">100</span><span class="p">]</span>  <span class="c1">% Negative y scale, offset</span>
+<span class="p">{&lt;</span><span class="nf">...</span><span class="p">&gt;}</span>
+<span class="err">image</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="mismatched-data-size">
+  
+  
+    <a href="index.html#mismatched-data-size" class="anchor-heading" aria-labelledby="mismatched-data-size"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#mismatched-data-size"></a>1.16.2. Mismatched Data Size
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Wrong: data doesn't match dimensions</span>
+<span class="mf">10</span> <span class="mf">10</span> <span class="mf">8</span>  <span class="c1">% 10x10 = 100 bytes needed</span>
+<span class="p">[</span><span class="mf">10</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-10</span> <span class="mf">0</span> <span class="mf">10</span><span class="p">]</span>
+<span class="p">{&lt;</span><span class="nf">FF</span> <span class="nf">FF</span> <span class="nf">FF</span><span class="p">&gt;}</span>  <span class="c1">% Only 3 bytes!</span>
+<span class="nf">image</span>
+
+<span class="c1">% Correct: proper data size</span>
+<span class="mf">10</span> <span class="mf">10</span> <span class="mf">8</span>
+<span class="p">[</span><span class="mf">10</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-10</span> <span class="mf">0</span> <span class="mf">10</span><span class="p">]</span>
+<span class="p">{&lt;</span><span class="nf">...100</span> <span class="nf">bytes...</span><span class="p">&gt;}</span>
+<span class="err">image</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="forgetting-color-count">
+  
+  
+    <a href="index.html#forgetting-color-count" class="anchor-heading" aria-labelledby="forgetting-color-count"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#forgetting-color-count"></a>1.16.3. Forgetting Color Count
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Wrong: missing color count for colorimage</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="mf">8</span>
+<span class="p">[</span><span class="mf">100</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-100</span> <span class="mf">0</span> <span class="mf">100</span><span class="p">]</span>
+<span class="p">{&lt;</span><span class="nf">...</span><span class="p">&gt;}</span>
+<span class="kc">false</span>
+<span class="nf">colorimage</span>  <span class="c1">% ERROR: needs color count!</span>
+
+<span class="c1">% Correct</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="mf">8</span>
+<span class="p">[</span><span class="mf">100</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">-100</span> <span class="mf">0</span> <span class="mf">100</span><span class="p">]</span>
+<span class="p">{&lt;</span><span class="nf">...</span><span class="p">&gt;}</span>
+<span class="kc">false</span> <span class="mf">3</span>  <span class="c1">% 3 components (RGB)</span>
+<span class="err">colorimage</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="see-also">
+  
+  
+    <a href="index.html#see-also" class="anchor-heading" aria-labelledby="see-also"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#see-also"></a>1.17. See Also
+  
+  
+</h3>
+    
+<div class="ulist">
+<ul>
+<li>
+<p><a href="../color-spaces/index.html">Color Spaces</a> - Image color models</p>
+</li>
+<li>
+<p><a href="../patterns/index.html">Patterns</a> - Image-based patterns</p>
+</li>
+<li>
+<p><a href="../../basic/coordinate-systems/index.html">Coordinate Systems</a> - Image transformations</p>
+</li>
+<li>
+<p><a href="../../basic/painting/index.html">Painting</a> - Image rendering</p>
+</li>
+<li>
+<p><a href="../file-operations/index.html">File Operations</a> - Loading image data</p>
+</li>
+<li>
+<p><a href="../resource-management/index.html">Resource Management</a> - Image memory management</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+
+          
+
+          
+            
+          
+        </main>
+        
+<hr>
+<footer>
+  
+    <p><a href="index.html#top" id="back-to-top">Back to top</a></p>
+  
+
+  <p class="text-small mb-0">Copyright &copy; 2025 Ribose. PostScript is a trademark of Adobe. Distributed under the <a href="https://github.com/claricle/postscript-guide/blob/main/LICENSE">MIT License</a>.</p>
+
+  <div class="d-md-none mt-4 fs-2">
+    
+    
+      This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+    
+  </div>
+</footer>
+
+      </div>
+    </div>
+    
+      
+<button id="search-button" class="search-button btn-reset" aria-label="Focus on search">
+  <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+</button>
+
+
+<div class="search-overlay"></div>
+
+    
+  </div>
+
+  
+</body>
+</html>
+

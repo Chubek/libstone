@@ -1,0 +1,142 @@
+From 38e6003ce8dc8b5eceadd7f479d33003ca4199c3 Mon Sep 17 00:00:00 2001
+From: Jeeves <noreply@openai.com>
+Date: Tue, 8 Dec 2026 23:43:04 +0200
+Subject: [PATCH 02/14] Firestone LibSynth: implement typed grammar holes and
+ derivation
+
+---
+ firestone/libsynth/HoleTypes.hpp   | 101 +++++++++++++++++++++++++++++
+ firestone/libsynth/tests/holes.cpp |  15 +++++
+ 2 files changed, 116 insertions(+)
+ create mode 100644 firestone/libsynth/tests/holes.cpp
+
+diff --git a/firestone/libsynth/HoleTypes.hpp b/firestone/libsynth/HoleTypes.hpp
+index e69de29bb..996cb1ff9 100644
+--- a/firestone/libsynth/HoleTypes.hpp
++++ b/firestone/libsynth/HoleTypes.hpp
+@@ -0,0 +1,101 @@
++#ifndef FIRESTONE_LIBSYNTH_HOLE_TYPES_HPP
++#define FIRESTONE_LIBSYNTH_HOLE_TYPES_HPP
++#include "Common.hpp"
++#include <unordered_map>
++
++namespace libstone::firestone::synth {
++
++using HoleId = std::size_t;
++struct Production {
++    Term leaf; // A literal or a parameter.
++    Op op = Op::Constant;
++    std::vector<HoleId> operands;
++};
++struct HoleType {
++    std::string name;
++    Sort sort;
++    std::vector<Production> rules;
++};
++
++class Grammar {
++    Signature sig_;
++    std::vector<HoleType> holes_;
++    std::size_t rule_count_ = 0;
++    void append(HoleId id, Production rule) {
++        if (rule_count_ == 4096) throw std::length_error("too many grammar rules");
++        holes_.at(id).rules.push_back(std::move(rule));
++        ++rule_count_;
++    }
++public:
++    explicit Grammar(Signature signature = {}) : sig_(std::move(signature)) {
++        if (sig_.size() > 128) throw std::length_error("too many parameters");
++        if (!std::all_of(sig_.begin(), sig_.end(), valid_sort))
++            throw std::invalid_argument("invalid parameter sort");
++    }
++    const Signature& signature() const noexcept { return sig_; }
++    const std::vector<HoleType>& holes() const noexcept { return holes_; }
++    const HoleType& hole(HoleId id) const { return holes_.at(id); }
++    HoleId add_hole(std::string name, Sort sort) {
++        if (holes_.size() == 128) throw std::length_error("too many grammar nonterminals");
++        if (name.empty() || !valid_sort(sort) || std::any_of(holes_.begin(), holes_.end(),
++                [&](const HoleType& h) { return h.name == name; }))
++            throw std::invalid_argument("invalid or duplicate grammar nonterminal");
++        holes_.push_back({std::move(name), sort, {}});
++        return holes_.size() - 1;
++    }
++    void add_leaf(HoleId id, Term leaf) {
++        if (!leaf || (leaf->op() != Op::Constant && leaf->op() != Op::Input) ||
++            leaf->sort() != hole(id).sort || !well_typed(leaf, sig_))
++            throw std::invalid_argument("invalid leaf production");
++        append(id, {std::move(leaf), Op::Constant, {}});
++    }
++    void add_rule(HoleId id, Op op, std::vector<HoleId> operands) {
++        if (operands.size() > 3) throw std::invalid_argument("too many grammar operands");
++        Signature sorts;
++        for (auto k : operands) sorts.push_back(hole(k).sort);
++        if (result_sort(op, sorts) != hole(id).sort)
++            throw std::invalid_argument("ill-typed grammar production");
++        append(id, {nullptr, op, std::move(operands)});
++    }
++};
++
++inline bool derives(const Grammar& grammar, HoleId root, const Term& term) {
++    (void)grammar.hole(root);
++    if (!term || !well_typed(term, grammar.signature())) return false;
++    std::unordered_map<const Expr*, std::vector<bool>> memo;
++    auto visit = [&](auto&& recurse, const Term& t) -> const std::vector<bool>& {
++        if (auto i = memo.find(t.get()); i != memo.end()) return i->second;
++        std::vector<bool> matched(grammar.holes().size());
++        std::vector<const std::vector<bool>*> children;
++        for (const auto& a : t->args()) children.push_back(&recurse(recurse, a));
++        for (HoleId h = 0; h < matched.size(); ++h) {
++            if (t->sort() != grammar.hole(h).sort) continue;
++            for (const auto& r : grammar.hole(h).rules) {
++                if (r.leaf) {
++                    if (r.leaf->op() == t->op() &&
++                        (t->op() == Op::Constant ? r.leaf->value() == t->value()
++                                                : r.leaf->input_index() == t->input_index())) {
++                        matched[h] = true; break;
++                    }
++                } else if (t->op() == r.op && children.size() == r.operands.size()) {
++                    bool ok = true;
++                    for (std::size_t i = 0; i < children.size(); ++i)
++                        ok = ok && (*children[i])[r.operands[i]];
++                    if (ok) { matched[h] = true; break; }
++                }
++            }
++        }
++        return memo.emplace(t.get(), std::move(matched)).first->second;
++    };
++    return visit(visit, term)[root];
++}
++
++inline void validate_examples(const Grammar& g, HoleId root, std::span<const Example> examples) {
++    const auto output = g.hole(root).sort;
++    for (const auto& e : examples)
++        if (!conforms(e.inputs, g.signature()) || sort_of(e.output) != output)
++            throw std::invalid_argument("example does not match grammar signature");
++}
++
++} // namespace libstone::firestone::synth
++#endif
+diff --git a/firestone/libsynth/tests/holes.cpp b/firestone/libsynth/tests/holes.cpp
+new file mode 100644
+index 000000000..ec0aa68af
+--- /dev/null
++++ b/firestone/libsynth/tests/holes.cpp
+@@ -0,0 +1,15 @@
++#include "HoleTypes.hpp"
++using namespace libstone::firestone::synth;
++int main() {
++    Grammar g({Sort::Int});
++    auto a = g.add_hole("A", Sort::Int), b = g.add_hole("B", Sort::Int);
++    auto x = Expr::input(0, Sort::Int), c = Expr::literal(std::int64_t{1});
++    g.add_leaf(a, x);
++    g.add_leaf(b, c);
++    g.add_rule(a, Op::Add, {a, b});
++    if (!derives(g, a, Expr::apply(Op::Add, {x, c})) ||
++        derives(g, a, Expr::apply(Op::Add, {c, x})) || derives(g, b, x)) return 1;
++    try { g.add_rule(a, Op::Lt, {a, b}); }
++    catch (const std::invalid_argument&) { return 0; }
++    return 2;
++}
+-- 
+2.56.1
+

@@ -1,0 +1,2950 @@
+Design and Implementation of GLL and GLR Parsers using
+ATNs for Adaptive Lookahead
+Samuel B. Rockson
+
+Abstract
+This pamphlet explains three families of parsing technology and how they fit together. Augmented transition networks (ATNs) give a grammar a form close to the control flow of a recursive descent parser. Generalised parsers (GLR and GLL) accept every context-free grammar.
+Adaptive lookahead lets a parser decide which alternative to take by simulating the ATN on
+the upcoming tokens, and fork only when the input is truly ambiguous. The appendix develops
+Aurocks, a GLR parser generator whose conflicts are resolved by ATN lookahead, together with
+a working miniature prototype whose traces are reproduced there.
+
+Contents
+1 Two Tribes and a Bridge
+1.1 The problem . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+1.2 Three ideas . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+1.3 The sources . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+1.4 How to read this pamphlet . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+1.5 Conventions . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+
+4
+4
+4
+5
+5
+5
+
+2 Context-Free Grammars and Derivations
+2.1 Definitions . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+2.2 Parse trees and ambiguity . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+2.3 Notation used in later chapters . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+
+7
+7
+7
+8
+
+3 Recursive Descent and LL(1)
+3.1 The shape of a recursive-descent parser . . . . . . . . . . . . . . . . . . . . . . .
+3.2 FIRST and FOLLOW . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+3.3 Where determinism fails . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+3.4 What recursive descent gives us . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+
+9
+9
+10
+10
+10
+
+4 Lookahead and Its Limits
+4.1 Fixed lookahead . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+4.2 A grammar that defeats fixed lookahead . . . . . . . . . . . . . . . . . . . . . . .
+4.3 Costs in practice . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+
+12
+12
+12
+13
+
+5 Generalised LR Parsing
+5.1 Parallel stacks . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+5.2 The graph-structured stack . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+5.3 The general algorithm . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+5.4 Making GLR fast on deterministic input . . . . . . . . . . . . . . . . . . . . . . .
+5.5 Semantic values and sharing . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+5.6 Why the order of reductions matters . . . . . . . . . . . . . . . . . . . . . . . . .
+
+14
+14
+14
+15
+15
+16
+17
+
+6 GLL Parsing
+6.1 From recursive descent to descriptors . . . . . . . . . . . . . . . . . . . . . . . . .
+6.2 The graph-structured call stack . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+6.3 The GLL recogniser . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+6.4 A worked example . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+6.5 Why left recursion terminates . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+
+18
+18
+18
+19
+19
+20
+
+1
+
+6.6
+
+Complexity and implementation
+
+. . . . . . . . . . . . . . . . . . . . . . . . . . .
+
+20
+
+7 GLL with Flexible Combinators
+7.1 Why combinators need a general algorithm . . . . . . . . . . . . . . . . . . . . .
+7.2 The binarisation problem . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+7.3 BNF combinators and coercions . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+7.4 The parsing procedure: fun-gll . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+7.5 Measurements . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+
+22
+22
+22
+23
+23
+23
+
+8 Augmented Transition Networks
+8.1 From automata to networks . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+8.2 Arcs in a working interpreter . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+8.3 The LAS subset . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+
+25
+25
+25
+26
+
+9 The Formal Semantics of ATNs
+9.1 Recursive transition networks . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+9.2 Augmented transition networks . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+9.3 Restricted ATNs accept context-free languages . . . . . . . . . . . . . . . . . . .
+9.4 The general ATN . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+
+28
+28
+28
+29
+29
+
+10 Inducing ATN Grammars
+10.1 The learning problem . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+10.2 The graph deformation condition . . . . . . . . . . . . . . . . . . . . . . . . . . .
+10.3 Built-in assumptions . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+10.4 Learning by word-class expansion . . . . . . . . . . . . . . . . . . . . . . . . . . .
+10.5 Merging networks . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+10.6 Over-generalisation and error recovery . . . . . . . . . . . . . . . . . . . . . . . .
+10.7 The case history . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+10.8 What LAS can and cannot learn . . . . . . . . . . . . . . . . . . . . . . . . . . .
+
+30
+30
+30
+31
+31
+32
+32
+32
+32
+
+11 Generation from Semantic Networks
+11.1 Earlier approaches . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+11.2 The generalisation . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+11.3 Generation and comprehension in LAS . . . . . . . . . . . . . . . . . . . . . . . .
+11.4 A generation example . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+
+34
+34
+34
+35
+35
+
+12 Implementing ATN Interpreters
+12.1 Depth-first backtracking . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+12.2 Arc dispatch . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+12.3 Registers . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+12.4 Flow of control and tracing . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+12.5 Memory requirements . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+
+37
+37
+38
+38
+39
+39
+
+13 Compiling ATNs
+13.1 Two strategies . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+13.2 The parser machine . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+13.3 The high-level compiler . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+13.4 Cascaded grammars and the editor . . . . . . . . . . . . . . . . . . . . . . . . . .
+
+40
+40
+40
+41
+41
+
+14 ATN Simulation and Adaptive Prediction
+
+43
+
+2
+
+14.1 Earley’s algorithm . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+14.2 Adapting Earley’s algorithm to an ATN . . . . . . . . . . . . . . . . . . . . . . .
+14.3 From parsing to prediction . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+14.4 The relation to ALL(*) . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+
+43
+43
+44
+44
+
+15 Ambiguity, Disambiguation and Lexical Ambiguity
+15.1 Syntactic ambiguity in C++ . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+15.1.1 Type names versus variable names . . . . . . . . . . . . . . . . . . . . . .
+15.1.2 Declarations versus statements . . . . . . . . . . . . . . . . . . . . . . . .
+15.1.3 Angle brackets . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+15.2 The mechanisms that make this possible . . . . . . . . . . . . . . . . . . . . . . .
+15.3 Lexical ambiguity . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+15.3.1 Each parser has its own lookahead . . . . . . . . . . . . . . . . . . . . . .
+15.4 Where this leaves the architecture . . . . . . . . . . . . . . . . . . . . . . . . . .
+
+47
+47
+47
+47
+48
+48
+48
+49
+49
+
+16 Synthesis: A Parser that Uses ATNs for Adaptive Lookahead
+16.1 The architecture . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+16.2 What the predictor guarantees . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+16.3 Comparison with the alternatives . . . . . . . . . . . . . . . . . . . . . . . . . . .
+16.4 Evidence from the sources . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+16.5 Open problems . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+
+50
+50
+50
+51
+52
+52
+
+A Aurocks: A Case Study
+A.1 Goals and scope . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+A.2 Architecture . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+A.3 Grammar input and augmentation . . . . . . . . . . . . . . . . . . . . . . . . . .
+A.4 The ATN . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+A.5 The LR(0) core . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+A.6 The ATN predictor . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+A.6.1 Soundness . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+A.7 The GLR driver . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+A.8 Traces . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+A.9 Results and limitations . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+A.10 A roadmap . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . . .
+
+53
+53
+53
+54
+54
+55
+55
+56
+57
+57
+59
+60
+
+3
+
+Chapter 1
+
+Two Tribes and a Bridge
+1.1
+
+The problem
+
+Every programming language, data format and query language has a syntax, and every tool that
+processes such a language must recover structure from a flat stream of tokens. That recovery
+step is parsing. Parser writers have long divided into two tribes, as [scott2010gll] observe at the
+start of their GLL paper. The top-down tribe values the readability of recursive descent (RD)
+code and the ease with which semantic actions fit into it. The bottom-up tribe values the wider
+class of grammars accepted by LR parsers and the admissibility of left recursion.
+Both tribes pay a price. A top-down parser accepts only grammars that can be made deterministic with one token of lookahead, or it adds backtracking, which can run in exponential time
+and cannot handle left recursion. A bottom-up parser must resolve table conflicts, sometimes
+by rewriting the grammar until it fits the tables, and in doing so it loses the correspondence
+between grammar rules and control flow that made the recursive-descent code easy to read.
+
+1.2
+
+Three ideas
+
+This pamphlet is built on three ideas that each address one of these costs.
+1. Generality. Generalised parsers accept every context-free grammar, including ambiguous
+and left-recursive ones. GLR parsing [tomita1986] forks parallel stacks where an LR parser
+would be stuck, and GLL parsing [scott2010gll] does the same for a recursive-descentshaped algorithm. GLL runs in worst-case cubic time [scott2010gll], and cubic variants of
+GLR are known [scott2007cubic].
+2. Adaptive lookahead. A parser can decide which alternative to take by looking at the
+next k tokens. Fixed k is wasteful: most decisions need one token, a few need more, and
+some never become decidable. Adaptive lookahead looks only as far as needed.
+3. Augmented transition networks. An ATN writes each nonterminal as a small graph
+of states and arcs. An arc either tests the next token, calls another network (a push), or
+returns from one (a pop). Because the network is a data structure rather than compiled
+code, a parser can run it ahead of the input and ask what would happen if it took a given
+path.
+4
+
+The thesis in one sentence
+Because an ATN is data that can be simulated, its configurations can serve as lookahead
+predictors inside a generalised parser: the parser asks the ATN which candidate actions
+remain viable over the next k tokens, prunes the rest, and forks only when the input is
+genuinely ambiguous.
+The pamphlet argues this thesis in four stages. Chapters 2–4 set out the grammar theory and the
+parsing algorithms it motivates. Chapters 5–7 present the generalised parsers. Chapters 8–12
+describe ATNs as a formalism, as a learning target, as a generation device, and as something
+to be implemented. Chapters 13–16 combine these into a parser that uses ATNs for adaptive
+lookahead. The appendix, Aurocks, is a case study that builds a small working instance.
+
+1.3
+
+The sources
+
+The pamphlet draws on seven documents. Table 1.1 records what each one contributes. Where
+the pamphlet states a result, it is taken from one of these sources. Where it presents a general
+technique that is not specific to one of them, it says so.
+Table 1.1: The seven source documents and their contribution to this pamphlet.
+Source
+Topic
+Used in
+[anderson1977]
+[shapiro1982]
+[bole1983]
+[scott2010gll]
+[vanbinsbergen2018]
+[mcpeak2004]
+[begel2006]
+
+1.4
+
+Induction of ATN grammars
+(LAS)
+Generalised ATNs for generation from semantic networks
+Interpreters, compilers and
+editors for ATNs
+GLL parsing
+GLL with flexible BNF combinators
+Elkhound: a practical GLR
+generator
+XGLR for lexical ambiguity
+
+Chapters 8, 10
+Chapters 8, 11
+Chapters 12, 13, 14
+Chapters 2–6
+Chapter 7
+Chapters 5, 15
+Chapter 15
+
+How to read this pamphlet
+
+Figure 1.1 shows the dependencies among the chapters. A reader who knows context-free grammars can start at Chapter 5. A reader who only wants the ATN story can read Chapters 8, 11
+and 12 and skip the rest. The appendix can be read at any point after Chapter 14, since it refers
+back only to that chapter.
+
+1.5
+
+Conventions
+
+Grammar symbols follow the notation of [scott2010gll]. Nonterminals are written in italic, as in
+expr, and terminals in typewriter font, as in +. A symbol named ε is the empty string. Pseudo-
+
+5
+
+Ch. 2
+Grammars
+
+Ch. 3
+Recursive descent
+
+Ch. 4
+Lookahead
+
+Ch. 5
+GLR
+
+Ch. 6
+GLL
+
+Ch. 8–9
+ATN formalism
+
+Ch. 10–11
+Induction, generation
+
+Ch. 16
+Synthesis
+
+Ch. 7
+Combinators
+
+Ch. 12–14
+Implementation
+
+Ch. 15
+Ambiguity
+
+Appendix
+Aurocks
+
+Figure 1.1: Chapter dependencies. Arrows point from prerequisite to dependent chapter.
+code uses the algorithm2e conventions of this document. Code listings are reserved for the
+appendix, and the prototype they describe is supplied with the pamphlet.
+
+6
+
+Chapter 2
+
+Context-Free Grammars and
+Derivations
+Every parser in this pamphlet accepts a language specified by a context-free grammar. This
+chapter fixes the definitions, the notation for derivations and parse trees, and the two properties
+(left recursion and ambiguity) that most of the later chapters turn on.
+
+2.1
+
+Definitions
+
+Definition 2.1 (Context-free grammar). A context-free grammar is a tuple G = (N, T, S, P ),
+where N is a finite set of nonterminal symbols, T is a finite set of terminal symbols with N ∩T = ∅,
+S ∈ N is the start symbol, and P is a finite set of rules A ::= α with A ∈ N and α ∈ (T ∪ N )∗ .
+The notation A ::= α1 | · · · | αt abbreviates t rules with the same left-hand side; the strings αj
+are the alternates of A. Following [scott2010gll], ε denotes the empty string.
+Definition 2.2 (Derivation). A derivation step rewrites γAβ ⇒ γαβ whenever A ::= α ∈ P
+and γ, β ∈ (T ∪ N )∗ . We write σ ⇒∗ τ for a sequence of zero or more steps and σ ⇒+ τ for one
+or more. The language of G is L(G) = {w ∈ T ∗ | S ⇒∗ w}.
+A nonterminal A is nullable if A ⇒+ ε. It is left recursive if A ⇒+ Aµ for some string µ. A rule
+may be left recursive in a hidden way: the rule A ::= βAµ with β ⇒∗ ε is left recursive because
+the nullable prefix β can be erased first. Hidden left recursion is the case that defeats LR parsers
+(Chapter 4) and is handled by GLL and GLR.
+
+2.2
+
+Parse trees and ambiguity
+
+A derivation can be recorded as a parse tree: each internal node is labelled by a nonterminal,
+each leaf by a terminal or ε, and the children of a node are the symbols of the rule used to expand
+it. A grammar is ambiguous if some string in L(G) has two distinct parse trees. Ambiguity is a
+property of the grammar, not of the language: a language may admit an unambiguous grammar
+as well.
+
+7
+
+Example 2.3. The expression grammar below is ambiguous. The input id + id * id has two
+parse trees, one grouping the + first and one grouping the * first.
+⟨E ⟩ ::= ⟨E ⟩ ‘+’ ⟨E ⟩
+| ⟨E ⟩ ‘*’ ⟨E ⟩
+| ‘id’
+
+2.3
+
+Notation used in later chapters
+
+Table 2.1 summarises the notation. The grammar Γ0 of [scott2010gll] is the running example of
+Chapters 3 and 6.
+
+Symbol
+
+Table 2.1: Notation for grammars and parsers.
+Meaning
+
+N , T , S, P
+ε
+⇒, ⇒∗ , ⇒+
+FIRST(α)
+FOLLOW(A)
+$
+I[i]
+
+nonterminals, terminals, start symbol, rules
+empty string
+one step, zero or more steps, one or more steps
+terminals that begin strings derived from α (plus ε if nullable)
+terminals that can follow A in a sentential form (plus $ if at the end)
+end-of-input marker
+the ith input symbol, with I[m] = $
+
+Example 2.4 (The grammar Γ0 ). [scott2010gll] use the grammar
+S ::= A S d | B S | ε
+A ::= a | c
+B ::= a | b
+to motivate both the recursive-descent and the GLL algorithms. It is not LL(1), and Chapter 3
+shows where its determinism fails. It has no left recursion, which makes it a good first example.
+
+8
+
+Chapter 3
+
+Recursive Descent and LL(1)
+A recursive-descent parser has one function per nonterminal. The function for A chooses an
+alternate by looking at the current input symbol, and then calls the functions for the symbols
+of that alternate. Its control flow mirrors the grammar, which is why it is easy to write and to
+debug.
+
+3.1
+
+The shape of a recursive-descent parser
+
+Following [scott2010gll], write pA () for the parse function of nonterminal A, and let i be the
+index of the current input symbol. A parse function that uses one symbol of lookahead has the
+form of Algorithm 1. The essential test is whether the current symbol belongs to FIRST(α), or
+to FOLLOW(A) when α is nullable.
+Input: Input array I with I[m] = $; position i.
+Output: Advances i past the phrase derived from A, or reports an error.
+if I[i] ∈ FIRST(α1 ) then
+parseAlt(α1 )
+end
+else if I[i] ∈ FIRST(α2 ) then
+parseAlt(α2 )
+end
+...;
+else if ε ∈ FIRST(αj ) and I[i] ∈ FOLLOW(A) then
+parseAlt(αj )
+end
+else
+error()
+end
+Algorithm 1: Recursive-descent parse function for nonterminal A with alternates α1 , . . . , αt
+(LL(1) case).
+The helper parseAlt(α) walks the symbols of α: a terminal a is matched by testing I[i] = a and
+advancing i, and a nonterminal B is handled by calling pB ().
+9
+
+3.2
+
+FIRST and FOLLOW
+
+The sets that decide each choice are defined in terms of derivations.
+Definition 3.1 (FIRST and FOLLOW). For a nonterminal A, FIRSTT (A) = {t ∈ T | ∃α (A ⇒+
+tα)} and FOLLOWT (A) = {t ∈ T | ∃α, β (S ⇒∗ αAtβ)}. If A is nullable, FIRST(A) =
+FIRSTT (A) ∪ {ε} and FOLLOW(A) = FOLLOWT (A) ∪ {$}.
+Definition 3.2 (LL(1) condition). A nonterminal A is LL(1) when (i) for any two alternates
+A ::= α and A ::= β, FIRST(α) ∩ FIRST(β) = ∅, and (ii) if A is nullable then FIRST(A) ∩
+FOLLOW(A) = ∅.
+Example 3.3. Table 3.1 computes the sets for Γ0 (Example 2.4). S is nullable. Its first
+alternate A S d has FIRST = {a, c}, its second B S has FIRST = {a, b}, and its third, ε, has
+FOLLOW(S) = {d, $}.
+Table 3.1: FIRST and FOLLOW sets for Γ0 . The shared symbol a is the cause of the failure.
+Nonterminal FIRST
+FOLLOW
+S
+A
+B
+
+3.3
+
+{a, b, c, ε}
+{a, c}
+{a, b}
+
+{d, $}
+{a, b, c, d}
+{a, b, c, d, $}
+
+Where determinism fails
+
+Apply the LL(1) condition to the alternates of S. The alternates A S d and B S both have a
+in their FIRST sets, so condition (i) fails. A recursive-descent parser cannot choose between
+them on the symbol a. [scott2010gll] make the same point: the grammar is not LL(1), so the
+naive algorithm does not behave correctly without an extra mechanism. The GLL algorithm of
+Chapter 6 is that mechanism.
+Two standard remedies exist, and both have costs. The first is to factor the grammar until the
+alternatives begin with different symbols. For Γ0 that means combining A and B, which changes
+the parse tree the user sees. The second is to backtrack : try one alternate, and if it fails, rewind
+and try the next. Backtracking can take exponential time, and it cannot handle left recursion,
+because a parse function that calls itself at the same input position never terminates.
+Left recursion
+Consider E ::= E + E | id. The parse function pE calls pE before consuming any input, so
+the recursion never reaches a point where it can stop. Left recursion is the most common
+reason a hand-written recursive-descent parser loops forever.
+
+3.4
+
+What recursive descent gives us
+
+Despite these limits, recursive descent is the model the generalised algorithms preserve. The parse
+functions correspond one-to-one with the grammar, so a parser can be debugged by stepping
+through it with an ordinary debugger, and semantic actions can be written inside the functions
+
+10
+
+where the relevant structure is in scope. Chapter 6 keeps this structure while removing the
+restriction to LL(1) and the restriction on left recursion.
+
+11
+
+Chapter 4
+
+Lookahead and Its Limits
+Lookahead is the mechanism by which a deterministic parser decides which alternate to take.
+A parser with lookahead k inspects the next k input symbols before committing. This chapter
+surveys the fixed-k families (LL, LR, LALR, SLR), shows a grammar on which they fail, and
+explains why the bottom-up tribe’s notion of lookahead is a poor fit for programming-language
+grammars. The chapter ends by naming the problem that adaptive lookahead is designed to
+solve.
+
+4.1
+
+Fixed lookahead
+
+An LL(k) parser decides between alternates by examining the next k tokens and the FIRST
+and FOLLOW sets of Chapter 3, extended to strings of length k. An LR(k) parser works
+bottom-up: it maintains a set of items A ::= α • β marking how much of a rule has been
+recognised, and it shifts or reduces according to a table built from those items and k lookahead
+symbols. LALR(1) and SLR(1) are cheaper approximations that merge or simplify the lookahead
+information. [mcpeak2004] observe that an LALR(1) parser is deterministic because at every
+point it must decide which rule to apply, using one token of lookahead, and that not every
+context-free language has an LALR(1) grammar.
+
+4.2
+
+A grammar that defeats fixed lookahead
+
+Consider the grammar
+S ::= A b c | B b d
+A ::= a
+B ::= a
+In the state reached after reading a, an LR(0) parser has two complete items, A ::= a• and
+B ::= a•. It must reduce to A or to B, and it cannot tell which. This is a reduce/reduce conflict.
+An SLR(1) parser, which uses FOLLOW sets rather than the full lookahead, fails in the same
+place: FOLLOW(A) = FOLLOW(B) = {b}. Both rules are followed by b in the grammar, so
+one token of lookahead does not separate them. An LALR(1) parser fails for the same reason.
+Only an LR(2) decision separates them: after a b, the next token c selects A and d selects B.
+
+12
+
+The example is small on purpose. The point is that the deciding token is two positions ahead,
+and that a fixed-k table pays for that look-ahead at every state, whether or not the state needs
+it. Table 4.1 compares the families.
+Table 4.1: Lookahead strategies and their limits. Time bounds are those quoted in the sources
+or standard in the literature; sizes refer to the grammar.
+Family
+Lookahead
+Left recursion
+Known limitation
+LL(1) RD
+
+one token, fixed
+
+no
+
+LL(k)
+LR(0)
+
+k tokens, fixed
+none, reduce on any
+token
+one token, approximate
+one or k tokens, exact
+none; forks on conflict
+none; descriptors
+
+no
+yes
+
+SLR(1),
+LALR(1)
+LR(1), LR(k)
+GLR
+GLL
+
+4.3
+
+yes
+yes
+yes
+yes
+
+Factoring or backtracking
+needed; FIRST conflicts
+Table size grows with k
+Reduce/reduce
+and
+shift/reduce conflicts
+Grammar must be rewritten;
+conflicts remain
+Tables can be very large
+Fork cost grows with ambiguity
+Cubic worst case; see Chapter 6
+
+Costs in practice
+
+Fixed lookahead has costs beyond the theoretical class of grammars it accepts. [scott2010gll]
+note two of them. First, although an LR parser is efficient on grammars it accepts, the LR(0)
+tables for some grammars are exponential in the size of the grammar, while an LL parser is
+linear. Second, LR parsers cannot cope with hidden left recursion, the form of left recursion that
+remains after nullable prefixes are removed.
+[mcpeak2004] describe the practical side. Writing a parser for C++ with an LALR(1) generator
+means reshaping the grammar until conflicts disappear, and “this transformation often destroys
+much of its original conceptual structure.” Their C++ grammar still has 37 shift/reduce and
+47 reduce/reduce conflicts that an LALR(1) tool cannot resolve without rewriting. Each rewrite
+makes the grammar harder to read, and the grammar is the document a language designer most
+wants to read.
+The question this pamphlet asks
+Fixed-k lookahead spends the same effort at every decision point. Most decision points
+need one token. A few need several. Some need the whole remaining input, because
+they are truly ambiguous. What is needed is a lookahead that looks exactly as far as the
+current decision requires, and that can recognise when no finite look-ahead will settle it.
+Chapter 14 describes how an ATN can provide that lookahead, and the appendix builds
+a parser that uses it.
+
+13
+
+Chapter 5
+
+Generalised LR Parsing
+An LR parser is a deterministic machine. When two actions are possible in the same state, it
+has a conflict and cannot continue. Generalised LR (GLR) parsing removes that restriction:
+wherever the LR machine would face a conflict, it splits and pursues every option in parallel.
+This chapter explains the idea, the data structure that makes it affordable, and the engineering
+that [mcpeak2004] added to make it competitive with LALR(1) on deterministic input.
+
+5.1
+
+Parallel stacks
+
+An LR parser keeps a stack of parser states. A GLR parser keeps several stacks, one for each live
+interpretation of the input so far. On each input token it applies every enabled action to every
+stack top. A shift pushes the token. A reduce pops the right-hand side of a rule and pushes the
+left-hand side, and where the rule’s right-hand side can be matched along more than one path,
+the reduction is performed along each path. Two stacks that arrive in the same state at the same
+point are merged.
+The naive version, a list of complete stacks, is correct but wasteful, because the stacks share
+most of their content. The standard remedy is Tomita’s graph-structured stack (GSS).
+
+5.2
+
+The graph-structured stack
+
+In a GSS, each node carries a parser state and has one or more edges to nodes below it. Every
+path from a top node to the bottom node encodes one possible LR stack. Figure 5.1 shows a
+GSS from [mcpeak2004], where node 6 is the merged top of two stacks.
+Reductions on a GSS are harder than on a stack. A reduction of length n may point to the top
+of the stack or into its middle, and the parser cannot simply discard the popped nodes, because
+a shift on another path may still need them. A reduction therefore adds a new node and leaves
+the old ones in place.
+
+14
+
+9
+
+8
+
+7
+
+6
+
+3
+
+5
+
+1
+
+0
+
+Figure 5.1: A graph-structured stack after [mcpeak2004]. The three encoded stacks are
+9, 7, 5, 1, 0; 8, 6, 5, 1, 0; and 8, 6, 3, 1, 0. State 6 is a merged node with two children.
+
+5.3
+
+The general algorithm
+
+Algorithm 2 gives a schematic of the GLR loop. It follows the structure of the Tomita-style
+algorithm as presented by [mcpeak2004], with the shift actions postponed until all reductions for
+the current token have been performed.
+Two points of the algorithm are easy to miss. First, a node may be re-enqueued whenever it
+gains an edge, because a new path may enable a reduction that was not available before. Second,
+the order in which nodes are processed matters for user-visible actions, which is the subject of
+Section 5.6.
+
+5.4
+
+Making GLR fast on deterministic input
+
+Most of the input of a programming language is deterministic. [mcpeak2004] measured that
+about 70% of the parse actions in their C++ grammar involve a single top node and one possible
+action, and that reductions account for about 80% of all actions. A GLR parser that always
+pays for the graph is therefore slower than necessary. Elkhound’s answer is a hybrid : the parser
+chooses between LR and GLR on a token-by-token basis.
+The key quantity is the deterministic depth of a node: the number of stack links that can be
+traversed before reaching a node of out-degree greater than one. The bottom node has depth
+one. A reduction of length n whose top node has deterministic depth at least n touches only a
+linear part of the stack, so the parser can perform it as an ordinary LR reduction: deallocate
+the top n nodes and create one new node in their place. Otherwise the GLR algorithm is used.
+When a node gains a second outgoing link its depth resets to zero, and nodes that point to it
+are recomputed. [mcpeak2004] report that this recomputation occurs about once in every 10,000
+parse actions for the C++ grammar.
+15
+
+Input: Token stream t0 . . . tn with tn = $; LR tables.
+Output: Accepting stacks, or an empty set on failure.
+active ← {bottom node in state 0};
+for i ← 0 to n do
+work ← active; shifts ← ∅;
+while work ̸= ∅ do
+remove a node u from work ;
+foreach action a enabled at u on ti do
+if a is a shift to state s then
+shifts ← shifts ∪ {(u, s)}
+else
+foreach path of length |rhs(a)| from u to a node v do
+w ← node reached by goto on lhs(a) from v;
+add an edge w → v carrying the semantic value of the reduction;
+add w to work if it is new or gained an edge;
+end
+end
+end
+end
+active ← the new top nodes created by applying shifts to ti ;
+end
+return the accepting configurations;
+Algorithm 2: Schematic GLR loop over a graph-structured stack.
+
+The hybrid has a useful property. The cost of parsing a sub-language does not depend on whether
+ambiguity remains elsewhere in the left context. A latent ambiguity near a function name would
+otherwise slow the parser for the whole function body; with the hybrid, the body is parsed at LR
+speed. The authors report that the hybrid is about five times faster than plain GLR on LALR(1)
+grammars, and that their LR core is within about 10% of Bison on a deterministic grammar.
+
+5.5
+
+Semantic values and sharing
+
+A GLR parser cannot store a semantic value in a stack node, because a node at the top of several
+stacks needs a different value for each. [mcpeak2004] store values on the links of the GSS instead.
+When a reduction returns a value, the value is stored on the new link. If the same link is used by
+several reductions, the value is shared. Elkhound’s user-specified interface gives the programmer
+control over sharing through three functions:
+dup(v) is called when a value is passed to a reduction action, and its result is stored back on
+the link for later use.
+del(v) is called when the last parser that could use a link fails to make progress.
+merge(v, w) is called when two different reductions produce values for the same ground terminals, which is an ambiguity.
+The default choices are the identity for dup, a no-op for del, and reference counting or deep
+copy as alternatives. The merge function may keep one value, combine them into an explicit
+ambiguity node, or report an error.
+16
+
+5.6
+
+Why the order of reductions matters
+
+A user action should run bottom-up, so that it sees the complete values of its children. Standard
+GLR does not guarantee this, because it processes all the actions enabled at one stack node before
+moving to the next. [mcpeak2004] illustrate the failure with the grammar S → A, A → d | B,
+B → d. After shifting d, two nodes can reduce. If the node in state 3 reduces first, the value of
+A → B is merged into A before S → A runs, and the final result includes it. If the node in state
+2 reduces first, the action for S → A runs immediately, and the alternative A → B is merged
+too late: “the effect of one of the possible parses is lost.”
+Their fix is to put reductions themselves on the worklist rather than stack nodes, and to order
+them by two rules. Rule 1: reductions spanning fewer tokens come first. Rule 2: if two reductions
+span the same tokens, A → α comes first when B ⇒+ A for the left-hand side B of the other
+reduction. For acyclic grammars this guarantees bottom-up execution. A grammar with cycles
+can violate Rule 2, since both B ⇒+ A and A ⇒+ B may hold.
+The worklist ordering is a point where a generalised parser needs care that a deterministic
+parser does not. A deterministic parser reduces in exactly one order. A GLR parser’s
+order depends on how many paths exist, so a user action that is correct for a grammar
+with no ambiguity can become wrong when the grammar gains one. Chapter 15 returns
+to this issue.
+
+17
+
+Chapter 6
+
+GLL Parsing
+GLL parsing is a generalised parser whose control flow is recursive descent. It accepts every
+context-free grammar, including left-recursive ones, runs in worst-case cubic time, and runs in
+linear time on LL grammars. Its distinguishing property, in the words of [scott2010gll], is that
+“the parse follows closely the structure of the grammar rules, but uses RNGLR-like machinery to
+handle non-determinism.” This chapter explains the machinery: descriptors, a graph-structured
+call stack, and the pop and create operations that connect them.
+
+6.1
+
+From recursive descent to descriptors
+
+Recursive descent fails in two ways on Γ0 (Chapter 3). The parse function for S must choose
+between alternates whose FIRST sets overlap, and it cannot explore both. GLL replaces each
+choice point by a descriptor. An elementary descriptor is a triple (L, s, j), where L is a line label
+(a return point, nonterminal entry, or alternate entry in the generated code), s is a call stack,
+and j is an input position. The set R of pending descriptors replaces the single thread of control.
+When an execution path finishes, the parser pops its stack and records the resulting descriptor
+in R. The main loop removes a descriptor from R and resumes at its label.
+Two observations make the approach practical. The first is that many call stacks share their
+bottom part, so storing them separately is wasteful. The second is that a call that has already
+been made at the same input position need not be made again.
+
+6.2
+
+The graph-structured call stack
+
+GLL represents all call stacks at once as a graph-structured stack. A node is labelled Lj , where
+L is a return label and j an input index. An edge from v to u records that the call which created
+v was made from the context u. The global data structures are:
+ the GSS, with a bottom node u0 and a start node u1 = L00 ;
+ for each input position j, a set Uj of pairs (L, u) that have already been added;
+ a set P of pairs (u, k) for nodes whose pop has already run;
+ the set R of pending descriptors (L, u, j).
+
+18
+
+6.3
+
+The GLL recogniser
+
+Algorithm 3 gives the GLL machinery, following [scott2010gll]. The three operations add, create
+and pop carry the algorithm; test decides whether an alternate can begin with the current
+symbol.
+Input: Input I with I[m] = $; grammar Γ.
+Output: Success if I ∈ L(Γ).
+add(L, u, j): if (L, u) ∈
+/ Uj then
+add (L, u) to Uj and (L, u, j) to R
+end
+;
+pop(u, j): if u ̸= u0 then
+add (u, j) to P ; foreach child v of u do
+add(Lu , v, j)
+end
+end
+;
+create(L, u, j): let v be the GSS node labelled Lj , creating it if absent;
+if there is no edge from v to u then
+create that edge; foreach (v, k) ∈ P do
+add(L, u, k)
+end
+end
+;
+return v;
+test(x, A, α): return x ∈ FIRST(α) or (ε ∈ FIRST(α) and x ∈ FOLLOW(A));
+Main loop. u1 ← L00 ; u0 ← $; edge u0 → u1 ; cu ← u1 ; i ← 0;
+while R ̸= ∅ do
+remove (L, u, j) from R; cu ← u; i ← j; resume at L;
+end
+return success if (L00 , u0 , m) ∈ Um , otherwise failure;
+Algorithm 3: GLL recogniser: the main loop and its operations.
+The code for each grammar rule is generated by a simple rule. A terminal a at position j is
+matched by testing I[j] = a and advancing. A nonterminal instance Ak is handled by cu ←
+create(RAk , cu, j) followed by a jump to the entry label of A, so the call returns to RAk later
+through the GSS. At the end of an alternate, pop(cu, j) returns to every caller recorded in the
+GSS.
+
+6.4
+
+A worked example
+
+[scott2010gll] trace the input aad$ through Γ0 . Table 6.1 summarises the first steps. Labels LS1 ,
+L1 , LA and so on refer to the generated code for the alternates and return points of Γ0 .
+What the table hides is the shared structure. The four elementary descriptors that the example
+produces at input position 2, one for each combination of call stack and alternate, are replaced
+
+19
+
+Table 6.1: The first steps of GLL on Γ0 with input aad$, after [scott2010gll].
+Step
+
+Descriptors processed
+
+Effect
+
+1
+
+(LS1 , [L00 ], 0), (LS2 , [L00 ], 0)
+
+2
+
+(LS1 , . . . )
+
+3
+4
+..
+.
+
+(L1 , [L00 ], 1) and (L3 , [L00 ], 1)
+(LS1 , [L00 , L12 ], 1) and three siblings
+..
+.
+
+The first alternate of S calls A; the second calls
+B.
+A matches a; the pop returns to L1 with
+(L1 , [L00 ], 1) added.
+Two call stacks now lie above position 1.
+Both alternates of S are tried on the second a.
+..
+.
+
+n
+
+(L0 , [ ], 3) and (L0 , [ ], 2)
+
+Both derivations reach the end of input. The
+algorithm reports success.
+
+in the GSS version by two descriptors, (LS3 , u, 2) and (LS3 , w, 2), where u and w are GSS nodes
+that stand for the shared stacks. The graph is what keeps the number of descriptors from growing
+exponentially with the input.
+
+6.5
+
+Why left recursion terminates
+
+Left recursion is the case that stops a recursive-descent parser, because pE calls pE at the same
+input position. In GLL, the call to create(RE , cu, j) at position j finds the existing GSS node
+Lj if it was already created. If the edge from that node to cu already exists, nothing new is
+scheduled, and the loop does not repeat. The set P is what makes it correct: when a new context
+is added to a node that has already popped, the pop is replayed for that context.
+
+6.6
+
+Complexity and implementation
+
+The worst-case bound is cubic in the input length, because a descriptor is determined by a label,
+a GSS node and an input index, and each of those ranges over polynomially many values. On
+LL grammars the GSS has only linear size and the algorithm is linear.
+[scott2010gll] implement the algorithm with each label as an integer and the goto in the main
+loop as a case statement. The set R may be implemented as a stack or as a queue. A stack gives
+a depth-first trace that resembles a recursive-descent parser, with left-recursive calls ended early.
+A queue, or a set of subsets Rj processed in order of j, lets Uj be discarded once Rj is empty,
+which bounds memory.
+The GLL recognisers for C, Γ1 and Γ2 were written by hand. The Pascal recogniser was generated
+by a GLL generator. The paper also reports that an EBNF GLL recogniser for S ::= b | SS(S | ε)
+runs in 4.20 CPU seconds on b300 , which shows that factoring the grammar speeds up GLL. The
+paper’s contribution is at least as much about simplicity as speed: the hand-written C recogniser
+was easy to produce because its code has the same shape as the grammar.
+
+20
+
+Table 6.2: CPU seconds for GLL and SRIGLR recognisers, from the grammars and inputs of
+[scott2010gll].
+Grammar
+
+Input
+
+ANSI C
+ANSI C
+Pascal
+Γ1 (hidden left recursion)
+Γ2 : S ::= b | SS | SSS
+Γ∗2 (factored)
+
+Quine–McCluskey minimiser, 4,291 tokens
+GTB source, 36,827 tokens
+tree construction program, 4,425 tokens
+a20 b150 a
+b300
+b300
+
+21
+
+GLL
+
+SRIGLR
+
+1.510
+13.750
+0.140
+0.010
+28.595
+8.060
+
+1.436
+17.330
+1.770
+0.016
+16.550
+12.930
+
+Chapter 7
+
+GLL with Flexible Combinators
+A parser combinator library lets a programmer write a grammar as ordinary functional code.
+Each combinator builds a parser from smaller parsers, and the host language’s abstraction mechanisms reuse them. [vanbinsbergen2018] ask what happens when those combinators are backed
+by a general parsing algorithm rather than by backtracking. Their answer is a library of “BNF
+combinators” that match the shape of BNF rules, a purely functional GLL parser underneath,
+and a measurement of the cost of an intermediate step that earlier libraries used.
+
+7.1
+
+Why combinators need a general algorithm
+
+A straightforward combinator library implements sequencing and choice by recursive descent
+with backtracking. It inherits the two weaknesses of Chapter 3: left recursion never terminates,
+and backtracking can take exponential time. Several remedies exist: memoisation [johnson1995],
+curtailment of left recursion, and automatic removal of left recursion. A different remedy is to
+read a grammar out of the combinator expressions and give that grammar to a separate, general
+parsing procedure. This is the approach of [ridge2014] in the P3 library, and it is the one van
+Binsbergen, Scott and Johnstone build on.
+
+7.2
+
+The binarisation problem
+
+In P3 , the grammar extracted from a combinator expression is restricted to a binarised form:
+each generated nonterminal has either one alternate with at most two symbols, or two alternates
+with at most one symbol. Each combinator application introduces its own nonterminal for its
+subexpressions. The grammar that the general parser receives is therefore much larger than the
+grammar the programmer wrote. The authors show that this has a measurable cost, which the
+rest of the chapter quantifies.
+Example 7.1. A rule such as opta ::= ε | a is one line of BNF. In a binarising library it becomes
+a set of helper nonterminals, one per combinator application, each with two symbols on the right.
+The paper’s Figure 3 gives the signatures of the combinators that define such a rule directly: a
+group operator for the rule, and alternative and sequence operators for the alternates.
+
+22
+
+7.3
+
+BNF combinators and coercions
+
+The BNF combinators avoid binarisation by restricting which combinators may be applied to
+which expressions. A combinator expression is classified as a symbol, a choice, or a sequence. The
+three kinds of expression are related by coercions, which the library inserts automatically where
+needed. Figure 7.1 shows the idea schematically. The result is that the grammar extracted from
+a well-typed expression has the same shape as a BNF grammar, and the programmer does not
+have to write the coercions.
+
+coerce
+
+Symbol expression
+
+Sequence expression
+
+Choice expression
+coerce
+
+coerce
+
+Figure 7.1: The three kinds of BNF combinator expression and the coercions between them,
+schematically. Coercions let the programmer write an alternation without naming it, while the
+grammar extracted from the expression remains close to BNF.
+
+7.4
+
+The parsing procedure: fun-gll
+
+Underneath the library sits fun-gll, a purely functional version of GLL. The authors explain
+GLL’s data structures as abstract sets with basic operations, rather than as the specialised
+implementations of the original papers, which keeps the logic visible. The parsing procedure is
+organised around extended packed nodes (EPNs). An EPN is a quadruple ((x, α, β), l, k, r): a
+grammar slot (x, α, β) for nonterminal x, with integers l ≤ k ≤ r meaning that α derives the
+input from l to r − 1, and the pivot k marking where the last symbol of α begins. Several EPNs
+can share a slot and extents when the same fact is established in different ways. The EPN set
+of a call contains everything needed to construct the derivations. The authors note that EPNs
+coincide with the “Earley productions” of [ridge2014].
+Lookahead is an optional and orthogonal optimisation. The implementation evaluated in the
+paper uses precomputed lookahead sets for each alternate to select alternates. Without lookahead, every alternate is processed, and the results of backtracking are retained with Wadler’s
+list-of-successes method.
+
+7.5
+
+Measurements
+
+The paper measures three software languages: ANSI C, Caml Light and the semantic specification
+language CBS. Table 7.1 shows how much the binarised grammar grows.
+Table 7.2 reproduces the timings for ANSI C. Without lookahead, the binarised grammar is
+slower by a factor between 2.5 and 3.1; with lookahead, the factor is between 2.4 and 2.6. The
+flexible version is also faster on the largest input.
+
+23
+
+Table 7.1: Grammar sizes for the ANSI C syntax, as given to fun-gll.
+Interface
+
+Alternates
+
+Nonterminals
+
+229
+848
+
+71
+690
+
+Flexible BNF combinators
+Binarised BNF combinators
+
+Table 7.2: Parsing times in seconds for ANSI C files, from Table 1 of [vanbinsbergen2018].
+Columns are token counts.
+Variant
+
+1,515
+
+8,411
+
+15,589
+
+26,551
+
+36,827
+
+Flexible
+Flexible + lookahead
+Binarised
+Binarised + lookahead
+
+0.44
+0.50
+1.12
+1.31
+
+2.46
+2.77
+7.17
+6.67
+
+4.83
+4.75
+13.47
+12.02
+
+7.86
+7.23
+22.47
+18.90
+
+10.40
+10.27
+32.41
+25.30
+
+The paper also reports that the effect of binarisation is smaller for Caml Light, whose grammar
+is already more compact in the flexible form, with a factor between 1.3 and 1.4 with lookahead.
+For CBS, which includes a semantic phase, lookahead is essential: without it, running time grows
+much faster as input length increases.
+What the chapter establishes
+A generalised parser can be placed under a combinator library without forcing binarisation, and doing so measurably reduces running time. The lesson for this pamphlet is that
+the grammar given to the general algorithm matters as much as the algorithm, and that
+lookahead remains valuable even inside a general parser.
+
+24
+
+Chapter 8
+
+Augmented Transition Networks
+An augmented transition network (ATN) is a grammar notation in which each nonterminal is a
+small graph. Its states are positions in the rule, its arcs are tests on the input and calls to other
+networks, and its augmentations are registers and actions that carry information along the path.
+This chapter traces the notation from the finite-state automaton to the full ATN, catalogues the
+arc types in one working implementation, and shows the restricted form used by the learning
+system of Chapter 10.
+
+8.1
+
+From automata to networks
+
+[bole1983] describe the ATN as developed in stages, starting from a deterministic finite-state
+machine: a set of labelled states, arcs between them, an initial state and a set of accepting
+states. The first extension allows non-determinism. The second adds a push-down mechanism:
+an arc may name another network, processing is suspended, and the named network runs to an
+accepting state before the suspended processing resumes. This is a recursive transition network
+(RTN). Bole notes that an RTN lets one collect common network fragments in one place, much
+as a subroutine collects common code.
+The third extension is augmentation. Each arc may carry an arbitrary condition, which must be
+met before the arc is taken, and a set of actions, which are performed when it is taken and may
+set registers that other parts of the grammar read. Bole observes that this augmentation gives
+the ATN the computational power of a Turing machine, which is why practical ATNs restrict it.
+
+8.2
+
+Arcs in a working interpreter
+
+The PLANES natural-language system described by [bole1983] provides thirteen varieties of
+arc, grouped into four categories. Table 8.1 lists them. Every arc except AND has the form
+⟨type⟩ ⟨head ⟩ ⟨test⟩ ⟨action 1 ⟩ . . . ⟨action n ⟩, where the last action usually names the next state
+with TO.
+Two arc types illustrate the design. A CAT arc is taken if the current word has a lexical entry under
+a given category; within the arc the variable * is bound to the root form of the word. A word
+may have several entries, and the arc can generate several possibilities, which the interpreter tries
+in order. A WRD arc compares the current word with a specific word or a list of alternatives, and
+25
+
+Table 8.1: The arc types of the PLANES ATN interpreter [bole1983], grouped as in the source.
+Category
+
+Arc types
+
+Purpose
+
+Flow of control
+
+Transfer to a state, call a network, return, or
+fail back
+
+Virtual arc
+
+PUSH, POP,
+TO,
+JUMP,
+FAIL
+CAT,
+WRD,
+ROOT,
+PHRASE
+VIR
+
+Miscellaneous
+
+TST, DO, AND
+
+Testing
+word
+
+the
+
+current
+
+Test the word or its lexical category, root, or
+the next few words
+Consume a constituent that was parsed out of
+place
+Test without consuming input; arbitrary computation; conjunction
+
+a PHRASE arc compares several following words, so that multi-word expressions can be matched
+directly.
+
+8.3
+
+The LAS subset
+
+[anderson1977] uses a much smaller formalism. Arcs in his system carry one of three kinds of
+condition, and the actions build associative network structures that represent meaning. Table 8.2
+reproduces the test grammar of his paper, which describes a two-dimensional world of geometric
+shapes that differ in colour, size and spatial relation. The grammar is a set of rewrite rules;
+Anderson then draws them as networks, with each rule becoming a network whose arcs are
+labelled by words, word classes, or pushes to other networks.
+Table 8.2: The test grammar of [anderson1977], Grammar 2 of his Table 1.
+Nonterminal
+
+Rules
+
+S
+NP
+NP1
+CLAUSE
+SHAPE
+ADJ
+RA
+
+NP is ADJ | NP is RA NP
+(the, a) NP1
+SHAPE | SHAPE CLAUSE | ADJ NP1
+that is ADJ | that is RA NP
+square, circle, etc.
+red, big, blue, etc.
+above, right-of
+
+Figure 8.1 is a schematic of the noun-phrase rules in the same style. Its start state consumes a
+determiner. A loop consumes adjectives, a shape arc leads to the accepting state, and a push
+arc calls the clause network. The schematic is a simplification: it does not reproduce every arc
+of the paper’s networks. The point it illustrates is modularity. Each network is small, and one
+network serves every noun phrase that reaches it.
+
+26
+
+ADJ
+
+q0
+
+the, a
+
+SHAPE
+
+q1
+
+q2
+
+push CLAUSE
+
+Figure 8.1: A schematic noun-phrase network in the style of [anderson1977]. Solid arcs test the
+next word or its class; the dashed arc is a push to another network. Double circles are accepting
+states. The loop is the ADJ arc of NP1, here simplified.
+Two readings of one notation
+The same ATN notation can be read as a grammar for parsing, as a grammar for generation, or as a learning target. Chapters 10 and 11 explain the last two. Chapter 9 gives
+the formal semantics that make the first reading precise.
+
+27
+
+Chapter 9
+
+The Formal Semantics of ATNs
+Chapter 8 described ATNs informally. This chapter makes them precise enough to reason about.
+The aim is to state what an ATN accepts, to show that the restricted ATNs of [anderson1977]
+accept exactly the context-free languages, and to explain why the general ATN of [woods1970] is
+more powerful. The definitions are the standard ones, presented in the notation of this pamphlet.
+
+9.1
+
+Recursive transition networks
+
+Definition 9.1 (Recursive transition network). A recursive transition network over (N, T ) is
+a family {MA }A∈N of finite automata, one per nonterminal. Each MA = (QA , q0A , FA , δA ) has
+a set of states QA , an initial state q0A , a set of accepting states FA ⊆ QA , and a set of arcs
+δA ⊆ QA × (T ∪ N ∪ {ε}) × QA . An arc labelled by a terminal consumes that symbol. An arc
+labelled by a nonterminal B is a push: the network calls MB , and continues at the target state
+when MB accepts. An arc labelled ε is consumed without input.
+An RTN is the context-free grammar with the rules read as automata. A rule A ::= X1 · · · Xn
+becomes a path of n arcs through QA , with Xi as the label of the ith arc. The resulting automata
+accept the same languages as the grammar, as the following standard lemma states.
+Lemma 9.2. For every context-free grammar G there is an RTN M with L(M ) = L(G), and
+conversely.
+Proof sketch. Build one automaton per nonterminal with one path per alternate, as above, and
+map each rule to its path. A derivation of G corresponds to a run of M in which each push starts
+a run of the callee and each return resumes the caller. Conversely, a run of M is a derivation,
+read by expanding each push as a nonterminal. The two directions use the same call structure,
+so the languages coincide.
+
+9.2
+
+Augmented transition networks
+
+An ATN extends an RTN with a set of registers R and, on each arc, a condition and an action. A configuration records the current state, the input position, the register contents and the
+stack of suspended calls. Following [bole1983], an arc is taken when its condition holds in the
+configuration, and its actions are performed on the way to the target state.
+28
+
+Definition 9.3 (Augmented transition network). An ATN is an RTN in which each arc (q, x, q ′ )
+carries a predicate c on configurations and a sequence of actions α that update the registers.
+A transition from configuration κ to κ′ is possible when the arc’s label matches the next input
+symbol (or is ε), c(κ) holds, and κ′ results from applying α to κ.
+
+9.3
+
+Restricted ATNs accept context-free languages
+
+[anderson1977] restricts the formalism in one decisive way. “actions on arcs cannot influence the
+results of conditions on arcs, and therefore they play no role in determining whether a string is
+accepted or not.” Conditions in his system are limited to the three kinds described in Chapter 8:
+a push, a test that the next word belongs to a word class, and the trivially true condition. Actions
+build the meaning representation but do not affect acceptance.
+Theorem 9.4 (Anderson’s acceptance property). If every ATN condition is one of the three
+restricted kinds above, the language accepted by the ATN is context-free.
+Proof sketch. Erase all actions. Each remaining condition is either a push, a word-class test on
+the next input symbol, or trivially true. A word-class test is a terminal arc whose label is the
+set of words of that class, which is a finite union of terminal arcs. Therefore the erased ATN
+is an RTN. By Lemma 9.2 it accepts a context-free language. Because actions do not influence
+conditions, the acceptance of the original ATN is the same as that of the erased one.
+Anderson points out the consequence for his system: “With respect to LAS as an accepter
+of languages, it will accept precisely the context-free languages.” He argues that a semantic
+interpreter could then reject some outputs as ill-formed, which provides the context-sensitive
+recognition power that the syntax does not need.
+
+9.4
+
+The general ATN
+
+[woods1970] allows arbitrary conditions and actions on arcs, and in this general form the ATN
+is a Turing-complete device. Two configurations can therefore differ in ways that the grammar
+cannot be assumed to respect, and acceptance is no longer decided by the call structure alone.
+Chapter 10 shows why Anderson restricted the formalism: a learner must induce the grammar,
+and an unrestricted grammar is too large a space to search.
+What the restriction buys
+With the restricted formalism, the language of an ATN is context-free, so every technique
+for context-free grammars applies to the ATN’s underlying RTN. The actions are free to
+build meaning structures, and they can be ignored when the question is only whether a
+string is accepted. The generalised parsers of Chapters 5 and 6 can therefore be applied
+to the grammar underneath an ATN, and Chapter 14 uses this observation to build an
+ATN-driven predictor.
+
+29
+
+Chapter 10
+
+Inducing ATN Grammars
+Writing an ATN by hand is slow, and the notation is most valuable when the network can be
+learned from examples. [anderson1977] built the Language Acquisition System (LAS) to do this.
+Its input is pairs of sentences and representations of their meanings, and its output is an ATN
+that can be used both to understand sentences and to produce them. This chapter describes
+LAS, the heuristic assumptions that make learning feasible, and the limits Anderson himself
+identifies.
+
+10.1
+
+The learning problem
+
+LAS is a model of second-language learning. A learner is shown a sentence together with a
+picture, and the picture is encoded as a semantic network in Anderson’s HAM representation.
+The learner must induce a grammar that maps between the sentence and the network in both
+directions. Anderson’s claim is that the induced ATN is a single structure that serves both
+comprehension and generation, so “acquisitions of the ability to understand and to generate go
+hand in hand.”
+LAS has three programs that share one network grammar. UNDERSTAND parses a sentence
+into a meaning network. SPEAK generates a sentence from a meaning network. LEARNMORE
+updates the grammar from a sentence, its meaning, and the identity of the sentence’s main
+proposition. Only LEARNMORE changes the grammar.
+
+10.2
+
+The graph deformation condition
+
+Learning the ATN requires knowing the phrase structure of the sentence, because each phrase
+corresponds to a network. LAS obtains it with a program, BRACKET, that depends on a
+constraint Anderson calls the graph deformation condition. The surface structure of the content
+words is a tree obtained by rearranging the nodes of the semantic network without breaking its
+interconnections. If no such rearrangement exists, the sentence has no surface structure that the
+constraint permits.
+The condition is what makes the bracketing computable. BRACKET builds a prototype structure
+from the semantic network, keeping only the nodes needed for the sentence, and then looks for
+the deformation whose top node is the main proposition. Anderson notes that the choice of main
+30
+
+proposition is a convenience: the program could often guess it, and a wrong guess only adds a
+permissible but pragmatically odd alternative.
+
+10.3
+
+Built-in assumptions
+
+Anderson is explicit that LAS is not a general learner. Table 10.1 lists the assumptions that
+make induction tractable, with the reason each is needed.
+Table 10.1: Assumptions built into LAS, after [anderson1977].
+Assumption
+
+What it provides
+
+Anderson’s note
+
+Concepts are given
+
+The referents of words are available
+before learning
+Each word is already linked to its concept
+Surface structure is computable from
+meaning
+
+No concept induction
+
+Lexicalisation is complete
+Graph deformation
+
+Main proposition supplied
+Noun phrase structure
+
+Chooses the top node of the bracketing
+Fixed template: morphemes, modifiers, noun, morphemes, modifiers
+
+Learnable, but not modelled
+Fails for discontinuous constructions such as respectively
+Guessable, so marginal
+Some colleagues called this
+cheating
+
+The noun-phrase template is the most debated. Anderson writes it as
+NP → morphemes (MOD) noun morphemes (MOD),
+
+MOD → proposition (MOD),
+
+where the obligatory element is the noun. The assumption is that every language has an obligatory noun class for referring to objects. Anderson argues that the semantic class of nouns is
+what decides which concepts can serve as nouns, and that this is a legitimate use of semantics
+in acquisition.
+
+10.4
+
+Learning by word-class expansion
+
+LAS generalises by expanding the members of word classes on an arc. Anderson’s example is the
+sentence John kicked Mary, for which LAS builds a three-arc network with classes N1 , V1 and
+N2 , each initially containing one word. When it later meets Fred amused Jane, the network is
+not extended by a new path. Instead each class grows to include the new word. Two sentences
+then license all eight combinations, since each of three positions can be filled by either of two
+words.
+The expansion is permitted only when the semantic actions attached to the arcs match the
+sequence of meaning elements in the new sentence. This prevents over-generalisation: LAS may
+not extend the verb class to admit Alice ran quickly, because ran is not a relation in its
+meaning network and quickly is not an object.
+
+31
+
+10.5
+
+Merging networks
+
+LAS also merges networks. The subject and object noun phrases of The big girl hit the boy
+are built as separate networks, N P1 and N P2 . When LAS finds a phrase that either can parse,
+it records that the two networks might be the same, and merges them if they overlap enough.
+Merging is how LAS discovers recursive rules: when a network can call itself, the grammar has
+become recursive. Merging can over-generalise. If some noun phrase is legal in subject position
+but not in object position, the merged network accepts a string the target language rejects.
+
+10.6
+
+Over-generalisation and error recovery
+
+Anderson gives an example of an unavoidable over-generalisation. Having heard the Latin agricola longa (a tall farmer) and legatus bonus (a good lieutenant), LAS builds a noun-phrase
+network that also generates the ill-formed agricola bonus and legatus longa, because the feminine
+and masculine inflections are not visible in the meanings. Anderson concedes that no semantic
+basis exists for avoiding this. LAS has no error recovery, and he notes that human learners get
+little use from negative feedback, so the omission is not obviously a defect.
+
+10.7
+
+The case history
+
+Anderson’s demonstration uses the English subset of Table 10.2. It describes a domain of
+coloured, sized geometric objects in spatial relations, and the sentences are presented in order.
+Anderson presents the sentences one at a time, showing the network after each. The first sentence
+produces a path for each word. Later sentences force word classes to expand and networks to
+merge, until the network covers the whole subset. The point of the demonstration is not the
+final network but that each step is traceable, so that a reader can assess what the program has
+learned.
+
+10.8
+
+What LAS can and cannot learn
+
+Anderson’s summary is that LAS learns three things: the word classes of the language, a contextfree grammar of permissible sequences of word classes, and rules that map phrases to propositions.
+His conjecture is that, given an appropriate presentation sequence and semantics, LAS can learn
+any context-free language. He is careful to say that he cannot prove it, and he identifies two
+weaknesses. The semantics of natural language satisfy his requirements only partly, and some
+constructions, such as respectively, are not context-free.
+Why this matters for the rest of the pamphlet
+LAS is an early demonstration that an ATN can be a shared object: the same network is
+used to understand and to speak. Chapter 11 follows the generation side. The consequence
+for parsing is that an ATN can be inspected and simulated by other programs, which is
+the property that Chapter 14 exploits for lookahead.
+
+32
+
+Table 10.2: The English subset learned in the case history [anderson1977], with the eleven
+training sentences.
+Category
+Definition
+S
+NP
+ADJP
+P RED
+CLAU SE
+ADJ
+DET , SHAP E
+RELAT ION
+SIZE, COLOR
+
+N P P RED
+DET (ADJP ) SHAP E (CLAU SE)
+(SIZE) (COLOR)
+is ADJ | is RELAT ION N P
+which P RED
+SIZE | COLOR
+a, the; square, circle
+above, below, left-of, right-of
+large, small; red, blue
+
+Training sentences
+
+1. The red square is above the red circle. 2. The
+square is below the circle. 3. A large blue square
+is left-of the small red square. 4. A small square
+is right-of a large square. 5. The square which is
+above the red circle is red. 6.
+The circle which
+is red is small. 7.
+The circle which is right-of
+the circle is blue. 8.
+The circle which is blue
+is large. 9.
+The square is above the circle which
+is left-of the blue circle. 10. The blue square is
+right-of the square which is below the circle. 11.
+The circle which is small is right-of the circle
+which is large.
+
+33
+
+Chapter 11
+
+Generation from Semantic
+Networks
+Parsing maps a string to a structure. Generation maps a structure to a string. An ATN can
+serve both purposes only if its arcs have consistent meaning in each direction, and that was not
+true of the early systems. This chapter follows [shapiro1982], who generalised the ATN so that
+one interpreter can parse and generate, and it shows how Anderson’s LAS uses the same network
+in both roles.
+
+11.1
+
+Earlier approaches
+
+Shapiro’s survey identifies three earlier approaches. The first is random generation. An interpreter for parsing grammars is replaced by one that produces random sentences, which is useful
+for testing a grammar but does not express a meaning. The second is due to [simmons1973],
+who used a standard ATN interpreter with a pattern as input. A register is initialised to a node
+of the semantic network, and the input is a linear sequence of labels, such as an agent role, an
+active verb form and a theme, which the generated sentence must follow. The third, due to
+[shapiro1979], takes the network itself as the input. Different nodes of the network are scanned
+as the grammar advances, so the grammar controls the syntax and the network controls the
+choices.
+Shapiro’s own earlier system used a single interpreter, but its semantics were inconsistent with
+standard ATNs. The clearest difference concerns the register named *. In a standard ATN, *
+holds the input word being scanned, and the interpreter sets it. In the generator of the earlier
+paper, * held the string being generated, and the interpreter manipulated it directly in a different
+manner. A single interpreter could not run both kinds of grammar.
+
+11.2
+
+The generalisation
+
+Shapiro’s paper removes the inconsistency by generalising the formalism, while keeping every
+standard ATN with its original meaning. The generalisation is a strict extension: an old grammar
+has the same semantics as before. The changes are small in number, and each has a clear purpose.
+
+34
+
+ Two terminal actions. TO consumes the input symbol and enters a state; JUMP enters
+a state without consuming. TO takes an optional form that specifies the next symbol to
+scan. When the form is absent, the next symbol is the next one in the input buffer, as in
+a standard ATN.
+ A CALL arc. A PUSH assumes that the first symbol of the subnetwork is the current contents
+of *, and that the current symbol is consumed by the subnetwork. The CALL arc makes
+neither assumption. It takes its own form, a test, preactions that initialise registers, and a
+terminal action. Shapiro shows that PUSH is equivalent to a particular CALL.
+ A GETA form. To find the next node of a semantic network, the grammar names an arc
+label and a node. (GETA arc [node form ]) returns the node at the end of that arc from
+the given node, or a list of such nodes if there is more than one.
+
+Shapiro observes that no new tests, preactions or actions are needed. The generalisation is
+entirely in the arcs and forms. This is what allows a single interpreter to run both kinds of
+grammar, and it allows parsing and generating subnetworks to call one another. A grammar can
+therefore parse a question and generate its answer in one formalism, with reasoning steps on the
+arcs in between.
+
+11.3
+
+Generation and comprehension in LAS
+
+Anderson’s LAS uses one network for both directions, but the semantics differ by direction. In
+comprehension the conditions on arcs test the sentence. In generation the program works from
+a network structure marked as to be spoken, and the actions on the arcs act as tests on the
+semantic structure. If the tagged structure matches what the actions would construct, the arc is
+taken, and the condition determines which word or phrase is produced.
+Table 11.1 compares the three approaches and the role of the semantic network in each.
+Table 11.1: Approaches to generation with ATNs, after the survey in [shapiro1982], with the
+LAS row added.
+Approach
+Input to the grammar
+Interpreter
+Random generation
+
+None; choices are random
+
+[simmons1973]
+
+A linear pattern of labels
+and a register set to a node
+The semantic network,
+scanned node by node
+Network nodes via GETA, or
+a sentence
+Semantic referent; actions
+test it
+
+[shapiro1979]
+[shapiro1982]
+LAS [anderson1977]
+
+11.4
+
+Separate generation interpreter
+Standard ATN interpreter
+Dedicated generation interpreter
+One interpreter for both directions
+One network for SPEAK and
+UNDERSTAND
+
+A generation example
+
+To make the mechanism concrete, consider a schematic network. A proposition node P has an
+agent arc to a node G labelled girl, an action arc to a node labelled hit, and an object arc to
+
+35
+
+a node B labelled boy. A generating grammar starting at P can do the following. It CALLs a
+noun-phrase network on the agent node G, which produces the girl. It consumes the verb with
+a TO arc whose word comes from the action arc. It then CALLs the noun-phrase network on the
+object node B, which produces the boy. Each recursive call changes the node under examination,
+and the calling network continues with its original node. This is the difference that Shapiro
+identifies: in a parsing ATN a push does not change the symbol being examined, whereas in a
+generating ATN it normally changes the semantic node.
+The price of generality
+A generalised ATN is more flexible than a parsing ATN, and every extension has to
+be understood in both directions. The benefit is one formalism and one interpreter.
+Chapter 12 describes the interpreter that has to support these arcs, and Chapter 13
+describes how such an interpreter can be compiled.
+
+36
+
+Chapter 12
+
+Implementing ATN Interpreters
+An ATN is a specification. Something has to run it. The PLANES natural-language system,
+described in the volume edited by [bole1983], runs ATNs with an interpreter written in MacLisp.
+This chapter explains the design decisions that the interpreter makes, the way it dispatches
+on arcs, and how it manages registers and control flow. Chapter 13 turns to compilation, and
+Chapter 14 to a parsing method that uses the same network as a predictor.
+
+12.1
+
+Depth-first backtracking
+
+An ATN is non-deterministic, so an interpreter must explore alternatives. The PLANES interpreter uses depth-first backtracking. [bole1983] give two reasons. The first is that naturallanguage processing appears to be suited to this approach: human language processors do not
+seem to use highly parallel methods. The second is that the cost of parallelism would outweigh
+its gains, because most of language is drawn from a few common constructions. A sequential
+interpreter can take advantage of that fact by ordering its attempts so that common paths are
+tried first.
+To explore alternatives the interpreter must remember the configurations it has left. A configuration records the state, the input position, the register environment, and the stack of suspended
+calls. Bole discusses two ways to store the stack of past configurations.
+Table 12.1: Recursive versus explicit storage of configurations in an ATN interpreter, after
+[bole1983].
+Aspect
+
+Recursive (Lisp stack)
+
+Explicit configuration stack
+
+Simplicity
+
+Backing up is a return to the
+saved environment
+Automatic, as stated by Bole
+Previous configurations use the
+host’s internal stack
+Earlier configurations are hidden
+from the user
+
+More code to manage the stack
+
+Undoing side effects
+Memory
+User control
+
+Must be done by hand
+Consumes general list cells, so
+more garbage collection
+Full control over the search
+
+Bole chooses the recursive implementation, and accepts its main disadvantage: earlier config37
+
+urations are inaccessible to the user and to the system. That disadvantage is partly offset by
+flow-of-control modifiers, which let a grammar fail back to a named configuration directly.
+
+12.2
+
+Arc dispatch
+
+Each arc is a record of a type, a head, a test, actions and a destination. The interpreter does
+three things for each arc it considers: it checks that the arc applies to the current word (for
+a CAT or WRD arc) or that the call can proceed (for a PUSH); it evaluates the test; and, if both
+succeed, it performs the actions and transfers to the destination. If the destination later fails,
+the interpreter returns to the caller, which tries the next arc. Algorithm 4 shows this control
+structure in pseudo-code. It is an abstraction of the design, not the PLANES source.
+Input: ATN M , configuration κ = (q, i, ρ, σ) with state q, input position i, registers ρ, and
+call stack σ.
+Output: Success with a result, or failure to the caller.
+foreach arc a leaving q in order do
+if applies(a, i) and test(a, κ) then
+κ′ ← performActions(a, κ);
+if a is a PUSH to network N then
+r ← interpret(start(N ), i, ρ, (q ′ , σ));
+if r is failure then
+continue
+end
+κ′ ← resume(κ′ , r);
+end
+r ← interpret(dest(a), κ′ );
+if r is success then
+return r
+end
+end
+if q is accepting and σ = ∅ then
+return success
+end
+return failure;
+Algorithm 4: Depth-first ATN interpreter with recursive backtracking (abstraction of
+[bole1983]).
+The loop in Algorithm 4 is written as recursion, matching the design. Backtracking is the return
+of a failure to the loop that called it. Registers do not need an explicit undo, because each
+recursive level has its own environment. This is the property Bole calls the automatic undoing
+of side effects.
+
+12.3
+
+Registers
+
+Registers carry information from one part of the grammar to another. PLANES provides functions for setting registers, for accessing them, and for testing their contents. A typical arc from
+the paper’s examples uses several of these:
+
+38
+
+(ROOT (have be) (NULLR aux) (SETR aux *) (TO s:aux))
+This arc is taken when the root of the current word is have or be, the register aux is null (tested
+by NULLR), and the root is stored in aux (by SETR, where * holds the root). The register test is
+a condition on the configuration, which is what makes it an augmentation rather than a plain
+transition.
+
+12.4
+
+Flow of control and tracing
+
+The flow-of-control arcs are PUSH and POP, the transfer TO and JUMP, and the failure arc FAIL.
+The virtual arc VIR handles constituents that appear out of place in the input: it consumes a
+structure saved in a hold list rather than the next word. PLANES also includes tracing facilities
+and a mechanism for global variables, so a grammar writer can follow the search.
+
+12.5
+
+Memory requirements
+
+Bole reports the memory the three main components of the system used on a PDP-10 under
+MacLisp. Table 12.2 gives the figures, which count memory cells for list space and for compiled
+binary code.
+Table 12.2: Approximate memory of the PLANES components, from [bole1983], in memory cells.
+Component
+ATN interpreter
+Dictionary manager
+ATN compiler
+
+List space
+
+Binary program space
+
+5,100
+1,200
+2,500
+
+4,000
+1,000
+1,500
+
+The interpreter is the largest of the three in list space, which is the cost of storing configurations
+in the host system. The compiler is introduced in Chapter 13, where its binary space is the
+reason it is used on small machines.
+An interpreter as the reference semantics
+In the PLANES design, the interpreter is the definitive account of what an ATN means.
+Compilation, editing and prediction are all judged by whether they agree with it. Chapter 14 keeps that discipline when it replaces the depth-first search by a breadth-first
+simulation.
+
+39
+
+Chapter 13
+
+Compiling ATNs
+An interpreter is flexible but slow. Compilation trades flexibility for speed and for smaller runtime footprint. [bole1983] describe two compilation strategies for ATNs, and a further pair
+of tools, a cascaded formalism and an editor, that surround them. This chapter covers the
+two strategies, the trade-offs between them, and the incremental compilation that makes them
+practical for a grammar that changes.
+
+13.1
+
+Two strategies
+
+Bole’s first strategy was developed by [burtonwoods1976] for InterLisp, and compiles an ATN
+into a single low-level parser machine. That machine can be recompiled only as a whole when
+the grammar changes. The second strategy compiles into higher-level language constructs that
+the host language already supports, such as recursion, backtracking and garbage collection, and
+relies on the host’s compiler to produce efficient code.
+Bole gives the reasons for each. The parser machine is transportable. It may matter for dedicated
+applications, such as a natural-language front end for an information retrieval or electronic-mail
+system on a small machine that cannot host a full Lisp. The high-level strategy is easier to
+build, because much of the work is left to the host, and it can produce faster code because the
+host compiler is tuned for the target machine. Its second advantage is that a Lisp environment
+already provides an interpreter for debugging, so a separate ATN interpreter is unnecessary. A
+dual system must also be made to behave the same way in both forms, which is usually expensive.
+
+13.2
+
+The parser machine
+
+The compiler produces, for a given grammar, one function named PARSER. The function takes
+a configuration frame as its argument and runs the whole grammar as a state machine. Bole
+describes its structure: a set of labelled code blocks, one per state, a branch on the current
+state, and a return path for backing up. The compiled code keeps three things that correspond
+to the interpreter’s concerns: a recursive control structure, a backtracking control structure, and
+a tree-structured allocation of registers.
+Algorithm 5 gives an abstract version of that shape. It is not a transcription of the MacLisp
+listing in [bole1983], but it shows how the same design can be read in a conventional notation.
+40
+
+Input: Configuration frame f holding the stack of pending configurations.
+Output: Updated frame for the successful configuration, or failure.
+spread: load the state, stack and node from the top of f and go to evalarc;
+evalarc: if state = q1 , evaluate the arcs of q1 in order, then go to success or go
+to detour; if state = q2 , do the same for q2 ; otherwise go to fail;
+success: if no alternatives remain, return f ; otherwise set f to the next alternative and go
+to spread;
+detour: push the current configuration on the stack, enter the callee’s state, and go
+to evalarc;
+fail: pop the most recent alternative and go to spread; if there is none, return failure;
+Algorithm 5: Shape of a compiled parser machine for an ATN (abstraction of [bole1983]).
+
+The advantage of this shape is that its only data are the frame and the register tree. The cost is
+that the code for each state is a block of its own, so a change to one arc can require recompiling
+the whole machine.
+
+13.3
+
+The high-level compiler
+
+The second strategy compiles each arc into a host-language construct. A CAT arc becomes a
+call that tests the category of the current word, an action sequence becomes a sequence of
+assignments, and a push becomes a recursive call. Backtracking is delegated to the host’s control
+flow. Bole describes the compiler as relying on the host’s optimisations for speed and garbage
+collection for storage. Because each network can be compiled as a separate unit, recompiling one
+changed part of a grammar is much cheaper than recompiling the whole machine.
+Table 13.1 summarises the two strategies.
+Table 13.1: Trade-offs between the two compilation strategies, after [bole1983].
+Aspect
+
+Parser machine
+
+High-level compiler
+
+Target
+Portability
+
+Low-level code, e.g. C or BCPLlike
+High
+
+Changes to grammar
+Debugging
+
+Whole grammar recompiled
+Little debugging information
+
+Speed
+
+Depends on the port
+
+Host language with recursion
+and garbage collection
+Limited to hosts with the constructs
+Incremental, per network
+Available through the host’s
+tools
+Benefits from the host compiler
+
+Bole’s own summary is the analogy with Lisp programming: once a function behaves as intended,
+it is compiled, and then it can no longer be stepped through without reloading the interpreted
+definition. The same holds for ATNs.
+
+13.4
+
+Cascaded grammars and the editor
+
+Bole’s volume also describes cascaded ATN grammars (CATN), in which each stage of analysis
+is a separate ATN and the output of one stage is the input to the next. A cascade lets a base
+
+41
+
+grammar be adapted to a new domain by changing only its last stages. The volume describes an
+incremental compiler for CATNs, which recompiles only the stages that changed, and an editor,
+EDATN, for changing the networks efficiently.
+Compilation and prediction
+Compilation makes an ATN fast to run. It does not make it fast to ask questions of.
+Chapter 14 turns to the question a parser must answer many times per token: which of
+several paths could still lead to a successful parse on the next few tokens. That question
+is answered most naturally by simulating the network, not by running its compiled code.
+
+42
+
+Chapter 14
+
+ATN Simulation and Adaptive
+Prediction
+Chapters 12 and 13 ran an ATN from the input forward. This chapter runs it in parallel with
+the input, as a set of configurations that advance together. That is the approach of Earley’s
+algorithm, and [bole1983] adapt it to ATNs. The same idea, applied only to the next few tokens,
+gives the adaptive lookahead that is the subject of the rest of the pamphlet.
+
+14.1
+
+Earley’s algorithm
+
+Earley’s algorithm [earley1970] parses by building a sequence of sets. Each set contains states
+that describe an item of a rule, the position of the dot in the rule, the input position where the
+rule began, and a string of k lookahead symbols. Three operations extend the sets. The scanner
+advances the dot over a terminal that matches the next input symbol. The predictor adds the
+initial items of every rule that a nonterminal after the dot could begin with. The completer
+advances items whose rule has finished, using the set where the rule began. When the current
+set is exhausted, the parser moves to the next set.
+Earley’s algorithm parses in one pass with every possible derivation in progress at once. This is
+the property that makes it attractive for ambiguous grammars, and it is why Bole chose it for a
+system whose analyses were then passed to a semantic stage for selection.
+
+14.2
+
+Adapting Earley’s algorithm to an ATN
+
+Bole’s adaptation changes three things. The first concerns the states. An ATN state already
+names a position in a network, so an Earley state is a triple: an ATN state, the register association
+list of that path, and its own hold list. Registers are part of the state because each path has its
+own environment.
+The second change concerns calls. Earley’s algorithm remembers the set index where a nonterminal was predicted, so that the completer can return to it. Bole replaces this with a chain of
+information on property lists. The information for a subnetwork is attached to one unique atom
+for the analysis, and the chain records the descent into nested subcomputations. A consequence
+
+43
+
+is that only two sets need to be kept, the current one and the next one. Keeping every set, as
+the original algorithm does, would consume memory on a large network and make the search for
+a state slow.
+The third change concerns the pop. In Earley’s algorithm, a completed item is checked against
+the lookahead string before the completer runs. An ATN pop is taken only when its test succeeds,
+and so the lookahead check is unnecessary. Bole notes this explicitly.
+The analysis finishes when the next set is empty, which means no path continues. It succeeds
+when a path reaches the end of the top-level network with the input exhausted.
+
+14.3
+
+From parsing to prediction
+
+Bole’s adaptation is a parser: it finds the parses. For prediction, the parser needs something
+different. At a point where several alternatives are possible, it must find out which of them
+can still succeed, looking only as far as is needed to tell them apart. Such a question is cheap
+to answer by simulation. Each alternative contributes a set of ATN configurations, and the
+simulation advances all of them over the same tokens. An alternative whose set becomes empty
+is eliminated. The simulation can stop as soon as one alternative is left, or after a fixed number
+K of tokens.
+Algorithm 6 gives this procedure. The configurations are the ATN states of Chapter 9, with rule
+ends treated as returns to every caller. The use of every caller is an over-approximation: the true
+return context is the parser’s stack, and the simulation does not know it. Over-approximating
+only admits extra configurations, so it can never eliminate an alternative that could really succeed.
+Two properties matter. The first is soundness: if a candidate has a successful continuation of at
+most K tokens in the real grammar, the simulation does not remove it. The reason is that every
+real return is one of the returns the simulation considers. The second is adaptivity: the loop
+stops as soon as one candidate survives, so the parser looks only as far as the current decision
+requires. A candidate that survives K tokens with others is not resolved, and the parser must
+treat both as possibilities.
+
+14.4
+
+The relation to ALL(*)
+
+The idea of resolving a parsing decision by simulating a grammar’s alternatives over unbounded
+but on-demand lookahead is developed in the ALL(*) method of [parr2014], which applies it to
+LL grammars and caches the results as deterministic automata. The method in this chapter
+differs in two ways: it works on an ATN as the grammar, and it is intended to choose among
+the candidate actions of a generalised parser, not among the productions of an LL parser. Both
+methods share the central move: decide by simulating the grammar, not by consulting a fixed
+table.
+Why the simulation is safe to use inside a generalised parser
+A generalised parser never needs prediction to be complete. It only needs prediction to be
+safe: a pruned action must be one that cannot lead to a parse. The over-approximation of
+returns and the lockstep elimination in Algorithm 6 together give that guarantee. When
+
+44
+
+Input: Candidates c1 , . . . , cp with initial configuration sets; token stream ti , ti+1 , . . . ;
+bound K.
+Output: The set of candidates that remain viable.
+alive ← {c1 , . . . , cp };
+foreach candidate c do
+Sc ← initial configurations of c
+end
+;
+for k ← 0 to K − 1 do
+if |alive| ≤ 1 or i + k is past the end of input then
+break
+end
+foreach candidate c ∈ alive do
+Sc ← step(Sc , ti+k );
+if Sc = ∅ then
+remove c from alive
+end
+end
+end
+return alive;
+closure(S): start from S; a configuration (r, d) with a nonterminal B after the dot adds
+(r′ , 0) for each rule r′ of B; a configuration at the end of a rule A adds (r′′ , e + 1) for every
+caller (r′′ , e) of A;
+step(S, t): return {(r, d + 1) | (r, d) ∈ closure(S ), the symbol after the dot in (r, d) is t};
+Algorithm 6: Adaptive prediction by ATN simulation. Each candidate is a set of ATN
+configurations (r, d): rule r at dot position d.
+
+45
+
+the simulation cannot decide, the parser forks as GLR does. Chapter 16 puts this into
+an architecture, and the appendix implements it.
+
+46
+
+Chapter 15
+
+Ambiguity, Disambiguation and
+Lexical Ambiguity
+A generalised parser accepts ambiguous grammars, and this is one of its strengths: a grammar
+can describe a language naturally even when the description admits several parses. The cost
+is that someone has to decide which parse is meant. This chapter draws on two of the sources
+to show how real systems make the decision. [mcpeak2004] handle syntactic ambiguity in a
+C++ parser, and [begel2006] handle ambiguity in the lexer as well as in the parser, for spoken
+programming and embedded languages.
+
+15.1
+
+Syntactic ambiguity in C++
+
+C++ is the standard example of a language that is hard to parse with fixed-lookahead tools.
+Elkhound’s authors identify three difficulties, and each has a GLR-based answer in their parser.
+
+15.1.1
+
+Type names versus variable names
+
+In (a)&(b), the expression is a bitwise and if a is a variable, and a cast of &b to type a if a is a
+type. The traditional solution, the “lexer hack”, feeds the names of types back to the lexer. In
+C++ this is hard, because a class member function may use a type declared later in the class.
+The parser would have to defer the bodies of member functions. [mcpeak2004] instead parse
+every name as both a type name and a variable name, store both interpretations in the abstract
+syntax tree, and let the type checker discard the one that is wrong. Class scope is handled by
+making two passes over the class tree: the first builds the symbol table without method bodies,
+and the second checks the bodies.
+
+15.1.2
+
+Declarations versus statements
+
+If t is a type, then t(a); is either a declaration of a or a call that constructs a t. The
+language definition says that if the syntax can be a declaration, it is one. Elkhound represents
+the ambiguity in the tree and resolves it in the type checker. The declaration interpretation is
+checked first; if it is ill-formed, the expression interpretation is used; if neither is well-formed,
+both diagnostics are reported. The authors note that a grammar for the set difference of two
+
+47
+
+languages is at best difficult and at worst impossible, because the context-free languages are not
+closed under subtraction, so an explicit ambiguity is the practical route.
+
+15.1.3
+
+Angle brackets
+
+Template arguments are delimited by < and >, which are also operators. The language definition
+forbids unparenthesised greater-than operators in template arguments. Elkhound records grouping parentheses in the tree and selects the correct parse by a pattern check after all possibilities
+are built. The authors contrast this with gcc-2.95.3, which uses a precedence specification that
+is wrong in some cases.
+
+15.2
+
+The mechanisms that make this possible
+
+Elkhound’s answer to these cases depends on the mechanisms of Chapter 5: the merge function
+for ambiguous values and the bottom-up execution order that gives the user’s code enough
+information. Table 15.1 collects the strategies the sources describe.
+Table 15.1: Strategies for resolving ambiguity, drawn from [mcpeak2004] and [begel2006].
+Strategy
+
+Mechanism
+
+Example from the sources
+
+Static precedence and
+associativity
+Follow restrictions
+Dynamic, at parse time
+
+Declared in the grammar
+Declared in the grammar
+keep and merge functions
+
+Post-parse
+semantic
+choice
+Lexical choice in the
+parser
+Scannerless parsing
+
+Type checker discards wrong
+alternatives
+AmbigNode with a fork per
+lexeme
+Lexical syntax in the grammar
+
+Elkhound supports these; a fixed
+conflict policy
+Elkhound supports these
+Type-name and declaration ambiguity
+C++ names, declarations, template
+brackets
+Homophones in spoken Java
+Alternative approach [visser1997]
+
+Elkhound’s experience with debugging ambiguity is a useful counterpoint. The authors found
+that conflicts in an LALR(1) tool are reported in terms of the parsing algorithm, while ambiguities
+are reported in terms of the grammar. Ambiguities could be debugged by printing the parse
+forest, and because the grammar and its parses are the concepts the language designer thinks
+in, ambiguity debugging “fits easily among, and is in fact a very small portion of, other testing
+activities.”
+
+15.3
+
+Lexical ambiguity
+
+[begel2006] describe a different class of ambiguity. Lexers and parsers are normally separated
+so that the lexer produces one token per lexeme, but some inputs do not allow that. They
+distinguish four cases of a lexeme with a spelling and a lexical type:
+1. one spelling, one lexical type: normal, unambiguous lexing;
+2. several spellings, one lexical type: homophones or misrecognised words, all identifiers;
+
+48
+
+3. one spelling, several lexical types: PL/I, where keywords are not reserved, so IF may be a
+keyword or an identifier;
+4. several spellings and several lexical types: a spoken word such as for, 4 or fore.
+The first case is ordinary. The second is handled by a container token that presents the alternatives to the parser as one token of one type. The third and fourth produce a shift–shift conflict:
+one lexeme could be shifted as two different tokens. Begel and Graham’s solution is to create a
+container token, an AmbigNode, and to fork the parser for each alternative token.
+
+15.3.1
+
+Each parser has its own lookahead
+
+The change to the parser is subtle. In an ordinary GLR parser, all parsers share one lookahead
+token, because the lexer produces a single stream. In XGLR each parser has its own lookahead
+token and its own lexer instance, possibly sharing a representation with others. The parsers can
+then be merged only when their parse states match and their lookahead tokens and lexer states
+also match. The authors show a modified version of the GLR procedure in which the lookahead
+is associated with a parser rather than global, and in which every table lookup refers to the
+lookahead of its own parser.
+When the spelling of a lexeme differs in its lexer state, as with the spoken alternatives 4, for
+and fore, which may traverse different paths through the lexer, each fork must be re-lexed from
+the state it reaches, so the lexer state is part of the parser’s identity. This is the reason merging
+needs the extra criterion.
+
+15.4
+
+Where this leaves the architecture
+
+Both papers show that ambiguity is not a nuisance to be removed at parse time. It is information,
+to be kept until a later stage can use context to choose. For the architecture of Chapter 16, the
+lesson is that a parser that uses ATN lookahead should separate two questions: whether an action
+can lead to a parse at all, which the ATN predictor answers; and which of several surviving parses
+is intended, which belongs to a later stage. The predictor answers the first question and must
+not answer the second, or it would discard parses that a later stage needs.
+Why the lexer matters to the parser
+[begel2006] observe that the incremental lexer in their Harmonia framework hides most
+edits from the parser: a change to an identifier’s spelling often leaves its lexical type
+unchanged, so the parser does no work. This is a reminder that the boundary between
+lexing and parsing is a design decision, and that the ATN predictor’s tokens are whatever
+the lexer produces.
+
+49
+
+Chapter 16
+
+Synthesis: A Parser that Uses
+ATNs for Adaptive Lookahead
+The preceding chapters have covered grammars, deterministic parsers, generalised parsers, ATNs
+in four roles, and ambiguity. This chapter brings them together into one architecture, compares
+it with the alternatives, and states what it does and does not guarantee. The appendix builds it
+in miniature.
+
+16.1
+
+The architecture
+
+The architecture has four components, shown in Figure 16.1.
+1. Grammar to ATN. Each nonterminal becomes a network with one path per alternate,
+as in Chapter 9. Terminal arcs test the next token; nonterminal arcs are pushes; rule ends
+are pops. The grammar is the source of truth, and the network is derived from it.
+2. LR core. A table-driven core, here LR(0) item sets, supplies the candidate actions in each
+state. Where the table has one action, the parser performs it. Where it has several, the
+parser has a conflict.
+3. ATN predictor. At a conflict, each candidate is turned into a set of ATN configurations
+and simulated over the next K tokens (Algorithm 6). Candidates that die are pruned. If
+one remains, the parser commits to it. If several remain, the parser forks.
+4. Generalised driver. A GLR driver keeps the forks as parallel stacks or a graph-structured
+stack. It produces the parses that survive, and it reports failure when none does.
+
+16.2
+
+What the predictor guarantees
+
+The predictor guarantees safety, not completeness. A candidate that has a successful continuation
+within K tokens is never pruned, because the simulation considers every real return. A candidate
+that the predictor removes has no such continuation, so pruning it cannot lose a parse. The
+predictor does not guarantee that the surviving candidates lead to parses: the driver still checks
+
+50
+
+Grammar
+(BNF)
+
+ATN per
+nonterminal
+
+configurations
+
+ATN predictor
+bounded by K
+prune or fork
+
+LR(0) item sets
+and actions
+
+GLR driver
+(forks, merges)
+
+conflict
+
+Parses
+or rejection
+
+Figure 16.1: The architecture of an ATN-predicted GLR parser. The predictor is consulted only
+at conflicts, and it returns either a single action or a set of actions that the driver must pursue
+in parallel.
+that. If K is too small, the predictor forks more often than necessary. The fork is correct, but
+it costs time, and the driver must then discard a branch later.
+The appendix demonstrates both effects. With K = 2 the predictor decides a reduce/reduce
+conflict on the first differing token. With K = 1 it forks, and the wrong branch dies one token
+later. The answers are the same, and the number of live stacks is larger.
+
+16.3
+
+Comparison with the alternatives
+
+Table 16.1 compares the architecture with the parsers of the earlier chapters. The entries are
+drawn from the sources where the sources make a claim, and are otherwise the standard properties
+of each algorithm.
+Table 16.1: Parsing approaches compared. “Fork” means the parser pursues several possibilities
+at once.
+Approach
+
+Grammars
+cepted
+
+ac-
+
+Left
+sion
+
+Recursive
+descent
+LR / LALR
+
+LL(1) or
+tored
+LR(1)
+LALR(1)
+all CFGs
+
+fac-
+
+GLR
+[tomita1986]
+GLL
+[scott2010gll]
+Combinators
+with GLL [vanbinsbergen2018]
+ATN-predicted
+GLR (this chapter)
+
+or
+
+Lookahead
+
+Worst-case cost
+
+no
+
+one token
+
+direct only
+
+fixed table
+
+yes
+
+none; fork on
+conflict
+none; descriptors
+optional sets
+
+linear on
+grammars
+linear on
+grammars
+O(np+1 )
+peak2004]
+cubic
+
+all CFGs
+
+yes
+
+all CFGs
+
+yes
+
+all CFGs
+
+yes
+
+recur-
+
+adaptive, K tokens
+
+cubic;
+costs
+
+accepted
+accepted
+[mc-
+
+binarisation
+
+not analysed here
+
+The final row is the architecture this pamphlet develops. No source establishes its worst case. Its
+driver inherits the bound of the GLR driver, O(np+1 ) in Elkhound’s analysis, and each conflict
+adds a prediction whose cost is bounded by K times the number of configurations. The open
+problems below list what remains to be shown.
+51
+
+16.4
+
+Evidence from the sources
+
+The sources measure different things on different systems, so their figures are not directly comparable. They nevertheless support four claims.
+ A hybrid that uses LR on deterministic parts of the input is several times faster than plain
+GLR on LALR(1) grammars, and close to Bison on deterministic input [mcpeak2004].
+ A GLL parser can be hand-written from the grammar, and its performance is comparable to
+a GLR recogniser with a generated automaton, with factoring improving it [scott2010gll].
+ Removing binarisation from a combinator library reduces parsing time by a factor between
+about 2.4 and 3.1 on ANSI C, depending on lookahead [vanbinsbergen2018].
+ Lexical ambiguity can be handled inside a GLR parser by forking on alternative tokens,
+and the sets of parsers can be merged when their lexer states agree [begel2006].
+
+None of these measures the ATN predictor. The appendix reports only the prototype’s behaviour
+on small inputs, and the performance claim for the architecture is therefore a hypothesis to be
+tested.
+
+16.5
+
+Open problems
+
+Several questions remain open, and each is a natural direction for later work.
+1. Full context or approximation. The predictor uses over-approximated returns. A
+version that uses the parser’s real stack is more precise and fires less often, at the cost of
+tracking the stack in the simulation.
+2. Caching. Predictions depend only on the configurations and the next tokens, so the results
+can be memoised, as ALL(*) does with its automata. The cache’s key and its invalidation
+under grammar change are design questions.
+3. Shared output. The prototype keeps whole parse trees per stack. A production system
+needs a shared packed forest, as in GLL and in the SPPF representation of [scott2010gll].
+4. Lexical ambiguity. The predictor works on tokens. An XGLR-style treatment of ambiguous lexemes [begel2006] would require the simulation to consume alternative tokens,
+each with its own lexer state.
+5. Semantic predicates. Anderson’s restriction keeps actions out of acceptance. Allowing
+predicates that depend on the parse would make the predictor stronger and would require
+a precise account of when they are evaluated.
+The threat to validity that matters most
+The pamphlet’s main claim is about a combination of techniques, and no source measures
+that combination. The evidence for each part is real, but the combination’s speed depends
+on the grammar, on K, and on how often the predictor fires. Those are questions for an
+experiment, and the appendix is an invitation to run one.
+
+52
+
+Appendix A
+
+Aurocks: A Case Study
+This appendix develops Aurocks, a GLR parser generator whose conflicts are resolved by ATN
+lookahead. The design follows Chapter 16. Aurocks reads a BNF grammar, builds an ATN for
+each nonterminal and an LR(0) item-set automaton for the candidate actions, and parses by a
+GLR driver. Every conflict is passed to an ATN predictor, which prunes the candidates that
+cannot succeed within K tokens. A miniature implementation, aurocks proto.py, is supplied
+with the pamphlet. Its traces are reproduced in Section A.8, and every trace in this appendix
+comes from running that file.
+
+A.1
+
+Goals and scope
+
+Aurocks has four goals, each taken from an earlier chapter.
+1. Generality. Accept every context-free grammar that the driver can express, including
+ambiguous grammars, as GLR does (Chapter 5).
+2. Adaptive decisions. Decide each conflict by looking only as far as necessary, as in
+Chapter 14.
+3. Safety. Never prune a candidate that has a successful continuation within K tokens.
+4. Legibility. Keep the implementation small enough to read in one sitting, and make every
+decision visible in a log.
+The prototype is a case study rather than a production system. It omits several features that a
+generator needs, and Section A.9 lists them. The design is nevertheless complete at the level of
+the algorithms.
+
+A.2
+
+Architecture
+
+Aurocks has the four components of Figure 16.1: grammar-to-ATN construction, the LR core,
+the ATN predictor, and the GLR driver. The prototype implements each in a few dozen lines.
+The grammar is the only input, and the output is the set of parse trees for an input string.
+
+53
+
+A.3
+
+Grammar input and augmentation
+
+A grammar is written one rule per line, with alternates separated by |. The first left-hand side
+is the start symbol. A symbol that never appears on a left-hand side is a terminal. The end of
+input is the terminal $. Epsilon rules are not supported in the prototype.
+The grammar is augmented with rule 0, S ′ ::= S $. This rule is never reduced; a parse is accepted
+when the state reached after shifting $ contains the item S ′ ::= S $ •.
+
+A.4
+
+The ATN
+
+Each rule r with right-hand side x1 . . . xn is a path of n + 1 ATN states, written (r, d) for
+0 ≤ d ≤ n, where d is the position of the dot. Three kinds of arc connect them.
+ A terminal arc from (r, d) to (r, d + 1) when xd+1 is a terminal. It consumes that terminal.
+ A push from (r, d) to (B, 0) for every rule B of a nonterminal xd+1 = B. It starts a call.
+ A pop from (r, n) to (q, e + 1) for every caller (q, e) of lhs(r), meaning every position at
+which the nonterminal is used.
+
+Algorithm 7 computes the callers. The pop arcs are the only over-approximation in the ATN. A
+pop goes to every caller, whereas the real parse returns to exactly one. Section A.6.1 shows why
+this is safe.
+Input: Rules r = (A, rhs) for r = 0, . . . , R.
+Output: For each nonterminal X, the list of pairs (r, d + 1) such that rhs r [d] = X.
+callers ← empty map;
+for r ← 0 to R do
+for d ← 0 to |rhs r | − 1 do
+if rhs r [d] is a nonterminal X then
+append (r, d + 1) to callers[X];
+end
+end
+end
+return callers;
+Algorithm 7: Computing the callers used by pop arcs (Grammar.callers in the prototype).
+For the grammar G1 of Section A.8, the ATN consists of the arcs of Table A.1.
+Table A.1: The ATN of G1 . Rule numbers follow the prototype: rule 0 is the augmented rule.
+Rule Production Arcs from (r, 0) and onward Pop goes to
+r0
+r1
+r2
+r3
+r4
+
+S′ → S $
+S→Abc
+S→B bd
+A→a
+B→a
+
+push to S; then $
+push to A; b; c
+push to B; b; d
+a
+a
+
+54
+
+accept
+callers of S: (r0, 1)
+callers of S: (r0, 1)
+(r1, 1)
+(r2, 1)
+
+A.5
+
+The LR(0) core
+
+The LR core is the standard item-set construction, given in Algorithm 8. An item is a pair
+(r, d). Its closure adds (r′ , 0) for each rule of a nonterminal after the dot. The goto on a symbol
+advances the items that expect it and closes the result. The action table is filled as follows. A
+shift is added for each goto on a terminal. A reduce by rule r is added on every terminal, for each
+state containing the complete item (r, |rhs r |). Using every terminal, rather than the FOLLOW
+sets, is the LR(0) choice. It makes more conflicts visible, and it puts the burden of resolving
+them on the predictor.
+Input: Augmented grammar with rules 0, . . . , R.
+Output: States I0 , . . . , Im ; action table ACT ; goto table GOTO.
+I0 ← closure({(0, 0)}); states ← [I0 ];
+while some state Is has not been expanded do
+foreach symbol X after a dot in Is do
+J ← closure({(r, d + 1) : (r, d) ∈ Is , rhs r [d] = X});
+if J is new then
+append J to states
+end
+X
+
+record the transition s −→ J;
+end
+end
+t
+
+foreach transition s −
+→ J with t a terminal do
+add the action shift J to ACT [s][t];
+end
+foreach state s and complete item (r, |rhs r |) with r ̸= 0 do
+foreach terminal t (including $) do
+add the action reduce r to ACT [s][t];
+end
+end
+return states, ACT , GOTO;
+Algorithm 8: LR(0) item sets and actions.
+A conflict is a cell ACT [s][t] with more than one action. The prototype reports G1 as having
+10 states, with a reduce/reduce conflict in state 4 on every terminal, because the LR(0) reduce
+is taken on all terminals. G2 has 8 states, with shift/reduce conflicts wherever an operator can
+follow a complete expression.
+
+A.6
+
+The ATN predictor
+
+The predictor decides a conflict. For each candidate action it builds an initial set of ATN configurations, and then advances all candidates together over the next tokens. The two construction
+rules are as follows.
+ For a reduce by r, the configuration set is {(r, |rhs r |)}: the rule has just been completed.
+The first step of simulation then pops it to each caller, which is the over-approximation
+that makes the predictor safe.
+
+55
+
+ For a shift of t, the configuration set is {(r, d) ∈ Is : rhs r [d] = t}: every item of the state
+that expects t. The shift consumes t in the first simulation step.
+
+Algorithms 9 and 10 give the closure, the step, and the lockstep loop, as in the prototype.
+Input: A set S of configurations (r, d), possibly ACCEPT; a terminal t for step.
+Output: The closure, or the set of configurations after consuming t.
+closure(S): out ← ∅; todo ← S;
+while todo ̸= ∅ do
+remove c from todo; if c ∈ out then
+continue
+end
+;
+add c to out;
+if c = (r, d) and d = |rhs r | then
+if r = 0 then
+add ACCEPT to out
+else
+add every caller of lhs r to todo
+end
+end
+if c = (r, d) and rhs r [d] is a nonterminal B then
+add (r′ , 0) to todo for every rule r′ of B
+end
+return out;
+step(S, t): next ← {(r, d + 1) : (r, d) ∈ closure(S), rhs r [d] = t}; return next;
+Algorithm 9: ATN closure and one simulation step (eps close and atn step).
+Note the two ways the loop can end. If one candidate remains, the prediction is decided and the
+others are pruned. If K tokens are consumed with more than one candidate alive, the prediction
+is undecided and the driver forks. If no candidate remains, the prediction is empty and every
+action of the conflict is discarded.
+
+A.6.1
+
+Soundness
+
+Lemma A.1 (Safety of pruning). Let a be a candidate, and suppose the real parser has a
+successful continuation for a whose next K tokens are w. Then a survives predict on w.
+Proof sketch. In the real continuation, every return from a rule goes to one of the callers of its
+nonterminal, and every push goes to a rule of the nonterminal. The closure of Algorithm 9
+includes all of these, so the configuration set that the simulation holds after each token contains
+the configuration that the real parse is in. The step moves the real configuration along the next
+token, so by induction the configuration set after k tokens is non-empty for every k ≤ K for
+which the real parse is still going. Pruning happens only when the set is empty, so a is never
+pruned.
+The lemma is the reason the over-approximation is acceptable. A larger configuration set can
+keep alive a candidate that will fail later. It cannot remove one that will succeed.
+
+56
+
+Input: Candidates {a} with configuration sets Sa ; tokens ti , ti+1 , . . . ; bound K.
+Output: The surviving candidates.
+alive ← all candidates;
+k ← 0;
+while |alive| > 1 and k < K and i + k is within the input do
+foreach a ∈ alive do
+Sa ← step(Sa , ti+k );
+if Sa = ∅ then
+remove a from alive
+end
+end
+k ← k + 1;
+end
+return alive;
+Algorithm 10: Adaptive prediction (predict in the prototype).
+
+A.7
+
+The GLR driver
+
+The driver keeps a list of parallel stacks. Each stack is a pair of a tuple of LR states and a
+tuple of trees, one tree per symbol on the stack. Algorithm 11 gives the loop. Within one
+input position the driver processes reductions until no new stacks appear; shifts are collected
+and applied together after the loop.
+Two details matter. The first is the seen set: stacks that reach the same states with the same
+trees are processed once, which keeps the loop finite on acyclic grammars. The second is the
+final test. A stack accepts if its top state contains the complete augmented item, which means
+that the start symbol has been reduced and $ shifted.
+The driver is deliberately simpler than a production GLR parser. It copies stacks rather than
+sharing them in a graph-structured stack. Chapter 5 explains why sharing matters, and Section A.9 returns to it.
+
+A.8
+
+Traces
+
+The prototype runs two grammars. The first is G1 , which has a reduce/reduce conflict that
+two tokens of lookahead resolve. The second is G2 , the ambiguous expression grammar of Example 2.3, where lookahead cannot resolve the ambiguity. The complete output is produced by
+python3 aurocks proto.py. The traces below are copied from it.
+
+G1 : S -> A b c | B b d, A -> a, B -> a
+With K = 2 and input a b c, the conflict at position 1 is decided after two tokens:
+Input: ’a b c’
+(lookahead K = 2)
+position 1 (’b’), state 4: conflict among [reduce A -> a, reduce B -> a]
+lookahead token 1 = ’b’: alive = [0, 1]
+lookahead token 2 = ’c’: alive = [0]
+decision: 1 of 2 candidate(s) survive
+LR(0) states: 10
+57
+
+Input: Grammar G; tokens t0 . . . tn with tn = $; tables ACT , GOTO; bound K.
+Output: The parse trees accepted by the input.
+stacks ← {((0), ())};
+for i ← 0 to n do
+work ← stacks; seen ← ∅; shifted ← ∅;
+while work ̸= ∅ do
+remove (σ, τ ) from work ; if (σ, τ ) ∈ seen then
+continue
+end
+;
+add (σ, τ ) to seen; s ← top state of σ;
+acts ← ACT [s][ti ];
+if |acts| > 1 then
+build candidates from acts (reduce: {(r, |rhs r |)}; shift: items of s expecting ti );
+keep ← predict(candidates, i, K);
+acts ← {a ∈ acts : a kept};
+end
+foreach a ∈ acts do
+if a is a shift to s′ then
+add (σ · s′ , τ · leaf (ti )) to shifted
+else
+let a reduce r with lhs r = A and n = |rhs r |; pop n states and trees; let κ be
+the tree node(A, popped trees); add (σ ′ · GOTO[top(σ ′ ), A], τ ′ · κ) to work ;
+end
+end
+end
+stacks ← shifted without duplicates;
+end
+return {τ0 : (σ, τ ) ∈ stacks, top of σ contains (0, 2)};
+Algorithm 11: GLR driver with ATN-predicted conflicts (glr parse in the prototype).
+
+58
+
+result: 1 parse(s)
+(S (A a) b c)
+With input a b d the same conflict is decided in favour of B, and with input a b x both
+candidates die:
+Input: ’a b x’
+(lookahead K = 2)
+position 1 (’b’), state 4: conflict among [reduce A -> a, reduce B -> a]
+lookahead token 1 = ’b’: alive = [0, 1]
+lookahead token 2 = ’x’: alive = []
+decision: 0 of 2 candidate(s) survive
+LR(0) states: 10
+result: rejected
+With K = 1 the predictor cannot decide the conflict, and it forks:
+=== K=1, input a b c
+position 1 (’b’), state 4: conflict among [reduce A -> a, reduce B -> a]
+lookahead token 1 = ’b’: alive = [0, 1]
+decision: 2 of 2 candidate(s) survive -> GLR fork
+[’(S (A a) b c)’]
+The answer is the same, because the B branch dies on the next token c through ordinary shifts.
+What changes is that the driver carries two stacks for one more token. This is the cost of a
+shorter lookahead.
+
+G2 : E -> E + E | E * E | id
+With K = 2 and input id + id * id, the expression grammar is ambiguous and the predictor
+cannot separate the candidates:
+Input: ’id + id * id’
+(lookahead K = 2)
+position 3 (’*’), state 7: conflict among [shift *, reduce E -> E + E]
+lookahead token 1 = ’*’: alive = [0, 1]
+lookahead token 2 = ’id’: alive = [0, 1]
+decision: 2 of 2 candidate(s) survive -> GLR fork
+LR(0) states: 8
+result: 2 parse(s)
+(E (E id) + (E (E id) * (E id)))
+(E (E (E id) + (E id)) * (E id))
+The two parses are id + (id ∗ id) and (id + id) ∗ id. Both candidates survive two tokens,
+because both are genuinely viable. The fork is the correct behaviour: the predictor reports that
+lookahead cannot help, and the parser keeps both interpretations.
+Further runs of the prototype give the expected results: id has one parse; id + id has one; id
++ id + id has two, with the left- and right-grouped trees; and id * id + id has two.
+
+A.9
+
+Results and limitations
+
+The prototype accepts and rejects the sample inputs correctly, and it reports every decision in
+its log. It shows the two behaviours that the pamphlet claims: the predictor prunes candidates
+
+59
+
+when lookahead can decide, and it forks when lookahead cannot. Its results, however, are for
+two small grammars and a handful of inputs. They are a demonstration, not an evaluation.
+The limitations are as follows.
+ No epsilon rules. Nullable nonterminals need the nullable sets and a treatment of hidden
+left recursion. The GLL and GLR literature handles these cases, and Aurocks would need
+to adopt that treatment.
+ Parallel stacks. The driver copies stacks, so the worst case is exponential in the number
+of forks. A graph-structured stack with the reduction worklist of Chapter 5 removes this.
+ Whole trees per stack. Each stack carries its trees, so ambiguous parses duplicate
+subtrees. A shared packed forest, as in GLL [scott2010gll], would share them.
+ LR(0) reductions. Reductions are attempted on every terminal. Errors are reported
+later than with FOLLOW sets. The predictor only refines conflicts, so this is safe but costs
+work.
+ Over-approximated returns. Pops go to every caller, so the predictor can fork where a
+full-context predictor would not. Section A.6.1 shows the approximation is safe.
+ No caching and no lexer. Predictions are recomputed, and the tokens are plain strings.
+
+A.10
+
+A roadmap
+
+The limitations suggest a path from prototype to generator. The steps below are in order of
+dependency.
+1. Replace the parallel stacks with a graph-structured stack and the reduction worklist of
+Elkhound [mcpeak2004], so that shared prefixes are represented once.
+2. Add epsilon rules with nullable sets, and extend the ATN with the corresponding arcs.
+3. Replace the over-approximated pop with the real return context read from the GSS. This
+makes the predictor more precise, and the safety lemma then applies to a smaller set of
+configurations.
+4. Cache predictions as a deterministic automaton keyed by the configuration set and the
+next token, as ALL(*) does [parr2014].
+5. Use the deterministic-depth fast path of Elkhound, so that deterministic input is parsed
+without the graph.
+6. Emit a parser in generated code, in the one-to-one style that [scott2010gll] describe, and
+connect the lexer so that ambiguous lexemes can fork as in [begel2006].
+7. Measure forks, prediction work and running time on a realistic grammar. Chapter 16 lists
+the questions this measurement must answer.
+What the case study shows
+Aurocks is small, and the appendix does not claim that it is fast. What it does show is
+that the central idea of the pamphlet can be written down as an algorithm, implemented
+in a few hundred lines, and checked against its specification: the predictor is safe by the
+
+60
+
+lemma, and its behaviour on the sample grammars matches the traces above.
+
+61
+
+

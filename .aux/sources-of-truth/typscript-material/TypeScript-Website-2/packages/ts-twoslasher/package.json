@@ -1,0 +1,59 @@
+{
+  "name": "@typescript/twoslash",
+  "version": "3.2.14",
+  "license": "MIT",
+  "author": "TypeScript team",
+  "homepage": "https://github.com/microsoft/TypeScript-Website",
+  "repository": {
+    "url": "https://github.com/microsoft/TypeScript-Website.git",
+    "directory": "packages/create-typescript-playground-plugin",
+    "type": "git"
+  },
+  "bugs": {
+    "url": "https://github.com/microsoft/TypeScript-Website/issues"
+  },
+  "main": "dist/index.js",
+  "module": "dist/twoslash.esm.js",
+  "typings": "dist/index.d.ts",
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "start": "dts watch",
+    "bootstrap": "pnpm build",
+    "build": "dts build && pnpm readme && pnpm make-global",
+    "make-global": "node scripts/makeGlobals.js",
+    "readme": "pnpm md-magic README.md --config ./scripts/inline-results.js && pnpm prettier README.md --write",
+    "test": "dts test"
+  },
+  "devDependencies": {
+    "@types/jest": "^30.0.0",
+    "dts-cli": "^2.0.5",
+    "jest": "^30.5.2",
+    "jest-file-snapshot": "^0.7.0",
+    "markdown-magic": "^4.11.0",
+    "preact": "^10.29.8",
+    "ts-jest": "^29.4.15",
+    "tslib": "^2.9.1",
+    "typescript": "*"
+  },
+  "jest": {
+    "preset": "ts-jest",
+    "watchPathIgnorePatterns": [
+      "test/results"
+    ]
+  },
+  "browser": {
+    "fs": false,
+    "lz-string": false,
+    "typescript": false
+  },
+  "dependencies": {
+    "@typescript/vfs": "workspace:*",
+    "debug": "^4.4.3",
+    "lz-string": "^1.5.0"
+  },
+  "peerDependencies": {
+    "typescript": "*"
+  }
+}

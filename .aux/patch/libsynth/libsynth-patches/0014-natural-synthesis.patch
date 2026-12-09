@@ -1,0 +1,363 @@
+From 7168b459722b9da8b4d1a416bf1da2a04f2d32c8 Mon Sep 17 00:00:00 2001
+From: Jeeves <noreply@openai.com>
+Date: Tue, 8 Dec 2026 23:46:03 +0200
+Subject: [PATCH 14/14] Firestone LibSynth: add controlled-English frontend,
+ umbrella header, and usage guide
+
+---
+ firestone/libsynth/LibSynth.hpp         |  17 +++
+ firestone/libsynth/NaturalSynthesis.hpp | 180 ++++++++++++++++++++++++
+ firestone/libsynth/README.md            | 103 ++++++++++++++
+ firestone/libsynth/tests/natural.cpp    |  21 +++
+ 4 files changed, 321 insertions(+)
+ create mode 100644 firestone/libsynth/LibSynth.hpp
+ create mode 100644 firestone/libsynth/README.md
+ create mode 100644 firestone/libsynth/tests/natural.cpp
+
+diff --git a/firestone/libsynth/LibSynth.hpp b/firestone/libsynth/LibSynth.hpp
+new file mode 100644
+index 000000000..d8e5c7247
+--- /dev/null
++++ b/firestone/libsynth/LibSynth.hpp
+@@ -0,0 +1,17 @@
++#ifndef FIRESTONE_LIBSYNTH_HPP
++#define FIRESTONE_LIBSYNTH_HPP
++#include "AttributeGrammar.hpp"
++#include "BottomUpEnumeration.hpp"
++#include "CEGIS.hpp"
++#include "Common.hpp"
++#include "DecisionTree.hpp"
++#include "HoleTypes.hpp"
++#include "InductiveSynth.hpp"
++#include "NaturalSynthesis.hpp"
++#include "ProgramRepair.hpp"
++#include "ProofExtraction.hpp"
++#include "RefinementCalc.hpp"
++#include "SyGuS.hpp"
++#include "TypeDirectedSynthesis.hpp"
++#include "VersionSpaceAlgebra.hpp"
++#endif
+diff --git a/firestone/libsynth/NaturalSynthesis.hpp b/firestone/libsynth/NaturalSynthesis.hpp
+index e69de29bb..05c4491f6 100644
+--- a/firestone/libsynth/NaturalSynthesis.hpp
++++ b/firestone/libsynth/NaturalSynthesis.hpp
+@@ -0,0 +1,180 @@
++#ifndef FIRESTONE_LIBSYNTH_NATURAL_SYNTHESIS_HPP
++#define FIRESTONE_LIBSYNTH_NATURAL_SYNTHESIS_HPP
++#include "InductiveSynth.hpp"
++#include <charconv>
++#include <set>
++
++namespace libstone::firestone::synth {
++
++struct NaturalProblem {
++    Grammar grammar;
++    HoleId root;
++    std::vector<std::string> input_names;
++    std::vector<Example> examples;
++};
++
++class NaturalSyntaxError : public std::invalid_argument {
++    std::size_t line_;
++public:
++    NaturalSyntaxError(std::size_t line, std::string message)
++        : std::invalid_argument("line " + std::to_string(line) + ": " + message), line_(line) {}
++    std::size_t line() const noexcept { return line_; }
++};
++
++namespace detail {
++inline std::string_view natural_trim(std::string_view x) {
++    constexpr std::string_view ws = " \t\r";
++    const auto first = x.find_first_not_of(ws);
++    if (first == std::string_view::npos) return {};
++    return x.substr(first, x.find_last_not_of(ws) - first + 1);
++}
++inline std::vector<std::string_view> natural_list(std::string_view x, std::size_t line) {
++    std::vector<std::string_view> out;
++    while (true) {
++        const auto i = x.find(',');
++        auto item = natural_trim(x.substr(0, i));
++        if (item.empty()) throw NaturalSyntaxError(line, "empty list item");
++        if (out.size() == 128) throw NaturalSyntaxError(line, "list has more than 128 items");
++        out.push_back(item);
++        if (i == std::string_view::npos) return out;
++        x.remove_prefix(i + 1);
++    }
++}
++inline Sort natural_sort(std::string_view s, std::size_t line) {
++    if (s == "Int") return Sort::Int;
++    if (s == "Bool") return Sort::Bool;
++    throw NaturalSyntaxError(line, "expected Int or Bool");
++}
++inline Value natural_value(std::string_view s, std::size_t line) {
++    if (s == "true" || s == "false") return s == "true";
++    if (s.empty()) throw NaturalSyntaxError(line, "missing value");
++    std::int64_t val = 0;
++    auto [p, ec] = std::from_chars(s.data(), s.data() + s.size(), val);
++    if (ec != std::errc{} || p != s.data() + s.size())
++        throw NaturalSyntaxError(line, "expected a signed 64-bit integer or Boolean");
++    return val;
++}
++inline Op natural_op(std::string_view s, std::size_t line) {
++    using Pair = std::pair<std::string_view, Op>;
++    for (auto [word, op] : {Pair{"add",Op::Add}, Pair{"subtract",Op::Sub}, Pair{"multiply",Op::Mul},
++                          Pair{"equal",Op::Eq}, Pair{"less",Op::Lt}, Pair{"at most",Op::Le},
++                          Pair{"not",Op::Not}, Pair{"and",Op::And}, Pair{"or",Op::Or}, Pair{"if",Op::Ite}})
++        if (s == word) return op;
++    throw NaturalSyntaxError(line, "unknown operator: " + std::string(s));
++}
++inline bool natural_name(std::string_view s) {
++    const auto alpha = [](char c){ return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_'; };
++    return !s.empty() && alpha(s.front()) && std::all_of(s.begin(),s.end(),[&](char c){
++        return alpha(c) || (c >= '0' && c <= '9');
++    });
++}
++} // namespace detail
++
++// Deliberately controlled English, not a free-form NLP/LLM interface.
++inline NaturalProblem parse_natural_problem(std::string_view text) {
++    if (text.size() > 65536) throw NaturalSyntaxError(1, "spec exceeds 64 KiB");
++    Signature sig;
++    std::vector<std::string> names;
++    std::optional<Sort> output;
++    std::vector<Value> constants;
++    std::vector<Op> ops;
++    std::vector<Example> rows;
++    bool got_inputs = false, got_constants = false, got_ops = false;
++    std::size_t line = 0;
++    while (!text.empty()) {
++        ++line;
++        const auto i = text.find('\n');
++        auto sentence = detail::natural_trim(text.substr(0,i));
++        text = i == std::string_view::npos ? std::string_view{} : text.substr(i+1);
++        if (sentence.empty() || sentence.starts_with('#')) continue;
++        if (!sentence.ends_with('.')) throw NaturalSyntaxError(line, "expected final period");
++        sentence.remove_suffix(1);
++        if (sentence.starts_with("Given ")) {
++            if (got_inputs || output || got_constants || got_ops || !rows.empty())
++                throw NaturalSyntaxError(line, "Given must be the first directive");
++            got_inputs = true;
++            const auto body = sentence.substr(6);
++            if (body == "no inputs") continue;
++            for (auto item : detail::natural_list(body,line)) {
++                const auto sep = item.find_first_of(" \t");
++                if (sep == std::string_view::npos) throw NaturalSyntaxError(line, "expected type and name");
++                auto name = detail::natural_trim(item.substr(sep));
++                if (!detail::natural_name(name) ||
++                    std::find(names.begin(), names.end(), name) != names.end())
++                    throw NaturalSyntaxError(line, "invalid or duplicate parameter name");
++                sig.push_back(detail::natural_sort(item.substr(0,sep),line));
++                names.emplace_back(name);
++            }
++        } else if (sentence.starts_with("Return ")) {
++            if (!got_inputs || output) throw NaturalSyntaxError(line, "Return must follow Given and occur once");
++            output = detail::natural_sort(detail::natural_trim(sentence.substr(7)),line);
++        } else if (sentence.starts_with("Allow ")) {
++            if (!output || got_ops || !rows.empty())
++                throw NaturalSyntaxError(line, "Allow may occur once between Return and the examples");
++            got_ops = true;
++            auto body = sentence.substr(6);
++            if (body == "no operators") continue;
++            std::set<Op> seen;
++            for (auto item : detail::natural_list(body,line)) {
++                auto op = detail::natural_op(item,line);
++                if (!seen.insert(op).second) throw NaturalSyntaxError(line, "duplicate operator");
++                ops.push_back(op);
++            }
++        } else if (sentence.starts_with("Use constants ")) {
++            if (!output || got_constants || !rows.empty())
++                throw NaturalSyntaxError(line, "Use constants may occur once between Return and the examples");
++            got_constants = true;
++            std::set<Value> seen;
++            for (auto item : detail::natural_list(sentence.substr(14),line)) {
++                auto v = detail::natural_value(item,line);
++                if (!seen.insert(v).second) throw NaturalSyntaxError(line, "duplicate constant");
++                constants.push_back(v);
++            }
++        } else if (sentence.starts_with("For ")) {
++            if (!output) throw NaturalSyntaxError(line, "For requires Given and Return");
++            const auto split = sentence.find(", expect ");
++            if (split == std::string_view::npos) throw NaturalSyntaxError(line, "expected comma followed by expect");
++            Inputs values;
++            auto xs = sentence.substr(4,split-4);
++            if (xs != "no inputs")
++                for (auto item : detail::natural_list(xs,line)) values.push_back(detail::natural_value(item,line));
++            auto v = detail::natural_value(detail::natural_trim(sentence.substr(split+9)),line);
++            if (!conforms(values,sig) || sort_of(v) != *output)
++                throw NaturalSyntaxError(line, "example does not match the declared signature");
++            if (rows.size() == 1024) throw NaturalSyntaxError(line, "too many examples");
++            rows.push_back({std::move(values),v});
++        } else {
++            throw NaturalSyntaxError(line, "expected Given, Return, Allow, Use constants or For");
++        }
++    }
++    if (!got_inputs || !output || rows.empty())
++        throw NaturalSyntaxError(line ? line : 1, "need Given, Return and at least one For example");
++
++    Grammar g(sig);
++    const auto integer = g.add_hole("Integer",Sort::Int), boolean = g.add_hole("Boolean",Sort::Bool);
++    auto hole = [&](Sort s){ return s == Sort::Int ? integer : boolean; };
++    for (std::size_t i = 0; i < sig.size(); ++i) g.add_leaf(hole(sig[i]), Expr::input(i,sig[i]));
++    for (auto v : constants) g.add_leaf(hole(sort_of(v)), Expr::literal(v));
++    for (auto op : ops) {
++        if (op == Op::Ite) {
++            g.add_rule(integer,op,{boolean,integer,integer});
++            g.add_rule(boolean,op,{boolean,boolean,boolean});
++        } else if (op == Op::Eq) {
++            g.add_rule(boolean,op,{integer,integer});
++            g.add_rule(boolean,op,{boolean,boolean});
++        } else if (op == Op::Not) g.add_rule(boolean,op,{boolean});
++        else if (op == Op::And || op == Op::Or) g.add_rule(boolean,op,{boolean,boolean});
++        else if (op == Op::Lt || op == Op::Le) g.add_rule(boolean,op,{integer,integer});
++        else g.add_rule(integer,op,{integer,integer});
++    }
++    return {std::move(g), hole(*output), std::move(names), std::move(rows)};
++}
++
++inline SearchResult synthesize_natural(std::string_view text, SearchBudget budget = {},
++                                       Strategy strategy = Strategy::BottomUp) {
++    auto p = parse_natural_problem(text);
++    return synthesize_examples(p.grammar, p.root, p.examples, budget, strategy);
++}
++
++} // namespace libstone::firestone::synth
++#endif
+diff --git a/firestone/libsynth/README.md b/firestone/libsynth/README.md
+new file mode 100644
+index 000000000..2a2ff256f
+--- /dev/null
++++ b/firestone/libsynth/README.md
+@@ -0,0 +1,103 @@
++# Firestone LibSynth
++
++LibSynth is a dependency-free C++20 library for bounded, typed program synthesis.
++Link the CMake interface target `Firestone::synth` and include `LibSynth.hpp`
++(or any individual header). This target is independent of Firestone's C++17
++aggregate. The API is in `libstone::firestone::synth`.
++
++## Example: synthesize an integer successor
++
++```cpp
++#include <LibSynth.hpp>
++#include <iostream>
++
++int main() {
++    using namespace libstone::firestone::synth;
++    auto result = synthesize_natural(R"(
++Given Int x.
++Return Int.
++Use constants 1.
++Allow add.
++For -4, expect -3.
++For 2, expect 3.
++For 5, expect 6.
++)", {3, 1000, 100}, Strategy::TypeDirected);
++    if (result.status != SearchStatus::Found) return 1;
++    std::cout << term_text(result.term) << '\n'; // (+ i0 1)
++}
++```
++
++This controlled-English frontend accepts one sentence per line, blank lines,
++and comments whose first non-whitespace character is `#`. `Given` takes
++comma-separated `Int name` or `Bool name` entries (or `no inputs`); `Return`
++states one result sort. Optional `Use constants` and `Allow` sentences follow
++in either order. Allowed operator words are `add`, `subtract`, `multiply`,
++`equal`, `less`, `at most`, `not`, `and`, `or`, and `if`. Input
++values in each `For …, expect …` sentence are positional. There are no
++implicit operators or constants. The parser does not reinterpret arbitrary
++prose, and parse failures carry source line numbers.
++
++## API guide
++
++| Header | Entry points |
++| --- | --- |
++| `Common.hpp` | Immutable `Expr` terms, type validation, printing and checked evaluation |
++| `HoleTypes.hpp` | Typed `Grammar` nonterminals, leaf/operator productions and `derives` |
++| `BottomUpEnumeration.hpp` | `enumerate_bottom_up` with a visitor in increasing tree size |
++| `TypeDirectedSynthesis.hpp` | `synthesize_typed` computes minimal inhabitant sizes, then expands only needed goals |
++| `RefinementCalc.hpp` | `verify_refinement` checks a pre/postcontract on a finite Cartesian domain |
++| `InductiveSynth.hpp` | `synthesize_examples` for input/output observations, using either search strategy |
++| `CEGIS.hpp` | `cegis` accepts a caller's verification oracle and learns from witnesses; `finite_reference_oracle` is one implementation |
++| `DecisionTree.hpp` | `learn_decision_tree` builds an if-then-else tree from caller-supplied predicates and leaves |
++| `VersionSpaceAlgebra.hpp` | Explicit finite version spaces with union, intersection, observation filtering and operator join |
++| `AttributeGrammar.hpp` | `evaluate_attributes` for inherited and synthesized L-attributed equations over expression occurrences |
++| `ProofExtraction.hpp` | `extract_derivation` and `check_derivation` for replayable grammar-membership proofs |
++| `SyGuS.hpp` | `export_sygus` emits SyGuS 2 for examples; `import_sygus` checks a solver's returned program |
++| `ProgramRepair.hpp` | `repair_program` searches typed single-subtree edits and checks failure/regression examples |
++| `NaturalSynthesis.hpp` | `parse_natural_problem` and `synthesize_natural` for the controlled frontend above |
++
++## Semantics and limitations
++
++- `Int` is signed 64-bit with **checked** overflow. Ill-typed or missing
++  accessed inputs and arithmetic overflow produce no value. `and`, `or` and
++  `ite` short-circuit. Validate an entire parameter signature with
++  `well_typed` and `conforms` when needed.
++- `SearchBudget` bounds tree size, enumeration work, and retained terms.
++  It does not impose a time limit on caller predicates, oracle callbacks, or
++  the cost of reviewing a caller-supplied example set. `Exhausted` means no
++  candidate in the searched fragment and bounds, not an unbounded impossibility
++  proof. `Limit` means a resource limit blocked completion. `Unknown` is an
++  undecided oracle/solver result, never evidence of success.
++- A refinement input domain lists allowed values per parameter. A domain
++  with no parameters contains one empty tuple; an empty coordinate yields
++  no tuples. `applicable` distinguishes vacuous validity from a check with
++  testable states. The postcondition sees the result as its last parameter.
++  Validity is only over the supplied domain. CEGIS trusts the oracle's scope.
++- SyGuS uses SMT mathematical `Int`, not checked machine arithmetic. Every
++  imported candidate must belong to the supplied grammar and pass the supplied
++  examples under LibSynth's evaluator. This is not a guarantee of
++  equivalence outside those examples. The library does not spawn a solver;
++  feed the export to a SyGuS 2 solver and hand the reply back to
++  `import_sygus`. The reader accepts a single prefix `define-fun` for
++  `target`; it does not support full SMT-LIB syntax (`let`, quoted symbols,
++  helper definitions, or solver-specific rewrites outside the grammar).
++- Version spaces are materialized (not compressed) and may be partial when
++  enumeration hits `Limit`. Repair may return a passing best-so-far result
++  under `Limit`. Program repair is over the explicit sites and substitutions,
++  not source-language editing.
++
++## Run the focused tests
++
++From the repository root:
++
++```sh
++cmake -S . -B build/libsynth \
++  -DLIBSTONE_BUILD_COMPONENTS=OFF -DLIBSTONE_BUILD_FIRESTONE=ON \
++  -DLIBSTONE_BUILD_TESTS=OFF -DLIBSTONE_BUILD_TOOLS=OFF \
++  -DFIRESTONE_BUILD_SYNTH_TESTS=ON
++cmake --build build/libsynth -j
++ctest --test-dir build/libsynth -R '^firestone\.synth\.' --output-on-failure
++```
++
++Installing Firestone also installs these headers and exports
++`Firestone::synth` for projects using `find_package(Firestone CONFIG REQUIRED)`.
+diff --git a/firestone/libsynth/tests/natural.cpp b/firestone/libsynth/tests/natural.cpp
+new file mode 100644
+index 000000000..073307d72
+--- /dev/null
++++ b/firestone/libsynth/tests/natural.cpp
+@@ -0,0 +1,21 @@
++#include "LibSynth.hpp"
++using namespace libstone::firestone::synth;
++int main() {
++    constexpr std::string_view spec =
++        "# implement successor\r\n"
++        "Given Int x.\nReturn Int.\nUse constants 1.\nAllow add.\n"
++        "For -4, expect -3.\nFor 2, expect 3.\nFor 5, expect 6.\n";
++    auto task = parse_natural_problem(spec);
++    if (task.input_names != std::vector<std::string>{"x"} || task.examples.size() != 3) return 1;
++    auto result = synthesize_natural(spec, {3,1000,100}, Strategy::TypeDirected);
++    if (result.status != SearchStatus::Found || !agrees_all(result.term,task.examples) ||
++        !check_derivation(task.grammar,task.root,result.term,
++                          extract_derivation(task.grammar,task.root,result.term))) return 2;
++    constexpr std::string_view boolean =
++        "Given no inputs.\nReturn Bool.\nAllow no operators.\nUse constants true.\nFor no inputs, expect true.";
++    if (synthesize_natural(boolean).status != SearchStatus::Found) return 3;
++    try {
++        (void)parse_natural_problem("Given Int x.\nReturn Bool.\nFor true, expect true.\n");
++    } catch (const NaturalSyntaxError& e) { return e.line() == 3 ? 0 : 4; }
++    return 5;
++}
+-- 
+2.56.1
+

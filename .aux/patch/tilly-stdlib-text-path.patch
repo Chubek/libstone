@@ -1,0 +1,358 @@
+diff --git a/commissary/tilly/CMakeLists.txt b/commissary/tilly/CMakeLists.txt
+index b9985cd60bac73c612d9b792e838955c6693a348..20382aba69d07053c34619ae810c02ff239e41c6 100644
+--- a/commissary/tilly/CMakeLists.txt
++++ b/commissary/tilly/CMakeLists.txt
+@@ -29,7 +29,7 @@ target_compile_definitions(tilly PRIVATE TILLY_PRELUDES="${TILLY_PRELUDES}")
+ target_compile_features(tilly PRIVATE cxx_std_20 c_std_11)
+ target_link_libraries(tilly PRIVATE ${CMAKE_DL_LIBS})
+ target_include_directories(tilly PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/sdk" "${CMAKE_CURRENT_BINARY_DIR}" "${stone}/headstone/CCAMR/include" "${stone}/millstone/kernels" "${stone}/third_party/valijson/include" "${stone}/third_party/libshell/third_party/taskflow/3rd-party")
+-set(modules symbols/booleans symbols/integer symbols/string std/parsers/peg std/ir/markup std/io/file std/imperative/proc
++set(modules symbols/booleans symbols/integer symbols/string std/parsers/peg std/ir/markup std/io/file std/io/path std/text/string std/imperative/proc
+   std/expr/arithmetic std/data/sexpr std/system/core std/system/process std/system/fd std/types/core std/system/env std/system/dynamic
+   std/web/http std/web/html std/web/json)
+ foreach(module IN LISTS modules)
+@@ -59,6 +59,7 @@ endif()
+ 
+ if(BUILD_TESTING)
+   add_test(NAME tilly_first_pass COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/run.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
++  add_test(NAME tilly_stdlib COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/stdlib.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}")
+   add_test(NAME tilly_sync_kernels COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/sync_kernels.sh" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sync_kernels.pl")
+   add_test(NAME tilly_kernel_inventory COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/scripts/sync_kernels.pl" --check)
+   add_test(NAME tilly_sdk COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/sdk/run.sh" "$<TARGET_FILE:tilly>" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
+diff --git a/commissary/tilly/Makefile b/commissary/tilly/Makefile
+index 5f3ad660b6fcb72cd208b39befaa66fd15b5f65e..fe404ad99db59c7e2c9b1b1d9134ce68ae8ded66 100644
+--- a/commissary/tilly/Makefile
++++ b/commissary/tilly/Makefile
+@@ -7,7 +7,7 @@ INC = -Iinclude -I$(BUILD) -I$(STONE)/headstone/CCAMR/include -I$(STONE)/millsto
+ ASDL = $(STONE)/cornerstone/ASDL/scripts/asdl.pl
+ AUROCKS = $(STONE)/cornerstone/Aurocks/scripts/aurocks.pl
+ CEPHYR ?= $(STONE)/build/cephyr-mir-make/cephyr
+-MODULES = symbols/booleans.lua symbols/integer.lua symbols/string.lua std/parsers/peg.lua std/ir/markup.lua std/io/file.lua std/imperative/proc.lua std/expr/arithmetic.lua std/data/sexpr.lua std/system/core.lua std/system/process.lua std/system/fd.lua std/types/core.lua std/system/env.lua std/system/dynamic.lua std/web/http.lua std/web/html.lua std/web/json.lua schemas/CLISpecs.schema.json@v1
++MODULES = symbols/booleans.lua symbols/integer.lua symbols/string.lua std/parsers/peg.lua std/ir/markup.lua std/io/file.lua std/io/path.lua std/text/string.lua std/imperative/proc.lua std/expr/arithmetic.lua std/data/sexpr.lua std/system/core.lua std/system/process.lua std/system/fd.lua std/types/core.lua std/system/env.lua std/system/dynamic.lua std/web/http.lua std/web/html.lua std/web/json.lua schemas/CLISpecs.schema.json@v1
+ SDK = src/sdk/value.cpp src/sdk/diagnostics.cpp src/sdk/environ.cpp src/sdk/directive.cpp \
+       src/sdk/frontend.cpp src/sdk/loader.cpp src/sdk/intrin.cpp src/sdk/kernel.cpp \
+       src/sdk/ffi.cpp src/sdk/executor.cpp src/sdk/host.cpp src/sdk/sdk.cpp
+@@ -63,6 +63,7 @@ test: all
+ 	sh tests/sync_kernels.sh scripts/sync_kernels.pl
+ 	sh tests/sdk/run.sh $(BUILD)/tilly .
+ 	sh tests/run.sh $(BUILD)/tilly .
++	sh tests/stdlib.sh $(BUILD)/tilly .
+ 	python3 tests/web.py $(BUILD)/tilly .
+ 
+ .PHONY: FORCE
+diff --git a/commissary/tilly/README.md b/commissary/tilly/README.md
+index b347e891d780cc4d1161a5407ed87bca7f2746cc..4e0aad434ccee67b8f691922e2484ef083168e16 100644
+--- a/commissary/tilly/README.md
++++ b/commissary/tilly/README.md
+@@ -294,3 +294,41 @@ Pointer and borrow annotations describe the referent. Register values use
+ the runtime's integer representation. Text descriptors retain their declared
+ encoding; runtime text uses UTF-8. Callable and code-chunk descriptors carry
+ signature and language metadata.
++
++## Text and lexical paths
++
++Import these libraries explicitly; neither adds prelude names:
++
++```text
++G:Import(Text){std.text.string};
++G:Import(Path){std.io.path};
++
++Text:Upper { Text:Trim{  café  }; };
++Text:Contains(needle: "a.b"){literal a.b};
++Path:Join(base: "book/chapters"){../index.md};
++```
++
++| Module | Operations |
++| --- | --- |
++| `std.text.string` | `Trim`, `Upper`, `Lower`, `ByteLength`, `StartsWith(needle: ...)`, `EndsWith(needle: ...)`, `Contains(needle: ...)` |
++| `std.io.path` | `Normalize`, `Basename`, `Dirname`, `Extension`, `IsAbsolute`, `Join(base: ...)` |
++
++Pass the input as literal body text, a single nested expression that returns a
++String, or `from: local_name` with no body. `needle` and `base` are fixed
++strings, not binding lookups. Predicates return booleans; `ByteLength` returns
++the byte count. Case conversion and whitespace trimming are ASCII-only;
++matching is literal, case-sensitive, and byte-oriented. An empty needle
++matches any string.
++
++Paths use POSIX separators. Normalization removes redundant separators and
++`.`, resolves `..` lexically, preserves unresolved relative parents, and
++returns `.` for an empty relative result. `Join` uses the second path as-is
++before normalizing if it is absolute, ignoring the base. `Basename` and
++`Dirname` ignore trailing separators but do not normalize the path first.
++`Extension` returns the last suffix including its dot; a dotfile such as
++`.profile`, a trailing dot, or a name without a suffix yields an empty string.
++These operations do not touch the filesystem or resolve symlinks. Do not use
++them as a filesystem confinement check.
++
++Run `build/tilly run examples/TextAndPaths.tly label guides/intro.md` for the
++examples and a procedure that uppercases the basename of its input.
+diff --git a/commissary/tilly/examples/TextAndPaths.tly b/commissary/tilly/examples/TextAndPaths.tly
+new file mode 100644
+index 0000000000000000000000000000000000000000..27e125e40c0898911b9f1f49a0c033e3a568285a
+--- /dev/null
++++ b/commissary/tilly/examples/TextAndPaths.tly
+@@ -0,0 +1,31 @@
++G:Declare(Program, type: CLI, specs: YAML)
++{
++  $schema: "CLISpecs.schema.json@v1"
++  name: "TextAndPaths"
++};
++
++G:Import(Text){std.text.string};
++G:Import(Path){std.io.path};
++
++Text:Upper { Text:Trim{  café  }; };
++Text:Lower{HELLO, WORLD!};
++Text:ByteLength{café};
++Text:StartsWith(needle: "caf"){café};
++Text:EndsWith(needle: ".md"){notes.md};
++Text:Contains(needle: "a.b"){aXb};
++Text:Contains(needle: "100%"){Ready: 100%};
++
++Path:Normalize{../drafts//./chapters/../intro.md};
++Path:Join(base: "book/chapters"){../index.md};
++Path:Join(base: "ignored"){/tmp/./index.md};
++Path:Basename{/book/chapters/};
++Path:Dirname{/book/chapters/};
++Path:Extension{archive.tar.gz};
++Path:IsAbsolute{../index.md};
++
++Proc:Define(name: "label") {
++  Proc:Param(name: "path", type: "String");
++  Proc:Returns(type: "String");
++  Proc:Let(name: "leaf") { Path:Basename(from: path); };
++  Proc:Return { Text:Upper(from: leaf); };
++};
+diff --git a/commissary/tilly/std/io/path.lua b/commissary/tilly/std/io/path.lua
+new file mode 100644
+index 0000000000000000000000000000000000000000..d2557633c50b081fda5933c0d91daeb00f58f9d6
+--- /dev/null
++++ b/commissary/tilly/std/io/path.lua
+@@ -0,0 +1,92 @@
++-- POSIX lexical operations only: no filesystem, symlink, or permission checks.
++local function normalize(path)
++  local rooted = path:sub(1, 1) == "/"
++  local parts = {}
++  for part in path:gmatch("[^/]+") do
++    if part == ".." then
++      if #parts > 0 and parts[#parts] ~= ".." then
++        parts[#parts] = nil
++      elseif not rooted then
++        parts[#parts + 1] = ".."
++      end
++    elseif part ~= "." then
++      parts[#parts + 1] = part
++    end
++  end
++  local joined = table.concat(parts, "/")
++  if rooted then return "/" .. joined end
++  return joined == "" and "." or joined
++end
++
++local function trimmed(path)
++  local bare = path:gsub("/+$", "")
++  if bare ~= "" then return bare end
++  return path == "" and "." or "/"
++end
++
++local function basename(path)
++  local bare = trimmed(path)
++  return bare:match("([^/]+)$") or "/"
++end
++
++local function dirname(path)
++  local bare = trimmed(path)
++  if bare == "/" then return "/" end
++  local parent = bare:match("^(.*)/[^/]+$")
++  if not parent then return "." end
++  parent = parent:gsub("/+$", "")
++  return parent == "" and "/" or parent
++end
++
++local function valid(path, head)
++  assert(type(path) == "string", head .. " requires a String input")
++  assert(not path:find(string.char(0), 1, true), head .. " disallows NUL in paths")
++  return path
++end
++
++local ops = {
++  Normalize = normalize, Basename = basename, Dirname = dirname,
++  IsAbsolute = function(path) return path:sub(1, 1) == "/" end,
++  Join = function(path, base)
++    if base == "" or path:sub(1, 1) == "/" then return normalize(path) end
++    return normalize(base .. "/" .. path)
++  end,
++  Extension = function(path)
++    local name = basename(path)
++    local stem, ext = name:match("^(.*)(%.[^.]*)$")
++    if not stem or stem == "" or name == ".." or ext == "." then return "" end
++    return ext
++  end,
++}
++
++local forms, options = {}, {}
++for name in pairs(ops) do
++  forms[name] = true
++  options[name] = {from = "string"}
++end
++options.Join.base = "string"
++
++return {
++  forms = forms, options = options, children = true,
++  lower = function(f)
++    local op, base = ops[f.op], f.a.base
++    if f.op == "Join" then
++      assert(base ~= nil, f.head .. " requires base")
++      valid(base, f.head)
++    end
++    local from, child, raw = f.a.from, f.kids[1], f.raw
++    assert(#f.kids <= 1 and not (from and child), f.head .. " takes one input")
++    assert(not (from or child) or raw == "", f.head .. " takes one input")
++    assert(not child or child.evaluate, f.head .. " requires an expression child")
++    assert(not from or from:match("^[%a_][%w_]*$"), f.head .. " from must name a binding")
++    if not from and not child then
++      local value = op(valid(raw, f.head), base)
++      return function() return value end
++    end
++    return function(env)
++      local value
++      if child then value = child.evaluate(env) else value = env[from] end
++      return op(valid(value, f.head), base)
++    end
++  end,
++}
+diff --git a/commissary/tilly/std/text/string.lua b/commissary/tilly/std/text/string.lua
+new file mode 100644
+index 0000000000000000000000000000000000000000..695d8e4fd3dba3b9b58a00ebb815193a8643e8dd
+--- /dev/null
++++ b/commissary/tilly/std/text/string.lua
+@@ -0,0 +1,55 @@
++-- Byte-oriented text operations. ASCII case conversion leaves UTF-8 bytes intact.
++local function case(text, letters, delta)
++  return (text:gsub(letters, function(c) return string.char(c:byte() + delta) end))
++end
++
++local function starts_with(text, needle)
++  return text:sub(1, #needle) == needle
++end
++
++local function ends_with(text, needle)
++  return needle == "" or text:sub(-#needle) == needle
++end
++
++local ops = {
++  Trim = function(text) return (text:gsub("^[ \t\r\n\v\f]+", ""):gsub("[ \t\r\n\v\f]+$", "")) end,
++  Upper = function(text) return case(text, "[a-z]", -32) end,
++  Lower = function(text) return case(text, "[A-Z]", 32) end,
++  ByteLength = function(text) return #text end,
++  StartsWith = starts_with,
++  EndsWith = ends_with,
++  Contains = function(text, needle) return text:find(needle, 1, true) ~= nil end,
++}
++
++local forms, options = {}, {}
++for name in pairs(ops) do
++  forms[name] = true
++  options[name] = {from = "string"}
++end
++for _, name in ipairs({"StartsWith", "EndsWith", "Contains"}) do
++  options[name].needle = "string"
++end
++
++return {
++  forms = forms, options = options, children = true,
++  lower = function(f)
++    local op = ops[f.op]
++    local needle = f.a.needle
++    assert(not options[f.op].needle or needle ~= nil, f.head .. " requires needle")
++    local from, child, raw = f.a.from, f.kids[1], f.raw
++    assert(#f.kids <= 1 and not (from and child), f.head .. " takes one input")
++    assert(not (from or child) or raw == "", f.head .. " takes one input")
++    assert(not child or child.evaluate, f.head .. " requires an expression child")
++    assert(not from or from:match("^[%a_][%w_]*$"), f.head .. " from must name a binding")
++    if not from and not child then
++      local value = op(raw, needle)
++      return function() return value end
++    end
++    return function(env)
++      local value
++      if child then value = child.evaluate(env) else value = env[from] end
++      assert(type(value) == "string", f.head .. " requires a String input")
++      return op(value, needle)
++    end
++  end,
++}
+diff --git a/commissary/tilly/tests/stdlib.sh b/commissary/tilly/tests/stdlib.sh
+new file mode 100644
+index 0000000000000000000000000000000000000000..b712de6a20667cf8cd4f8f9e397efbdbb4e274b1
+--- /dev/null
++++ b/commissary/tilly/tests/stdlib.sh
+@@ -0,0 +1,68 @@
++#!/bin/sh
++set -eu
++tilly=$1
++root=$2
++fixture=$root/examples/TextAndPaths.tly
++tmp=$(mktemp -d)
++trap 'rm -rf "$tmp"' EXIT
++
++"$tilly" check "$fixture" >"$tmp/out"
++printf 'OK\n' >"$tmp/expected"
++cmp "$tmp/out" "$tmp/expected"
++"$tilly" run "$fixture" label 'guides/intro.md' >"$tmp/out"
++cat >"$tmp/expected" <<'OUT'
++CAFé
++hello, world!
++5
++true
++true
++false
++true
++../drafts/intro.md
++book/index.md
++/tmp/index.md
++chapters
++/book
++.gz
++false
++INTRO.MD
++OUT
++cmp "$tmp/out" "$tmp/expected"
++
++program() {
++    head -n 8 "$fixture" >"$tmp/program.tly"
++    printf '%s\n' "$@" >>"$tmp/program.tly"
++}
++
++reject() {
++    mode=$1
++    diagnostic=$2
++    if "$tilly" "$mode" "$tmp/program.tly" >"$tmp/out" 2>"$tmp/error"; then
++        echo "unexpected success: $mode, wanted $diagnostic" >&2
++        exit 1
++    fi
++    grep -F "$diagnostic" "$tmp/error" >/dev/null || { cat "$tmp/error" >&2; exit 1; }
++}
++
++program 'Path:Normalize{/../../};' 'Path:Normalize{a/../..};' \
++        'Path:Normalize{};' 'Path:Dirname{a/};' 'Path:Basename{///};' \
++        'Text:StartsWith(needle: ""){abc};' 'Text:EndsWith(needle: ""){abc};' \
++        'Text:ByteLength { Path:Extension{.profile}; };' \
++        'Text:ByteLength { Path:Extension{data.}; };'
++"$tilly" run "$tmp/program.tly" >"$tmp/out"
++printf '/\n..\n.\n.\n/\ntrue\ntrue\n0\n0\n' >"$tmp/expected"
++cmp "$tmp/out" "$tmp/expected"
++
++program 'Text:Contains{abc};'
++reject check 'requires needle'
++program 'Path:Join{file};'
++reject check 'requires base'
++program 'Text:Upper(from: name){literal};'
++reject check 'takes one input'
++program 'Text:Upper { Text:Lower{a}; Text:Lower{b}; };'
++reject check 'takes one input'
++program 'Path:Normalize { Text:ByteLength{x}; };'
++"$tilly" check "$tmp/program.tly" >/dev/null
++reject run 'requires a String input'
++program 'Text:Upper(from: missing);'
++reject run 'requires a String input'

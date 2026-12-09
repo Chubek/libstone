@@ -1,0 +1,995 @@
+diff --git a/commissary/tilly/CMakeLists.txt b/commissary/tilly/CMakeLists.txt
+index 05b22d7..d6468b7 100644
+--- a/commissary/tilly/CMakeLists.txt
++++ b/commissary/tilly/CMakeLists.txt
+@@ -20,7 +20,12 @@ add_custom_command(OUTPUT engine_source.cpp
+   COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/src/embed.pl"
+     tilly_engine_source "${CMAKE_CURRENT_SOURCE_DIR}/src/engine.lua" engine_source.cpp
+   DEPENDS src/engine.lua src/embed.pl VERBATIM)
++add_custom_command(OUTPUT marble_schema.cpp
++  COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/src/embed.pl"
++    tilly_marble_schema "${CMAKE_CURRENT_SOURCE_DIR}/schemas/Marble.schema.json@v1" marble_schema.cpp
++  DEPENDS src/embed.pl schemas/Marble.schema.json@v1 VERBATIM)
+ add_executable(tilly
++  src/marble.cpp src/marble_sha.c "${stone}/third_party/tomlc99/toml.c" marble_schema.cpp
+   src/main.cpp src/manifest.cpp src/system.cpp src/web.cpp src/meta.cpp
+   src/sdk/value.cpp src/sdk/diagnostics.cpp src/sdk/environ.cpp
+   src/sdk/directive.cpp src/sdk/frontend.cpp src/sdk/loader.cpp
+@@ -31,7 +36,7 @@ set(TILLY_PRELUDES "Proc,Env,Type,Expr,SExpr,booleans,string,integer" CACHE STRI
+ target_compile_definitions(tilly PRIVATE TILLY_PRELUDES="${TILLY_PRELUDES}")
+ target_compile_features(tilly PRIVATE cxx_std_20 c_std_11)
+ target_link_libraries(tilly PRIVATE ${CMAKE_DL_LIBS} "${TILLY_YAML_LIBRARY}" Threads::Threads)
+-target_include_directories(tilly PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/sdk" "${CMAKE_CURRENT_BINARY_DIR}" "${stone}/headstone/CCAMR/include" "${stone}/firestone/liblr" "${stone}/third_party/cpp-httplib" "${stone}/third_party/valijson/include" "${stone}/third_party/libshell/third_party/taskflow/3rd-party" "${TILLY_YAML_INCLUDE_DIR}")
++target_include_directories(tilly PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/include" "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/sdk" "${CMAKE_CURRENT_BINARY_DIR}" "${stone}/headstone/CCAMR/include" "${stone}/firestone/liblr" "${stone}/third_party/cpp-httplib" "${stone}/third_party/valijson/include" "${stone}/third_party/libshell/third_party/taskflow/3rd-party" "${TILLY_YAML_INCLUDE_DIR}" "${stone}/third_party/tomlc99" "${stone}/millstone/kernels")
+ set(modules symbols/booleans symbols/integer symbols/string std/parsers/peg std/ir/markup std/io/file std/io/path std/text/string std/imperative/proc
+   std/expr/arithmetic std/data/sexpr std/system/core std/system/process std/system/fd std/types/core std/system/env std/system/dynamic
+   std/web/http std/web/html std/web/json)
+@@ -46,6 +51,7 @@ add_custom_command(OUTPUT bundle.cpp
+ target_sources(tilly PRIVATE bundle.cpp)
+ 
+ if(BUILD_TESTING)
++  add_test(NAME tilly_marble COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/tests/marble.sh" "$<TARGET_FILE:tilly>")
+   set(TILLY_TEST_CEPHYR "" CACHE FILEPATH
+       "Cephyr executable for the opt-in tilly_kernels test (Linux x86-64); the cephyr target is used when it exists")
+   if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$")
+diff --git a/commissary/tilly/Makefile b/commissary/tilly/Makefile
+index 59da944..cd9f4cc 100644
+--- a/commissary/tilly/Makefile
++++ b/commissary/tilly/Makefile
+@@ -31,9 +31,9 @@ $(BUILD)/sdk-%.o: src/sdk/%.cpp src/sdk/internal.hpp src/sdk/host.hpp src/meta.h
+ $(BUILD)/sdk-kernels.o: src/sdk/kernels.hpp
+ $(BUILD)/sdk-executor.o: src/sdk/kernels.hpp
+ $(BUILD)/sdk-host.o: $(STONE)/firestone/liblr/PEG.hpp $(STONE)/firestone/liblr/EBNF.hpp
+-$(BUILD)/main.o: src/main.cpp src/manifest.hpp $(BUILD)/TillyAST.h $(BUILD)/preludes.h
++$(BUILD)/main.o: src/main.cpp src/manifest.hpp src/marble.hpp $(BUILD)/TillyAST.h $(BUILD)/preludes.h
+ 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 -include $(BUILD)/preludes.h -c src/main.cpp -o $@
+-$(BUILD)/manifest.o: src/manifest.cpp src/manifest.hpp src/meta_syntax.hpp $(BUILD)/TillyAST.h
++$(BUILD)/manifest.o: src/manifest.cpp src/manifest.hpp src/manifest_data.hpp src/meta_syntax.hpp $(BUILD)/TillyAST.h
+ 	$(CXX) $(CXXFLAGS) $(INC) -I$(STONE)/third_party/valijson/include -I$(STONE)/third_party/libshell/third_party/taskflow/3rd-party -std=c++20 -c src/manifest.cpp -o $@
+ $(BUILD)/system.o: src/system.cpp src/system.hpp src/meta.hpp $(BUILD)/TillyAST.h
+ 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 -c src/system.cpp -o $@
+@@ -41,7 +41,21 @@ $(BUILD)/meta.o: src/meta.cpp src/meta.hpp $(BUILD)/TillyAST.h
+ 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -I$(STONE)/third_party/libshell/third_party/taskflow/3rd-party -std=c++20 -c $< -o $@
+ $(BUILD)/web.o: src/web.cpp src/web.hpp $(BUILD)/TillyAST.h $(STONE)/third_party/cpp-httplib/httplib.h
+ 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 -c src/web.cpp -o $@
+-$(BUILD)/tilly: $(BUILD)/main.o $(BUILD)/manifest.o $(BUILD)/system.o $(BUILD)/web.o $(BUILD)/meta.o $(BUILD)/parser.o $(BUILD)/ast.o $(BUILD)/bundle.o $(BUILD)/engine_source.o $(BUILD)/sdk-value.o $(BUILD)/sdk-diagnostics.o $(BUILD)/sdk-environ.o $(BUILD)/sdk-directive.o $(BUILD)/sdk-frontend.o $(BUILD)/sdk-loader.o $(BUILD)/sdk-intrin.o $(BUILD)/sdk-ffi.o $(BUILD)/sdk-kernels.o $(BUILD)/sdk-executor.o $(BUILD)/sdk-host.o $(BUILD)/sdk-sdk.o
++MARBLE_INCLUDES = -I$(STONE)/third_party/tomlc99 -I$(STONE)/millstone/kernels -I$(STONE)/third_party/libshell/third_party/taskflow/3rd-party
++$(BUILD)/marble.o: src/marble.cpp src/marble.hpp src/manifest_data.hpp
++	mkdir -p $(BUILD)
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(MARBLE_INCLUDES) -std=c++20 -c $< -o $@
++$(BUILD)/marble-sha.o: src/marble_sha.c $(STONE)/millstone/kernels/mulib-sha.h $(STONE)/millstone/kernels/detail/mulib-hash-core.h
++	mkdir -p $(BUILD)
++	$(CC) $(CPPFLAGS) $(CFLAGS) $(MARBLE_INCLUDES) -std=c11 -c $< -o $@
++$(BUILD)/marble-toml.o: $(STONE)/third_party/tomlc99/toml.c $(STONE)/third_party/tomlc99/toml.h
++	mkdir -p $(BUILD)
++	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -c $< -o $@
++$(BUILD)/marble-schema.o: schemas/Marble.schema.json@v1 src/embed.pl
++	mkdir -p $(BUILD)
++	perl src/embed.pl tilly_marble_schema $< $(BUILD)/marble_schema.cpp
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -c $(BUILD)/marble_schema.cpp -o $@
++$(BUILD)/tilly: $(BUILD)/marble.o $(BUILD)/marble-sha.o $(BUILD)/marble-toml.o $(BUILD)/marble-schema.o $(BUILD)/main.o $(BUILD)/manifest.o $(BUILD)/system.o $(BUILD)/web.o $(BUILD)/meta.o $(BUILD)/parser.o $(BUILD)/ast.o $(BUILD)/bundle.o $(BUILD)/engine_source.o $(BUILD)/sdk-value.o $(BUILD)/sdk-diagnostics.o $(BUILD)/sdk-environ.o $(BUILD)/sdk-directive.o $(BUILD)/sdk-frontend.o $(BUILD)/sdk-loader.o $(BUILD)/sdk-intrin.o $(BUILD)/sdk-ffi.o $(BUILD)/sdk-kernels.o $(BUILD)/sdk-executor.o $(BUILD)/sdk-host.o $(BUILD)/sdk-sdk.o
+ 	$(CXX) $(LDFLAGS) -o $@ $^ $(LDLIBS) -ldl -lyaml -pthread
+ .PHONY: test-meta
+ test: test-meta
+@@ -84,3 +98,8 @@ test-kernels: $(BUILD)/tilly
+ 		echo "test-kernels: Cephyr executable not found: $(CEPHYR)" >&2; \
+ 		echo "test-kernels: pass CEPHYR=/path/to/cephyr" >&2; exit 1; }
+ 	CC="$(CC)" AR="$(AR)" sh tests/kernels.sh $(BUILD)/tilly "$(CEPHYR)"
++
++.PHONY: test-marble
++test: test-marble
++test-marble: $(BUILD)/tilly
++	sh tests/marble.sh "$(BUILD)/tilly"
+diff --git a/commissary/tilly/Marble.md b/commissary/tilly/Marble.md
+new file mode 100644
+index 0000000..63fc664
+--- /dev/null
++++ b/commissary/tilly/Marble.md
+@@ -0,0 +1,107 @@
++# Marble: Tilly projects and packages
++
++Marble is built into the `tilly` CLI. Run its commands from the project root:
++
++```sh
++mkdir demo && cd demo
++tilly marble init demo
++tilly marble check
++tilly marble install
++tilly marble run
++```
++
++The starter prints `42`. `init` creates `Marble.toml` and, if absent, a
++`Main.tly`; it never overwrites an existing manifest or source file.
++
++## Manifests
++
++Use exactly one of `Marble.toml`, `Marble.yaml`, `Marble.yml`, or `Marble.json`
++in each project or dependency directory. All are validated against the same
++embedded [Marble.schema.json@v1](schemas/Marble.schema.json@v1). Quote version
++strings in YAML and quote the `"$schema"` key and dotted module keys in TOML.
++
++A project depending on a local package, in TOML:
++
++```toml
++"$schema" = "Marble.schema.json@v1"
++name = "shop"
++version = "0.1.0"
++entrypoint = "Main.tly"
++
++[dependencies.money]
++path = "../money"
++version = "1.2.0"
++```
++
++The same project in YAML:
++
++```yaml
++$schema: Marble.schema.json@v1
++name: shop
++version: "0.1.0"
++entrypoint: Main.tly
++dependencies:
++  money:
++    path: ../money
++    version: "1.2.0"
++```
++
++And in JSON:
++
++```json
++{
++  "$schema": "Marble.schema.json@v1",
++  "name": "shop",
++  "version": "0.1.0",
++  "entrypoint": "Main.tly",
++  "dependencies": {
++    "money": { "path": "../money", "version": "1.2.0" }
++  }
++}
++```
++
++A library-only package omits `entrypoint`. For example, `../money/Marble.toml`
++might declare:
++
++```toml
++"$schema" = "Marble.schema.json@v1"
++name = "money"
++version = "1.2.0"
++
++[modules]
++"money.format" = "src/format.lua"
++```
++
++`src/format.lua` is a CCAMR/Lua Tilly form module returning a table with
++`forms` and `lower`, like the modules in `std/`. After installation the
++project can load it with `G:Import(Money){money.format};`. Module names are
++globally unique across the graph; `std.*` and `symbols.*` are reserved.
++An entrypoint or module file must resolve inside the package declaring it.
++A dependency path may refer to a sibling directory.
++
++## What the commands do
++
++- `check` validates manifests, version pins, the transitive graph, and declared
++  source paths. It does not write a lockfile or execute package code.
++- `install` resolves local packages **in place** and atomically writes
++  `Marble.lock`. No downloads, archive extraction, shell hooks, or global
++  installation. Commit the lockfile with the project.
++- `install --locked` checks the current graph against the lockfile without
++  modifying it. Exact `MAJOR.MINOR.PATCH` versions are required. Cycles,
++  duplicate module names, mismatched pins, and two paths for one package ID are
++  errors.
++- `run [PROCEDURE [ARG...]]` checks the lock, then runs the project's entrypoint
++  through Tilly using the verified source bytes and registered form modules.
++  Changed manifests, entrypoints, or module sources require a reviewed
++  `install` to refresh the lock. Equivalent TOML, YAML, and JSON manifests
++  produce the same normalized manifest digest.
++
++Marble v1 covers local path dependencies, not registry publishing, Git
++resolution, version ranges, or native builds. The lock records project-relative
++package paths and SHA-256 hashes of normalized manifests and declared source
++files. It does not sign packages or pin unrelated files and runtime resources.
++Running a project evaluates its CCAMR modules; use only trusted local packages.
++Marble does not change the opt-in or search rules for Tilly's native C kernels.
++
++`make test-marble` runs the focused integration test. CMake builds register it
++as `tilly_marble` in CTest.
+diff --git a/commissary/tilly/README.md b/commissary/tilly/README.md
+index 0be9408..7541c5c 100644
+--- a/commissary/tilly/README.md
++++ b/commissary/tilly/README.md
+@@ -24,6 +24,12 @@ A standalone CMake build is also configured here. From the repository root,
+ select Tilly with `-DLIBSTONE_BUILD_TILLY=ON`; set
+ `-DLIBSTONE_BUILD_COMPONENTS=OFF` for a Tilly-only build.
+ 
++## Marble project and package manager
++
++`tilly marble` initializes projects, resolves and locks local packages, and runs
++a project's Tilly entrypoint. Marble reads TOML, YAML, or JSON manifests. See
++[Marble](Marble.md) for the schema, examples, and command reference.
++
+ ## Pipeline
+ 
+ 1. The repository's Aurocks and ASDL Perl generators compile `Tilly.g` and
+diff --git a/commissary/tilly/schemas/Marble.schema.json@v1 b/commissary/tilly/schemas/Marble.schema.json@v1
+new file mode 100644
+index 0000000..751782f
+--- /dev/null
++++ b/commissary/tilly/schemas/Marble.schema.json@v1
+@@ -0,0 +1,46 @@
++{
++  "$schema": "http://json-schema.org/draft-07/schema#",
++  "$id": "Marble.schema.json@v1",
++  "title": "Marble project or package manifest",
++  "type": "object",
++  "additionalProperties": false,
++  "required": ["$schema", "name", "version"],
++  "definitions": {
++    "packageName": {"type": "string", "pattern": "^[a-z][a-z0-9-]*$", "maxLength": 64},
++    "version": {"type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)$", "maxLength": 48},
++    "path": {"type": "string", "minLength": 1, "maxLength": 512}
++  },
++  "properties": {
++    "$schema": {"const": "Marble.schema.json@v1"},
++    "name": {"$ref": "#/definitions/packageName"},
++    "version": {"$ref": "#/definitions/version"},
++    "description": {"type": "string", "minLength": 1, "maxLength": 512},
++    "license": {"type": "string", "minLength": 1, "maxLength": 128},
++    "authors": {"type": "array", "maxItems": 32, "items": {"type": "string", "minLength": 1, "maxLength": 256}},
++    "entrypoint": {"$ref": "#/definitions/path"},
++    "modules": {
++      "type": "object",
++      "maxProperties": 64,
++      "patternProperties": {
++        "^[A-Za-z_][A-Za-z0-9_]*(\\.[A-Za-z_][A-Za-z0-9_]*)+$": {"$ref": "#/definitions/path"}
++      },
++      "additionalProperties": false
++    },
++    "dependencies": {
++      "type": "object",
++      "maxProperties": 32,
++      "patternProperties": {
++        "^[a-z][a-z0-9-]{0,63}$": {
++          "type": "object",
++          "additionalProperties": false,
++          "required": ["path", "version"],
++          "properties": {
++            "path": {"$ref": "#/definitions/path"},
++            "version": {"$ref": "#/definitions/version"}
++          }
++        }
++      },
++      "additionalProperties": false
++    }
++  }
++}
+diff --git a/commissary/tilly/src/main.cpp b/commissary/tilly/src/main.cpp
+index c8d4829..e5a81b5 100644
+--- a/commissary/tilly/src/main.cpp
++++ b/commissary/tilly/src/main.cpp
+@@ -1,4 +1,5 @@
+ #include "manifest.hpp"
++#include "marble.hpp"
+ 
+ #include "tilly/TillySDK.h"
+ 
+@@ -46,14 +47,15 @@ int usage() {
+                  "       tilly inspect PROGRAM\n"
+                  "       tilly run PROGRAM [PROCEDURE [ARG...]]\n"
+                  "       tilly daemon PROGRAM LOGFILE\n"
++                 "       tilly marble COMMAND [ARG...]\n"
+                  "       tilly version\n";
+     return 2;
+ }
+ 
+-} // namespace
+-
+-int main(int argc, char **argv) {
++int run_cli(int argc, char **argv, const tilly_marble::Execution *project) {
+     if (argc < 2) return usage();
++    if (!std::strcmp(argv[1], "marble"))
++        return tilly_marble::command(argc - 2, argv + 2, run_cli);
+     if (!std::strcmp(argv[1], "version")) {
+         std::cout << tilly_sdk_version_string() << '\n';
+         return 0;
+@@ -81,7 +83,7 @@ int main(int argc, char **argv) {
+     for (int i = 4; i < argc; ++i) inputs.push_back(argv[i]);
+ 
+     try {
+-        std::string source = read_file(path);
++        std::string source = project ? project->source : read_file(path);
+         if (source.find('\0') != std::string::npos)
+             throw std::runtime_error("NUL in source");
+         const std::string manifest = extract_manifest(source);
+@@ -108,6 +110,16 @@ int main(int argc, char **argv) {
+             std::cerr << path << ": cannot create Tilly SDK\n";
+             return 1;
+         }
++        if (project) {
++            for (const auto &module : project->modules) {
++                if (tilly_loader_add_module(sdk->loader, span(module.name), span(module.source),
++                                            TILLY_MODULE_FORMS) != TILLY_OK) {
++                    print_diagnostics(sdk);
++                    tilly_sdk_destroy(sdk);
++                    return 1;
++                }
++            }
++        }
+         tilly_run_options_t options{};
+         options.struct_size = sizeof(options);
+         options.mode = mode;
+@@ -134,3 +146,7 @@ int main(int argc, char **argv) {
+         return 1;
+     }
+ }
++
++} // namespace
++
++int main(int argc, char **argv) { return run_cli(argc, argv, nullptr); }
+diff --git a/commissary/tilly/src/manifest.cpp b/commissary/tilly/src/manifest.cpp
+index 2fef15d..f91a6e7 100644
+--- a/commissary/tilly/src/manifest.cpp
++++ b/commissary/tilly/src/manifest.cpp
+@@ -1,4 +1,5 @@
+ #include "manifest.hpp"
++#include "manifest_data.hpp"
+ #include "meta_syntax.hpp"
+ #include <cctype>
+ #include <charconv>
+@@ -159,15 +160,24 @@ ProgramManifest validate_manifest(const std::string& manifest) {
+         if (std::regex_match(line,m,ext)) line=m[1].str()+Json(m[2].str()).dump()+m[3].str();
+         yaml+=line+"\n";
+     }
+-    Json data=parse_yaml(yaml);
++    Json data = tilly_manifest_data::yaml(yaml);
++    tilly_manifest_data::validate(data, manifest_schema, "Program manifest");
++    return {data.dump(2), data.value("daemonizable", false), data.contains("sandbox")};
++}
++
++Json tilly_manifest_data::yaml(const std::string &source) {
++    return parse_yaml(source);
++}
++
++void tilly_manifest_data::validate(const Json &data, const char *source, std::string_view context) {
+     valijson::Schema schema;
+-    auto definition=Json::parse(manifest_schema);
++    auto definition = Json::parse(source);
+     using Adapter=valijson::adapters::NlohmannJsonAdapter;
+     valijson::SchemaParser().populateSchema(Adapter(definition),schema);
+     valijson::ValidationResults errors;
+     if (!valijson::Validator().validate(schema,Adapter(data),&errors)) {
+         valijson::ValidationResults::Error e;
+-        std::string message="Program manifest";
++        std::string message(context);
+         while(errors.popError(e)) {
+             message+="\n";
+             for(const auto& part:e.context) message+=part;
+@@ -175,5 +185,4 @@ ProgramManifest validate_manifest(const std::string& manifest) {
+         }
+         throw std::runtime_error(message);
+     }
+-    return {data.dump(2),data.value("daemonizable",false),data.contains("sandbox")};
+ }
+diff --git a/commissary/tilly/src/manifest_data.hpp b/commissary/tilly/src/manifest_data.hpp
+new file mode 100644
+index 0000000..a81c543
+--- /dev/null
++++ b/commissary/tilly/src/manifest_data.hpp
+@@ -0,0 +1,10 @@
++#pragma once
++
++#include <nlohmann/json.hpp>
++#include <string>
++#include <string_view>
++
++namespace tilly_manifest_data {
++nlohmann::json yaml(const std::string &source);
++void validate(const nlohmann::json &data, const char *schema, std::string_view context);
++}
+diff --git a/commissary/tilly/src/marble.cpp b/commissary/tilly/src/marble.cpp
+new file mode 100644
+index 0000000..1c06767
+--- /dev/null
++++ b/commissary/tilly/src/marble.cpp
+@@ -0,0 +1,394 @@
++#include "marble.hpp"
++#include "manifest_data.hpp"
++#include "mulib-sha.h"
++#include "toml.h"
++
++#include <array>
++#include <cerrno>
++#include <cstdio>
++#include <cstdint>
++#include <cstdlib>
++#include <filesystem>
++#include <fstream>
++#include <iostream>
++#include <map>
++#include <memory>
++#include <regex>
++#include <set>
++#include <stdexcept>
++#include <string_view>
++#include <system_error>
++#include <unistd.h>
++#include <utility>
++
++extern const char tilly_marble_schema[];
++
++namespace {
++namespace fs = std::filesystem;
++using Json = nlohmann::json;
++using tilly_marble::Execution;
++constexpr std::size_t manifest_limit = 64 * 1024;
++constexpr std::size_t file_limit = 1024 * 1024;
++constexpr std::size_t total_limit = 8 * 1024 * 1024;
++constexpr std::size_t package_limit = 64;
++constexpr std::size_t module_limit = 128;
++constexpr std::array names{"Marble.toml", "Marble.yaml", "Marble.yml", "Marble.json"};
++
++[[noreturn]] void fail(const std::string &message) { throw std::runtime_error(message); }
++
++bool present(const fs::path &p) {
++    std::error_code ec;
++    const auto status = fs::symlink_status(p, ec);
++    if (status.type() == fs::file_type::not_found) return false;
++    if (ec) throw fs::filesystem_error("inspect Marble path", p, ec);
++    return fs::exists(status);
++}
++
++std::string read(const fs::path &path, std::size_t limit) {
++    if (!fs::is_regular_file(path)) fail("not a regular file: " + path.string());
++    std::ifstream in(path, std::ios::binary);
++    if (!in) fail("cannot read " + path.string());
++    std::string bytes(limit, '\0');
++    in.read(bytes.data(), static_cast<std::streamsize>(limit));
++    bytes.resize(static_cast<std::size_t>(in.gcount()));
++    if (in.bad() || in.peek() != EOF) fail("unreadable or oversized file: " + path.string());
++    if (bytes.find('\0') != std::string::npos) fail("NUL in " + path.string());
++    return bytes;
++}
++
++fs::path manifest_in(const fs::path &dir) {
++    fs::path found;
++    for (const auto *name : names) {
++        const auto p = dir / name;
++        if (!present(p)) continue;
++        if (!found.empty()) fail("multiple Marble manifests in " + dir.string());
++        found = p;
++    }
++    if (!found.empty() && fs::is_symlink(found))
++        fail("Marble manifest must not be a symlink: " + found.string());
++    return found;
++}
++
++Json strict_json(const std::string &bytes) {
++    std::map<int, std::set<std::string>> keys;
++    return Json::parse(bytes, [&](int depth, Json::parse_event_t event, Json &value) {
++        if (depth > 64) fail("JSON nesting limit exceeded");
++        switch (event) {
++        case Json::parse_event_t::object_start: keys[depth + 1].clear(); break;
++        case Json::parse_event_t::object_end: keys.erase(depth + 1); break;
++        case Json::parse_event_t::key:
++            if (!keys[depth].insert(value.get<std::string>()).second)
++                fail("duplicate JSON key: " + value.get<std::string>());
++            break;
++        default: break;
++        }
++        return true;
++    });
++}
++
++Json toml_scalar(toml_raw_t raw) {
++    char *s = nullptr;
++    if (toml_rtos(raw, &s) == 0) {
++        const std::unique_ptr<char, decltype(&std::free)> owned(s, std::free);
++        return std::string(s);
++    }
++    int boolean{};
++    if (toml_rtob(raw, &boolean) == 0) return boolean != 0;
++    int64_t number{};
++    if (toml_rtoi(raw, &number) == 0) return number;
++    fail("Marble TOML supports strings, booleans, integers, arrays and tables");
++}
++
++Json toml_table(const toml_table_t *, unsigned);
++Json toml_array(const toml_array_t *arr, unsigned depth) {
++    if (depth > 64) fail("TOML nesting limit exceeded");
++    Json out = Json::array();
++    for (int i = 0; i < toml_array_nelem(arr); ++i) {
++        if (const auto *t = toml_table_at(arr, i)) out.push_back(toml_table(t, depth + 1));
++        else if (const auto *a = toml_array_at(arr, i)) out.push_back(toml_array(a, depth + 1));
++        else out.push_back(toml_scalar(toml_raw_at(arr, i)));
++    }
++    return out;
++}
++
++Json toml_table(const toml_table_t *tab, unsigned depth) {
++    if (depth > 64) fail("TOML nesting limit exceeded");
++    Json out = Json::object();
++    for (int i = 0; const char *key = toml_key_in(tab, i); ++i) {
++        if (const auto *t = toml_table_in(tab, key)) out[key] = toml_table(t, depth + 1);
++        else if (const auto *a = toml_array_in(tab, key)) out[key] = toml_array(a, depth + 1);
++        else out[key] = toml_scalar(toml_raw_in(tab, key));
++    }
++    return out;
++}
++
++// tomlc99 parses inline containers recursively. Bound them before parsing,
++// and reject values/keys it would otherwise truncate at a decoded NUL.
++void guard_toml(std::string_view text) {
++    unsigned depth = 0;
++    for (std::size_t i = 0; i < text.size();) {
++        const char c = text[i++];
++        if (c == '#') {
++            const auto end = text.find('\n', i);
++            i = end == text.npos ? text.size() : end;
++        } else if (c == '\'' || c == '"') {
++            const bool multi = i + 1 < text.size() && text[i] == c && text[i+1] == c;
++            if (multi) i += 2;
++            while (i < text.size()) {
++                if (c == '"' && text[i] == '\\') {
++                    if (text.substr(i, 6) == "\\u0000" || text.substr(i, 10) == "\\U00000000")
++                        fail("TOML Unicode NUL is not allowed");
++                    i += (i + 1 < text.size() ? 2 : 1);
++                } else if (text[i++] == c) {
++                    if (!multi) break;
++                    if (i + 1 < text.size() && text[i] == c && text[i+1] == c) {
++                        i += 2;
++                        for (unsigned extra = 0; extra < 2 && i < text.size() && text[i] == c; ++extra)
++                            ++i;
++                        break;
++                    }
++                }
++            }
++        } else if (c == '[' || c == '{') {
++            if (++depth > 64) fail("TOML nesting limit exceeded");
++        } else if ((c == ']' || c == '}') && depth) {
++            --depth;
++        }
++    }
++}
++
++Json manifest_data(const fs::path &path) {
++    try {
++        auto bytes = read(path, manifest_limit);
++        const auto ext = path.extension();
++        Json data;
++        if (ext == ".json") data = strict_json(bytes);
++        else if (ext == ".toml") {
++            guard_toml(bytes);
++            char diagnostic[256]{};
++            const std::unique_ptr<toml_table_t, decltype(&toml_free)>
++                table(toml_parse(bytes.data(), diagnostic, sizeof diagnostic), toml_free);
++            if (!table) fail(diagnostic);
++            data = toml_table(table.get(), 0);
++        } else data = tilly_manifest_data::yaml(bytes);
++        tilly_manifest_data::validate(data, tilly_marble_schema, "Marble manifest");
++        return data;
++    } catch (const std::exception &error) {
++        fail(path.string() + ": " + error.what());
++    }
++}
++
++std::string sha256(std::string_view bytes) {
++    unsigned char digest[32];
++    if (!mulib_sha256(bytes.data(), bytes.size(), digest)) fail("SHA-256 failed");
++    static constexpr char hex[] = "0123456789abcdef";
++    std::string result;
++    result.reserve(64);
++    for (const unsigned char byte : digest) {
++        result.push_back(hex[byte >> 4]);
++        result.push_back(hex[byte & 15]);
++    }
++    return result;
++}
++
++fs::path relative_path(const std::string &text, bool parents) {
++    const fs::path path(text);
++    if (path.is_absolute() || text.empty() || text.find_first_of("\\\r\n:") != text.npos ||
++        text.find('\0') != text.npos) fail("expected a relative path: " + text);
++    if (!parents)
++        for (const auto &part : path)
++            if (part == "..") fail("package file escapes its directory: " + text);
++    return path;
++}
++
++fs::path package_file(const fs::path &root, const std::string &name, const char *extension) {
++    const auto path = relative_path(name, false);
++    if (path.extension() != extension) fail("expected " + std::string(extension) + " file: " + name);
++    const auto real = fs::canonical(root / path);
++    const auto rel = real.lexically_relative(root);
++    if (rel.empty() || rel == "." || *rel.begin() == "..")
++        fail("package file escapes its directory: " + name);
++    return real;
++}
++
++struct Package {
++    fs::path directory;
++    std::string version;
++    bool visiting;
++};
++class Resolver {
++    fs::path root_;
++    std::map<std::string, Package> packages_;
++    std::set<std::string> modules_;
++    std::size_t total_{};
++    bool snapshot_;
++    Execution execution_;
++    Json records_ = Json::object();
++
++    std::string source(const fs::path &path) {
++        auto bytes = read(path, file_limit);
++        total_ += bytes.size();
++        if (total_ > total_limit) fail("package source budget exceeded");
++        return bytes;
++    }
++    std::string visit(const fs::path &directory, const std::string &expected_name,
++                      const std::string &expected_version, unsigned depth) {
++        if (depth >= package_limit) fail("dependency depth limit exceeded");
++        const auto manifest = manifest_in(directory);
++        if (manifest.empty()) fail("no Marble manifest in " + directory.string());
++        const auto data = manifest_data(manifest);
++        const auto name = data.at("name").get<std::string>();
++        const auto version = data.at("version").get<std::string>();
++        if (!expected_name.empty() && name != expected_name)
++            fail("dependency " + expected_name + " declares itself as " + name);
++        if (!expected_version.empty() && version != expected_version)
++            fail("dependency " + name + ": expected version " + expected_version + ", got " + version);
++        if (const auto it = packages_.find(name); it != packages_.end()) {
++            if (it->second.directory != directory || it->second.version != version)
++                fail("conflicting local packages named " + name);
++            if (it->second.visiting) fail("dependency cycle through " + name);
++            return name;
++        }
++        if (packages_.size() >= package_limit) fail("package count limit exceeded");
++        auto &pkg = packages_.emplace(name, Package{directory, version, true}).first->second;
++        const auto relative = directory.lexically_relative(root_);
++        if (relative.empty()) fail("cannot describe a dependency relative to the project");
++        Json record{{"version", version}, {"path", relative.generic_string()},
++                    {"manifestSha256", sha256(data.dump())},
++                    {"dependencies", Json::array()}, {"modules", Json::object()}};
++        const auto deps = data.value("dependencies", Json::object());
++        for (const auto &[dep, spec] : deps.items()) {
++            const auto path = fs::canonical(directory / relative_path(spec.at("path"), true));
++            if (!fs::is_directory(path)) fail("dependency path is not a directory: " + path.string());
++            record["dependencies"].push_back(visit(path, dep, spec.at("version"), depth + 1));
++        }
++        if (data.contains("entrypoint")) {
++            const auto file = package_file(directory, data.at("entrypoint"), ".tly");
++            auto bytes = source(file);
++            record["entrypoint"] = {{"path", file.lexically_relative(directory).generic_string()},
++                                    {"sha256", sha256(bytes)}};
++            if (depth == 0 && snapshot_) {
++                execution_.entrypoint = file.string();
++                execution_.source = std::move(bytes);
++            }
++        }
++        const auto modules = data.value("modules", Json::object());
++        for (const auto &[module, specification] : modules.items()) {
++            if (module.size() > 128 || module.starts_with("std.") || module.starts_with("symbols."))
++                fail("reserved or oversized Tilly module name: " + module);
++            if (modules_.size() >= module_limit) fail("module count limit exceeded");
++            if (!modules_.insert(module).second) fail("duplicate Tilly module: " + module);
++            const auto file = package_file(directory, specification, ".lua");
++            auto bytes = source(file);
++            record["modules"][module] = {{"path", file.lexically_relative(directory).generic_string()},
++                                        {"sha256", sha256(bytes)}};
++            if (snapshot_) execution_.modules.push_back({module, std::move(bytes)});
++        }
++        records_[name] = std::move(record);
++        pkg.visiting = false;
++        return name;
++    }
++
++public:
++    Resolver(fs::path root, bool snapshot) : root_(std::move(root)), snapshot_(snapshot) {}
++    Json resolve() {
++        const auto name = visit(root_, {}, {}, 0);
++        return {{"lockVersion", 1}, {"project", name}, {"packages", std::move(records_)}};
++    }
++    Execution &execution() { return execution_; }
++};
++
++void atomic_write(const fs::path &file, const std::string &bytes, bool replace) {
++    if (present(file) && (!replace || !fs::is_regular_file(file) || fs::is_symlink(file)))
++        fail("refusing to overwrite " + file.string());
++    std::string temporary = (file.parent_path() / ".marble-write-XXXXXX").string();
++    const int fd = ::mkstemp(temporary.data());
++    if (fd < 0) throw std::system_error(errno, std::generic_category(), "create Marble temporary file");
++    struct Cleanup {
++        std::string &path;
++        ~Cleanup() { ::unlink(path.c_str()); }
++    } cleanup{temporary};
++    std::size_t done = 0;
++    int error = 0;
++    while (done < bytes.size()) {
++        const auto n = ::write(fd, bytes.data() + done, bytes.size() - done);
++        if (n < 0 && errno == EINTR) continue;
++        if (n <= 0) { error = n < 0 ? errno : EIO; break; }
++        done += static_cast<std::size_t>(n);
++    }
++    if (::close(fd) != 0 && !error) error = errno;
++    if (!error && (replace ? ::rename(temporary.c_str(), file.c_str()) :
++                            ::link(temporary.c_str(), file.c_str())) != 0) error = errno;
++    if (error) throw std::system_error(error, std::generic_category(), file.string());
++}
++
++void init(const fs::path &cwd, const std::string &name) {
++    static const std::regex slug("^[a-z][a-z0-9-]{0,63}$");
++    if (!std::regex_match(name, slug)) fail("package name must be lower-case (letters, digits, hyphens)");
++    if (!manifest_in(cwd).empty()) fail("a Marble manifest already exists");
++    const auto entry = cwd / "Main.tly";
++    if (!present(entry)) {
++        atomic_write(entry,
++            "G:Declare(Program, type: CLI, specs: YAML)\n{\n"
++            "  $schema: \"CLISpecs.schema.json@v1\"\n"
++            "  name: \"" + name + "\"\n};\n\nExpr:Eval{40 + 2};\n", false);
++    } else {
++        (void)package_file(cwd, "Main.tly", ".tly");
++        if (!fs::is_regular_file(entry)) fail("Main.tly is not a regular file");
++    }
++    atomic_write(cwd / "Marble.toml",
++                 "\"$schema\" = \"Marble.schema.json@v1\"\nname = \"" + name +
++                 "\"\nversion = \"0.1.0\"\nentrypoint = \"Main.tly\"\n", false);
++    std::cout << "Created Marble.toml\n";
++}
++
++int usage() {
++    std::cerr << "usage: tilly marble init NAME\n"
++                 "       tilly marble check\n"
++                 "       tilly marble install [--locked]\n"
++                 "       tilly marble run [PROCEDURE [ARG...]]\n";
++    return 2;
++}
++} // namespace
++
++int tilly_marble::command(int argc, char **argv, Execute execute) {
++    if (!argc) return usage();
++    try {
++        const std::string_view op(argv[0]);
++        const auto root = fs::canonical(fs::current_path());
++        if (op == "init" && argc == 2) { init(root, argv[1]); return 0; }
++        const bool running = op == "run";
++        const bool locked = op == "install" && argc == 2 && std::string_view(argv[1]) == "--locked";
++        if (!running && !locked && !((op == "check" || op == "install") && argc == 1))
++            return usage();
++
++        Resolver resolver(root, running);
++        const auto graph = resolver.resolve();
++        const auto lock = root / "Marble.lock";
++        if (running || locked) {
++            if (!present(lock) || fs::is_symlink(lock))
++                fail("a regular Marble.lock is required; run tilly marble install");
++            if (strict_json(read(lock, file_limit)) != graph)
++                fail("Marble.lock is stale; review the changes and run tilly marble install");
++        }
++        if (running) {
++            auto &plan = resolver.execution();
++            if (plan.entrypoint.empty()) fail("the root package has no entrypoint");
++            char tilly[] = "tilly", run[] = "run";
++            std::vector<char *> args{tilly, run, plan.entrypoint.data()};
++            for (int i = 1; i < argc; ++i) args.push_back(argv[i]);
++            args.push_back(nullptr);
++            return execute(static_cast<int>(args.size() - 1), args.data(), &plan);
++        }
++        if (op == "install" && !locked) {
++            atomic_write(lock, graph.dump(2) + '\n', true);
++            std::cout << "Wrote Marble.lock\n";
++        } else {
++            std::cout << "OK (" << graph.at("packages").size() << " packages)\n";
++        }
++        return 0;
++    } catch (const std::exception &error) {
++        std::cerr << "marble: " << error.what() << '\n';
++        return 1;
++    }
++}
+diff --git a/commissary/tilly/src/marble.hpp b/commissary/tilly/src/marble.hpp
+new file mode 100644
+index 0000000..a733d1d
+--- /dev/null
++++ b/commissary/tilly/src/marble.hpp
+@@ -0,0 +1,19 @@
++#pragma once
++
++#include <string>
++#include <vector>
++
++namespace tilly_marble {
++struct Module {
++    std::string name;
++    std::string source;
++};
++struct Execution {
++    std::string entrypoint;
++    std::string source;
++    std::vector<Module> modules;
++};
++
++using Execute = int (*)(int argc, char **argv, const Execution *snapshot);
++int command(int argc, char **argv, Execute execute);
++}
+diff --git a/commissary/tilly/src/marble_sha.c b/commissary/tilly/src/marble_sha.c
+new file mode 100644
+index 0000000..4d09347
+--- /dev/null
++++ b/commissary/tilly/src/marble_sha.c
+@@ -0,0 +1,4 @@
++/* Use the existing MuLIB kernel for portable SHA-256 lock digests. */
++#define MULIB_HASH_NO_INTRINSICS
++#define MULIB_IMPL_SHA
++#include "mulib-sha.h"
+diff --git a/commissary/tilly/tests/marble.sh b/commissary/tilly/tests/marble.sh
+new file mode 100755
+index 0000000..873574d
+--- /dev/null
++++ b/commissary/tilly/tests/marble.sh
+@@ -0,0 +1,167 @@
++#!/bin/sh
++set -eu
++case $1 in /*) tilly=$1 ;; *) tilly=$PWD/$1 ;; esac
++tmp=$(mktemp -d)
++trap 'rm -rf "$tmp"' EXIT
++mkdir "$tmp/app"
++cd "$tmp/app"
++
++reject() {
++    need=$1; shift
++    if "$@" >"$tmp/out" 2>"$tmp/err"; then
++        echo "Marble command unexpectedly succeeded: $*" >&2
++        exit 1
++    fi
++    grep -F "$need" "$tmp/err" >/dev/null || { cat "$tmp/err" >&2; exit 1; }
++}
++
++"$tilly" marble init demo
++reject 'a Marble manifest already exists' "$tilly" marble init demo
++"$tilly" marble check
++test ! -e Marble.lock
++reject 'a regular Marble.lock is required' "$tilly" marble run
++"$tilly" marble install
++"$tilly" marble run >"$tmp/out"
++grep -xF 42 "$tmp/out"
++
++mkdir -p deps/math deps/core
++cat >>Marble.toml <<'TOML'
++
++authors = ["First Author", "Second Author"]
++[dependencies.math]
++path = "deps/math"
++version = "1.2.0"
++TOML
++cat >deps/math/Marble.yaml <<'YAML'
++$schema: Marble.schema.json@v1
++name: math
++version: "1.2.0"
++modules:
++  pkg.math: Maths.lua
++dependencies:
++  core:
++    path: ../core
++    version: "2.0.0"
++YAML
++cat >deps/core/Marble.json <<'JSON'
++{
++  "$schema": "Marble.schema.json@v1",
++  "name": "core",
++  "version": "2.0.0",
++  "modules": {"pkg.core": "Core.lua"}
++}
++JSON
++cat >deps/math/Maths.lua <<'LUA'
++return {
++  forms = { Number = true },
++  lower = function(f)
++    return function() return 20 end
++  end
++}
++LUA
++cat >deps/core/Core.lua <<'LUA'
++return {
++  forms = { Number = true },
++  lower = function(f)
++    return function() return 22 end
++  end
++}
++LUA
++cat >Main.tly <<'TILLY'
++G:Declare(Program, type: CLI, specs: YAML)
++{
++  $schema: "CLISpecs.schema.json@v1"
++  name: "Marble integration test"
++};
++G:Import(Math){pkg.math};
++G:Import(Core){pkg.core};
++Math:Number{};
++Core:Number{};
++TILLY
++reject 'Marble.lock is stale' "$tilly" marble install --locked
++"$tilly" marble check >"$tmp/out"
++grep -xF 'OK (3 packages)' "$tmp/out"
++"$tilly" marble install
++cp Marble.lock "$tmp/locked"
++"$tilly" marble install --locked
++"$tilly" marble install
++cmp Marble.lock "$tmp/locked"
++"$tilly" marble run >"$tmp/out"
++printf '%s\n' 20 22 >"$tmp/want"
++cmp "$tmp/out" "$tmp/want"
++
++# Switching serialization formats without changing the normalized manifest
++# does not invalidate the lock.
++mv deps/core/Marble.json "$tmp/core.json"
++cat >deps/core/Marble.yml <<'YAML'
++name: core
++version: "2.0.0"
++$schema: Marble.schema.json@v1
++modules:
++  pkg.core: Core.lua
++YAML
++"$tilly" marble install --locked
++cp "$tmp/core.json" deps/core/Marble.json
++reject 'multiple Marble manifests' "$tilly" marble check
++rm deps/core/Marble.yml
++
++cp deps/core/Core.lua "$tmp/core.lua"
++printf '\n-- changed after locking\n' >>deps/core/Core.lua
++reject 'Marble.lock is stale' "$tilly" marble run
++mv "$tmp/core.lua" deps/core/Core.lua
++cp Main.tly "$tmp/entrypoint.tly"
++printf '\n-- changed after locking\n' >>Main.tly
++reject 'Marble.lock is stale' "$tilly" marble run
++mv "$tmp/entrypoint.tly" Main.tly
++cp deps/math/Marble.yaml "$tmp/math.yaml"
++sed 's/version: "2.0.0"/version: "2.0.1"/' "$tmp/math.yaml" >deps/math/Marble.yaml
++reject 'expected version 2.0.1, got 2.0.0' "$tilly" marble check
++cp "$tmp/math.yaml" deps/math/Marble.yaml
++sed 's/pkg.math/pkg.core/' "$tmp/math.yaml" >deps/math/Marble.yaml
++reject 'duplicate Tilly module: pkg.core' "$tilly" marble check
++cp "$tmp/math.yaml" deps/math/Marble.yaml
++
++cat >deps/core/Marble.json <<'JSON'
++{
++  "$schema": "Marble.schema.json@v1",
++  "name": "core",
++  "version": "2.0.0",
++  "dependencies": {"demo": {"path": "../..", "version": "0.1.0"}}
++}
++JSON
++reject 'dependency cycle through demo' "$tilly" marble check
++printf '%s\n' '{"$schema":"Marble.schema.json@v1","name":"core","name":"core","version":"2.0.0"}' >deps/core/Marble.json
++reject 'duplicate JSON key: name' "$tilly" marble check
++printf '%s\n' '{"$schema":"Marble.schema.json@v2","name":"core","version":"2.0.0"}' >deps/core/Marble.json
++reject 'Marble manifest' "$tilly" marble check
++printf '%s\n' '{"$schema":"Marble.schema.json@v1","name":"core","version":"2.0.0","unexpected":true}' >deps/core/Marble.json
++reject 'Marble manifest' "$tilly" marble check
++rm deps/core/Marble.json
++cat >deps/core/Marble.toml <<'TOML'
++"$schema" = "Marble.schema.json@v1"
++name = "core\u0000hidden"
++version = "2.0.0"
++TOML
++reject 'TOML Unicode NUL is not allowed' "$tilly" marble check
++awk 'BEGIN { printf "a = "; for (i=0; i<70; i++) printf "["; printf "0"; for (i=0; i<70; i++) printf "]"; print "" }' >deps/core/Marble.toml
++reject 'TOML nesting limit exceeded' "$tilly" marble check
++rm deps/core/Marble.toml
++cp "$tmp/core.json" deps/core/Marble.json
++
++mv deps/core/Core.lua "$tmp/escape.lua"
++ln -s "$tmp/escape.lua" deps/core/Core.lua
++reject 'package file escapes its directory' "$tilly" marble check
++rm deps/core/Core.lua
++mv "$tmp/escape.lua" deps/core/Core.lua
++rm Marble.lock
++printf '%s\n' untouched >"$tmp/outside"
++ln -s "$tmp/outside" Marble.lock
++reject 'refusing to overwrite' "$tilly" marble install
++grep -xF untouched "$tmp/outside"
++rm Marble.lock
++
++# Installation describes and hashes a module but never evaluates it.
++printf '%s\n' 'error("module executed")' >deps/core/Core.lua
++"$tilly" marble install
++"$tilly" marble check
++reject 'module executed' "$tilly" marble run

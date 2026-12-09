@@ -1,0 +1,16 @@
+(library control
+  (requires base)
+  (export cond2 cond3 choose-zero guard-zero first-nonzero if-zero
+          if-nonzero)
+  (form (cond2 c1 v1 c2 v2 fallback)
+    (if c1 v1 (if c2 v2 fallback)))
+  (form (cond3 c1 v1 c2 v2 c3 v3 fallback)
+    (if c1 v1 (if c2 v2 (if c3 v3 fallback))))
+  (form (choose-zero x zero nonzero)
+    (if (eq x 0) zero nonzero))
+  (form (guard-zero x fallback)
+    (if (eq x 0) fallback x))
+  (form (first-nonzero a b)
+    (if (eq a 0) b a))
+  (form (if-zero x yes no) (if (eq x 0) yes no))
+  (form (if-nonzero x yes no) (if (eq x 0) no yes)))

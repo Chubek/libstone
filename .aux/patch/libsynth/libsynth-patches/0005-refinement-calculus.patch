@@ -1,0 +1,136 @@
+From 0a7815b6b0ce117ba6756f70f6de327950ff35a5 Mon Sep 17 00:00:00 2001
+From: Jeeves <noreply@openai.com>
+Date: Tue, 8 Dec 2026 23:43:31 +0200
+Subject: [PATCH 05/14] Firestone LibSynth: implement finite-domain refinement
+ checking
+
+---
+ firestone/libsynth/RefinementCalc.hpp   | 92 +++++++++++++++++++++++++
+ firestone/libsynth/tests/refinement.cpp | 18 +++++
+ 2 files changed, 110 insertions(+)
+ create mode 100644 firestone/libsynth/tests/refinement.cpp
+
+diff --git a/firestone/libsynth/RefinementCalc.hpp b/firestone/libsynth/RefinementCalc.hpp
+index e69de29bb..b9e89a915 100644
+--- a/firestone/libsynth/RefinementCalc.hpp
++++ b/firestone/libsynth/RefinementCalc.hpp
+@@ -0,0 +1,92 @@
++#ifndef FIRESTONE_LIBSYNTH_REFINEMENT_CALC_HPP
++#define FIRESTONE_LIBSYNTH_REFINEMENT_CALC_HPP
++#include "Common.hpp"
++
++namespace libstone::firestone::synth {
++
++struct Contract {
++    Signature inputs;
++    Sort output;
++    Term requires_term; // Boolean over inputs only; null means true.
++    Term ensures_term;  // Boolean with result appended to inputs; null means true.
++};
++using FiniteDomain = std::vector<std::vector<Value>>;
++enum class Violation { None, UndefinedPrecondition, UndefinedResult, UndefinedPostcondition, FalsePostcondition };
++enum class Verification { Valid, Counterexample, Unknown };
++struct VerificationResult {
++    Verification status;
++    Violation reason = Violation::None;
++    std::size_t checked = 0; // Cartesian tuples visited, including precondition-false rows.
++    std::size_t applicable = 0;
++    std::optional<Inputs> witness;
++};
++
++inline Signature validate_contract(const Contract& c) {
++    if (c.inputs.size() > 128 || !valid_sort(c.output) ||
++        !std::all_of(c.inputs.begin(), c.inputs.end(), valid_sort))
++        throw std::invalid_argument("invalid contract signature");
++    auto post = c.inputs;
++    post.push_back(c.output);
++    if ((c.requires_term && (c.requires_term->sort() != Sort::Bool ||
++                             !well_typed(c.requires_term, c.inputs))) ||
++        (c.ensures_term && (c.ensures_term->sort() != Sort::Bool ||
++                            !well_typed(c.ensures_term, post))))
++        throw std::invalid_argument("invalid refinement predicate");
++    return post;
++}
++
++inline void validate_domain(std::span<const Sort> sig, const FiniteDomain& domain) {
++    if (domain.size() != sig.size()) throw std::invalid_argument("domain arity mismatch");
++    for (std::size_t i = 0; i < sig.size(); ++i)
++        for (auto v : domain[i])
++            if (sort_of(v) != sig[i]) throw std::invalid_argument("invalid domain element");
++}
++
++// Exhaustive over domain only. Empty coordinate => zero tuples; zero coordinates
++// => one empty tuple. Unknown means the supplied tuple limit did not suffice.
++inline VerificationResult verify_refinement(const Contract& c, const Term& t,
++                                             const FiniteDomain& domain,
++                                             std::size_t max_rows = 100000) {
++    (void)validate_contract(c);
++    validate_domain(c.inputs, domain);
++    if (!t || t->sort() != c.output || !well_typed(t, c.inputs))
++        throw std::invalid_argument("invalid contract candidate");
++    VerificationResult r{Verification::Valid, Violation::None, 0, 0, std::nullopt};
++    for (const auto& coordinate : domain) if (coordinate.empty()) return r;
++    Inputs in;
++    auto fail = [&](Verification status, Violation reason) {
++        r.status = status; r.reason = reason; r.witness = in; return false;
++    };
++    auto walk = [&](auto&& visit, std::size_t i) -> bool {
++        if (i < domain.size()) {
++            for (const auto& v : domain[i]) {
++                in.push_back(v);
++                const auto ok = visit(visit, i + 1);
++                in.pop_back();
++                if (!ok) return false;
++            }
++            return true;
++        }
++        if (r.checked == max_rows) { r.status = Verification::Unknown; return false; }
++        ++r.checked;
++        const auto pre = c.requires_term ? evaluate(c.requires_term, in) : Value{true};
++        if (!pre) return fail(Verification::Unknown, Violation::UndefinedPrecondition);
++        if (!std::get<bool>(*pre)) return true;
++        ++r.applicable;
++        auto value = evaluate(t, in);
++        if (!value) return fail(Verification::Counterexample, Violation::UndefinedResult);
++        if (!c.ensures_term) return true;
++        in.push_back(*value);
++        auto post = evaluate(c.ensures_term, in);
++        in.pop_back();
++        if (!post) return fail(Verification::Unknown, Violation::UndefinedPostcondition);
++        if (!std::get<bool>(*post))
++            return fail(Verification::Counterexample, Violation::FalsePostcondition);
++        return true;
++    };
++    walk(walk, 0);
++    return r;
++}
++
++} // namespace libstone::firestone::synth
++#endif
+diff --git a/firestone/libsynth/tests/refinement.cpp b/firestone/libsynth/tests/refinement.cpp
+new file mode 100644
+index 000000000..2f9348121
+--- /dev/null
++++ b/firestone/libsynth/tests/refinement.cpp
+@@ -0,0 +1,18 @@
++#include "RefinementCalc.hpp"
++using namespace libstone::firestone::synth;
++int main() {
++    auto x = Expr::input(0, Sort::Int), y = Expr::input(1, Sort::Int);
++    auto one = Expr::literal(std::int64_t{1});
++    auto inc = Expr::apply(Op::Add, {x, one});
++    Contract c{{Sort::Int}, Sort::Int, {}, Expr::apply(Op::Eq, {y, inc})};
++    FiniteDomain domain{{std::int64_t{-1}, std::int64_t{0}, std::int64_t{5}}};
++    auto good = verify_refinement(c, inc, domain);
++    if (good.status != Verification::Valid || good.applicable != 3) return 1;
++    auto bad = verify_refinement(c, x, domain);
++    if (bad.status != Verification::Counterexample || !bad.witness ||
++        bad.reason != Violation::FalsePostcondition || bad.checked != 1) return 2;
++    if (verify_refinement(c, inc, domain, 2).status != Verification::Unknown) return 3;
++    c.requires_term = Expr::literal(false);
++    if (verify_refinement(c, x, domain).applicable) return 4;
++    return verify_refinement({{}, Sort::Int, {}, {}}, one, {}).checked == 1 ? 0 : 5;
++}
+-- 
+2.56.1
+

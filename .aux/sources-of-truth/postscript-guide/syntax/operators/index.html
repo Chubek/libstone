@@ -1,0 +1,2010 @@
+
+
+<!DOCTYPE html>
+
+<html lang="en-US">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=Edge">
+
+  <link rel="stylesheet" href="../../assets/css/just-the-docs-default.css">
+
+  <link rel="stylesheet" href="../../assets/css/just-the-docs-head-nav.css" id="jtd-head-nav-stylesheet">
+
+  <style id="jtd-nav-activation">
+  
+
+    .site-nav > ul.nav-list:first-child > li > a,
+    
+    .site-nav > ul.nav-list:first-child > li > ul > li:not(:nth-child(3)) > a,
+    .site-nav > ul.nav-list:first-child > li > ul > li > ul > li a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:not(:first-child) a,
+    .site-nav li.external a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:first-child > li:nth-child(3) > ul > li:nth-child(3) > a {
+      font-weight: 600;
+      text-decoration: none;
+    }.site-nav > ul.nav-list:first-child > li:nth-child(3) > button svg,
+    .site-nav > ul.nav-list:first-child > li:nth-child(3) > ul > li:nth-child(3) > button svg {
+      transform: rotate(-90deg);
+    }.site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(3) > ul.nav-list,
+    .site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(3) > ul.nav-list > li.nav-list-item:nth-child(3) > ul.nav-list {
+      display: block;
+    }
+  </style>
+
+  
+
+  
+    <script src="../../assets/js/vendor/lunr.min.js"></script>
+  
+
+  <script src="../../assets/js/just-the-docs.js"></script>
+
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  
+
+
+
+  <!-- Begin Jekyll SEO tag v2.9.1 -->
+<title>Operators | Claricle PostScript Language Guide</title>
+<meta name="generator" content="Jekyll v4.4.1" />
+<meta property="og:title" content="Operators" />
+<meta property="og:locale" content="en_US" />
+<meta name="description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<meta name="twitter:description" property="og:description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<link rel="canonical" href="index.html" />
+<meta property="og:url" content="https://www.claricle.org/postscript-guide/syntax/operators/" />
+<meta property="og:site_name" content="Claricle PostScript Language Guide" />
+<meta property="og:type" content="website" />
+<meta name="twitter:card" content="summary" />
+<meta name="twitter:title" content="Operators" />
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebPage","description":"Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples","headline":"Operators","publisher":{"@type":"Organization","logo":{"@type":"ImageObject","url":"https://www.claricle.org/postscript-guide/assets/images/logo.svg"}},"url":"https://www.claricle.org/postscript-guide/syntax/operators/"}</script>
+<!-- End Jekyll SEO tag -->
+
+
+  <!-- Favicon links for better browser support -->
+<link rel="icon" type="image/png" sizes="32x32" href="../../assets/images/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="../../assets/images/favicon-16x16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="../../assets/images/apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="../../assets/images/logo.svg">
+
+</head>
+
+<body>
+  <a class="skip-to-main" href="index.html#main-content">Skip to main content</a>
+  <svg xmlns="http://www.w3.org/2000/svg" class="d-none">
+  <symbol id="svg-link" viewBox="0 0 24 24">
+  <title>Link</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-link">
+    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+  </svg>
+</symbol>
+
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+  <title>Menu</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-menu">
+    <line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line>
+  </svg>
+</symbol>
+
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+  <title>Expand</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-chevron-right">
+    <polyline points="9 18 15 12 9 6"></polyline>
+  </svg>
+</symbol>
+
+  <!-- Feather. MIT License: https://github.com/feathericons/feather/blob/master/LICENSE -->
+<symbol id="svg-external-link" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-external-link">
+  <title id="svg-external-link-title">(external link)</title>
+  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line>
+</symbol>
+
+  
+    <symbol id="svg-doc" viewBox="0 0 24 24">
+  <title>Document</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-file">
+    <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline>
+  </svg>
+</symbol>
+
+    <symbol id="svg-search" viewBox="0 0 24 24">
+  <title>Search</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-search">
+    <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+  </svg>
+</symbol>
+
+  
+  
+    <!-- Bootstrap Icons. MIT License: https://github.com/twbs/icons/blob/main/LICENSE.md -->
+<symbol id="svg-copy" viewBox="0 0 16 16">
+  <title>Copy</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard" viewBox="0 0 16 16">
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1h1a1 1 0 0 1 1 1V14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1h1v-1z"/>
+    <path d="M9.5 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3zm-3-1A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3z"/>
+  </svg>
+</symbol>
+<symbol id="svg-copied" viewBox="0 0 16 16">
+  <title>Copied</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard-check-fill" viewBox="0 0 16 16">
+    <path d="M6.5 0A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3Zm3 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3Z"/>
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1A2.5 2.5 0 0 1 9.5 5h-3A2.5 2.5 0 0 1 4 2.5v-1Zm6.854 7.354-3 3a.5.5 0 0 1-.708 0l-1.5-1.5a.5.5 0 0 1 .708-.708L7.5 10.793l2.646-2.647a.5.5 0 0 1 .708.708Z"/>
+  </svg>
+</symbol>
+
+  
+</svg>
+
+  
+    <header class="side-bar">
+  <div class="site-header">
+    <a href="../../index.html" class="site-title lh-tight">
+  <div class="site-logo" role="img" aria-label="Claricle PostScript Language Guide"></div>
+
+</a>
+    <button id="menu-button" class="site-button btn-reset" aria-label="Menu" aria-expanded="false">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-menu"></use></svg>
+    </button>
+  </div>
+
+  <nav aria-label="Main" id="site-nav" class="site-nav">
+  
+  
+    <ul class="nav-list"><li class="nav-list-item"><a href="../../index.html" class="nav-list-link">Home</a></li><li class="nav-list-item"><a href="../../introduction/index.html" class="nav-list-link">Introduction</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Language Syntax submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../index.html" class="nav-list-link">Language Syntax</a><ul class="nav-list"><li class="nav-list-item"><a href="../objects/index.html" class="nav-list-link">Objects</a></li><li class="nav-list-item"><a href="../tokens/index.html" class="nav-list-link">Tokens</a></li><li class="nav-list-item"><a href="index.html" class="nav-list-link">Operators</a></li><li class="nav-list-item"><a href="../procedures/index.html" class="nav-list-link">Procedures</a></li><li class="nav-list-item"><a href="../arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../dictionaries/index.html" class="nav-list-link">Dictionaries</a></li><li class="nav-list-item"><a href="../strings/index.html" class="nav-list-link">Strings</a></li><li class="nav-list-item"><a href="../data-types/index.html" class="nav-list-link">Data Types</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="PostScript Levels submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../levels/index.html" class="nav-list-link">PostScript Levels</a><ul class="nav-list"><li class="nav-list-item"><a href="../../levels/level-1/index.html" class="nav-list-link">PostScript Level 1</a></li><li class="nav-list-item"><a href="../../levels/level-2/index.html" class="nav-list-link">PostScript Level 2</a></li><li class="nav-list-item"><a href="../../levels/level-3/index.html" class="nav-list-link">PostScript Level 3</a></li><li class="nav-list-item"><a href="../../levels/comparison/index.html" class="nav-list-link">Version Comparison</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Usage Guides submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../usage/index.html" class="nav-list-link">Usage Guides</a><ul class="nav-list"><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Basic Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../usage/basic/index.html" class="nav-list-link">Basic Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../../usage/basic/stack-operations/index.html" class="nav-list-link">Stack Operations</a></li><li class="nav-list-item"><a href="../../usage/basic/coordinate-systems/index.html" class="nav-list-link">Coordinate Systems</a></li><li class="nav-list-item"><a href="../../usage/basic/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../usage/basic/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../usage/basic/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../usage/basic/arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../../usage/basic/composite-objects/index.html" class="nav-list-link">Composite Objects</a></li><li class="nav-list-item"><a href="../../usage/basic/procedures/index.html" class="nav-list-link">Procedures</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Advanced Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../usage/advanced/index.html" class="nav-list-link">Advanced Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../../usage/advanced/fonts-text/index.html" class="nav-list-link">Fonts and Text</a></li><li class="nav-list-item"><a href="../../usage/advanced/color-spaces/index.html" class="nav-list-link">Color Spaces</a></li><li class="nav-list-item"><a href="../../usage/advanced/patterns/index.html" class="nav-list-link">Patterns</a></li><li class="nav-list-item"><a href="../../usage/advanced/forms/index.html" class="nav-list-link">Forms</a></li><li class="nav-list-item"><a href="../../usage/advanced/images/index.html" class="nav-list-link">Images</a></li><li class="nav-list-item"><a href="../../usage/advanced/device-control/index.html" class="nav-list-link">Device Control</a></li><li class="nav-list-item"><a href="../../usage/advanced/file-operations/index.html" class="nav-list-link">File Operations</a></li><li class="nav-list-item"><a href="../../usage/advanced/error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../../usage/advanced/resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><a href="../../usage/debugging/index.html" class="nav-list-link">Debugging</a></li><li class="nav-list-item"><a href="../../usage/error-handling/index.html" class="nav-list-link">Error Handling</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Commands submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../commands/index.html" class="nav-list-link">Commands</a><ul class="nav-list"><li class="nav-list-item"><a href="../../commands/stack-manipulation/index.html" class="nav-list-link">Stack Manipulation</a></li><li class="nav-list-item"><a href="../../commands/arithmetic-math/index.html" class="nav-list-link">Arithmetic and Math</a></li><li class="nav-list-item"><a href="../../commands/array-string/index.html" class="nav-list-link">Array and String Operations</a></li><li class="nav-list-item"><a href="../../commands/dictionary/index.html" class="nav-list-link">Dictionary Operations</a></li><li class="nav-list-item"><a href="../../commands/relational-boolean/index.html" class="nav-list-link">Relational and Boolean</a></li><li class="nav-list-item"><a href="../../commands/control-flow/index.html" class="nav-list-link">Control Flow</a></li><li class="nav-list-item"><a href="../../commands/vm/index.html" class="nav-list-link">Virtual Memory</a></li><li class="nav-list-item"><a href="../../commands/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../commands/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../commands/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../commands/font-text/index.html" class="nav-list-link">Font and Text</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Command Reference submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../commands/references/index.html" class="nav-list-link">Command Reference</a><ul class="nav-list"><li class="nav-list-item"><a href="../../commands/references/add/index.html" class="nav-list-link">add</a></li><li class="nav-list-item"><a href="../../commands/references/array/index.html" class="nav-list-link">array</a></li><li class="nav-list-item"><a href="../../commands/references/dict/index.html" class="nav-list-link">dict</a></li><li class="nav-list-item"><a href="../../commands/references/eq/index.html" class="nav-list-link">eq</a></li><li class="nav-list-item"><a href="../../commands/references/fill/index.html" class="nav-list-link">fill</a></li><li class="nav-list-item"><a href="../../commands/references/findfont/index.html" class="nav-list-link">findfont</a></li><li class="nav-list-item"><a href="../../commands/references/gsave/index.html" class="nav-list-link">gsave</a></li><li class="nav-list-item"><a href="../../commands/references/if/index.html" class="nav-list-link">if</a></li><li class="nav-list-item"><a href="../../commands/references/moveto/index.html" class="nav-list-link">moveto</a></li><li class="nav-list-item"><a href="../../commands/references/pop/index.html" class="nav-list-link">pop</a></li><li class="nav-list-item"><a href="../../commands/references/showpage/index.html" class="nav-list-link">showpage</a></li><li class="nav-list-item"><a href="../../commands/references/translate/index.html" class="nav-list-link">translate</a></li><li class="nav-list-item"><a href="../../commands/references/begin/index.html" class="nav-list-link">begin</a></li><li class="nav-list-item"><a href="../../commands/references/brackets/index.html" class="nav-list-link">`[` ... `]` (Array Brackets)</a></li><li class="nav-list-item"><a href="../../commands/references/copypage/index.html" class="nav-list-link">copypage</a></li><li class="nav-list-item"><a href="../../commands/references/eofill/index.html" class="nav-list-link">eofill</a></li><li class="nav-list-item"><a href="../../commands/references/exch/index.html" class="nav-list-link">exch</a></li><li class="nav-list-item"><a href="../../commands/references/grestore/index.html" class="nav-list-link">grestore</a></li><li class="nav-list-item"><a href="../../commands/references/ifelse/index.html" class="nav-list-link">ifelse</a></li><li class="nav-list-item"><a href="../../commands/references/ne/index.html" class="nav-list-link">ne</a></li><li class="nav-list-item"><a href="../../commands/references/rmoveto/index.html" class="nav-list-link">rmoveto</a></li><li class="nav-list-item"><a href="../../commands/references/scale/index.html" class="nav-list-link">scale</a></li><li class="nav-list-item"><a href="../../commands/references/scalefont/index.html" class="nav-list-link">scalefont</a></li><li class="nav-list-item"><a href="../../commands/references/sethsbcolor/index.html" class="nav-list-link">sethsbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/sub/index.html" class="nav-list-link">sub</a></li><li class="nav-list-item"><a href="../../commands/references/dup/index.html" class="nav-list-link">dup</a></li><li class="nav-list-item"><a href="../../commands/references/end/index.html" class="nav-list-link">end</a></li><li class="nav-list-item"><a href="../../commands/references/for/index.html" class="nav-list-link">for</a></li><li class="nav-list-item"><a href="../../commands/references/ge/index.html" class="nav-list-link">ge</a></li><li class="nav-list-item"><a href="../../commands/references/lineto/index.html" class="nav-list-link">lineto</a></li><li class="nav-list-item"><a href="../../commands/references/makefont/index.html" class="nav-list-link">makefont</a></li><li class="nav-list-item"><a href="../../commands/references/mul/index.html" class="nav-list-link">mul</a></li><li class="nav-list-item"><a href="../../commands/references/nulldevice/index.html" class="nav-list-link">nulldevice</a></li><li class="nav-list-item"><a href="../../commands/references/rotate/index.html" class="nav-list-link">rotate</a></li><li class="nav-list-item"><a href="../../commands/references/setgray/index.html" class="nav-list-link">setgray</a></li><li class="nav-list-item"><a href="../../commands/references/ufill/index.html" class="nav-list-link">ufill</a></li><li class="nav-list-item"><a href="../../commands/references/aload/index.html" class="nav-list-link">aload</a></li><li class="nav-list-item"><a href="../../commands/references/concat/index.html" class="nav-list-link">concat</a></li><li class="nav-list-item"><a href="../../commands/references/copy/index.html" class="nav-list-link">copy</a></li><li class="nav-list-item"><a href="../../commands/references/def/index.html" class="nav-list-link">def</a></li><li class="nav-list-item"><a href="../../commands/references/div/index.html" class="nav-list-link">div</a></li><li class="nav-list-item"><a href="../../commands/references/gt/index.html" class="nav-list-link">gt</a></li><li class="nav-list-item"><a href="../../commands/references/repeat/index.html" class="nav-list-link">repeat</a></li><li class="nav-list-item"><a href="../../commands/references/rlineto/index.html" class="nav-list-link">rlineto</a></li><li class="nav-list-item"><a href="../../commands/references/setfont/index.html" class="nav-list-link">setfont</a></li><li class="nav-list-item"><a href="../../commands/references/setlinewidth/index.html" class="nav-list-link">setlinewidth</a></li><li class="nav-list-item"><a href="../../commands/references/ueofill/index.html" class="nav-list-link">ueofill</a></li><li class="nav-list-item"><a href="../../commands/references/astore/index.html" class="nav-list-link">astore</a></li><li class="nav-list-item"><a href="../../commands/references/currentfont/index.html" class="nav-list-link">currentfont</a></li><li class="nav-list-item"><a href="../../commands/references/curveto/index.html" class="nav-list-link">curveto</a></li><li class="nav-list-item"><a href="../../commands/references/idiv/index.html" class="nav-list-link">idiv</a></li><li class="nav-list-item"><a href="../../commands/references/le/index.html" class="nav-list-link">le</a></li><li class="nav-list-item"><a href="../../commands/references/load/index.html" class="nav-list-link">load</a></li><li class="nav-list-item"><a href="../../commands/references/loop/index.html" class="nav-list-link">loop</a></li><li class="nav-list-item"><a href="../../commands/references/matrix/index.html" class="nav-list-link">matrix</a></li><li class="nav-list-item"><a href="../../commands/references/psindex/index.html" class="nav-list-link">index</a></li><li class="nav-list-item"><a href="../../commands/references/setrgbcolor/index.html" class="nav-list-link">setrgbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/stroke/index.html" class="nav-list-link">stroke</a></li><li class="nav-list-item"><a href="../../commands/references/definefont/index.html" class="nav-list-link">definefont</a></li><li class="nav-list-item"><a href="../../commands/references/exit/index.html" class="nav-list-link">exit</a></li><li class="nav-list-item"><a href="../../commands/references/get/index.html" class="nav-list-link">get</a></li><li class="nav-list-item"><a href="../../commands/references/identmatrix/index.html" class="nav-list-link">identmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/lt/index.html" class="nav-list-link">lt</a></li><li class="nav-list-item"><a href="../../commands/references/mod/index.html" class="nav-list-link">mod</a></li><li class="nav-list-item"><a href="../../commands/references/rcurveto/index.html" class="nav-list-link">rcurveto</a></li><li class="nav-list-item"><a href="../../commands/references/roll/index.html" class="nav-list-link">roll</a></li><li class="nav-list-item"><a href="../../commands/references/setlinecap/index.html" class="nav-list-link">setlinecap</a></li><li class="nav-list-item"><a href="../../commands/references/store/index.html" class="nav-list-link">store</a></li><li class="nav-list-item"><a href="../../commands/references/strokepath/index.html" class="nav-list-link">strokepath</a></li><li class="nav-list-item"><a href="../../commands/references/abs/index.html" class="nav-list-link">abs</a></li><li class="nav-list-item"><a href="../../commands/references/and/index.html" class="nav-list-link">and</a></li><li class="nav-list-item"><a href="../../commands/references/arc/index.html" class="nav-list-link">arc</a></li><li class="nav-list-item"><a href="../../commands/references/count/index.html" class="nav-list-link">count</a></li><li class="nav-list-item"><a href="../../commands/references/defaultmatrix/index.html" class="nav-list-link">defaultmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/known/index.html" class="nav-list-link">known</a></li><li class="nav-list-item"><a href="../../commands/references/put/index.html" class="nav-list-link">put</a></li><li class="nav-list-item"><a href="../../commands/references/setlinejoin/index.html" class="nav-list-link">setlinejoin</a></li><li class="nav-list-item"><a href="../../commands/references/stop/index.html" class="nav-list-link">stop</a></li><li class="nav-list-item"><a href="../../commands/references/undefinefont/index.html" class="nav-list-link">undefinefont</a></li><li class="nav-list-item"><a href="../../commands/references/ustroke/index.html" class="nav-list-link">ustroke</a></li><li class="nav-list-item"><a href="../../commands/references/arcn/index.html" class="nav-list-link">arcn</a></li><li class="nav-list-item"><a href="../../commands/references/clear/index.html" class="nav-list-link">clear</a></li><li class="nav-list-item"><a href="../../commands/references/currentmatrix/index.html" class="nav-list-link">currentmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/length/index.html" class="nav-list-link">length</a></li><li class="nav-list-item"><a href="../../commands/references/neg/index.html" class="nav-list-link">neg</a></li><li class="nav-list-item"><a href="../../commands/references/or/index.html" class="nav-list-link">or</a></li><li class="nav-list-item"><a href="../../commands/references/setcmykcolor/index.html" class="nav-list-link">setcmykcolor</a></li><li class="nav-list-item"><a href="../../commands/references/show/index.html" class="nav-list-link">show</a></li><li class="nav-list-item"><a href="../../commands/references/stopped/index.html" class="nav-list-link">stopped</a></li><li class="nav-list-item"><a href="../../commands/references/ustrokepath/index.html" class="nav-list-link">ustrokepath</a></li><li class="nav-list-item"><a href="../../commands/references/where/index.html" class="nav-list-link">where</a></li><li class="nav-list-item"><a href="../../commands/references/arct/index.html" class="nav-list-link">arct</a></li><li class="nav-list-item"><a href="../../commands/references/ashow/index.html" class="nav-list-link">ashow</a></li><li class="nav-list-item"><a href="../../commands/references/ceiling/index.html" class="nav-list-link">ceiling</a></li><li class="nav-list-item"><a href="../../commands/references/clip/index.html" class="nav-list-link">clip</a></li><li class="nav-list-item"><a href="../../commands/references/getinterval/index.html" class="nav-list-link">getinterval</a></li><li class="nav-list-item"><a href="../../commands/references/grestoreall/index.html" class="nav-list-link">grestoreall</a></li><li class="nav-list-item"><a href="../../commands/references/mark/index.html" class="nav-list-link">mark</a></li><li class="nav-list-item"><a href="../../commands/references/quit/index.html" class="nav-list-link">quit</a></li><li class="nav-list-item"><a href="../../commands/references/setmatrix/index.html" class="nav-list-link">setmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/undef/index.html" class="nav-list-link">undef</a></li><li class="nav-list-item"><a href="../../commands/references/xor/index.html" class="nav-list-link">xor</a></li><li class="nav-list-item"><a href="../../commands/references/arcto/index.html" class="nav-list-link">arcto</a></li><li class="nav-list-item"><a href="../../commands/references/cleartomark/index.html" class="nav-list-link">cleartomark</a></li><li class="nav-list-item"><a href="../../commands/references/currentdict/index.html" class="nav-list-link">currentdict</a></li><li class="nav-list-item"><a href="../../commands/references/eoclip/index.html" class="nav-list-link">eoclip</a></li><li class="nav-list-item"><a href="../../commands/references/exec/index.html" class="nav-list-link">exec</a></li><li class="nav-list-item"><a href="../../commands/references/floor/index.html" class="nav-list-link">floor</a></li><li class="nav-list-item"><a href="../../commands/references/gstate/index.html" class="nav-list-link">gstate</a></li><li class="nav-list-item"><a href="../../commands/references/initmatrix/index.html" class="nav-list-link">initmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/not/index.html" class="nav-list-link">not</a></li><li class="nav-list-item"><a href="../../commands/references/putinterval/index.html" class="nav-list-link">putinterval</a></li><li class="nav-list-item"><a href="../../commands/references/widthshow/index.html" class="nav-list-link">widthshow</a></li><li class="nav-list-item"><a href="../../commands/references/awidthshow/index.html" class="nav-list-link">awidthshow</a></li><li class="nav-list-item"><a href="../../commands/references/clippath/index.html" class="nav-list-link">clippath</a></li><li class="nav-list-item"><a href="../../commands/references/closepath/index.html" class="nav-list-link">closepath</a></li><li class="nav-list-item"><a href="../../commands/references/concatmatrix/index.html" class="nav-list-link">concatmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/countdictstack/index.html" class="nav-list-link">countdictstack</a></li><li class="nav-list-item"><a href="../../commands/references/counttomark/index.html" class="nav-list-link">counttomark</a></li><li class="nav-list-item"><a href="../../commands/references/forall/index.html" class="nav-list-link">forall</a></li><li class="nav-list-item"><a href="../../commands/references/round/index.html" class="nav-list-link">round</a></li><li class="nav-list-item"><a href="../../commands/references/setgstate/index.html" class="nav-list-link">setgstate</a></li><li class="nav-list-item"><a href="../../commands/references/true/index.html" class="nav-list-link">true</a></li><li class="nav-list-item"><a href="../../commands/references/currentgstate/index.html" class="nav-list-link">currentgstate</a></li><li class="nav-list-item"><a href="../../commands/references/dictstack/index.html" class="nav-list-link">dictstack</a></li><li class="nav-list-item"><a href="../../commands/references/false/index.html" class="nav-list-link">false</a></li><li class="nav-list-item"><a href="../../commands/references/invertmatrix/index.html" class="nav-list-link">invertmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/kshow/index.html" class="nav-list-link">kshow</a></li><li class="nav-list-item"><a href="../../commands/references/newpath/index.html" class="nav-list-link">newpath</a></li><li class="nav-list-item"><a href="../../commands/references/packedarray/index.html" class="nav-list-link">packedarray</a></li><li class="nav-list-item"><a href="../../commands/references/rectfill/index.html" class="nav-list-link">rectfill</a></li><li class="nav-list-item"><a href="../../commands/references/truncate/index.html" class="nav-list-link">truncate</a></li><li class="nav-list-item"><a href="../../commands/references/cshow/index.html" class="nav-list-link">cshow</a></li><li class="nav-list-item"><a href="../../commands/references/currentpoint/index.html" class="nav-list-link">currentpoint</a></li><li class="nav-list-item"><a href="../../commands/references/maxlength/index.html" class="nav-list-link">maxlength</a></li><li class="nav-list-item"><a href="../../commands/references/rectstroke/index.html" class="nav-list-link">rectstroke</a></li><li class="nav-list-item"><a href="../../commands/references/setdash/index.html" class="nav-list-link">setdash</a></li><li class="nav-list-item"><a href="../../commands/references/sqrt/index.html" class="nav-list-link">sqrt</a></li><li class="nav-list-item"><a href="../../commands/references/string/index.html" class="nav-list-link">string</a></li><li class="nav-list-item"><a href="../../commands/references/transform/index.html" class="nav-list-link">transform</a></li><li class="nav-list-item"><a href="../../commands/references/anchorsearch/index.html" class="nav-list-link">anchorsearch</a></li><li class="nav-list-item"><a href="../../commands/references/currentdash/index.html" class="nav-list-link">currentdash</a></li><li class="nav-list-item"><a href="../../commands/references/exp/index.html" class="nav-list-link">exp</a></li><li class="nav-list-item"><a href="../../commands/references/itransform/index.html" class="nav-list-link">itransform</a></li><li class="nav-list-item"><a href="../../commands/references/rectclip/index.html" class="nav-list-link">rectclip</a></li><li class="nav-list-item"><a href="../../commands/references/stringwidth/index.html" class="nav-list-link">stringwidth</a></li><li class="nav-list-item"><a href="../../commands/references/xyshow/index.html" class="nav-list-link">xyshow</a></li><li class="nav-list-item"><a href="../../commands/references/charpath/index.html" class="nav-list-link">charpath</a></li><li class="nav-list-item"><a href="../../commands/references/dtransform/index.html" class="nav-list-link">dtransform</a></li><li class="nav-list-item"><a href="../../commands/references/ln/index.html" class="nav-list-link">ln</a></li><li class="nav-list-item"><a href="../../commands/references/search/index.html" class="nav-list-link">search</a></li><li class="nav-list-item"><a href="../../commands/references/setmiterlimit/index.html" class="nav-list-link">setmiterlimit</a></li><li class="nav-list-item"><a href="../../commands/references/currentlinewidth/index.html" class="nav-list-link">currentlinewidth</a></li><li class="nav-list-item"><a href="../../commands/references/idtransform/index.html" class="nav-list-link">idtransform</a></li><li class="nav-list-item"><a href="../../commands/references/log/index.html" class="nav-list-link">log</a></li><li class="nav-list-item"><a href="../../commands/references/token/index.html" class="nav-list-link">token</a></li><li class="nav-list-item"><a href="../../commands/references/currentlinecap/index.html" class="nav-list-link">currentlinecap</a></li><li class="nav-list-item"><a href="../../commands/references/cvs/index.html" class="nav-list-link">cvs</a></li><li class="nav-list-item"><a href="../../commands/references/sin/index.html" class="nav-list-link">sin</a></li><li class="nav-list-item"><a href="../../commands/references/cos/index.html" class="nav-list-link">cos</a></li><li class="nav-list-item"><a href="../../commands/references/currentlinejoin/index.html" class="nav-list-link">currentlinejoin</a></li><li class="nav-list-item"><a href="../../commands/references/cvn/index.html" class="nav-list-link">cvn</a></li><li class="nav-list-item"><a href="../../commands/references/atan/index.html" class="nav-list-link">atan</a></li><li class="nav-list-item"><a href="../../commands/references/currentmiterlimit/index.html" class="nav-list-link">currentmiterlimit</a></li><li class="nav-list-item"><a href="../../commands/references/cvi/index.html" class="nav-list-link">cvi</a></li><li class="nav-list-item"><a href="../../commands/references/bitshift/index.html" class="nav-list-link">bitshift</a></li><li class="nav-list-item"><a href="../../commands/references/currentgray/index.html" class="nav-list-link">currentgray</a></li><li class="nav-list-item"><a href="../../commands/references/cvr/index.html" class="nav-list-link">cvr</a></li><li class="nav-list-item"><a href="../../commands/references/currentrgbcolor/index.html" class="nav-list-link">currentrgbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/cvlit/index.html" class="nav-list-link">cvlit</a></li><li class="nav-list-item"><a href="../../commands/references/rand/index.html" class="nav-list-link">rand</a></li><li class="nav-list-item"><a href="../../commands/references/currentcmykcolor/index.html" class="nav-list-link">currentcmykcolor</a></li><li class="nav-list-item"><a href="../../commands/references/cvx/index.html" class="nav-list-link">cvx</a></li><li class="nav-list-item"><a href="../../commands/references/srand/index.html" class="nav-list-link">srand</a></li><li class="nav-list-item"><a href="../../commands/references/currenthsbcolor/index.html" class="nav-list-link">currenthsbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/rrand/index.html" class="nav-list-link">rrand</a></li><li class="nav-list-item"><a href="../../commands/references/type/index.html" class="nav-list-link">type</a></li><li class="nav-list-item"><a href="../../commands/references/xcheck/index.html" class="nav-list-link">xcheck</a></li><li class="nav-list-item"><a href="../../commands/references/rcheck/index.html" class="nav-list-link">rcheck</a></li><li class="nav-list-item"><a href="../../commands/references/wcheck/index.html" class="nav-list-link">wcheck</a></li><li class="nav-list-item"><a href="../../commands/references/currentglobal/index.html" class="nav-list-link">currentglobal</a></li><li class="nav-list-item"><a href="../../commands/references/currentpagedevice/index.html" class="nav-list-link">currentpagedevice</a></li><li class="nav-list-item"><a href="../../commands/references/filter/index.html" class="nav-list-link">filter</a></li><li class="nav-list-item"><a href="../../commands/references/makepattern/index.html" class="nav-list-link">makepattern</a></li><li class="nav-list-item"><a href="../../commands/references/setblackgeneration/index.html" class="nav-list-link">setblackgeneration</a></li><li class="nav-list-item"><a href="../../commands/references/setcolor/index.html" class="nav-list-link">setcolor</a></li><li class="nav-list-item"><a href="../../commands/references/setcolorspace/index.html" class="nav-list-link">setcolorspace</a></li><li class="nav-list-item"><a href="../../commands/references/setglobal/index.html" class="nav-list-link">setglobal</a></li><li class="nav-list-item"><a href="../../commands/references/sethalftone/index.html" class="nav-list-link">sethalftone</a></li><li class="nav-list-item"><a href="../../commands/references/setpacking/index.html" class="nav-list-link">setpacking</a></li><li class="nav-list-item"><a href="../../commands/references/setpagedevice/index.html" class="nav-list-link">setpagedevice</a></li><li class="nav-list-item"><a href="../../commands/references/setpattern/index.html" class="nav-list-link">setpattern</a></li><li class="nav-list-item"><a href="../../commands/references/setsmoothness/index.html" class="nav-list-link">setsmoothness</a></li><li class="nav-list-item"><a href="../../commands/references/setundercolorremoval/index.html" class="nav-list-link">setundercolorremoval</a></li><li class="nav-list-item"><a href="../../commands/references/shfill/index.html" class="nav-list-link">shfill</a></li></ul></li><li class="nav-list-item"><a href="../../commands/color/index.html" class="nav-list-link">Color</a></li><li class="nav-list-item"><a href="../../commands/transformations/index.html" class="nav-list-link">Coordinate Transformations</a></li><li class="nav-list-item"><a href="../../commands/device-output/index.html" class="nav-list-link">Device Output</a></li><li class="nav-list-item"><a href="../../commands/error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../../commands/file-io/index.html" class="nav-list-link">File Io</a></li><li class="nav-list-item"><a href="../../commands/image/index.html" class="nav-list-link">Image</a></li><li class="nav-list-item"><a href="../../commands/resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Practical Examples submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../examples/index.html" class="nav-list-link">Practical Examples</a><ul class="nav-list"><li class="nav-list-item"><a href="../../examples/hello-world/index.html" class="nav-list-link">Hello World</a></li><li class="nav-list-item"><a href="../../examples/drawing-shapes/index.html" class="nav-list-link">Drawing Shapes</a></li><li class="nav-list-item"><a href="../../examples/text-layout/index.html" class="nav-list-link">Text Layout</a></li><li class="nav-list-item"><a href="../../examples/color-gradients/index.html" class="nav-list-link">Color Gradients</a></li><li class="nav-list-item"><a href="../../examples/image-manipulation/index.html" class="nav-list-link">Image Manipulation</a></li><li class="nav-list-item"><a href="../../examples/pdf-generation/index.html" class="nav-list-link">PDF Generation</a></li></ul></li><li class="nav-list-item"><a href="../../glossary/index.html" class="nav-list-link">Glossary</a></li></ul>
+  
+</nav>
+
+
+<div class="d-md-block d-none site-footer">
+  
+  
+    This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+  
+  </div>
+</header>
+
+  
+  <div class="main" id="top">
+    <div id="main-header" class="main-header">
+  
+    
+
+<div class="search" role="search">
+  <div class="search-input-wrap">
+    <input type="text" id="search-input" class="search-input" tabindex="0" placeholder="Search Claricle PostScript Language Guide" autocomplete="off">
+    <label for="search-input" class="search-label">
+      <span class="sr-only">Search Claricle PostScript Language Guide</span>
+      <svg viewBox="0 0 24 24" class="search-icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+    </label>
+  </div>
+  <div id="search-results" class="search-results"></div>
+</div>
+
+  
+  
+  
+    <nav aria-label="Auxiliary" class="aux-nav">
+  <ul class="aux-nav-list">
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Source
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide/issues" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Report Issues
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://www.adobe.com/jp/print/postscript/pdfs/PLRM.pdf" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Adobe PostScript Language Reference Manual
+        </a>
+      </li>
+    
+  </ul>
+</nav>
+
+  
+</div>
+
+    <div class="main-content-wrap">
+      <nav aria-label="Breadcrumb" class="breadcrumb-nav">
+  <ol class="breadcrumb-nav-list">
+    <li class="breadcrumb-nav-list-item"><a href="../index.html">Language Syntax</a></li>
+    <li class="breadcrumb-nav-list-item"><span>Operators</span></li>
+  </ol>
+</nav>
+
+
+      <div id="main-content" class="main-content">
+        <main>
+          
+            <div id="toc" class="toc">
+<div id="toctitle">Table of Contents</div>
+<ul class="sectlevel1">
+<li><a href="index.html#operators">1. Operators</a>
+<ul class="sectlevel2">
+<li><a href="index.html#overview">1.1. Overview</a></li>
+<li><a href="index.html#operator-characteristics">1.2. Operator Characteristics</a>
+<ul class="sectlevel3">
+<li><a href="index.html#built-in-primitives">1.2.1. Built-in Primitives</a></li>
+<li><a href="index.html#operator-type">1.2.2. Operator Type</a></li>
+<li><a href="index.html#always-executable">1.2.3. Always Executable</a></li>
+</ul>
+</li>
+<li><a href="index.html#operator-execution-model">1.3. Operator Execution Model</a>
+<ul class="sectlevel3">
+<li><a href="index.html#stack-based-execution">1.3.1. Stack-Based Execution</a></li>
+<li><a href="index.html#operand-consumption">1.3.2. Operand Consumption</a></li>
+<li><a href="index.html#result-production">1.3.3. Result Production</a></li>
+</ul>
+</li>
+<li><a href="index.html#operator-categories">1.4. Operator Categories</a>
+<ul class="sectlevel3">
+<li><a href="index.html#stack-manipulation">1.4.1. Stack Manipulation</a></li>
+<li><a href="index.html#arithmetic-and-math">1.4.2. Arithmetic and Math</a></li>
+<li><a href="index.html#array-and-string">1.4.3. Array and String</a></li>
+<li><a href="index.html#dictionary">1.4.4. Dictionary</a></li>
+<li><a href="index.html#control-flow">1.4.5. Control Flow</a></li>
+<li><a href="index.html#type-and-attribute">1.4.6. Type and Attribute</a></li>
+<li><a href="index.html#graphics-state">1.4.7. Graphics State</a></li>
+<li><a href="index.html#path-construction">1.4.8. Path Construction</a></li>
+</ul>
+</li>
+<li><a href="index.html#stack-effects-notation">1.5. Stack Effects Notation</a></li>
+<li><a href="index.html#operator-binding">1.6. Operator Binding</a>
+<ul class="sectlevel3">
+<li><a href="index.html#dictionary-lookup">1.6.1. Dictionary Lookup</a></li>
+<li><a href="index.html#binding-operators">1.6.2. Binding Operators</a></li>
+<li><a href="index.html#when-to-bind">1.6.3. When to Bind</a></li>
+</ul>
+</li>
+<li><a href="index.html#operator-performance">1.7. Operator Performance</a>
+<ul class="sectlevel3">
+<li><a href="index.html#fast-operators">1.7.1. Fast Operators</a></li>
+<li><a href="index.html#moderate-operators">1.7.2. Moderate Operators</a></li>
+<li><a href="index.html#slow-operators">1.7.3. Slow Operators</a></li>
+</ul>
+</li>
+<li><a href="index.html#operator-errors">1.8. Operator Errors</a>
+<ul class="sectlevel3">
+<li><a href="index.html#common-errors">1.8.1. Common Errors</a></li>
+</ul>
+</li>
+<li><a href="index.html#custom-operators-level-2">1.9. Custom Operators (Level 2+)</a></li>
+<li><a href="index.html#immediate-execution">1.10. Immediate Execution</a></li>
+<li><a href="index.html#operator-vs-procedure-comparison">1.11. Operator vs Procedure Comparison</a></li>
+<li><a href="index.html#best-practices">1.12. Best Practices</a>
+<ul class="sectlevel3">
+<li><a href="index.html#operator-usage">1.12.1. Operator Usage</a></li>
+<li><a href="index.html#stack-discipline">1.12.2. Stack Discipline</a></li>
+<li><a href="index.html#error-handling">1.12.3. Error Handling</a></li>
+<li><a href="index.html#type-safety">1.12.4. Type Safety</a></li>
+</ul>
+</li>
+<li><a href="index.html#common-patterns">1.13. Common Patterns</a>
+<ul class="sectlevel3">
+<li><a href="index.html#stack-manipulation-idioms">1.13.1. Stack Manipulation Idioms</a></li>
+<li><a href="index.html#conditional-patterns">1.13.2. Conditional Patterns</a></li>
+<li><a href="index.html#loop-patterns">1.13.3. Loop Patterns</a></li>
+</ul>
+</li>
+<li><a href="index.html#see-also">1.14. See Also</a></li>
+</ul>
+</li>
+</ul>
+</div>
+<div class="sect1">
+<h2 id="operators">
+  
+  
+    <a href="index.html#operators" class="anchor-heading" aria-labelledby="operators"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#operators"></a>1. Operators
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="paragraph">
+<p>Operators are the executable commands that perform PostScript&#8217;s primitive operations. They manipulate objects on the operand stack, perform calculations, control program flow, and manage the graphics state.</p>
+</div>
+<div class="sect2">
+<h3 id="overview">
+  
+  
+    <a href="index.html#overview" class="anchor-heading" aria-labelledby="overview"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#overview"></a>1.1. Overview
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>PostScript operators are built-in primitives that execute when their names are encountered during interpretation. Unlike procedures (user-defined code), operators are implemented directly by the PostScript interpreter for efficiency.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="operator-characteristics">
+  
+  
+    <a href="index.html#operator-characteristics" class="anchor-heading" aria-labelledby="operator-characteristics"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#operator-characteristics"></a>1.2. Operator Characteristics
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="built-in-primitives">
+  
+  
+    <a href="index.html#built-in-primitives" class="anchor-heading" aria-labelledby="built-in-primitives"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#built-in-primitives"></a>1.2.1. Built-in Primitives
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>All operators are pre-defined by the PostScript implementation and stored in <code>systemdict</code>.</p>
+</div>
+<div class="listingblock">
+<div class="title">Operator types</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nb">add</span>             <span class="c1">% Arithmetic operator</span>
+<span class="nb">def</span>             <span class="c1">% Dictionary operator</span>
+<span class="nb">moveto</span>          <span class="c1">% Graphics operator</span>
+<span class="kr">ifelse</span>          <span class="c1">% Control flow operator</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="operator-type">
+  
+  
+    <a href="index.html#operator-type" class="anchor-heading" aria-labelledby="operator-type"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#operator-type"></a>1.2.2. Operator Type
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Operators have the type <code>operatortype</code>:</p>
+</div>
+<div class="listingblock">
+<div class="title">Checking operator type</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/add</span> <span class="nb">load</span> <span class="nf">type</span>          <span class="c1">% Returns /operatortype</span>
+<span class="nv">/def</span> <span class="nb">load</span> <span class="nf">type</span>          <span class="c1">% Returns /operatortype</span>
+<span class="nv">/moveto</span> <span class="nb">load</span> <span class="nf">type</span>       <span class="c1">% Returns /operatortype</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="always-executable">
+  
+  
+    <a href="index.html#always-executable" class="anchor-heading" aria-labelledby="always-executable"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#always-executable"></a>1.2.3. Always Executable
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Operators are always executable - they cannot be made literal:</p>
+</div>
+<div class="listingblock">
+<div class="title">Operators remain executable</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/add</span> <span class="nb">load</span> <span class="nf">cvlit</span> <span class="nf">type</span>    <span class="c1">% Still /operatortype</span>
+<span class="nv">/add</span> <span class="nb">load</span> <span class="nf">cvlit</span> <span class="nf">xcheck</span>  <span class="c1">% Still returns true</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="operator-execution-model">
+  
+  
+    <a href="index.html#operator-execution-model" class="anchor-heading" aria-labelledby="operator-execution-model"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#operator-execution-model"></a>1.3. Operator Execution Model
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Understanding how operators execute is fundamental to PostScript programming.</p>
+</div>
+<div class="sect3">
+<h4 id="stack-based-execution">
+  
+  
+    <a href="index.html#stack-based-execution" class="anchor-heading" aria-labelledby="stack-based-execution"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#stack-based-execution"></a>1.3.1. Stack-Based Execution
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Operators operate on objects from the operand stack and push results back:</p>
+</div>
+<div class="listingblock">
+<div class="title">Stack-based operation</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Before: Stack is empty</span>
+<span class="mf">3</span>               <span class="c1">% Push 3:        [3]</span>
+<span class="mf">4</span>               <span class="c1">% Push 4:        [3 4]</span>
+<span class="nb">add</span>             <span class="c1">% Execute add:   [7]</span>
+<span class="c1">% After: Result 7 on stack</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="operand-consumption">
+  
+  
+    <a href="index.html#operand-consumption" class="anchor-heading" aria-labelledby="operand-consumption"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#operand-consumption"></a>1.3.2. Operand Consumption
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Operators consume (pop) their operands from the stack:</p>
+</div>
+<div class="listingblock">
+<div class="title">Operand consumption</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Setup</span>
+<span class="mf">10</span> <span class="mf">20</span> <span class="mf">30</span>        <span class="c1">% Stack: [10 20 30]</span>
+
+<span class="c1">% Operator consumes top 2 operands</span>
+<span class="nb">add</span>             <span class="c1">% Pops 30 and 20, pushes 50</span>
+                <span class="c1">% Stack: [10 50]</span>
+
+<span class="c1">% Another operator</span>
+<span class="nb">sub</span>             <span class="c1">% Pops 50 and 10, pushes 40</span>
+                <span class="c1">% Stack: [40]</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="result-production">
+  
+  
+    <a href="index.html#result-production" class="anchor-heading" aria-labelledby="result-production"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#result-production"></a>1.3.3. Result Production
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Operators push zero or more results onto the stack:</p>
+</div>
+<div class="listingblock">
+<div class="title">Result patterns</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% No result</span>
+<span class="nf">mark</span> <span class="nf">cleartomark</span>        <span class="c1">% Pops to mark, pushes nothing</span>
+
+<span class="c1">% One result</span>
+<span class="mf">3</span> <span class="mf">4</span> <span class="nb">add</span>                 <span class="c1">% Pushes one result: 7</span>
+
+<span class="c1">% Multiple results</span>
+<span class="mf">3</span> <span class="mf">4</span> <span class="mf">5</span> <span class="mf">6</span> <span class="mf">7</span> <span class="nf">count</span>         <span class="c1">% Pushes result: 5</span>
+                        <span class="c1">% Stack: [3 4 5 6 7 5]</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="operator-categories">
+  
+  
+    <a href="index.html#operator-categories" class="anchor-heading" aria-labelledby="operator-categories"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#operator-categories"></a>1.4. Operator Categories
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>PostScript operators are organized into functional categories.</p>
+</div>
+<div class="sect3">
+<h4 id="stack-manipulation">
+  
+  
+    <a href="index.html#stack-manipulation" class="anchor-heading" aria-labelledby="stack-manipulation"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#stack-manipulation"></a>1.4.1. Stack Manipulation
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Operators that reorganize the operand stack:</p>
+</div>
+<div class="table-wrapper"><table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 20%;">
+<col style="width: 40%;">
+<col style="width: 40%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Operator</th>
+<th class="tableblock halign-left valign-top">Stack Effect</th>
+<th class="tableblock halign-left valign-top">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>pop</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>any → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Remove top item</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>dup</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>any → any any</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Duplicate top item</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>exch</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>any₁ any₂ → any₂ any₁</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Exchange top two items</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>copy</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>any₁&#8230;&#8203;anyₙ n → any₁&#8230;&#8203;anyₙ any₁&#8230;&#8203;anyₙ</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Duplicate top n items</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>roll</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>any₁&#8230;&#8203;anyₙ n j → &#8230;&#8203;</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Roll n items j times</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>index</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>anyₙ&#8230;&#8203;any₀ n → anyₙ&#8230;&#8203;any₀ anyₙ</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Copy n-th item to top</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>clear</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>any&#8230;&#8203; → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Clear entire stack</p></td>
+</tr>
+</tbody>
+</table></div>
+<div class="listingblock">
+<div class="title">Stack manipulation examples</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span> <span class="nb">pop</span>       <span class="c1">% Stack: [1 2]</span>
+<span class="mf">1</span> <span class="mf">2</span> <span class="nb">dup</span>         <span class="c1">% Stack: [1 2 2]</span>
+<span class="mf">1</span> <span class="mf">2</span> <span class="nb">exch</span>        <span class="c1">% Stack: [2 1]</span>
+<span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span> <span class="mf">2</span> <span class="nb">copy</span>    <span class="c1">% Stack: [1 2 3 2 3]</span>
+<span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span> <span class="mf">3</span> <span class="mf">1</span> <span class="nb">roll</span>  <span class="c1">% Stack: [3 1 2]</span>
+<span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span> <span class="mf">2</span> <span class="nb">index</span>   <span class="c1">% Stack: [1 2 3 1]</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="arithmetic-and-math">
+  
+  
+    <a href="index.html#arithmetic-and-math" class="anchor-heading" aria-labelledby="arithmetic-and-math"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#arithmetic-and-math"></a>1.4.2. Arithmetic and Math
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Operators for numeric calculations:</p>
+</div>
+<div class="table-wrapper"><table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 20%;">
+<col style="width: 40%;">
+<col style="width: 40%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Operator</th>
+<th class="tableblock halign-left valign-top">Stack Effect</th>
+<th class="tableblock halign-left valign-top">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>add</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>num₁ num₂ → sum</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Addition</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>sub</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>num₁ num₂ → difference</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Subtraction</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>mul</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>num₁ num₂ → product</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Multiplication</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>div</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>num₁ num₂ → quotient</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Division (real result)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>idiv</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>int₁ int₂ → quotient</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Integer division</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>mod</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>int₁ int₂ → remainder</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Modulo</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>neg</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>num → -num</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Negation</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>abs</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>num → |num|</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Absolute value</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>sqrt</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>num → \√num</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Square root</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>sin</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>angle → sine</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Sine (degrees)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>cos</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>angle → cosine</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Cosine (degrees)</p></td>
+</tr>
+</tbody>
+</table></div>
+<div class="listingblock">
+<div class="title">Arithmetic examples</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="mf">3</span> <span class="mf">4</span> <span class="nb">add</span>         <span class="c1">% Result: 7</span>
+<span class="mf">10</span> <span class="mf">3</span> <span class="nb">sub</span>        <span class="c1">% Result: 7</span>
+<span class="mf">5</span> <span class="mf">6</span> <span class="nb">mul</span>         <span class="c1">% Result: 30</span>
+<span class="mf">15</span> <span class="mf">2</span> <span class="nb">div</span>        <span class="c1">% Result: 7.5</span>
+<span class="mf">15</span> <span class="mf">2</span> <span class="nb">idiv</span>       <span class="c1">% Result: 7</span>
+<span class="mf">15</span> <span class="mf">2</span> <span class="nb">mod</span>        <span class="c1">% Result: 1</span>
+<span class="mf">-5</span> <span class="nb">abs</span>          <span class="c1">% Result: 5</span>
+<span class="mf">9</span> <span class="nb">sqrt</span>          <span class="c1">% Result: 3.0</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="array-and-string">
+  
+  
+    <a href="index.html#array-and-string" class="anchor-heading" aria-labelledby="array-and-string"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#array-and-string"></a>1.4.3. Array and String
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Operators for composite object manipulation:</p>
+</div>
+<div class="table-wrapper"><table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 20%;">
+<col style="width: 40%;">
+<col style="width: 40%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Operator</th>
+<th class="tableblock halign-left valign-top">Stack Effect</th>
+<th class="tableblock halign-left valign-top">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>length</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>array/string → int</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Get length</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>get</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>array/string index → any</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Get element at index</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>put</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>array/string index any → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Put element at index</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>getinterval</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>array/string index count → subarray/substring</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Extract subrange</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>putinterval</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>array₁/string₁ index array₂/string₂ → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Replace subrange</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>aload</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>array → any₁&#8230;&#8203;anyₙ array</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Push all elements</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>astore</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>any₁&#8230;&#8203;anyₙ array → array</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Pop elements into array</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>copy</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>array₁/string₁ array₂/string₂ → subarray₂/substring₂</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Copy elements</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>forall</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>array/string proc → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Execute proc for each element</p></td>
+</tr>
+</tbody>
+</table></div>
+<div class="listingblock">
+<div class="title">Array/string examples</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span><span class="p">]</span> <span class="nb">length</span>          <span class="c1">% Result: 3</span>
+<span class="p">[</span><span class="mf">10</span> <span class="mf">20</span> <span class="mf">30</span><span class="p">]</span> <span class="mf">1</span> <span class="nb">get</span>        <span class="c1">% Result: 20</span>
+<span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span><span class="p">]</span> <span class="mf">0</span> <span class="mf">99</span> <span class="nb">put</span>        <span class="c1">% Modifies array</span>
+<span class="s">(abc)</span> <span class="mf">0</span> <span class="nb">get</span>             <span class="c1">% Result: 97 (ASCII 'a')</span>
+<span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span> <span class="mf">4</span><span class="p">]</span> <span class="mf">1</span> <span class="mf">2</span> <span class="nb">getinterval</span>  <span class="c1">% Result: [2 3]</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="dictionary">
+  
+  
+    <a href="index.html#dictionary" class="anchor-heading" aria-labelledby="dictionary"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#dictionary"></a>1.4.4. Dictionary
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Operators for dictionary management:</p>
+</div>
+<div class="table-wrapper"><table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 20%;">
+<col style="width: 40%;">
+<col style="width: 40%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Operator</th>
+<th class="tableblock halign-left valign-top">Stack Effect</th>
+<th class="tableblock halign-left valign-top">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>def</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>key value → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Define in current dict</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>load</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>key → value</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Look up key</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>store</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>key value → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Store in dict on stack</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>begin</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>dict → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Push dict on dict stack</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>end</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>- → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Pop dict from dict stack</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>dict</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>int → dict</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Create dictionary</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>known</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>dict key → bool</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Test if key exists</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>where</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>key → dict true | false</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Find dict containing key</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>undef</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>dict key → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Remove key from dict</p></td>
+</tr>
+</tbody>
+</table></div>
+<div class="listingblock">
+<div class="title">Dictionary examples</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/x</span> <span class="mf">42</span> <span class="nb">def</span>               <span class="c1">% Define x=42 in current dict</span>
+<span class="nv">/x</span> <span class="nb">load</span>                 <span class="c1">% Look up x, result: 42</span>
+<span class="mf">10</span> <span class="nb">dict</span> <span class="nb">begin</span>           <span class="c1">% Create dict and push on dict stack</span>
+<span class="nv">/y</span> <span class="mf">10</span> <span class="nb">def</span>              <span class="c1">% Define in new dict</span>
+<span class="nf">currentdict</span> <span class="nv">/y</span> <span class="nf">known</span>    <span class="c1">% Result: true</span>
+<span class="nb">end</span>                     <span class="c1">% Pop dict stack</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="control-flow">
+  
+  
+    <a href="index.html#control-flow" class="anchor-heading" aria-labelledby="control-flow"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#control-flow"></a>1.4.5. Control Flow
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Operators that control program execution:</p>
+</div>
+<div class="table-wrapper"><table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 20%;">
+<col style="width: 40%;">
+<col style="width: 40%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Operator</th>
+<th class="tableblock halign-left valign-top">Stack Effect</th>
+<th class="tableblock halign-left valign-top">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>exec</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>any → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Execute object</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>if</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>bool proc → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Conditional execution</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>ifelse</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>bool proc₁ proc₂ → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Conditional branch</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>for</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>initial increment limit proc → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Counting loop</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>repeat</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>int proc → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Repeat n times</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>loop</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>proc → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Infinite loop</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>exit</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>- → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Exit loop</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>stop</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>- → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Terminate execution</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>stopped</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>any → bool</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Catch stop</p></td>
+</tr>
+</tbody>
+</table></div>
+<div class="listingblock">
+<div class="title">Control flow examples</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Conditional</span>
+<span class="kc">true</span> <span class="p">{</span> <span class="s">(yes)</span> <span class="p">}</span> <span class="p">{</span> <span class="s">(no)</span> <span class="p">}</span> <span class="kr">ifelse</span>   <span class="c1">% Executes first proc</span>
+
+<span class="c1">% Loops</span>
+<span class="mf">1</span> <span class="mf">1</span> <span class="mf">10</span> <span class="p">{</span> <span class="nb">dup</span> <span class="nb">mul</span> <span class="nf">=</span> <span class="p">}</span> <span class="kr">for</span>         <span class="c1">% Squares 1-10</span>
+<span class="mf">5</span> <span class="p">{</span> <span class="s">(Hello)</span> <span class="nf">=</span> <span class="p">}</span> <span class="nb">repeat</span>            <span class="c1">% Print 5 times</span>
+<span class="p">{</span> <span class="nf">...</span> <span class="nb">exit</span> <span class="nf">...</span> <span class="p">}</span> <span class="nb">loop</span>            <span class="c1">% Exit breaks loop</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="type-and-attribute">
+  
+  
+    <a href="index.html#type-and-attribute" class="anchor-heading" aria-labelledby="type-and-attribute"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#type-and-attribute"></a>1.4.6. Type and Attribute
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Operators for type checking and conversion:</p>
+</div>
+<div class="table-wrapper"><table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 20%;">
+<col style="width: 40%;">
+<col style="width: 40%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Operator</th>
+<th class="tableblock halign-left valign-top">Stack Effect</th>
+<th class="tableblock halign-left valign-top">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>type</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>any → nametype</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Get object type</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>cvlit</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>any → any</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Make literal</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>cvx</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>any → any</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Make executable</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>xcheck</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>any → bool</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Check if executable</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>rcheck</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>array/string → bool</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Check if readable</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>wcheck</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>array/string → bool</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Check if writable</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>cvi</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>num/string → int</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Convert to integer</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>cvr</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>num/string → real</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Convert to real</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>cvn</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>string → name</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Convert to name</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>cvs</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>any string → substring</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Convert to string</p></td>
+</tr>
+</tbody>
+</table></div>
+<div class="listingblock">
+<div class="title">Type checking examples</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="mf">42</span> <span class="nf">type</span>                 <span class="c1">% Result: /integertype</span>
+<span class="nv">/name</span> <span class="nf">cvx</span>               <span class="c1">% Result: name (executable)</span>
+<span class="p">{</span> <span class="p">}</span> <span class="nf">xcheck</span>              <span class="c1">% Result: true</span>
+<span class="p">[</span><span class="mf">1</span> <span class="mf">2</span><span class="p">]</span> <span class="nf">rcheck</span>           <span class="c1">% Result: true</span>
+<span class="mf">3.14</span> <span class="nb">cvi</span>                <span class="c1">% Result: 3</span>
+<span class="s">(42)</span> <span class="nb">cvi</span>                <span class="c1">% Result: 42</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="graphics-state">
+  
+  
+    <a href="index.html#graphics-state" class="anchor-heading" aria-labelledby="graphics-state"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#graphics-state"></a>1.4.7. Graphics State
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Operators that modify the graphics state:</p>
+</div>
+<div class="table-wrapper"><table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 20%;">
+<col style="width: 40%;">
+<col style="width: 40%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Operator</th>
+<th class="tableblock halign-left valign-top">Stack Effect</th>
+<th class="tableblock halign-left valign-top">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>gsave</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>- → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Save graphics state</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>grestore</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>- → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Restore graphics state</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>setlinewidth</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>width → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Set line width</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>setlinecap</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>int → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Set line cap style</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>setlinejoin</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>int → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Set line join style</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>setgray</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>gray → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Set gray color</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>setrgbcolor</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>r g b → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Set RGB color</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>currentpoint</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>- → x y</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Get current point</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>currentlinewidth</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>- → width</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Get line width</p></td>
+</tr>
+</tbody>
+</table></div>
+</div>
+<div class="sect3">
+<h4 id="path-construction">
+  
+  
+    <a href="index.html#path-construction" class="anchor-heading" aria-labelledby="path-construction"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#path-construction"></a>1.4.8. Path Construction
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Operators that build paths:</p>
+</div>
+<div class="table-wrapper"><table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 20%;">
+<col style="width: 40%;">
+<col style="width: 40%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Operator</th>
+<th class="tableblock halign-left valign-top">Stack Effect</th>
+<th class="tableblock halign-left valign-top">Description</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>newpath</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>- → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Clear current path</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>moveto</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>x y → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Move current point</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>lineto</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>x y → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Append line</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>curveto</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>x₁ y₁ x₂ y₂ x₃ y₃ → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Append curve</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>arc</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>x y r ang₁ ang₂ → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Append arc</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>closepath</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>- → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Close subpath</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>stroke</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>- → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Stroke path</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>fill</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>- → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Fill path</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>clip</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>- → -</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Clip to path</p></td>
+</tr>
+</tbody>
+</table></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="stack-effects-notation">
+  
+  
+    <a href="index.html#stack-effects-notation" class="anchor-heading" aria-labelledby="stack-effects-notation"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#stack-effects-notation"></a>1.5. Stack Effects Notation
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Operators are documented with stack effect notation showing input and output:</p>
+</div>
+<div class="table-wrapper"><table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 16.6666%;">
+<col style="width: 33.3333%;">
+<col style="width: 50.0001%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Notation</th>
+<th class="tableblock halign-left valign-top">Meaning</th>
+<th class="tableblock halign-left valign-top">Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>any</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Any object</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>pop</code> takes any type</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>num</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Number (int or real)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>add</code> takes two numbers</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>int</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Integer only</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>repeat</code> requires integer</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>bool</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Boolean</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>if</code> requires boolean</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>array</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Array object</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>aload</code> requires array</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>→</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Stack transformation</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Before → After</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>-</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Nothing (empty)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">No value pushed/popped</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>&#8230;&#8203;</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Variable number</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Multiple objects</p></td>
+</tr>
+</tbody>
+</table></div>
+<div class="listingblock">
+<div class="title">Reading stack effects</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% add: num₁ num₂ → sum</span>
+<span class="c1">% Pops num₂, pops num₁, pushes sum</span>
+<span class="mf">3</span> <span class="mf">4</span> <span class="nb">add</span>         <span class="c1">% num₁=3, num₂=4, sum=7</span>
+
+<span class="c1">% dup: any → any any</span>
+<span class="c1">% Copies top item</span>
+<span class="mf">42</span> <span class="nb">dup</span>          <span class="c1">% Stack: [42 42]</span>
+
+<span class="c1">% exch: any₁ any₂ → any₂ any₁</span>
+<span class="c1">% Exchanges top two items</span>
+<span class="mf">10</span> <span class="mf">20</span> <span class="nb">exch</span>      <span class="c1">% Stack: [20 10]</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="operator-binding">
+  
+  
+    <a href="index.html#operator-binding" class="anchor-heading" aria-labelledby="operator-binding"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#operator-binding"></a>1.6. Operator Binding
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Operators can be bound to names in dictionaries.</p>
+</div>
+<div class="sect3">
+<h4 id="dictionary-lookup">
+  
+  
+    <a href="index.html#dictionary-lookup" class="anchor-heading" aria-labelledby="dictionary-lookup"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#dictionary-lookup"></a>1.6.1. Dictionary Lookup
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>When an executable name is encountered, it&#8217;s looked up in the dictionary stack:</p>
+</div>
+<div class="listingblock">
+<div class="title">Name resolution</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Built-in operators in systemdict</span>
+<span class="nb">add</span>             <span class="c1">% Finds /add in systemdict</span>
+
+<span class="c1">% User definitions override</span>
+<span class="nv">/add</span> <span class="p">{</span> <span class="nb">mul</span> <span class="p">}</span> <span class="nb">def</span>   <span class="c1">% Redefine add as multiply</span>
+<span class="mf">3</span> <span class="mf">4</span> <span class="nb">add</span>            <span class="c1">% Now returns 12!</span>
+
+<span class="c1">% Original still available</span>
+<span class="nf">systemdict</span> <span class="nv">/add</span> <span class="nb">get</span> <span class="nb">exec</span>  <span class="c1">% True add: 7</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="binding-operators">
+  
+  
+    <a href="index.html#binding-operators" class="anchor-heading" aria-labelledby="binding-operators"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#binding-operators"></a>1.6.2. Binding Operators
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>The <code>bind</code> operator replaces names with operators in procedures:</p>
+</div>
+<div class="listingblock">
+<div class="title">Operator binding</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Unbound procedure</span>
+<span class="nv">/MyProc</span> <span class="p">{</span> <span class="mf">3</span> <span class="nb">add</span> <span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Redefine add</span>
+<span class="nv">/add</span> <span class="p">{</span> <span class="nb">mul</span> <span class="p">}</span> <span class="nb">def</span>
+
+<span class="nf">MyProc</span>              <span class="c1">% Uses new definition (multiply)</span>
+
+<span class="c1">% Bound procedure</span>
+<span class="nv">/MyProc</span> <span class="p">{</span> <span class="mf">3</span> <span class="nb">add</span> <span class="p">}</span> <span class="nb">bind</span> <span class="nb">def</span>
+
+<span class="c1">% Redefine add again</span>
+<span class="nv">/add</span> <span class="p">{</span> <span class="nb">sub</span> <span class="p">}</span> <span class="nb">def</span>
+
+<span class="nf">MyProc</span>              <span class="c1">% Still uses original add</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="when-to-bind">
+  
+  
+    <a href="index.html#when-to-bind" class="anchor-heading" aria-labelledby="when-to-bind"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#when-to-bind"></a>1.6.3. When to Bind
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Binding guidelines</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Bind for performance and safety</span>
+<span class="nv">/FastProc</span> <span class="p">{</span>
+    <span class="c1">% ... many operators ...</span>
+<span class="p">}</span> <span class="nb">bind</span> <span class="nb">def</span>
+
+<span class="c1">% Don't bind if you want flexibility</span>
+<span class="nv">/FlexibleProc</span> <span class="p">{</span>
+    <span class="nf">MyCustomOp</span>      <span class="c1">% User can redefine</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Selective binding (Level 2+)</span>
+<span class="nv">/MixedProc</span> <span class="p">{</span>
+    <span class="nb">add</span>             <span class="c1">% Will be bound</span>
+    <span class="err">/</span><span class="nv">/sub</span>           <span class="c1">% Immediately looked up and bound</span>
+    <span class="nf">MyOp</span>            <span class="c1">% Won't be bound</span>
+<span class="p">}</span> <span class="nb">bind</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="operator-performance">
+  
+  
+    <a href="index.html#operator-performance" class="anchor-heading" aria-labelledby="operator-performance"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#operator-performance"></a>1.7. Operator Performance
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Different operators have different performance characteristics.</p>
+</div>
+<div class="sect3">
+<h4 id="fast-operators">
+  
+  
+    <a href="index.html#fast-operators" class="anchor-heading" aria-labelledby="fast-operators"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#fast-operators"></a>1.7.1. Fast Operators
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Stack and arithmetic operators are typically very fast:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Fast operations</span>
+<span class="nb">dup</span>             <span class="c1">% Stack manipulation</span>
+<span class="nb">add</span>             <span class="c1">% Arithmetic</span>
+<span class="kr">eq</span>              <span class="c1">% Comparison</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="moderate-operators">
+  
+  
+    <a href="index.html#moderate-operators" class="anchor-heading" aria-labelledby="moderate-operators"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#moderate-operators"></a>1.7.2. Moderate Operators
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Array and string access are moderately fast:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Moderate speed</span>
+<span class="nb">get</span>             <span class="c1">% Array/string indexing</span>
+<span class="nb">length</span>          <span class="c1">% Size query</span>
+<span class="nb">copy</span>            <span class="c1">% Copying data</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="slow-operators">
+  
+  
+    <a href="index.html#slow-operators" class="anchor-heading" aria-labelledby="slow-operators"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#slow-operators"></a>1.7.3. Slow Operators
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Dictionary operations and I/O are relatively slow:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Slower operations</span>
+<span class="nb">def</span>             <span class="c1">% Dictionary write</span>
+<span class="nb">load</span>            <span class="c1">% Dictionary lookup</span>
+<span class="nb">print</span>           <span class="c1">% I/O operation</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="operator-errors">
+  
+  
+    <a href="index.html#operator-errors" class="anchor-heading" aria-labelledby="operator-errors"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#operator-errors"></a>1.8. Operator Errors
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Operators can generate errors when misused.</p>
+</div>
+<div class="sect3">
+<h4 id="common-errors">
+  
+  
+    <a href="index.html#common-errors" class="anchor-heading" aria-labelledby="common-errors"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#common-errors"></a>1.8.1. Common Errors
+  
+  
+</h4>
+    
+<div class="table-wrapper"><table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 16.6666%;">
+<col style="width: 33.3333%;">
+<col style="width: 50.0001%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Error</th>
+<th class="tableblock halign-left valign-top">Cause</th>
+<th class="tableblock halign-left valign-top">Example</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>stackunderflow</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Not enough operands</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>add</code> with empty stack</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>typecheck</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Wrong operand type</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>add</code> with string operand</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>rangecheck</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Value out of range</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>array</code> with negative size</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>invalidaccess</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Access violation</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>put</code> on read-only array</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>undefined</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Name not found</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Unknown operator name</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>unmatchedmark</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Mark mismatch</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>]</code> without <code>[</code></p></td>
+</tr>
+</tbody>
+</table></div>
+<div class="listingblock">
+<div class="title">Error examples</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% stackunderflow</span>
+<span class="nb">add</span>                 <span class="c1">% Error: needs 2 operands</span>
+
+<span class="c1">% typecheck</span>
+<span class="mf">42</span> <span class="s">(text)</span> <span class="nb">add</span>       <span class="c1">% Error: can't add string</span>
+
+<span class="c1">% rangecheck</span>
+<span class="mf">-5</span> <span class="nb">array</span>            <span class="c1">% Error: negative size</span>
+
+<span class="c1">% invalidaccess</span>
+<span class="p">[</span><span class="mf">1</span> <span class="mf">2</span><span class="p">]</span> <span class="nf">readonly</span>
+<span class="nb">dup</span> <span class="mf">0</span> <span class="mf">99</span> <span class="nb">put</span>        <span class="c1">% Error: array is readonly</span>
+
+<span class="c1">% undefined</span>
+<span class="nf">unknownop</span>           <span class="c1">% Error: name not defined</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="custom-operators-level-2">
+  
+  
+    <a href="index.html#custom-operators-level-2" class="anchor-heading" aria-labelledby="custom-operators-level-2"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#custom-operators-level-2"></a>1.9. Custom Operators (Level 2+)
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Level 2 allows creating custom operators:</p>
+</div>
+<div class="listingblock">
+<div class="title">Defining custom operators</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Create operator (Level 2+)</span>
+<span class="nv">/.setpagedevice</span> <span class="nv">/setpagedevice</span> <span class="nb">load</span> <span class="nb">def</span>
+<span class="nv">/.setpagedevice</span> <span class="p">{</span>
+    <span class="c1">% Custom pre-processing</span>
+    <span class="nb">dup</span> <span class="nv">/PageSize</span> <span class="nb">get</span> <span class="nb">aload</span> <span class="nb">pop</span>
+    <span class="c1">% Call original</span>
+    <span class="nv">/setpagedevice</span> <span class="nb">load</span> <span class="nb">exec</span>
+<span class="p">}</span> <span class="nb">bind</span> <span class="nb">def</span>
+
+<span class="c1">% Operator can now be used</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/PageSize</span> <span class="p">[</span><span class="mf">612</span> <span class="mf">792</span><span class="p">]</span> <span class="p">&gt;&gt;</span> <span class="err">setpagedevice</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="immediate-execution">
+  
+  
+    <a href="index.html#immediate-execution" class="anchor-heading" aria-labelledby="immediate-execution"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#immediate-execution"></a>1.10. Immediate Execution
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Some operators execute immediately during token scanning:</p>
+</div>
+<div class="table-wrapper"><table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 25%;">
+<col style="width: 75%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Token</th>
+<th class="tableblock halign-left valign-top">Action</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>{</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Begin procedure mode</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>}</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">End procedure, create array</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>[</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Push mark (equivalent to <code>mark</code>)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>]</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Create array to mark</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>&lt;&lt;</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Push mark for dictionary (Level 2+)</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>&gt;&gt;</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Create dictionary (Level 2+)</p></td>
+</tr>
+</tbody>
+</table></div>
+<div class="listingblock">
+<div class="title">Immediate execution example</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% { and } execute during scanning</span>
+<span class="p">{</span> <span class="mf">1</span> <span class="mf">2</span> <span class="nb">add</span> <span class="p">}</span>         <span class="c1">% Creates executable array</span>
+                    <span class="c1">% Does NOT execute add</span>
+
+<span class="c1">% [ and ] execute during scanning</span>
+<span class="p">[</span> <span class="mf">1</span> <span class="mf">2</span> <span class="nb">add</span> <span class="p">]</span>         <span class="c1">% Creates array [1 2 3]</span>
+                    <span class="c1">% DOES execute add</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="operator-vs-procedure-comparison">
+  
+  
+    <a href="index.html#operator-vs-procedure-comparison" class="anchor-heading" aria-labelledby="operator-vs-procedure-comparison"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#operator-vs-procedure-comparison"></a>1.11. Operator vs Procedure Comparison
+  
+  
+</h3>
+    
+<div class="table-wrapper"><table class="tableblock frame-all grid-all stretch">
+<colgroup>
+<col style="width: 33.3333%;">
+<col style="width: 33.3333%;">
+<col style="width: 33.3334%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Aspect</th>
+<th class="tableblock halign-left valign-top">Operator</th>
+<th class="tableblock halign-left valign-top">Procedure</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Implementation</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Built-in primitive</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">User-defined code</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Performance</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Fast</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Slower</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Type</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>operatortype</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>arraytype</code></p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Modification</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Cannot be modified</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Can be redefined</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Execution</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Direct</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Indirect via interpreter</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Examples</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>add</code>, <code>def</code>, <code>moveto</code></p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>{ 1 add }</code>, custom procedures</p></td>
+</tr>
+</tbody>
+</table></div>
+</div>
+<div class="sect2">
+<h3 id="best-practices">
+  
+  
+    <a href="index.html#best-practices" class="anchor-heading" aria-labelledby="best-practices"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#best-practices"></a>1.12. Best Practices
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="operator-usage">
+  
+  
+    <a href="index.html#operator-usage" class="anchor-heading" aria-labelledby="operator-usage"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#operator-usage"></a>1.12.1. Operator Usage
+  
+  
+</h4>
+    
+<div class="ulist">
+<ul>
+<li>
+<p>Use built-in operators for best performance</p>
+</li>
+<li>
+<p>Don&#8217;t redefine standard operators unnecessarily</p>
+</li>
+<li>
+<p>Bind procedures that use operators extensively</p>
+</li>
+<li>
+<p>Check stack depth before operations</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="stack-discipline">
+  
+  
+    <a href="index.html#stack-discipline" class="anchor-heading" aria-labelledby="stack-discipline"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#stack-discipline"></a>1.12.2. Stack Discipline
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Maintain stack balance</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% GOOD - balanced stack</span>
+<span class="nv">/MyProc</span> <span class="p">{</span>
+    <span class="c1">% in: x y</span>
+    <span class="nb">add</span>         <span class="c1">% out: sum</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% BAD - unbalanced stack</span>
+<span class="nv">/BadProc</span> <span class="p">{</span>
+    <span class="c1">% in: x</span>
+    <span class="nb">dup</span> <span class="nb">dup</span>     <span class="c1">% out: x x x (unexpected extras)</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="error-handling">
+  
+  
+    <a href="index.html#error-handling" class="anchor-heading" aria-labelledby="error-handling"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#error-handling"></a>1.12.3. Error Handling
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Defensive programming</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Check operand count</span>
+<span class="nv">/SafeDiv</span> <span class="p">{</span>
+    <span class="nf">count</span> <span class="mf">2</span> <span class="kr">lt</span> <span class="p">{</span>
+        <span class="nv">/stackunderflow</span> <span class="nf">cvx</span> <span class="nf">signalerror</span>
+    <span class="p">}</span> <span class="kr">if</span>
+
+    <span class="c1">% Check for division by zero</span>
+    <span class="nb">dup</span> <span class="mf">0</span> <span class="kr">eq</span> <span class="p">{</span>
+        <span class="nv">/undefinedresult</span> <span class="nf">cvx</span> <span class="nf">signalerror</span>
+    <span class="p">}</span> <span class="kr">if</span>
+
+    <span class="nb">div</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="type-safety">
+  
+  
+    <a href="index.html#type-safety" class="anchor-heading" aria-labelledby="type-safety"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#type-safety"></a>1.12.4. Type Safety
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Validate operand types</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/TypeSafeAdd</span> <span class="p">{</span>
+    <span class="c1">% Verify both operands are numbers</span>
+    <span class="mf">1</span> <span class="nb">index</span> <span class="nf">type</span> <span class="nb">dup</span> <span class="nv">/integertype</span> <span class="kr">eq</span>
+    <span class="nb">exch</span> <span class="nv">/realtype</span> <span class="kr">eq</span> <span class="kr">or</span>
+    <span class="mf">1</span> <span class="nb">index</span> <span class="nf">type</span> <span class="nb">dup</span> <span class="nv">/integertype</span> <span class="kr">eq</span>
+    <span class="nb">exch</span> <span class="nv">/realtype</span> <span class="kr">eq</span> <span class="kr">or</span>
+    <span class="kr">and</span> <span class="kr">not</span> <span class="p">{</span>
+        <span class="nv">/typecheck</span> <span class="nf">cvx</span> <span class="nf">signalerror</span>
+    <span class="p">}</span> <span class="kr">if</span>
+    <span class="nb">add</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="common-patterns">
+  
+  
+    <a href="index.html#common-patterns" class="anchor-heading" aria-labelledby="common-patterns"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#common-patterns"></a>1.13. Common Patterns
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="stack-manipulation-idioms">
+  
+  
+    <a href="index.html#stack-manipulation-idioms" class="anchor-heading" aria-labelledby="stack-manipulation-idioms"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#stack-manipulation-idioms"></a>1.13.1. Stack Manipulation Idioms
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Useful stack patterns</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Rotate three items: a b c → b c a</span>
+<span class="nb">exch</span> <span class="mf">3</span> <span class="mf">1</span> <span class="nb">roll</span>
+
+<span class="c1">% Duplicate second item: a b → a b a</span>
+<span class="mf">1</span> <span class="nb">index</span>
+
+<span class="c1">% Swap and duplicate: a b → b a b</span>
+<span class="nb">exch</span> <span class="mf">1</span> <span class="nb">index</span> <span class="nb">exch</span>
+
+<span class="c1">% Clear n items from stack</span>
+<span class="nf">count</span> <span class="nf">n</span> <span class="nb">sub</span> <span class="p">{</span><span class="nb">pop</span><span class="p">}</span> <span class="err">repeat</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="conditional-patterns">
+  
+  
+    <a href="index.html#conditional-patterns" class="anchor-heading" aria-labelledby="conditional-patterns"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#conditional-patterns"></a>1.13.2. Conditional Patterns
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Common conditionals</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% If-then-else pattern</span>
+<span class="nf">condition</span> <span class="p">{</span>
+    <span class="c1">% then code</span>
+<span class="p">}</span> <span class="p">{</span>
+    <span class="c1">% else code</span>
+<span class="p">}</span> <span class="kr">ifelse</span>
+
+<span class="c1">% Guard pattern</span>
+<span class="nf">value</span> <span class="nb">dup</span> <span class="mf">0</span> <span class="kr">lt</span> <span class="p">{</span>
+    <span class="nb">pop</span> <span class="mf">0</span>       <span class="c1">% Clamp to zero</span>
+<span class="p">}</span> <span class="kr">if</span>
+
+<span class="c1">% Default value pattern</span>
+<span class="nv">/key</span> <span class="nf">where</span> <span class="p">{</span>
+    <span class="nv">/key</span> <span class="nb">get</span>
+<span class="p">}</span> <span class="p">{</span>
+    <span class="nf">default-value</span>
+<span class="p">}</span> <span class="err">ifelse</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="loop-patterns">
+  
+  
+    <a href="index.html#loop-patterns" class="anchor-heading" aria-labelledby="loop-patterns"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#loop-patterns"></a>1.13.3. Loop Patterns
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="title">Iteration idioms</div>
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Count-controlled loop</span>
+<span class="mf">1</span> <span class="mf">1</span> <span class="mf">10</span> <span class="p">{</span>
+    <span class="c1">% body with index on stack</span>
+<span class="p">}</span> <span class="kr">for</span>
+
+<span class="c1">% Foreach loop</span>
+<span class="p">[</span><span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span> <span class="mf">4</span><span class="p">]</span> <span class="p">{</span>
+    <span class="c1">% body with element on stack</span>
+<span class="p">}</span> <span class="kr">forall</span>
+
+<span class="c1">% While-loop equivalent</span>
+<span class="p">{</span>
+    <span class="c1">% condition test</span>
+    <span class="p">{</span> <span class="nb">exit</span> <span class="p">}</span> <span class="kr">if</span>
+    <span class="c1">% body</span>
+<span class="p">}</span> <span class="err">loop</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="see-also">
+  
+  
+    <a href="index.html#see-also" class="anchor-heading" aria-labelledby="see-also"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#see-also"></a>1.14. See Also
+  
+  
+</h3>
+    
+<div class="ulist">
+<ul>
+<li>
+<p><a href="../procedures/index.html">Procedures</a> - User-defined executable arrays</p>
+</li>
+<li>
+<p><a href="../objects/index.html">Objects</a> - Object execution model</p>
+</li>
+<li>
+<p><a href="../tokens/index.html">Tokens</a> - Operator name syntax</p>
+</li>
+<li>
+<p><a href="../data-types/index.html">Data Types</a> - Operand types</p>
+</li>
+<li>
+<p><a href="../../commands/references/index.html">Control Flow Commands</a></p>
+</li>
+<li>
+<p><a href="../../commands/references/index.html">Stack Manipulation Commands</a></p>
+</li>
+<li>
+<p><a href="../../commands/references/index.html">Arithmetic Commands</a></p>
+</li>
+<li>
+<p><a href="../../commands/references/index.html">Array and String Commands</a></p>
+</li>
+<li>
+<p><a href="../../commands/references/index.html">Dictionary Commands</a></p>
+</li>
+<li>
+<p><a href="../index.html">Language Syntax Overview</a></p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+
+          
+
+          
+            
+          
+        </main>
+        
+<hr>
+<footer>
+  
+    <p><a href="index.html#top" id="back-to-top">Back to top</a></p>
+  
+
+  <p class="text-small mb-0">Copyright &copy; 2025 Ribose. PostScript is a trademark of Adobe. Distributed under the <a href="https://github.com/claricle/postscript-guide/blob/main/LICENSE">MIT License</a>.</p>
+
+  <div class="d-md-none mt-4 fs-2">
+    
+    
+      This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+    
+  </div>
+</footer>
+
+      </div>
+    </div>
+    
+      
+<button id="search-button" class="search-button btn-reset" aria-label="Focus on search">
+  <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+</button>
+
+
+<div class="search-overlay"></div>
+
+    
+  </div>
+
+  
+</body>
+</html>
+

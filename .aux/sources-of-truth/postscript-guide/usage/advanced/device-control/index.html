@@ -1,0 +1,1736 @@
+
+
+<!DOCTYPE html>
+
+<html lang="en-US">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=Edge">
+
+  <link rel="stylesheet" href="../../../assets/css/just-the-docs-default.css">
+
+  <link rel="stylesheet" href="../../../assets/css/just-the-docs-head-nav.css" id="jtd-head-nav-stylesheet">
+
+  <style id="jtd-nav-activation">
+  
+
+    .site-nav > ul.nav-list:first-child > li > a,
+    .site-nav > ul.nav-list:first-child > li > ul > li > a,
+    
+    .site-nav > ul.nav-list:first-child > li > ul > li > ul > li:not(:nth-child(6)) > a,
+    .site-nav > ul.nav-list:first-child > li > ul > li > ul > li > ul > li a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:not(:first-child) a,
+    .site-nav li.external a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:first-child > li:nth-child(5) > ul > li:nth-child(2) > ul > li:nth-child(6) > a {
+      font-weight: 600;
+      text-decoration: none;
+    }.site-nav > ul.nav-list:first-child > li:nth-child(5) > button svg,
+    .site-nav > ul.nav-list:first-child > li:nth-child(5) > ul > li:nth-child(2) > button svg,
+    .site-nav > ul.nav-list:first-child > li:nth-child(5) > ul > li:nth-child(2) > ul > li:nth-child(6) > button svg {
+      transform: rotate(-90deg);
+    }.site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(5) > ul.nav-list,
+    .site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(5) > ul.nav-list > li.nav-list-item:nth-child(2) > ul.nav-list,
+    .site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(5) > ul.nav-list > li.nav-list-item:nth-child(2) > ul.nav-list > li.nav-list-item:nth-child(6) > ul.nav-list {
+      display: block;
+    }
+  </style>
+
+  
+
+  
+    <script src="../../../assets/js/vendor/lunr.min.js"></script>
+  
+
+  <script src="../../../assets/js/just-the-docs.js"></script>
+
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  
+
+
+
+  <!-- Begin Jekyll SEO tag v2.9.1 -->
+<title>Device Control | Claricle PostScript Language Guide</title>
+<meta name="generator" content="Jekyll v4.4.1" />
+<meta property="og:title" content="Device Control" />
+<meta property="og:locale" content="en_US" />
+<meta name="description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<meta name="twitter:description" property="og:description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<link rel="canonical" href="index.html" />
+<meta property="og:url" content="https://www.claricle.org/postscript-guide/usage/advanced/device-control/" />
+<meta property="og:site_name" content="Claricle PostScript Language Guide" />
+<meta property="og:type" content="website" />
+<meta name="twitter:card" content="summary" />
+<meta name="twitter:title" content="Device Control" />
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebPage","description":"Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples","headline":"Device Control","publisher":{"@type":"Organization","logo":{"@type":"ImageObject","url":"https://www.claricle.org/postscript-guide/assets/images/logo.svg"}},"url":"https://www.claricle.org/postscript-guide/usage/advanced/device-control/"}</script>
+<!-- End Jekyll SEO tag -->
+
+
+  <!-- Favicon links for better browser support -->
+<link rel="icon" type="image/png" sizes="32x32" href="../../../assets/images/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="../../../assets/images/favicon-16x16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="../../../assets/images/apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="../../../assets/images/logo.svg">
+
+</head>
+
+<body>
+  <a class="skip-to-main" href="index.html#main-content">Skip to main content</a>
+  <svg xmlns="http://www.w3.org/2000/svg" class="d-none">
+  <symbol id="svg-link" viewBox="0 0 24 24">
+  <title>Link</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-link">
+    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+  </svg>
+</symbol>
+
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+  <title>Menu</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-menu">
+    <line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line>
+  </svg>
+</symbol>
+
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+  <title>Expand</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-chevron-right">
+    <polyline points="9 18 15 12 9 6"></polyline>
+  </svg>
+</symbol>
+
+  <!-- Feather. MIT License: https://github.com/feathericons/feather/blob/master/LICENSE -->
+<symbol id="svg-external-link" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-external-link">
+  <title id="svg-external-link-title">(external link)</title>
+  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line>
+</symbol>
+
+  
+    <symbol id="svg-doc" viewBox="0 0 24 24">
+  <title>Document</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-file">
+    <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline>
+  </svg>
+</symbol>
+
+    <symbol id="svg-search" viewBox="0 0 24 24">
+  <title>Search</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-search">
+    <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+  </svg>
+</symbol>
+
+  
+  
+    <!-- Bootstrap Icons. MIT License: https://github.com/twbs/icons/blob/main/LICENSE.md -->
+<symbol id="svg-copy" viewBox="0 0 16 16">
+  <title>Copy</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard" viewBox="0 0 16 16">
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1h1a1 1 0 0 1 1 1V14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1h1v-1z"/>
+    <path d="M9.5 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3zm-3-1A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3z"/>
+  </svg>
+</symbol>
+<symbol id="svg-copied" viewBox="0 0 16 16">
+  <title>Copied</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard-check-fill" viewBox="0 0 16 16">
+    <path d="M6.5 0A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3Zm3 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3Z"/>
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1A2.5 2.5 0 0 1 9.5 5h-3A2.5 2.5 0 0 1 4 2.5v-1Zm6.854 7.354-3 3a.5.5 0 0 1-.708 0l-1.5-1.5a.5.5 0 0 1 .708-.708L7.5 10.793l2.646-2.647a.5.5 0 0 1 .708.708Z"/>
+  </svg>
+</symbol>
+
+  
+</svg>
+
+  
+    <header class="side-bar">
+  <div class="site-header">
+    <a href="../../../index.html" class="site-title lh-tight">
+  <div class="site-logo" role="img" aria-label="Claricle PostScript Language Guide"></div>
+
+</a>
+    <button id="menu-button" class="site-button btn-reset" aria-label="Menu" aria-expanded="false">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-menu"></use></svg>
+    </button>
+  </div>
+
+  <nav aria-label="Main" id="site-nav" class="site-nav">
+  
+  
+    <ul class="nav-list"><li class="nav-list-item"><a href="../../../index.html" class="nav-list-link">Home</a></li><li class="nav-list-item"><a href="../../../introduction/index.html" class="nav-list-link">Introduction</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Language Syntax submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../syntax/index.html" class="nav-list-link">Language Syntax</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../syntax/objects/index.html" class="nav-list-link">Objects</a></li><li class="nav-list-item"><a href="../../../syntax/tokens/index.html" class="nav-list-link">Tokens</a></li><li class="nav-list-item"><a href="../../../syntax/operators/index.html" class="nav-list-link">Operators</a></li><li class="nav-list-item"><a href="../../../syntax/procedures/index.html" class="nav-list-link">Procedures</a></li><li class="nav-list-item"><a href="../../../syntax/arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../../../syntax/dictionaries/index.html" class="nav-list-link">Dictionaries</a></li><li class="nav-list-item"><a href="../../../syntax/strings/index.html" class="nav-list-link">Strings</a></li><li class="nav-list-item"><a href="../../../syntax/data-types/index.html" class="nav-list-link">Data Types</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="PostScript Levels submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../levels/index.html" class="nav-list-link">PostScript Levels</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../levels/level-1/index.html" class="nav-list-link">PostScript Level 1</a></li><li class="nav-list-item"><a href="../../../levels/level-2/index.html" class="nav-list-link">PostScript Level 2</a></li><li class="nav-list-item"><a href="../../../levels/level-3/index.html" class="nav-list-link">PostScript Level 3</a></li><li class="nav-list-item"><a href="../../../levels/comparison/index.html" class="nav-list-link">Version Comparison</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Usage Guides submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../index.html" class="nav-list-link">Usage Guides</a><ul class="nav-list"><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Basic Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../basic/index.html" class="nav-list-link">Basic Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../../basic/stack-operations/index.html" class="nav-list-link">Stack Operations</a></li><li class="nav-list-item"><a href="../../basic/coordinate-systems/index.html" class="nav-list-link">Coordinate Systems</a></li><li class="nav-list-item"><a href="../../basic/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../basic/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../basic/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../basic/arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../../basic/composite-objects/index.html" class="nav-list-link">Composite Objects</a></li><li class="nav-list-item"><a href="../../basic/procedures/index.html" class="nav-list-link">Procedures</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Advanced Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../index.html" class="nav-list-link">Advanced Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../fonts-text/index.html" class="nav-list-link">Fonts and Text</a></li><li class="nav-list-item"><a href="../color-spaces/index.html" class="nav-list-link">Color Spaces</a></li><li class="nav-list-item"><a href="../patterns/index.html" class="nav-list-link">Patterns</a></li><li class="nav-list-item"><a href="../forms/index.html" class="nav-list-link">Forms</a></li><li class="nav-list-item"><a href="../images/index.html" class="nav-list-link">Images</a></li><li class="nav-list-item"><a href="index.html" class="nav-list-link">Device Control</a></li><li class="nav-list-item"><a href="../file-operations/index.html" class="nav-list-link">File Operations</a></li><li class="nav-list-item"><a href="../error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><a href="../../debugging/index.html" class="nav-list-link">Debugging</a></li><li class="nav-list-item"><a href="../../error-handling/index.html" class="nav-list-link">Error Handling</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Commands submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../commands/index.html" class="nav-list-link">Commands</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../commands/stack-manipulation/index.html" class="nav-list-link">Stack Manipulation</a></li><li class="nav-list-item"><a href="../../../commands/arithmetic-math/index.html" class="nav-list-link">Arithmetic and Math</a></li><li class="nav-list-item"><a href="../../../commands/array-string/index.html" class="nav-list-link">Array and String Operations</a></li><li class="nav-list-item"><a href="../../../commands/dictionary/index.html" class="nav-list-link">Dictionary Operations</a></li><li class="nav-list-item"><a href="../../../commands/relational-boolean/index.html" class="nav-list-link">Relational and Boolean</a></li><li class="nav-list-item"><a href="../../../commands/control-flow/index.html" class="nav-list-link">Control Flow</a></li><li class="nav-list-item"><a href="../../../commands/vm/index.html" class="nav-list-link">Virtual Memory</a></li><li class="nav-list-item"><a href="../../../commands/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../../commands/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../../commands/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../../commands/font-text/index.html" class="nav-list-link">Font and Text</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Command Reference submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../commands/references/index.html" class="nav-list-link">Command Reference</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../commands/references/add/index.html" class="nav-list-link">add</a></li><li class="nav-list-item"><a href="../../../commands/references/array/index.html" class="nav-list-link">array</a></li><li class="nav-list-item"><a href="../../../commands/references/dict/index.html" class="nav-list-link">dict</a></li><li class="nav-list-item"><a href="../../../commands/references/eq/index.html" class="nav-list-link">eq</a></li><li class="nav-list-item"><a href="../../../commands/references/fill/index.html" class="nav-list-link">fill</a></li><li class="nav-list-item"><a href="../../../commands/references/findfont/index.html" class="nav-list-link">findfont</a></li><li class="nav-list-item"><a href="../../../commands/references/gsave/index.html" class="nav-list-link">gsave</a></li><li class="nav-list-item"><a href="../../../commands/references/if/index.html" class="nav-list-link">if</a></li><li class="nav-list-item"><a href="../../../commands/references/moveto/index.html" class="nav-list-link">moveto</a></li><li class="nav-list-item"><a href="../../../commands/references/pop/index.html" class="nav-list-link">pop</a></li><li class="nav-list-item"><a href="../../../commands/references/showpage/index.html" class="nav-list-link">showpage</a></li><li class="nav-list-item"><a href="../../../commands/references/translate/index.html" class="nav-list-link">translate</a></li><li class="nav-list-item"><a href="../../../commands/references/begin/index.html" class="nav-list-link">begin</a></li><li class="nav-list-item"><a href="../../../commands/references/brackets/index.html" class="nav-list-link">`[` ... `]` (Array Brackets)</a></li><li class="nav-list-item"><a href="../../../commands/references/copypage/index.html" class="nav-list-link">copypage</a></li><li class="nav-list-item"><a href="../../../commands/references/eofill/index.html" class="nav-list-link">eofill</a></li><li class="nav-list-item"><a href="../../../commands/references/exch/index.html" class="nav-list-link">exch</a></li><li class="nav-list-item"><a href="../../../commands/references/grestore/index.html" class="nav-list-link">grestore</a></li><li class="nav-list-item"><a href="../../../commands/references/ifelse/index.html" class="nav-list-link">ifelse</a></li><li class="nav-list-item"><a href="../../../commands/references/ne/index.html" class="nav-list-link">ne</a></li><li class="nav-list-item"><a href="../../../commands/references/rmoveto/index.html" class="nav-list-link">rmoveto</a></li><li class="nav-list-item"><a href="../../../commands/references/scale/index.html" class="nav-list-link">scale</a></li><li class="nav-list-item"><a href="../../../commands/references/scalefont/index.html" class="nav-list-link">scalefont</a></li><li class="nav-list-item"><a href="../../../commands/references/sethsbcolor/index.html" class="nav-list-link">sethsbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/sub/index.html" class="nav-list-link">sub</a></li><li class="nav-list-item"><a href="../../../commands/references/dup/index.html" class="nav-list-link">dup</a></li><li class="nav-list-item"><a href="../../../commands/references/end/index.html" class="nav-list-link">end</a></li><li class="nav-list-item"><a href="../../../commands/references/for/index.html" class="nav-list-link">for</a></li><li class="nav-list-item"><a href="../../../commands/references/ge/index.html" class="nav-list-link">ge</a></li><li class="nav-list-item"><a href="../../../commands/references/lineto/index.html" class="nav-list-link">lineto</a></li><li class="nav-list-item"><a href="../../../commands/references/makefont/index.html" class="nav-list-link">makefont</a></li><li class="nav-list-item"><a href="../../../commands/references/mul/index.html" class="nav-list-link">mul</a></li><li class="nav-list-item"><a href="../../../commands/references/nulldevice/index.html" class="nav-list-link">nulldevice</a></li><li class="nav-list-item"><a href="../../../commands/references/rotate/index.html" class="nav-list-link">rotate</a></li><li class="nav-list-item"><a href="../../../commands/references/setgray/index.html" class="nav-list-link">setgray</a></li><li class="nav-list-item"><a href="../../../commands/references/ufill/index.html" class="nav-list-link">ufill</a></li><li class="nav-list-item"><a href="../../../commands/references/aload/index.html" class="nav-list-link">aload</a></li><li class="nav-list-item"><a href="../../../commands/references/concat/index.html" class="nav-list-link">concat</a></li><li class="nav-list-item"><a href="../../../commands/references/copy/index.html" class="nav-list-link">copy</a></li><li class="nav-list-item"><a href="../../../commands/references/def/index.html" class="nav-list-link">def</a></li><li class="nav-list-item"><a href="../../../commands/references/div/index.html" class="nav-list-link">div</a></li><li class="nav-list-item"><a href="../../../commands/references/gt/index.html" class="nav-list-link">gt</a></li><li class="nav-list-item"><a href="../../../commands/references/repeat/index.html" class="nav-list-link">repeat</a></li><li class="nav-list-item"><a href="../../../commands/references/rlineto/index.html" class="nav-list-link">rlineto</a></li><li class="nav-list-item"><a href="../../../commands/references/setfont/index.html" class="nav-list-link">setfont</a></li><li class="nav-list-item"><a href="../../../commands/references/setlinewidth/index.html" class="nav-list-link">setlinewidth</a></li><li class="nav-list-item"><a href="../../../commands/references/ueofill/index.html" class="nav-list-link">ueofill</a></li><li class="nav-list-item"><a href="../../../commands/references/astore/index.html" class="nav-list-link">astore</a></li><li class="nav-list-item"><a href="../../../commands/references/currentfont/index.html" class="nav-list-link">currentfont</a></li><li class="nav-list-item"><a href="../../../commands/references/curveto/index.html" class="nav-list-link">curveto</a></li><li class="nav-list-item"><a href="../../../commands/references/idiv/index.html" class="nav-list-link">idiv</a></li><li class="nav-list-item"><a href="../../../commands/references/le/index.html" class="nav-list-link">le</a></li><li class="nav-list-item"><a href="../../../commands/references/load/index.html" class="nav-list-link">load</a></li><li class="nav-list-item"><a href="../../../commands/references/loop/index.html" class="nav-list-link">loop</a></li><li class="nav-list-item"><a href="../../../commands/references/matrix/index.html" class="nav-list-link">matrix</a></li><li class="nav-list-item"><a href="../../../commands/references/psindex/index.html" class="nav-list-link">index</a></li><li class="nav-list-item"><a href="../../../commands/references/setrgbcolor/index.html" class="nav-list-link">setrgbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/stroke/index.html" class="nav-list-link">stroke</a></li><li class="nav-list-item"><a href="../../../commands/references/definefont/index.html" class="nav-list-link">definefont</a></li><li class="nav-list-item"><a href="../../../commands/references/exit/index.html" class="nav-list-link">exit</a></li><li class="nav-list-item"><a href="../../../commands/references/get/index.html" class="nav-list-link">get</a></li><li class="nav-list-item"><a href="../../../commands/references/identmatrix/index.html" class="nav-list-link">identmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/lt/index.html" class="nav-list-link">lt</a></li><li class="nav-list-item"><a href="../../../commands/references/mod/index.html" class="nav-list-link">mod</a></li><li class="nav-list-item"><a href="../../../commands/references/rcurveto/index.html" class="nav-list-link">rcurveto</a></li><li class="nav-list-item"><a href="../../../commands/references/roll/index.html" class="nav-list-link">roll</a></li><li class="nav-list-item"><a href="../../../commands/references/setlinecap/index.html" class="nav-list-link">setlinecap</a></li><li class="nav-list-item"><a href="../../../commands/references/store/index.html" class="nav-list-link">store</a></li><li class="nav-list-item"><a href="../../../commands/references/strokepath/index.html" class="nav-list-link">strokepath</a></li><li class="nav-list-item"><a href="../../../commands/references/abs/index.html" class="nav-list-link">abs</a></li><li class="nav-list-item"><a href="../../../commands/references/and/index.html" class="nav-list-link">and</a></li><li class="nav-list-item"><a href="../../../commands/references/arc/index.html" class="nav-list-link">arc</a></li><li class="nav-list-item"><a href="../../../commands/references/count/index.html" class="nav-list-link">count</a></li><li class="nav-list-item"><a href="../../../commands/references/defaultmatrix/index.html" class="nav-list-link">defaultmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/known/index.html" class="nav-list-link">known</a></li><li class="nav-list-item"><a href="../../../commands/references/put/index.html" class="nav-list-link">put</a></li><li class="nav-list-item"><a href="../../../commands/references/setlinejoin/index.html" class="nav-list-link">setlinejoin</a></li><li class="nav-list-item"><a href="../../../commands/references/stop/index.html" class="nav-list-link">stop</a></li><li class="nav-list-item"><a href="../../../commands/references/undefinefont/index.html" class="nav-list-link">undefinefont</a></li><li class="nav-list-item"><a href="../../../commands/references/ustroke/index.html" class="nav-list-link">ustroke</a></li><li class="nav-list-item"><a href="../../../commands/references/arcn/index.html" class="nav-list-link">arcn</a></li><li class="nav-list-item"><a href="../../../commands/references/clear/index.html" class="nav-list-link">clear</a></li><li class="nav-list-item"><a href="../../../commands/references/currentmatrix/index.html" class="nav-list-link">currentmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/length/index.html" class="nav-list-link">length</a></li><li class="nav-list-item"><a href="../../../commands/references/neg/index.html" class="nav-list-link">neg</a></li><li class="nav-list-item"><a href="../../../commands/references/or/index.html" class="nav-list-link">or</a></li><li class="nav-list-item"><a href="../../../commands/references/setcmykcolor/index.html" class="nav-list-link">setcmykcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/show/index.html" class="nav-list-link">show</a></li><li class="nav-list-item"><a href="../../../commands/references/stopped/index.html" class="nav-list-link">stopped</a></li><li class="nav-list-item"><a href="../../../commands/references/ustrokepath/index.html" class="nav-list-link">ustrokepath</a></li><li class="nav-list-item"><a href="../../../commands/references/where/index.html" class="nav-list-link">where</a></li><li class="nav-list-item"><a href="../../../commands/references/arct/index.html" class="nav-list-link">arct</a></li><li class="nav-list-item"><a href="../../../commands/references/ashow/index.html" class="nav-list-link">ashow</a></li><li class="nav-list-item"><a href="../../../commands/references/ceiling/index.html" class="nav-list-link">ceiling</a></li><li class="nav-list-item"><a href="../../../commands/references/clip/index.html" class="nav-list-link">clip</a></li><li class="nav-list-item"><a href="../../../commands/references/getinterval/index.html" class="nav-list-link">getinterval</a></li><li class="nav-list-item"><a href="../../../commands/references/grestoreall/index.html" class="nav-list-link">grestoreall</a></li><li class="nav-list-item"><a href="../../../commands/references/mark/index.html" class="nav-list-link">mark</a></li><li class="nav-list-item"><a href="../../../commands/references/quit/index.html" class="nav-list-link">quit</a></li><li class="nav-list-item"><a href="../../../commands/references/setmatrix/index.html" class="nav-list-link">setmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/undef/index.html" class="nav-list-link">undef</a></li><li class="nav-list-item"><a href="../../../commands/references/xor/index.html" class="nav-list-link">xor</a></li><li class="nav-list-item"><a href="../../../commands/references/arcto/index.html" class="nav-list-link">arcto</a></li><li class="nav-list-item"><a href="../../../commands/references/cleartomark/index.html" class="nav-list-link">cleartomark</a></li><li class="nav-list-item"><a href="../../../commands/references/currentdict/index.html" class="nav-list-link">currentdict</a></li><li class="nav-list-item"><a href="../../../commands/references/eoclip/index.html" class="nav-list-link">eoclip</a></li><li class="nav-list-item"><a href="../../../commands/references/exec/index.html" class="nav-list-link">exec</a></li><li class="nav-list-item"><a href="../../../commands/references/floor/index.html" class="nav-list-link">floor</a></li><li class="nav-list-item"><a href="../../../commands/references/gstate/index.html" class="nav-list-link">gstate</a></li><li class="nav-list-item"><a href="../../../commands/references/initmatrix/index.html" class="nav-list-link">initmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/not/index.html" class="nav-list-link">not</a></li><li class="nav-list-item"><a href="../../../commands/references/putinterval/index.html" class="nav-list-link">putinterval</a></li><li class="nav-list-item"><a href="../../../commands/references/widthshow/index.html" class="nav-list-link">widthshow</a></li><li class="nav-list-item"><a href="../../../commands/references/awidthshow/index.html" class="nav-list-link">awidthshow</a></li><li class="nav-list-item"><a href="../../../commands/references/clippath/index.html" class="nav-list-link">clippath</a></li><li class="nav-list-item"><a href="../../../commands/references/closepath/index.html" class="nav-list-link">closepath</a></li><li class="nav-list-item"><a href="../../../commands/references/concatmatrix/index.html" class="nav-list-link">concatmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/countdictstack/index.html" class="nav-list-link">countdictstack</a></li><li class="nav-list-item"><a href="../../../commands/references/counttomark/index.html" class="nav-list-link">counttomark</a></li><li class="nav-list-item"><a href="../../../commands/references/forall/index.html" class="nav-list-link">forall</a></li><li class="nav-list-item"><a href="../../../commands/references/round/index.html" class="nav-list-link">round</a></li><li class="nav-list-item"><a href="../../../commands/references/setgstate/index.html" class="nav-list-link">setgstate</a></li><li class="nav-list-item"><a href="../../../commands/references/true/index.html" class="nav-list-link">true</a></li><li class="nav-list-item"><a href="../../../commands/references/currentgstate/index.html" class="nav-list-link">currentgstate</a></li><li class="nav-list-item"><a href="../../../commands/references/dictstack/index.html" class="nav-list-link">dictstack</a></li><li class="nav-list-item"><a href="../../../commands/references/false/index.html" class="nav-list-link">false</a></li><li class="nav-list-item"><a href="../../../commands/references/invertmatrix/index.html" class="nav-list-link">invertmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/kshow/index.html" class="nav-list-link">kshow</a></li><li class="nav-list-item"><a href="../../../commands/references/newpath/index.html" class="nav-list-link">newpath</a></li><li class="nav-list-item"><a href="../../../commands/references/packedarray/index.html" class="nav-list-link">packedarray</a></li><li class="nav-list-item"><a href="../../../commands/references/rectfill/index.html" class="nav-list-link">rectfill</a></li><li class="nav-list-item"><a href="../../../commands/references/truncate/index.html" class="nav-list-link">truncate</a></li><li class="nav-list-item"><a href="../../../commands/references/cshow/index.html" class="nav-list-link">cshow</a></li><li class="nav-list-item"><a href="../../../commands/references/currentpoint/index.html" class="nav-list-link">currentpoint</a></li><li class="nav-list-item"><a href="../../../commands/references/maxlength/index.html" class="nav-list-link">maxlength</a></li><li class="nav-list-item"><a href="../../../commands/references/rectstroke/index.html" class="nav-list-link">rectstroke</a></li><li class="nav-list-item"><a href="../../../commands/references/setdash/index.html" class="nav-list-link">setdash</a></li><li class="nav-list-item"><a href="../../../commands/references/sqrt/index.html" class="nav-list-link">sqrt</a></li><li class="nav-list-item"><a href="../../../commands/references/string/index.html" class="nav-list-link">string</a></li><li class="nav-list-item"><a href="../../../commands/references/transform/index.html" class="nav-list-link">transform</a></li><li class="nav-list-item"><a href="../../../commands/references/anchorsearch/index.html" class="nav-list-link">anchorsearch</a></li><li class="nav-list-item"><a href="../../../commands/references/currentdash/index.html" class="nav-list-link">currentdash</a></li><li class="nav-list-item"><a href="../../../commands/references/exp/index.html" class="nav-list-link">exp</a></li><li class="nav-list-item"><a href="../../../commands/references/itransform/index.html" class="nav-list-link">itransform</a></li><li class="nav-list-item"><a href="../../../commands/references/rectclip/index.html" class="nav-list-link">rectclip</a></li><li class="nav-list-item"><a href="../../../commands/references/stringwidth/index.html" class="nav-list-link">stringwidth</a></li><li class="nav-list-item"><a href="../../../commands/references/xyshow/index.html" class="nav-list-link">xyshow</a></li><li class="nav-list-item"><a href="../../../commands/references/charpath/index.html" class="nav-list-link">charpath</a></li><li class="nav-list-item"><a href="../../../commands/references/dtransform/index.html" class="nav-list-link">dtransform</a></li><li class="nav-list-item"><a href="../../../commands/references/ln/index.html" class="nav-list-link">ln</a></li><li class="nav-list-item"><a href="../../../commands/references/search/index.html" class="nav-list-link">search</a></li><li class="nav-list-item"><a href="../../../commands/references/setmiterlimit/index.html" class="nav-list-link">setmiterlimit</a></li><li class="nav-list-item"><a href="../../../commands/references/currentlinewidth/index.html" class="nav-list-link">currentlinewidth</a></li><li class="nav-list-item"><a href="../../../commands/references/idtransform/index.html" class="nav-list-link">idtransform</a></li><li class="nav-list-item"><a href="../../../commands/references/log/index.html" class="nav-list-link">log</a></li><li class="nav-list-item"><a href="../../../commands/references/token/index.html" class="nav-list-link">token</a></li><li class="nav-list-item"><a href="../../../commands/references/currentlinecap/index.html" class="nav-list-link">currentlinecap</a></li><li class="nav-list-item"><a href="../../../commands/references/cvs/index.html" class="nav-list-link">cvs</a></li><li class="nav-list-item"><a href="../../../commands/references/sin/index.html" class="nav-list-link">sin</a></li><li class="nav-list-item"><a href="../../../commands/references/cos/index.html" class="nav-list-link">cos</a></li><li class="nav-list-item"><a href="../../../commands/references/currentlinejoin/index.html" class="nav-list-link">currentlinejoin</a></li><li class="nav-list-item"><a href="../../../commands/references/cvn/index.html" class="nav-list-link">cvn</a></li><li class="nav-list-item"><a href="../../../commands/references/atan/index.html" class="nav-list-link">atan</a></li><li class="nav-list-item"><a href="../../../commands/references/currentmiterlimit/index.html" class="nav-list-link">currentmiterlimit</a></li><li class="nav-list-item"><a href="../../../commands/references/cvi/index.html" class="nav-list-link">cvi</a></li><li class="nav-list-item"><a href="../../../commands/references/bitshift/index.html" class="nav-list-link">bitshift</a></li><li class="nav-list-item"><a href="../../../commands/references/currentgray/index.html" class="nav-list-link">currentgray</a></li><li class="nav-list-item"><a href="../../../commands/references/cvr/index.html" class="nav-list-link">cvr</a></li><li class="nav-list-item"><a href="../../../commands/references/currentrgbcolor/index.html" class="nav-list-link">currentrgbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/cvlit/index.html" class="nav-list-link">cvlit</a></li><li class="nav-list-item"><a href="../../../commands/references/rand/index.html" class="nav-list-link">rand</a></li><li class="nav-list-item"><a href="../../../commands/references/currentcmykcolor/index.html" class="nav-list-link">currentcmykcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/cvx/index.html" class="nav-list-link">cvx</a></li><li class="nav-list-item"><a href="../../../commands/references/srand/index.html" class="nav-list-link">srand</a></li><li class="nav-list-item"><a href="../../../commands/references/currenthsbcolor/index.html" class="nav-list-link">currenthsbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/rrand/index.html" class="nav-list-link">rrand</a></li><li class="nav-list-item"><a href="../../../commands/references/type/index.html" class="nav-list-link">type</a></li><li class="nav-list-item"><a href="../../../commands/references/xcheck/index.html" class="nav-list-link">xcheck</a></li><li class="nav-list-item"><a href="../../../commands/references/rcheck/index.html" class="nav-list-link">rcheck</a></li><li class="nav-list-item"><a href="../../../commands/references/wcheck/index.html" class="nav-list-link">wcheck</a></li><li class="nav-list-item"><a href="../../../commands/references/currentglobal/index.html" class="nav-list-link">currentglobal</a></li><li class="nav-list-item"><a href="../../../commands/references/currentpagedevice/index.html" class="nav-list-link">currentpagedevice</a></li><li class="nav-list-item"><a href="../../../commands/references/filter/index.html" class="nav-list-link">filter</a></li><li class="nav-list-item"><a href="../../../commands/references/makepattern/index.html" class="nav-list-link">makepattern</a></li><li class="nav-list-item"><a href="../../../commands/references/setblackgeneration/index.html" class="nav-list-link">setblackgeneration</a></li><li class="nav-list-item"><a href="../../../commands/references/setcolor/index.html" class="nav-list-link">setcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/setcolorspace/index.html" class="nav-list-link">setcolorspace</a></li><li class="nav-list-item"><a href="../../../commands/references/setglobal/index.html" class="nav-list-link">setglobal</a></li><li class="nav-list-item"><a href="../../../commands/references/sethalftone/index.html" class="nav-list-link">sethalftone</a></li><li class="nav-list-item"><a href="../../../commands/references/setpacking/index.html" class="nav-list-link">setpacking</a></li><li class="nav-list-item"><a href="../../../commands/references/setpagedevice/index.html" class="nav-list-link">setpagedevice</a></li><li class="nav-list-item"><a href="../../../commands/references/setpattern/index.html" class="nav-list-link">setpattern</a></li><li class="nav-list-item"><a href="../../../commands/references/setsmoothness/index.html" class="nav-list-link">setsmoothness</a></li><li class="nav-list-item"><a href="../../../commands/references/setundercolorremoval/index.html" class="nav-list-link">setundercolorremoval</a></li><li class="nav-list-item"><a href="../../../commands/references/shfill/index.html" class="nav-list-link">shfill</a></li></ul></li><li class="nav-list-item"><a href="../../../commands/color/index.html" class="nav-list-link">Color</a></li><li class="nav-list-item"><a href="../../../commands/transformations/index.html" class="nav-list-link">Coordinate Transformations</a></li><li class="nav-list-item"><a href="../../../commands/device-output/index.html" class="nav-list-link">Device Output</a></li><li class="nav-list-item"><a href="../../../commands/error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../../../commands/file-io/index.html" class="nav-list-link">File Io</a></li><li class="nav-list-item"><a href="../../../commands/image/index.html" class="nav-list-link">Image</a></li><li class="nav-list-item"><a href="../../../commands/resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Practical Examples submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../examples/index.html" class="nav-list-link">Practical Examples</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../examples/hello-world/index.html" class="nav-list-link">Hello World</a></li><li class="nav-list-item"><a href="../../../examples/drawing-shapes/index.html" class="nav-list-link">Drawing Shapes</a></li><li class="nav-list-item"><a href="../../../examples/text-layout/index.html" class="nav-list-link">Text Layout</a></li><li class="nav-list-item"><a href="../../../examples/color-gradients/index.html" class="nav-list-link">Color Gradients</a></li><li class="nav-list-item"><a href="../../../examples/image-manipulation/index.html" class="nav-list-link">Image Manipulation</a></li><li class="nav-list-item"><a href="../../../examples/pdf-generation/index.html" class="nav-list-link">PDF Generation</a></li></ul></li><li class="nav-list-item"><a href="../../../glossary/index.html" class="nav-list-link">Glossary</a></li></ul>
+  
+</nav>
+
+
+<div class="d-md-block d-none site-footer">
+  
+  
+    This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+  
+  </div>
+</header>
+
+  
+  <div class="main" id="top">
+    <div id="main-header" class="main-header">
+  
+    
+
+<div class="search" role="search">
+  <div class="search-input-wrap">
+    <input type="text" id="search-input" class="search-input" tabindex="0" placeholder="Search Claricle PostScript Language Guide" autocomplete="off">
+    <label for="search-input" class="search-label">
+      <span class="sr-only">Search Claricle PostScript Language Guide</span>
+      <svg viewBox="0 0 24 24" class="search-icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+    </label>
+  </div>
+  <div id="search-results" class="search-results"></div>
+</div>
+
+  
+  
+  
+    <nav aria-label="Auxiliary" class="aux-nav">
+  <ul class="aux-nav-list">
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Source
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide/issues" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Report Issues
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://www.adobe.com/jp/print/postscript/pdfs/PLRM.pdf" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Adobe PostScript Language Reference Manual
+        </a>
+      </li>
+    
+  </ul>
+</nav>
+
+  
+</div>
+
+    <div class="main-content-wrap">
+      <nav aria-label="Breadcrumb" class="breadcrumb-nav">
+  <ol class="breadcrumb-nav-list">
+    <li class="breadcrumb-nav-list-item"><a href="../../index.html">Usage Guides</a></li>
+    <li class="breadcrumb-nav-list-item"><a href="../index.html">Advanced Usage</a></li>
+    <li class="breadcrumb-nav-list-item"><span>Device Control</span></li>
+  </ol>
+</nav>
+
+
+      <div id="main-content" class="main-content">
+        <main>
+          
+            <div id="toc" class="toc">
+<div id="toctitle">Table of Contents</div>
+<ul class="sectlevel1">
+<li><a href="index.html#device-control">1. Device Control</a>
+<ul class="sectlevel2">
+<li><a href="index.html#overview">1.1. Overview</a></li>
+<li><a href="index.html#page-management">1.2. Page Management</a>
+<ul class="sectlevel3">
+<li><a href="index.html#the-showpage-operator">1.2.1. The <code>showpage</code> Operator</a></li>
+<li><a href="index.html#the-copypage-operator">1.2.2. The <code>copypage</code> Operator</a></li>
+<li><a href="index.html#the-erasepage-operator">1.2.3. The <code>erasepage</code> Operator</a></li>
+<li><a href="index.html#multi-page-documents">1.2.4. Multi-Page Documents</a></li>
+</ul>
+</li>
+<li><a href="index.html#device-parameters">1.3. Device Parameters</a>
+<ul class="sectlevel3">
+<li><a href="index.html#page-size-and-orientation">1.3.1. Page Size and Orientation</a></li>
+<li><a href="index.html#resolution-control">1.3.2. Resolution Control</a></li>
+<li><a href="index.html#media-selection">1.3.3. Media Selection</a></li>
+<li><a href="index.html#duplex-printing">1.3.4. Duplex Printing</a></li>
+</ul>
+</li>
+<li><a href="index.html#device-capabilities">1.4. Device Capabilities</a>
+<ul class="sectlevel3">
+<li><a href="index.html#querying-device-parameters">1.4.1. Querying Device Parameters</a></li>
+<li><a href="index.html#device-dictionary">1.4.2. Device Dictionary</a></li>
+<li><a href="index.html#printer-specific-features">1.4.3. Printer-Specific Features</a></li>
+</ul>
+</li>
+<li><a href="index.html#output-control">1.5. Output Control</a>
+<ul class="sectlevel3">
+<li><a href="index.html#number-of-copies">1.5.1. Number of Copies</a></li>
+<li><a href="index.html#manual-feed">1.5.2. Manual Feed</a></li>
+<li><a href="index.html#job-control">1.5.3. Job Control</a></li>
+</ul>
+</li>
+<li><a href="index.html#coordinate-system-management">1.6. Coordinate System Management</a>
+<ul class="sectlevel3">
+<li><a href="index.html#default-vs-device-matrix">1.6.1. Default vs. Device Matrix</a></li>
+<li><a href="index.html#device-space-transformations">1.6.2. Device Space Transformations</a></li>
+<li><a href="index.html#resolution-independent-drawing">1.6.3. Resolution-Independent Drawing</a></li>
+</ul>
+</li>
+<li><a href="index.html#device-independent-output">1.7. Device-Independent Output</a>
+<ul class="sectlevel3">
+<li><a href="index.html#standard-page-sizes">1.7.1. Standard Page Sizes</a></li>
+<li><a href="index.html#margins-and-safe-area">1.7.2. Margins and Safe Area</a></li>
+</ul>
+</li>
+<li><a href="index.html#rendering-control">1.8. Rendering Control</a>
+<ul class="sectlevel3">
+<li><a href="index.html#screen-frequency">1.8.1. Screen Frequency</a></li>
+<li><a href="index.html#transfer-functions">1.8.2. Transfer Functions</a></li>
+<li><a href="index.html#overprint-control">1.8.3. Overprint Control</a></li>
+</ul>
+</li>
+<li><a href="index.html#practical-device-control">1.9. Practical Device Control</a>
+<ul class="sectlevel3">
+<li><a href="index.html#page-setup-utility">1.9.1. Page Setup Utility</a></li>
+<li><a href="index.html#multi-page-template">1.9.2. Multi-Page Template</a></li>
+<li><a href="index.html#print-job-manager">1.9.3. Print Job Manager</a></li>
+</ul>
+</li>
+<li><a href="index.html#device-testing">1.10. Device Testing</a>
+<ul class="sectlevel3">
+<li><a href="index.html#capability-detection">1.10.1. Capability Detection</a></li>
+<li><a href="index.html#resolution-test-page">1.10.2. Resolution Test Page</a></li>
+<li><a href="index.html#color-test-page">1.10.3. Color Test Page</a></li>
+</ul>
+</li>
+<li><a href="index.html#error-handling-for-devices">1.11. Error Handling for Devices</a>
+<ul class="sectlevel3">
+<li><a href="index.html#safe-device-settings">1.11.1. Safe Device Settings</a></li>
+<li><a href="index.html#fallback-strategy">1.11.2. Fallback Strategy</a></li>
+</ul>
+</li>
+<li><a href="index.html#performance-optimization">1.12. Performance Optimization</a>
+<ul class="sectlevel3">
+<li><a href="index.html#batch-page-setup">1.12.1. Batch Page Setup</a></li>
+<li><a href="index.html#minimize-device-changes">1.12.2. Minimize Device Changes</a></li>
+</ul>
+</li>
+<li><a href="index.html#best-practices">1.13. Best Practices</a>
+<ul class="sectlevel3">
+<li><a href="index.html#device-independent-code">1.13.1. Device-Independent Code</a></li>
+<li><a href="index.html#query-before-setting">1.13.2. Query Before Setting</a></li>
+<li><a href="index.html#preserve-device-state">1.13.3. Preserve Device State</a></li>
+</ul>
+</li>
+<li><a href="index.html#common-pitfalls">1.14. Common Pitfalls</a>
+<ul class="sectlevel3">
+<li><a href="index.html#forgetting-showpage">1.14.1. Forgetting <code>showpage</code></a></li>
+<li><a href="index.html#unsupported-parameters">1.14.2. Unsupported Parameters</a></li>
+<li><a href="index.html#mixing-user-and-device-space">1.14.3. Mixing User and Device Space</a></li>
+</ul>
+</li>
+<li><a href="index.html#see-also">1.15. See Also</a></li>
+</ul>
+</li>
+</ul>
+</div>
+<div class="sect1">
+<h2 id="device-control">
+  
+  
+    <a href="index.html#device-control" class="anchor-heading" aria-labelledby="device-control"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#device-control"></a>1. Device Control
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="paragraph">
+<p>Device control in PostScript allows you to interact with output devices, manage page layout, and control rendering behavior. Understanding device control is essential for professional document production.</p>
+</div>
+<div class="sect2">
+<h3 id="overview">
+  
+  
+    <a href="index.html#overview" class="anchor-heading" aria-labelledby="overview"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#overview"></a>1.1. Overview
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Device control capabilities include:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Page management</strong> - Page setup and output</p>
+</li>
+<li>
+<p><strong>Device parameters</strong> - Resolution, media, etc.</p>
+</li>
+<li>
+<p><strong>Output control</strong> - Copying, erasure, and rendering</p>
+</li>
+<li>
+<p><strong>Device-specific features</strong> - Printer capabilities</p>
+</li>
+<li>
+<p><strong>Coordinate systems</strong> - Device vs. user space</p>
+</li>
+<li>
+<p><strong>Resource management</strong> - Fonts, patterns, etc.</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>These features enable precise control over document output across different devices.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="page-management">
+  
+  
+    <a href="index.html#page-management" class="anchor-heading" aria-labelledby="page-management"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#page-management"></a>1.2. Page Management
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="the-showpage-operator">
+  
+  
+    <a href="index.html#the-showpage-operator" class="anchor-heading" aria-labelledby="the-showpage-operator"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#the-showpage-operator"></a>1.2.1. The <code>showpage</code> Operator
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Transmits current page to output device:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Draw content</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="s">(Hello, World!)</span> <span class="nb">show</span>
+
+<span class="c1">% Output page</span>
+<span class="nb">showpage</span>
+<span class="c1">% Page is cleared, ready for next page</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="the-copypage-operator">
+  
+  
+    <a href="index.html#the-copypage-operator" class="anchor-heading" aria-labelledby="the-copypage-operator"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#the-copypage-operator"></a>1.2.2. The <code>copypage</code> Operator
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Outputs page without clearing:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Draw content</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="s">(Page content)</span> <span class="nb">show</span>
+
+<span class="c1">% Output without clearing</span>
+<span class="nf">copypage</span>
+
+<span class="c1">% Add more content</span>
+<span class="mf">100</span> <span class="mf">80</span> <span class="nb">moveto</span>
+<span class="s">(More content)</span> <span class="nb">show</span>
+
+<span class="c1">% Final output</span>
+<span class="err">showpage</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="the-erasepage-operator">
+  
+  
+    <a href="index.html#the-erasepage-operator" class="anchor-heading" aria-labelledby="the-erasepage-operator"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#the-erasepage-operator"></a>1.2.3. The <code>erasepage</code> Operator
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Clears current page without outputting:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Draw something</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="s">(Oops, mistake!)</span> <span class="nb">show</span>
+
+<span class="c1">% Clear it</span>
+<span class="nf">erasepage</span>
+
+<span class="c1">% Start fresh</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="s">(Correct content)</span> <span class="nb">show</span>
+<span class="err">showpage</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="multi-page-documents">
+  
+  
+    <a href="index.html#multi-page-documents" class="anchor-heading" aria-labelledby="multi-page-documents"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#multi-page-documents"></a>1.2.4. Multi-Page Documents
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Page 1</span>
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">12</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">100</span> <span class="mf">700</span> <span class="nb">moveto</span>
+<span class="s">(Page 1)</span> <span class="nb">show</span>
+<span class="nb">showpage</span>
+
+<span class="c1">% Page 2</span>
+<span class="mf">100</span> <span class="mf">700</span> <span class="nb">moveto</span>
+<span class="s">(Page 2)</span> <span class="nb">show</span>
+<span class="nb">showpage</span>
+
+<span class="c1">% Page 3</span>
+<span class="mf">100</span> <span class="mf">700</span> <span class="nb">moveto</span>
+<span class="s">(Page 3)</span> <span class="nb">show</span>
+<span class="err">showpage</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="device-parameters">
+  
+  
+    <a href="index.html#device-parameters" class="anchor-heading" aria-labelledby="device-parameters"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#device-parameters"></a>1.3. Device Parameters
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="page-size-and-orientation">
+  
+  
+    <a href="index.html#page-size-and-orientation" class="anchor-heading" aria-labelledby="page-size-and-orientation"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#page-size-and-orientation"></a>1.3.1. Page Size and Orientation
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% US Letter (8.5" x 11")</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/PageSize</span> <span class="p">[</span><span class="mf">612</span> <span class="mf">792</span><span class="p">]</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+
+<span class="c1">% A4 (210mm x 297mm)</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/PageSize</span> <span class="p">[</span><span class="mf">595</span> <span class="mf">842</span><span class="p">]</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+
+<span class="c1">% Landscape (swap dimensions)</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/PageSize</span> <span class="p">[</span><span class="mf">792</span> <span class="mf">612</span><span class="p">]</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+
+<span class="c1">% Legal (8.5" x 14")</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/PageSize</span> <span class="p">[</span><span class="mf">612</span> <span class="mf">1008</span><span class="p">]</span> <span class="p">&gt;&gt;</span> <span class="err">setpagedevice</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="resolution-control">
+  
+  
+    <a href="index.html#resolution-control" class="anchor-heading" aria-labelledby="resolution-control"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#resolution-control"></a>1.3.2. Resolution Control
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Set resolution (if supported)</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/HWResolution</span> <span class="p">[</span><span class="mf">300</span> <span class="mf">300</span><span class="p">]</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>  <span class="c1">% 300 DPI</span>
+
+<span class="c1">% High resolution</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/HWResolution</span> <span class="p">[</span><span class="mf">600</span> <span class="mf">600</span><span class="p">]</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>  <span class="c1">% 600 DPI</span>
+
+<span class="c1">% Query current resolution</span>
+<span class="nf">currentpagedevice</span> <span class="nv">/HWResolution</span> <span class="nb">get</span>
+<span class="c1">% Returns: [xRes yRes]</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="media-selection">
+  
+  
+    <a href="index.html#media-selection" class="anchor-heading" aria-labelledby="media-selection"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#media-selection"></a>1.3.3. Media Selection
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Select media type</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/MediaType</span> <span class="s">(Plain)</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/MediaType</span> <span class="s">(Transparency)</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/MediaType</span> <span class="s">(Glossy)</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+
+<span class="c1">% Media color</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/MediaColor</span> <span class="s">(white)</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/MediaColor</span> <span class="s">(blue)</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+
+<span class="c1">% Media weight</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/MediaWeight</span> <span class="mf">90</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>  <span class="c1">% 90 g/m²</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="duplex-printing">
+  
+  
+    <a href="index.html#duplex-printing" class="anchor-heading" aria-labelledby="duplex-printing"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#duplex-printing"></a>1.3.4. Duplex Printing
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Simplex (single-sided)</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/Duplex</span> <span class="kc">false</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+
+<span class="c1">% Duplex (double-sided)</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/Duplex</span> <span class="kc">true</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+
+<span class="c1">% Tumble (short-edge binding)</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/Duplex</span> <span class="kc">true</span> <span class="nv">/Tumble</span> <span class="kc">true</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+
+<span class="c1">% Long-edge binding</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/Duplex</span> <span class="kc">true</span> <span class="nv">/Tumble</span> <span class="kc">false</span> <span class="p">&gt;&gt;</span> <span class="err">setpagedevice</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="device-capabilities">
+  
+  
+    <a href="index.html#device-capabilities" class="anchor-heading" aria-labelledby="device-capabilities"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#device-capabilities"></a>1.4. Device Capabilities
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="querying-device-parameters">
+  
+  
+    <a href="index.html#querying-device-parameters" class="anchor-heading" aria-labelledby="querying-device-parameters"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#querying-device-parameters"></a>1.4.1. Querying Device Parameters
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Get current page device</span>
+<span class="nf">currentpagedevice</span>
+
+<span class="c1">% Query specific parameter</span>
+<span class="nf">currentpagedevice</span> <span class="nv">/PageSize</span> <span class="nb">get</span> <span class="nf">=</span>
+
+<span class="c1">% Check if parameter exists</span>
+<span class="nf">currentpagedevice</span> <span class="nv">/Duplex</span> <span class="nf">known</span> <span class="p">{</span>
+  <span class="s">(Duplex supported)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="p">{</span>
+  <span class="s">(Duplex not supported)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="err">ifelse</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="device-dictionary">
+  
+  
+    <a href="index.html#device-dictionary" class="anchor-heading" aria-labelledby="device-dictionary"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#device-dictionary"></a>1.4.2. Device Dictionary
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Complete page device dictionary</span>
+<span class="p">&lt;&lt;</span>
+  <span class="nv">/PageSize</span> <span class="p">[</span><span class="mf">612</span> <span class="mf">792</span><span class="p">]</span>
+  <span class="nv">/HWResolution</span> <span class="p">[</span><span class="mf">600</span> <span class="mf">600</span><span class="p">]</span>
+  <span class="nv">/Duplex</span> <span class="kc">true</span>
+  <span class="nv">/Tumble</span> <span class="kc">false</span>
+  <span class="nv">/MediaType</span> <span class="s">(Plain)</span>
+  <span class="nv">/MediaColor</span> <span class="s">(white)</span>
+  <span class="nv">/MediaWeight</span> <span class="mf">90</span>
+  <span class="nv">/NumCopies</span> <span class="mf">1</span>
+  <span class="nv">/Collate</span> <span class="kc">true</span>
+<span class="p">&gt;&gt;</span> <span class="err">setpagedevice</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="printer-specific-features">
+  
+  
+    <a href="index.html#printer-specific-features" class="anchor-heading" aria-labelledby="printer-specific-features"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#printer-specific-features"></a>1.4.3. Printer-Specific Features
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Tray selection</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/MediaPosition</span> <span class="mf">0</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>  <span class="c1">% Auto</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/MediaPosition</span> <span class="mf">1</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>  <span class="c1">% Tray 1</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/MediaPosition</span> <span class="mf">2</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>  <span class="c1">% Tray 2</span>
+
+<span class="c1">% Output bin</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/OutputType</span> <span class="s">(Stacker)</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+
+<span class="c1">% Finishing options</span>
+<span class="p">&lt;&lt;</span>
+  <span class="nv">/Staple</span> <span class="mf">1</span>        <span class="c1">% Staple top-left</span>
+  <span class="nv">/Punch</span> <span class="kc">true</span>      <span class="c1">% Hole punch</span>
+  <span class="nv">/Fold</span> <span class="mf">1</span>          <span class="c1">% Fold in half</span>
+<span class="p">&gt;&gt;</span> <span class="err">setpagedevice</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="output-control">
+  
+  
+    <a href="index.html#output-control" class="anchor-heading" aria-labelledby="output-control"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#output-control"></a>1.5. Output Control
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="number-of-copies">
+  
+  
+    <a href="index.html#number-of-copies" class="anchor-heading" aria-labelledby="number-of-copies"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#number-of-copies"></a>1.5.1. Number of Copies
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Print 5 copies</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/NumCopies</span> <span class="mf">5</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+
+<span class="c1">% With collation</span>
+<span class="p">&lt;&lt;</span>
+  <span class="nv">/NumCopies</span> <span class="mf">5</span>
+  <span class="nv">/Collate</span> <span class="kc">true</span>
+<span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+
+<span class="c1">% Draw page</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="s">(This will print 5 times)</span> <span class="nb">show</span>
+<span class="err">showpage</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="manual-feed">
+  
+  
+    <a href="index.html#manual-feed" class="anchor-heading" aria-labelledby="manual-feed"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#manual-feed"></a>1.5.2. Manual Feed
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Request manual feed</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/ManualFeed</span> <span class="kc">true</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+
+<span class="c1">% Draw page</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="s">(Insert paper manually)</span> <span class="nb">show</span>
+<span class="nb">showpage</span>
+
+<span class="c1">% Restore automatic feed</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/ManualFeed</span> <span class="kc">false</span> <span class="p">&gt;&gt;</span> <span class="err">setpagedevice</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="job-control">
+  
+  
+    <a href="index.html#job-control" class="anchor-heading" aria-labelledby="job-control"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#job-control"></a>1.5.3. Job Control
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Start of job</span>
+<span class="p">&lt;&lt;</span>
+  <span class="nv">/BeginPage</span> <span class="p">{</span>
+    <span class="c1">% Execute before each page</span>
+    <span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">8</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+    <span class="mf">550</span> <span class="mf">20</span> <span class="nb">moveto</span>
+    <span class="s">(Page )</span> <span class="nb">show</span>
+    <span class="nf">PageCount</span> <span class="nf">=string</span> <span class="nb">cvs</span> <span class="nb">show</span>
+  <span class="p">}</span>
+  <span class="nv">/EndPage</span> <span class="p">{</span>
+    <span class="c1">% Execute after each page</span>
+    <span class="nb">pop</span>  <span class="c1">% Discard reason</span>
+    <span class="mf">0</span>    <span class="c1">% Return 0 to output page</span>
+  <span class="p">}</span>
+<span class="p">&gt;&gt;</span> <span class="err">setpagedevice</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="coordinate-system-management">
+  
+  
+    <a href="index.html#coordinate-system-management" class="anchor-heading" aria-labelledby="coordinate-system-management"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#coordinate-system-management"></a>1.6. Coordinate System Management
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="default-vs-device-matrix">
+  
+  
+    <a href="index.html#default-vs-device-matrix" class="anchor-heading" aria-labelledby="default-vs-device-matrix"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#default-vs-device-matrix"></a>1.6.1. Default vs. Device Matrix
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Get default matrix (initial CTM)</span>
+<span class="nb">matrix</span> <span class="nb">defaultmatrix</span>
+<span class="c1">% Returns standard page matrix</span>
+
+<span class="c1">% Get current matrix</span>
+<span class="nb">matrix</span> <span class="nb">currentmatrix</span>
+
+<span class="c1">% Reset to default</span>
+<span class="err">initmatrix</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="device-space-transformations">
+  
+  
+    <a href="index.html#device-space-transformations" class="anchor-heading" aria-labelledby="device-space-transformations"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#device-space-transformations"></a>1.6.2. Device Space Transformations
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Transform point to device space</span>
+<span class="mf">100</span> <span class="mf">200</span>  <span class="c1">% User space coordinates</span>
+<span class="nb">matrix</span> <span class="nb">currentmatrix</span>
+<span class="nb">dtransform</span>
+<span class="c1">% Returns device space coordinates</span>
+
+<span class="c1">% Inverse transform</span>
+<span class="mf">500</span> <span class="mf">600</span>  <span class="c1">% Device space coordinates</span>
+<span class="nb">matrix</span> <span class="nb">currentmatrix</span>
+<span class="nb">idtransform</span>
+<span class="c1">% Returns user space coordinates</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="resolution-independent-drawing">
+  
+  
+    <a href="index.html#resolution-independent-drawing" class="anchor-heading" aria-labelledby="resolution-independent-drawing"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#resolution-independent-drawing"></a>1.6.3. Resolution-Independent Drawing
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Always work in points (1/72 inch)</span>
+<span class="c1">% Let device handle resolution</span>
+
+<span class="c1">% Good: resolution-independent</span>
+<span class="nv">/inch</span> <span class="p">{</span> <span class="mf">72</span> <span class="nb">mul</span> <span class="p">}</span> <span class="nb">def</span>
+<span class="mf">1</span> <span class="nf">inch</span> <span class="mf">2</span> <span class="nf">inch</span> <span class="nb">moveto</span>
+<span class="s">(Text at 1", 2")</span> <span class="nb">show</span>
+
+<span class="c1">% Bad: device-specific</span>
+<span class="mf">300</span> <span class="mf">600</span> <span class="nb">moveto</span>  <span class="c1">% Assumes 300 DPI</span>
+<span class="s">(Position varies by device)</span> <span class="err">show</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="device-independent-output">
+  
+  
+    <a href="index.html#device-independent-output" class="anchor-heading" aria-labelledby="device-independent-output"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#device-independent-output"></a>1.7. Device-Independent Output
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="standard-page-sizes">
+  
+  
+    <a href="index.html#standard-page-sizes" class="anchor-heading" aria-labelledby="standard-page-sizes"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#standard-page-sizes"></a>1.7.1. Standard Page Sizes
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/PageSizes</span> <span class="p">&lt;&lt;</span>
+  <span class="nv">/Letter</span> <span class="p">[</span><span class="mf">612</span> <span class="mf">792</span><span class="p">]</span>     <span class="c1">% 8.5 x 11 in</span>
+  <span class="nv">/Legal</span> <span class="p">[</span><span class="mf">612</span> <span class="mf">1008</span><span class="p">]</span>     <span class="c1">% 8.5 x 14 in</span>
+  <span class="nv">/Ledger</span> <span class="p">[</span><span class="mf">1224</span> <span class="mf">792</span><span class="p">]</span>    <span class="c1">% 17 x 11 in</span>
+  <span class="nv">/Tabloid</span> <span class="p">[</span><span class="mf">792</span> <span class="mf">1224</span><span class="p">]</span>   <span class="c1">% 11 x 17 in</span>
+  <span class="nv">/A0</span> <span class="p">[</span><span class="mf">2384</span> <span class="mf">3370</span><span class="p">]</span>       <span class="c1">% 841 x 1189 mm</span>
+  <span class="nv">/A1</span> <span class="p">[</span><span class="mf">1684</span> <span class="mf">2384</span><span class="p">]</span>       <span class="c1">% 594 x 841 mm</span>
+  <span class="nv">/A2</span> <span class="p">[</span><span class="mf">1191</span> <span class="mf">1684</span><span class="p">]</span>       <span class="c1">% 420 x 594 mm</span>
+  <span class="nv">/A3</span> <span class="p">[</span><span class="mf">842</span> <span class="mf">1191</span><span class="p">]</span>        <span class="c1">% 297 x 420 mm</span>
+  <span class="nv">/A4</span> <span class="p">[</span><span class="mf">595</span> <span class="mf">842</span><span class="p">]</span>         <span class="c1">% 210 x 297 mm</span>
+  <span class="nv">/A5</span> <span class="p">[</span><span class="mf">420</span> <span class="mf">595</span><span class="p">]</span>         <span class="c1">% 148 x 210 mm</span>
+  <span class="nv">/B4</span> <span class="p">[</span><span class="mf">729</span> <span class="mf">1032</span><span class="p">]</span>        <span class="c1">% 257 x 364 mm</span>
+  <span class="nv">/B5</span> <span class="p">[</span><span class="mf">516</span> <span class="mf">729</span><span class="p">]</span>         <span class="c1">% 182 x 257 mm</span>
+<span class="p">&gt;&gt;</span> <span class="nb">def</span>
+
+<span class="nv">/setPageSize</span> <span class="p">{</span>  <span class="c1">% /sizeName -&gt; -</span>
+  <span class="nf">PageSizes</span> <span class="nb">exch</span> <span class="nb">get</span>
+  <span class="nb">dup</span> <span class="mf">0</span> <span class="nb">get</span> <span class="nb">exch</span> <span class="mf">1</span> <span class="nb">get</span>
+  <span class="p">&lt;&lt;</span> <span class="nv">/PageSize</span> <span class="p">[</span><span class="mf">4</span> <span class="mf">-1</span> <span class="nb">roll</span> <span class="mf">3</span> <span class="mf">-1</span> <span class="nb">roll</span><span class="p">]</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="nv">/A4</span> <span class="err">setPageSize</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="margins-and-safe-area">
+  
+  
+    <a href="index.html#margins-and-safe-area" class="anchor-heading" aria-labelledby="margins-and-safe-area"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#margins-and-safe-area"></a>1.7.2. Margins and Safe Area
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/PageMargins</span> <span class="p">{</span>
+  <span class="c1">% Define standard margins</span>
+  <span class="p">&lt;&lt;</span>
+    <span class="nv">/ImagingBBox</span> <span class="p">[</span><span class="mf">36</span> <span class="mf">36</span> <span class="mf">576</span> <span class="mf">756</span><span class="p">]</span>  <span class="c1">% 0.5" margins on Letter</span>
+    <span class="c1">% [llx lly urx ury] in points</span>
+  <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Calculate safe area</span>
+<span class="nv">/SafeArea</span> <span class="p">{</span>  <span class="c1">% -&gt; llx lly urx ury</span>
+  <span class="nf">currentpagedevice</span> <span class="nv">/PageSize</span> <span class="nb">get</span>
+  <span class="nb">aload</span> <span class="nb">pop</span>                    <span class="c1">% width height</span>
+  <span class="mf">4</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/h</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/w</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/margin</span> <span class="mf">72</span> <span class="nb">def</span>  <span class="c1">% 1 inch</span>
+
+    <span class="nf">margin</span>                      <span class="c1">% llx</span>
+    <span class="nf">margin</span>                      <span class="c1">% lly</span>
+    <span class="nf">w</span> <span class="nf">margin</span> <span class="nb">sub</span>               <span class="c1">% urx</span>
+    <span class="nf">h</span> <span class="nf">margin</span> <span class="nb">sub</span>               <span class="c1">% ury</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Draw in safe area</span>
+<span class="nf">SafeArea</span>
+<span class="mf">4</span> <span class="nb">dict</span> <span class="nb">begin</span>
+  <span class="nv">/ury</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/urx</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/lly</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/llx</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+  <span class="c1">% Draw content within safe area</span>
+  <span class="nf">llx</span> <span class="nf">lly</span> <span class="nb">moveto</span>
+  <span class="s">(Safe content)</span> <span class="nb">show</span>
+<span class="err">end</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="rendering-control">
+  
+  
+    <a href="index.html#rendering-control" class="anchor-heading" aria-labelledby="rendering-control"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#rendering-control"></a>1.8. Rendering Control
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="screen-frequency">
+  
+  
+    <a href="index.html#screen-frequency" class="anchor-heading" aria-labelledby="screen-frequency"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#screen-frequency"></a>1.8.1. Screen Frequency
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Set halftone screen (printing)</span>
+<span class="p">&lt;&lt;</span>
+  <span class="nv">/ScreenFrequency</span> <span class="mf">85</span>
+  <span class="nv">/ScreenAngle</span> <span class="mf">45</span>
+<span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+
+<span class="c1">% High-quality screen</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/ScreenFrequency</span> <span class="mf">150</span> <span class="p">&gt;&gt;</span> <span class="err">setpagedevice</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="transfer-functions">
+  
+  
+    <a href="index.html#transfer-functions" class="anchor-heading" aria-labelledby="transfer-functions"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#transfer-functions"></a>1.8.2. Transfer Functions
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Adjust tone reproduction</span>
+<span class="p">&lt;&lt;</span>
+  <span class="nv">/TransferFunction</span> <span class="p">{</span> <span class="mf">0.5</span> <span class="nb">mul</span> <span class="p">}</span>  <span class="c1">% Lighter</span>
+<span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+
+<span class="c1">% Gamma correction</span>
+<span class="p">&lt;&lt;</span>
+  <span class="nv">/TransferFunction</span> <span class="p">{</span> <span class="mf">0.45</span> <span class="nb">exp</span> <span class="p">}</span>
+<span class="p">&gt;&gt;</span> <span class="err">setpagedevice</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="overprint-control">
+  
+  
+    <a href="index.html#overprint-control" class="anchor-heading" aria-labelledby="overprint-control"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#overprint-control"></a>1.8.3. Overprint Control
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Enable overprint</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/Overprint</span> <span class="kc">true</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+
+<span class="c1">% Disable overprint</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/Overprint</span> <span class="kc">false</span> <span class="p">&gt;&gt;</span> <span class="err">setpagedevice</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="practical-device-control">
+  
+  
+    <a href="index.html#practical-device-control" class="anchor-heading" aria-labelledby="practical-device-control"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#practical-device-control"></a>1.9. Practical Device Control
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="page-setup-utility">
+  
+  
+    <a href="index.html#page-setup-utility" class="anchor-heading" aria-labelledby="page-setup-utility"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#page-setup-utility"></a>1.9.1. Page Setup Utility
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/setupPage</span> <span class="p">{</span>  <span class="c1">% size orientation -&gt; -</span>
+  <span class="mf">2</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/orient</span> <span class="nb">exch</span> <span class="nb">def</span>  <span class="c1">% 0=portrait, 1=landscape</span>
+    <span class="nv">/size</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="c1">% Get page dimensions</span>
+    <span class="nf">PageSizes</span> <span class="nf">size</span> <span class="nb">get</span>
+
+    <span class="c1">% Apply orientation</span>
+    <span class="nf">orient</span> <span class="mf">1</span> <span class="kr">eq</span> <span class="p">{</span>
+      <span class="nb">aload</span> <span class="nb">pop</span> <span class="nb">exch</span>  <span class="c1">% Swap width/height</span>
+    <span class="p">}</span> <span class="p">{</span>
+      <span class="nb">aload</span> <span class="nb">pop</span>
+    <span class="p">}</span> <span class="kr">ifelse</span>
+
+    <span class="c1">% Set page size</span>
+    <span class="p">&lt;&lt;</span> <span class="nv">/PageSize</span> <span class="p">[</span><span class="mf">4</span> <span class="mf">-1</span> <span class="nb">roll</span> <span class="mf">3</span> <span class="mf">-1</span> <span class="nb">roll</span><span class="p">]</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="nv">/Letter</span> <span class="mf">0</span> <span class="nf">setupPage</span>  <span class="c1">% Portrait Letter</span>
+<span class="nv">/A4</span> <span class="mf">1</span> <span class="nf">setupPage</span>      <span class="c1">% Landscape A4</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="multi-page-template">
+  
+  
+    <a href="index.html#multi-page-template" class="anchor-heading" aria-labelledby="multi-page-template"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#multi-page-template"></a>1.9.2. Multi-Page Template
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/PageTemplate</span> <span class="p">{</span>
+  <span class="mf">10</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/pageNum</span> <span class="mf">1</span> <span class="nb">def</span>
+    <span class="nv">/totalPages</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="nv">/header</span> <span class="p">{</span>
+      <span class="nb">gsave</span>
+        <span class="nv">/Helvetica</span> <span class="nb">findfont</span> <span class="mf">10</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+        <span class="mf">72</span> <span class="mf">720</span> <span class="nb">moveto</span>
+        <span class="s">(Document Title)</span> <span class="nb">show</span>
+      <span class="nb">grestore</span>
+    <span class="p">}</span> <span class="nb">def</span>
+
+    <span class="nv">/footer</span> <span class="p">{</span>
+      <span class="nb">gsave</span>
+        <span class="nv">/Helvetica</span> <span class="nb">findfont</span> <span class="mf">9</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+        <span class="mf">540</span> <span class="mf">36</span> <span class="nb">moveto</span>
+        <span class="s">(Page )</span> <span class="nb">show</span>
+        <span class="nf">pageNum</span> <span class="nf">=string</span> <span class="nb">cvs</span> <span class="nb">show</span>
+        <span class="s">( of )</span> <span class="nb">show</span>
+        <span class="nf">totalPages</span> <span class="nf">=string</span> <span class="nb">cvs</span> <span class="nb">show</span>
+      <span class="nb">grestore</span>
+    <span class="p">}</span> <span class="nb">def</span>
+
+    <span class="nv">/nextPage</span> <span class="p">{</span>
+      <span class="nf">header</span> <span class="nb">exec</span>
+      <span class="c1">% Page content here</span>
+      <span class="nf">footer</span> <span class="nb">exec</span>
+      <span class="nb">showpage</span>
+      <span class="nv">/pageNum</span> <span class="nf">pageNum</span> <span class="mf">1</span> <span class="nb">add</span> <span class="nb">def</span>
+    <span class="p">}</span> <span class="nb">def</span>
+
+    <span class="nf">currentdict</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="mf">10</span> <span class="nf">PageTemplate</span> <span class="nv">/doc</span> <span class="nb">exch</span> <span class="nb">def</span>
+<span class="nf">doc</span> <span class="nv">/nextPage</span> <span class="nb">get</span> <span class="nb">exec</span>  <span class="c1">% Page 1</span>
+<span class="nf">doc</span> <span class="nv">/nextPage</span> <span class="nb">get</span> <span class="nb">exec</span>  <span class="c1">% Page 2</span>
+<span class="nf">doc</span> <span class="nv">/nextPage</span> <span class="nb">get</span> <span class="nb">exec</span>  <span class="c1">% Page 3</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="print-job-manager">
+  
+  
+    <a href="index.html#print-job-manager" class="anchor-heading" aria-labelledby="print-job-manager"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#print-job-manager"></a>1.9.3. Print Job Manager
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/PrintJob</span> <span class="p">{</span>
+  <span class="mf">20</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/title</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/copies</span> <span class="mf">1</span> <span class="nb">def</span>
+    <span class="nv">/duplex</span> <span class="kc">false</span> <span class="nb">def</span>
+    <span class="nv">/collate</span> <span class="kc">true</span> <span class="nb">def</span>
+
+    <span class="nv">/setup</span> <span class="p">{</span>
+      <span class="p">&lt;&lt;</span>
+        <span class="nv">/NumCopies</span> <span class="nf">copies</span>
+        <span class="nv">/Duplex</span> <span class="nf">duplex</span>
+        <span class="nv">/Collate</span> <span class="nf">collate</span>
+      <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+    <span class="p">}</span> <span class="nb">def</span>
+
+    <span class="nv">/setCopies</span> <span class="p">{</span> <span class="nv">/copies</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="p">}</span> <span class="nb">def</span>
+    <span class="nv">/setDuplex</span> <span class="p">{</span> <span class="nv">/duplex</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="p">}</span> <span class="nb">def</span>
+    <span class="nv">/setCollate</span> <span class="p">{</span> <span class="nv">/collate</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="p">}</span> <span class="nb">def</span>
+
+    <span class="nv">/print</span> <span class="p">{</span>
+      <span class="nf">setup</span>
+      <span class="c1">% Print pages</span>
+    <span class="p">}</span> <span class="nb">def</span>
+
+    <span class="nf">currentdict</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="s">(My Document)</span> <span class="nf">PrintJob</span> <span class="nv">/job</span> <span class="nb">exch</span> <span class="nb">def</span>
+<span class="nf">job</span> <span class="nv">/setCopies</span> <span class="mf">5</span> <span class="nb">exec</span>
+<span class="nf">job</span> <span class="nv">/setDuplex</span> <span class="kc">true</span> <span class="nb">exec</span>
+<span class="nf">job</span> <span class="nv">/print</span> <span class="err">exec</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="device-testing">
+  
+  
+    <a href="index.html#device-testing" class="anchor-heading" aria-labelledby="device-testing"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#device-testing"></a>1.10. Device Testing
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="capability-detection">
+  
+  
+    <a href="index.html#capability-detection" class="anchor-heading" aria-labelledby="capability-detection"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#capability-detection"></a>1.10.1. Capability Detection
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/testDeviceCapability</span> <span class="p">{</span>  <span class="c1">% key -&gt; boolean</span>
+  <span class="nf">currentpagedevice</span> <span class="nb">exch</span> <span class="nf">known</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Test capabilities</span>
+<span class="nv">/Duplex</span> <span class="nf">testDeviceCapability</span> <span class="p">{</span>
+  <span class="s">(Duplex printing available)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="p">{</span>
+  <span class="s">(Duplex not supported)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="kr">ifelse</span>
+
+<span class="nv">/Color</span> <span class="nf">testDeviceCapability</span> <span class="p">{</span>
+  <span class="s">(Color device)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="p">{</span>
+  <span class="s">(Monochrome device)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="err">ifelse</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="resolution-test-page">
+  
+  
+    <a href="index.html#resolution-test-page" class="anchor-heading" aria-labelledby="resolution-test-page"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#resolution-test-page"></a>1.10.2. Resolution Test Page
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/resolutionTest</span> <span class="p">{</span>
+  <span class="c1">% Display device information</span>
+  <span class="nv">/Courier</span> <span class="nb">findfont</span> <span class="mf">10</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+
+  <span class="mf">72</span> <span class="mf">700</span> <span class="nb">moveto</span>
+  <span class="s">(Device Information)</span> <span class="nb">show</span>
+
+  <span class="mf">72</span> <span class="mf">680</span> <span class="nb">moveto</span>
+  <span class="s">(Resolution: )</span> <span class="nb">show</span>
+  <span class="nf">currentpagedevice</span> <span class="nv">/HWResolution</span> <span class="nb">get</span>
+  <span class="mf">0</span> <span class="nb">get</span> <span class="nf">=string</span> <span class="nb">cvs</span> <span class="nb">show</span>
+  <span class="s">( DPI)</span> <span class="nb">show</span>
+
+  <span class="mf">72</span> <span class="mf">660</span> <span class="nb">moveto</span>
+  <span class="s">(Page Size: )</span> <span class="nb">show</span>
+  <span class="nf">currentpagedevice</span> <span class="nv">/PageSize</span> <span class="nb">get</span>
+  <span class="nb">aload</span> <span class="nb">pop</span>
+  <span class="nb">exch</span> <span class="nf">=string</span> <span class="nb">cvs</span> <span class="nb">show</span>
+  <span class="s">( x )</span> <span class="nb">show</span>
+  <span class="nf">=string</span> <span class="nb">cvs</span> <span class="nb">show</span>
+  <span class="s">( points)</span> <span class="nb">show</span>
+
+  <span class="c1">% Resolution test pattern</span>
+  <span class="mf">100</span> <span class="mf">500</span> <span class="nb">moveto</span>
+  <span class="mf">0</span> <span class="mf">1</span> <span class="mf">99</span> <span class="p">{</span>
+    <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="mf">0</span> <span class="mf">2</span> <span class="nb">rlineto</span>
+    <span class="mf">0</span> <span class="mf">-2</span> <span class="nb">rmoveto</span>
+    <span class="mf">1</span> <span class="mf">0</span> <span class="nb">rmoveto</span>
+  <span class="p">}</span> <span class="kr">for</span>
+  <span class="mf">0.1</span> <span class="nb">setlinewidth</span>
+  <span class="nb">stroke</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nf">resolutionTest</span>
+<span class="err">showpage</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="color-test-page">
+  
+  
+    <a href="index.html#color-test-page" class="anchor-heading" aria-labelledby="color-test-page"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#color-test-page"></a>1.10.3. Color Test Page
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/colorTest</span> <span class="p">{</span>
+  <span class="c1">% Primary colors</span>
+  <span class="mf">50</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/x</span> <span class="mf">50</span> <span class="nb">def</span>
+    <span class="nv">/y</span> <span class="mf">650</span> <span class="nb">def</span>
+    <span class="nv">/size</span> <span class="mf">100</span> <span class="nb">def</span>
+
+    <span class="c1">% Red</span>
+    <span class="mf">1</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>
+    <span class="nf">x</span> <span class="nf">y</span> <span class="nf">size</span> <span class="nf">size</span> <span class="nf">rectfill</span>
+
+    <span class="c1">% Green</span>
+    <span class="mf">0</span> <span class="mf">1</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>
+    <span class="nf">x</span> <span class="nf">size</span> <span class="nb">add</span> <span class="mf">20</span> <span class="nb">add</span> <span class="nf">y</span> <span class="nf">size</span> <span class="nf">size</span> <span class="nf">rectfill</span>
+
+    <span class="c1">% Blue</span>
+    <span class="mf">0</span> <span class="mf">0</span> <span class="mf">1</span> <span class="nb">setrgbcolor</span>
+    <span class="nf">x</span> <span class="nf">size</span> <span class="mf">2</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="mf">40</span> <span class="nb">add</span> <span class="nf">y</span> <span class="nf">size</span> <span class="nf">size</span> <span class="nf">rectfill</span>
+
+    <span class="c1">% Grayscale ramp</span>
+    <span class="nv">/y</span> <span class="nf">y</span> <span class="nf">size</span> <span class="nb">sub</span> <span class="mf">50</span> <span class="nb">sub</span> <span class="nb">def</span>
+    <span class="mf">0</span> <span class="mf">0.1</span> <span class="mf">1</span> <span class="p">{</span>
+      <span class="nv">/gray</span> <span class="nb">exch</span> <span class="nb">def</span>
+      <span class="nf">gray</span> <span class="nb">setgray</span>
+      <span class="nf">x</span> <span class="nf">gray</span> <span class="mf">500</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="nf">y</span> <span class="mf">10</span> <span class="mf">50</span> <span class="nf">rectfill</span>
+    <span class="p">}</span> <span class="kr">for</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nf">colorTest</span>
+<span class="err">showpage</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="error-handling-for-devices">
+  
+  
+    <a href="index.html#error-handling-for-devices" class="anchor-heading" aria-labelledby="error-handling-for-devices"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#error-handling-for-devices"></a>1.11. Error Handling for Devices
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="safe-device-settings">
+  
+  
+    <a href="index.html#safe-device-settings" class="anchor-heading" aria-labelledby="safe-device-settings"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#safe-device-settings"></a>1.11.1. Safe Device Settings
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/safeSetPageDevice</span> <span class="p">{</span>  <span class="c1">% dict -&gt; boolean</span>
+  <span class="p">{</span>
+    <span class="nf">setpagedevice</span>
+    <span class="kc">true</span>
+  <span class="p">}</span> <span class="nf">stopped</span> <span class="p">{</span>
+    <span class="nb">pop</span>  <span class="c1">% Discard error</span>
+    <span class="s">(Warning: Could not set page device)</span> <span class="nb">print</span>
+    <span class="kc">false</span>
+  <span class="p">}</span> <span class="kr">ifelse</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/PageSize</span> <span class="p">[</span><span class="mf">595</span> <span class="mf">842</span><span class="p">]</span> <span class="p">&gt;&gt;</span> <span class="nf">safeSetPageDevice</span> <span class="p">{</span>
+  <span class="s">(Page size set successfully)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="p">{</span>
+  <span class="s">(Using default page size)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="err">ifelse</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="fallback-strategy">
+  
+  
+    <a href="index.html#fallback-strategy" class="anchor-heading" aria-labelledby="fallback-strategy"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#fallback-strategy"></a>1.11.2. Fallback Strategy
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/setPageSizeSafe</span> <span class="p">{</span>  <span class="c1">% size -&gt; -</span>
+  <span class="nb">dup</span> <span class="nf">PageSizes</span> <span class="nb">exch</span> <span class="nf">known</span> <span class="p">{</span>
+    <span class="nf">PageSizes</span> <span class="nb">exch</span> <span class="nb">get</span>
+    <span class="p">&lt;&lt;</span> <span class="nv">/PageSize</span> <span class="mf">3</span> <span class="mf">-1</span> <span class="nb">roll</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+  <span class="p">}</span> <span class="p">{</span>
+    <span class="nb">pop</span>
+    <span class="s">(Unknown page size, using default)</span> <span class="nb">print</span>
+  <span class="p">}</span> <span class="kr">ifelse</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="nv">/A4</span> <span class="nf">setPageSizeSafe</span>        <span class="c1">% Sets A4</span>
+<span class="nv">/CustomSize</span> <span class="nf">setPageSizeSafe</span>  <span class="c1">% Uses default</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="performance-optimization">
+  
+  
+    <a href="index.html#performance-optimization" class="anchor-heading" aria-labelledby="performance-optimization"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#performance-optimization"></a>1.12. Performance Optimization
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="batch-page-setup">
+  
+  
+    <a href="index.html#batch-page-setup" class="anchor-heading" aria-labelledby="batch-page-setup"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#batch-page-setup"></a>1.12.1. Batch Page Setup
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: set once for all pages</span>
+<span class="p">&lt;&lt;</span>
+  <span class="nv">/PageSize</span> <span class="p">[</span><span class="mf">612</span> <span class="mf">792</span><span class="p">]</span>
+  <span class="nv">/NumCopies</span> <span class="mf">1</span>
+  <span class="nv">/Duplex</span> <span class="kc">false</span>
+<span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+
+<span class="c1">% Draw all pages with same settings</span>
+<span class="mf">1</span> <span class="mf">1</span> <span class="mf">10</span> <span class="p">{</span>
+  <span class="nb">pop</span>
+  <span class="c1">% Page content</span>
+  <span class="nb">showpage</span>
+<span class="p">}</span> <span class="kr">for</span>
+
+<span class="c1">% Bad: repeated setup</span>
+<span class="mf">1</span> <span class="mf">1</span> <span class="mf">10</span> <span class="p">{</span>
+  <span class="nb">pop</span>
+  <span class="p">&lt;&lt;</span> <span class="nv">/PageSize</span> <span class="p">[</span><span class="mf">612</span> <span class="mf">792</span><span class="p">]</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+  <span class="c1">% Page content</span>
+  <span class="nb">showpage</span>
+<span class="p">}</span> <span class="err">for</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="minimize-device-changes">
+  
+  
+    <a href="index.html#minimize-device-changes" class="anchor-heading" aria-labelledby="minimize-device-changes"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#minimize-device-changes"></a>1.12.2. Minimize Device Changes
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: group by settings</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/Duplex</span> <span class="kc">false</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+<span class="c1">% Pages 1-5 simplex</span>
+<span class="mf">1</span> <span class="mf">1</span> <span class="mf">5</span> <span class="p">{</span> <span class="nb">pop</span> <span class="nb">showpage</span> <span class="p">}</span> <span class="kr">for</span>
+
+<span class="p">&lt;&lt;</span> <span class="nv">/Duplex</span> <span class="kc">true</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+<span class="c1">% Pages 6-10 duplex</span>
+<span class="mf">6</span> <span class="mf">1</span> <span class="mf">10</span> <span class="p">{</span> <span class="nb">pop</span> <span class="nb">showpage</span> <span class="p">}</span> <span class="kr">for</span>
+
+<span class="c1">% Bad: alternating</span>
+<span class="mf">1</span> <span class="mf">1</span> <span class="mf">10</span> <span class="p">{</span>
+  <span class="nb">dup</span> <span class="mf">2</span> <span class="nb">mod</span> <span class="mf">0</span> <span class="kr">eq</span> <span class="p">{</span>
+    <span class="p">&lt;&lt;</span> <span class="nv">/Duplex</span> <span class="kc">true</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+  <span class="p">}</span> <span class="p">{</span>
+    <span class="p">&lt;&lt;</span> <span class="nv">/Duplex</span> <span class="kc">false</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+  <span class="p">}</span> <span class="kr">ifelse</span>
+  <span class="nb">showpage</span>
+<span class="p">}</span> <span class="err">for</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="best-practices">
+  
+  
+    <a href="index.html#best-practices" class="anchor-heading" aria-labelledby="best-practices"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#best-practices"></a>1.13. Best Practices
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="device-independent-code">
+  
+  
+    <a href="index.html#device-independent-code" class="anchor-heading" aria-labelledby="device-independent-code"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#device-independent-code"></a>1.13.1. Device-Independent Code
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: works on any device</span>
+<span class="nv">/inch</span> <span class="p">{</span> <span class="mf">72</span> <span class="nb">mul</span> <span class="p">}</span> <span class="nb">def</span>
+<span class="mf">1</span> <span class="nf">inch</span> <span class="mf">2</span> <span class="nf">inch</span> <span class="nb">moveto</span>
+<span class="s">(Text)</span> <span class="nb">show</span>
+
+<span class="c1">% Bad: device-specific</span>
+<span class="mf">300</span> <span class="mf">600</span> <span class="nb">moveto</span>  <span class="c1">% Assumes specific resolution</span>
+<span class="s">(Text)</span> <span class="err">show</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="query-before-setting">
+  
+  
+    <a href="index.html#query-before-setting" class="anchor-heading" aria-labelledby="query-before-setting"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#query-before-setting"></a>1.13.2. Query Before Setting
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: check capability first</span>
+<span class="nf">currentpagedevice</span> <span class="nv">/Duplex</span> <span class="nf">known</span> <span class="p">{</span>
+  <span class="p">&lt;&lt;</span> <span class="nv">/Duplex</span> <span class="kc">true</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+<span class="p">}</span> <span class="p">{</span>
+  <span class="s">(Duplex not available)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="kr">ifelse</span>
+
+<span class="c1">% Bad: assume capability</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/Duplex</span> <span class="kc">true</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>  <span class="c1">% May error</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="preserve-device-state">
+  
+  
+    <a href="index.html#preserve-device-state" class="anchor-heading" aria-labelledby="preserve-device-state"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#preserve-device-state"></a>1.13.3. Preserve Device State
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: save and restore</span>
+<span class="nv">/savedDevice</span> <span class="nf">currentpagedevice</span> <span class="nb">def</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/NumCopies</span> <span class="mf">5</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+<span class="c1">% ... print job</span>
+<span class="nf">savedDevice</span> <span class="nf">setpagedevice</span>
+
+<span class="c1">% Bad: don't restore</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/NumCopies</span> <span class="mf">5</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+<span class="c1">% Settings persist!</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="common-pitfalls">
+  
+  
+    <a href="index.html#common-pitfalls" class="anchor-heading" aria-labelledby="common-pitfalls"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#common-pitfalls"></a>1.14. Common Pitfalls
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="forgetting-showpage">
+  
+  
+    <a href="index.html#forgetting-showpage" class="anchor-heading" aria-labelledby="forgetting-showpage"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#forgetting-showpage"></a>1.14.1. Forgetting <code>showpage</code>
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Wrong: page not output</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="s">(Text)</span> <span class="nb">show</span>
+<span class="c1">% No showpage - page stays in memory!</span>
+
+<span class="c1">% Correct</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="s">(Text)</span> <span class="nb">show</span>
+<span class="err">showpage</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="unsupported-parameters">
+  
+  
+    <a href="index.html#unsupported-parameters" class="anchor-heading" aria-labelledby="unsupported-parameters"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#unsupported-parameters"></a>1.14.2. Unsupported Parameters
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Wrong: may cause error</span>
+<span class="p">&lt;&lt;</span> <span class="nv">/UnsupportedFeature</span> <span class="kc">true</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+
+<span class="c1">% Correct: check first</span>
+<span class="nf">currentpagedevice</span> <span class="nv">/UnsupportedFeature</span> <span class="nf">known</span> <span class="p">{</span>
+  <span class="p">&lt;&lt;</span> <span class="nv">/UnsupportedFeature</span> <span class="kc">true</span> <span class="p">&gt;&gt;</span> <span class="nf">setpagedevice</span>
+<span class="p">}</span> <span class="p">{</span>
+  <span class="s">(Feature not supported)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="err">ifelse</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="mixing-user-and-device-space">
+  
+  
+    <a href="index.html#mixing-user-and-device-space" class="anchor-heading" aria-labelledby="mixing-user-and-device-space"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#mixing-user-and-device-space"></a>1.14.3. Mixing User and Device Space
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Wrong: confused coordinate systems</span>
+<span class="nb">matrix</span> <span class="nb">currentmatrix</span> <span class="nb">dtransform</span> <span class="nb">moveto</span>  <span class="c1">% Wrong!</span>
+
+<span class="c1">% Correct: stay in user space</span>
+<span class="mf">100</span> <span class="mf">200</span> <span class="nb">moveto</span>  <span class="c1">% User space coordinates</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="see-also">
+  
+  
+    <a href="index.html#see-also" class="anchor-heading" aria-labelledby="see-also"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#see-also"></a>1.15. See Also
+  
+  
+</h3>
+    
+<div class="ulist">
+<ul>
+<li>
+<p><a href="../../basic/coordinate-systems/index.html">Coordinate Systems</a> - Device vs user space</p>
+</li>
+<li>
+<p><a href="../../basic/graphics-state/index.html">Graphics State</a> - State management</p>
+</li>
+<li>
+<p><a href="../file-operations/index.html">File Operations</a> - Output control</p>
+</li>
+<li>
+<p><a href="../resource-management/index.html">Resource Management</a> - Device resources</p>
+</li>
+<li>
+<p><a href="../error-handling/index.html">Error Handling</a> - Device errors</p>
+</li>
+<li>
+<p><a href="../../../commands/references/index.html">Device Output Commands</a> - Output operators</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+
+          
+
+          
+            
+          
+        </main>
+        
+<hr>
+<footer>
+  
+    <p><a href="index.html#top" id="back-to-top">Back to top</a></p>
+  
+
+  <p class="text-small mb-0">Copyright &copy; 2025 Ribose. PostScript is a trademark of Adobe. Distributed under the <a href="https://github.com/claricle/postscript-guide/blob/main/LICENSE">MIT License</a>.</p>
+
+  <div class="d-md-none mt-4 fs-2">
+    
+    
+      This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+    
+  </div>
+</footer>
+
+      </div>
+    </div>
+    
+      
+<button id="search-button" class="search-button btn-reset" aria-label="Focus on search">
+  <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+</button>
+
+
+<div class="search-overlay"></div>
+
+    
+  </div>
+
+  
+</body>
+</html>
+

@@ -1,0 +1,1421 @@
+From 8356a3d09dd86ffcd7fb4ba71fb4e2c302474246 Mon Sep 17 00:00:00 2001
+From: Jeeves <jeeves@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 23:33:16 +0200
+Subject: [PATCH] Add an annotated CCAMR frontend for CESK-Theta metatracing
+
+---
+ limestone/traceml/ccamr/README.md      | 122 ++++++
+ limestone/traceml/ccamr/counter-vm.lua |  19 +
+ limestone/traceml/ccamr/frontend.cpp   | 539 +++++++++++++++++++++++++
+ limestone/traceml/ccamr/frontend.hpp   |  45 +++
+ limestone/traceml/ccamr/ltrace.cpp     | 209 ++++++++++
+ limestone/traceml/ccamr/ltrace.hpp     |  29 ++
+ limestone/traceml/ccamr/main.cpp       | 128 ++++++
+ limestone/traceml/ccamr/test.cpp       | 188 +++++++++
+ limestone/traceml/cesk_theta.cpp       |   3 +-
+ limestone/traceml/cesk_theta.hpp       |   3 +
+ limestone/traceml/cmake/w7-ccamr.cmake |  29 ++
+ 11 files changed, 1313 insertions(+), 1 deletion(-)
+ create mode 100644 limestone/traceml/ccamr/README.md
+ create mode 100644 limestone/traceml/ccamr/counter-vm.lua
+ create mode 100644 limestone/traceml/ccamr/frontend.cpp
+ create mode 100644 limestone/traceml/ccamr/frontend.hpp
+ create mode 100644 limestone/traceml/ccamr/ltrace.cpp
+ create mode 100644 limestone/traceml/ccamr/ltrace.hpp
+ create mode 100644 limestone/traceml/ccamr/main.cpp
+ create mode 100644 limestone/traceml/ccamr/test.cpp
+ create mode 100644 limestone/traceml/cmake/w7-ccamr.cmake
+
+diff --git a/limestone/traceml/ccamr/README.md b/limestone/traceml/ccamr/README.md
+new file mode 100644
+index 000000000..6cc6bf5c3
+--- /dev/null
++++ b/limestone/traceml/ccamr/README.md
+@@ -0,0 +1,122 @@
++# A CCAMR interpreter frontend for TraceML
++
++This frontend parses CCAMR's existing AST and directives. The entry is an
++**interpreter function**, not the guest program. CCAMR lowers the interpreter
++to an owning CESK-Theta tape; the existing CESK runtime records and replays
++its hot paths. No Lua evaluation, dynamic library load, or native execution
++is done while lowering. Existing TraceML and CCAMR entry points are unchanged.
++
++## Try it
++
++From libstone's root:
++
++    cmake -S limestone -B build/limestone -DLIMESTONE_BUILD_TOOLS=ON \
++      -DLIMESTONE_BUILD_TESTS=ON -DLIMESTONE_ENABLE_PERSISTENT_CACHE=OFF \
++      -DLIMESTONE_ENABLE_NATIVE_FFI=OFF
++    cmake --build build/limestone --target traceml-ccamr traceml-ccamr-test
++    ctest --test-dir build/limestone -R '^traceml-ccamr-' --output-on-failure
++
++    demo=limestone/traceml/ccamr/counter-vm.lua
++    build/limestone/traceml-ccamr "$demo" dispatch \
++      --green program=2 --red remaining=8 --red acc=0 --blue bias=0 \
++      --hot 1 --dump dispatch.cesk --trace-ir
++
++The fixture implements a two-operation countdown VM. Its bytecode word
++selects a scale, used to dispatch Add3 or Double at each tick. The JIT
++records the repeated Add3 path. On the final tick, the guard side-exits
++**before** the branch, and the interpreter dispatches Double exactly
++once. Both traced and interpreted runs return 42. Add `--native` to try
++the existing native AMD64 segments; check `native_entries` rather than
++assuming every operation was compiled. Use `--hot 0` for interpretation.
++`--compile-only` writes the listing without running and needs no red
++inputs. The listing is diagnostic CESK notation, not a reload format.
++C++ callers get the verified tape directly in memory.
++
++## Roles and stages
++
++Put directives before the target function. Every formal has exactly one
++stage. For example:
++
++    {!Trace#dispatch}
++    {!TraceGreen#dispatch:(program)}
++    {!TraceRed#dispatch:(remaining, acc)}
++    {!TraceBlue#dispatch:(bias)}
++
++- **Green** is a read-only interpreter/tracer specialization input (for
++  example a guest bytecode word). Lowering embeds its exact value. Using a
++  different green value means creating another tape, so it cannot reuse a
++  trace guarded for an incompatible green specialization. This first
++  implementation specializes once per invocation of the frontend; it does
++  not maintain a persistent profile or a PyPy-style dynamic green tuple
++  table.
++- **Red** is live VM state. Red formals and VM locals are lexical CESK
++  store cells. One tape can be run with different red inputs.
++- **Blue** is a frontend-only metaprogram input, not a PyPy color.
++  `ltrace.stage(expr)` evaluates a pure scalar expression over literals and
++  blue inputs once, emits its value, and does not allocate a blue VM slot.
++  Blue inputs cannot be read in ordinary runtime expressions or from a
++  dynamic VM scope. Nested runtime specialization and arbitrary build-time
++  execution are deliberately out of scope.
++
++The supported dialect has wrapping signed 64-bit Lua integer arithmetic
++(`+`, `-`, `*`, unary `-`, `&`, `~`, `|`), booleans, comparisons, lexical
++scalar locals, single assignment with a fixed type, `do`, `if`/`elseif`,
++boolean `and`/`or`, `while`, `break`, and scalar `return`. Parameters
++currently accept integer values; intermediate locals and results can
++also be booleans. Conditions must be boolean. For example, `not 0` is
++false, as in Lua, rather than borrowing CESK's integer truthiness.
++Floats, floats produced by `/`, floor division, remainder, Lua shifts,
++tables, closures, ordinary calls, implicit globals, multiple results and
++arbitrary effects are rejected rather than translated with different
++semantics. Fixed lexical cells are allocated in the entry prologue, not
++on every loop iteration. Default execution limits still apply.
++
++## ltrace
++
++The CCAMR source intrinsics are recognized during lowering:
++
++- `ltrace.merge()` as the first statement of a `while` body marks the
++  condition PC as the eligible on-stack replacement (OSR) entry. Ordinary
++  loops remain interpreted. Backward arrivals heat the marked entry; OSR
++  uses the live CESK state. The intrinsic emits no guest operation.
++- `ltrace.guard(bool_expr)` as an entire `if`/`elseif`/`while` condition
++  names a branch for source diagnostics and lowers to `Test` + `Branch`.
++  It is not an assertion. Either condition outcome is valid; a mismatched
++  recorded outcome deoptimizes before the branch. Ordinary dynamic
++  branches in a trace also retain their guards.
++- `ltrace.stage(expr)` crosses the blue-to-runtime stage boundary.
++- `ltrace.load(name)` and `ltrace.store(name, expr)` access a lexical VM
++  cell, not a native address. Store checks lexical mutability and type.
++- `ltrace.op("Add", a, b)` names a supported CESK ISA operation directly:
++  `Add`, `Sub`, `Mul`, `BitAnd`, `BitOr`, `BitXor`, `Eq`, `Ne`, `Lt`, `Le`,
++  `Gt` and `Ge`. It does not expose unchecked addresses, labels, or host
++  memory; control transfer still comes from source-level control flow.
++
++For embedding, link the build-tree CMake target `traceml_ccamr`, include
++`frontend.hpp` and `ltrace.hpp`, and use the namespaces
++`limestone::traceml::ccamr_frontend` and `limestone::traceml::ltrace`.
++`lower` produces tape, source positions and role/guard/merge metadata;
++`execute` takes only red bindings. `ltrace::analyze` summarizes tape
++operations and backedges; `validate` checks ISA operands, lexical layout,
++allocation prologue and operand-stack heights at control-flow joins.
++`structured` lifts a recorded CESK path into the existing structured trace
++IR, and `rewrite` verifies and optimizes a copy. Those are inspection and
++transformation operations: `--trace-ir` does not replace the default
++CESK replay. The structural verifiers do not claim a formal equivalence
++proof. A path containing operations not supported by the structured IR
++lifter (for example `Dup` in a short-circuit expression) can still run
++through CESK's portable replay.
++
++Set the CESK segment budget with `ExecutionOptions::suspend_after_steps`
++to get an owning checkpoint. Use `ltrace::resume` with the original module
++and the checkpoint to continue; it reapplies the same OSR policy but
++starts a fresh trace cache. Guard exits differ from budget checkpoints:
++guard recovery is automatic inside execution. A backend must preserve
++the live state and resume PC; it must not replay effects that committed
++prior to a guard.
++
++This is a scalar interpreter frontend, not a general CCAMR-to-CESK
++compiler or a replacement for the TraceML extension SDK. Rich VM heaps,
++interpreter calls, user-written guard recovery, dynamic code objects,
++formal proof passes, and general CCAMR-defined machine execution are
++separate extensions.
+diff --git a/limestone/traceml/ccamr/counter-vm.lua b/limestone/traceml/ccamr/counter-vm.lua
+new file mode 100644
+index 000000000..3a08c3e11
+--- /dev/null
++++ b/limestone/traceml/ccamr/counter-vm.lua
+@@ -0,0 +1,19 @@
++{!Trace#dispatch}
++{!TraceGreen#dispatch:(program)}
++{!TraceRed#dispatch:(remaining, acc)}
++{!TraceBlue#dispatch:(bias)}
++function dispatch(program, remaining, acc, bias)
++  while remaining > 0 do
++    ltrace.merge()
++    -- Toy countdown ISA: the low bits select the scaling factor in a
++    -- threshold instruction. This interpreter dispatches Add3 or Double.
++    local opcode = remaining * (program & 3)
++    if ltrace.guard(opcode > ltrace.stage(bias + 2)) then
++      ltrace.store(acc, ltrace.op("Add", ltrace.load(acc), 3))
++    else
++      acc = acc * 2
++    end
++    remaining = remaining - 1
++  end
++  return acc
++end
+diff --git a/limestone/traceml/ccamr/frontend.cpp b/limestone/traceml/ccamr/frontend.cpp
+new file mode 100644
+index 000000000..bf1c41bb3
+--- /dev/null
++++ b/limestone/traceml/ccamr/frontend.cpp
+@@ -0,0 +1,539 @@
++#include "ltrace.hpp"
++
++#include <ccamr/parser.hpp>
++#include <bit>
++#include <sstream>
++
++namespace limestone::traceml::ccamr_frontend {
++namespace {
++using namespace ::ccamr;
++using cesk_theta::Cell;
++using Op = cesk_theta::Opcode;
++using Code = Error::Code;
++using Tok = TokenKind;
++
++enum class Type { Int, Bool };
++struct Local {
++  size_t slot;
++  Type type;
++  bool readonly;
++};
++struct Staged {
++  Type type;
++  Cell value;
++};
++
++SourceLocation at(Span span) {
++  return {span.begin.offset, span.begin.line, span.begin.column};
++}
++
++[[noreturn]] void reject(Span span, std::string message, Code code = Code::Unsupported) {
++  throw Error{code, std::to_string(span.begin.line) + ":" + std::to_string(span.begin.column)
++    + ": " + std::move(message)};
++}
++
++bool trace_directive(std::string_view name) {
++  return name == "Trace" || name == "TraceGreen" || name == "TraceRed" || name == "TraceBlue";
++}
++
++const Function& find_entry(const Chunk& chunk, std::string_view entry) {
++  const Function* result = nullptr;
++  for (const auto& stmt : chunk.body.statements) {
++    const Function* candidate = nullptr;
++    if (const auto* f = stmt->get<FunctionDeclStmt>(); f && !f->has_method &&
++          f->path.size() == 1 && f->path.front() == entry)
++      candidate = f->function.get();
++    else if (const auto* local = stmt->get<LocalFunctionStmt>(); local && local->name == entry)
++      candidate = local->function.get();
++    if (!candidate && !stmt->get<EmptyStmt>())
++      reject(stmt->span, "trace unit must contain only the selected entry definition");
++    if (candidate) {
++      if (result) reject(stmt->span, "ambiguous trace entry", Code::Conflict);
++      result = candidate;
++    }
++  }
++  if (!result) reject(chunk.span, "trace entry not found: " + std::string(entry), Code::NotFound);
++  if (result->vararg || result->method || result->return_type_hint ||
++      std::any_of(result->params.begin(), result->params.end(),
++                  [](const auto& p) { return p.type_hint.has_value(); }))
++    reject(result->span, "trace entries require fixed, untyped scalar parameters");
++  return *result;
++}
++
++std::map<std::string, Role, std::less<>> roles_for(const Chunk& chunk, std::string_view entry) {
++  std::map<std::string, Role, std::less<>> roles;
++  bool annotated = false;
++  std::unordered_set<std::string> seen;
++  for (const auto& d : chunk.directives) {
++    if (!trace_directive(d.name) || d.target != entry)
++      reject(d.span, "unexpected directive or target: " + d.name);
++    if (!seen.insert(d.name).second)
++      reject(d.span, "duplicate trace directive: " + d.name, Code::Conflict);
++    // Restrict declarations to the front of the translation unit. Names
++    // are exact labels, not lookups through Lua's environment.
++    for (const auto& stmt : chunk.body.statements)
++      if (!stmt->get<EmptyStmt>() && stmt->span.begin.offset < d.span.end.offset)
++        reject(d.span, "trace directives must precede the entry definition");
++    if (d.name == "Trace") {
++      if (!d.params.empty()) reject(d.span, "Trace takes no parameters");
++      annotated = true;
++      continue;
++    }
++    const auto role = d.name == "TraceGreen" ? Role::Green :
++      d.name == "TraceBlue" ? Role::Blue : Role::Red;
++    for (const auto& name : d.params)
++      if (!roles.emplace(name, role).second)
++        reject(d.span, "parameter has more than one trace role: " + name, Code::Conflict);
++  }
++  if (!annotated)
++    reject(chunk.span, "missing {!Trace#" + std::string(entry) + "}", Code::InvalidArgument);
++  return roles;
++}
++
++bool intrinsic(const Expr& expr, std::string_view member) {
++  const auto* call = expr.get<CallExpr>();
++  if (!call) return false;
++  const auto* index = call->callee->get<IndexExpr>();
++  if (!index || !index->dot) return false;
++  const auto* base = index->object->get<NameExpr>();
++  const auto* key = index->key->get<StringLit>();
++  return base && key && base->name == "ltrace" && key->bytes == member;
++}
++
++struct Binary {
++  Op op;
++  Type result;
++};
++Binary binary(Tok tok, Type l, Type r, Span span) {
++  if (tok == Tok::eq || tok == Tok::ne) return {tok == Tok::eq ? Op::Eq : Op::Ne, Type::Bool};
++  if (l != Type::Int || r != Type::Int) reject(span, "operator requires integer operands");
++  switch (tok) {
++    case Tok::plus: return {Op::Add, Type::Int};
++    case Tok::minus: return {Op::Sub, Type::Int};
++    case Tok::star: return {Op::Mul, Type::Int};
++    case Tok::amp: return {Op::BitAnd, Type::Int};
++    case Tok::tilde: return {Op::BitXor, Type::Int};
++    case Tok::pipe: return {Op::BitOr, Type::Int};
++    case Tok::lt: return {Op::Lt, Type::Bool};
++    case Tok::le: return {Op::Le, Type::Bool};
++    case Tok::gt: return {Op::Gt, Type::Bool};
++    case Tok::ge: return {Op::Ge, Type::Bool};
++    default: reject(span, std::string("unsupported trace operator: ") + to_string(tok));
++  }
++}
++
++Cell fold(Op op, Cell a, Cell b) {
++  const auto x = static_cast<uint64_t>(a), y = static_cast<uint64_t>(b);
++  switch (op) {
++    case Op::Add: return std::bit_cast<Cell>(x + y);
++    case Op::Sub: return std::bit_cast<Cell>(x - y);
++    case Op::Mul: return std::bit_cast<Cell>(x * y);
++    case Op::BitAnd: return std::bit_cast<Cell>(x & y);
++    case Op::BitXor: return std::bit_cast<Cell>(x ^ y);
++    case Op::BitOr: return std::bit_cast<Cell>(x | y);
++    case Op::Eq: return a == b;
++    case Op::Ne: return a != b;
++    case Op::Lt: return a < b;
++    case Op::Le: return a <= b;
++    case Op::Gt: return a > b;
++    case Op::Ge: return a >= b;
++    default: throw Error{Code::Internal, "unknown staged operation"};
++  }
++}
++
++struct Builder {
++  Module out;
++  std::vector<std::map<std::string, Local, std::less<>>> scopes{1};
++  std::map<std::string, Role, std::less<>> roles;
++  std::vector<std::vector<size_t>> break_targets;
++  std::optional<Type> return_type;
++  size_t red_count = 0;
++
++  size_t emit(Op op, Span span, Cell a = 0, Cell b = 0) {
++    const auto pc = out.tape.size();
++    out.tape.push_back({op, a, b});
++    out.source.push_back(at(span));
++    return pc;
++  }
++  Cell here() const { return static_cast<Cell>(out.tape.size()); }
++  const Local* local(const std::string& name) const {
++    for (auto it = scopes.rbegin(); it != scopes.rend(); ++it)
++      if (auto var = it->find(name); var != it->end()) return &var->second;
++    return nullptr;
++  }
++  void reserve_name(std::string_view name, Span span) const {
++    if (name == "ltrace" || name == "_ENV") reject(span, "reserved trace binding");
++  }
++  bool is_role(const std::string& name, Role r) const {
++    const auto role = roles.find(name);
++    return role != roles.end() && role->second == r;
++  }
++  void add_param(const Param& p) {
++    reserve_name(p.name, p.span);
++    const auto role = roles.find(p.name);
++    if (role == roles.end()) reject(p.span, "parameter has no trace role: " + p.name);
++    if (std::any_of(out.parameters.begin(), out.parameters.end(),
++                    [&](auto& known) { return known.name == p.name; }))
++      reject(p.span, "duplicate parameter: " + p.name, Code::Conflict);
++    out.parameters.push_back({p.name, role->second, at(p.span)});
++    if (role->second == Role::Red) {
++      if (out.specialization.contains(p.name)) reject(p.span, "red parameter cannot be specialized");
++      scopes.front().emplace(p.name, Local{red_count++, Type::Int, false});
++      ++out.slots;
++    } else if (!out.specialization.contains(p.name)) {
++      reject(p.span, "missing specialization argument: " + p.name, Code::InvalidArgument);
++    }
++  }
++  Staged stage(const Expr& expr) const {
++    if (const auto* e = expr.get<IntLit>()) return {Type::Int, e->value};
++    if (const auto* e = expr.get<BoolLit>()) return {Type::Bool, e->value};
++    if (const auto* e = expr.get<ParenExpr>()) return stage(*e->inner);
++    if (const auto* e = expr.get<NameExpr>(); e && !local(e->name) && is_role(e->name, Role::Blue))
++      return {Type::Int, out.specialization.at(e->name)};
++    if (const auto* e = expr.get<UnaryExpr>()) {
++      const auto a = stage(*e->operand);
++      if (e->op == Tok::kw_not) return {Type::Bool, a.type == Type::Bool && !a.value};
++      if (a.type != Type::Int) reject(expr.span, "staged unary operator requires an integer");
++      if (e->op == Tok::minus) return {Type::Int, fold(Op::Sub, 0, a.value)};
++      if (e->op == Tok::tilde) return {Type::Int, fold(Op::BitXor, -1, a.value)};
++    }
++    if (const auto* e = expr.get<BinaryExpr>()) {
++      const auto l = stage(*e->lhs), r = stage(*e->rhs);
++      const auto b = binary(e->op, l.type, r.type, expr.span);
++      if (l.type != r.type)
++        return {Type::Bool, b.op == Op::Ne};
++      return {b.result, fold(b.op, l.value, r.value)};
++    }
++    reject(expr.span, "stage accepts pure scalar expressions over blue inputs and literals");
++  }
++  Type emit_binary(Tok token, Type l, Type r, Span span) {
++    const auto b = binary(token, l, r, span);
++    if (l != r) {
++      // Lua equality distinguishes booleans from integers even though CESK
++      // represents both as raw cells here.
++      emit(Op::Drop, span);
++      emit(Op::Drop, span);
++      emit(Op::Constant, span, b.op == Op::Ne);
++    } else {
++      emit(b.op, span);
++    }
++    return b.result;
++  }
++  Type expression(const Expr& expr) {
++    if (const auto* e = expr.get<ParenExpr>()) return expression(*e->inner);
++    if (const auto* e = expr.get<IntLit>()) {
++      emit(Op::Constant, expr.span, e->value);
++      return Type::Int;
++    }
++    if (const auto* e = expr.get<BoolLit>()) {
++      emit(Op::Constant, expr.span, e->value);
++      return Type::Bool;
++    }
++    if (const auto* e = expr.get<NameExpr>()) {
++      if (const auto* v = local(e->name)) {
++        emit(Op::Load, expr.span, static_cast<Cell>(v->slot));
++        return v->type;
++      }
++      if (is_role(e->name, Role::Green)) {
++        emit(Op::Constant, expr.span, out.specialization.at(e->name));
++        return Type::Int;
++      }
++      if (is_role(e->name, Role::Blue))
++        reject(expr.span, "blue parameter may only be read inside ltrace.stage");
++      reject(expr.span, "unresolved scalar binding: " + e->name);
++    }
++    if (const auto* e = expr.get<UnaryExpr>()) {
++      const auto t = expression(*e->operand);
++      if (e->op == Tok::kw_not) {
++        if (t == Type::Int) {
++          emit(Op::Drop, expr.span);
++          emit(Op::Constant, expr.span, 0);
++        } else {
++          emit(Op::Constant, expr.span, 0);
++          emit(Op::Eq, expr.span);
++        }
++        return Type::Bool;
++      }
++      if (t == Type::Int && e->op == Tok::minus) {
++        emit(Op::Neg, expr.span);
++        return Type::Int;
++      }
++      if (t == Type::Int && e->op == Tok::tilde) {
++        emit(Op::Constant, expr.span, -1);
++        emit(Op::BitXor, expr.span);
++        return Type::Int;
++      }
++      reject(expr.span, "unsupported unary operator or operand type");
++    }
++    if (const auto* e = expr.get<BinaryExpr>()) {
++      const auto l = expression(*e->lhs);
++      if (e->op == Tok::kw_and || e->op == Tok::kw_or) {
++        // This subset permits only boolean operands for short circuiting.
++        if (l != Type::Bool) reject(expr.span, "short circuit requires boolean operands");
++        emit(Op::Dup, expr.span);
++        emit(Op::Test, expr.span);
++        const auto branch = emit(Op::Branch, expr.span);
++        const auto rhs = here();
++        emit(Op::Drop, expr.span);
++        const auto r = expression(*e->rhs);
++        if (r != Type::Bool) reject(expr.span, "short circuit requires boolean operands");
++        const auto end = here();
++        out.tape[branch].operand = e->op == Tok::kw_and ? rhs : end;
++        out.tape[branch].alternative = e->op == Tok::kw_and ? end : rhs;
++        return Type::Bool;
++      }
++      const auto r = expression(*e->rhs);
++      return emit_binary(e->op, l, r, expr.span);
++    }
++    if (intrinsic(expr, "load")) {
++      const auto& args = expr.get<CallExpr>()->args;
++      const auto* name = args.size() == 1 ? args.front()->get<NameExpr>() : nullptr;
++      if (!name || !local(name->name))
++        reject(expr.span, "ltrace.load takes one VM binding");
++      return expression(*args.front());
++    }
++    if (intrinsic(expr, "op")) {
++      const auto& args = expr.get<CallExpr>()->args;
++      const auto* name = args.size() == 3 ? args.front()->get<StringLit>() : nullptr;
++      if (!name) reject(expr.span, "ltrace.op takes a literal opcode name and two operands");
++      const auto l = expression(*args[1]);
++      const auto r = expression(*args[2]);
++      constexpr std::pair<std::string_view, Tok> operations[] = {
++        {"Add", Tok::plus}, {"Sub", Tok::minus}, {"Mul", Tok::star},
++        {"BitAnd", Tok::amp}, {"BitOr", Tok::pipe}, {"BitXor", Tok::tilde},
++        {"Lt", Tok::lt}, {"Le", Tok::le}, {"Gt", Tok::gt}, {"Ge", Tok::ge},
++        {"Eq", Tok::eq}, {"Ne", Tok::ne},
++      };
++      for (const auto& [opcode, token] : operations) {
++        if (opcode != name->bytes) continue;
++        return emit_binary(token, l, r, expr.span);
++      }
++      reject(expr.span, "opcode is not a supported scalar instruction: " + name->bytes);
++    }
++    if (intrinsic(expr, "stage")) {
++      const auto& args = expr.get<CallExpr>()->args;
++      if (args.size() != 1) reject(expr.span, "ltrace.stage takes one expression");
++      const auto value = stage(*args.front());
++      emit(Op::Constant, expr.span, value.value);
++      return value.type;
++    }
++    reject(expr.span, "unsupported trace expression");
++  }
++  size_t test(const Expr& expr) {
++    const bool guard = intrinsic(expr, "guard");
++    const Expr* tested = &expr;
++    if (guard) {
++      const auto& args = expr.get<CallExpr>()->args;
++      if (args.size() != 1) reject(expr.span, "ltrace.guard takes one condition");
++      tested = args.front().get();
++    }
++    if (expression(*tested) != Type::Bool) reject(expr.span, "expected a boolean condition");
++    emit(Op::Test, expr.span);
++    const auto branch = emit(Op::Branch, expr.span);
++    if (guard) out.explicit_guards.push_back(branch);
++    return branch;
++  }
++  bool block(const Block& b, size_t start = 0) {
++    scopes.emplace_back();
++    bool can_fall_through = true;
++    for (size_t i = start; i < b.statements.size(); ++i)
++      can_fall_through = statement(*b.statements[i]) && can_fall_through;
++    scopes.pop_back();
++    return can_fall_through;
++  }
++  bool statement(const Stmt& stmt) {
++    if (stmt.get<EmptyStmt>()) return true;
++    if (const auto* s = stmt.get<LocalStmt>()) {
++      if (s->names.size() != 1 || s->values.size() != 1 || s->names.front().type_hint ||
++          s->names.front().attr == LocalAttr::close)
++        reject(stmt.span, "only one initialized scalar local without a type hint is supported");
++      const auto& name = s->names.front();
++      reserve_name(name.name, name.span);
++      const auto t = expression(*s->values.front());
++      const auto slot = out.slots++;
++      emit(Op::Store, stmt.span, static_cast<Cell>(slot));
++      scopes.back().insert_or_assign(name.name, Local{slot, t, name.attr == LocalAttr::const_});
++      return true;
++    }
++    if (const auto* s = stmt.get<CallStmt>(); s && intrinsic(*s->call, "store")) {
++      const auto& args = s->call->get<CallExpr>()->args;
++      const auto* name = args.size() == 2 ? args.front()->get<NameExpr>() : nullptr;
++      const auto* v = name ? local(name->name) : nullptr;
++      if (!v || v->readonly) reject(stmt.span, "ltrace.store requires a mutable VM scalar and a value");
++      if (expression(*args[1]) != v->type) reject(stmt.span, "ltrace.store changes scalar type");
++      emit(Op::Store, stmt.span, static_cast<Cell>(v->slot));
++      return true;
++    }
++    if (const auto* s = stmt.get<AssignStmt>()) {
++      if (s->targets.size() != 1 || s->values.size() != 1 || !s->targets.front()->get<NameExpr>())
++        reject(stmt.span, "expected one scalar assignment");
++      const auto& name = s->targets.front()->get<NameExpr>()->name;
++      const auto* v = local(name);
++      if (!v || v->readonly) reject(stmt.span, "assignment requires a mutable VM scalar: " + name);
++      if (expression(*s->values.front()) != v->type) reject(stmt.span, "assignment changes scalar type");
++      emit(Op::Store, stmt.span, static_cast<Cell>(v->slot));
++      return true;
++    }
++    if (const auto* s = stmt.get<IfStmt>()) {
++      std::vector<size_t> ends;
++      bool falls = !s->else_body;
++      for (const auto& clause : s->clauses) {
++        const auto b = test(*clause.cond);
++        out.tape[b].operand = here();
++        if (block(clause.body)) {
++          falls = true;
++          ends.push_back(emit(Op::Jump, clause.span));
++        }
++        out.tape[b].alternative = here();
++      }
++      if (s->else_body) falls = block(*s->else_body) || falls;
++      for (auto j : ends) out.tape[j].operand = here();
++      return falls;
++    }
++    if (const auto* s = stmt.get<DoStmt>()) return block(s->body);
++    if (const auto* s = stmt.get<WhileStmt>()) {
++      const auto head = here();
++      size_t start = 0;
++      const auto& statements = s->body.statements;
++      if (!statements.empty()) {
++        const auto* call = statements.front()->get<CallStmt>();
++        if (call && intrinsic(*call->call, "merge")) {
++          if (!call->call->get<CallExpr>()->args.empty()) reject(call->call->span, "ltrace.merge takes no arguments");
++          out.merge_points.push_back(static_cast<size_t>(head));
++          ++start;
++        }
++      }
++      const auto b = test(*s->cond);
++      out.tape[b].operand = here();
++      break_targets.emplace_back();
++      if (block(s->body, start)) emit(Op::Jump, stmt.span, head);
++      out.tape[b].alternative = here();
++      for (auto j : break_targets.back()) out.tape[j].operand = here();
++      break_targets.pop_back();
++      return true;
++    }
++    if (stmt.get<BreakStmt>()) {
++      if (break_targets.empty()) reject(stmt.span, "break outside translated loop");
++      break_targets.back().push_back(emit(Op::Jump, stmt.span));
++      return false;
++    }
++    if (const auto* s = stmt.get<ReturnStmt>()) {
++      if (s->values.size() != 1) reject(stmt.span, "expected exactly one scalar result");
++      const auto type = expression(*s->values.front());
++      if (return_type && type != *return_type) reject(stmt.span, "inconsistent result type");
++      return_type = type;
++      emit(Op::Stop, stmt.span);
++      return false;
++    }
++    reject(stmt.span, "unsupported trace statement (ltrace.merge must be first in a while body)");
++  }
++  void prologue(Span span) {
++    auto body = std::move(out.tape);
++    auto sources = std::move(out.source);
++    out.tape.clear();
++    out.source.clear();
++    for (size_t i = 0; i < red_count; ++i) emit(Op::Bind, span);
++    for (size_t i = red_count; i < out.slots; ++i) {
++      emit(Op::Constant, span);
++      emit(Op::Bind, span);
++    }
++    const auto offset = here();
++    for (auto& i : body) {
++      if (i.opcode == Op::Load || i.opcode == Op::Store)
++        i.operand = static_cast<Cell>(out.slots) - 1 - i.operand;
++      if (i.opcode == Op::Jump || i.opcode == Op::Branch) i.operand += offset;
++      if (i.opcode == Op::Branch) i.alternative += offset;
++    }
++    for (auto& p : out.merge_points) p += static_cast<size_t>(offset);
++    for (auto& p : out.explicit_guards) p += static_cast<size_t>(offset);
++    std::sort(out.explicit_guards.begin(), out.explicit_guards.end());
++    out.tape.insert(out.tape.end(), body.begin(), body.end());
++    out.source.insert(out.source.end(), sources.begin(), sources.end());
++  }
++};
++
++} // namespace
++
++Result<Module> lower(std::string_view source, std::string_view function,
++                     const Bindings& specialization) {
++  try {
++    const auto ast = ::ccamr::parse(source);
++    const auto& entry = find_entry(ast, function);
++    Builder b;
++    b.out.function = function;
++    b.out.specialization = specialization;
++    b.roles = roles_for(ast, function);
++    for (const auto& p : entry.params) b.add_param(p);
++    if (b.roles.size() != b.out.parameters.size() ||
++        b.out.parameters.size() != b.red_count + specialization.size())
++      reject(entry.span, "unknown trace role or specialization name", Code::InvalidArgument);
++    if (b.block(entry.body) || !b.return_type)
++      reject(entry.span, "trace entry may fall through without a scalar result");
++    b.out.returns_boolean = *b.return_type == Type::Bool;
++    // Unreachable code after control transfer can contain forward edges to
++    // the end. Reject rather than give such edges a fabricated return value.
++    for (const auto& i : b.out.tape) {
++      const auto n = static_cast<Cell>(b.out.tape.size());
++      if (((i.opcode == Op::Jump || i.opcode == Op::Branch) && i.operand == n) ||
++          (i.opcode == Op::Branch && i.alternative == n))
++        reject(entry.span, "unreachable code has an unresolved control-flow edge");
++    }
++    b.prologue(entry.span);
++    if (auto valid = ltrace::validate(b.out); !valid) return Result<Module>::err(valid.error());
++    return Result<Module>::ok(std::move(b.out));
++  } catch (const Error& e) {
++    return Result<Module>::err(e);
++  } catch (const ::ccamr::Error& e) {
++    const auto pos = e.where().begin;
++    return Result<Module>::err({e.category() == ::ccamr::ErrorCategory::limit ?
++      Code::ResourceLimit : Code::Parse, std::to_string(pos.line) + ":" +
++      std::to_string(pos.column) + ": " + e.what()});
++  } catch (const std::bad_alloc&) {
++    return Result<Module>::err({Code::ResourceLimit, "CCAMR trace lowering ran out of memory"});
++  }
++}
++
++Result<cesk_theta::ExecutionResult> execute(const Module& m, const Bindings& red,
++                                           cesk_theta::ExecutionOptions options) {
++  using R = Result<cesk_theta::ExecutionResult>;
++  if (auto valid = ltrace::validate(m); !valid) return R::err(valid.error());
++  std::vector<Cell> inputs;
++  for (auto it = m.parameters.rbegin(); it != m.parameters.rend(); ++it)
++    if (it->role == Role::Red) {
++      const auto found = red.find(it->name);
++      if (found == red.end()) return R::err({Code::InvalidArgument, "missing red input: " + it->name});
++      inputs.push_back(found->second);
++    }
++  if (inputs.size() != red.size()) return R::err({Code::InvalidArgument, "unexpected red input"});
++  options.trace_header = [merges = m.merge_points, prior = std::move(options.trace_header)](size_t pc) {
++    return std::binary_search(merges.begin(), merges.end(), pc) && (!prior || prior(pc));
++  };
++  return cesk_theta::execute(m.tape, inputs, options);
++}
++
++std::string print(const Module& m) {
++  std::ostringstream s;
++  s << "(cesk-theta-ccamr-v1 " << m.function << "\n  (parameters";
++  for (const auto& p : m.parameters) {
++    s << " (" << p.name << ' ' << (p.role == Role::Green ? "green" :
++      p.role == Role::Blue ? "blue" : "red");
++    if (const auto it = m.specialization.find(p.name); it != m.specialization.end()) s << ' ' << it->second;
++    s << ')';
++  }
++  s << ")\n  (merges";
++  for (auto pc : m.merge_points) s << ' ' << pc;
++  s << ")\n  (explicit-guards";
++  for (auto pc : m.explicit_guards) s << ' ' << pc;
++  s << ")\n  (tape\n";
++  for (size_t pc = 0; pc < m.tape.size(); ++pc) {
++    const auto& ins = m.tape[pc];
++    s << "    (" << pc << ' ' << ltrace::opcode_name(ins.opcode) << ' ' << ins.operand
++      << ' ' << ins.alternative << ')';
++    if (pc < m.source.size()) s << " ; " << m.source[pc].line << ':' << m.source[pc].column;
++    s << '\n';
++  }
++  s << "  ))\n";
++  return s.str();
++}
++
++} // namespace limestone::traceml::ccamr_frontend
+diff --git a/limestone/traceml/ccamr/frontend.hpp b/limestone/traceml/ccamr/frontend.hpp
+new file mode 100644
+index 000000000..0249d0190
+--- /dev/null
++++ b/limestone/traceml/ccamr/frontend.hpp
+@@ -0,0 +1,45 @@
++#pragma once
++
++#include "../cesk_theta.hpp"
++#include <map>
++
++namespace limestone::traceml::ccamr_frontend {
++
++// One argument has exactly one stage. Green and blue arguments are supplied
++// at lowering time; only red arguments reach the CESK operand stack.
++enum class Role { Green, Red, Blue };
++using Bindings = std::map<std::string, cesk_theta::Cell, std::less<>>;
++
++struct SourceLocation {
++  size_t offset = 0, line = 1, column = 1;
++};
++
++struct Parameter {
++  std::string name;
++  Role role;
++  SourceLocation source;
++};
++
++struct Module {
++  std::string function;
++  std::vector<Parameter> parameters;
++  Bindings specialization;
++  cesk_theta::Program tape;
++  std::vector<SourceLocation> source;
++  std::vector<size_t> merge_points;
++  std::vector<size_t> explicit_guards;
++  size_t slots = 0;
++  bool returns_boolean = false;
++};
++
++// Validate and lower the annotated CCAMR scalar dialect. Results own all
++// memory; a Module can be reused with different red inputs.
++Result<Module> lower(std::string_view source, std::string_view function,
++                     const Bindings& specialization);
++Result<cesk_theta::ExecutionResult> execute(const Module&, const Bindings& red,
++                                           cesk_theta::ExecutionOptions = {});
++// A deterministic listing for diagnostics/artifact capture, not an input
++// format or the embeddable integer-tape wire protocol.
++std::string print(const Module&);
++
++} // namespace limestone::traceml::ccamr_frontend
+diff --git a/limestone/traceml/ccamr/ltrace.cpp b/limestone/traceml/ccamr/ltrace.cpp
+new file mode 100644
+index 000000000..99b073e86
+--- /dev/null
++++ b/limestone/traceml/ccamr/ltrace.cpp
+@@ -0,0 +1,209 @@
++#include "ltrace.hpp"
++
++#include <limits>
++
++namespace limestone::traceml::ltrace {
++namespace {
++using Op = cesk_theta::Opcode;
++using Code = Error::Code;
++
++Result<int> invalid(std::string message) {
++  return Result<int>::err({Code::InvalidArgument, std::move(message)});
++}
++
++struct Shape {
++  size_t need = 0, push = 0;
++};
++
++std::optional<Shape> shape(Op op) {
++  switch (op) {
++    case Op::Constant: case Op::Load: return Shape{0, 1};
++    case Op::Store: case Op::Drop: case Op::Test: return Shape{1, 0};
++    case Op::Bind: return Shape{1, 0};
++    case Op::Neg: return Shape{1, 1};
++    case Op::Dup: return Shape{1, 2};
++    case Op::Add: case Op::Sub: case Op::Mul:
++    case Op::BitAnd: case Op::BitOr: case Op::BitXor:
++    case Op::Eq: case Op::Ne: case Op::Lt: case Op::Le: case Op::Gt: case Op::Ge:
++      return Shape{2, 1};
++    case Op::Jump: case Op::Branch: case Op::Stop: return Shape{0, 0};
++    default: return std::nullopt;
++  }
++}
++} // namespace
++
++const char* opcode_name(Op op) noexcept {
++#define LTRACE_OP(x) case Op::x: return #x
++  switch (op) {
++    LTRACE_OP(Constant); LTRACE_OP(Load); LTRACE_OP(Store); LTRACE_OP(Lambda);
++    LTRACE_OP(Apply1); LTRACE_OP(Apply2); LTRACE_OP(Apply3); LTRACE_OP(Return);
++    LTRACE_OP(Test); LTRACE_OP(Branch); LTRACE_OP(Jump); LTRACE_OP(Add);
++    LTRACE_OP(Sub); LTRACE_OP(Mul); LTRACE_OP(Div); LTRACE_OP(Neg);
++    LTRACE_OP(Eq); LTRACE_OP(Ne); LTRACE_OP(Lt); LTRACE_OP(Le); LTRACE_OP(Gt);
++    LTRACE_OP(Ge); LTRACE_OP(Print); LTRACE_OP(Stop); LTRACE_OP(Mod);
++    LTRACE_OP(BitAnd); LTRACE_OP(BitOr); LTRACE_OP(BitXor); LTRACE_OP(Shl);
++    LTRACE_OP(Shr); LTRACE_OP(MakeTuple); LTRACE_OP(TupleGet); LTRACE_OP(MakeRecord);
++    LTRACE_OP(RecordGet); LTRACE_OP(MakeVariant); LTRACE_OP(VariantTag);
++    LTRACE_OP(VariantValue); LTRACE_OP(CallForeign); LTRACE_OP(Throw);
++    LTRACE_OP(Suspend); LTRACE_OP(Apply0); LTRACE_OP(Swap); LTRACE_OP(Drop);
++    LTRACE_OP(CheckedAdd); LTRACE_OP(CheckedSub); LTRACE_OP(CheckedMul); LTRACE_OP(CheckedNeg);
++    LTRACE_OP(TailApply0); LTRACE_OP(TailApply1); LTRACE_OP(TailApply2); LTRACE_OP(TailApply3);
++    LTRACE_OP(BoxFloat); LTRACE_OP(FAdd); LTRACE_OP(FSub); LTRACE_OP(FMul);
++    LTRACE_OP(FDiv); LTRACE_OP(FNeg); LTRACE_OP(FEq); LTRACE_OP(FLt); LTRACE_OP(FLe);
++    LTRACE_OP(FGt); LTRACE_OP(FGe); LTRACE_OP(Bind); LTRACE_OP(Unbind); LTRACE_OP(Dup);
++  }
++#undef LTRACE_OP
++  return "?";
++}
++
++Result<Analysis> analyze(std::span<const cesk_theta::Instruction> tape) {
++  if (auto v = cesk_theta::verify_extended(tape, 0); !v)
++    return Result<Analysis>::err(v.error());
++  Analysis a;
++  for (size_t pc = 0; pc < tape.size(); ++pc) {
++    const auto& i = tape[pc];
++    if (i.opcode == Op::Constant) ++a.constants;
++    if (i.opcode == Op::Load) ++a.loads;
++    if (i.opcode == Op::Store) ++a.stores;
++    if (i.opcode == Op::Branch) {
++      ++a.branches;
++      a.backward_edges += static_cast<size_t>(i.alternative) <= pc;
++    }
++    if (i.opcode == Op::Branch || i.opcode == Op::Jump)
++      a.backward_edges += static_cast<size_t>(i.operand) <= pc;
++  }
++  return Result<Analysis>::ok(a);
++}
++
++Result<int> validate(const ccamr_frontend::Module& m) {
++  if (auto v = cesk_theta::verify_extended(m.tape, 0); !v) return v;
++  if (m.source.size() != m.tape.size()) return invalid("trace source map has wrong size");
++  const auto labels_ok = [&](const auto& pcs) {
++    return std::is_sorted(pcs.begin(), pcs.end()) &&
++      std::adjacent_find(pcs.begin(), pcs.end()) == pcs.end() &&
++      (pcs.empty() || pcs.back() < m.tape.size());
++  };
++  if (!labels_ok(m.merge_points) || !labels_ok(m.explicit_guards))
++    return invalid("invalid merge or guard source map");
++  for (auto guard : m.explicit_guards)
++    if (m.tape[guard].opcode != Op::Branch) return invalid("guard does not annotate a branch");
++  std::unordered_set<std::string> names;
++  size_t red = 0;
++  for (const auto& p : m.parameters) {
++    if (!names.insert(p.name).second) return invalid("duplicate parameter metadata");
++    if (p.role == ccamr_frontend::Role::Red) {
++      if (m.specialization.contains(p.name)) return invalid("red parameter in specialization");
++      ++red;
++    } else if (p.role == ccamr_frontend::Role::Green || p.role == ccamr_frontend::Role::Blue) {
++      if (!m.specialization.contains(p.name)) return invalid("missing specialization parameter");
++    } else {
++      return invalid("invalid parameter role");
++    }
++  }
++  if (m.specialization.size() != names.size() - red || red > m.slots)
++    return invalid("inconsistent specialization or slot count");
++
++  for (size_t pc = 0; pc < m.tape.size(); ++pc) {
++    const auto& i = m.tape[pc];
++    if (!shape(i.opcode)) return invalid("opcode outside CCAMR scalar frontend subset");
++    if ((i.opcode == Op::Store || i.opcode == Op::Load) && static_cast<size_t>(i.operand) >= m.slots)
++      return invalid("lexical index outside module slot layout");
++  }
++
++  // Verify the canonical allocation prefix, then verify reachable stack
++  // heights. Fixed lexical cells mean loop bodies do not allocate storage.
++  size_t entry = 0;
++  for (size_t slot = 0; slot < m.slots; ++slot) {
++    if (slot >= red && (entry >= m.tape.size() || m.tape[entry++] != cesk_theta::Instruction{Op::Constant}))
++      return invalid("invalid local allocation prologue");
++    if (entry >= m.tape.size() || m.tape[entry++] != cesk_theta::Instruction{Op::Bind})
++      return invalid("invalid lexical binding prologue");
++  }
++  if (entry >= m.tape.size()) return invalid("missing translated entry body");
++  for (size_t pc = entry; pc < m.tape.size(); ++pc) {
++    const auto& i = m.tape[pc];
++    if (i.opcode == Op::Bind) return invalid("unexpected allocation inside scalar frontend body");
++    if (((i.opcode == Op::Branch || i.opcode == Op::Jump) && static_cast<size_t>(i.operand) < entry) ||
++        (i.opcode == Op::Branch && static_cast<size_t>(i.alternative) < entry))
++      return invalid("branch enters the allocation prologue");
++  }
++  for (auto pc : m.merge_points) if (pc < entry) return invalid("merge point in allocation prologue");
++
++  std::vector<std::optional<size_t>> depths(m.tape.size());
++  std::vector<size_t> pending{entry};
++  depths[entry] = 0;
++  while (!pending.empty()) {
++    const auto pc = pending.back();
++    pending.pop_back();
++    const auto [op, target, alternate] = m.tape[pc];
++    const auto ins = *shape(op);
++    const auto depth = *depths[pc];
++    if (op == Op::Stop) {
++      if (depth != 1) return invalid("scalar entry must return one stack value");
++      continue;
++    }
++    if (depth < ins.need) return invalid("stack underflow in scalar entry");
++    const auto after = depth - ins.need + ins.push;
++    const auto edge = [&](size_t next) {
++      if (next >= m.tape.size()) return false;
++      if (depths[next]) return *depths[next] == after;
++      depths[next] = after;
++      pending.push_back(next);
++      return true;
++    };
++    if (op == Op::Branch) {
++      if (!edge(static_cast<size_t>(target)) || !edge(static_cast<size_t>(alternate)))
++        return invalid("inconsistent operand stack at branch");
++    } else if (!edge(op == Op::Jump ? static_cast<size_t>(target) : pc + 1)) {
++      return invalid("inconsistent operand stack or fallthrough outside scalar entry");
++    }
++  }
++  return Result<int>::ok(0);
++}
++
++Result<Rewrite> rewrite(const trace_ir::Trace& input) {
++  if (auto v = trace_ir::verify(input); !v) return Result<Rewrite>::err(v.error());
++  Rewrite result{input, {}};
++  result.report = trace_ir::optimize(result.trace);
++  if (auto v = trace_ir::verify(result.trace); !v) return Result<Rewrite>::err(v.error());
++  return Result<Rewrite>::ok(std::move(result));
++}
++
++Result<trace_ir::Trace> structured(const ccamr_frontend::Module& module,
++                                 const cesk_theta::LoopTrace& path, uint32_t id) {
++  using R = Result<trace_ir::Trace>;
++  if (auto v = validate(module); !v) return R::err(v.error());
++  if (!std::binary_search(module.merge_points.begin(), module.merge_points.end(), path.header))
++    return R::err({Code::InvalidArgument, "trace starts outside a marked CCAMR merge point"});
++  std::vector<cesk_theta::StepObservation> steps;
++  steps.reserve(path.steps.size());
++  for (const auto& step : path.steps) {
++    if (step.pc >= module.tape.size() || step.instruction != module.tape[step.pc])
++      return R::err({Code::InvalidArgument, "recorded instruction differs from source module"});
++    steps.push_back({step.pc, step.successor, step.instruction, step.guard, nullptr, false});
++  }
++  auto result = trace_ir::build_trace(id, path.header, steps);
++  if (!result) return result;
++  const auto clip = [](size_t v) { return static_cast<uint32_t>(
++    std::min(v, static_cast<size_t>(std::numeric_limits<uint32_t>::max()))); };
++  for (auto& i : result.value().code) {
++    const auto& source = module.source[i.pc];
++    i.line = clip(source.line);
++    i.column = clip(source.column);
++    i.offset = clip(source.offset);
++  }
++  return result;
++}
++
++Result<cesk_theta::ExecutionResult> resume(const ccamr_frontend::Module& m,
++                                         const cesk_theta::ExecutionResult& past,
++                                         cesk_theta::ExecutionOptions options) {
++  using R = Result<cesk_theta::ExecutionResult>;
++  if (auto v = validate(m); !v) return R::err(v.error());
++  options.trace_header = [merges = m.merge_points, prior = std::move(options.trace_header)](size_t pc) {
++    return std::binary_search(merges.begin(), merges.end(), pc) && (!prior || prior(pc));
++  };
++  return cesk_theta::resume(past, options);
++}
++
++} // namespace limestone::traceml::ltrace
+diff --git a/limestone/traceml/ccamr/ltrace.hpp b/limestone/traceml/ccamr/ltrace.hpp
+new file mode 100644
+index 000000000..0b69b93c4
+--- /dev/null
++++ b/limestone/traceml/ccamr/ltrace.hpp
+@@ -0,0 +1,29 @@
++#pragma once
++
++#include "frontend.hpp"
++#include "../trace_ir.hpp"
++
++namespace limestone::traceml::ltrace {
++
++const char* opcode_name(cesk_theta::Opcode) noexcept;
++
++struct Analysis {
++  size_t constants = 0, loads = 0, stores = 0, branches = 0, backward_edges = 0;
++};
++
++Result<Analysis> analyze(std::span<const cesk_theta::Instruction>);
++Result<int> validate(const ccamr_frontend::Module&);
++struct Rewrite {
++  trace_ir::Trace trace;
++  trace_ir::OptimizationReport report;
++};
++// Structural verification before and after the existing trace optimizer.
++// Not a proof that arbitrary code is equivalent to its source.
++Result<Rewrite> rewrite(const trace_ir::Trace&);
++Result<trace_ir::Trace> structured(const ccamr_frontend::Module&,
++                                 const cesk_theta::LoopTrace&, uint32_t id);
++Result<cesk_theta::ExecutionResult> resume(const ccamr_frontend::Module&,
++                                         const cesk_theta::ExecutionResult&,
++                                         cesk_theta::ExecutionOptions = {});
++
++} // namespace limestone::traceml::ltrace
+diff --git a/limestone/traceml/ccamr/main.cpp b/limestone/traceml/ccamr/main.cpp
+new file mode 100644
+index 000000000..512ba37f7
+--- /dev/null
++++ b/limestone/traceml/ccamr/main.cpp
+@@ -0,0 +1,128 @@
++#include "ltrace.hpp"
++
++#include <charconv>
++#include <fstream>
++#include <iostream>
++
++namespace {
++namespace frontend = limestone::traceml::ccamr_frontend;
++namespace ltrace = limestone::traceml::ltrace;
++namespace cesk = limestone::traceml::cesk_theta;
++
++[[noreturn]] void error(std::string message) { throw std::runtime_error(std::move(message)); }
++
++template<class Int>
++Int number(std::string_view text) {
++  Int n = 0;
++  const auto [end, ec] = std::from_chars(text.data(), text.data() + text.size(), n);
++  if (ec != std::errc{} || end != text.data() + text.size()) error("invalid number: " + std::string(text));
++  return n;
++}
++
++void binding(frontend::Bindings& into, std::string_view text) {
++  const size_t eq = text.find('=');
++  if (eq == std::string_view::npos || eq == 0 || eq + 1 == text.size())
++    error("expected name=integer");
++  if (!into.emplace(text.substr(0, eq), number<cesk::Cell>(text.substr(eq + 1))).second)
++    error("duplicated parameter: " + std::string(text.substr(0, eq)));
++}
++
++void usage() {
++  std::cerr << "usage: traceml-ccamr SOURCE FUNCTION [--green N=V] [--blue N=V] [--red N=V]\n"
++               "                     [--hot N] [--max-steps N] [--native] [--trace-ir]\n"
++               "                     [--dump PATH|-] [--compile-only]\n";
++}
++} // namespace
++
++int main(int argc, char** argv) {
++  if (argc == 2 && std::string_view(argv[1]) == "--help") {
++    usage();
++    return 0;
++  }
++  if (argc < 3) {
++    usage();
++    return 2;
++  }
++  try {
++    frontend::Bindings greens, blues, red;
++    cesk::ExecutionOptions options;
++    bool trace_ir = false, compile_only = false;
++    std::string dump;
++    for (int i = 3; i < argc; ++i) {
++      const std::string_view flag(argv[i]);
++      const auto argument = [&]() -> std::string_view {
++        if (++i == argc) error("missing argument for " + std::string(flag));
++        return argv[i];
++      };
++      if (flag == "--green") binding(greens, argument());
++      else if (flag == "--blue") binding(blues, argument());
++      else if (flag == "--red") binding(red, argument());
++      else if (flag == "--hot") options.hot_threshold = number<size_t>(argument());
++      else if (flag == "--max-steps") options.step_limit = number<size_t>(argument());
++      else if (flag == "--native") options.native_loops = true;
++      else if (flag == "--trace-ir") trace_ir = true;
++      else if (flag == "--compile-only") compile_only = true;
++      else if (flag == "--dump") dump = argument();
++      else error("unknown flag: " + std::string(flag));
++    }
++    if (compile_only && (trace_ir || !red.empty()))
++      error("--compile-only does not run or record traces");
++    auto static_values = greens;
++    for (const auto& [name, value] : blues)
++      if (!static_values.emplace(name, value).second) error("conflicting stages for " + name);
++
++    constexpr size_t source_limit = 1024 * 1024;
++    std::ifstream file(argv[1], std::ios::binary);
++    if (!file) error("cannot read source");
++    std::string source(source_limit + 1, '\0');
++    file.read(source.data(), static_cast<std::streamsize>(source.size()));
++    source.resize(static_cast<size_t>(file.gcount()));
++    if (file.bad()) error("source read failed");
++    if (source.size() > source_limit) error("source too large");
++    const auto compiled = frontend::lower(source, argv[2], static_values);
++    if (!compiled) error(compiled.error().message);
++    const auto& module = compiled.value();
++    for (const auto& p : module.parameters) {
++      if ((p.role == frontend::Role::Green && !greens.contains(p.name)) ||
++          (p.role == frontend::Role::Blue && !blues.contains(p.name)))
++        error("supplied binding does not match declared stage: " + p.name);
++    }
++    if (!dump.empty()) {
++      if (dump == "-") std::cout << frontend::print(module);
++      else {
++        std::ofstream out(dump, std::ios::binary);
++        out << frontend::print(module);
++        if (!out) error("cannot write tape listing");
++      }
++    }
++    if (compile_only) return 0;
++    const auto run = frontend::execute(module, red, options);
++    if (!run) error(run.error().message);
++    const auto& result = run.value();
++    if (result.state.stack.size() != 1 || result.suspended) error("execution did not return one scalar");
++    std::cout << "result=";
++    if (module.returns_boolean) std::cout << (result.state.stack.back() ? "true" : "false");
++    else std::cout << result.state.stack.back();
++    std::cout << "\niterations=" << result.completed_trace_iterations << " side_exits="
++      << result.side_exits.size() << " native_entries=" << result.native_entries << '\n';
++    for (const auto& exit : result.side_exits) {
++      const auto& source_pos = module.source.at(exit.resume_pc);
++      std::cout << "deopt pc=" << exit.resume_pc << " source=" << source_pos.line
++                << ':' << source_pos.column << " steps=" << exit.steps << '\n';
++    }
++    if (trace_ir) {
++      uint32_t id = 0;
++      for (const auto& path : result.traces) {
++        const auto trace = ltrace::structured(module, path, ++id);
++        if (!trace) error(trace.error().message);
++        const auto rewritten = ltrace::rewrite(trace.value());
++        if (!rewritten) error(rewritten.error().message);
++        std::cout << limestone::traceml::trace_ir::print(rewritten.value().trace);
++      }
++    }
++    return 0;
++  } catch (const std::exception& e) {
++    std::cerr << argv[1] << ": " << e.what() << '\n';
++    return 1;
++  }
++}
+diff --git a/limestone/traceml/ccamr/test.cpp b/limestone/traceml/ccamr/test.cpp
+new file mode 100644
+index 000000000..2b7110356
+--- /dev/null
++++ b/limestone/traceml/ccamr/test.cpp
+@@ -0,0 +1,188 @@
++#include "ltrace.hpp"
++
++#include <fstream>
++#include <iostream>
++#include <iterator>
++#include <limits>
++
++namespace {
++namespace frontend = limestone::traceml::ccamr_frontend;
++namespace cesk = limestone::traceml::cesk_theta;
++namespace ltrace = limestone::traceml::ltrace;
++namespace ir = limestone::traceml::trace_ir;
++
++void check(bool good, std::string_view message) {
++  if (!good) throw std::runtime_error(std::string(message));
++}
++
++template<class T>
++const T& get(const limestone::Result<T>& result) {
++  if (!result) throw std::runtime_error(result.error().message);
++  return result.value();
++}
++
++constexpr auto source_prefix = "{!Trace#f}\n{!TraceRed#f:(x)}\n";
++auto scalar(std::string body) {
++  return frontend::lower(std::string(source_prefix) + "function f(x) " + body + " end", "f", {});
++}
++
++void test(const std::string& source) {
++  const auto lowered = frontend::lower(source, "dispatch", {{"program", 2}, {"bias", 0}});
++  const auto& module = get(lowered);
++  check(module.merge_points.size() == 1 && module.explicit_guards.size() == 1,
++        "annotations must survive lowering");
++  const auto analysis = ltrace::analyze(module.tape);
++  check(get(analysis).backward_edges == 1 && get(analysis).stores >= 2,
++        "expected real scalar tape instructions");
++  const auto listing = frontend::print(module);
++  check(listing.find("program green 2") != std::string::npos &&
++        listing.find("bias blue 0") != std::string::npos, "stage information missing from dump");
++
++  const frontend::Bindings inputs{{"acc", 0}, {"remaining", 8}};
++  cesk::ExecutionOptions base, hot;
++  base.hot_threshold = 0;
++  hot.hot_threshold = 1;
++  std::optional<cesk::MachineState> replay, before_exit;
++  base.step_observer = [&](const cesk::StepObservation& o) {
++    if (!replay && o.successor == module.merge_points.front()) replay = *o.state;
++    if (o.successor == module.explicit_guards.front() && !o.state->flag) before_exit = *o.state;
++  };
++
++  const auto baseline = frontend::execute(module, inputs, base);
++  const auto traced = frontend::execute(module, inputs, hot);
++  const auto& r = get(traced);
++  check(get(baseline).state == r.state && get(baseline).steps == r.steps &&
++        r.state.stack == std::vector<cesk::Cell>{42}, "tracing changed scalar semantics");
++  check(r.completed_trace_iterations > 0 && r.traces.size() == 1, "marked OSR never entered trace");
++  check(std::any_of(r.side_exits.begin(), r.side_exits.end(), [&](const cesk::SideExit& exit) {
++    return exit.resume_pc == module.explicit_guards.front() && exit.actual == 0 &&
++           exit.guard.expected == 1;
++  }), "guard did not side-exit at its source instruction");
++
++  const auto structured = ltrace::structured(module, r.traces.front(), 1);
++  const auto optimized = ltrace::rewrite(get(structured));
++  ir::Trace foldable;
++  foldable.next_vreg = 4;
++  const auto inst = [](ir::Op op, uint32_t dst, std::vector<uint32_t> inputs = {}, int64_t imm = 0) {
++    ir::Inst i;
++    i.op = op;
++    i.dst = dst;
++    i.inputs = std::move(inputs);
++    i.imm = imm;
++    return i;
++  };
++  foldable.code = {inst(ir::Op::ConstInt, 1, {}, 40), inst(ir::Op::ConstInt, 2, {}, 2),
++                   inst(ir::Op::Add, 3, {1, 2}), inst(ir::Op::Return, 0, {3})};
++  const auto folded = ltrace::rewrite(foldable);
++  cesk::MachineState scratch;
++  check(get(folded).report.constants_folded == 1 &&
++        get(ir::run(get(folded).trace, scratch)).result == 42, "expected real trace rewrite");
++  check(replay && before_exit, "missing reference states");
++  auto lhs = *replay, rhs = *replay;
++  const auto ir_a = ir::run(get(structured), lhs);
++  const auto ir_b = ir::run(get(optimized).trace, rhs);
++  check(get(ir_a).kind == ir::RunKind::Completed && get(ir_b).kind == ir::RunKind::Completed &&
++        lhs == rhs && lhs.pc == module.merge_points.front(), "rewrite changed recorded iteration");
++
++  // Construct the state at the last loop header and replay the recorded
++  // taken path on it. The failed guard must leave the exact baseline state,
++  // with the final Double not yet performed.
++  std::optional<cesk::MachineState> final_header;
++  auto final_input = inputs;
++  final_input["remaining"] = 1;
++  final_input["acc"] = 21;
++  base.step_observer = [&](const cesk::StepObservation& o) {
++    if (!final_header && o.successor == module.merge_points.front()) final_header = *o.state;
++  };
++  check(get(frontend::execute(module, final_input, base)).state.stack.back() == 42,
++        "bad final interpreter dispatch");
++  check(final_header.has_value(), "no final merge state");
++  auto deopt = *final_header;
++  const auto side = ir::run(get(optimized).trace, deopt);
++  check(get(side).kind == ir::RunKind::GuardExit && deopt == *before_exit &&
++        deopt.pc == module.explicit_guards.front(), "trace failed to reconstruct deopt state");
++
++  auto suspended = hot;
++  suspended.suspend_after_steps = 17;
++  const auto part = frontend::execute(module, inputs, suspended);
++  check(get(part).checkpoint != nullptr, "budget should create a checkpoint");
++  const auto resumed = ltrace::resume(module, get(part), hot);
++  check(get(resumed).state == r.state && get(part).steps + get(resumed).steps == r.steps,
++        "checkpoint/resume changed semantics");
++
++  hot.native_loops = true;
++  const auto native = frontend::execute(module, inputs, hot);
++  check(get(native).state == r.state && get(native).steps == r.steps,
++        "optional native execution changed semantics");
++
++  const auto another = frontend::lower(source, "dispatch", {{"program", 0}, {"bias", 0}});
++  check(get(frontend::execute(get(another), {{"acc", 1}, {"remaining", 8}}, hot)).state.stack.back() == 256,
++        "green key did not select another specialization");
++  const auto restaged = frontend::lower(source, "dispatch", {{"program", 2}, {"bias", 3}});
++  check(get(frontend::execute(get(restaged), inputs, hot)).state.stack.back() == 72,
++        "blue stage evaluation did not change emitted code");
++  check(get(frontend::execute(module, {{"acc", 1}, {"remaining", 2}}, hot)).state.stack.back() == 8,
++        "red inputs were incorrectly specialized");
++
++  const auto no_hint = scalar("while x > 0 do x = x - 1 end return x");
++  check(get(frontend::execute(get(no_hint), {{"x", 20}}, hot)).traces.empty(),
++        "unmarked loop should remain interpreted");
++  auto masked = hot;
++  masked.trace_header = [](size_t) { return false; };
++  check(get(frontend::execute(module, inputs, masked)).traces.empty(), "host merge policy was ignored");
++
++  const auto branches = scalar(
++    "local y = 0 do local x = 2 y = x end while x > 0 do if y == 2 then break end x = x - 1 end "
++    "if x == 0 then return y elseif x == 1 then return 7 else return x end");
++  check(get(frontend::execute(get(branches), {{"x", 3}})).state.stack.back() == 3,
++        "shadowing or break changed semantics");
++  check(get(frontend::execute(get(branches), {{"x", 0}})).state.stack.back() == 2,
++        "if arm or local scope is broken");
++  const auto ops = scalar("ltrace.store(x, ltrace.op('Add', ltrace.load(x), 2)) return x");
++  check(get(frontend::execute(get(ops), {{"x", 40}})).state.stack.back() == 42,
++        "ltrace ISA/memory intrinsics must lower to real instructions");
++  check(!scalar("return ltrace.op('Jump', x, x)"), "invalid raw ISA operation accepted");
++  check(!scalar("local y <const> = x ltrace.store(y, 2) return y"), "writes to const accepted");
++  const auto wraps = scalar("return x + 1");
++  check(get(frontend::execute(get(wraps), {{"x", std::numeric_limits<cesk::Cell>::max()}})).state.stack.back()
++        == std::numeric_limits<cesk::Cell>::min(), "Lua integer addition must wrap");
++  const auto boolean = scalar("return not 0 or (x == 0 and true ~= 1)");
++  check(get(boolean).returns_boolean &&
++        get(frontend::execute(get(boolean), {{"x", 0}})).state.stack.back() == 1 &&
++        get(frontend::execute(get(boolean), {{"x", 1}})).state.stack.back() == 0,
++        "incorrect Lua boolean semantics");
++
++  auto corrupt = module;
++  corrupt.tape[corrupt.explicit_guards.front()] = {cesk::Opcode::Stop};
++  check(!ltrace::validate(corrupt), "invalid guard map accepted");
++  corrupt = module;
++  corrupt.tape.front() = {cesk::Opcode::Drop};
++  check(!ltrace::validate(corrupt), "invalid prologue accepted");
++  auto bad_trace = get(structured);
++  bad_trace.guards.front().code_index = bad_trace.code.size();
++  check(!ltrace::rewrite(bad_trace), "rewriter accepted malformed deopt table");
++  check(!frontend::execute(module, {{"remaining", 2}}), "arity validated too late");
++  check(!frontend::lower(source, "dispatch", {{"program", 2}, {"bias", 0}, {"remaining", 3}}),
++        "red argument cannot be supplied during specialization");
++  check(!frontend::lower("function f() return 0 end", "f", {}), "unannotated source accepted");
++  check(!scalar("return ltrace.stage(x)"), "red input escaped into specialization");
++  check(!scalar("return x / 2"), "non-equivalent Lua division was accepted");
++  check(!scalar("if x then return 1 end return 2"), "integer accepted as scalar condition");
++  check(!scalar("ltrace.merge() return x"), "misplaced merge marker accepted");
++  check(!scalar("return global"), "unexpected globals allowed");
++  check(!scalar("while x > 0 do x = x - 1 end"), "missing return not detected");
++}
++} // namespace
++
++int main(int argc, char** argv) {
++  if (argc != 2) return 2;
++  try {
++    std::ifstream source(argv[1]);
++    check(static_cast<bool>(source), "cannot open fixture");
++    test({std::istreambuf_iterator<char>(source), {}});
++    return 0;
++  } catch (const std::exception& e) {
++    std::cerr << e.what() << '\n';
++    return 1;
++  }
++}
+diff --git a/limestone/traceml/cesk_theta.cpp b/limestone/traceml/cesk_theta.cpp
+index 3c1fac8d6..c0290ae32 100644
+--- a/limestone/traceml/cesk_theta.cpp
++++ b/limestone/traceml/cesk_theta.cpp
+@@ -871,7 +871,8 @@ ExecutionResult run(std::shared_ptr<const Program> code, MachineState initial,
+         recording.reset();
+       }
+     } else if (tracing && cache.size() < options.max_traces &&
+-               is_loop_edge(ins.opcode, pc, state.pc)) {
++               is_loop_edge(ins.opcode, pc, state.pc) &&
++               (!options.trace_header || options.trace_header(state.pc))) {
+       auto& header = headers[state.pc];
+       // Each header gets one recording attempt. A path that cannot close
+       // within the budget remains interpreted rather than repeatedly retracing.
+diff --git a/limestone/traceml/cesk_theta.hpp b/limestone/traceml/cesk_theta.hpp
+index b2fe3ca56..0afb44eca 100644
+--- a/limestone/traceml/cesk_theta.hpp
++++ b/limestone/traceml/cesk_theta.hpp
+@@ -194,6 +194,9 @@ struct ExecutionOptions {
+   // disables bridging. Each bridge returns to its parent loop's header.
+   size_t bridge_threshold = 0;
+   size_t max_bridges = 32;
++  // Optional OSR entry policy. Called on backward interpreter edges before
++  // counting hotness; an empty callback preserves the default policy.
++  std::function<bool(size_t header_pc)> trace_header;
+ };
+ 
+ enum class SuspendReason : uint8_t { Budget = 0, Cancellation = 1, ForeignCall = 2, GuestException = 3 };
+diff --git a/limestone/traceml/cmake/w7-ccamr.cmake b/limestone/traceml/cmake/w7-ccamr.cmake
+new file mode 100644
+index 000000000..e352ddae9
+--- /dev/null
++++ b/limestone/traceml/cmake/w7-ccamr.cmake
+@@ -0,0 +1,29 @@
++set(traceml_ccamr_dir "${CMAKE_CURRENT_LIST_DIR}/../ccamr")
++
++add_library(traceml_ccamr STATIC "${traceml_ccamr_dir}/frontend.cpp" "${traceml_ccamr_dir}/ltrace.cpp")
++target_compile_features(traceml_ccamr PUBLIC cxx_std_20)
++target_link_libraries(traceml_ccamr PUBLIC traceml)
++target_include_directories(traceml_ccamr PUBLIC "$<BUILD_INTERFACE:${traceml_ccamr_dir}>")
++target_include_directories(traceml_ccamr SYSTEM PRIVATE
++  "${CMAKE_CURRENT_LIST_DIR}/../../../headstone/CCAMR/include")
++libstone_warnings(traceml_ccamr)
++
++if(LIMESTONE_BUILD_TOOLS)
++  add_executable(traceml-ccamr "${traceml_ccamr_dir}/main.cpp")
++  target_link_libraries(traceml-ccamr PRIVATE traceml_ccamr)
++  libstone_warnings(traceml-ccamr)
++endif()
++
++if(LIMESTONE_BUILD_TESTS)
++  add_executable(traceml-ccamr-test "${traceml_ccamr_dir}/test.cpp")
++  target_link_libraries(traceml-ccamr-test PRIVATE traceml_ccamr)
++  libstone_warnings(traceml-ccamr-test)
++  add_test(NAME traceml-ccamr-library COMMAND traceml-ccamr-test
++    "${traceml_ccamr_dir}/counter-vm.lua")
++  if(TARGET traceml-ccamr)
++    add_test(NAME traceml-ccamr-cli COMMAND traceml-ccamr
++      "${traceml_ccamr_dir}/counter-vm.lua" dispatch --green program=2 --blue bias=0
++      --red remaining=8 --red acc=0 --hot 1)
++    set_tests_properties(traceml-ccamr-cli PROPERTIES PASS_REGULAR_EXPRESSION "result=42")
++  endif()
++endif()
+-- 
+2.56.1
+

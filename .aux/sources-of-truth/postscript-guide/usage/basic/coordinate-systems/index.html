@@ -1,0 +1,1651 @@
+
+
+<!DOCTYPE html>
+
+<html lang="en-US">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=Edge">
+
+  <link rel="stylesheet" href="../../../assets/css/just-the-docs-default.css">
+
+  <link rel="stylesheet" href="../../../assets/css/just-the-docs-head-nav.css" id="jtd-head-nav-stylesheet">
+
+  <style id="jtd-nav-activation">
+  
+
+    .site-nav > ul.nav-list:first-child > li > a,
+    .site-nav > ul.nav-list:first-child > li > ul > li > a,
+    
+    .site-nav > ul.nav-list:first-child > li > ul > li > ul > li:not(:nth-child(2)) > a,
+    .site-nav > ul.nav-list:first-child > li > ul > li > ul > li > ul > li a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:not(:first-child) a,
+    .site-nav li.external a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:first-child > li:nth-child(5) > ul > li:nth-child(1) > ul > li:nth-child(2) > a {
+      font-weight: 600;
+      text-decoration: none;
+    }.site-nav > ul.nav-list:first-child > li:nth-child(5) > button svg,
+    .site-nav > ul.nav-list:first-child > li:nth-child(5) > ul > li:nth-child(1) > button svg,
+    .site-nav > ul.nav-list:first-child > li:nth-child(5) > ul > li:nth-child(1) > ul > li:nth-child(2) > button svg {
+      transform: rotate(-90deg);
+    }.site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(5) > ul.nav-list,
+    .site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(5) > ul.nav-list > li.nav-list-item:nth-child(1) > ul.nav-list,
+    .site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(5) > ul.nav-list > li.nav-list-item:nth-child(1) > ul.nav-list > li.nav-list-item:nth-child(2) > ul.nav-list {
+      display: block;
+    }
+  </style>
+
+  
+
+  
+    <script src="../../../assets/js/vendor/lunr.min.js"></script>
+  
+
+  <script src="../../../assets/js/just-the-docs.js"></script>
+
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  
+
+
+
+  <!-- Begin Jekyll SEO tag v2.9.1 -->
+<title>Coordinate Systems | Claricle PostScript Language Guide</title>
+<meta name="generator" content="Jekyll v4.4.1" />
+<meta property="og:title" content="Coordinate Systems" />
+<meta property="og:locale" content="en_US" />
+<meta name="description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<meta name="twitter:description" property="og:description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<link rel="canonical" href="index.html" />
+<meta property="og:url" content="https://www.claricle.org/postscript-guide/usage/basic/coordinate-systems/" />
+<meta property="og:site_name" content="Claricle PostScript Language Guide" />
+<meta property="og:type" content="website" />
+<meta name="twitter:card" content="summary" />
+<meta name="twitter:title" content="Coordinate Systems" />
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebPage","description":"Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples","headline":"Coordinate Systems","publisher":{"@type":"Organization","logo":{"@type":"ImageObject","url":"https://www.claricle.org/postscript-guide/assets/images/logo.svg"}},"url":"https://www.claricle.org/postscript-guide/usage/basic/coordinate-systems/"}</script>
+<!-- End Jekyll SEO tag -->
+
+
+  <!-- Favicon links for better browser support -->
+<link rel="icon" type="image/png" sizes="32x32" href="../../../assets/images/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="../../../assets/images/favicon-16x16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="../../../assets/images/apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="../../../assets/images/logo.svg">
+
+</head>
+
+<body>
+  <a class="skip-to-main" href="index.html#main-content">Skip to main content</a>
+  <svg xmlns="http://www.w3.org/2000/svg" class="d-none">
+  <symbol id="svg-link" viewBox="0 0 24 24">
+  <title>Link</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-link">
+    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+  </svg>
+</symbol>
+
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+  <title>Menu</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-menu">
+    <line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line>
+  </svg>
+</symbol>
+
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+  <title>Expand</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-chevron-right">
+    <polyline points="9 18 15 12 9 6"></polyline>
+  </svg>
+</symbol>
+
+  <!-- Feather. MIT License: https://github.com/feathericons/feather/blob/master/LICENSE -->
+<symbol id="svg-external-link" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-external-link">
+  <title id="svg-external-link-title">(external link)</title>
+  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line>
+</symbol>
+
+  
+    <symbol id="svg-doc" viewBox="0 0 24 24">
+  <title>Document</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-file">
+    <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline>
+  </svg>
+</symbol>
+
+    <symbol id="svg-search" viewBox="0 0 24 24">
+  <title>Search</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-search">
+    <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+  </svg>
+</symbol>
+
+  
+  
+    <!-- Bootstrap Icons. MIT License: https://github.com/twbs/icons/blob/main/LICENSE.md -->
+<symbol id="svg-copy" viewBox="0 0 16 16">
+  <title>Copy</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard" viewBox="0 0 16 16">
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1h1a1 1 0 0 1 1 1V14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1h1v-1z"/>
+    <path d="M9.5 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3zm-3-1A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3z"/>
+  </svg>
+</symbol>
+<symbol id="svg-copied" viewBox="0 0 16 16">
+  <title>Copied</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard-check-fill" viewBox="0 0 16 16">
+    <path d="M6.5 0A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3Zm3 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3Z"/>
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1A2.5 2.5 0 0 1 9.5 5h-3A2.5 2.5 0 0 1 4 2.5v-1Zm6.854 7.354-3 3a.5.5 0 0 1-.708 0l-1.5-1.5a.5.5 0 0 1 .708-.708L7.5 10.793l2.646-2.647a.5.5 0 0 1 .708.708Z"/>
+  </svg>
+</symbol>
+
+  
+</svg>
+
+  
+    <header class="side-bar">
+  <div class="site-header">
+    <a href="../../../index.html" class="site-title lh-tight">
+  <div class="site-logo" role="img" aria-label="Claricle PostScript Language Guide"></div>
+
+</a>
+    <button id="menu-button" class="site-button btn-reset" aria-label="Menu" aria-expanded="false">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-menu"></use></svg>
+    </button>
+  </div>
+
+  <nav aria-label="Main" id="site-nav" class="site-nav">
+  
+  
+    <ul class="nav-list"><li class="nav-list-item"><a href="../../../index.html" class="nav-list-link">Home</a></li><li class="nav-list-item"><a href="../../../introduction/index.html" class="nav-list-link">Introduction</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Language Syntax submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../syntax/index.html" class="nav-list-link">Language Syntax</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../syntax/objects/index.html" class="nav-list-link">Objects</a></li><li class="nav-list-item"><a href="../../../syntax/tokens/index.html" class="nav-list-link">Tokens</a></li><li class="nav-list-item"><a href="../../../syntax/operators/index.html" class="nav-list-link">Operators</a></li><li class="nav-list-item"><a href="../../../syntax/procedures/index.html" class="nav-list-link">Procedures</a></li><li class="nav-list-item"><a href="../../../syntax/arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../../../syntax/dictionaries/index.html" class="nav-list-link">Dictionaries</a></li><li class="nav-list-item"><a href="../../../syntax/strings/index.html" class="nav-list-link">Strings</a></li><li class="nav-list-item"><a href="../../../syntax/data-types/index.html" class="nav-list-link">Data Types</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="PostScript Levels submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../levels/index.html" class="nav-list-link">PostScript Levels</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../levels/level-1/index.html" class="nav-list-link">PostScript Level 1</a></li><li class="nav-list-item"><a href="../../../levels/level-2/index.html" class="nav-list-link">PostScript Level 2</a></li><li class="nav-list-item"><a href="../../../levels/level-3/index.html" class="nav-list-link">PostScript Level 3</a></li><li class="nav-list-item"><a href="../../../levels/comparison/index.html" class="nav-list-link">Version Comparison</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Usage Guides submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../index.html" class="nav-list-link">Usage Guides</a><ul class="nav-list"><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Basic Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../index.html" class="nav-list-link">Basic Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../stack-operations/index.html" class="nav-list-link">Stack Operations</a></li><li class="nav-list-item"><a href="index.html" class="nav-list-link">Coordinate Systems</a></li><li class="nav-list-item"><a href="../graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../composite-objects/index.html" class="nav-list-link">Composite Objects</a></li><li class="nav-list-item"><a href="../procedures/index.html" class="nav-list-link">Procedures</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Advanced Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../advanced/index.html" class="nav-list-link">Advanced Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../../advanced/fonts-text/index.html" class="nav-list-link">Fonts and Text</a></li><li class="nav-list-item"><a href="../../advanced/color-spaces/index.html" class="nav-list-link">Color Spaces</a></li><li class="nav-list-item"><a href="../../advanced/patterns/index.html" class="nav-list-link">Patterns</a></li><li class="nav-list-item"><a href="../../advanced/forms/index.html" class="nav-list-link">Forms</a></li><li class="nav-list-item"><a href="../../advanced/images/index.html" class="nav-list-link">Images</a></li><li class="nav-list-item"><a href="../../advanced/device-control/index.html" class="nav-list-link">Device Control</a></li><li class="nav-list-item"><a href="../../advanced/file-operations/index.html" class="nav-list-link">File Operations</a></li><li class="nav-list-item"><a href="../../advanced/error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../../advanced/resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><a href="../../debugging/index.html" class="nav-list-link">Debugging</a></li><li class="nav-list-item"><a href="../../error-handling/index.html" class="nav-list-link">Error Handling</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Commands submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../commands/index.html" class="nav-list-link">Commands</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../commands/stack-manipulation/index.html" class="nav-list-link">Stack Manipulation</a></li><li class="nav-list-item"><a href="../../../commands/arithmetic-math/index.html" class="nav-list-link">Arithmetic and Math</a></li><li class="nav-list-item"><a href="../../../commands/array-string/index.html" class="nav-list-link">Array and String Operations</a></li><li class="nav-list-item"><a href="../../../commands/dictionary/index.html" class="nav-list-link">Dictionary Operations</a></li><li class="nav-list-item"><a href="../../../commands/relational-boolean/index.html" class="nav-list-link">Relational and Boolean</a></li><li class="nav-list-item"><a href="../../../commands/control-flow/index.html" class="nav-list-link">Control Flow</a></li><li class="nav-list-item"><a href="../../../commands/vm/index.html" class="nav-list-link">Virtual Memory</a></li><li class="nav-list-item"><a href="../../../commands/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../../commands/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../../commands/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../../commands/font-text/index.html" class="nav-list-link">Font and Text</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Command Reference submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../commands/references/index.html" class="nav-list-link">Command Reference</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../commands/references/add/index.html" class="nav-list-link">add</a></li><li class="nav-list-item"><a href="../../../commands/references/array/index.html" class="nav-list-link">array</a></li><li class="nav-list-item"><a href="../../../commands/references/dict/index.html" class="nav-list-link">dict</a></li><li class="nav-list-item"><a href="../../../commands/references/eq/index.html" class="nav-list-link">eq</a></li><li class="nav-list-item"><a href="../../../commands/references/fill/index.html" class="nav-list-link">fill</a></li><li class="nav-list-item"><a href="../../../commands/references/findfont/index.html" class="nav-list-link">findfont</a></li><li class="nav-list-item"><a href="../../../commands/references/gsave/index.html" class="nav-list-link">gsave</a></li><li class="nav-list-item"><a href="../../../commands/references/if/index.html" class="nav-list-link">if</a></li><li class="nav-list-item"><a href="../../../commands/references/moveto/index.html" class="nav-list-link">moveto</a></li><li class="nav-list-item"><a href="../../../commands/references/pop/index.html" class="nav-list-link">pop</a></li><li class="nav-list-item"><a href="../../../commands/references/showpage/index.html" class="nav-list-link">showpage</a></li><li class="nav-list-item"><a href="../../../commands/references/translate/index.html" class="nav-list-link">translate</a></li><li class="nav-list-item"><a href="../../../commands/references/begin/index.html" class="nav-list-link">begin</a></li><li class="nav-list-item"><a href="../../../commands/references/brackets/index.html" class="nav-list-link">`[` ... `]` (Array Brackets)</a></li><li class="nav-list-item"><a href="../../../commands/references/copypage/index.html" class="nav-list-link">copypage</a></li><li class="nav-list-item"><a href="../../../commands/references/eofill/index.html" class="nav-list-link">eofill</a></li><li class="nav-list-item"><a href="../../../commands/references/exch/index.html" class="nav-list-link">exch</a></li><li class="nav-list-item"><a href="../../../commands/references/grestore/index.html" class="nav-list-link">grestore</a></li><li class="nav-list-item"><a href="../../../commands/references/ifelse/index.html" class="nav-list-link">ifelse</a></li><li class="nav-list-item"><a href="../../../commands/references/ne/index.html" class="nav-list-link">ne</a></li><li class="nav-list-item"><a href="../../../commands/references/rmoveto/index.html" class="nav-list-link">rmoveto</a></li><li class="nav-list-item"><a href="../../../commands/references/scale/index.html" class="nav-list-link">scale</a></li><li class="nav-list-item"><a href="../../../commands/references/scalefont/index.html" class="nav-list-link">scalefont</a></li><li class="nav-list-item"><a href="../../../commands/references/sethsbcolor/index.html" class="nav-list-link">sethsbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/sub/index.html" class="nav-list-link">sub</a></li><li class="nav-list-item"><a href="../../../commands/references/dup/index.html" class="nav-list-link">dup</a></li><li class="nav-list-item"><a href="../../../commands/references/end/index.html" class="nav-list-link">end</a></li><li class="nav-list-item"><a href="../../../commands/references/for/index.html" class="nav-list-link">for</a></li><li class="nav-list-item"><a href="../../../commands/references/ge/index.html" class="nav-list-link">ge</a></li><li class="nav-list-item"><a href="../../../commands/references/lineto/index.html" class="nav-list-link">lineto</a></li><li class="nav-list-item"><a href="../../../commands/references/makefont/index.html" class="nav-list-link">makefont</a></li><li class="nav-list-item"><a href="../../../commands/references/mul/index.html" class="nav-list-link">mul</a></li><li class="nav-list-item"><a href="../../../commands/references/nulldevice/index.html" class="nav-list-link">nulldevice</a></li><li class="nav-list-item"><a href="../../../commands/references/rotate/index.html" class="nav-list-link">rotate</a></li><li class="nav-list-item"><a href="../../../commands/references/setgray/index.html" class="nav-list-link">setgray</a></li><li class="nav-list-item"><a href="../../../commands/references/ufill/index.html" class="nav-list-link">ufill</a></li><li class="nav-list-item"><a href="../../../commands/references/aload/index.html" class="nav-list-link">aload</a></li><li class="nav-list-item"><a href="../../../commands/references/concat/index.html" class="nav-list-link">concat</a></li><li class="nav-list-item"><a href="../../../commands/references/copy/index.html" class="nav-list-link">copy</a></li><li class="nav-list-item"><a href="../../../commands/references/def/index.html" class="nav-list-link">def</a></li><li class="nav-list-item"><a href="../../../commands/references/div/index.html" class="nav-list-link">div</a></li><li class="nav-list-item"><a href="../../../commands/references/gt/index.html" class="nav-list-link">gt</a></li><li class="nav-list-item"><a href="../../../commands/references/repeat/index.html" class="nav-list-link">repeat</a></li><li class="nav-list-item"><a href="../../../commands/references/rlineto/index.html" class="nav-list-link">rlineto</a></li><li class="nav-list-item"><a href="../../../commands/references/setfont/index.html" class="nav-list-link">setfont</a></li><li class="nav-list-item"><a href="../../../commands/references/setlinewidth/index.html" class="nav-list-link">setlinewidth</a></li><li class="nav-list-item"><a href="../../../commands/references/ueofill/index.html" class="nav-list-link">ueofill</a></li><li class="nav-list-item"><a href="../../../commands/references/astore/index.html" class="nav-list-link">astore</a></li><li class="nav-list-item"><a href="../../../commands/references/currentfont/index.html" class="nav-list-link">currentfont</a></li><li class="nav-list-item"><a href="../../../commands/references/curveto/index.html" class="nav-list-link">curveto</a></li><li class="nav-list-item"><a href="../../../commands/references/idiv/index.html" class="nav-list-link">idiv</a></li><li class="nav-list-item"><a href="../../../commands/references/le/index.html" class="nav-list-link">le</a></li><li class="nav-list-item"><a href="../../../commands/references/load/index.html" class="nav-list-link">load</a></li><li class="nav-list-item"><a href="../../../commands/references/loop/index.html" class="nav-list-link">loop</a></li><li class="nav-list-item"><a href="../../../commands/references/matrix/index.html" class="nav-list-link">matrix</a></li><li class="nav-list-item"><a href="../../../commands/references/psindex/index.html" class="nav-list-link">index</a></li><li class="nav-list-item"><a href="../../../commands/references/setrgbcolor/index.html" class="nav-list-link">setrgbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/stroke/index.html" class="nav-list-link">stroke</a></li><li class="nav-list-item"><a href="../../../commands/references/definefont/index.html" class="nav-list-link">definefont</a></li><li class="nav-list-item"><a href="../../../commands/references/exit/index.html" class="nav-list-link">exit</a></li><li class="nav-list-item"><a href="../../../commands/references/get/index.html" class="nav-list-link">get</a></li><li class="nav-list-item"><a href="../../../commands/references/identmatrix/index.html" class="nav-list-link">identmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/lt/index.html" class="nav-list-link">lt</a></li><li class="nav-list-item"><a href="../../../commands/references/mod/index.html" class="nav-list-link">mod</a></li><li class="nav-list-item"><a href="../../../commands/references/rcurveto/index.html" class="nav-list-link">rcurveto</a></li><li class="nav-list-item"><a href="../../../commands/references/roll/index.html" class="nav-list-link">roll</a></li><li class="nav-list-item"><a href="../../../commands/references/setlinecap/index.html" class="nav-list-link">setlinecap</a></li><li class="nav-list-item"><a href="../../../commands/references/store/index.html" class="nav-list-link">store</a></li><li class="nav-list-item"><a href="../../../commands/references/strokepath/index.html" class="nav-list-link">strokepath</a></li><li class="nav-list-item"><a href="../../../commands/references/abs/index.html" class="nav-list-link">abs</a></li><li class="nav-list-item"><a href="../../../commands/references/and/index.html" class="nav-list-link">and</a></li><li class="nav-list-item"><a href="../../../commands/references/arc/index.html" class="nav-list-link">arc</a></li><li class="nav-list-item"><a href="../../../commands/references/count/index.html" class="nav-list-link">count</a></li><li class="nav-list-item"><a href="../../../commands/references/defaultmatrix/index.html" class="nav-list-link">defaultmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/known/index.html" class="nav-list-link">known</a></li><li class="nav-list-item"><a href="../../../commands/references/put/index.html" class="nav-list-link">put</a></li><li class="nav-list-item"><a href="../../../commands/references/setlinejoin/index.html" class="nav-list-link">setlinejoin</a></li><li class="nav-list-item"><a href="../../../commands/references/stop/index.html" class="nav-list-link">stop</a></li><li class="nav-list-item"><a href="../../../commands/references/undefinefont/index.html" class="nav-list-link">undefinefont</a></li><li class="nav-list-item"><a href="../../../commands/references/ustroke/index.html" class="nav-list-link">ustroke</a></li><li class="nav-list-item"><a href="../../../commands/references/arcn/index.html" class="nav-list-link">arcn</a></li><li class="nav-list-item"><a href="../../../commands/references/clear/index.html" class="nav-list-link">clear</a></li><li class="nav-list-item"><a href="../../../commands/references/currentmatrix/index.html" class="nav-list-link">currentmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/length/index.html" class="nav-list-link">length</a></li><li class="nav-list-item"><a href="../../../commands/references/neg/index.html" class="nav-list-link">neg</a></li><li class="nav-list-item"><a href="../../../commands/references/or/index.html" class="nav-list-link">or</a></li><li class="nav-list-item"><a href="../../../commands/references/setcmykcolor/index.html" class="nav-list-link">setcmykcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/show/index.html" class="nav-list-link">show</a></li><li class="nav-list-item"><a href="../../../commands/references/stopped/index.html" class="nav-list-link">stopped</a></li><li class="nav-list-item"><a href="../../../commands/references/ustrokepath/index.html" class="nav-list-link">ustrokepath</a></li><li class="nav-list-item"><a href="../../../commands/references/where/index.html" class="nav-list-link">where</a></li><li class="nav-list-item"><a href="../../../commands/references/arct/index.html" class="nav-list-link">arct</a></li><li class="nav-list-item"><a href="../../../commands/references/ashow/index.html" class="nav-list-link">ashow</a></li><li class="nav-list-item"><a href="../../../commands/references/ceiling/index.html" class="nav-list-link">ceiling</a></li><li class="nav-list-item"><a href="../../../commands/references/clip/index.html" class="nav-list-link">clip</a></li><li class="nav-list-item"><a href="../../../commands/references/getinterval/index.html" class="nav-list-link">getinterval</a></li><li class="nav-list-item"><a href="../../../commands/references/grestoreall/index.html" class="nav-list-link">grestoreall</a></li><li class="nav-list-item"><a href="../../../commands/references/mark/index.html" class="nav-list-link">mark</a></li><li class="nav-list-item"><a href="../../../commands/references/quit/index.html" class="nav-list-link">quit</a></li><li class="nav-list-item"><a href="../../../commands/references/setmatrix/index.html" class="nav-list-link">setmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/undef/index.html" class="nav-list-link">undef</a></li><li class="nav-list-item"><a href="../../../commands/references/xor/index.html" class="nav-list-link">xor</a></li><li class="nav-list-item"><a href="../../../commands/references/arcto/index.html" class="nav-list-link">arcto</a></li><li class="nav-list-item"><a href="../../../commands/references/cleartomark/index.html" class="nav-list-link">cleartomark</a></li><li class="nav-list-item"><a href="../../../commands/references/currentdict/index.html" class="nav-list-link">currentdict</a></li><li class="nav-list-item"><a href="../../../commands/references/eoclip/index.html" class="nav-list-link">eoclip</a></li><li class="nav-list-item"><a href="../../../commands/references/exec/index.html" class="nav-list-link">exec</a></li><li class="nav-list-item"><a href="../../../commands/references/floor/index.html" class="nav-list-link">floor</a></li><li class="nav-list-item"><a href="../../../commands/references/gstate/index.html" class="nav-list-link">gstate</a></li><li class="nav-list-item"><a href="../../../commands/references/initmatrix/index.html" class="nav-list-link">initmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/not/index.html" class="nav-list-link">not</a></li><li class="nav-list-item"><a href="../../../commands/references/putinterval/index.html" class="nav-list-link">putinterval</a></li><li class="nav-list-item"><a href="../../../commands/references/widthshow/index.html" class="nav-list-link">widthshow</a></li><li class="nav-list-item"><a href="../../../commands/references/awidthshow/index.html" class="nav-list-link">awidthshow</a></li><li class="nav-list-item"><a href="../../../commands/references/clippath/index.html" class="nav-list-link">clippath</a></li><li class="nav-list-item"><a href="../../../commands/references/closepath/index.html" class="nav-list-link">closepath</a></li><li class="nav-list-item"><a href="../../../commands/references/concatmatrix/index.html" class="nav-list-link">concatmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/countdictstack/index.html" class="nav-list-link">countdictstack</a></li><li class="nav-list-item"><a href="../../../commands/references/counttomark/index.html" class="nav-list-link">counttomark</a></li><li class="nav-list-item"><a href="../../../commands/references/forall/index.html" class="nav-list-link">forall</a></li><li class="nav-list-item"><a href="../../../commands/references/round/index.html" class="nav-list-link">round</a></li><li class="nav-list-item"><a href="../../../commands/references/setgstate/index.html" class="nav-list-link">setgstate</a></li><li class="nav-list-item"><a href="../../../commands/references/true/index.html" class="nav-list-link">true</a></li><li class="nav-list-item"><a href="../../../commands/references/currentgstate/index.html" class="nav-list-link">currentgstate</a></li><li class="nav-list-item"><a href="../../../commands/references/dictstack/index.html" class="nav-list-link">dictstack</a></li><li class="nav-list-item"><a href="../../../commands/references/false/index.html" class="nav-list-link">false</a></li><li class="nav-list-item"><a href="../../../commands/references/invertmatrix/index.html" class="nav-list-link">invertmatrix</a></li><li class="nav-list-item"><a href="../../../commands/references/kshow/index.html" class="nav-list-link">kshow</a></li><li class="nav-list-item"><a href="../../../commands/references/newpath/index.html" class="nav-list-link">newpath</a></li><li class="nav-list-item"><a href="../../../commands/references/packedarray/index.html" class="nav-list-link">packedarray</a></li><li class="nav-list-item"><a href="../../../commands/references/rectfill/index.html" class="nav-list-link">rectfill</a></li><li class="nav-list-item"><a href="../../../commands/references/truncate/index.html" class="nav-list-link">truncate</a></li><li class="nav-list-item"><a href="../../../commands/references/cshow/index.html" class="nav-list-link">cshow</a></li><li class="nav-list-item"><a href="../../../commands/references/currentpoint/index.html" class="nav-list-link">currentpoint</a></li><li class="nav-list-item"><a href="../../../commands/references/maxlength/index.html" class="nav-list-link">maxlength</a></li><li class="nav-list-item"><a href="../../../commands/references/rectstroke/index.html" class="nav-list-link">rectstroke</a></li><li class="nav-list-item"><a href="../../../commands/references/setdash/index.html" class="nav-list-link">setdash</a></li><li class="nav-list-item"><a href="../../../commands/references/sqrt/index.html" class="nav-list-link">sqrt</a></li><li class="nav-list-item"><a href="../../../commands/references/string/index.html" class="nav-list-link">string</a></li><li class="nav-list-item"><a href="../../../commands/references/transform/index.html" class="nav-list-link">transform</a></li><li class="nav-list-item"><a href="../../../commands/references/anchorsearch/index.html" class="nav-list-link">anchorsearch</a></li><li class="nav-list-item"><a href="../../../commands/references/currentdash/index.html" class="nav-list-link">currentdash</a></li><li class="nav-list-item"><a href="../../../commands/references/exp/index.html" class="nav-list-link">exp</a></li><li class="nav-list-item"><a href="../../../commands/references/itransform/index.html" class="nav-list-link">itransform</a></li><li class="nav-list-item"><a href="../../../commands/references/rectclip/index.html" class="nav-list-link">rectclip</a></li><li class="nav-list-item"><a href="../../../commands/references/stringwidth/index.html" class="nav-list-link">stringwidth</a></li><li class="nav-list-item"><a href="../../../commands/references/xyshow/index.html" class="nav-list-link">xyshow</a></li><li class="nav-list-item"><a href="../../../commands/references/charpath/index.html" class="nav-list-link">charpath</a></li><li class="nav-list-item"><a href="../../../commands/references/dtransform/index.html" class="nav-list-link">dtransform</a></li><li class="nav-list-item"><a href="../../../commands/references/ln/index.html" class="nav-list-link">ln</a></li><li class="nav-list-item"><a href="../../../commands/references/search/index.html" class="nav-list-link">search</a></li><li class="nav-list-item"><a href="../../../commands/references/setmiterlimit/index.html" class="nav-list-link">setmiterlimit</a></li><li class="nav-list-item"><a href="../../../commands/references/currentlinewidth/index.html" class="nav-list-link">currentlinewidth</a></li><li class="nav-list-item"><a href="../../../commands/references/idtransform/index.html" class="nav-list-link">idtransform</a></li><li class="nav-list-item"><a href="../../../commands/references/log/index.html" class="nav-list-link">log</a></li><li class="nav-list-item"><a href="../../../commands/references/token/index.html" class="nav-list-link">token</a></li><li class="nav-list-item"><a href="../../../commands/references/currentlinecap/index.html" class="nav-list-link">currentlinecap</a></li><li class="nav-list-item"><a href="../../../commands/references/cvs/index.html" class="nav-list-link">cvs</a></li><li class="nav-list-item"><a href="../../../commands/references/sin/index.html" class="nav-list-link">sin</a></li><li class="nav-list-item"><a href="../../../commands/references/cos/index.html" class="nav-list-link">cos</a></li><li class="nav-list-item"><a href="../../../commands/references/currentlinejoin/index.html" class="nav-list-link">currentlinejoin</a></li><li class="nav-list-item"><a href="../../../commands/references/cvn/index.html" class="nav-list-link">cvn</a></li><li class="nav-list-item"><a href="../../../commands/references/atan/index.html" class="nav-list-link">atan</a></li><li class="nav-list-item"><a href="../../../commands/references/currentmiterlimit/index.html" class="nav-list-link">currentmiterlimit</a></li><li class="nav-list-item"><a href="../../../commands/references/cvi/index.html" class="nav-list-link">cvi</a></li><li class="nav-list-item"><a href="../../../commands/references/bitshift/index.html" class="nav-list-link">bitshift</a></li><li class="nav-list-item"><a href="../../../commands/references/currentgray/index.html" class="nav-list-link">currentgray</a></li><li class="nav-list-item"><a href="../../../commands/references/cvr/index.html" class="nav-list-link">cvr</a></li><li class="nav-list-item"><a href="../../../commands/references/currentrgbcolor/index.html" class="nav-list-link">currentrgbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/cvlit/index.html" class="nav-list-link">cvlit</a></li><li class="nav-list-item"><a href="../../../commands/references/rand/index.html" class="nav-list-link">rand</a></li><li class="nav-list-item"><a href="../../../commands/references/currentcmykcolor/index.html" class="nav-list-link">currentcmykcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/cvx/index.html" class="nav-list-link">cvx</a></li><li class="nav-list-item"><a href="../../../commands/references/srand/index.html" class="nav-list-link">srand</a></li><li class="nav-list-item"><a href="../../../commands/references/currenthsbcolor/index.html" class="nav-list-link">currenthsbcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/rrand/index.html" class="nav-list-link">rrand</a></li><li class="nav-list-item"><a href="../../../commands/references/type/index.html" class="nav-list-link">type</a></li><li class="nav-list-item"><a href="../../../commands/references/xcheck/index.html" class="nav-list-link">xcheck</a></li><li class="nav-list-item"><a href="../../../commands/references/rcheck/index.html" class="nav-list-link">rcheck</a></li><li class="nav-list-item"><a href="../../../commands/references/wcheck/index.html" class="nav-list-link">wcheck</a></li><li class="nav-list-item"><a href="../../../commands/references/currentglobal/index.html" class="nav-list-link">currentglobal</a></li><li class="nav-list-item"><a href="../../../commands/references/currentpagedevice/index.html" class="nav-list-link">currentpagedevice</a></li><li class="nav-list-item"><a href="../../../commands/references/filter/index.html" class="nav-list-link">filter</a></li><li class="nav-list-item"><a href="../../../commands/references/makepattern/index.html" class="nav-list-link">makepattern</a></li><li class="nav-list-item"><a href="../../../commands/references/setblackgeneration/index.html" class="nav-list-link">setblackgeneration</a></li><li class="nav-list-item"><a href="../../../commands/references/setcolor/index.html" class="nav-list-link">setcolor</a></li><li class="nav-list-item"><a href="../../../commands/references/setcolorspace/index.html" class="nav-list-link">setcolorspace</a></li><li class="nav-list-item"><a href="../../../commands/references/setglobal/index.html" class="nav-list-link">setglobal</a></li><li class="nav-list-item"><a href="../../../commands/references/sethalftone/index.html" class="nav-list-link">sethalftone</a></li><li class="nav-list-item"><a href="../../../commands/references/setpacking/index.html" class="nav-list-link">setpacking</a></li><li class="nav-list-item"><a href="../../../commands/references/setpagedevice/index.html" class="nav-list-link">setpagedevice</a></li><li class="nav-list-item"><a href="../../../commands/references/setpattern/index.html" class="nav-list-link">setpattern</a></li><li class="nav-list-item"><a href="../../../commands/references/setsmoothness/index.html" class="nav-list-link">setsmoothness</a></li><li class="nav-list-item"><a href="../../../commands/references/setundercolorremoval/index.html" class="nav-list-link">setundercolorremoval</a></li><li class="nav-list-item"><a href="../../../commands/references/shfill/index.html" class="nav-list-link">shfill</a></li></ul></li><li class="nav-list-item"><a href="../../../commands/color/index.html" class="nav-list-link">Color</a></li><li class="nav-list-item"><a href="../../../commands/transformations/index.html" class="nav-list-link">Coordinate Transformations</a></li><li class="nav-list-item"><a href="../../../commands/device-output/index.html" class="nav-list-link">Device Output</a></li><li class="nav-list-item"><a href="../../../commands/error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../../../commands/file-io/index.html" class="nav-list-link">File Io</a></li><li class="nav-list-item"><a href="../../../commands/image/index.html" class="nav-list-link">Image</a></li><li class="nav-list-item"><a href="../../../commands/resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Practical Examples submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../examples/index.html" class="nav-list-link">Practical Examples</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../examples/hello-world/index.html" class="nav-list-link">Hello World</a></li><li class="nav-list-item"><a href="../../../examples/drawing-shapes/index.html" class="nav-list-link">Drawing Shapes</a></li><li class="nav-list-item"><a href="../../../examples/text-layout/index.html" class="nav-list-link">Text Layout</a></li><li class="nav-list-item"><a href="../../../examples/color-gradients/index.html" class="nav-list-link">Color Gradients</a></li><li class="nav-list-item"><a href="../../../examples/image-manipulation/index.html" class="nav-list-link">Image Manipulation</a></li><li class="nav-list-item"><a href="../../../examples/pdf-generation/index.html" class="nav-list-link">PDF Generation</a></li></ul></li><li class="nav-list-item"><a href="../../../glossary/index.html" class="nav-list-link">Glossary</a></li></ul>
+  
+</nav>
+
+
+<div class="d-md-block d-none site-footer">
+  
+  
+    This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+  
+  </div>
+</header>
+
+  
+  <div class="main" id="top">
+    <div id="main-header" class="main-header">
+  
+    
+
+<div class="search" role="search">
+  <div class="search-input-wrap">
+    <input type="text" id="search-input" class="search-input" tabindex="0" placeholder="Search Claricle PostScript Language Guide" autocomplete="off">
+    <label for="search-input" class="search-label">
+      <span class="sr-only">Search Claricle PostScript Language Guide</span>
+      <svg viewBox="0 0 24 24" class="search-icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+    </label>
+  </div>
+  <div id="search-results" class="search-results"></div>
+</div>
+
+  
+  
+  
+    <nav aria-label="Auxiliary" class="aux-nav">
+  <ul class="aux-nav-list">
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Source
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide/issues" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Report Issues
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://www.adobe.com/jp/print/postscript/pdfs/PLRM.pdf" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Adobe PostScript Language Reference Manual
+        </a>
+      </li>
+    
+  </ul>
+</nav>
+
+  
+</div>
+
+    <div class="main-content-wrap">
+      <nav aria-label="Breadcrumb" class="breadcrumb-nav">
+  <ol class="breadcrumb-nav-list">
+    <li class="breadcrumb-nav-list-item"><a href="../../index.html">Usage Guides</a></li>
+    <li class="breadcrumb-nav-list-item"><a href="../index.html">Basic Usage</a></li>
+    <li class="breadcrumb-nav-list-item"><span>Coordinate Systems</span></li>
+  </ol>
+</nav>
+
+
+      <div id="main-content" class="main-content">
+        <main>
+          
+            <div id="toc" class="toc">
+<div id="toctitle">Table of Contents</div>
+<ul class="sectlevel1">
+<li><a href="index.html#coordinate-systems">1. Coordinate Systems</a>
+<ul class="sectlevel2">
+<li><a href="index.html#overview">1.1. Overview</a></li>
+<li><a href="index.html#user-space-basics">1.2. User Space Basics</a>
+<ul class="sectlevel3">
+<li><a href="index.html#default-user-space">1.2.1. Default User Space</a></li>
+<li><a href="index.html#coordinate-units">1.2.2. Coordinate Units</a></li>
+<li><a href="index.html#page-coordinates">1.2.3. Page Coordinates</a></li>
+</ul>
+</li>
+<li><a href="index.html#coordinate-transformations">1.3. Coordinate Transformations</a>
+<ul class="sectlevel3">
+<li><a href="index.html#the-translate-operator">1.3.1. The <code>translate</code> Operator</a></li>
+<li><a href="index.html#the-scale-operator">1.3.2. The <code>scale</code> Operator</a></li>
+<li><a href="index.html#the-rotate-operator">1.3.3. The <code>rotate</code> Operator</a></li>
+<li><a href="index.html#combining-transformations">1.3.4. Combining Transformations</a></li>
+</ul>
+</li>
+<li><a href="index.html#the-current-transformation-matrix-ctm">1.4. The Current Transformation Matrix (CTM)</a>
+<ul class="sectlevel3">
+<li><a href="index.html#understanding-the-ctm">1.4.1. Understanding the CTM</a></li>
+<li><a href="index.html#accessing-the-ctm">1.4.2. Accessing the CTM</a></li>
+<li><a href="index.html#setting-a-custom-ctm">1.4.3. Setting a Custom CTM</a></li>
+<li><a href="index.html#resetting-the-ctm">1.4.4. Resetting the CTM</a></li>
+</ul>
+</li>
+<li><a href="index.html#saving-and-restoring-coordinate-systems">1.5. Saving and Restoring Coordinate Systems</a>
+<ul class="sectlevel3">
+<li><a href="index.html#using-gsave-and-grestore">1.5.1. Using <code>gsave</code> and <code>grestore</code></a></li>
+<li><a href="index.html#nested-transformations">1.5.2. Nested Transformations</a></li>
+</ul>
+</li>
+<li><a href="index.html#device-space">1.6. Device Space</a>
+<ul class="sectlevel3">
+<li><a href="index.html#understanding-device-space">1.6.1. Understanding Device Space</a></li>
+<li><a href="index.html#transforming-between-spaces">1.6.2. Transforming Between Spaces</a></li>
+<li><a href="index.html#device-independent-drawing">1.6.3. Device-Independent Drawing</a></li>
+</ul>
+</li>
+<li><a href="index.html#practical-coordinate-patterns">1.7. Practical Coordinate Patterns</a>
+<ul class="sectlevel3">
+<li><a href="index.html#centering-content">1.7.1. Centering Content</a></li>
+<li><a href="index.html#creating-a-grid-system">1.7.2. Creating a Grid System</a></li>
+<li><a href="index.html#aspect-ratio-preservation">1.7.3. Aspect Ratio Preservation</a></li>
+<li><a href="index.html#margin-system">1.7.4. Margin System</a></li>
+</ul>
+</li>
+<li><a href="index.html#common-coordinate-system-patterns">1.8. Common Coordinate System Patterns</a>
+<ul class="sectlevel3">
+<li><a href="index.html#pattern-1-local-coordinate-system">1.8.1. Pattern 1: Local Coordinate System</a></li>
+<li><a href="index.html#pattern-2-percentage-based-layout">1.8.2. Pattern 2: Percentage-Based Layout</a></li>
+<li><a href="index.html#pattern-3-viewport-system">1.8.3. Pattern 3: Viewport System</a></li>
+</ul>
+</li>
+<li><a href="index.html#coordinate-system-best-practices">1.9. Coordinate System Best Practices</a>
+<ul class="sectlevel3">
+<li><a href="index.html#always-use-graphics-state-stack">1.9.1. Always Use Graphics State Stack</a></li>
+<li><a href="index.html#document-your-coordinate-system">1.9.2. Document Your Coordinate System</a></li>
+<li><a href="index.html#use-relative-coordinates-for-shapes">1.9.3. Use Relative Coordinates for Shapes</a></li>
+<li><a href="index.html#create-coordinate-utilities">1.9.4. Create Coordinate Utilities</a></li>
+</ul>
+</li>
+<li><a href="index.html#debugging-coordinates">1.10. Debugging Coordinates</a>
+<ul class="sectlevel3">
+<li><a href="index.html#visualize-coordinate-system">1.10.1. Visualize Coordinate System</a></li>
+<li><a href="index.html#show-current-transformation">1.10.2. Show Current Transformation</a></li>
+<li><a href="index.html#coordinate-debugging-function">1.10.3. Coordinate Debugging Function</a></li>
+</ul>
+</li>
+<li><a href="index.html#common-pitfalls">1.11. Common Pitfalls</a>
+<ul class="sectlevel3">
+<li><a href="index.html#forgetting-to-saverestore-state">1.11.1. Forgetting to Save/Restore State</a></li>
+<li><a href="index.html#incorrect-transformation-order">1.11.2. Incorrect Transformation Order</a></li>
+<li><a href="index.html#mixing-coordinate-systems">1.11.3. Mixing Coordinate Systems</a></li>
+</ul>
+</li>
+<li><a href="index.html#see-also">1.12. See Also</a></li>
+</ul>
+</li>
+</ul>
+</div>
+<div class="sect1">
+<h2 id="coordinate-systems">
+  
+  
+    <a href="index.html#coordinate-systems" class="anchor-heading" aria-labelledby="coordinate-systems"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#coordinate-systems"></a>1. Coordinate Systems
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="paragraph">
+<p>PostScript uses a flexible coordinate system that separates logical drawing coordinates from physical device coordinates. Understanding this system is crucial for creating device-independent documents.</p>
+</div>
+<div class="sect2">
+<h3 id="overview">
+  
+  
+    <a href="index.html#overview" class="anchor-heading" aria-labelledby="overview"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#overview"></a>1.1. Overview
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>PostScript employs multiple coordinate spaces that transform between user-defined coordinates and device pixels:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>User Space</strong> - The coordinate system you work in (default: points, 1/72 inch)</p>
+</li>
+<li>
+<p><strong>Device Space</strong> - The actual pixel coordinates of the output device</p>
+</li>
+<li>
+<p><strong>Current Transformation Matrix (CTM)</strong> - Converts user space to device space</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>This separation allows the same PostScript code to work correctly on different devices (screens, printers, plotters) without modification.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="user-space-basics">
+  
+  
+    <a href="index.html#user-space-basics" class="anchor-heading" aria-labelledby="user-space-basics"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#user-space-basics"></a>1.2. User Space Basics
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="default-user-space">
+  
+  
+    <a href="index.html#default-user-space" class="anchor-heading" aria-labelledby="default-user-space"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#default-user-space"></a>1.2.1. Default User Space
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>By default, PostScript user space has these properties:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Origin (0,0) at the bottom-left corner</p>
+</li>
+<li>
+<p>X-axis increases to the right</p>
+</li>
+<li>
+<p>Y-axis increases upward</p>
+</li>
+<li>
+<p>Units are in points (1 point = 1/72 inch)</p>
+</li>
+<li>
+<p>Positive angles rotate counter-clockwise</p>
+</li>
+</ul>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Draw a simple line from origin</span>
+<span class="mf">0</span> <span class="mf">0</span> <span class="nb">moveto</span>      <span class="c1">% Start at bottom-left (0,0)</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">lineto</span>  <span class="c1">% Draw to (100, 100) - up and right</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="coordinate-units">
+  
+  
+    <a href="index.html#coordinate-units" class="anchor-heading" aria-labelledby="coordinate-units"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#coordinate-units"></a>1.2.2. Coordinate Units
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>The default unit is the PostScript point:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>1 point = 1/72 inch = 0.3528 mm</p>
+</li>
+<li>
+<p>72 points = 1 inch</p>
+</li>
+<li>
+<p>28.35 points ≈ 1 centimeter</p>
+</li>
+</ul>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% A 1-inch square</span>
+<span class="mf">0</span> <span class="mf">0</span> <span class="nb">moveto</span>
+<span class="mf">72</span> <span class="mf">0</span> <span class="nb">lineto</span>      <span class="c1">% 1 inch right</span>
+<span class="mf">72</span> <span class="mf">72</span> <span class="nb">lineto</span>     <span class="c1">% 1 inch up</span>
+<span class="mf">0</span> <span class="mf">72</span> <span class="nb">lineto</span>      <span class="c1">% 1 inch left</span>
+<span class="nb">closepath</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="page-coordinates">
+  
+  
+    <a href="index.html#page-coordinates" class="anchor-heading" aria-labelledby="page-coordinates"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#page-coordinates"></a>1.2.3. Page Coordinates
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Standard paper sizes in points:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% US Letter: 8.5" × 11"</span>
+<span class="c1">% Width: 8.5 × 72 = 612 points</span>
+<span class="c1">% Height: 11 × 72 = 792 points</span>
+
+<span class="c1">% A4: 210mm × 297mm</span>
+<span class="c1">% Width: 210 / 0.3528 ≈ 595 points</span>
+<span class="c1">% Height: 297 / 0.3528 ≈ 842 points</span>
+
+<span class="c1">% Center of US Letter page</span>
+<span class="mf">306</span> <span class="mf">396</span>  <span class="c1">% (612/2, 792/2)</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="coordinate-transformations">
+  
+  
+    <a href="index.html#coordinate-transformations" class="anchor-heading" aria-labelledby="coordinate-transformations"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#coordinate-transformations"></a>1.3. Coordinate Transformations
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="the-translate-operator">
+  
+  
+    <a href="index.html#the-translate-operator" class="anchor-heading" aria-labelledby="the-translate-operator"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#the-translate-operator"></a>1.3.1. The <code>translate</code> Operator
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Moves the origin to a new location:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Move origin to center of US Letter page</span>
+<span class="mf">306</span> <span class="mf">396</span> <span class="nb">translate</span>
+
+<span class="c1">% Now (0,0) is at page center</span>
+<span class="mf">0</span> <span class="mf">0</span> <span class="nb">moveto</span>
+<span class="mf">100</span> <span class="mf">0</span> <span class="nb">rlineto</span>    <span class="c1">% Draw 100 points to the right from center</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Practical example - drawing multiple shapes:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Draw three circles at different positions</span>
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">translate</span>
+  <span class="mf">0</span> <span class="mf">0</span> <span class="mf">50</span> <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span> <span class="nb">stroke</span>
+<span class="nb">grestore</span>
+
+<span class="nb">gsave</span>
+  <span class="mf">300</span> <span class="mf">100</span> <span class="nb">translate</span>
+  <span class="mf">0</span> <span class="mf">0</span> <span class="mf">50</span> <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span> <span class="nb">stroke</span>
+<span class="nb">grestore</span>
+
+<span class="nb">gsave</span>
+  <span class="mf">200</span> <span class="mf">300</span> <span class="nb">translate</span>
+  <span class="mf">0</span> <span class="mf">0</span> <span class="mf">50</span> <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span> <span class="nb">stroke</span>
+<span class="err">grestore</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="the-scale-operator">
+  
+  
+    <a href="index.html#the-scale-operator" class="anchor-heading" aria-labelledby="the-scale-operator"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#the-scale-operator"></a>1.3.2. The <code>scale</code> Operator
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Changes the size of the coordinate system:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Scale by 2 in both directions</span>
+<span class="mf">2</span> <span class="mf">2</span> <span class="nb">scale</span>
+
+<span class="c1">% Now 1 unit = 2 points</span>
+<span class="mf">0</span> <span class="mf">0</span> <span class="nb">moveto</span>
+<span class="mf">50</span> <span class="mf">0</span> <span class="nb">lineto</span>   <span class="c1">% Actually draws 100 points</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Non-uniform scaling:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Scale x by 2, y by 3</span>
+<span class="mf">2</span> <span class="mf">3</span> <span class="nb">scale</span>
+
+<span class="mf">0</span> <span class="mf">0</span> <span class="nb">moveto</span>
+<span class="mf">50</span> <span class="mf">50</span> <span class="nb">lineto</span>  <span class="c1">% Actually draws 100 points right, 150 points up</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Converting units with scale:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Work in millimeters instead of points</span>
+<span class="c1">% 1 mm = 72/25.4 points ≈ 2.835 points</span>
+<span class="mf">72</span> <span class="mf">25.4</span> <span class="nb">div</span> <span class="nb">dup</span> <span class="nb">scale</span>
+
+<span class="c1">% Now coordinates are in millimeters</span>
+<span class="mf">0</span> <span class="mf">0</span> <span class="nb">moveto</span>
+<span class="mf">100</span> <span class="mf">0</span> <span class="nb">lineto</span>  <span class="c1">% 100 mm line</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="the-rotate-operator">
+  
+  
+    <a href="index.html#the-rotate-operator" class="anchor-heading" aria-labelledby="the-rotate-operator"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#the-rotate-operator"></a>1.3.3. The <code>rotate</code> Operator
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Rotates the coordinate system (angle in degrees, counter-clockwise):</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Rotate 45 degrees</span>
+<span class="mf">45</span> <span class="nb">rotate</span>
+
+<span class="mf">0</span> <span class="mf">0</span> <span class="nb">moveto</span>
+<span class="mf">100</span> <span class="mf">0</span> <span class="nb">lineto</span>  <span class="c1">% Line at 45-degree angle</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Rotating around a point other than origin:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Rotate around point (200, 300)</span>
+<span class="mf">200</span> <span class="mf">300</span> <span class="nb">translate</span>    <span class="c1">% Move origin to rotation center</span>
+<span class="mf">45</span> <span class="nb">rotate</span>            <span class="c1">% Rotate</span>
+<span class="mf">-200</span> <span class="mf">-300</span> <span class="nb">translate</span>  <span class="c1">% Move origin back</span>
+
+<span class="c1">% Or more simply:</span>
+<span class="c1">% Draw at (200, 300), rotated 45 degrees</span>
+<span class="nb">gsave</span>
+  <span class="mf">200</span> <span class="mf">300</span> <span class="nb">translate</span>
+  <span class="mf">45</span> <span class="nb">rotate</span>
+  <span class="c1">% Draw here with (0,0) at the rotation point</span>
+  <span class="mf">0</span> <span class="mf">0</span> <span class="mf">50</span> <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span>
+  <span class="nb">stroke</span>
+<span class="err">grestore</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="combining-transformations">
+  
+  
+    <a href="index.html#combining-transformations" class="anchor-heading" aria-labelledby="combining-transformations"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#combining-transformations"></a>1.3.4. Combining Transformations
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Transformations are cumulative and applied in order:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Order matters!</span>
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">translate</span>  <span class="c1">% Move first</span>
+  <span class="mf">45</span> <span class="nb">rotate</span>          <span class="c1">% Then rotate</span>
+  <span class="mf">2</span> <span class="mf">2</span> <span class="nb">scale</span>          <span class="c1">% Then scale</span>
+
+  <span class="c1">% Draw a square (will be rotated and scaled)</span>
+  <span class="mf">0</span> <span class="mf">0</span> <span class="nb">moveto</span>
+  <span class="mf">50</span> <span class="mf">0</span> <span class="nb">lineto</span>
+  <span class="mf">50</span> <span class="mf">50</span> <span class="nb">lineto</span>
+  <span class="mf">0</span> <span class="mf">50</span> <span class="nb">lineto</span>
+  <span class="nb">closepath</span>
+  <span class="nb">stroke</span>
+<span class="err">grestore</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Different order gives different results:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Compare: rotate then translate</span>
+<span class="nb">gsave</span>
+  <span class="mf">45</span> <span class="nb">rotate</span>          <span class="c1">% Rotate first</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">translate</span>  <span class="c1">% Then translate (in rotated space!)</span>
+
+  <span class="mf">0</span> <span class="mf">0</span> <span class="mf">50</span> <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span>
+  <span class="nb">stroke</span>
+<span class="nb">grestore</span>
+<span class="c1">% Circle appears in different location!</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="the-current-transformation-matrix-ctm">
+  
+  
+    <a href="index.html#the-current-transformation-matrix-ctm" class="anchor-heading" aria-labelledby="the-current-transformation-matrix-ctm"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#the-current-transformation-matrix-ctm"></a>1.4. The Current Transformation Matrix (CTM)
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="understanding-the-ctm">
+  
+  
+    <a href="index.html#understanding-the-ctm" class="anchor-heading" aria-labelledby="understanding-the-ctm"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#understanding-the-ctm"></a>1.4.1. Understanding the CTM
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>The CTM is a 6-element matrix that transforms user space to device space:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre>[ a b c d tx ty ]
+
+Where:
+a, d = scaling factors
+b, c = rotation/skew factors
+tx, ty = translation values</pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Transformation formula:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre>x' = a*x + c*y + tx
+y' = b*x + d*y + ty</pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="accessing-the-ctm">
+  
+  
+    <a href="index.html#accessing-the-ctm" class="anchor-heading" aria-labelledby="accessing-the-ctm"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#accessing-the-ctm"></a>1.4.2. Accessing the CTM
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Get current matrix</span>
+<span class="nb">matrix</span> <span class="nb">currentmatrix</span>  <span class="c1">% Returns: [a b c d tx ty]</span>
+
+<span class="c1">% Example: print the default matrix</span>
+<span class="nb">matrix</span> <span class="nb">currentmatrix</span> <span class="nf">==</span>
+<span class="c1">% Outputs: [1 0 0 1 0 0] (identity matrix)</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="setting-a-custom-ctm">
+  
+  
+    <a href="index.html#setting-a-custom-ctm" class="anchor-heading" aria-labelledby="setting-a-custom-ctm"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#setting-a-custom-ctm"></a>1.4.3. Setting a Custom CTM
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Create a custom transformation matrix</span>
+<span class="c1">% [sx 0 0 sy tx ty] - scale and translate</span>
+<span class="p">[</span><span class="mf">2</span> <span class="mf">0</span> <span class="mf">0</span> <span class="mf">2</span> <span class="mf">100</span> <span class="mf">100</span><span class="p">]</span> <span class="nb">concat</span>
+
+<span class="c1">% Or create matrix and apply it</span>
+<span class="nb">matrix</span>
+<span class="nb">dup</span> <span class="mf">0</span> <span class="mf">2</span> <span class="nb">put</span>      <span class="c1">% a = 2 (x scale)</span>
+<span class="nb">dup</span> <span class="mf">3</span> <span class="mf">2</span> <span class="nb">put</span>      <span class="c1">% d = 2 (y scale)</span>
+<span class="nb">dup</span> <span class="mf">4</span> <span class="mf">100</span> <span class="nb">put</span>    <span class="c1">% tx = 100</span>
+<span class="nb">dup</span> <span class="mf">5</span> <span class="mf">100</span> <span class="nb">put</span>    <span class="c1">% ty = 100</span>
+<span class="err">concat</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="resetting-the-ctm">
+  
+  
+    <a href="index.html#resetting-the-ctm" class="anchor-heading" aria-labelledby="resetting-the-ctm"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#resetting-the-ctm"></a>1.4.4. Resetting the CTM
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Reset to default (identity matrix)</span>
+<span class="nf">initmatrix</span>
+
+<span class="c1">% Or reset to device default</span>
+<span class="nf">initgraphics</span>  <span class="c1">% Also resets other graphics state</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="saving-and-restoring-coordinate-systems">
+  
+  
+    <a href="index.html#saving-and-restoring-coordinate-systems" class="anchor-heading" aria-labelledby="saving-and-restoring-coordinate-systems"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#saving-and-restoring-coordinate-systems"></a>1.5. Saving and Restoring Coordinate Systems
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="using-gsave-and-grestore">
+  
+  
+    <a href="index.html#using-gsave-and-grestore" class="anchor-heading" aria-labelledby="using-gsave-and-grestore"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#using-gsave-and-grestore"></a>1.5.1. Using <code>gsave</code> and <code>grestore</code>
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>The graphics state stack preserves the CTM:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Save current state</span>
+<span class="nb">gsave</span>
+  <span class="c1">% Modify coordinate system</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">translate</span>
+  <span class="mf">2</span> <span class="mf">2</span> <span class="nb">scale</span>
+  <span class="mf">45</span> <span class="nb">rotate</span>
+
+  <span class="c1">% Draw something</span>
+  <span class="mf">0</span> <span class="mf">0</span> <span class="mf">50</span> <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span> <span class="nb">stroke</span>
+
+<span class="c1">% Restore original state</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Back to original coordinates</span>
+<span class="mf">0</span> <span class="mf">0</span> <span class="nb">moveto</span>
+<span class="mf">100</span> <span class="mf">0</span> <span class="nb">lineto</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="nested-transformations">
+  
+  
+    <a href="index.html#nested-transformations" class="anchor-heading" aria-labelledby="nested-transformations"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#nested-transformations"></a>1.5.2. Nested Transformations
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Main scene transformation</span>
+<span class="nb">gsave</span>
+  <span class="mf">300</span> <span class="mf">400</span> <span class="nb">translate</span>
+
+  <span class="c1">% Draw multiple objects with individual transforms</span>
+  <span class="nb">gsave</span>
+    <span class="mf">0</span> <span class="mf">0</span> <span class="nb">translate</span>
+    <span class="mf">0</span> <span class="mf">0</span> <span class="mf">30</span> <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span> <span class="nb">stroke</span>
+  <span class="nb">grestore</span>
+
+  <span class="nb">gsave</span>
+    <span class="mf">100</span> <span class="mf">0</span> <span class="nb">translate</span>
+    <span class="mf">0</span> <span class="mf">0</span> <span class="mf">30</span> <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span> <span class="nb">stroke</span>
+  <span class="nb">grestore</span>
+
+  <span class="nb">gsave</span>
+    <span class="mf">50</span> <span class="mf">100</span> <span class="nb">translate</span>
+    <span class="mf">0</span> <span class="mf">0</span> <span class="mf">30</span> <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span> <span class="nb">stroke</span>
+  <span class="nb">grestore</span>
+
+<span class="err">grestore</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="device-space">
+  
+  
+    <a href="index.html#device-space" class="anchor-heading" aria-labelledby="device-space"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#device-space"></a>1.6. Device Space
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="understanding-device-space">
+  
+  
+    <a href="index.html#understanding-device-space" class="anchor-heading" aria-labelledby="understanding-device-space"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#understanding-device-space"></a>1.6.1. Understanding Device Space
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Device space represents the actual output device:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Origin typically at bottom-left of page/screen</p>
+</li>
+<li>
+<p>Units are device pixels or dots</p>
+</li>
+<li>
+<p>Resolution varies by device (72 dpi, 300 dpi, 600 dpi, etc.)</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="transforming-between-spaces">
+  
+  
+    <a href="index.html#transforming-between-spaces" class="anchor-heading" aria-labelledby="transforming-between-spaces"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#transforming-between-spaces"></a>1.6.2. Transforming Between Spaces
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Transform user coordinates to device coordinates</span>
+<span class="nv">/userX</span> <span class="mf">100</span> <span class="nb">def</span>
+<span class="nv">/userY</span> <span class="mf">200</span> <span class="nb">def</span>
+
+<span class="nb">matrix</span> <span class="nb">currentmatrix</span>
+<span class="nf">userX</span> <span class="nf">userY</span>
+<span class="nb">dtransform</span>        <span class="c1">% Device transform</span>
+
+<span class="c1">% Stack now has: deviceX deviceY</span></code></pre>
+</div>
+</div>
+<div class="paragraph">
+<p>Inverse transformation (device to user):</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Transform device coordinates to user coordinates</span>
+<span class="nv">/deviceX</span> <span class="mf">500</span> <span class="nb">def</span>
+<span class="nv">/deviceY</span> <span class="mf">600</span> <span class="nb">def</span>
+
+<span class="nb">matrix</span> <span class="nb">currentmatrix</span>
+<span class="nf">deviceX</span> <span class="nf">deviceY</span>
+<span class="nb">idtransform</span>       <span class="c1">% Inverse device transform</span>
+
+<span class="c1">% Stack now has: userX userY</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="device-independent-drawing">
+  
+  
+    <a href="index.html#device-independent-drawing" class="anchor-heading" aria-labelledby="device-independent-drawing"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#device-independent-drawing"></a>1.6.3. Device-Independent Drawing
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Key principle: Always work in user space coordinates:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: device-independent</span>
+<span class="nv">/drawCircle</span> <span class="p">{</span>  <span class="c1">% x y radius -&gt; -</span>
+  <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span> <span class="nb">stroke</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="mf">100</span> <span class="mf">100</span> <span class="mf">50</span> <span class="nf">drawCircle</span>  <span class="c1">% Works on any device</span>
+
+<span class="c1">% Bad: device-dependent</span>
+<span class="nv">/drawCircle</span> <span class="p">{</span>
+  <span class="c1">% Assumes specific device resolution</span>
+  <span class="mf">500</span> <span class="mf">500</span> <span class="nb">moveto</span>  <span class="c1">% Hardcoded device coordinates</span>
+  <span class="c1">% ...</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="practical-coordinate-patterns">
+  
+  
+    <a href="index.html#practical-coordinate-patterns" class="anchor-heading" aria-labelledby="practical-coordinate-patterns"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#practical-coordinate-patterns"></a>1.7. Practical Coordinate Patterns
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="centering-content">
+  
+  
+    <a href="index.html#centering-content" class="anchor-heading" aria-labelledby="centering-content"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#centering-content"></a>1.7.1. Centering Content
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Center a drawing on the page</span>
+<span class="c1">% For US Letter (612 × 792)</span>
+<span class="mf">306</span> <span class="mf">396</span> <span class="nb">translate</span>  <span class="c1">% Move to center</span>
+
+<span class="c1">% Draw centered content</span>
+<span class="mf">-50</span> <span class="mf">-50</span> <span class="nb">moveto</span>
+<span class="mf">100</span> <span class="mf">0</span> <span class="nb">rlineto</span>
+<span class="mf">0</span> <span class="mf">100</span> <span class="nb">rlineto</span>
+<span class="mf">-100</span> <span class="mf">0</span> <span class="nb">rlineto</span>
+<span class="nb">closepath</span>
+<span class="err">stroke</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="creating-a-grid-system">
+  
+  
+    <a href="index.html#creating-a-grid-system" class="anchor-heading" aria-labelledby="creating-a-grid-system"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#creating-a-grid-system"></a>1.7.2. Creating a Grid System
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Define a 12-column grid (like Bootstrap)</span>
+<span class="nv">/pageWidth</span> <span class="mf">612</span> <span class="nb">def</span>
+<span class="nv">/columns</span> <span class="mf">12</span> <span class="nb">def</span>
+<span class="nv">/gutterWidth</span> <span class="mf">20</span> <span class="nb">def</span>
+
+<span class="nv">/columnWidth</span> <span class="p">{</span>
+  <span class="nf">pageWidth</span> <span class="nf">gutterWidth</span> <span class="nf">columns</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="nb">mul</span> <span class="nb">sub</span>
+  <span class="nf">columns</span> <span class="nb">div</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Position element in column 3</span>
+<span class="nv">/col3X</span> <span class="p">{</span>
+  <span class="nf">columnWidth</span> <span class="mf">2</span> <span class="nb">mul</span>      <span class="c1">% 2 full columns</span>
+  <span class="nf">gutterWidth</span> <span class="mf">2</span> <span class="nb">mul</span> <span class="nb">add</span>  <span class="c1">% 2 gutters</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nf">col3X</span> <span class="mf">100</span> <span class="nb">translate</span>
+<span class="c1">% Draw content here</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="aspect-ratio-preservation">
+  
+  
+    <a href="index.html#aspect-ratio-preservation" class="anchor-heading" aria-labelledby="aspect-ratio-preservation"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#aspect-ratio-preservation"></a>1.7.3. Aspect Ratio Preservation
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Scale to fit while preserving aspect ratio</span>
+<span class="nv">/srcWidth</span> <span class="mf">800</span> <span class="nb">def</span>
+<span class="nv">/srcHeight</span> <span class="mf">600</span> <span class="nb">def</span>
+<span class="nv">/dstWidth</span> <span class="mf">400</span> <span class="nb">def</span>
+<span class="nv">/dstHeight</span> <span class="mf">400</span> <span class="nb">def</span>
+
+<span class="c1">% Calculate scale factor (use minimum to fit)</span>
+<span class="nv">/scaleX</span> <span class="nf">dstWidth</span> <span class="nf">srcWidth</span> <span class="nb">div</span> <span class="nb">def</span>
+<span class="nv">/scaleY</span> <span class="nf">dstHeight</span> <span class="nf">srcHeight</span> <span class="nb">div</span> <span class="nb">def</span>
+<span class="nv">/scale</span> <span class="nf">scaleX</span> <span class="nf">scaleY</span> <span class="kr">lt</span> <span class="p">{</span> <span class="nf">scaleX</span> <span class="p">}</span> <span class="p">{</span> <span class="nf">scaleY</span> <span class="p">}</span> <span class="kr">ifelse</span> <span class="nb">def</span>
+
+<span class="c1">% Center and scale</span>
+<span class="nf">dstWidth</span> <span class="mf">2</span> <span class="nb">div</span> <span class="nf">dstHeight</span> <span class="mf">2</span> <span class="nb">div</span> <span class="nb">translate</span>
+<span class="nb">scale</span> <span class="nb">dup</span> <span class="nb">scale</span>
+<span class="nf">srcWidth</span> <span class="mf">-2</span> <span class="nb">div</span> <span class="nf">srcHeight</span> <span class="mf">-2</span> <span class="nb">div</span> <span class="nb">translate</span>
+
+<span class="c1">% Draw content (will be scaled and centered)</span>
+<span class="mf">0</span> <span class="mf">0</span> <span class="nf">srcWidth</span> <span class="nf">srcHeight</span> <span class="err">rectfill</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="margin-system">
+  
+  
+    <a href="index.html#margin-system" class="anchor-heading" aria-labelledby="margin-system"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#margin-system"></a>1.7.4. Margin System
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Define page margins (in points)</span>
+<span class="nv">/marginLeft</span> <span class="mf">72</span> <span class="nb">def</span>    <span class="c1">% 1 inch</span>
+<span class="nv">/marginRight</span> <span class="mf">72</span> <span class="nb">def</span>
+<span class="nv">/marginTop</span> <span class="mf">72</span> <span class="nb">def</span>
+<span class="nv">/marginBottom</span> <span class="mf">72</span> <span class="nb">def</span>
+
+<span class="c1">% Calculate content area</span>
+<span class="nv">/pageWidth</span> <span class="mf">612</span> <span class="nb">def</span>
+<span class="nv">/pageHeight</span> <span class="mf">792</span> <span class="nb">def</span>
+<span class="nv">/contentWidth</span> <span class="nf">pageWidth</span> <span class="nf">marginLeft</span> <span class="nb">sub</span> <span class="nf">marginRight</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="nv">/contentHeight</span> <span class="nf">pageHeight</span> <span class="nf">marginTop</span> <span class="nb">sub</span> <span class="nf">marginBottom</span> <span class="nb">sub</span> <span class="nb">def</span>
+
+<span class="c1">% Set up coordinate system for content</span>
+<span class="nf">marginLeft</span> <span class="nf">marginBottom</span> <span class="nb">translate</span>
+
+<span class="c1">% Now (0, 0) is at content area origin</span>
+<span class="c1">% And (contentWidth, contentHeight) is top-right of content area</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="common-coordinate-system-patterns">
+  
+  
+    <a href="index.html#common-coordinate-system-patterns" class="anchor-heading" aria-labelledby="common-coordinate-system-patterns"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#common-coordinate-system-patterns"></a>1.8. Common Coordinate System Patterns
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="pattern-1-local-coordinate-system">
+  
+  
+    <a href="index.html#pattern-1-local-coordinate-system" class="anchor-heading" aria-labelledby="pattern-1-local-coordinate-system"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#pattern-1-local-coordinate-system"></a>1.8.1. Pattern 1: Local Coordinate System
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Define objects in their own coordinate system:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Define a star in its own coordinate system (centered at origin)</span>
+<span class="nv">/star</span> <span class="p">{</span>
+  <span class="nb">newpath</span>
+  <span class="mf">0</span> <span class="mf">50</span> <span class="nb">moveto</span>
+  <span class="mf">14.7</span> <span class="mf">15.4</span> <span class="nb">lineto</span>
+  <span class="mf">47.6</span> <span class="mf">15.4</span> <span class="nb">lineto</span>
+  <span class="mf">18.1</span> <span class="mf">-5.9</span> <span class="nb">lineto</span>
+  <span class="mf">29.4</span> <span class="mf">-40.5</span> <span class="nb">lineto</span>
+  <span class="mf">0</span> <span class="mf">-18.2</span> <span class="nb">lineto</span>
+  <span class="mf">-29.4</span> <span class="mf">-40.5</span> <span class="nb">lineto</span>
+  <span class="mf">-18.1</span> <span class="mf">-5.9</span> <span class="nb">lineto</span>
+  <span class="mf">-47.6</span> <span class="mf">15.4</span> <span class="nb">lineto</span>
+  <span class="mf">-14.7</span> <span class="mf">15.4</span> <span class="nb">lineto</span>
+  <span class="nb">closepath</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Use it anywhere</span>
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">translate</span>
+  <span class="nf">star</span> <span class="nb">fill</span>
+<span class="nb">grestore</span>
+
+<span class="nb">gsave</span>
+  <span class="mf">300</span> <span class="mf">300</span> <span class="nb">translate</span>
+  <span class="mf">2</span> <span class="mf">2</span> <span class="nb">scale</span>
+  <span class="nf">star</span> <span class="nb">fill</span>
+<span class="err">grestore</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="pattern-2-percentage-based-layout">
+  
+  
+    <a href="index.html#pattern-2-percentage-based-layout" class="anchor-heading" aria-labelledby="pattern-2-percentage-based-layout"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#pattern-2-percentage-based-layout"></a>1.8.2. Pattern 2: Percentage-Based Layout
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Work in percentages instead of absolute coordinates:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Set up percentage-based coordinate system</span>
+<span class="nv">/pageWidth</span> <span class="mf">612</span> <span class="nb">def</span>
+<span class="nv">/pageHeight</span> <span class="mf">792</span> <span class="nb">def</span>
+
+<span class="c1">% Scale so 100 = 100% of page</span>
+<span class="mf">100</span> <span class="nf">pageWidth</span> <span class="nb">div</span> <span class="mf">100</span> <span class="nf">pageHeight</span> <span class="nb">div</span> <span class="nb">scale</span>
+
+<span class="c1">% Now work in percentages</span>
+<span class="mf">50</span> <span class="mf">50</span> <span class="nb">translate</span>  <span class="c1">% Center (50% of page width and height)</span>
+<span class="mf">10</span> <span class="mf">10</span> <span class="nb">moveto</span>     <span class="c1">% 10% from left, 10% from bottom</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="pattern-3-viewport-system">
+  
+  
+    <a href="index.html#pattern-3-viewport-system" class="anchor-heading" aria-labelledby="pattern-3-viewport-system"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#pattern-3-viewport-system"></a>1.8.3. Pattern 3: Viewport System
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Create multiple viewports on one page:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Define viewport (x, y, width, height as percentages)</span>
+<span class="nv">/viewport</span> <span class="p">{</span>  <span class="c1">% x y w h -&gt; -</span>
+  <span class="mf">4</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/h</span> <span class="nb">exch</span> <span class="mf">792</span> <span class="nb">mul</span> <span class="mf">100</span> <span class="nb">div</span> <span class="nb">def</span>
+    <span class="nv">/w</span> <span class="nb">exch</span> <span class="mf">612</span> <span class="nb">mul</span> <span class="mf">100</span> <span class="nb">div</span> <span class="nb">def</span>
+    <span class="nv">/y</span> <span class="nb">exch</span> <span class="mf">792</span> <span class="nb">mul</span> <span class="mf">100</span> <span class="nb">div</span> <span class="nb">def</span>
+    <span class="nv">/x</span> <span class="nb">exch</span> <span class="mf">612</span> <span class="nb">mul</span> <span class="mf">100</span> <span class="nb">div</span> <span class="nb">def</span>
+
+    <span class="nb">gsave</span>
+      <span class="nf">x</span> <span class="nf">y</span> <span class="nb">translate</span>
+
+      <span class="c1">% Clip to viewport</span>
+      <span class="nb">newpath</span>
+      <span class="mf">0</span> <span class="mf">0</span> <span class="nb">moveto</span>
+      <span class="nf">w</span> <span class="mf">0</span> <span class="nb">rlineto</span>
+      <span class="mf">0</span> <span class="nf">h</span> <span class="nb">rlineto</span>
+      <span class="nf">w</span> <span class="nb">neg</span> <span class="mf">0</span> <span class="nb">rlineto</span>
+      <span class="nb">closepath</span>
+      <span class="nb">clip</span>
+
+      <span class="c1">% Set up coordinate system within viewport</span>
+      <span class="c1">% (will be restored by grestore)</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nv">/endviewport</span> <span class="p">{</span>
+  <span class="nb">grestore</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Use viewports</span>
+<span class="mf">0</span> <span class="mf">0</span> <span class="mf">50</span> <span class="mf">50</span> <span class="nf">viewport</span>
+  <span class="c1">% Draw in bottom-left quadrant</span>
+<span class="nf">endviewport</span>
+
+<span class="mf">50</span> <span class="mf">0</span> <span class="mf">50</span> <span class="mf">50</span> <span class="nf">viewport</span>
+  <span class="c1">% Draw in bottom-right quadrant</span>
+<span class="err">endviewport</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="coordinate-system-best-practices">
+  
+  
+    <a href="index.html#coordinate-system-best-practices" class="anchor-heading" aria-labelledby="coordinate-system-best-practices"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#coordinate-system-best-practices"></a>1.9. Coordinate System Best Practices
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="always-use-graphics-state-stack">
+  
+  
+    <a href="index.html#always-use-graphics-state-stack" class="anchor-heading" aria-labelledby="always-use-graphics-state-stack"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#always-use-graphics-state-stack"></a>1.9.1. Always Use Graphics State Stack
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: isolated transformations</span>
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">translate</span>
+  <span class="c1">% ...</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Bad: permanent transformations</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">translate</span>
+<span class="c1">% ... transformations accumulate!</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="document-your-coordinate-system">
+  
+  
+    <a href="index.html#document-your-coordinate-system" class="anchor-heading" aria-labelledby="document-your-coordinate-system"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#document-your-coordinate-system"></a>1.9.2. Document Your Coordinate System
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% At the start of your document</span>
+<span class="c1">% This file uses:</span>
+<span class="c1">% - User space units: points (1/72 inch)</span>
+<span class="c1">% - Origin: bottom-left</span>
+<span class="c1">% - Page size: US Letter (612 × 792 points)</span>
+<span class="c1">% - Margin: 1 inch (72 points) on all sides</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="use-relative-coordinates-for-shapes">
+  
+  
+    <a href="index.html#use-relative-coordinates-for-shapes" class="anchor-heading" aria-labelledby="use-relative-coordinates-for-shapes"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#use-relative-coordinates-for-shapes"></a>1.9.3. Use Relative Coordinates for Shapes
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: relative positioning</span>
+<span class="nv">/drawSquare</span> <span class="p">{</span>  <span class="c1">% size -&gt; -</span>
+  <span class="nb">dup</span> <span class="mf">0</span> <span class="nb">rlineto</span>
+  <span class="nb">dup</span> <span class="mf">0</span> <span class="nb">exch</span> <span class="nb">rlineto</span>
+  <span class="nb">neg</span> <span class="mf">0</span> <span class="nb">rlineto</span>
+  <span class="nb">closepath</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Use absolute positioning only for initial moveto</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">moveto</span>
+<span class="mf">50</span> <span class="nf">drawSquare</span>
+
+<span class="c1">% Bad: absolute coordinates in shape</span>
+<span class="nv">/drawSquare</span> <span class="p">{</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">lineto</span>  <span class="c1">% Hardcoded - not reusable</span>
+  <span class="mf">150</span> <span class="mf">100</span> <span class="nb">lineto</span>
+  <span class="c1">% ...</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="create-coordinate-utilities">
+  
+  
+    <a href="index.html#create-coordinate-utilities" class="anchor-heading" aria-labelledby="create-coordinate-utilities"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#create-coordinate-utilities"></a>1.9.4. Create Coordinate Utilities
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Convert inches to points</span>
+<span class="nv">/inch</span> <span class="p">{</span> <span class="mf">72</span> <span class="nb">mul</span> <span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Convert mm to points</span>
+<span class="nv">/mm</span> <span class="p">{</span> <span class="mf">72</span> <span class="nb">mul</span> <span class="mf">25.4</span> <span class="nb">div</span> <span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="mf">2</span> <span class="nf">inch</span> <span class="mf">3</span> <span class="nf">inch</span> <span class="nb">translate</span>   <span class="c1">% 2" right, 3" up</span>
+<span class="mf">100</span> <span class="nf">mm</span> <span class="mf">150</span> <span class="nf">mm</span> <span class="nb">moveto</span>      <span class="c1">% Position in mm</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="debugging-coordinates">
+  
+  
+    <a href="index.html#debugging-coordinates" class="anchor-heading" aria-labelledby="debugging-coordinates"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#debugging-coordinates"></a>1.10. Debugging Coordinates
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="visualize-coordinate-system">
+  
+  
+    <a href="index.html#visualize-coordinate-system" class="anchor-heading" aria-labelledby="visualize-coordinate-system"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#visualize-coordinate-system"></a>1.10.1. Visualize Coordinate System
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Draw a coordinate grid to understand current space:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/drawGrid</span> <span class="p">{</span>
+  <span class="nb">gsave</span>
+    <span class="mf">0.1</span> <span class="nb">setlinewidth</span>
+    <span class="mf">0.8</span> <span class="nb">setgray</span>
+
+    <span class="c1">% Draw vertical lines</span>
+    <span class="mf">-500</span> <span class="mf">10</span> <span class="mf">500</span> <span class="p">{</span>
+      <span class="nb">dup</span> <span class="mf">-500</span> <span class="nb">moveto</span> <span class="mf">500</span> <span class="nb">lineto</span> <span class="nb">stroke</span>
+    <span class="p">}</span> <span class="kr">for</span>
+
+    <span class="c1">% Draw horizontal lines</span>
+    <span class="mf">-500</span> <span class="mf">10</span> <span class="mf">500</span> <span class="p">{</span>
+      <span class="nb">dup</span> <span class="mf">-500</span> <span class="nb">exch</span> <span class="nb">moveto</span> <span class="mf">500</span> <span class="nb">exch</span> <span class="nb">lineto</span> <span class="nb">stroke</span>
+    <span class="p">}</span> <span class="kr">for</span>
+
+    <span class="c1">% Draw axes</span>
+    <span class="mf">0</span> <span class="nb">setgray</span>
+    <span class="mf">1</span> <span class="nb">setlinewidth</span>
+    <span class="mf">-500</span> <span class="mf">0</span> <span class="nb">moveto</span> <span class="mf">500</span> <span class="mf">0</span> <span class="nb">lineto</span> <span class="nb">stroke</span>
+    <span class="mf">0</span> <span class="mf">-500</span> <span class="nb">moveto</span> <span class="mf">0</span> <span class="mf">500</span> <span class="nb">lineto</span> <span class="nb">stroke</span>
+  <span class="nb">grestore</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Use it to see your coordinate system</span>
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">translate</span>
+  <span class="mf">2</span> <span class="mf">2</span> <span class="nb">scale</span>
+  <span class="mf">45</span> <span class="nb">rotate</span>
+  <span class="nf">drawGrid</span>
+<span class="err">grestore</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="show-current-transformation">
+  
+  
+    <a href="index.html#show-current-transformation" class="anchor-heading" aria-labelledby="show-current-transformation"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#show-current-transformation"></a>1.10.2. Show Current Transformation
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/showCTM</span> <span class="p">{</span>
+  <span class="s">(Current Transformation Matrix:)</span> <span class="nb">print</span>
+  <span class="nb">matrix</span> <span class="nb">currentmatrix</span> <span class="p">{</span>
+    <span class="s">( )</span> <span class="nb">print</span>
+    <span class="nf">=string</span> <span class="nb">cvs</span> <span class="nb">print</span>
+  <span class="p">}</span> <span class="kr">forall</span>
+  <span class="s">()</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">translate</span>
+<span class="nf">showCTM</span>
+<span class="c1">% Prints: Current Transformation Matrix: 1 0 0 1 100 100</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="coordinate-debugging-function">
+  
+  
+    <a href="index.html#coordinate-debugging-function" class="anchor-heading" aria-labelledby="coordinate-debugging-function"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#coordinate-debugging-function"></a>1.10.3. Coordinate Debugging Function
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/debugPoint</span> <span class="p">{</span>  <span class="c1">% x y label -&gt; -</span>
+  <span class="nb">gsave</span>
+    <span class="c1">% Draw point</span>
+    <span class="mf">0</span> <span class="nb">setgray</span>
+    <span class="mf">1</span> <span class="nb">setlinewidth</span>
+    <span class="nb">newpath</span>
+    <span class="mf">2</span> <span class="nb">copy</span> <span class="mf">3</span> <span class="mf">0</span> <span class="mf">360</span> <span class="nb">arc</span>
+    <span class="nb">fill</span>
+
+    <span class="c1">% Show label</span>
+    <span class="nv">/Helvetica</span> <span class="nb">findfont</span> <span class="mf">10</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+    <span class="nb">moveto</span>
+    <span class="mf">5</span> <span class="mf">5</span> <span class="nb">rmoveto</span>
+    <span class="nb">show</span>
+  <span class="nb">grestore</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="mf">100</span> <span class="mf">200</span> <span class="s">(Point A)</span> <span class="nf">debugPoint</span>
+<span class="mf">150</span> <span class="mf">250</span> <span class="s">(Point B)</span> <span class="err">debugPoint</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="common-pitfalls">
+  
+  
+    <a href="index.html#common-pitfalls" class="anchor-heading" aria-labelledby="common-pitfalls"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#common-pitfalls"></a>1.11. Common Pitfalls
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="forgetting-to-saverestore-state">
+  
+  
+    <a href="index.html#forgetting-to-saverestore-state" class="anchor-heading" aria-labelledby="forgetting-to-saverestore-state"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#forgetting-to-saverestore-state"></a>1.11.1. Forgetting to Save/Restore State
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Wrong: transformations accumulate</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">translate</span>
+<span class="c1">% Draw</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">translate</span>  <span class="c1">% Now at (200, 200) total!</span>
+<span class="c1">% Draw</span>
+
+<span class="c1">% Correct: use gsave/grestore</span>
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">translate</span>
+  <span class="c1">% Draw</span>
+<span class="nb">grestore</span>
+
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">100</span> <span class="nb">translate</span>  <span class="c1">% Back to base, then +100, +100</span>
+  <span class="c1">% Draw</span>
+<span class="err">grestore</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="incorrect-transformation-order">
+  
+  
+    <a href="index.html#incorrect-transformation-order" class="anchor-heading" aria-labelledby="incorrect-transformation-order"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#incorrect-transformation-order"></a>1.11.2. Incorrect Transformation Order
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Want to rotate around point (100, 100)</span>
+
+<span class="c1">% Wrong order:</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">translate</span>
+<span class="mf">45</span> <span class="nb">rotate</span>
+<span class="c1">% Rotates around new origin, not (100,100) in original space</span>
+
+<span class="c1">% Correct order:</span>
+<span class="mf">45</span> <span class="nb">rotate</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">rotate</span> <span class="mf">45</span> <span class="nb">neg</span> <span class="nb">mul</span> <span class="nb">rotate</span>  <span class="c1">% Complex!</span>
+
+<span class="c1">% Better approach:</span>
+<span class="mf">100</span> <span class="mf">100</span> <span class="nb">translate</span>  <span class="c1">% Move origin to rotation center</span>
+<span class="mf">45</span> <span class="nb">rotate</span>           <span class="c1">% Rotate</span>
+<span class="c1">% Draw (0,0) is now at (100,100) in original space</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="mixing-coordinate-systems">
+  
+  
+    <a href="index.html#mixing-coordinate-systems" class="anchor-heading" aria-labelledby="mixing-coordinate-systems"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#mixing-coordinate-systems"></a>1.11.3. Mixing Coordinate Systems
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Wrong: mixing user and device coordinates</span>
+<span class="nb">matrix</span> <span class="nb">currentmatrix</span>
+<span class="mf">100</span> <span class="mf">200</span> <span class="nb">dtransform</span>  <span class="c1">% Get device coordinates</span>
+<span class="nb">moveto</span>              <span class="c1">% But moveto expects user coordinates!</span>
+
+<span class="c1">% Correct: stay in one system</span>
+<span class="mf">100</span> <span class="mf">200</span> <span class="nb">moveto</span>      <span class="c1">% User coordinates</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="see-also">
+  
+  
+    <a href="index.html#see-also" class="anchor-heading" aria-labelledby="see-also"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#see-also"></a>1.12. See Also
+  
+  
+</h3>
+    
+<div class="ulist">
+<ul>
+<li>
+<p><a href="../graphics-state/index.html">Graphics State</a> - Saving and restoring state</p>
+</li>
+<li>
+<p><a href="../../../commands/references/index.html">Transformation Commands</a> - Complete transformation reference</p>
+</li>
+<li>
+<p><a href="../../../commands/references/translate/index.html">translate</a> - Translation details</p>
+</li>
+<li>
+<p><a href="../../../commands/references/scale/index.html">scale</a> - Scaling details</p>
+</li>
+<li>
+<p><a href="../../../commands/references/rotate/index.html">rotate</a> - Rotation details</p>
+</li>
+<li>
+<p><a href="../path-construction/index.html">Path Construction</a> - Building paths in user space</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+
+          
+
+          
+            
+          
+        </main>
+        
+<hr>
+<footer>
+  
+    <p><a href="index.html#top" id="back-to-top">Back to top</a></p>
+  
+
+  <p class="text-small mb-0">Copyright &copy; 2025 Ribose. PostScript is a trademark of Adobe. Distributed under the <a href="https://github.com/claricle/postscript-guide/blob/main/LICENSE">MIT License</a>.</p>
+
+  <div class="d-md-none mt-4 fs-2">
+    
+    
+      This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+    
+  </div>
+</footer>
+
+      </div>
+    </div>
+    
+      
+<button id="search-button" class="search-button btn-reset" aria-label="Focus on search">
+  <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+</button>
+
+
+<div class="search-overlay"></div>
+
+    
+  </div>
+
+  
+</body>
+</html>
+

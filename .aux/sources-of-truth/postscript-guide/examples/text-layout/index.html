@@ -1,0 +1,2271 @@
+
+
+<!DOCTYPE html>
+
+<html lang="en-US">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=Edge">
+
+  <link rel="stylesheet" href="../../assets/css/just-the-docs-default.css">
+
+  <link rel="stylesheet" href="../../assets/css/just-the-docs-head-nav.css" id="jtd-head-nav-stylesheet">
+
+  <style id="jtd-nav-activation">
+  
+
+    .site-nav > ul.nav-list:first-child > li > a,
+    
+    .site-nav > ul.nav-list:first-child > li > ul > li:not(:nth-child(3)) > a,
+    .site-nav > ul.nav-list:first-child > li > ul > li > ul > li a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:not(:first-child) a,
+    .site-nav li.external a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:first-child > li:nth-child(7) > ul > li:nth-child(3) > a {
+      font-weight: 600;
+      text-decoration: none;
+    }.site-nav > ul.nav-list:first-child > li:nth-child(7) > button svg,
+    .site-nav > ul.nav-list:first-child > li:nth-child(7) > ul > li:nth-child(3) > button svg {
+      transform: rotate(-90deg);
+    }.site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(7) > ul.nav-list,
+    .site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(7) > ul.nav-list > li.nav-list-item:nth-child(3) > ul.nav-list {
+      display: block;
+    }
+  </style>
+
+  
+
+  
+    <script src="../../assets/js/vendor/lunr.min.js"></script>
+  
+
+  <script src="../../assets/js/just-the-docs.js"></script>
+
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  
+
+
+
+  <!-- Begin Jekyll SEO tag v2.9.1 -->
+<title>Text Layout | Claricle PostScript Language Guide</title>
+<meta name="generator" content="Jekyll v4.4.1" />
+<meta property="og:title" content="Text Layout" />
+<meta property="og:locale" content="en_US" />
+<meta name="description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<meta name="twitter:description" property="og:description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<link rel="canonical" href="index.html" />
+<meta property="og:url" content="https://www.claricle.org/postscript-guide/examples/text-layout/" />
+<meta property="og:site_name" content="Claricle PostScript Language Guide" />
+<meta property="og:type" content="website" />
+<meta name="twitter:card" content="summary" />
+<meta name="twitter:title" content="Text Layout" />
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebPage","description":"Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples","headline":"Text Layout","publisher":{"@type":"Organization","logo":{"@type":"ImageObject","url":"https://www.claricle.org/postscript-guide/assets/images/logo.svg"}},"url":"https://www.claricle.org/postscript-guide/examples/text-layout/"}</script>
+<!-- End Jekyll SEO tag -->
+
+
+  <!-- Favicon links for better browser support -->
+<link rel="icon" type="image/png" sizes="32x32" href="../../assets/images/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="../../assets/images/favicon-16x16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="../../assets/images/apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="../../assets/images/logo.svg">
+
+</head>
+
+<body>
+  <a class="skip-to-main" href="index.html#main-content">Skip to main content</a>
+  <svg xmlns="http://www.w3.org/2000/svg" class="d-none">
+  <symbol id="svg-link" viewBox="0 0 24 24">
+  <title>Link</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-link">
+    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+  </svg>
+</symbol>
+
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+  <title>Menu</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-menu">
+    <line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line>
+  </svg>
+</symbol>
+
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+  <title>Expand</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-chevron-right">
+    <polyline points="9 18 15 12 9 6"></polyline>
+  </svg>
+</symbol>
+
+  <!-- Feather. MIT License: https://github.com/feathericons/feather/blob/master/LICENSE -->
+<symbol id="svg-external-link" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-external-link">
+  <title id="svg-external-link-title">(external link)</title>
+  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line>
+</symbol>
+
+  
+    <symbol id="svg-doc" viewBox="0 0 24 24">
+  <title>Document</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-file">
+    <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline>
+  </svg>
+</symbol>
+
+    <symbol id="svg-search" viewBox="0 0 24 24">
+  <title>Search</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-search">
+    <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+  </svg>
+</symbol>
+
+  
+  
+    <!-- Bootstrap Icons. MIT License: https://github.com/twbs/icons/blob/main/LICENSE.md -->
+<symbol id="svg-copy" viewBox="0 0 16 16">
+  <title>Copy</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard" viewBox="0 0 16 16">
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1h1a1 1 0 0 1 1 1V14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1h1v-1z"/>
+    <path d="M9.5 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3zm-3-1A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3z"/>
+  </svg>
+</symbol>
+<symbol id="svg-copied" viewBox="0 0 16 16">
+  <title>Copied</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard-check-fill" viewBox="0 0 16 16">
+    <path d="M6.5 0A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3Zm3 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3Z"/>
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1A2.5 2.5 0 0 1 9.5 5h-3A2.5 2.5 0 0 1 4 2.5v-1Zm6.854 7.354-3 3a.5.5 0 0 1-.708 0l-1.5-1.5a.5.5 0 0 1 .708-.708L7.5 10.793l2.646-2.647a.5.5 0 0 1 .708.708Z"/>
+  </svg>
+</symbol>
+
+  
+</svg>
+
+  
+    <header class="side-bar">
+  <div class="site-header">
+    <a href="../../index.html" class="site-title lh-tight">
+  <div class="site-logo" role="img" aria-label="Claricle PostScript Language Guide"></div>
+
+</a>
+    <button id="menu-button" class="site-button btn-reset" aria-label="Menu" aria-expanded="false">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-menu"></use></svg>
+    </button>
+  </div>
+
+  <nav aria-label="Main" id="site-nav" class="site-nav">
+  
+  
+    <ul class="nav-list"><li class="nav-list-item"><a href="../../index.html" class="nav-list-link">Home</a></li><li class="nav-list-item"><a href="../../introduction/index.html" class="nav-list-link">Introduction</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Language Syntax submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../syntax/index.html" class="nav-list-link">Language Syntax</a><ul class="nav-list"><li class="nav-list-item"><a href="../../syntax/objects/index.html" class="nav-list-link">Objects</a></li><li class="nav-list-item"><a href="../../syntax/tokens/index.html" class="nav-list-link">Tokens</a></li><li class="nav-list-item"><a href="../../syntax/operators/index.html" class="nav-list-link">Operators</a></li><li class="nav-list-item"><a href="../../syntax/procedures/index.html" class="nav-list-link">Procedures</a></li><li class="nav-list-item"><a href="../../syntax/arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../../syntax/dictionaries/index.html" class="nav-list-link">Dictionaries</a></li><li class="nav-list-item"><a href="../../syntax/strings/index.html" class="nav-list-link">Strings</a></li><li class="nav-list-item"><a href="../../syntax/data-types/index.html" class="nav-list-link">Data Types</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="PostScript Levels submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../levels/index.html" class="nav-list-link">PostScript Levels</a><ul class="nav-list"><li class="nav-list-item"><a href="../../levels/level-1/index.html" class="nav-list-link">PostScript Level 1</a></li><li class="nav-list-item"><a href="../../levels/level-2/index.html" class="nav-list-link">PostScript Level 2</a></li><li class="nav-list-item"><a href="../../levels/level-3/index.html" class="nav-list-link">PostScript Level 3</a></li><li class="nav-list-item"><a href="../../levels/comparison/index.html" class="nav-list-link">Version Comparison</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Usage Guides submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../usage/index.html" class="nav-list-link">Usage Guides</a><ul class="nav-list"><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Basic Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../usage/basic/index.html" class="nav-list-link">Basic Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../../usage/basic/stack-operations/index.html" class="nav-list-link">Stack Operations</a></li><li class="nav-list-item"><a href="../../usage/basic/coordinate-systems/index.html" class="nav-list-link">Coordinate Systems</a></li><li class="nav-list-item"><a href="../../usage/basic/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../usage/basic/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../usage/basic/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../usage/basic/arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../../usage/basic/composite-objects/index.html" class="nav-list-link">Composite Objects</a></li><li class="nav-list-item"><a href="../../usage/basic/procedures/index.html" class="nav-list-link">Procedures</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Advanced Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../usage/advanced/index.html" class="nav-list-link">Advanced Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../../usage/advanced/fonts-text/index.html" class="nav-list-link">Fonts and Text</a></li><li class="nav-list-item"><a href="../../usage/advanced/color-spaces/index.html" class="nav-list-link">Color Spaces</a></li><li class="nav-list-item"><a href="../../usage/advanced/patterns/index.html" class="nav-list-link">Patterns</a></li><li class="nav-list-item"><a href="../../usage/advanced/forms/index.html" class="nav-list-link">Forms</a></li><li class="nav-list-item"><a href="../../usage/advanced/images/index.html" class="nav-list-link">Images</a></li><li class="nav-list-item"><a href="../../usage/advanced/device-control/index.html" class="nav-list-link">Device Control</a></li><li class="nav-list-item"><a href="../../usage/advanced/file-operations/index.html" class="nav-list-link">File Operations</a></li><li class="nav-list-item"><a href="../../usage/advanced/error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../../usage/advanced/resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><a href="../../usage/debugging/index.html" class="nav-list-link">Debugging</a></li><li class="nav-list-item"><a href="../../usage/error-handling/index.html" class="nav-list-link">Error Handling</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Commands submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../commands/index.html" class="nav-list-link">Commands</a><ul class="nav-list"><li class="nav-list-item"><a href="../../commands/stack-manipulation/index.html" class="nav-list-link">Stack Manipulation</a></li><li class="nav-list-item"><a href="../../commands/arithmetic-math/index.html" class="nav-list-link">Arithmetic and Math</a></li><li class="nav-list-item"><a href="../../commands/array-string/index.html" class="nav-list-link">Array and String Operations</a></li><li class="nav-list-item"><a href="../../commands/dictionary/index.html" class="nav-list-link">Dictionary Operations</a></li><li class="nav-list-item"><a href="../../commands/relational-boolean/index.html" class="nav-list-link">Relational and Boolean</a></li><li class="nav-list-item"><a href="../../commands/control-flow/index.html" class="nav-list-link">Control Flow</a></li><li class="nav-list-item"><a href="../../commands/vm/index.html" class="nav-list-link">Virtual Memory</a></li><li class="nav-list-item"><a href="../../commands/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../commands/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../commands/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../commands/font-text/index.html" class="nav-list-link">Font and Text</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Command Reference submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../commands/references/index.html" class="nav-list-link">Command Reference</a><ul class="nav-list"><li class="nav-list-item"><a href="../../commands/references/add/index.html" class="nav-list-link">add</a></li><li class="nav-list-item"><a href="../../commands/references/array/index.html" class="nav-list-link">array</a></li><li class="nav-list-item"><a href="../../commands/references/dict/index.html" class="nav-list-link">dict</a></li><li class="nav-list-item"><a href="../../commands/references/eq/index.html" class="nav-list-link">eq</a></li><li class="nav-list-item"><a href="../../commands/references/fill/index.html" class="nav-list-link">fill</a></li><li class="nav-list-item"><a href="../../commands/references/findfont/index.html" class="nav-list-link">findfont</a></li><li class="nav-list-item"><a href="../../commands/references/gsave/index.html" class="nav-list-link">gsave</a></li><li class="nav-list-item"><a href="../../commands/references/if/index.html" class="nav-list-link">if</a></li><li class="nav-list-item"><a href="../../commands/references/moveto/index.html" class="nav-list-link">moveto</a></li><li class="nav-list-item"><a href="../../commands/references/pop/index.html" class="nav-list-link">pop</a></li><li class="nav-list-item"><a href="../../commands/references/showpage/index.html" class="nav-list-link">showpage</a></li><li class="nav-list-item"><a href="../../commands/references/translate/index.html" class="nav-list-link">translate</a></li><li class="nav-list-item"><a href="../../commands/references/begin/index.html" class="nav-list-link">begin</a></li><li class="nav-list-item"><a href="../../commands/references/brackets/index.html" class="nav-list-link">`[` ... `]` (Array Brackets)</a></li><li class="nav-list-item"><a href="../../commands/references/copypage/index.html" class="nav-list-link">copypage</a></li><li class="nav-list-item"><a href="../../commands/references/eofill/index.html" class="nav-list-link">eofill</a></li><li class="nav-list-item"><a href="../../commands/references/exch/index.html" class="nav-list-link">exch</a></li><li class="nav-list-item"><a href="../../commands/references/grestore/index.html" class="nav-list-link">grestore</a></li><li class="nav-list-item"><a href="../../commands/references/ifelse/index.html" class="nav-list-link">ifelse</a></li><li class="nav-list-item"><a href="../../commands/references/ne/index.html" class="nav-list-link">ne</a></li><li class="nav-list-item"><a href="../../commands/references/rmoveto/index.html" class="nav-list-link">rmoveto</a></li><li class="nav-list-item"><a href="../../commands/references/scale/index.html" class="nav-list-link">scale</a></li><li class="nav-list-item"><a href="../../commands/references/scalefont/index.html" class="nav-list-link">scalefont</a></li><li class="nav-list-item"><a href="../../commands/references/sethsbcolor/index.html" class="nav-list-link">sethsbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/sub/index.html" class="nav-list-link">sub</a></li><li class="nav-list-item"><a href="../../commands/references/dup/index.html" class="nav-list-link">dup</a></li><li class="nav-list-item"><a href="../../commands/references/end/index.html" class="nav-list-link">end</a></li><li class="nav-list-item"><a href="../../commands/references/for/index.html" class="nav-list-link">for</a></li><li class="nav-list-item"><a href="../../commands/references/ge/index.html" class="nav-list-link">ge</a></li><li class="nav-list-item"><a href="../../commands/references/lineto/index.html" class="nav-list-link">lineto</a></li><li class="nav-list-item"><a href="../../commands/references/makefont/index.html" class="nav-list-link">makefont</a></li><li class="nav-list-item"><a href="../../commands/references/mul/index.html" class="nav-list-link">mul</a></li><li class="nav-list-item"><a href="../../commands/references/nulldevice/index.html" class="nav-list-link">nulldevice</a></li><li class="nav-list-item"><a href="../../commands/references/rotate/index.html" class="nav-list-link">rotate</a></li><li class="nav-list-item"><a href="../../commands/references/setgray/index.html" class="nav-list-link">setgray</a></li><li class="nav-list-item"><a href="../../commands/references/ufill/index.html" class="nav-list-link">ufill</a></li><li class="nav-list-item"><a href="../../commands/references/aload/index.html" class="nav-list-link">aload</a></li><li class="nav-list-item"><a href="../../commands/references/concat/index.html" class="nav-list-link">concat</a></li><li class="nav-list-item"><a href="../../commands/references/copy/index.html" class="nav-list-link">copy</a></li><li class="nav-list-item"><a href="../../commands/references/def/index.html" class="nav-list-link">def</a></li><li class="nav-list-item"><a href="../../commands/references/div/index.html" class="nav-list-link">div</a></li><li class="nav-list-item"><a href="../../commands/references/gt/index.html" class="nav-list-link">gt</a></li><li class="nav-list-item"><a href="../../commands/references/repeat/index.html" class="nav-list-link">repeat</a></li><li class="nav-list-item"><a href="../../commands/references/rlineto/index.html" class="nav-list-link">rlineto</a></li><li class="nav-list-item"><a href="../../commands/references/setfont/index.html" class="nav-list-link">setfont</a></li><li class="nav-list-item"><a href="../../commands/references/setlinewidth/index.html" class="nav-list-link">setlinewidth</a></li><li class="nav-list-item"><a href="../../commands/references/ueofill/index.html" class="nav-list-link">ueofill</a></li><li class="nav-list-item"><a href="../../commands/references/astore/index.html" class="nav-list-link">astore</a></li><li class="nav-list-item"><a href="../../commands/references/currentfont/index.html" class="nav-list-link">currentfont</a></li><li class="nav-list-item"><a href="../../commands/references/curveto/index.html" class="nav-list-link">curveto</a></li><li class="nav-list-item"><a href="../../commands/references/idiv/index.html" class="nav-list-link">idiv</a></li><li class="nav-list-item"><a href="../../commands/references/le/index.html" class="nav-list-link">le</a></li><li class="nav-list-item"><a href="../../commands/references/load/index.html" class="nav-list-link">load</a></li><li class="nav-list-item"><a href="../../commands/references/loop/index.html" class="nav-list-link">loop</a></li><li class="nav-list-item"><a href="../../commands/references/matrix/index.html" class="nav-list-link">matrix</a></li><li class="nav-list-item"><a href="../../commands/references/psindex/index.html" class="nav-list-link">index</a></li><li class="nav-list-item"><a href="../../commands/references/setrgbcolor/index.html" class="nav-list-link">setrgbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/stroke/index.html" class="nav-list-link">stroke</a></li><li class="nav-list-item"><a href="../../commands/references/definefont/index.html" class="nav-list-link">definefont</a></li><li class="nav-list-item"><a href="../../commands/references/exit/index.html" class="nav-list-link">exit</a></li><li class="nav-list-item"><a href="../../commands/references/get/index.html" class="nav-list-link">get</a></li><li class="nav-list-item"><a href="../../commands/references/identmatrix/index.html" class="nav-list-link">identmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/lt/index.html" class="nav-list-link">lt</a></li><li class="nav-list-item"><a href="../../commands/references/mod/index.html" class="nav-list-link">mod</a></li><li class="nav-list-item"><a href="../../commands/references/rcurveto/index.html" class="nav-list-link">rcurveto</a></li><li class="nav-list-item"><a href="../../commands/references/roll/index.html" class="nav-list-link">roll</a></li><li class="nav-list-item"><a href="../../commands/references/setlinecap/index.html" class="nav-list-link">setlinecap</a></li><li class="nav-list-item"><a href="../../commands/references/store/index.html" class="nav-list-link">store</a></li><li class="nav-list-item"><a href="../../commands/references/strokepath/index.html" class="nav-list-link">strokepath</a></li><li class="nav-list-item"><a href="../../commands/references/abs/index.html" class="nav-list-link">abs</a></li><li class="nav-list-item"><a href="../../commands/references/and/index.html" class="nav-list-link">and</a></li><li class="nav-list-item"><a href="../../commands/references/arc/index.html" class="nav-list-link">arc</a></li><li class="nav-list-item"><a href="../../commands/references/count/index.html" class="nav-list-link">count</a></li><li class="nav-list-item"><a href="../../commands/references/defaultmatrix/index.html" class="nav-list-link">defaultmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/known/index.html" class="nav-list-link">known</a></li><li class="nav-list-item"><a href="../../commands/references/put/index.html" class="nav-list-link">put</a></li><li class="nav-list-item"><a href="../../commands/references/setlinejoin/index.html" class="nav-list-link">setlinejoin</a></li><li class="nav-list-item"><a href="../../commands/references/stop/index.html" class="nav-list-link">stop</a></li><li class="nav-list-item"><a href="../../commands/references/undefinefont/index.html" class="nav-list-link">undefinefont</a></li><li class="nav-list-item"><a href="../../commands/references/ustroke/index.html" class="nav-list-link">ustroke</a></li><li class="nav-list-item"><a href="../../commands/references/arcn/index.html" class="nav-list-link">arcn</a></li><li class="nav-list-item"><a href="../../commands/references/clear/index.html" class="nav-list-link">clear</a></li><li class="nav-list-item"><a href="../../commands/references/currentmatrix/index.html" class="nav-list-link">currentmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/length/index.html" class="nav-list-link">length</a></li><li class="nav-list-item"><a href="../../commands/references/neg/index.html" class="nav-list-link">neg</a></li><li class="nav-list-item"><a href="../../commands/references/or/index.html" class="nav-list-link">or</a></li><li class="nav-list-item"><a href="../../commands/references/setcmykcolor/index.html" class="nav-list-link">setcmykcolor</a></li><li class="nav-list-item"><a href="../../commands/references/show/index.html" class="nav-list-link">show</a></li><li class="nav-list-item"><a href="../../commands/references/stopped/index.html" class="nav-list-link">stopped</a></li><li class="nav-list-item"><a href="../../commands/references/ustrokepath/index.html" class="nav-list-link">ustrokepath</a></li><li class="nav-list-item"><a href="../../commands/references/where/index.html" class="nav-list-link">where</a></li><li class="nav-list-item"><a href="../../commands/references/arct/index.html" class="nav-list-link">arct</a></li><li class="nav-list-item"><a href="../../commands/references/ashow/index.html" class="nav-list-link">ashow</a></li><li class="nav-list-item"><a href="../../commands/references/ceiling/index.html" class="nav-list-link">ceiling</a></li><li class="nav-list-item"><a href="../../commands/references/clip/index.html" class="nav-list-link">clip</a></li><li class="nav-list-item"><a href="../../commands/references/getinterval/index.html" class="nav-list-link">getinterval</a></li><li class="nav-list-item"><a href="../../commands/references/grestoreall/index.html" class="nav-list-link">grestoreall</a></li><li class="nav-list-item"><a href="../../commands/references/mark/index.html" class="nav-list-link">mark</a></li><li class="nav-list-item"><a href="../../commands/references/quit/index.html" class="nav-list-link">quit</a></li><li class="nav-list-item"><a href="../../commands/references/setmatrix/index.html" class="nav-list-link">setmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/undef/index.html" class="nav-list-link">undef</a></li><li class="nav-list-item"><a href="../../commands/references/xor/index.html" class="nav-list-link">xor</a></li><li class="nav-list-item"><a href="../../commands/references/arcto/index.html" class="nav-list-link">arcto</a></li><li class="nav-list-item"><a href="../../commands/references/cleartomark/index.html" class="nav-list-link">cleartomark</a></li><li class="nav-list-item"><a href="../../commands/references/currentdict/index.html" class="nav-list-link">currentdict</a></li><li class="nav-list-item"><a href="../../commands/references/eoclip/index.html" class="nav-list-link">eoclip</a></li><li class="nav-list-item"><a href="../../commands/references/exec/index.html" class="nav-list-link">exec</a></li><li class="nav-list-item"><a href="../../commands/references/floor/index.html" class="nav-list-link">floor</a></li><li class="nav-list-item"><a href="../../commands/references/gstate/index.html" class="nav-list-link">gstate</a></li><li class="nav-list-item"><a href="../../commands/references/initmatrix/index.html" class="nav-list-link">initmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/not/index.html" class="nav-list-link">not</a></li><li class="nav-list-item"><a href="../../commands/references/putinterval/index.html" class="nav-list-link">putinterval</a></li><li class="nav-list-item"><a href="../../commands/references/widthshow/index.html" class="nav-list-link">widthshow</a></li><li class="nav-list-item"><a href="../../commands/references/awidthshow/index.html" class="nav-list-link">awidthshow</a></li><li class="nav-list-item"><a href="../../commands/references/clippath/index.html" class="nav-list-link">clippath</a></li><li class="nav-list-item"><a href="../../commands/references/closepath/index.html" class="nav-list-link">closepath</a></li><li class="nav-list-item"><a href="../../commands/references/concatmatrix/index.html" class="nav-list-link">concatmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/countdictstack/index.html" class="nav-list-link">countdictstack</a></li><li class="nav-list-item"><a href="../../commands/references/counttomark/index.html" class="nav-list-link">counttomark</a></li><li class="nav-list-item"><a href="../../commands/references/forall/index.html" class="nav-list-link">forall</a></li><li class="nav-list-item"><a href="../../commands/references/round/index.html" class="nav-list-link">round</a></li><li class="nav-list-item"><a href="../../commands/references/setgstate/index.html" class="nav-list-link">setgstate</a></li><li class="nav-list-item"><a href="../../commands/references/true/index.html" class="nav-list-link">true</a></li><li class="nav-list-item"><a href="../../commands/references/currentgstate/index.html" class="nav-list-link">currentgstate</a></li><li class="nav-list-item"><a href="../../commands/references/dictstack/index.html" class="nav-list-link">dictstack</a></li><li class="nav-list-item"><a href="../../commands/references/false/index.html" class="nav-list-link">false</a></li><li class="nav-list-item"><a href="../../commands/references/invertmatrix/index.html" class="nav-list-link">invertmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/kshow/index.html" class="nav-list-link">kshow</a></li><li class="nav-list-item"><a href="../../commands/references/newpath/index.html" class="nav-list-link">newpath</a></li><li class="nav-list-item"><a href="../../commands/references/packedarray/index.html" class="nav-list-link">packedarray</a></li><li class="nav-list-item"><a href="../../commands/references/rectfill/index.html" class="nav-list-link">rectfill</a></li><li class="nav-list-item"><a href="../../commands/references/truncate/index.html" class="nav-list-link">truncate</a></li><li class="nav-list-item"><a href="../../commands/references/cshow/index.html" class="nav-list-link">cshow</a></li><li class="nav-list-item"><a href="../../commands/references/currentpoint/index.html" class="nav-list-link">currentpoint</a></li><li class="nav-list-item"><a href="../../commands/references/maxlength/index.html" class="nav-list-link">maxlength</a></li><li class="nav-list-item"><a href="../../commands/references/rectstroke/index.html" class="nav-list-link">rectstroke</a></li><li class="nav-list-item"><a href="../../commands/references/setdash/index.html" class="nav-list-link">setdash</a></li><li class="nav-list-item"><a href="../../commands/references/sqrt/index.html" class="nav-list-link">sqrt</a></li><li class="nav-list-item"><a href="../../commands/references/string/index.html" class="nav-list-link">string</a></li><li class="nav-list-item"><a href="../../commands/references/transform/index.html" class="nav-list-link">transform</a></li><li class="nav-list-item"><a href="../../commands/references/anchorsearch/index.html" class="nav-list-link">anchorsearch</a></li><li class="nav-list-item"><a href="../../commands/references/currentdash/index.html" class="nav-list-link">currentdash</a></li><li class="nav-list-item"><a href="../../commands/references/exp/index.html" class="nav-list-link">exp</a></li><li class="nav-list-item"><a href="../../commands/references/itransform/index.html" class="nav-list-link">itransform</a></li><li class="nav-list-item"><a href="../../commands/references/rectclip/index.html" class="nav-list-link">rectclip</a></li><li class="nav-list-item"><a href="../../commands/references/stringwidth/index.html" class="nav-list-link">stringwidth</a></li><li class="nav-list-item"><a href="../../commands/references/xyshow/index.html" class="nav-list-link">xyshow</a></li><li class="nav-list-item"><a href="../../commands/references/charpath/index.html" class="nav-list-link">charpath</a></li><li class="nav-list-item"><a href="../../commands/references/dtransform/index.html" class="nav-list-link">dtransform</a></li><li class="nav-list-item"><a href="../../commands/references/ln/index.html" class="nav-list-link">ln</a></li><li class="nav-list-item"><a href="../../commands/references/search/index.html" class="nav-list-link">search</a></li><li class="nav-list-item"><a href="../../commands/references/setmiterlimit/index.html" class="nav-list-link">setmiterlimit</a></li><li class="nav-list-item"><a href="../../commands/references/currentlinewidth/index.html" class="nav-list-link">currentlinewidth</a></li><li class="nav-list-item"><a href="../../commands/references/idtransform/index.html" class="nav-list-link">idtransform</a></li><li class="nav-list-item"><a href="../../commands/references/log/index.html" class="nav-list-link">log</a></li><li class="nav-list-item"><a href="../../commands/references/token/index.html" class="nav-list-link">token</a></li><li class="nav-list-item"><a href="../../commands/references/currentlinecap/index.html" class="nav-list-link">currentlinecap</a></li><li class="nav-list-item"><a href="../../commands/references/cvs/index.html" class="nav-list-link">cvs</a></li><li class="nav-list-item"><a href="../../commands/references/sin/index.html" class="nav-list-link">sin</a></li><li class="nav-list-item"><a href="../../commands/references/cos/index.html" class="nav-list-link">cos</a></li><li class="nav-list-item"><a href="../../commands/references/currentlinejoin/index.html" class="nav-list-link">currentlinejoin</a></li><li class="nav-list-item"><a href="../../commands/references/cvn/index.html" class="nav-list-link">cvn</a></li><li class="nav-list-item"><a href="../../commands/references/atan/index.html" class="nav-list-link">atan</a></li><li class="nav-list-item"><a href="../../commands/references/currentmiterlimit/index.html" class="nav-list-link">currentmiterlimit</a></li><li class="nav-list-item"><a href="../../commands/references/cvi/index.html" class="nav-list-link">cvi</a></li><li class="nav-list-item"><a href="../../commands/references/bitshift/index.html" class="nav-list-link">bitshift</a></li><li class="nav-list-item"><a href="../../commands/references/currentgray/index.html" class="nav-list-link">currentgray</a></li><li class="nav-list-item"><a href="../../commands/references/cvr/index.html" class="nav-list-link">cvr</a></li><li class="nav-list-item"><a href="../../commands/references/currentrgbcolor/index.html" class="nav-list-link">currentrgbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/cvlit/index.html" class="nav-list-link">cvlit</a></li><li class="nav-list-item"><a href="../../commands/references/rand/index.html" class="nav-list-link">rand</a></li><li class="nav-list-item"><a href="../../commands/references/currentcmykcolor/index.html" class="nav-list-link">currentcmykcolor</a></li><li class="nav-list-item"><a href="../../commands/references/cvx/index.html" class="nav-list-link">cvx</a></li><li class="nav-list-item"><a href="../../commands/references/srand/index.html" class="nav-list-link">srand</a></li><li class="nav-list-item"><a href="../../commands/references/currenthsbcolor/index.html" class="nav-list-link">currenthsbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/rrand/index.html" class="nav-list-link">rrand</a></li><li class="nav-list-item"><a href="../../commands/references/type/index.html" class="nav-list-link">type</a></li><li class="nav-list-item"><a href="../../commands/references/xcheck/index.html" class="nav-list-link">xcheck</a></li><li class="nav-list-item"><a href="../../commands/references/rcheck/index.html" class="nav-list-link">rcheck</a></li><li class="nav-list-item"><a href="../../commands/references/wcheck/index.html" class="nav-list-link">wcheck</a></li><li class="nav-list-item"><a href="../../commands/references/currentglobal/index.html" class="nav-list-link">currentglobal</a></li><li class="nav-list-item"><a href="../../commands/references/currentpagedevice/index.html" class="nav-list-link">currentpagedevice</a></li><li class="nav-list-item"><a href="../../commands/references/filter/index.html" class="nav-list-link">filter</a></li><li class="nav-list-item"><a href="../../commands/references/makepattern/index.html" class="nav-list-link">makepattern</a></li><li class="nav-list-item"><a href="../../commands/references/setblackgeneration/index.html" class="nav-list-link">setblackgeneration</a></li><li class="nav-list-item"><a href="../../commands/references/setcolor/index.html" class="nav-list-link">setcolor</a></li><li class="nav-list-item"><a href="../../commands/references/setcolorspace/index.html" class="nav-list-link">setcolorspace</a></li><li class="nav-list-item"><a href="../../commands/references/setglobal/index.html" class="nav-list-link">setglobal</a></li><li class="nav-list-item"><a href="../../commands/references/sethalftone/index.html" class="nav-list-link">sethalftone</a></li><li class="nav-list-item"><a href="../../commands/references/setpacking/index.html" class="nav-list-link">setpacking</a></li><li class="nav-list-item"><a href="../../commands/references/setpagedevice/index.html" class="nav-list-link">setpagedevice</a></li><li class="nav-list-item"><a href="../../commands/references/setpattern/index.html" class="nav-list-link">setpattern</a></li><li class="nav-list-item"><a href="../../commands/references/setsmoothness/index.html" class="nav-list-link">setsmoothness</a></li><li class="nav-list-item"><a href="../../commands/references/setundercolorremoval/index.html" class="nav-list-link">setundercolorremoval</a></li><li class="nav-list-item"><a href="../../commands/references/shfill/index.html" class="nav-list-link">shfill</a></li></ul></li><li class="nav-list-item"><a href="../../commands/color/index.html" class="nav-list-link">Color</a></li><li class="nav-list-item"><a href="../../commands/transformations/index.html" class="nav-list-link">Coordinate Transformations</a></li><li class="nav-list-item"><a href="../../commands/device-output/index.html" class="nav-list-link">Device Output</a></li><li class="nav-list-item"><a href="../../commands/error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../../commands/file-io/index.html" class="nav-list-link">File Io</a></li><li class="nav-list-item"><a href="../../commands/image/index.html" class="nav-list-link">Image</a></li><li class="nav-list-item"><a href="../../commands/resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Practical Examples submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../index.html" class="nav-list-link">Practical Examples</a><ul class="nav-list"><li class="nav-list-item"><a href="../hello-world/index.html" class="nav-list-link">Hello World</a></li><li class="nav-list-item"><a href="../drawing-shapes/index.html" class="nav-list-link">Drawing Shapes</a></li><li class="nav-list-item"><a href="index.html" class="nav-list-link">Text Layout</a></li><li class="nav-list-item"><a href="../color-gradients/index.html" class="nav-list-link">Color Gradients</a></li><li class="nav-list-item"><a href="../image-manipulation/index.html" class="nav-list-link">Image Manipulation</a></li><li class="nav-list-item"><a href="../pdf-generation/index.html" class="nav-list-link">PDF Generation</a></li></ul></li><li class="nav-list-item"><a href="../../glossary/index.html" class="nav-list-link">Glossary</a></li></ul>
+  
+</nav>
+
+
+<div class="d-md-block d-none site-footer">
+  
+  
+    This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+  
+  </div>
+</header>
+
+  
+  <div class="main" id="top">
+    <div id="main-header" class="main-header">
+  
+    
+
+<div class="search" role="search">
+  <div class="search-input-wrap">
+    <input type="text" id="search-input" class="search-input" tabindex="0" placeholder="Search Claricle PostScript Language Guide" autocomplete="off">
+    <label for="search-input" class="search-label">
+      <span class="sr-only">Search Claricle PostScript Language Guide</span>
+      <svg viewBox="0 0 24 24" class="search-icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+    </label>
+  </div>
+  <div id="search-results" class="search-results"></div>
+</div>
+
+  
+  
+  
+    <nav aria-label="Auxiliary" class="aux-nav">
+  <ul class="aux-nav-list">
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Source
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide/issues" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Report Issues
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://www.adobe.com/jp/print/postscript/pdfs/PLRM.pdf" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Adobe PostScript Language Reference Manual
+        </a>
+      </li>
+    
+  </ul>
+</nav>
+
+  
+</div>
+
+    <div class="main-content-wrap">
+      <nav aria-label="Breadcrumb" class="breadcrumb-nav">
+  <ol class="breadcrumb-nav-list">
+    <li class="breadcrumb-nav-list-item"><a href="../index.html">Practical Examples</a></li>
+    <li class="breadcrumb-nav-list-item"><span>Text Layout</span></li>
+  </ol>
+</nav>
+
+
+      <div id="main-content" class="main-content">
+        <main>
+          
+            <div id="toc" class="toc">
+<div id="toctitle">Table of Contents</div>
+<ul class="sectlevel1">
+<li><a href="index.html#text-layout">1. Text Layout</a>
+<ul class="sectlevel2">
+<li><a href="index.html#introduction">1.1. Introduction</a></li>
+<li><a href="index.html#single-line-text">1.2. Single Line Text</a>
+<ul class="sectlevel3">
+<li><a href="index.html#code">1.2.1. Code</a></li>
+<li><a href="index.html#expected-output">1.2.2. Expected Output</a></li>
+<li><a href="index.html#text-positioning-techniques">1.2.3. Text Positioning Techniques</a></li>
+</ul>
+</li>
+<li><a href="index.html#multi-line-text-and-paragraphs">1.3. Multi-line Text and Paragraphs</a>
+<ul class="sectlevel3">
+<li><a href="index.html#code-2">1.3.1. Code</a></li>
+<li><a href="index.html#expected-output-2">1.3.2. Expected Output</a></li>
+<li><a href="index.html#paragraph-formatting">1.3.3. Paragraph Formatting</a></li>
+</ul>
+</li>
+<li><a href="index.html#text-alignment-options">1.4. Text Alignment Options</a>
+<ul class="sectlevel3">
+<li><a href="index.html#code-3">1.4.1. Code</a></li>
+<li><a href="index.html#expected-output-3">1.4.2. Expected Output</a></li>
+<li><a href="index.html#alignment-best-practices">1.4.3. Alignment Best Practices</a></li>
+</ul>
+</li>
+<li><a href="index.html#text-in-shapes">1.5. Text in Shapes</a>
+<ul class="sectlevel3">
+<li><a href="index.html#code-4">1.5.1. Code</a></li>
+<li><a href="index.html#expected-output-4">1.5.2. Expected Output</a></li>
+<li><a href="index.html#text-path-techniques">1.5.3. Text Path Techniques</a></li>
+</ul>
+</li>
+<li><a href="index.html#mixed-fonts-and-sizes">1.6. Mixed Fonts and Sizes</a>
+<ul class="sectlevel3">
+<li><a href="index.html#code-5">1.6.1. Code</a></li>
+<li><a href="index.html#expected-output-5">1.6.2. Expected Output</a></li>
+<li><a href="index.html#font-management">1.6.3. Font Management</a></li>
+</ul>
+</li>
+<li><a href="index.html#text-effects">1.7. Text Effects</a>
+<ul class="sectlevel3">
+<li><a href="index.html#code-6">1.7.1. Code</a></li>
+<li><a href="index.html#expected-output-6">1.7.2. Expected Output</a></li>
+<li><a href="index.html#effect-techniques">1.7.3. Effect Techniques</a></li>
+</ul>
+</li>
+<li><a href="index.html#troubleshooting">1.8. Troubleshooting</a>
+<ul class="sectlevel3">
+<li><a href="index.html#common-issues">1.8.1. Common Issues</a></li>
+</ul>
+</li>
+<li><a href="index.html#performance-tips">1.9. Performance Tips</a></li>
+<li><a href="index.html#see-also">1.10. See Also</a></li>
+</ul>
+</li>
+</ul>
+</div>
+<div class="sect1">
+<h2 id="text-layout">
+  
+  
+    <a href="index.html#text-layout" class="anchor-heading" aria-labelledby="text-layout"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#text-layout"></a>1. Text Layout
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="paragraph">
+<p>Advanced typography and text layout techniques in PostScript.</p>
+</div>
+<div class="sect2">
+<h3 id="introduction">
+  
+  
+    <a href="index.html#introduction" class="anchor-heading" aria-labelledby="introduction"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#introduction"></a>1.1. Introduction
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>PostScript provides powerful text handling capabilities, from simple single-line display to complex multi-column layouts, text effects, and typography. This guide demonstrates professional text layout techniques.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="single-line-text">
+  
+  
+    <a href="index.html#single-line-text" class="anchor-heading" aria-labelledby="single-line-text"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#single-line-text"></a>1.2. Single Line Text
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Basic text display with positioning and font control.</p>
+</div>
+<div class="sect3">
+<h4 id="code">
+  
+  
+    <a href="index.html#code" class="anchor-heading" aria-labelledby="code"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#code"></a>1.2.1. Code
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="cp">%!PS-Adobe-3.0</span>
+
+<span class="c1">% Simple text at specific position</span>
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">12</span> <span class="nb">scalefont</span> <span class="nb">setfont</span> <i class="conum" data-value="1"></i><b>(1)</b>
+<span class="mf">100</span> <span class="mf">700</span> <span class="nb">moveto</span>                          <span class="c1">% Position cursor </span><i class="conum" data-value="2"></i><b>(2)</b>
+<span class="s">(This is a simple line of text.)</span> <span class="nb">show</span>  <span class="c1">% Display text </span><i class="conum" data-value="3"></i><b>(3)</b>
+
+<span class="c1">% Text with different fonts</span>
+<span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">16</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">100</span> <span class="mf">650</span> <span class="nb">moveto</span>
+<span class="s">(Bold Helvetica text)</span> <span class="nb">show</span>
+
+<span class="nv">/Courier-Oblique</span> <span class="nb">findfont</span> <span class="mf">14</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">100</span> <span class="mf">600</span> <span class="nb">moveto</span>
+<span class="s">(Monospace italic text)</span> <span class="nb">show</span>
+
+<span class="c1">% Measuring text width</span>
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">12</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="s">(Sample text for measurement)</span> <span class="nb">dup</span>      <span class="c1">% Duplicate string </span><i class="conum" data-value="4"></i><b>(4)</b>
+<span class="nb">stringwidth</span> <span class="nb">pop</span>                         <span class="c1">% Get width, discard height </span><i class="conum" data-value="5"></i><b>(5)</b>
+<span class="nv">/textwidth</span> <span class="nb">exch</span> <span class="nb">def</span>                     <span class="c1">% Store width</span>
+
+<span class="mf">100</span> <span class="mf">550</span> <span class="nb">moveto</span>
+<span class="s">(Text width: )</span> <span class="nb">show</span>
+<span class="nf">textwidth</span> <span class="mf">20</span> <span class="nf">string</span> <span class="nb">cvs</span> <span class="nb">show</span>           <span class="c1">% Convert number to string </span><i class="conum" data-value="6"></i><b>(6)</b>
+<span class="s">( points)</span> <span class="nb">show</span>
+
+<span class="c1">% Right-aligned text</span>
+<span class="nv">/rightshow</span> <span class="p">{</span>                            <span class="c1">% Define procedure </span><i class="conum" data-value="7"></i><b>(7)</b>
+  <span class="nb">dup</span> <span class="nb">stringwidth</span> <span class="nb">pop</span>                   <span class="c1">% Measure text</span>
+  <span class="nb">neg</span> <span class="mf">0</span> <span class="nb">rmoveto</span>                         <span class="c1">% Move left by text width </span><i class="conum" data-value="8"></i><b>(8)</b>
+  <span class="nb">show</span>                                  <span class="c1">% Display</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">12</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="mf">500</span> <span class="mf">500</span> <span class="nb">moveto</span>
+<span class="s">(Right-aligned text)</span> <span class="nf">rightshow</span>
+
+<span class="c1">% Centered text</span>
+<span class="nv">/centershow</span> <span class="p">{</span>
+  <span class="nb">dup</span> <span class="nb">stringwidth</span> <span class="nb">pop</span>                   <span class="c1">% Measure width</span>
+  <span class="mf">2</span> <span class="nb">div</span> <span class="nb">neg</span> <span class="mf">0</span> <span class="nb">rmoveto</span>                   <span class="c1">% Move left by half width </span><i class="conum" data-value="9"></i><b>(9)</b>
+  <span class="nb">show</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="mf">300</span> <span class="mf">450</span> <span class="nb">moveto</span>
+<span class="s">(Centered text)</span> <span class="nf">centershow</span>
+
+<span class="err">showpage</span></code></pre>
+</div>
+</div>
+<div class="colist arabic">
+<div class="table-wrapper"><table>
+<tr>
+<td><i class="conum" data-value="1"></i><b>1</b></td>
+<td>Use <a href="../../commands/references/findfont/index.html"><code>findfont</code></a>, <a href="../../commands/references/scalefont/index.html"><code>scalefont</code></a>, <a href="../../commands/references/setfont/index.html"><code>setfont</code></a> to prepare font</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="2"></i><b>2</b></td>
+<td>Use <a href="../../commands/references/moveto/index.html"><code>moveto</code></a> to position text cursor</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="3"></i><b>3</b></td>
+<td>Use <a href="../../commands/references/show/index.html"><code>show</code></a> to display the text</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="4"></i><b>4</b></td>
+<td>Use <code>dup</code> to duplicate string for width measurement</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="5"></i><b>5</b></td>
+<td>Use <a href="../../commands/references/stringwidth/index.html"><code>stringwidth</code></a> to measure text dimensions</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="6"></i><b>6</b></td>
+<td>Use <a href="../../commands/references/cvs/index.html"><code>cvs</code></a> to convert value to string</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="7"></i><b>7</b></td>
+<td>Define reusable procedure for right alignment</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="8"></i><b>8</b></td>
+<td>Use <a href="../../commands/references/rmoveto/index.html"><code>rmoveto</code></a> to move cursor relatively</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="9"></i><b>9</b></td>
+<td>Divide by 2 for centering calculation</td>
+</tr>
+</table></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="expected-output">
+  
+  
+    <a href="index.html#expected-output" class="anchor-heading" aria-labelledby="expected-output"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#expected-output"></a>1.2.2. Expected Output
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Various text positioning examples:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Simple left-aligned text</p>
+</li>
+<li>
+<p>Different font styles</p>
+</li>
+<li>
+<p>Text width measurement display</p>
+</li>
+<li>
+<p>Right-aligned text</p>
+</li>
+<li>
+<p>Centered text</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="text-positioning-techniques">
+  
+  
+    <a href="index.html#text-positioning-techniques" class="anchor-heading" aria-labelledby="text-positioning-techniques"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#text-positioning-techniques"></a>1.2.3. Text Positioning Techniques
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p><strong>Left alignment</strong> (default):</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Position with <code>moveto</code>, then <code>show</code></p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Right alignment</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Measure with <code>stringwidth</code></p>
+</li>
+<li>
+<p>Move left by width with <code>rmoveto</code></p>
+</li>
+<li>
+<p>Then <code>show</code></p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Center alignment</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Measure with <code>stringwidth</code></p>
+</li>
+<li>
+<p>Move left by half-width</p>
+</li>
+<li>
+<p>Then <code>show</code></p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="multi-line-text-and-paragraphs">
+  
+  
+    <a href="index.html#multi-line-text-and-paragraphs" class="anchor-heading" aria-labelledby="multi-line-text-and-paragraphs"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#multi-line-text-and-paragraphs"></a>1.3. Multi-line Text and Paragraphs
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Creating formatted paragraphs with line spacing and margins.</p>
+</div>
+<div class="sect3">
+<h4 id="code-2">
+  
+  
+    <a href="index.html#code-2" class="anchor-heading" aria-labelledby="code-2"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#code-2"></a>1.3.1. Code
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="cp">%!PS-Adobe-3.0</span>
+
+<span class="c1">% Define text layout constants</span>
+<span class="nv">/leftMargin</span> <span class="mf">72</span> <span class="nb">def</span>                      <span class="c1">% 1 inch </span><i class="conum" data-value="1"></i><b>(1)</b>
+<span class="nv">/rightMargin</span> <span class="mf">540</span> <span class="nb">def</span>                    <span class="c1">% 7.5 inches</span>
+<span class="nv">/lineHeight</span> <span class="mf">14</span> <span class="nb">def</span>                      <span class="c1">% Leading (line spacing) </span><i class="conum" data-value="2"></i><b>(2)</b>
+<span class="nv">/currentY</span> <span class="mf">720</span> <span class="nb">def</span>                       <span class="c1">% Start position</span>
+
+<span class="c1">% Simple multi-line text</span>
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">12</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+
+<span class="nf">leftMargin</span> <span class="nf">currentY</span> <span class="nb">moveto</span>
+<span class="s">(Line 1: First line of text)</span> <span class="nb">show</span>
+
+<span class="nf">leftMargin</span> <span class="nf">currentY</span> <span class="nf">lineHeight</span> <span class="nb">sub</span> <span class="nb">moveto</span> <i class="conum" data-value="3"></i><b>(3)</b>
+<span class="s">(Line 2: Second line of text)</span> <span class="nb">show</span>
+
+<span class="nf">leftMargin</span> <span class="nf">currentY</span> <span class="nf">lineHeight</span> <span class="mf">2</span> <span class="nb">mul</span> <span class="nb">sub</span> <span class="nb">moveto</span>
+<span class="s">(Line 3: Third line of text)</span> <span class="nb">show</span>
+
+<span class="c1">% Paragraph with procedure</span>
+<span class="nv">/nextline</span> <span class="p">{</span>                             <span class="c1">% Move to next line </span><i class="conum" data-value="4"></i><b>(4)</b>
+  <span class="nv">/currentY</span> <span class="nf">currentY</span> <span class="nf">lineHeight</span> <span class="nb">sub</span> <span class="nb">def</span>
+  <span class="nf">leftMargin</span> <span class="nf">currentY</span> <span class="nb">moveto</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nv">/paragraph</span> <span class="p">{</span>                            <span class="c1">% Display array of lines </span><i class="conum" data-value="5"></i><b>(5)</b>
+  <span class="p">{</span>
+    <span class="nf">leftMargin</span> <span class="nf">currentY</span> <span class="nb">moveto</span>
+    <span class="nb">show</span>
+    <span class="nf">nextline</span>
+  <span class="p">}</span> <span class="kr">forall</span>                              <span class="c1">% Execute for each array element </span><i class="conum" data-value="6"></i><b>(6)</b>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Use paragraph procedure</span>
+<span class="nv">/currentY</span> <span class="mf">650</span> <span class="nb">def</span>
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">11</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+
+<span class="p">[</span>
+  <span class="s">(This is a paragraph created using an array of strings.)</span>
+  <span class="s">(Each string is displayed on its own line with consistent)</span>
+  <span class="s">(spacing. This makes it easy to format multiple paragraphs)</span>
+  <span class="s">(of text in PostScript documents.)</span>
+<span class="p">]</span> <span class="nf">paragraph</span>
+
+<span class="c1">% Justified text (word spacing adjustment)</span>
+<span class="nv">/justified</span> <span class="p">{</span>                            <span class="c1">% text width justified </span><i class="conum" data-value="7"></i><b>(7)</b>
+  <span class="nv">/targetWidth</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/text</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+  <span class="c1">% Count spaces</span>
+  <span class="nv">/spaceCount</span> <span class="mf">0</span> <span class="nb">def</span>
+  <span class="mf">0</span> <span class="mf">1</span> <span class="nf">text</span> <span class="nb">length</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+    <span class="nf">text</span> <span class="nb">exch</span> <span class="nb">get</span>                       <span class="c1">% Get character</span>
+    <span class="mf">32</span> <span class="kr">eq</span> <span class="p">{</span>                             <span class="c1">% Is it a space? </span><i class="conum" data-value="8"></i><b>(8)</b>
+      <span class="nv">/spaceCount</span> <span class="nf">spaceCount</span> <span class="mf">1</span> <span class="nb">add</span> <span class="nb">def</span>
+    <span class="p">}</span> <span class="kr">if</span>
+  <span class="p">}</span> <span class="kr">for</span>
+
+  <span class="c1">% Calculate extra space per word</span>
+  <span class="nf">text</span> <span class="nb">stringwidth</span> <span class="nb">pop</span>                  <span class="c1">% Get natural width</span>
+  <span class="nf">targetWidth</span> <span class="nb">exch</span> <span class="nb">sub</span>                  <span class="c1">% Calculate deficit</span>
+  <span class="nf">spaceCount</span> <span class="mf">0</span> <span class="kr">gt</span> <span class="p">{</span>
+    <span class="nf">spaceCount</span> <span class="nb">div</span>                      <span class="c1">% Divide by space count</span>
+  <span class="p">}</span> <span class="p">{</span>
+    <span class="nb">pop</span> <span class="mf">0</span>                               <span class="c1">% No spaces, use 0</span>
+  <span class="p">}</span> <span class="kr">ifelse</span>
+  <span class="nv">/extraSpace</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+  <span class="c1">% Display with adjusted spacing</span>
+  <span class="mf">0</span> <span class="mf">1</span> <span class="nf">text</span> <span class="nb">length</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+    <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nf">text</span> <span class="nf">i</span> <span class="mf">1</span> <span class="nb">getinterval</span>               <span class="c1">% Get one character </span><i class="conum" data-value="9"></i><b>(9)</b>
+    <span class="nb">dup</span> <span class="nb">show</span>                           <span class="c1">% Display it</span>
+    <span class="mf">0</span> <span class="nb">get</span> <span class="mf">32</span> <span class="kr">eq</span> <span class="p">{</span>                      <span class="c1">% Was it a space?</span>
+      <span class="nf">extraSpace</span> <span class="mf">0</span> <span class="nb">rmoveto</span>             <span class="c1">% Add extra spacing </span><i class="conum" data-value="10"></i><b>(10)</b>
+    <span class="p">}</span> <span class="kr">if</span>
+  <span class="p">}</span> <span class="kr">for</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Apply justified text</span>
+<span class="nv">/currentY</span> <span class="mf">550</span> <span class="nb">def</span>
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">12</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+
+<span class="nf">leftMargin</span> <span class="nf">currentY</span> <span class="nb">moveto</span>
+<span class="s">(This line demonstrates justified text with adjusted word spacing.)</span>
+<span class="nf">rightMargin</span> <span class="nf">leftMargin</span> <span class="nb">sub</span> <span class="nf">justified</span>
+
+<span class="c1">% Paragraph with first-line indent</span>
+<span class="nv">/currentY</span> <span class="mf">500</span> <span class="nb">def</span>
+<span class="nv">/indent</span> <span class="mf">36</span> <span class="nb">def</span>                          <span class="c1">% 0.5 inch indent</span>
+
+<span class="nf">leftMargin</span> <span class="nf">indent</span> <span class="nb">add</span> <span class="nf">currentY</span> <span class="nb">moveto</span>
+<span class="s">(This paragraph has a first-line indent, which is a common)</span> <span class="nb">show</span>
+
+<span class="nf">nextline</span>
+<span class="s">(typographical convention for indicating paragraph breaks.)</span> <span class="nb">show</span>
+
+<span class="nf">nextline</span>
+<span class="s">(Subsequent lines align with the left margin while the first)</span> <span class="nb">show</span>
+
+<span class="nf">nextline</span>
+<span class="s">(line starts further to the right.)</span> <span class="nb">show</span>
+
+<span class="c1">% Hanging indent (opposite of first-line)</span>
+<span class="nv">/currentY</span> <span class="mf">420</span> <span class="nb">def</span>
+
+<span class="nf">leftMargin</span> <span class="nf">currentY</span> <span class="nb">moveto</span>
+<span class="s">(Definition Term:)</span> <span class="nb">show</span>
+
+<span class="nf">leftMargin</span> <span class="nf">indent</span> <span class="nb">add</span> <span class="nf">currentY</span> <span class="nf">lineHeight</span> <span class="nb">sub</span> <span class="nb">moveto</span>
+<span class="s">(This is a hanging indent, where the first line extends to)</span> <span class="nb">show</span>
+
+<span class="nf">nextline</span>
+<span class="s">(the left of subsequent lines. This is commonly used for)</span> <span class="nb">show</span>
+
+<span class="nf">nextline</span>
+<span class="s">(bibliographies, definitions, and bulleted lists.)</span> <span class="nb">show</span>
+
+<span class="err">showpage</span></code></pre>
+</div>
+</div>
+<div class="colist arabic">
+<div class="table-wrapper"><table>
+<tr>
+<td><i class="conum" data-value="1"></i><b>1</b></td>
+<td>Define margins in points (72 points = 1 inch)</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="2"></i><b>2</b></td>
+<td>Leading is the vertical space between baselines</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="3"></i><b>3</b></td>
+<td>Subtract line height to move down</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="4"></i><b>4</b></td>
+<td>Define procedure to advance to next line</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="5"></i><b>5</b></td>
+<td>Define procedure to display array of lines</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="6"></i><b>6</b></td>
+<td>Use <a href="../../commands/references/forall/index.html"><code>forall</code></a> to iterate array</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="7"></i><b>7</b></td>
+<td>Justified text adjusts word spacing to fill line width</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="8"></i><b>8</b></td>
+<td>Check if character code is 32 (space character)</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="9"></i><b>9</b></td>
+<td>Use <a href="../../commands/references/getinterval/index.html"><code>getinterval</code></a> to extract substring</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="10"></i><b>10</b></td>
+<td>Add extra space after each space character</td>
+</tr>
+</table></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="expected-output-2">
+  
+  
+    <a href="index.html#expected-output-2" class="anchor-heading" aria-labelledby="expected-output-2"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#expected-output-2"></a>1.3.2. Expected Output
+  
+  
+</h4>
+    
+<div class="ulist">
+<ul>
+<li>
+<p>Simple three-line text</p>
+</li>
+<li>
+<p>Formatted paragraph using array</p>
+</li>
+<li>
+<p>Justified text with adjusted spacing</p>
+</li>
+<li>
+<p>Paragraph with first-line indent</p>
+</li>
+<li>
+<p>Hanging indent for definition-style text</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="paragraph-formatting">
+  
+  
+    <a href="index.html#paragraph-formatting" class="anchor-heading" aria-labelledby="paragraph-formatting"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#paragraph-formatting"></a>1.3.3. Paragraph Formatting
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p><strong>Line spacing (leading)</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Store current Y position in variable</p>
+</li>
+<li>
+<p>Subtract line height for each new line</p>
+</li>
+<li>
+<p>Typical ratio: 120% of font size</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Indentation</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>First-line: Add indent to X position for first line only</p>
+</li>
+<li>
+<p>Hanging: Subtract indent from X for all but first line</p>
+</li>
+<li>
+<p>Block: Add indent to all lines</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="text-alignment-options">
+  
+  
+    <a href="index.html#text-alignment-options" class="anchor-heading" aria-labelledby="text-alignment-options"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#text-alignment-options"></a>1.4. Text Alignment Options
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Comprehensive alignment and justification techniques.</p>
+</div>
+<div class="sect3">
+<h4 id="code-3">
+  
+  
+    <a href="index.html#code-3" class="anchor-heading" aria-labelledby="code-3"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#code-3"></a>1.4.1. Code
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="cp">%!PS-Adobe-3.0</span>
+
+<span class="c1">% Setup</span>
+<span class="nv">/leftMargin</span> <span class="mf">72</span> <span class="nb">def</span>
+<span class="nv">/rightMargin</span> <span class="mf">540</span> <span class="nb">def</span>
+<span class="nv">/centerX</span> <span class="mf">306</span> <span class="nb">def</span>                        <span class="c1">% Page center (612/2)</span>
+<span class="nv">/lineHeight</span> <span class="mf">16</span> <span class="nb">def</span>
+
+<span class="c1">% Alignment procedures</span>
+<span class="nv">/leftshow</span> <span class="p">{</span>                             <span class="c1">% Left-aligned (default)</span>
+  <span class="nf">leftMargin</span> <span class="nb">exch</span> <span class="nb">moveto</span> <span class="nb">show</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nv">/rightshow</span> <span class="p">{</span>
+  <span class="nb">dup</span> <span class="nb">stringwidth</span> <span class="nb">pop</span>                   <span class="c1">% Measure</span>
+  <span class="nf">rightMargin</span> <span class="nb">exch</span> <span class="nb">sub</span> <span class="nb">exch</span> <span class="nb">moveto</span>      <span class="c1">% Calculate position </span><i class="conum" data-value="1"></i><b>(1)</b>
+  <span class="nb">show</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nv">/centershow</span> <span class="p">{</span>
+  <span class="nb">dup</span> <span class="nb">stringwidth</span> <span class="nb">pop</span> <span class="mf">2</span> <span class="nb">div</span>             <span class="c1">% Half width</span>
+  <span class="nf">centerX</span> <span class="nb">exch</span> <span class="nb">sub</span> <span class="nb">exch</span> <span class="nb">moveto</span>          <span class="c1">% Center position </span><i class="conum" data-value="2"></i><b>(2)</b>
+  <span class="nb">show</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nv">/fullshow</span> <span class="p">{</span>                             <span class="c1">% Justified to margins </span><i class="conum" data-value="3"></i><b>(3)</b>
+  <span class="nv">/y</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/text</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+  <span class="c1">% Count spaces</span>
+  <span class="nv">/spaces</span> <span class="mf">0</span> <span class="nb">def</span>
+  <span class="nf">text</span> <span class="p">{</span>
+    <span class="mf">32</span> <span class="kr">eq</span> <span class="p">{</span> <span class="nv">/spaces</span> <span class="nf">spaces</span> <span class="mf">1</span> <span class="nb">add</span> <span class="nb">def</span> <span class="p">}</span> <span class="kr">if</span>
+  <span class="p">}</span> <span class="kr">forall</span>
+
+  <span class="c1">% Calculate spacing</span>
+  <span class="nf">text</span> <span class="nb">stringwidth</span> <span class="nb">pop</span>
+  <span class="nf">rightMargin</span> <span class="nf">leftMargin</span> <span class="nb">sub</span> <span class="nb">exch</span> <span class="nb">sub</span>   <span class="c1">% Available space</span>
+  <span class="nf">spaces</span> <span class="nb">div</span>                            <span class="c1">% Space per gap</span>
+  <span class="nv">/wordspace</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+  <span class="c1">% Display</span>
+  <span class="nf">leftMargin</span> <span class="nf">y</span> <span class="nb">moveto</span>
+  <span class="nf">text</span> <span class="p">{</span>
+    <span class="mf">1</span> <span class="nf">string</span> <span class="nb">dup</span> <span class="mf">0</span> <span class="mf">4</span> <span class="mf">-1</span> <span class="nb">roll</span> <span class="nb">put</span>       <span class="c1">% Create 1-char string </span><i class="conum" data-value="4"></i><b>(4)</b>
+    <span class="nb">dup</span> <span class="nb">show</span>
+    <span class="mf">0</span> <span class="nb">get</span> <span class="mf">32</span> <span class="kr">eq</span> <span class="p">{</span>
+      <span class="nf">wordspace</span> <span class="mf">0</span> <span class="nb">rmoveto</span>
+    <span class="p">}</span> <span class="kr">if</span>
+  <span class="p">}</span> <span class="kr">forall</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Demonstrate alignments</span>
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">14</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+
+<span class="c1">% Left-aligned section</span>
+<span class="nv">/y</span> <span class="mf">750</span> <span class="nb">def</span>
+<span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">12</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="s">(Left Alignment)</span> <span class="nf">y</span> <span class="nf">leftshow</span>
+
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">11</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="nv">/y</span> <span class="nf">y</span> <span class="mf">20</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="s">(This text is aligned to the left margin.)</span> <span class="nf">y</span> <span class="nf">leftshow</span>
+<span class="nv">/y</span> <span class="nf">y</span> <span class="nf">lineHeight</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="s">(Each line starts at the same X coordinate.)</span> <span class="nf">y</span> <span class="nf">leftshow</span>
+<span class="nv">/y</span> <span class="nf">y</span> <span class="nf">lineHeight</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="s">(This is the default alignment in PostScript.)</span> <span class="nf">y</span> <span class="nf">leftshow</span>
+
+<span class="c1">% Right-aligned section</span>
+<span class="nv">/y</span> <span class="mf">650</span> <span class="nb">def</span>
+<span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">12</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="s">(Right Alignment)</span> <span class="nf">y</span> <span class="nf">rightshow</span>
+
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">11</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="nv">/y</span> <span class="nf">y</span> <span class="mf">20</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="s">(This text is aligned to the right margin.)</span> <span class="nf">y</span> <span class="nf">rightshow</span>
+<span class="nv">/y</span> <span class="nf">y</span> <span class="nf">lineHeight</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="s">(Each line ends at the same X coordinate.)</span> <span class="nf">y</span> <span class="nf">rightshow</span>
+<span class="nv">/y</span> <span class="nf">y</span> <span class="nf">lineHeight</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="s">(Useful for addresses and signatures.)</span> <span class="nf">y</span> <span class="nf">rightshow</span>
+
+<span class="c1">% Center-aligned section</span>
+<span class="nv">/y</span> <span class="mf">550</span> <span class="nb">def</span>
+<span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">12</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="s">(Center Alignment)</span> <span class="nf">y</span> <span class="nf">centershow</span>
+
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">11</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="nv">/y</span> <span class="nf">y</span> <span class="mf">20</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="s">(This text is centered on the page.)</span> <span class="nf">y</span> <span class="nf">centershow</span>
+<span class="nv">/y</span> <span class="nf">y</span> <span class="nf">lineHeight</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="s">(Each line is individually centered.)</span> <span class="nf">y</span> <span class="nf">centershow</span>
+<span class="nv">/y</span> <span class="nf">y</span> <span class="nf">lineHeight</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="s">(Common for titles and headings.)</span> <span class="nf">y</span> <span class="nf">centershow</span>
+
+<span class="c1">% Justified section</span>
+<span class="nv">/y</span> <span class="mf">450</span> <span class="nb">def</span>
+<span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">12</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="s">(Justified Alignment)</span> <span class="nf">y</span> <span class="nf">leftshow</span>
+
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">11</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="nv">/y</span> <span class="nf">y</span> <span class="mf">20</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="s">(This text is justified to both margins with adjusted word spacing.)</span> <span class="nf">y</span> <span class="nf">fullshow</span>
+<span class="nv">/y</span> <span class="nf">y</span> <span class="nf">lineHeight</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="s">(Each line extends from the left margin to the right margin evenly.)</span> <span class="nf">y</span> <span class="nf">fullshow</span>
+<span class="nv">/y</span> <span class="nf">y</span> <span class="nf">lineHeight</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="s">(This creates a clean rectangular block of text for formal documents.)</span> <span class="nf">y</span> <span class="nf">fullshow</span>
+
+<span class="c1">% Mixed alignment in same document</span>
+<span class="nv">/y</span> <span class="mf">320</span> <span class="nb">def</span>
+<span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">14</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="s">(Mixed Alignment Example)</span> <span class="nf">y</span> <span class="nf">centershow</span>
+
+<span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">11</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="nv">/y</span> <span class="nf">y</span> <span class="mf">25</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="s">(Body text is typically left-aligned for readability.)</span> <span class="nf">y</span> <span class="nf">leftshow</span>
+<span class="nv">/y</span> <span class="nf">y</span> <span class="nf">lineHeight</span> <span class="nb">sub</span> <span class="nb">def</span>
+
+<span class="s">(Signature)</span> <span class="nf">y</span> <span class="mf">40</span> <span class="nb">sub</span> <span class="nf">rightshow</span>
+<span class="s">(John Doe)</span> <span class="nf">y</span> <span class="mf">55</span> <span class="nb">sub</span> <span class="nf">rightshow</span>
+<span class="s">(Director)</span> <span class="nf">y</span> <span class="mf">70</span> <span class="nb">sub</span> <span class="nf">rightshow</span>
+
+<span class="err">showpage</span></code></pre>
+</div>
+</div>
+<div class="colist arabic">
+<div class="table-wrapper"><table>
+<tr>
+<td><i class="conum" data-value="1"></i><b>1</b></td>
+<td>Calculate right-aligned position: rightMargin - width</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="2"></i><b>2</b></td>
+<td>Calculate center position: centerX - (width / 2)</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="3"></i><b>3</b></td>
+<td>Justified alignment adjusts space between words</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="4"></i><b>4</b></td>
+<td>Convert character code to single-character string</td>
+</tr>
+</table></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="expected-output-3">
+  
+  
+    <a href="index.html#expected-output-3" class="anchor-heading" aria-labelledby="expected-output-3"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#expected-output-3"></a>1.4.2. Expected Output
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Four sections demonstrating:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Left alignment (standard body text)</p>
+</li>
+<li>
+<p>Right alignment (signatures, dates)</p>
+</li>
+<li>
+<p>Center alignment (titles, headings)</p>
+</li>
+<li>
+<p>Justified alignment (formal documents)</p>
+</li>
+<li>
+<p>Mixed alignment example</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="alignment-best-practices">
+  
+  
+    <a href="index.html#alignment-best-practices" class="anchor-heading" aria-labelledby="alignment-best-practices"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#alignment-best-practices"></a>1.4.3. Alignment Best Practices
+  
+  
+</h4>
+    
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Body text</strong>: Left-aligned for readability</p>
+</li>
+<li>
+<p><strong>Headings</strong>: Centered or left-aligned</p>
+</li>
+<li>
+<p><strong>Signatures</strong>: Right-aligned</p>
+</li>
+<li>
+<p><strong>Formal documents</strong>: Justified with hyphenation</p>
+</li>
+<li>
+<p><strong>Narrow columns</strong>: Avoid justification</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="text-in-shapes">
+  
+  
+    <a href="index.html#text-in-shapes" class="anchor-heading" aria-labelledby="text-in-shapes"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#text-in-shapes"></a>1.5. Text in Shapes
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Displaying text along paths, in boxes, and following curves.</p>
+</div>
+<div class="sect3">
+<h4 id="code-4">
+  
+  
+    <a href="index.html#code-4" class="anchor-heading" aria-labelledby="code-4"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#code-4"></a>1.5.1. Code
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="cp">%!PS-Adobe-3.0</span>
+
+<span class="c1">% Text in a box (word wrapping)</span>
+<span class="nv">/boxtext</span> <span class="p">{</span>                              <span class="c1">% array x y width boxtext </span><i class="conum" data-value="1"></i><b>(1)</b>
+  <span class="nv">/boxwidth</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/boxy</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/boxx</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/lines</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+  <span class="c1">% Draw box outline</span>
+  <span class="nb">gsave</span>
+    <span class="mf">0.8</span> <span class="nb">setgray</span>
+    <span class="nb">newpath</span>
+    <span class="nf">boxx</span> <span class="nf">boxy</span> <span class="nb">moveto</span>
+    <span class="nf">boxwidth</span> <span class="mf">0</span> <span class="nb">rlineto</span>
+    <span class="mf">0</span> <span class="nf">lines</span> <span class="nb">length</span> <span class="mf">14</span> <span class="nb">mul</span> <span class="nb">rlineto</span>
+    <span class="nf">boxwidth</span> <span class="nb">neg</span> <span class="mf">0</span> <span class="nb">rlineto</span>
+    <span class="nb">closepath</span>
+    <span class="nb">fill</span>
+  <span class="nb">grestore</span>
+
+  <span class="c1">% Display text lines</span>
+  <span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">11</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+  <span class="mf">0</span> <span class="nb">setgray</span>
+  <span class="mf">0</span> <span class="mf">1</span> <span class="nf">lines</span> <span class="nb">length</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+    <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nf">boxx</span> <span class="mf">5</span> <span class="nb">add</span> <span class="nf">boxy</span> <span class="mf">10</span> <span class="nb">add</span> <span class="nf">i</span> <span class="mf">14</span> <span class="nb">mul</span> <span class="nb">sub</span> <span class="nb">moveto</span> <i class="conum" data-value="2"></i><b>(2)</b>
+    <span class="nf">lines</span> <span class="nf">i</span> <span class="nb">get</span> <span class="nb">show</span>                    <span class="c1">% Get line from array </span><i class="conum" data-value="3"></i><b>(3)</b>
+  <span class="p">}</span> <span class="kr">for</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Use boxtext</span>
+<span class="p">[</span>
+  <span class="s">(Text can be constrained)</span>
+  <span class="s">(within rectangular boxes)</span>
+  <span class="s">(using arrays of lines.)</span>
+  <span class="s">(This is useful for forms)</span>
+  <span class="s">(and structured layouts.)</span>
+<span class="p">]</span> <span class="mf">100</span> <span class="mf">700</span> <span class="mf">200</span> <span class="nf">boxtext</span>
+
+<span class="c1">% Text on a circular path</span>
+<span class="nv">/circltext</span> <span class="p">{</span>                            <span class="c1">% text radius circltext </span><i class="conum" data-value="4"></i><b>(4)</b>
+  <span class="nv">/r</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/text</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/charcount</span> <span class="nf">text</span> <span class="nb">length</span> <span class="nb">def</span>
+  <span class="nv">/angle</span> <span class="mf">360</span> <span class="nf">charcount</span> <span class="nb">div</span> <span class="nb">def</span>          <span class="c1">% Angle per character </span><i class="conum" data-value="5"></i><b>(5)</b>
+
+  <span class="mf">0</span> <span class="mf">1</span> <span class="nf">charcount</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+    <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nb">gsave</span>
+      <span class="nf">i</span> <span class="nf">angle</span> <span class="nb">mul</span> <span class="nb">rotate</span>                <span class="c1">% Rotate for this char </span><i class="conum" data-value="6"></i><b>(6)</b>
+      <span class="mf">0</span> <span class="nf">r</span> <span class="nb">moveto</span>                        <span class="c1">% Move to radius</span>
+      <span class="nf">text</span> <span class="nf">i</span> <span class="mf">1</span> <span class="nb">getinterval</span> <span class="nb">show</span>        <span class="c1">% Show character</span>
+    <span class="nb">grestore</span>
+  <span class="p">}</span> <span class="kr">for</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Apply circular text</span>
+<span class="nb">gsave</span>
+  <span class="mf">400</span> <span class="mf">650</span> <span class="nb">translate</span>
+  <span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">16</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+  <span class="s">(CIRCULAR TEXT)</span> <span class="mf">60</span> <span class="nf">circltext</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Text following a curve</span>
+<span class="nv">/curvetext</span> <span class="p">{</span>                            <span class="c1">% text procedure </span><i class="conum" data-value="7"></i><b>(7)</b>
+  <span class="nv">/proc</span> <span class="nb">exch</span> <span class="nb">def</span>                        <span class="c1">% Path-building procedure</span>
+  <span class="nv">/text</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+  <span class="nv">/charcount</span> <span class="nf">text</span> <span class="nb">length</span> <span class="nb">def</span>
+  <span class="nv">/pathlen</span> <span class="mf">0</span> <span class="nb">def</span>
+
+  <span class="c1">% Build path</span>
+  <span class="nb">newpath</span>
+  <span class="nf">proc</span>
+  <span class="nf">flattenpath</span>                           <span class="c1">% Convert to line segments </span><i class="conum" data-value="8"></i><b>(8)</b>
+
+  <span class="c1">% Measure path length</span>
+  <span class="nv">/x0</span> <span class="mf">0</span> <span class="nb">def</span> <span class="nv">/y0</span> <span class="mf">0</span> <span class="nb">def</span>
+  <span class="p">{</span>
+    <span class="nv">/y</span> <span class="nb">exch</span> <span class="nb">def</span> <span class="nv">/x</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/pathlen</span> <span class="nf">pathlen</span>
+      <span class="nf">x</span> <span class="nf">x0</span> <span class="nb">sub</span> <span class="nb">dup</span> <span class="nb">mul</span>
+      <span class="nf">y</span> <span class="nf">y0</span> <span class="nb">sub</span> <span class="nb">dup</span> <span class="nb">mul</span> <span class="nb">add</span> <span class="nb">sqrt</span>         <span class="c1">% Distance formula </span><i class="conum" data-value="9"></i><b>(9)</b>
+      <span class="nb">add</span> <span class="nb">def</span>
+    <span class="nv">/x0</span> <span class="nf">x</span> <span class="nb">def</span> <span class="nv">/y0</span> <span class="nf">y</span> <span class="nb">def</span>
+  <span class="p">}</span>
+  <span class="p">{}</span> <span class="p">{}</span> <span class="p">{}</span>
+  <span class="nf">pathbezier</span>                            <span class="c1">% Iterate path </span><i class="conum" data-value="10"></i><b>(10)</b>
+
+  <span class="c1">% Display text along path</span>
+  <span class="nv">/charspace</span> <span class="nf">pathlen</span> <span class="nf">charcount</span> <span class="nb">div</span> <span class="nb">def</span>  <span class="c1">% Space per character</span>
+  <span class="nv">/pos</span> <span class="mf">0</span> <span class="nb">def</span>
+
+  <span class="nb">newpath</span>
+  <span class="nf">proc</span>
+
+  <span class="mf">0</span> <span class="mf">1</span> <span class="nf">charcount</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+    <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="c1">% Position on path</span>
+    <span class="nf">pos</span> <span class="nf">pathlen</span> <span class="nb">div</span> <span class="nb">dup</span>
+    <span class="nf">proc</span>
+    <span class="c1">% Complex path-following calculation would go here</span>
+    <span class="c1">% Simplified: just show characters</span>
+
+    <span class="nv">/pos</span> <span class="nf">pos</span> <span class="nf">charspace</span> <span class="nb">add</span> <span class="nb">def</span>
+  <span class="p">}</span> <span class="kr">for</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Text on sine wave</span>
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">450</span> <span class="nb">translate</span>
+  <span class="nv">/Times-Italic</span> <span class="nb">findfont</span> <span class="mf">12</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+
+  <span class="nb">newpath</span>
+  <span class="mf">0</span> <span class="mf">0</span> <span class="nb">moveto</span>
+  <span class="mf">0</span> <span class="mf">5</span> <span class="mf">400</span> <span class="p">{</span>                             <span class="c1">% Draw sine wave</span>
+    <span class="nv">/x</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nf">x</span> <span class="nf">x</span> <span class="mf">10</span> <span class="nb">div</span> <span class="nb">sin</span> <span class="mf">20</span> <span class="nb">mul</span> <span class="nb">lineto</span>        <span class="c1">% y = 20 * sin(x/10) </span><i class="conum" data-value="11"></i><b>(11)</b>
+  <span class="p">}</span> <span class="kr">for</span>
+  <span class="mf">0.5</span> <span class="nb">setlinewidth</span>
+  <span class="nb">stroke</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Text in rotated positions</span>
+<span class="nv">/spiraltext</span> <span class="p">{</span>                           <span class="c1">% text spiraltext</span>
+  <span class="nv">/text</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/angle</span> <span class="mf">0</span> <span class="nb">def</span>
+  <span class="nv">/radius</span> <span class="mf">10</span> <span class="nb">def</span>
+
+  <span class="mf">0</span> <span class="mf">1</span> <span class="nf">text</span> <span class="nb">length</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+    <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nb">gsave</span>
+      <span class="nf">angle</span> <span class="nb">rotate</span>
+      <span class="nf">radius</span> <span class="mf">0</span> <span class="nb">moveto</span>
+      <span class="nf">text</span> <span class="nf">i</span> <span class="mf">1</span> <span class="nb">getinterval</span> <span class="nb">show</span>
+    <span class="nb">grestore</span>
+    <span class="nv">/angle</span> <span class="nf">angle</span> <span class="mf">20</span> <span class="nb">add</span> <span class="nb">def</span>             <span class="c1">% Increase angle </span><i class="conum" data-value="12"></i><b>(12)</b>
+    <span class="nv">/radius</span> <span class="nf">radius</span> <span class="mf">3</span> <span class="nb">add</span> <span class="nb">def</span>            <span class="c1">% Increase radius </span><i class="conum" data-value="13"></i><b>(13)</b>
+  <span class="p">}</span> <span class="kr">for</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nb">gsave</span>
+  <span class="mf">400</span> <span class="mf">300</span> <span class="nb">translate</span>
+  <span class="nv">/Courier-Bold</span> <span class="nb">findfont</span> <span class="mf">10</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+  <span class="s">(SPIRAL)</span> <span class="nf">spiraltext</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Text with background box</span>
+<span class="nv">/boxedtext</span> <span class="p">{</span>                            <span class="c1">% text x y boxedtext</span>
+  <span class="nv">/y</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/x</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/text</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+  <span class="c1">% Measure text</span>
+  <span class="nf">text</span> <span class="nb">stringwidth</span> <span class="nb">pop</span> <span class="nv">/w</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+  <span class="c1">% Draw background</span>
+  <span class="nb">gsave</span>
+    <span class="mf">0.9</span> <span class="nb">setgray</span>
+    <span class="nb">newpath</span>
+    <span class="nf">x</span> <span class="mf">3</span> <span class="nb">sub</span> <span class="nf">y</span> <span class="mf">2</span> <span class="nb">sub</span> <span class="nb">moveto</span>
+    <span class="nf">w</span> <span class="mf">6</span> <span class="nb">add</span> <span class="mf">0</span> <span class="nb">rlineto</span>
+    <span class="mf">0</span> <span class="mf">16</span> <span class="nb">rlineto</span>
+    <span class="nf">w</span> <span class="mf">6</span> <span class="nb">add</span> <span class="nb">neg</span> <span class="mf">0</span> <span class="nb">rlineto</span>
+    <span class="nb">closepath</span>
+    <span class="nb">fill</span>
+  <span class="nb">grestore</span>
+
+  <span class="c1">% Draw text</span>
+  <span class="mf">0</span> <span class="nb">setgray</span>
+  <span class="nf">x</span> <span class="nf">y</span> <span class="nb">moveto</span>
+  <span class="nf">text</span> <span class="nb">show</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">12</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+<span class="s">(Highlighted Text)</span> <span class="mf">100</span> <span class="mf">200</span> <span class="nf">boxedtext</span>
+<span class="s">(Important Note)</span> <span class="mf">300</span> <span class="mf">200</span> <span class="nf">boxedtext</span>
+
+<span class="err">showpage</span></code></pre>
+</div>
+</div>
+<div class="colist arabic">
+<div class="table-wrapper"><table>
+<tr>
+<td><i class="conum" data-value="1"></i><b>1</b></td>
+<td>Define procedure for text in box with word wrap</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="2"></i><b>2</b></td>
+<td>Position each line with offset</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="3"></i><b>3</b></td>
+<td>Use <a href="../../commands/references/get/index.html"><code>get</code></a> to retrieve array element</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="4"></i><b>4</b></td>
+<td>Define procedure for circular text</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="5"></i><b>5</b></td>
+<td>Calculate rotation angle per character</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="6"></i><b>6</b></td>
+<td>Rotate coordinate system for each character</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="7"></i><b>7</b></td>
+<td>Text following arbitrary path</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="8"></i><b>8</b></td>
+<td><code>flattenpath</code> converts curves to line segments</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="9"></i><b>9</b></td>
+<td>Calculate distance between points</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="10"></i><b>10</b></td>
+<td><code>pathbezier</code> iterates through path segments</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="11"></i><b>11</b></td>
+<td>Sine function for wave shape</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="12"></i><b>12</b></td>
+<td>Increment rotation angle</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="13"></i><b>13</b></td>
+<td>Increment radius for spiral</td>
+</tr>
+</table></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="expected-output-4">
+  
+  
+    <a href="index.html#expected-output-4" class="anchor-heading" aria-labelledby="expected-output-4"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#expected-output-4"></a>1.5.2. Expected Output
+  
+  
+</h4>
+    
+<div class="ulist">
+<ul>
+<li>
+<p>Text in gray rectangular box</p>
+</li>
+<li>
+<p>Text arranged in circle</p>
+</li>
+<li>
+<p>Text following sine wave curve</p>
+</li>
+<li>
+<p>Spiral text pattern</p>
+</li>
+<li>
+<p>Text with highlighted background boxes</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="text-path-techniques">
+  
+  
+    <a href="index.html#text-path-techniques" class="anchor-heading" aria-labelledby="text-path-techniques"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#text-path-techniques"></a>1.5.3. Text Path Techniques
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p><strong>Circular/radial text</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Rotate coordinate system for each character</p>
+</li>
+<li>
+<p>Position at fixed radius from center</p>
+</li>
+<li>
+<p>Calculate angle based on character count</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Path-following text</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Build path with standard operators</p>
+</li>
+<li>
+<p>Use <code>flattenpath</code> to convert to segments</p>
+</li>
+<li>
+<p>Position characters along path</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="mixed-fonts-and-sizes">
+  
+  
+    <a href="index.html#mixed-fonts-and-sizes" class="anchor-heading" aria-labelledby="mixed-fonts-and-sizes"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#mixed-fonts-and-sizes"></a>1.6. Mixed Fonts and Sizes
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Combining different fonts, sizes, and styles in one document.</p>
+</div>
+<div class="sect3">
+<h4 id="code-5">
+  
+  
+    <a href="index.html#code-5" class="anchor-heading" aria-labelledby="code-5"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#code-5"></a>1.6.1. Code
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="cp">%!PS-Adobe-3.0</span>
+
+<span class="c1">% Font dictionary for easy switching</span>
+<span class="nv">/fonts</span> <span class="p">&lt;&lt;</span>
+  <span class="nv">/title</span> <span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">24</span> <span class="nb">scalefont</span>
+  <span class="nv">/heading</span> <span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">16</span> <span class="nb">scalefont</span>
+  <span class="nv">/subhead</span> <span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">12</span> <span class="nb">scalefont</span>
+  <span class="nv">/body</span> <span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">11</span> <span class="nb">scalefont</span>
+  <span class="nv">/italic</span> <span class="nv">/Times-Italic</span> <span class="nb">findfont</span> <span class="mf">11</span> <span class="nb">scalefont</span>
+  <span class="nv">/bold</span> <span class="nv">/Times-Bold</span> <span class="nb">findfont</span> <span class="mf">11</span> <span class="nb">scalefont</span>
+  <span class="nv">/code</span> <span class="nv">/Courier</span> <span class="nb">findfont</span> <span class="mf">10</span> <span class="nb">scalefont</span>
+  <span class="nv">/small</span> <span class="nv">/Times-Roman</span> <span class="nb">findfont</span> <span class="mf">9</span> <span class="nb">scalefont</span>
+<span class="p">&gt;&gt;</span> <span class="nb">def</span>
+
+<span class="c1">% Inline font switching</span>
+<span class="nv">/setfnt</span> <span class="p">{</span>                               <span class="c1">% /fontname setfnt </span><i class="conum" data-value="1"></i><b>(1)</b>
+  <span class="nf">fonts</span> <span class="nb">exch</span> <span class="nb">get</span> <span class="nb">setfont</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Rich text display</span>
+<span class="nv">/y</span> <span class="mf">750</span> <span class="nb">def</span>
+<span class="nv">/lm</span> <span class="mf">72</span> <span class="nb">def</span>                              <span class="c1">% Left margin</span>
+
+<span class="c1">% Title</span>
+<span class="nf">fonts</span> <span class="nv">/title</span> <span class="nb">get</span> <span class="nb">setfont</span>
+<span class="nf">lm</span> <span class="nf">y</span> <span class="nb">moveto</span>
+<span class="s">(Typography in PostScript)</span> <span class="nb">show</span>
+
+<span class="c1">% Section heading</span>
+<span class="nv">/y</span> <span class="nf">y</span> <span class="mf">40</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="nf">fonts</span> <span class="nv">/heading</span> <span class="nb">get</span> <span class="nb">setfont</span>
+<span class="nf">lm</span> <span class="nf">y</span> <span class="nb">moveto</span>
+<span class="s">(Mixing Fonts and Styles)</span> <span class="nb">show</span>
+
+<span class="c1">% Body with inline emphasis</span>
+<span class="nv">/y</span> <span class="nf">y</span> <span class="mf">25</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="nf">fonts</span> <span class="nv">/body</span> <span class="nb">get</span> <span class="nb">setfont</span>
+<span class="nf">lm</span> <span class="nf">y</span> <span class="nb">moveto</span>
+<span class="s">(PostScript supports )</span> <span class="nb">show</span>
+<span class="nf">fonts</span> <span class="nv">/italic</span> <span class="nb">get</span> <span class="nb">setfont</span>
+<span class="s">(inline font changes)</span> <span class="nb">show</span>              <span class="c1">% Italic </span><i class="conum" data-value="2"></i><b>(2)</b>
+<span class="nf">fonts</span> <span class="nv">/body</span> <span class="nb">get</span> <span class="nb">setfont</span>
+<span class="s">( for )</span> <span class="nb">show</span>
+<span class="nf">fonts</span> <span class="nv">/bold</span> <span class="nb">get</span> <span class="nb">setfont</span>
+<span class="s">(emphasis)</span> <span class="nb">show</span>                         <span class="c1">% Bold </span><i class="conum" data-value="3"></i><b>(3)</b>
+<span class="nf">fonts</span> <span class="nv">/body</span> <span class="nb">get</span> <span class="nb">setfont</span>
+<span class="s">( and )</span> <span class="nb">show</span>
+<span class="nf">fonts</span> <span class="nv">/code</span> <span class="nb">get</span> <span class="nb">setfont</span>
+<span class="s">(code snippets)</span> <span class="nb">show</span>                    <span class="c1">% Code font </span><i class="conum" data-value="4"></i><b>(4)</b>
+<span class="nf">fonts</span> <span class="nv">/body</span> <span class="nb">get</span> <span class="nb">setfont</span>
+<span class="s">(.)</span> <span class="nb">show</span>
+
+<span class="c1">% Subscripts and superscripts</span>
+<span class="nv">/y</span> <span class="nf">y</span> <span class="mf">25</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="nf">fonts</span> <span class="nv">/body</span> <span class="nb">get</span> <span class="nb">setfont</span>
+<span class="nf">lm</span> <span class="nf">y</span> <span class="nb">moveto</span>
+<span class="s">(E = mc)</span> <span class="nb">show</span>
+<span class="nb">gsave</span>
+  <span class="mf">0</span> <span class="mf">4</span> <span class="nb">rmoveto</span>                           <span class="c1">% Move up for superscript </span><i class="conum" data-value="5"></i><b>(5)</b>
+  <span class="nf">fonts</span> <span class="nv">/small</span> <span class="nb">get</span> <span class="nb">setfont</span>
+  <span class="s">(2)</span> <span class="nb">show</span>
+<span class="nb">grestore</span>
+
+<span class="s">(  and H)</span> <span class="nb">show</span>
+<span class="nb">gsave</span>
+  <span class="mf">0</span> <span class="mf">-2</span> <span class="nb">rmoveto</span>                          <span class="c1">% Move down for subscript </span><i class="conum" data-value="6"></i><b>(6)</b>
+  <span class="nf">fonts</span> <span class="nv">/small</span> <span class="nb">get</span> <span class="nb">setfont</span>
+  <span class="s">(2)</span> <span class="nb">show</span>
+<span class="nb">grestore</span>
+<span class="s">(O)</span> <span class="nb">show</span>
+
+<span class="c1">% Multi-size heading hierarchy</span>
+<span class="nv">/y</span> <span class="nf">y</span> <span class="mf">40</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="nv">/title1</span> <span class="p">{</span>                               <span class="c1">% Level 1 heading</span>
+  <span class="nf">fonts</span> <span class="nv">/heading</span> <span class="nb">get</span> <span class="nb">setfont</span>
+  <span class="nf">lm</span> <span class="nb">exch</span> <span class="nb">moveto</span> <span class="nb">show</span>
+  <span class="nv">/y</span> <span class="nf">y</span> <span class="mf">22</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nv">/title2</span> <span class="p">{</span>                               <span class="c1">% Level 2 heading</span>
+  <span class="nf">fonts</span> <span class="nv">/subhead</span> <span class="nb">get</span> <span class="nb">setfont</span>
+  <span class="nf">lm</span> <span class="nb">exch</span> <span class="nb">moveto</span> <span class="nb">show</span>
+  <span class="nv">/y</span> <span class="nf">y</span> <span class="mf">18</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nv">/para</span> <span class="p">{</span>                                 <span class="c1">% Paragraph</span>
+  <span class="nf">fonts</span> <span class="nv">/body</span> <span class="nb">get</span> <span class="nb">setfont</span>
+  <span class="nf">lm</span> <span class="nb">exch</span> <span class="nb">moveto</span> <span class="nb">show</span>
+  <span class="nv">/y</span> <span class="nf">y</span> <span class="mf">14</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="s">(Section 1: Introduction)</span> <span class="nf">y</span> <span class="nf">title1</span>
+<span class="s">(Overview)</span> <span class="nf">y</span> <span class="nf">title2</span>
+<span class="s">(This demonstrates a document hierarchy.)</span> <span class="nf">y</span> <span class="nf">para</span>
+<span class="s">(Multiple heading levels are shown.)</span> <span class="nf">y</span> <span class="nf">para</span>
+
+<span class="nv">/y</span> <span class="nf">y</span> <span class="mf">10</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="s">(Section 2: Details)</span> <span class="nf">y</span> <span class="nf">title1</span>
+<span class="s">(Specifications)</span> <span class="nf">y</span> <span class="nf">title2</span>
+<span class="s">(Each level uses appropriate sizing.)</span> <span class="nf">y</span> <span class="nf">para</span>
+
+<span class="c1">% Drop cap (large first letter)</span>
+<span class="nv">/y</span> <span class="nf">y</span> <span class="mf">30</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="nb">gsave</span>
+  <span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">36</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+  <span class="nf">lm</span> <span class="nf">y</span> <span class="nb">moveto</span>
+  <span class="s">(D)</span> <span class="nb">show</span>                              <span class="c1">% Large first letter </span><i class="conum" data-value="7"></i><b>(7)</b>
+
+  <span class="nf">fonts</span> <span class="nv">/body</span> <span class="nb">get</span> <span class="nb">setfont</span>
+  <span class="nb">currentpoint</span> <span class="nb">pop</span>                      <span class="c1">% Get X position </span><i class="conum" data-value="8"></i><b>(8)</b>
+  <span class="mf">3</span> <span class="nb">add</span> <span class="nf">y</span> <span class="mf">8</span> <span class="nb">add</span> <span class="nb">moveto</span>                  <span class="c1">% Offset for baseline</span>
+  <span class="s">(rop caps create)</span> <span class="nb">show</span>
+<span class="nb">grestore</span>
+
+<span class="nf">lm</span> <span class="mf">12</span> <span class="nb">add</span> <span class="nf">y</span> <span class="mf">14</span> <span class="nb">sub</span> <span class="nb">moveto</span>              <span class="c1">% Indent rest of paragraph</span>
+<span class="s">(visual interest and mark)</span> <span class="nb">show</span>
+<span class="nv">/y</span> <span class="nf">y</span> <span class="mf">14</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="nf">lm</span> <span class="nf">y</span> <span class="nb">moveto</span>
+<span class="s">(paragraph beginnings.)</span> <span class="nb">show</span>
+
+<span class="c1">% Color + font combination</span>
+<span class="nv">/y</span> <span class="nf">y</span> <span class="mf">30</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="nf">fonts</span> <span class="nv">/heading</span> <span class="nb">get</span> <span class="nb">setfont</span>
+<span class="mf">0.5</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>                     <span class="c1">% Dark red </span><i class="conum" data-value="9"></i><b>(9)</b>
+<span class="nf">lm</span> <span class="nf">y</span> <span class="nb">moveto</span>
+<span class="s">(Colored Heading)</span> <span class="nb">show</span>
+
+<span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>                       <span class="c1">% Back to black</span>
+<span class="nf">fonts</span> <span class="nv">/body</span> <span class="nb">get</span> <span class="nb">setfont</span>
+<span class="nv">/y</span> <span class="nf">y</span> <span class="mf">20</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="nf">lm</span> <span class="nf">y</span> <span class="nb">moveto</span>
+<span class="s">(Body text in )</span> <span class="nb">show</span>
+<span class="mf">0</span> <span class="mf">0</span> <span class="mf">0.7</span> <span class="nb">setrgbcolor</span>                     <span class="c1">% Blue</span>
+<span class="nf">fonts</span> <span class="nv">/bold</span> <span class="nb">get</span> <span class="nb">setfont</span>
+<span class="s">(blue bold)</span> <span class="nb">show</span>
+<span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>
+<span class="nf">fonts</span> <span class="nv">/body</span> <span class="nb">get</span> <span class="nb">setfont</span>
+<span class="s">( and )</span> <span class="nb">show</span>
+<span class="mf">0</span> <span class="mf">0.6</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>                     <span class="c1">% Green</span>
+<span class="nf">fonts</span> <span class="nv">/italic</span> <span class="nb">get</span> <span class="nb">setfont</span>
+<span class="s">(green italic)</span> <span class="nb">show</span>
+<span class="mf">0</span> <span class="mf">0</span> <span class="mf">0</span> <span class="nb">setrgbcolor</span>
+<span class="nf">fonts</span> <span class="nv">/body</span> <span class="nb">get</span> <span class="nb">setfont</span>
+<span class="s">(.)</span> <span class="nb">show</span>
+
+<span class="c1">% Font size comparison</span>
+<span class="nv">/y</span> <span class="nf">y</span> <span class="mf">40</span> <span class="nb">sub</span> <span class="nb">def</span>
+<span class="nv">/sizes</span> <span class="p">[</span><span class="mf">8</span> <span class="mf">10</span> <span class="mf">12</span> <span class="mf">14</span> <span class="mf">18</span> <span class="mf">24</span> <span class="mf">36</span><span class="p">]</span> <span class="nb">def</span>
+<span class="mf">0</span> <span class="mf">1</span> <span class="nf">sizes</span> <span class="nb">length</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="p">{</span>
+  <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/Helvetica</span> <span class="nb">findfont</span> <span class="nf">sizes</span> <span class="nf">i</span> <span class="nb">get</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+  <span class="nf">lm</span> <span class="nf">y</span> <span class="nb">moveto</span>
+  <span class="s">(Sample Text - )</span> <span class="nb">show</span>
+  <span class="nf">sizes</span> <span class="nf">i</span> <span class="nb">get</span> <span class="mf">10</span> <span class="nf">string</span> <span class="nb">cvs</span> <span class="nb">show</span>
+  <span class="s">( points)</span> <span class="nb">show</span>
+  <span class="nv">/y</span> <span class="nf">y</span> <span class="nf">sizes</span> <span class="nf">i</span> <span class="nb">get</span> <span class="mf">1.2</span> <span class="nb">mul</span> <span class="nb">sub</span> <span class="nb">def</span>      <span class="c1">% Space proportional to size </span><i class="conum" data-value="10"></i><b>(10)</b>
+<span class="p">}</span> <span class="kr">for</span>
+
+<span class="err">showpage</span></code></pre>
+</div>
+</div>
+<div class="colist arabic">
+<div class="table-wrapper"><table>
+<tr>
+<td><i class="conum" data-value="1"></i><b>1</b></td>
+<td>Define convenience procedure for font switching</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="2"></i><b>2</b></td>
+<td>Switch to italic font for emphasis</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="3"></i><b>3</b></td>
+<td>Switch to bold font for strong emphasis</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="4"></i><b>4</b></td>
+<td>Switch to monospace font for code</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="5"></i><b>5</b></td>
+<td>Move up 4 points for superscript</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="6"></i><b>6</b></td>
+<td>Move down 2 points for subscript</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="7"></i><b>7</b></td>
+<td>Display large decorative first letter</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="8"></i><b>8</b></td>
+<td>Use <code>currentpoint</code> to get position after drop cap</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="9"></i><b>9</b></td>
+<td>Use <a href="../../commands/references/setrgbcolor/index.html"><code>setrgbcolor</code></a> for colored text</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="10"></i><b>10</b></td>
+<td>Adjust spacing based on font size</td>
+</tr>
+</table></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="expected-output-5">
+  
+  
+    <a href="index.html#expected-output-5" class="anchor-heading" aria-labelledby="expected-output-5"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#expected-output-5"></a>1.6.2. Expected Output
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>A rich document demonstrating:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Multiple heading levels</p>
+</li>
+<li>
+<p>Inline font changes (italic, bold, code)</p>
+</li>
+<li>
+<p>Superscripts and subscripts</p>
+</li>
+<li>
+<p>Drop cap paragraph</p>
+</li>
+<li>
+<p>Colored text</p>
+</li>
+<li>
+<p>Progressive font size display</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="font-management">
+  
+  
+    <a href="index.html#font-management" class="anchor-heading" aria-labelledby="font-management"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#font-management"></a>1.6.3. Font Management
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p><strong>Font dictionary approach</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Store all fonts in dictionary</p>
+</li>
+<li>
+<p>Quick switching with single command</p>
+</li>
+<li>
+<p>Maintains consistency across document</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Inline changes</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Save and restore fonts for variations</p>
+</li>
+<li>
+<p>Use <code>gsave</code>/<code>grestore</code> for temporary changes</p>
+</li>
+<li>
+<p>Return to base font after emphasis</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="text-effects">
+  
+  
+    <a href="index.html#text-effects" class="anchor-heading" aria-labelledby="text-effects"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#text-effects"></a>1.7. Text Effects
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Creating outlines, shadows, gradients, and special effects.</p>
+</div>
+<div class="sect3">
+<h4 id="code-6">
+  
+  
+    <a href="index.html#code-6" class="anchor-heading" aria-labelledby="code-6"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#code-6"></a>1.7.1. Code
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="cp">%!PS-Adobe-3.0</span>
+
+<span class="c1">% Outlined text (hollow letters)</span>
+<span class="nv">/outlinetext</span> <span class="p">{</span>                          <span class="c1">% text linewidth outlinetext </span><i class="conum" data-value="1"></i><b>(1)</b>
+  <span class="nv">/lw</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/text</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+  <span class="nb">gsave</span>
+    <span class="c1">% Create text path</span>
+    <span class="nb">newpath</span>
+    <span class="mf">0</span> <span class="mf">0</span> <span class="nb">moveto</span>
+    <span class="nf">text</span> <span class="kc">false</span> <span class="nb">charpath</span>                 <span class="c1">% Convert text to path </span><i class="conum" data-value="2"></i><b>(2)</b>
+
+    <span class="c1">% Stroke the outline</span>
+    <span class="nf">lw</span> <span class="nb">setlinewidth</span>
+    <span class="nb">stroke</span>
+  <span class="nb">grestore</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">700</span> <span class="nb">translate</span>
+  <span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">48</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+  <span class="s">(OUTLINE)</span> <span class="mf">2</span> <span class="nf">outlinetext</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Filled and outlined text</span>
+<span class="nv">/strokedtext</span> <span class="p">{</span>                          <span class="c1">% text fillgray strokewidth </span><i class="conum" data-value="3"></i><b>(3)</b>
+  <span class="nv">/sw</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/fg</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/text</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+  <span class="nb">gsave</span>
+    <span class="nb">newpath</span>
+    <span class="mf">0</span> <span class="mf">0</span> <span class="nb">moveto</span>
+    <span class="nf">text</span> <span class="kc">false</span> <span class="nb">charpath</span>
+
+    <span class="c1">% Fill first</span>
+    <span class="nf">fg</span> <span class="nb">setgray</span>
+    <span class="nb">gsave</span>
+      <span class="nb">fill</span>
+    <span class="nb">grestore</span>
+
+    <span class="c1">% Then stroke</span>
+    <span class="mf">0</span> <span class="nb">setgray</span>
+    <span class="nf">sw</span> <span class="nb">setlinewidth</span>
+    <span class="nb">stroke</span>
+  <span class="nb">grestore</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">620</span> <span class="nb">translate</span>
+  <span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">40</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+  <span class="s">(STROKED)</span> <span class="mf">0.7</span> <span class="mf">2</span> <span class="nf">strokedtext</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Shadow text</span>
+<span class="nv">/shadowtext</span> <span class="p">{</span>                           <span class="c1">% text dx dy shadowgray </span><i class="conum" data-value="4"></i><b>(4)</b>
+  <span class="nv">/sg</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/dy</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/dx</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/text</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+  <span class="c1">% Draw shadow</span>
+  <span class="nb">gsave</span>
+    <span class="nf">dx</span> <span class="nf">dy</span> <span class="nb">rmoveto</span>
+    <span class="nf">sg</span> <span class="nb">setgray</span>
+    <span class="nf">text</span> <span class="nb">show</span>
+  <span class="nb">grestore</span>
+
+  <span class="c1">% Draw main text</span>
+  <span class="mf">0</span> <span class="nb">setgray</span>
+  <span class="nf">text</span> <span class="nb">show</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">550</span> <span class="nb">translate</span>
+  <span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">36</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+  <span class="mf">100</span> <span class="mf">50</span> <span class="nb">moveto</span>
+  <span class="s">(SHADOW)</span> <span class="mf">3</span> <span class="mf">-3</span> <span class="mf">0.7</span> <span class="nf">shadowtext</span>          <span class="c1">% 3 right, 3 down, 70% gray </span><i class="conum" data-value="5"></i><b>(5)</b>
+<span class="nb">grestore</span>
+
+<span class="c1">% Multiple shadow (3D effect)</span>
+<span class="nv">/shadow3d</span> <span class="p">{</span>                             <span class="c1">% text layers </span><i class="conum" data-value="6"></i><b>(6)</b>
+  <span class="nv">/layers</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/text</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+  <span class="c1">% Draw shadows back to front</span>
+  <span class="nf">layers</span> <span class="mf">-1</span> <span class="mf">1</span> <span class="p">{</span>                         <span class="c1">% Count down </span><i class="conum" data-value="7"></i><b>(7)</b>
+    <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nb">gsave</span>
+      <span class="nf">i</span> <span class="nf">i</span> <span class="nb">rmoveto</span>                       <span class="c1">% Offset each layer</span>
+      <span class="nf">i</span> <span class="nf">layers</span> <span class="nb">div</span> <span class="mf">0.3</span> <span class="nb">add</span> <span class="nb">setgray</span>      <span class="c1">% Lighter as we go back </span><i class="conum" data-value="8"></i><b>(8)</b>
+      <span class="nf">text</span> <span class="nb">show</span>
+    <span class="nb">grestore</span>
+  <span class="p">}</span> <span class="kr">for</span>
+
+  <span class="c1">% Draw main text</span>
+  <span class="mf">0</span> <span class="nb">setgray</span>
+  <span class="nf">text</span> <span class="nb">show</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">450</span> <span class="nb">translate</span>
+  <span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">36</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+  <span class="mf">100</span> <span class="mf">50</span> <span class="nb">moveto</span>
+  <span class="s">(3D TEXT)</span> <span class="mf">8</span> <span class="nf">shadow3d</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Perspective text</span>
+<span class="nv">/persptext</span> <span class="p">{</span>                            <span class="c1">% text scale </span><i class="conum" data-value="9"></i><b>(9)</b>
+  <span class="nv">/sc</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/text</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+  <span class="nb">gsave</span>
+    <span class="mf">1</span> <span class="nf">sc</span> <span class="nb">scale</span>                          <span class="c1">% Scale Y axis </span><i class="conum" data-value="10"></i><b>(10)</b>
+    <span class="nf">text</span> <span class="nb">show</span>
+  <span class="nb">grestore</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">350</span> <span class="nb">translate</span>
+  <span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">48</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+  <span class="mf">100</span> <span class="mf">50</span> <span class="nb">moveto</span>
+  <span class="s">(PERSPECTIVE)</span> <span class="mf">0.5</span> <span class="nf">persptext</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Embossed text</span>
+<span class="nv">/embosstext</span> <span class="p">{</span>                           <span class="c1">% text </span><i class="conum" data-value="11"></i><b>(11)</b>
+  <span class="nv">/text</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+  <span class="c1">% Highlight (top-left)</span>
+  <span class="nb">gsave</span>
+    <span class="mf">-1</span> <span class="mf">1</span> <span class="nb">rmoveto</span>
+    <span class="mf">1</span> <span class="nb">setgray</span>
+    <span class="nf">text</span> <span class="nb">show</span>
+  <span class="nb">grestore</span>
+
+  <span class="c1">% Shadow (bottom-right)</span>
+  <span class="nb">gsave</span>
+    <span class="mf">1</span> <span class="mf">-1</span> <span class="nb">rmoveto</span>
+    <span class="mf">0.3</span> <span class="nb">setgray</span>
+    <span class="nf">text</span> <span class="nb">show</span>
+  <span class="nb">grestore</span>
+
+  <span class="c1">% Main text</span>
+  <span class="mf">0.6</span> <span class="nb">setgray</span>
+  <span class="nf">text</span> <span class="nb">show</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">250</span> <span class="nb">translate</span>
+  <span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">36</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+  <span class="mf">100</span> <span class="mf">50</span> <span class="nb">moveto</span>
+  <span class="s">(EMBOSSED)</span> <span class="nf">embosstext</span>
+<span class="nb">grestore</span>
+
+<span class="c1">% Gradient text (requires Level 3 or manual approximation)</span>
+<span class="nv">/gradienttext</span> <span class="p">{</span>                         <span class="c1">% text steps </span><i class="conum" data-value="12"></i><b>(12)</b>
+  <span class="nv">/steps</span> <span class="nb">exch</span> <span class="nb">def</span>
+  <span class="nv">/text</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+  <span class="nb">newpath</span>
+  <span class="mf">0</span> <span class="mf">0</span> <span class="nb">moveto</span>
+  <span class="nf">text</span> <span class="kc">false</span> <span class="nb">charpath</span>
+  <span class="nb">clip</span>                                  <span class="c1">% Clip to text shape </span><i class="conum" data-value="13"></i><b>(13)</b>
+
+  <span class="c1">% Draw gradient</span>
+  <span class="nb">currentpoint</span> <span class="nb">exch</span> <span class="nb">pop</span> <span class="nv">/y0</span> <span class="nb">exch</span> <span class="nb">def</span>    <span class="c1">% Get Y position</span>
+  <span class="nf">text</span> <span class="nb">stringwidth</span> <span class="nb">pop</span> <span class="nv">/w</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+  <span class="mf">0</span> <span class="mf">1</span> <span class="nf">steps</span> <span class="p">{</span>
+    <span class="nv">/i</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nf">i</span> <span class="nf">steps</span> <span class="nb">div</span> <span class="nb">setgray</span>                 <span class="c1">% Gradient from black to white</span>
+    <span class="nb">newpath</span>
+    <span class="nf">i</span> <span class="nf">w</span> <span class="nb">mul</span> <span class="nf">steps</span> <span class="nb">div</span> <span class="nf">y0</span> <span class="nb">moveto</span>
+    <span class="mf">0</span> <span class="mf">100</span> <span class="nb">rlineto</span>
+    <span class="nf">w</span> <span class="nf">steps</span> <span class="nb">div</span> <span class="mf">0</span> <span class="nb">rlineto</span>
+    <span class="mf">0</span> <span class="mf">-100</span> <span class="nb">rlineto</span>
+    <span class="nb">closepath</span>
+    <span class="nb">fill</span>
+  <span class="p">}</span> <span class="kr">for</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nb">gsave</span>
+  <span class="mf">100</span> <span class="mf">150</span> <span class="nb">translate</span>
+  <span class="nv">/Helvetica-Bold</span> <span class="nb">findfont</span> <span class="mf">36</span> <span class="nb">scalefont</span> <span class="nb">setfont</span>
+  <span class="mf">100</span> <span class="mf">50</span> <span class="nb">moveto</span>
+  <span class="s">(GRADIENT)</span> <span class="mf">20</span> <span class="nf">gradienttext</span>
+<span class="nb">grestore</span>
+
+<span class="err">showpage</span></code></pre>
+</div>
+</div>
+<div class="colist arabic">
+<div class="table-wrapper"><table>
+<tr>
+<td><i class="conum" data-value="1"></i><b>1</b></td>
+<td>Define outlined (hollow) text procedure</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="2"></i><b>2</b></td>
+<td>Use <a href="../../commands/references/charpath/index.html"><code>charpath</code></a> to convert text to path</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="3"></i><b>3</b></td>
+<td>Fill first, then stroke for dual effect</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="4"></i><b>4</b></td>
+<td>Define shadow text with offset and gray level</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="5"></i><b>5</b></td>
+<td>Shadow offset: (dx, dy), shadow darkness</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="6"></i><b>6</b></td>
+<td>Multiple offset layers for 3D effect</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="7"></i><b>7</b></td>
+<td>Loop backward to draw furthest layer first</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="8"></i><b>8</b></td>
+<td>Calculate gray level based on layer position</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="9"></i><b>9</b></td>
+<td>Perspective effect using vertical scaling</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="10"></i><b>10</b></td>
+<td>Scale Y-axis to compress text vertically</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="11"></i><b>11</b></td>
+<td>Embossed effect with highlight and shadow</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="12"></i><b>12</b></td>
+<td>Gradient fill requires clipping to text shape</td>
+</tr>
+<tr>
+<td><i class="conum" data-value="13"></i><b>13</b></td>
+<td>Use <a href="../../commands/references/clip/index.html"><code>clip</code></a> to restrict drawing to text outline</td>
+</tr>
+</table></div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="expected-output-6">
+  
+  
+    <a href="index.html#expected-output-6" class="anchor-heading" aria-labelledby="expected-output-6"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#expected-output-6"></a>1.7.2. Expected Output
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Various text effects:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Outlined (hollow) text</p>
+</li>
+<li>
+<p>Filled with stroke outline</p>
+</li>
+<li>
+<p>Simple drop shadow</p>
+</li>
+<li>
+<p>3D text with multiple shadows</p>
+</li>
+<li>
+<p>Perspective (compressed) text</p>
+</li>
+<li>
+<p>Embossed text effect</p>
+</li>
+<li>
+<p>Gradient-filled text</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect3">
+<h4 id="effect-techniques">
+  
+  
+    <a href="index.html#effect-techniques" class="anchor-heading" aria-labelledby="effect-techniques"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#effect-techniques"></a>1.7.3. Effect Techniques
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p><strong>Outline text</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Use <code>charpath</code> to convert to path</p>
+</li>
+<li>
+<p>Stroke the path instead of filling</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Shadow</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Draw offset copy first in gray</p>
+</li>
+<li>
+<p>Draw main text on top in black</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>3D/Emboss</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Layer multiple offset copies</p>
+</li>
+<li>
+<p>Vary gray levels for depth</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Gradient</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Convert text to path with <code>charpath</code></p>
+</li>
+<li>
+<p>Clip to text shape</p>
+</li>
+<li>
+<p>Draw gradient rectangles</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="troubleshooting">
+  
+  
+    <a href="index.html#troubleshooting" class="anchor-heading" aria-labelledby="troubleshooting"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#troubleshooting"></a>1.8. Troubleshooting
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="common-issues">
+  
+  
+    <a href="index.html#common-issues" class="anchor-heading" aria-labelledby="common-issues"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#common-issues"></a>1.8.1. Common Issues
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p><strong>Text not appearing</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Ensure font is set with <code>findfont</code>, <code>scalefont</code>, <code>setfont</code></p>
+</li>
+<li>
+<p>Check position is within page bounds</p>
+</li>
+<li>
+<p>Verify <code>showpage</code> is called</p>
+</li>
+<li>
+<p>Make sure color is not white on white</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Wrong font displaying</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Font name must be exact (case-sensitive)</p>
+</li>
+<li>
+<p>Use standard PostScript font names</p>
+</li>
+<li>
+<p>Call <code>setfont</code> after <code>scalefont</code></p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Text positioning errors</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Remember Y increases upward from bottom</p>
+</li>
+<li>
+<p>Account for font size when calculating line spacing</p>
+</li>
+<li>
+<p>Use <code>stringwidth</code> to measure before positioning</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Overlapping text</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Ensure adequate line spacing (typically 120% of font size)</p>
+</li>
+<li>
+<p>Check Y coordinate decreases for each new line</p>
+</li>
+<li>
+<p>Account for descenders in font metrics</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p><strong>Text effects not working</strong>:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p>Use <code>gsave</code>/<code>grestore</code> around effects</p>
+</li>
+<li>
+<p>Ensure <code>charpath</code> uses <code>false</code> for stroking</p>
+</li>
+<li>
+<p>Remember <code>clip</code> affects all subsequent drawing</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="performance-tips">
+  
+  
+    <a href="index.html#performance-tips" class="anchor-heading" aria-labelledby="performance-tips"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#performance-tips"></a>1.9. Performance Tips
+  
+  
+</h3>
+    
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Cache font objects</strong>: Set font once for multiple uses</p>
+</li>
+<li>
+<p><strong>Minimize font changes</strong>: Group text by font type</p>
+</li>
+<li>
+<p><strong>Use procedures</strong>: Define reusable text procedures</p>
+</li>
+<li>
+<p><strong>Batch operations</strong>: Draw all text before effects</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
+<h3 id="see-also">
+  
+  
+    <a href="index.html#see-also" class="anchor-heading" aria-labelledby="see-also"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#see-also"></a>1.10. See Also
+  
+  
+</h3>
+    
+<div class="ulist">
+<ul>
+<li>
+<p><a href="../hello-world/index.html">Hello World</a> - Basic text display</p>
+</li>
+<li>
+<p><a href="../drawing-shapes/index.html">Drawing Shapes</a> - Paths for text effects</p>
+</li>
+<li>
+<p><a href="../color-gradients/index.html">Color Gradients</a> - Advanced coloring</p>
+</li>
+<li>
+<p><a href="../../commands/references/show/index.html">show command</a> - Display text</p>
+</li>
+<li>
+<p><a href="../../commands/references/charpath/index.html">charpath command</a> - Text to path</p>
+</li>
+<li>
+<p><a href="../../commands/references/stringwidth/index.html">stringwidth command</a> - Measure text</p>
+</li>
+<li>
+<p><a href="../../commands/references/clip/index.html">clip command</a> - Clipping paths</p>
+</li>
+<li>
+<p><a href="../index.html">More Examples</a></p>
+</li>
+<li>
+<p><a href="../../commands/index.html">Command Reference</a></p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+
+          
+
+          
+            
+          
+        </main>
+        
+<hr>
+<footer>
+  
+    <p><a href="index.html#top" id="back-to-top">Back to top</a></p>
+  
+
+  <p class="text-small mb-0">Copyright &copy; 2025 Ribose. PostScript is a trademark of Adobe. Distributed under the <a href="https://github.com/claricle/postscript-guide/blob/main/LICENSE">MIT License</a>.</p>
+
+  <div class="d-md-none mt-4 fs-2">
+    
+    
+      This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+    
+  </div>
+</footer>
+
+      </div>
+    </div>
+    
+      
+<button id="search-button" class="search-button btn-reset" aria-label="Focus on search">
+  <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+</button>
+
+
+<div class="search-overlay"></div>
+
+    
+  </div>
+
+  
+</body>
+</html>
+

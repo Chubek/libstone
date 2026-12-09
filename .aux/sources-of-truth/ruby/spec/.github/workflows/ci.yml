@@ -1,0 +1,81 @@
+name: CI
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+
+jobs:
+  specs:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ ubuntu, macos, windows ]
+        ruby: [ 3.3.13, 3.4.12, 4.0.9 ]
+        mspecopt: [""]
+        rubyopt: [""]
+        locale: [""]
+        include:
+          - { os: ubuntu, ruby: 4.0.9, locale: "LC_ALL=C" }
+          - { os: ubuntu, ruby: 4.0.9, mspecopt: "--repeat 2" }
+          - { os: ubuntu, ruby: 4.0.9, rubyopt: "--enable-frozen-string-literal" }
+          - { os: ubuntu, ruby: 4.0.9, rubyopt: "--parser=parse.y" }
+
+    runs-on: ${{ matrix.os }}-latest
+    env:
+      CHECK_LEAKS: true
+      MSPEC_FATAL_DEPRECATION: true
+    steps:
+    - name: git config autocrlf
+      run: git config --global core.autocrlf false
+      if: matrix.os == 'windows'
+
+    - uses: actions/checkout@v6
+    - uses: ruby/setup-ruby@v1
+      with:
+        ruby-version: ${{ matrix.ruby }}
+        bundler: none
+    - name: Clone MSpec
+      run: git clone https://github.com/ruby/mspec.git ../mspec
+
+    - name: Run specs (Linux)
+      if: matrix.os == 'ubuntu'
+      env:
+        RUBYOPT: "${{ matrix.rubyopt }}"
+      run: ${{ matrix.locale }} ../mspec/bin/mspec -j --timeout 30 ${{ matrix.mspecopt }}
+
+    - name: Run specs (macOS)
+      if: matrix.os == 'macos'
+      # Use a larger timeout on macOS since it seems to have less reliable performance
+      run: ../mspec/bin/mspec -j --timeout 90 ${{ matrix.mspecopt }}
+
+    - name: Run specs (Windows)
+      if: matrix.os == 'windows'
+      run: |
+        # Actions uses UTF8 but most Windows systems don't.
+        # Use non-UTF8 to make sure specs pass with non-UTF8 too.
+        [Console]::OutputEncoding = [System.Text.Encoding]::GetEncoding("IBM437")
+        [Console]::InputEncoding  = [System.Text.Encoding]::GetEncoding("IBM437")
+        ../mspec/bin/mspec -j ${{ matrix.mspecopt }}
+
+    - name: Run C-API specs as C++
+      if: matrix.os != 'windows'
+      env:
+        SPEC_CAPI_CXX: true
+      run: ../mspec/bin/mspec :capi ${{ matrix.mspecopt }}
+
+    - name: Run require_relative checker
+      if: matrix.os == 'ubuntu'
+      run: ../mspec/tool/check_require_spec_helper.rb
+
+  rubocop:
+    name: RuboCop
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v6
+    - uses: ruby/setup-ruby@v1
+      with:
+        ruby-version: '4.0'
+    - run: bin/rubocop

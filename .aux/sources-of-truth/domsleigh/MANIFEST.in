@@ -1,0 +1,4 @@
+include CMakeLists.txt
+include include/domsleigh.h
+recursive-include bank *.cspec *.ldefs *.pspec *.sinc *.slaspec
+recursive-include extra/sleigh-grammar *.g

@@ -1,0 +1,1126 @@
+
+
+<!DOCTYPE html>
+
+<html lang="en-US">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=Edge">
+
+  <link rel="stylesheet" href="../../../assets/css/just-the-docs-default.css">
+
+  <link rel="stylesheet" href="../../../assets/css/just-the-docs-head-nav.css" id="jtd-head-nav-stylesheet">
+
+  <style id="jtd-nav-activation">
+  
+
+    .site-nav > ul.nav-list:first-child > li > a,
+    .site-nav > ul.nav-list:first-child > li > ul > li > a,
+    
+    .site-nav > ul.nav-list:first-child > li > ul > li > ul > li:not(:nth-child(119)) > a,
+    .site-nav > ul.nav-list:first-child > li > ul > li > ul > li > ul > li a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:not(:first-child) a,
+    .site-nav li.external a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:first-child > li:nth-child(6) > ul > li:nth-child(12) > ul > li:nth-child(119) > a {
+      font-weight: 600;
+      text-decoration: none;
+    }.site-nav > ul.nav-list:first-child > li:nth-child(6) > button svg,
+    .site-nav > ul.nav-list:first-child > li:nth-child(6) > ul > li:nth-child(12) > button svg,
+    .site-nav > ul.nav-list:first-child > li:nth-child(6) > ul > li:nth-child(12) > ul > li:nth-child(119) > button svg {
+      transform: rotate(-90deg);
+    }.site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(6) > ul.nav-list,
+    .site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(6) > ul.nav-list > li.nav-list-item:nth-child(12) > ul.nav-list,
+    .site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(6) > ul.nav-list > li.nav-list-item:nth-child(12) > ul.nav-list > li.nav-list-item:nth-child(119) > ul.nav-list {
+      display: block;
+    }
+  </style>
+
+  
+
+  
+    <script src="../../../assets/js/vendor/lunr.min.js"></script>
+  
+
+  <script src="../../../assets/js/just-the-docs.js"></script>
+
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  
+
+
+
+  <!-- Begin Jekyll SEO tag v2.9.1 -->
+<title>counttomark | Claricle PostScript Language Guide</title>
+<meta name="generator" content="Jekyll v4.4.1" />
+<meta property="og:title" content="counttomark" />
+<meta property="og:locale" content="en_US" />
+<meta name="description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<meta name="twitter:description" property="og:description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<link rel="canonical" href="index.html" />
+<meta property="og:url" content="https://www.claricle.org/postscript-guide/commands/references/counttomark/" />
+<meta property="og:site_name" content="Claricle PostScript Language Guide" />
+<meta property="og:type" content="website" />
+<meta name="twitter:card" content="summary" />
+<meta name="twitter:title" content="counttomark" />
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebPage","description":"Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples","headline":"counttomark","publisher":{"@type":"Organization","logo":{"@type":"ImageObject","url":"https://www.claricle.org/postscript-guide/assets/images/logo.svg"}},"url":"https://www.claricle.org/postscript-guide/commands/references/counttomark/"}</script>
+<!-- End Jekyll SEO tag -->
+
+
+  <!-- Favicon links for better browser support -->
+<link rel="icon" type="image/png" sizes="32x32" href="../../../assets/images/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="../../../assets/images/favicon-16x16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="../../../assets/images/apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="../../../assets/images/logo.svg">
+
+</head>
+
+<body>
+  <a class="skip-to-main" href="index.html#main-content">Skip to main content</a>
+  <svg xmlns="http://www.w3.org/2000/svg" class="d-none">
+  <symbol id="svg-link" viewBox="0 0 24 24">
+  <title>Link</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-link">
+    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+  </svg>
+</symbol>
+
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+  <title>Menu</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-menu">
+    <line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line>
+  </svg>
+</symbol>
+
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+  <title>Expand</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-chevron-right">
+    <polyline points="9 18 15 12 9 6"></polyline>
+  </svg>
+</symbol>
+
+  <!-- Feather. MIT License: https://github.com/feathericons/feather/blob/master/LICENSE -->
+<symbol id="svg-external-link" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-external-link">
+  <title id="svg-external-link-title">(external link)</title>
+  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line>
+</symbol>
+
+  
+    <symbol id="svg-doc" viewBox="0 0 24 24">
+  <title>Document</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-file">
+    <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline>
+  </svg>
+</symbol>
+
+    <symbol id="svg-search" viewBox="0 0 24 24">
+  <title>Search</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-search">
+    <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+  </svg>
+</symbol>
+
+  
+  
+    <!-- Bootstrap Icons. MIT License: https://github.com/twbs/icons/blob/main/LICENSE.md -->
+<symbol id="svg-copy" viewBox="0 0 16 16">
+  <title>Copy</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard" viewBox="0 0 16 16">
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1h1a1 1 0 0 1 1 1V14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1h1v-1z"/>
+    <path d="M9.5 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3zm-3-1A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3z"/>
+  </svg>
+</symbol>
+<symbol id="svg-copied" viewBox="0 0 16 16">
+  <title>Copied</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard-check-fill" viewBox="0 0 16 16">
+    <path d="M6.5 0A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3Zm3 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3Z"/>
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1A2.5 2.5 0 0 1 9.5 5h-3A2.5 2.5 0 0 1 4 2.5v-1Zm6.854 7.354-3 3a.5.5 0 0 1-.708 0l-1.5-1.5a.5.5 0 0 1 .708-.708L7.5 10.793l2.646-2.647a.5.5 0 0 1 .708.708Z"/>
+  </svg>
+</symbol>
+
+  
+</svg>
+
+  
+    <header class="side-bar">
+  <div class="site-header">
+    <a href="../../../index.html" class="site-title lh-tight">
+  <div class="site-logo" role="img" aria-label="Claricle PostScript Language Guide"></div>
+
+</a>
+    <button id="menu-button" class="site-button btn-reset" aria-label="Menu" aria-expanded="false">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-menu"></use></svg>
+    </button>
+  </div>
+
+  <nav aria-label="Main" id="site-nav" class="site-nav">
+  
+  
+    <ul class="nav-list"><li class="nav-list-item"><a href="../../../index.html" class="nav-list-link">Home</a></li><li class="nav-list-item"><a href="../../../introduction/index.html" class="nav-list-link">Introduction</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Language Syntax submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../syntax/index.html" class="nav-list-link">Language Syntax</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../syntax/objects/index.html" class="nav-list-link">Objects</a></li><li class="nav-list-item"><a href="../../../syntax/tokens/index.html" class="nav-list-link">Tokens</a></li><li class="nav-list-item"><a href="../../../syntax/operators/index.html" class="nav-list-link">Operators</a></li><li class="nav-list-item"><a href="../../../syntax/procedures/index.html" class="nav-list-link">Procedures</a></li><li class="nav-list-item"><a href="../../../syntax/arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../../../syntax/dictionaries/index.html" class="nav-list-link">Dictionaries</a></li><li class="nav-list-item"><a href="../../../syntax/strings/index.html" class="nav-list-link">Strings</a></li><li class="nav-list-item"><a href="../../../syntax/data-types/index.html" class="nav-list-link">Data Types</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="PostScript Levels submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../levels/index.html" class="nav-list-link">PostScript Levels</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../levels/level-1/index.html" class="nav-list-link">PostScript Level 1</a></li><li class="nav-list-item"><a href="../../../levels/level-2/index.html" class="nav-list-link">PostScript Level 2</a></li><li class="nav-list-item"><a href="../../../levels/level-3/index.html" class="nav-list-link">PostScript Level 3</a></li><li class="nav-list-item"><a href="../../../levels/comparison/index.html" class="nav-list-link">Version Comparison</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Usage Guides submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../usage/index.html" class="nav-list-link">Usage Guides</a><ul class="nav-list"><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Basic Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../usage/basic/index.html" class="nav-list-link">Basic Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../usage/basic/stack-operations/index.html" class="nav-list-link">Stack Operations</a></li><li class="nav-list-item"><a href="../../../usage/basic/coordinate-systems/index.html" class="nav-list-link">Coordinate Systems</a></li><li class="nav-list-item"><a href="../../../usage/basic/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../../usage/basic/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../../usage/basic/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../../usage/basic/arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../../../usage/basic/composite-objects/index.html" class="nav-list-link">Composite Objects</a></li><li class="nav-list-item"><a href="../../../usage/basic/procedures/index.html" class="nav-list-link">Procedures</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Advanced Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../usage/advanced/index.html" class="nav-list-link">Advanced Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../usage/advanced/fonts-text/index.html" class="nav-list-link">Fonts and Text</a></li><li class="nav-list-item"><a href="../../../usage/advanced/color-spaces/index.html" class="nav-list-link">Color Spaces</a></li><li class="nav-list-item"><a href="../../../usage/advanced/patterns/index.html" class="nav-list-link">Patterns</a></li><li class="nav-list-item"><a href="../../../usage/advanced/forms/index.html" class="nav-list-link">Forms</a></li><li class="nav-list-item"><a href="../../../usage/advanced/images/index.html" class="nav-list-link">Images</a></li><li class="nav-list-item"><a href="../../../usage/advanced/device-control/index.html" class="nav-list-link">Device Control</a></li><li class="nav-list-item"><a href="../../../usage/advanced/file-operations/index.html" class="nav-list-link">File Operations</a></li><li class="nav-list-item"><a href="../../../usage/advanced/error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../../../usage/advanced/resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><a href="../../../usage/debugging/index.html" class="nav-list-link">Debugging</a></li><li class="nav-list-item"><a href="../../../usage/error-handling/index.html" class="nav-list-link">Error Handling</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Commands submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../index.html" class="nav-list-link">Commands</a><ul class="nav-list"><li class="nav-list-item"><a href="../../stack-manipulation/index.html" class="nav-list-link">Stack Manipulation</a></li><li class="nav-list-item"><a href="../../arithmetic-math/index.html" class="nav-list-link">Arithmetic and Math</a></li><li class="nav-list-item"><a href="../../array-string/index.html" class="nav-list-link">Array and String Operations</a></li><li class="nav-list-item"><a href="../../dictionary/index.html" class="nav-list-link">Dictionary Operations</a></li><li class="nav-list-item"><a href="../../relational-boolean/index.html" class="nav-list-link">Relational and Boolean</a></li><li class="nav-list-item"><a href="../../control-flow/index.html" class="nav-list-link">Control Flow</a></li><li class="nav-list-item"><a href="../../vm/index.html" class="nav-list-link">Virtual Memory</a></li><li class="nav-list-item"><a href="../../graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../font-text/index.html" class="nav-list-link">Font and Text</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Command Reference submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../index.html" class="nav-list-link">Command Reference</a><ul class="nav-list"><li class="nav-list-item"><a href="../add/index.html" class="nav-list-link">add</a></li><li class="nav-list-item"><a href="../array/index.html" class="nav-list-link">array</a></li><li class="nav-list-item"><a href="../dict/index.html" class="nav-list-link">dict</a></li><li class="nav-list-item"><a href="../eq/index.html" class="nav-list-link">eq</a></li><li class="nav-list-item"><a href="../fill/index.html" class="nav-list-link">fill</a></li><li class="nav-list-item"><a href="../findfont/index.html" class="nav-list-link">findfont</a></li><li class="nav-list-item"><a href="../gsave/index.html" class="nav-list-link">gsave</a></li><li class="nav-list-item"><a href="../if/index.html" class="nav-list-link">if</a></li><li class="nav-list-item"><a href="../moveto/index.html" class="nav-list-link">moveto</a></li><li class="nav-list-item"><a href="../pop/index.html" class="nav-list-link">pop</a></li><li class="nav-list-item"><a href="../showpage/index.html" class="nav-list-link">showpage</a></li><li class="nav-list-item"><a href="../translate/index.html" class="nav-list-link">translate</a></li><li class="nav-list-item"><a href="../begin/index.html" class="nav-list-link">begin</a></li><li class="nav-list-item"><a href="../brackets/index.html" class="nav-list-link">`[` ... `]` (Array Brackets)</a></li><li class="nav-list-item"><a href="../copypage/index.html" class="nav-list-link">copypage</a></li><li class="nav-list-item"><a href="../eofill/index.html" class="nav-list-link">eofill</a></li><li class="nav-list-item"><a href="../exch/index.html" class="nav-list-link">exch</a></li><li class="nav-list-item"><a href="../grestore/index.html" class="nav-list-link">grestore</a></li><li class="nav-list-item"><a href="../ifelse/index.html" class="nav-list-link">ifelse</a></li><li class="nav-list-item"><a href="../ne/index.html" class="nav-list-link">ne</a></li><li class="nav-list-item"><a href="../rmoveto/index.html" class="nav-list-link">rmoveto</a></li><li class="nav-list-item"><a href="../scale/index.html" class="nav-list-link">scale</a></li><li class="nav-list-item"><a href="../scalefont/index.html" class="nav-list-link">scalefont</a></li><li class="nav-list-item"><a href="../sethsbcolor/index.html" class="nav-list-link">sethsbcolor</a></li><li class="nav-list-item"><a href="../sub/index.html" class="nav-list-link">sub</a></li><li class="nav-list-item"><a href="../dup/index.html" class="nav-list-link">dup</a></li><li class="nav-list-item"><a href="../end/index.html" class="nav-list-link">end</a></li><li class="nav-list-item"><a href="../for/index.html" class="nav-list-link">for</a></li><li class="nav-list-item"><a href="../ge/index.html" class="nav-list-link">ge</a></li><li class="nav-list-item"><a href="../lineto/index.html" class="nav-list-link">lineto</a></li><li class="nav-list-item"><a href="../makefont/index.html" class="nav-list-link">makefont</a></li><li class="nav-list-item"><a href="../mul/index.html" class="nav-list-link">mul</a></li><li class="nav-list-item"><a href="../nulldevice/index.html" class="nav-list-link">nulldevice</a></li><li class="nav-list-item"><a href="../rotate/index.html" class="nav-list-link">rotate</a></li><li class="nav-list-item"><a href="../setgray/index.html" class="nav-list-link">setgray</a></li><li class="nav-list-item"><a href="../ufill/index.html" class="nav-list-link">ufill</a></li><li class="nav-list-item"><a href="../aload/index.html" class="nav-list-link">aload</a></li><li class="nav-list-item"><a href="../concat/index.html" class="nav-list-link">concat</a></li><li class="nav-list-item"><a href="../copy/index.html" class="nav-list-link">copy</a></li><li class="nav-list-item"><a href="../def/index.html" class="nav-list-link">def</a></li><li class="nav-list-item"><a href="../div/index.html" class="nav-list-link">div</a></li><li class="nav-list-item"><a href="../gt/index.html" class="nav-list-link">gt</a></li><li class="nav-list-item"><a href="../repeat/index.html" class="nav-list-link">repeat</a></li><li class="nav-list-item"><a href="../rlineto/index.html" class="nav-list-link">rlineto</a></li><li class="nav-list-item"><a href="../setfont/index.html" class="nav-list-link">setfont</a></li><li class="nav-list-item"><a href="../setlinewidth/index.html" class="nav-list-link">setlinewidth</a></li><li class="nav-list-item"><a href="../ueofill/index.html" class="nav-list-link">ueofill</a></li><li class="nav-list-item"><a href="../astore/index.html" class="nav-list-link">astore</a></li><li class="nav-list-item"><a href="../currentfont/index.html" class="nav-list-link">currentfont</a></li><li class="nav-list-item"><a href="../curveto/index.html" class="nav-list-link">curveto</a></li><li class="nav-list-item"><a href="../idiv/index.html" class="nav-list-link">idiv</a></li><li class="nav-list-item"><a href="../le/index.html" class="nav-list-link">le</a></li><li class="nav-list-item"><a href="../load/index.html" class="nav-list-link">load</a></li><li class="nav-list-item"><a href="../loop/index.html" class="nav-list-link">loop</a></li><li class="nav-list-item"><a href="../matrix/index.html" class="nav-list-link">matrix</a></li><li class="nav-list-item"><a href="../psindex/index.html" class="nav-list-link">index</a></li><li class="nav-list-item"><a href="../setrgbcolor/index.html" class="nav-list-link">setrgbcolor</a></li><li class="nav-list-item"><a href="../stroke/index.html" class="nav-list-link">stroke</a></li><li class="nav-list-item"><a href="../definefont/index.html" class="nav-list-link">definefont</a></li><li class="nav-list-item"><a href="../exit/index.html" class="nav-list-link">exit</a></li><li class="nav-list-item"><a href="../get/index.html" class="nav-list-link">get</a></li><li class="nav-list-item"><a href="../identmatrix/index.html" class="nav-list-link">identmatrix</a></li><li class="nav-list-item"><a href="../lt/index.html" class="nav-list-link">lt</a></li><li class="nav-list-item"><a href="../mod/index.html" class="nav-list-link">mod</a></li><li class="nav-list-item"><a href="../rcurveto/index.html" class="nav-list-link">rcurveto</a></li><li class="nav-list-item"><a href="../roll/index.html" class="nav-list-link">roll</a></li><li class="nav-list-item"><a href="../setlinecap/index.html" class="nav-list-link">setlinecap</a></li><li class="nav-list-item"><a href="../store/index.html" class="nav-list-link">store</a></li><li class="nav-list-item"><a href="../strokepath/index.html" class="nav-list-link">strokepath</a></li><li class="nav-list-item"><a href="../abs/index.html" class="nav-list-link">abs</a></li><li class="nav-list-item"><a href="../and/index.html" class="nav-list-link">and</a></li><li class="nav-list-item"><a href="../arc/index.html" class="nav-list-link">arc</a></li><li class="nav-list-item"><a href="../count/index.html" class="nav-list-link">count</a></li><li class="nav-list-item"><a href="../defaultmatrix/index.html" class="nav-list-link">defaultmatrix</a></li><li class="nav-list-item"><a href="../known/index.html" class="nav-list-link">known</a></li><li class="nav-list-item"><a href="../put/index.html" class="nav-list-link">put</a></li><li class="nav-list-item"><a href="../setlinejoin/index.html" class="nav-list-link">setlinejoin</a></li><li class="nav-list-item"><a href="../stop/index.html" class="nav-list-link">stop</a></li><li class="nav-list-item"><a href="../undefinefont/index.html" class="nav-list-link">undefinefont</a></li><li class="nav-list-item"><a href="../ustroke/index.html" class="nav-list-link">ustroke</a></li><li class="nav-list-item"><a href="../arcn/index.html" class="nav-list-link">arcn</a></li><li class="nav-list-item"><a href="../clear/index.html" class="nav-list-link">clear</a></li><li class="nav-list-item"><a href="../currentmatrix/index.html" class="nav-list-link">currentmatrix</a></li><li class="nav-list-item"><a href="../length/index.html" class="nav-list-link">length</a></li><li class="nav-list-item"><a href="../neg/index.html" class="nav-list-link">neg</a></li><li class="nav-list-item"><a href="../or/index.html" class="nav-list-link">or</a></li><li class="nav-list-item"><a href="../setcmykcolor/index.html" class="nav-list-link">setcmykcolor</a></li><li class="nav-list-item"><a href="../show/index.html" class="nav-list-link">show</a></li><li class="nav-list-item"><a href="../stopped/index.html" class="nav-list-link">stopped</a></li><li class="nav-list-item"><a href="../ustrokepath/index.html" class="nav-list-link">ustrokepath</a></li><li class="nav-list-item"><a href="../where/index.html" class="nav-list-link">where</a></li><li class="nav-list-item"><a href="../arct/index.html" class="nav-list-link">arct</a></li><li class="nav-list-item"><a href="../ashow/index.html" class="nav-list-link">ashow</a></li><li class="nav-list-item"><a href="../ceiling/index.html" class="nav-list-link">ceiling</a></li><li class="nav-list-item"><a href="../clip/index.html" class="nav-list-link">clip</a></li><li class="nav-list-item"><a href="../getinterval/index.html" class="nav-list-link">getinterval</a></li><li class="nav-list-item"><a href="../grestoreall/index.html" class="nav-list-link">grestoreall</a></li><li class="nav-list-item"><a href="../mark/index.html" class="nav-list-link">mark</a></li><li class="nav-list-item"><a href="../quit/index.html" class="nav-list-link">quit</a></li><li class="nav-list-item"><a href="../setmatrix/index.html" class="nav-list-link">setmatrix</a></li><li class="nav-list-item"><a href="../undef/index.html" class="nav-list-link">undef</a></li><li class="nav-list-item"><a href="../xor/index.html" class="nav-list-link">xor</a></li><li class="nav-list-item"><a href="../arcto/index.html" class="nav-list-link">arcto</a></li><li class="nav-list-item"><a href="../cleartomark/index.html" class="nav-list-link">cleartomark</a></li><li class="nav-list-item"><a href="../currentdict/index.html" class="nav-list-link">currentdict</a></li><li class="nav-list-item"><a href="../eoclip/index.html" class="nav-list-link">eoclip</a></li><li class="nav-list-item"><a href="../exec/index.html" class="nav-list-link">exec</a></li><li class="nav-list-item"><a href="../floor/index.html" class="nav-list-link">floor</a></li><li class="nav-list-item"><a href="../gstate/index.html" class="nav-list-link">gstate</a></li><li class="nav-list-item"><a href="../initmatrix/index.html" class="nav-list-link">initmatrix</a></li><li class="nav-list-item"><a href="../not/index.html" class="nav-list-link">not</a></li><li class="nav-list-item"><a href="../putinterval/index.html" class="nav-list-link">putinterval</a></li><li class="nav-list-item"><a href="../widthshow/index.html" class="nav-list-link">widthshow</a></li><li class="nav-list-item"><a href="../awidthshow/index.html" class="nav-list-link">awidthshow</a></li><li class="nav-list-item"><a href="../clippath/index.html" class="nav-list-link">clippath</a></li><li class="nav-list-item"><a href="../closepath/index.html" class="nav-list-link">closepath</a></li><li class="nav-list-item"><a href="../concatmatrix/index.html" class="nav-list-link">concatmatrix</a></li><li class="nav-list-item"><a href="../countdictstack/index.html" class="nav-list-link">countdictstack</a></li><li class="nav-list-item"><a href="index.html" class="nav-list-link">counttomark</a></li><li class="nav-list-item"><a href="../forall/index.html" class="nav-list-link">forall</a></li><li class="nav-list-item"><a href="../round/index.html" class="nav-list-link">round</a></li><li class="nav-list-item"><a href="../setgstate/index.html" class="nav-list-link">setgstate</a></li><li class="nav-list-item"><a href="../true/index.html" class="nav-list-link">true</a></li><li class="nav-list-item"><a href="../currentgstate/index.html" class="nav-list-link">currentgstate</a></li><li class="nav-list-item"><a href="../dictstack/index.html" class="nav-list-link">dictstack</a></li><li class="nav-list-item"><a href="../false/index.html" class="nav-list-link">false</a></li><li class="nav-list-item"><a href="../invertmatrix/index.html" class="nav-list-link">invertmatrix</a></li><li class="nav-list-item"><a href="../kshow/index.html" class="nav-list-link">kshow</a></li><li class="nav-list-item"><a href="../newpath/index.html" class="nav-list-link">newpath</a></li><li class="nav-list-item"><a href="../packedarray/index.html" class="nav-list-link">packedarray</a></li><li class="nav-list-item"><a href="../rectfill/index.html" class="nav-list-link">rectfill</a></li><li class="nav-list-item"><a href="../truncate/index.html" class="nav-list-link">truncate</a></li><li class="nav-list-item"><a href="../cshow/index.html" class="nav-list-link">cshow</a></li><li class="nav-list-item"><a href="../currentpoint/index.html" class="nav-list-link">currentpoint</a></li><li class="nav-list-item"><a href="../maxlength/index.html" class="nav-list-link">maxlength</a></li><li class="nav-list-item"><a href="../rectstroke/index.html" class="nav-list-link">rectstroke</a></li><li class="nav-list-item"><a href="../setdash/index.html" class="nav-list-link">setdash</a></li><li class="nav-list-item"><a href="../sqrt/index.html" class="nav-list-link">sqrt</a></li><li class="nav-list-item"><a href="../string/index.html" class="nav-list-link">string</a></li><li class="nav-list-item"><a href="../transform/index.html" class="nav-list-link">transform</a></li><li class="nav-list-item"><a href="../anchorsearch/index.html" class="nav-list-link">anchorsearch</a></li><li class="nav-list-item"><a href="../currentdash/index.html" class="nav-list-link">currentdash</a></li><li class="nav-list-item"><a href="../exp/index.html" class="nav-list-link">exp</a></li><li class="nav-list-item"><a href="../itransform/index.html" class="nav-list-link">itransform</a></li><li class="nav-list-item"><a href="../rectclip/index.html" class="nav-list-link">rectclip</a></li><li class="nav-list-item"><a href="../stringwidth/index.html" class="nav-list-link">stringwidth</a></li><li class="nav-list-item"><a href="../xyshow/index.html" class="nav-list-link">xyshow</a></li><li class="nav-list-item"><a href="../charpath/index.html" class="nav-list-link">charpath</a></li><li class="nav-list-item"><a href="../dtransform/index.html" class="nav-list-link">dtransform</a></li><li class="nav-list-item"><a href="../ln/index.html" class="nav-list-link">ln</a></li><li class="nav-list-item"><a href="../search/index.html" class="nav-list-link">search</a></li><li class="nav-list-item"><a href="../setmiterlimit/index.html" class="nav-list-link">setmiterlimit</a></li><li class="nav-list-item"><a href="../currentlinewidth/index.html" class="nav-list-link">currentlinewidth</a></li><li class="nav-list-item"><a href="../idtransform/index.html" class="nav-list-link">idtransform</a></li><li class="nav-list-item"><a href="../log/index.html" class="nav-list-link">log</a></li><li class="nav-list-item"><a href="../token/index.html" class="nav-list-link">token</a></li><li class="nav-list-item"><a href="../currentlinecap/index.html" class="nav-list-link">currentlinecap</a></li><li class="nav-list-item"><a href="../cvs/index.html" class="nav-list-link">cvs</a></li><li class="nav-list-item"><a href="../sin/index.html" class="nav-list-link">sin</a></li><li class="nav-list-item"><a href="../cos/index.html" class="nav-list-link">cos</a></li><li class="nav-list-item"><a href="../currentlinejoin/index.html" class="nav-list-link">currentlinejoin</a></li><li class="nav-list-item"><a href="../cvn/index.html" class="nav-list-link">cvn</a></li><li class="nav-list-item"><a href="../atan/index.html" class="nav-list-link">atan</a></li><li class="nav-list-item"><a href="../currentmiterlimit/index.html" class="nav-list-link">currentmiterlimit</a></li><li class="nav-list-item"><a href="../cvi/index.html" class="nav-list-link">cvi</a></li><li class="nav-list-item"><a href="../bitshift/index.html" class="nav-list-link">bitshift</a></li><li class="nav-list-item"><a href="../currentgray/index.html" class="nav-list-link">currentgray</a></li><li class="nav-list-item"><a href="../cvr/index.html" class="nav-list-link">cvr</a></li><li class="nav-list-item"><a href="../currentrgbcolor/index.html" class="nav-list-link">currentrgbcolor</a></li><li class="nav-list-item"><a href="../cvlit/index.html" class="nav-list-link">cvlit</a></li><li class="nav-list-item"><a href="../rand/index.html" class="nav-list-link">rand</a></li><li class="nav-list-item"><a href="../currentcmykcolor/index.html" class="nav-list-link">currentcmykcolor</a></li><li class="nav-list-item"><a href="../cvx/index.html" class="nav-list-link">cvx</a></li><li class="nav-list-item"><a href="../srand/index.html" class="nav-list-link">srand</a></li><li class="nav-list-item"><a href="../currenthsbcolor/index.html" class="nav-list-link">currenthsbcolor</a></li><li class="nav-list-item"><a href="../rrand/index.html" class="nav-list-link">rrand</a></li><li class="nav-list-item"><a href="../type/index.html" class="nav-list-link">type</a></li><li class="nav-list-item"><a href="../xcheck/index.html" class="nav-list-link">xcheck</a></li><li class="nav-list-item"><a href="../rcheck/index.html" class="nav-list-link">rcheck</a></li><li class="nav-list-item"><a href="../wcheck/index.html" class="nav-list-link">wcheck</a></li><li class="nav-list-item"><a href="../currentglobal/index.html" class="nav-list-link">currentglobal</a></li><li class="nav-list-item"><a href="../currentpagedevice/index.html" class="nav-list-link">currentpagedevice</a></li><li class="nav-list-item"><a href="../filter/index.html" class="nav-list-link">filter</a></li><li class="nav-list-item"><a href="../makepattern/index.html" class="nav-list-link">makepattern</a></li><li class="nav-list-item"><a href="../setblackgeneration/index.html" class="nav-list-link">setblackgeneration</a></li><li class="nav-list-item"><a href="../setcolor/index.html" class="nav-list-link">setcolor</a></li><li class="nav-list-item"><a href="../setcolorspace/index.html" class="nav-list-link">setcolorspace</a></li><li class="nav-list-item"><a href="../setglobal/index.html" class="nav-list-link">setglobal</a></li><li class="nav-list-item"><a href="../sethalftone/index.html" class="nav-list-link">sethalftone</a></li><li class="nav-list-item"><a href="../setpacking/index.html" class="nav-list-link">setpacking</a></li><li class="nav-list-item"><a href="../setpagedevice/index.html" class="nav-list-link">setpagedevice</a></li><li class="nav-list-item"><a href="../setpattern/index.html" class="nav-list-link">setpattern</a></li><li class="nav-list-item"><a href="../setsmoothness/index.html" class="nav-list-link">setsmoothness</a></li><li class="nav-list-item"><a href="../setundercolorremoval/index.html" class="nav-list-link">setundercolorremoval</a></li><li class="nav-list-item"><a href="../shfill/index.html" class="nav-list-link">shfill</a></li></ul></li><li class="nav-list-item"><a href="../../color/index.html" class="nav-list-link">Color</a></li><li class="nav-list-item"><a href="../../transformations/index.html" class="nav-list-link">Coordinate Transformations</a></li><li class="nav-list-item"><a href="../../device-output/index.html" class="nav-list-link">Device Output</a></li><li class="nav-list-item"><a href="../../error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../../file-io/index.html" class="nav-list-link">File Io</a></li><li class="nav-list-item"><a href="../../image/index.html" class="nav-list-link">Image</a></li><li class="nav-list-item"><a href="../../resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Practical Examples submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../../examples/index.html" class="nav-list-link">Practical Examples</a><ul class="nav-list"><li class="nav-list-item"><a href="../../../examples/hello-world/index.html" class="nav-list-link">Hello World</a></li><li class="nav-list-item"><a href="../../../examples/drawing-shapes/index.html" class="nav-list-link">Drawing Shapes</a></li><li class="nav-list-item"><a href="../../../examples/text-layout/index.html" class="nav-list-link">Text Layout</a></li><li class="nav-list-item"><a href="../../../examples/color-gradients/index.html" class="nav-list-link">Color Gradients</a></li><li class="nav-list-item"><a href="../../../examples/image-manipulation/index.html" class="nav-list-link">Image Manipulation</a></li><li class="nav-list-item"><a href="../../../examples/pdf-generation/index.html" class="nav-list-link">PDF Generation</a></li></ul></li><li class="nav-list-item"><a href="../../../glossary/index.html" class="nav-list-link">Glossary</a></li></ul>
+  
+</nav>
+
+
+<div class="d-md-block d-none site-footer">
+  
+  
+    This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+  
+  </div>
+</header>
+
+  
+  <div class="main" id="top">
+    <div id="main-header" class="main-header">
+  
+    
+
+<div class="search" role="search">
+  <div class="search-input-wrap">
+    <input type="text" id="search-input" class="search-input" tabindex="0" placeholder="Search Claricle PostScript Language Guide" autocomplete="off">
+    <label for="search-input" class="search-label">
+      <span class="sr-only">Search Claricle PostScript Language Guide</span>
+      <svg viewBox="0 0 24 24" class="search-icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+    </label>
+  </div>
+  <div id="search-results" class="search-results"></div>
+</div>
+
+  
+  
+  
+    <nav aria-label="Auxiliary" class="aux-nav">
+  <ul class="aux-nav-list">
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Source
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide/issues" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Report Issues
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://www.adobe.com/jp/print/postscript/pdfs/PLRM.pdf" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Adobe PostScript Language Reference Manual
+        </a>
+      </li>
+    
+  </ul>
+</nav>
+
+  
+</div>
+
+    <div class="main-content-wrap">
+      <nav aria-label="Breadcrumb" class="breadcrumb-nav">
+  <ol class="breadcrumb-nav-list">
+    <li class="breadcrumb-nav-list-item"><a href="../../index.html">Commands</a></li>
+    <li class="breadcrumb-nav-list-item"><a href="../index.html">Command Reference</a></li>
+    <li class="breadcrumb-nav-list-item"><span>counttomark</span></li>
+  </ol>
+</nav>
+
+
+      <div id="main-content" class="main-content">
+        <main>
+          
+            <div id="toc" class="toc">
+<div id="toctitle">Table of Contents</div>
+<ul class="sectlevel1">
+<li><a href="index.html#description">1. Description</a></li>
+<li><a href="index.html#syntax">2. Syntax</a>
+<ul class="sectlevel2">
+<li><a href="index.html#stack-effect">2.1. Stack Effect</a></li>
+</ul>
+</li>
+<li><a href="index.html#parameters">3. Parameters</a></li>
+<li><a href="index.html#return-values">4. Return Values</a></li>
+<li><a href="index.html#examples">5. Examples</a>
+<ul class="sectlevel2">
+<li><a href="index.html#basic-usage">5.1. Basic Usage</a></li>
+<li><a href="index.html#variable-argument-functions">5.2. Variable Argument Functions</a></li>
+<li><a href="index.html#processing-variable-arguments">5.3. Processing Variable Arguments</a></li>
+<li><a href="index.html#array-construction-from-mark">5.4. Array Construction from Mark</a></li>
+</ul>
+</li>
+<li><a href="index.html#advanced-examples">6. Advanced Examples</a>
+<ul class="sectlevel2">
+<li><a href="index.html#collecting-elements-conditionally">6.1. Collecting Elements Conditionally</a></li>
+<li><a href="index.html#building-nested-structures">6.2. Building Nested Structures</a></li>
+<li><a href="index.html#safe-argument-processing">6.3. Safe Argument Processing</a></li>
+<li><a href="index.html#variable-length-dictionary-builder">6.4. Variable-Length Dictionary Builder</a></li>
+</ul>
+</li>
+<li><a href="index.html#edge-cases-and-common-pitfalls">7. Edge Cases and Common Pitfalls</a>
+<ul class="sectlevel2">
+<li><a href="index.html#no-mark-on-stack">7.1. No Mark on Stack</a></li>
+<li><a href="index.html#only-counts-to-first-mark">7.2. Only Counts to First Mark</a></li>
+<li><a href="index.html#count-adds-to-stack">7.3. Count Adds to Stack</a></li>
+<li><a href="index.html#empty-marked-segment">7.4. Empty Marked Segment</a></li>
+</ul>
+</li>
+<li><a href="index.html#related-commands">8. Related Commands</a></li>
+<li><a href="index.html#postscript-level">9. PostScript Level</a></li>
+<li><a href="index.html#error-conditions">10. Error Conditions</a></li>
+<li><a href="index.html#performance-considerations">11. Performance Considerations</a></li>
+<li><a href="index.html#best-practices">12. Best Practices</a>
+<ul class="sectlevel2">
+<li><a href="index.html#variable-argument-pattern">12.1. Variable Argument Pattern</a></li>
+<li><a href="index.html#defensive-counting">12.2. Defensive Counting</a></li>
+<li><a href="index.html#safe-mark-handling">12.3. Safe Mark Handling</a></li>
+</ul>
+</li>
+<li><a href="index.html#see-also">13. See Also</a></li>
+</ul>
+</div>
+<div id="preamble">
+<div class="sectionbody">
+<div class="paragraph">
+<p>Counts the number of elements on the operand stack from the top down to (but not including) the topmost mark object.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="description">
+  
+  
+    <a href="index.html#description" class="anchor-heading" aria-labelledby="description"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#description"></a>1. Description
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="paragraph">
+<p>The <code>counttomark</code> operator counts how many elements are on the operand stack between the top and the nearest mark object (searching from top to bottom). The mark itself is not counted, and the stack is left unchanged except for the count value being pushed.</p>
+</div>
+<div class="paragraph">
+<p>This operator is essential for implementing variable-argument procedures where the number of arguments is not known in advance. It&#8217;s commonly used with <a href="../mark/index.html"><code>mark</code></a> to process all elements in a marked segment.</p>
+</div>
+<div class="paragraph">
+<p>This is a Level 1 operator, available in all PostScript implementations.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="syntax">
+  
+  
+    <a href="index.html#syntax" class="anchor-heading" aria-labelledby="syntax"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#syntax"></a>2. Syntax
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nf">mark</span> <span class="nf">obj1</span> <span class="nf">...</span> <span class="nf">objn</span> <span class="nf">counttomark</span> <span class="nf">mark</span> <span class="nf">obj1</span> <span class="nf">...</span> <span class="nf">objn</span> <span class="err">n</span></code></pre>
+</div>
+</div>
+<div class="sect2">
+<h3 id="stack-effect">
+  
+  
+    <a href="index.html#stack-effect" class="anchor-heading" aria-labelledby="stack-effect"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#stack-effect"></a>2.1. Stack Effect
+  
+  
+</h3>
+    
+<div class="table-wrapper"><table class="tableblock frame-all grid-all stretch">
+<caption class="title">Table 1. Before Execution</caption>
+<colgroup>
+<col style="width: 25%;">
+<col style="width: 75%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Position</th>
+<th class="tableblock halign-left valign-top">Content</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Top</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>objn</code> - Topmost object above mark</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">&#8230;&#8203;</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>obj2, obj1</code> - Intermediate objects</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Bottom (of segment)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>mark</code> - Mark object (not included in count)</p></td>
+</tr>
+</tbody>
+</table></div>
+<div class="table-wrapper"><table class="tableblock frame-all grid-all stretch">
+<caption class="title">Table 2. After Execution</caption>
+<colgroup>
+<col style="width: 25%;">
+<col style="width: 75%;">
+</colgroup>
+<thead>
+<tr>
+<th class="tableblock halign-left valign-top">Position</th>
+<th class="tableblock halign-left valign-top">Content</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Top</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>n</code> (integer) - Number of objects between top and mark</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Top-1</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>objn</code> - Original top object</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">&#8230;&#8203;</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>obj2, obj1</code> - Original intermediate objects</p></td>
+</tr>
+<tr>
+<td class="tableblock halign-left valign-top"><p class="tableblock">Bottom (of segment)</p></td>
+<td class="tableblock halign-left valign-top"><p class="tableblock"><code>mark</code> - Mark object (unchanged)</p></td>
+</tr>
+</tbody>
+</table></div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="parameters">
+  
+  
+    <a href="index.html#parameters" class="anchor-heading" aria-labelledby="parameters"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#parameters"></a>3. Parameters
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="paragraph">
+<p>Requires at least one mark object on the stack. The operator counts all objects above the topmost mark.</p>
+</div>
+<div class="dlist">
+<dl>
+<dt class="hdlist1"><code>obj1 &#8230;&#8203; objn</code></dt>
+<dd>
+<p>Any objects (of any type other than marks) between the top of the stack and the nearest mark.</p>
+</dd>
+<dt class="hdlist1"><code>mark</code></dt>
+<dd>
+<p>A mark object (type <code>marktype</code>) that delimits the counting boundary.</p>
+</dd>
+</dl>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="return-values">
+  
+  
+    <a href="index.html#return-values" class="anchor-heading" aria-labelledby="return-values"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#return-values"></a>4. Return Values
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="paragraph">
+<p>Returns a non-negative integer representing the number of objects between the top of the stack and the nearest mark (exclusive of the mark itself).</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="examples">
+  
+  
+    <a href="index.html#examples" class="anchor-heading" aria-labelledby="examples"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#examples"></a>5. Examples
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="sect2">
+<h3 id="basic-usage">
+  
+  
+    <a href="index.html#basic-usage" class="anchor-heading" aria-labelledby="basic-usage"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#basic-usage"></a>5.1. Basic Usage
+  
+  
+</h3>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Count elements after mark</span>
+<span class="nf">mark</span> <span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span> <span class="nf">counttomark</span>
+<span class="c1">% Stack: mark 1 2 3 3</span>
+
+<span class="c1">% Empty marked segment</span>
+<span class="nf">mark</span> <span class="nf">counttomark</span>
+<span class="c1">% Stack: mark 0</span>
+
+<span class="c1">% Multiple elements</span>
+<span class="mf">1</span> <span class="nf">mark</span> <span class="mf">2</span> <span class="mf">3</span> <span class="nf">counttomark</span>
+<span class="c1">% Stack: 1 mark 2 3 2</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="variable-argument-functions">
+  
+  
+    <a href="index.html#variable-argument-functions" class="anchor-heading" aria-labelledby="variable-argument-functions"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#variable-argument-functions"></a>5.2. Variable Argument Functions
+  
+  
+</h3>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Sum all arguments after mark</span>
+<span class="nv">/sumAll</span> <span class="p">{</span>           <span class="c1">% mark n1 n2 ... nk -&gt; sum</span>
+    <span class="mf">0</span>               <span class="c1">% Initialize sum</span>
+    <span class="nf">counttomark</span> <span class="p">{</span>   <span class="c1">% Loop count times</span>
+        <span class="nb">exch</span> <span class="nb">add</span>
+    <span class="p">}</span> <span class="nb">repeat</span>
+    <span class="nb">exch</span> <span class="nb">pop</span>        <span class="c1">% Remove mark</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="nf">mark</span> <span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span> <span class="mf">4</span> <span class="mf">5</span> <span class="nf">sumAll</span>   <span class="c1">% Stack: 15</span>
+<span class="nf">mark</span> <span class="mf">10</span> <span class="mf">20</span> <span class="nf">sumAll</span>       <span class="c1">% Stack: 30</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="processing-variable-arguments">
+  
+  
+    <a href="index.html#processing-variable-arguments" class="anchor-heading" aria-labelledby="processing-variable-arguments"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#processing-variable-arguments"></a>5.3. Processing Variable Arguments
+  
+  
+</h3>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Multiply all arguments</span>
+<span class="nv">/multiplyAll</span> <span class="p">{</span>      <span class="c1">% mark n1 n2 ... nk -&gt; product</span>
+    <span class="mf">1</span>               <span class="c1">% Initialize product</span>
+    <span class="nf">counttomark</span> <span class="p">{</span>
+        <span class="nb">exch</span> <span class="nb">mul</span>
+    <span class="p">}</span> <span class="nb">repeat</span>
+    <span class="nb">exch</span> <span class="nb">pop</span>        <span class="c1">% Remove mark</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nf">mark</span> <span class="mf">2</span> <span class="mf">3</span> <span class="mf">4</span> <span class="nf">multiplyAll</span>  <span class="c1">% Stack: 24</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="array-construction-from-mark">
+  
+  
+    <a href="index.html#array-construction-from-mark" class="anchor-heading" aria-labelledby="array-construction-from-mark"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#array-construction-from-mark"></a>5.4. Array Construction from Mark
+  
+  
+</h3>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Create array from marked elements</span>
+<span class="nv">/arrayFromMark</span> <span class="p">{</span>    <span class="c1">% mark elem1 ... elemn -&gt; array</span>
+    <span class="nf">counttomark</span>     <span class="c1">% Count elements</span>
+    <span class="nb">array</span> <span class="nf">astore</span>    <span class="c1">% Create and fill array</span>
+    <span class="nb">exch</span> <span class="nb">pop</span>        <span class="c1">% Remove mark</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nf">mark</span> <span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span> <span class="mf">4</span> <span class="mf">5</span> <span class="nf">arrayFromMark</span>
+<span class="c1">% Stack: [1 2 3 4 5]</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="advanced-examples">
+  
+  
+    <a href="index.html#advanced-examples" class="anchor-heading" aria-labelledby="advanced-examples"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#advanced-examples"></a>6. Advanced Examples
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="sect2">
+<h3 id="collecting-elements-conditionally">
+  
+  
+    <a href="index.html#collecting-elements-conditionally" class="anchor-heading" aria-labelledby="collecting-elements-conditionally"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#collecting-elements-conditionally"></a>6.1. Collecting Elements Conditionally
+  
+  
+</h3>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Collect only positive numbers</span>
+<span class="nv">/collectPositive</span> <span class="p">{</span>  <span class="c1">% mark n1 n2 ... nk -&gt; array</span>
+    <span class="nf">counttomark</span>     <span class="c1">% Get count</span>
+    <span class="nv">/temp</span> <span class="nb">exch</span> <span class="nb">array</span> <span class="nb">def</span>
+    <span class="mf">0</span>               <span class="c1">% Index counter</span>
+    <span class="p">{</span>
+        <span class="nf">counttomark</span> <span class="mf">0</span> <span class="kr">eq</span> <span class="p">{</span> <span class="nb">exit</span> <span class="p">}</span> <span class="kr">if</span>
+        <span class="nb">dup</span> <span class="mf">0</span> <span class="kr">gt</span> <span class="p">{</span>
+            <span class="nf">temp</span> <span class="mf">3</span> <span class="mf">1</span> <span class="nb">roll</span> <span class="nb">put</span>
+            <span class="mf">1</span> <span class="nb">add</span>
+        <span class="p">}</span> <span class="p">{</span>
+            <span class="nb">pop</span>
+        <span class="p">}</span> <span class="kr">ifelse</span>
+    <span class="p">}</span> <span class="nb">loop</span>
+    <span class="nf">temp</span> <span class="mf">0</span> <span class="mf">3</span> <span class="mf">-1</span> <span class="nb">roll</span> <span class="nb">getinterval</span>
+    <span class="nb">exch</span> <span class="nb">pop</span>        <span class="c1">% Remove mark</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="nf">mark</span> <span class="mf">-5</span> <span class="mf">3</span> <span class="mf">-2</span> <span class="mf">7</span> <span class="mf">1</span> <span class="mf">-8</span> <span class="mf">4</span> <span class="nf">collectPositive</span>
+<span class="c1">% Stack: [3 7 1 4]</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="building-nested-structures">
+  
+  
+    <a href="index.html#building-nested-structures" class="anchor-heading" aria-labelledby="building-nested-structures"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#building-nested-structures"></a>6.2. Building Nested Structures
+  
+  
+</h3>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Create nested array from multiple marks</span>
+<span class="nv">/nestedArray</span> <span class="p">{</span>      <span class="c1">% mark1 ... markn elem... -&gt; nested_array</span>
+    <span class="nf">counttomark</span> <span class="nb">array</span> <span class="nf">astore</span>
+    <span class="p">{</span>
+        <span class="c1">% Check if contains mark</span>
+        <span class="nb">dup</span> <span class="mf">0</span> <span class="nb">get</span> <span class="nf">type</span> <span class="nv">/marktype</span> <span class="kr">eq</span> <span class="p">{</span>
+            <span class="c1">% Process nested level</span>
+            <span class="mf">1</span> <span class="mf">1</span> <span class="nb">index</span> <span class="nb">length</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="nb">getinterval</span>
+            <span class="nf">nestedArray</span>
+        <span class="p">}</span> <span class="kr">if</span>
+    <span class="p">}</span> <span class="kr">forall</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="safe-argument-processing">
+  
+  
+    <a href="index.html#safe-argument-processing" class="anchor-heading" aria-labelledby="safe-argument-processing"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#safe-argument-processing"></a>6.3. Safe Argument Processing
+  
+  
+</h3>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Process exactly n arguments after mark</span>
+<span class="nv">/processN</span> <span class="p">{</span>         <span class="c1">% mark obj1 ... objk n proc -&gt; result</span>
+    <span class="nb">exch</span>            <span class="c1">% mark obj1 ... objk proc n</span>
+    <span class="nf">counttomark</span>     <span class="c1">% mark obj1 ... objk proc n count</span>
+    <span class="mf">1</span> <span class="nb">index</span> <span class="kr">ne</span> <span class="p">{</span>
+        <span class="nb">pop</span> <span class="nb">pop</span>
+        <span class="s">(Error: argument count mismatch)</span> <span class="nb">print</span>
+        <span class="nf">cleartomark</span>
+    <span class="p">}</span> <span class="p">{</span>
+        <span class="nb">pop</span>         <span class="c1">% Remove n</span>
+        <span class="nf">counttomark</span> <span class="p">{</span>
+            <span class="mf">2</span> <span class="nb">copy</span> <span class="nb">exec</span>
+        <span class="p">}</span> <span class="nb">repeat</span>
+        <span class="nb">pop</span>         <span class="c1">% Remove proc</span>
+        <span class="nb">exch</span> <span class="nb">pop</span>    <span class="c1">% Remove mark</span>
+    <span class="p">}</span> <span class="kr">ifelse</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="variable-length-dictionary-builder">
+  
+  
+    <a href="index.html#variable-length-dictionary-builder" class="anchor-heading" aria-labelledby="variable-length-dictionary-builder"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#variable-length-dictionary-builder"></a>6.4. Variable-Length Dictionary Builder
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>[source,postscript&gt;</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre>% Build dictionary from key-value pairs
+/makeDict {         % mark /key1 val1 ... /keyn valn -&gt; dict
+    counttomark 2 idiv  % Count key-value pairs
+    dup dict begin
+        {
+            def
+        } repeat
+    currentdict end
+    exch pop        % Remove mark
+} def
+
+mark
+/name (PostScript)
+/level 3
+/year 1999
+makeDict</pre>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="edge-cases-and-common-pitfalls">
+  
+  
+    <a href="index.html#edge-cases-and-common-pitfalls" class="anchor-heading" aria-labelledby="edge-cases-and-common-pitfalls"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#edge-cases-and-common-pitfalls"></a>7. Edge Cases and Common Pitfalls
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="admonitionblock warning">
+<div class="table-wrapper"><table>
+<tr>
+<td class="icon">
+<i class="fa icon-warning" title="Warning"></i>
+</td>
+<td class="content">
+If no mark exists on the stack, <code>counttomark</code> causes an <code>unmatchedmark</code> error.
+</td>
+</tr>
+</table></div>
+</div>
+<div class="sect2">
+<h3 id="no-mark-on-stack">
+  
+  
+    <a href="index.html#no-mark-on-stack" class="anchor-heading" aria-labelledby="no-mark-on-stack"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#no-mark-on-stack"></a>7.1. No Mark on Stack
+  
+  
+</h3>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% BAD: No mark to count to</span>
+<span class="nf">clear</span>
+<span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span>
+<span class="nf">counttomark</span>         <span class="c1">% ERROR: unmatchedmark</span>
+
+<span class="c1">% GOOD: Always ensure mark exists</span>
+<span class="nf">mark</span> <span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span>
+<span class="nf">counttomark</span>         <span class="c1">% OK, returns 3</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="only-counts-to-first-mark">
+  
+  
+    <a href="index.html#only-counts-to-first-mark" class="anchor-heading" aria-labelledby="only-counts-to-first-mark"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#only-counts-to-first-mark"></a>7.2. Only Counts to First Mark
+  
+  
+</h3>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% CAUTION: Only counts to nearest mark</span>
+<span class="nf">mark</span> <span class="mf">1</span> <span class="mf">2</span> <span class="nf">mark</span> <span class="mf">3</span> <span class="mf">4</span> <span class="mf">5</span>
+<span class="nf">counttomark</span>
+<span class="c1">% Stack: mark 1 2 mark 3 4 5 3</span>
+<span class="c1">% Only counted 3 4 5 (after second mark)</span>
+
+<span class="nf">cleartomark</span>         <span class="c1">% Remove inner segment</span>
+<span class="nf">counttomark</span>
+<span class="c1">% Stack: mark 1 2 2</span>
+<span class="c1">% Now counts 1 2 (after first mark)</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="count-adds-to-stack">
+  
+  
+    <a href="index.html#count-adds-to-stack" class="anchor-heading" aria-labelledby="count-adds-to-stack"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#count-adds-to-stack"></a>7.3. Count Adds to Stack
+  
+  
+</h3>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Remember: counttomark adds count to stack</span>
+<span class="nf">mark</span> <span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span>
+<span class="nf">counttomark</span>         <span class="c1">% Stack: mark 1 2 3 3</span>
+<span class="nf">count</span>               <span class="c1">% Stack: mark 1 2 3 3 5</span>
+<span class="c1">% Stack now has 5 elements (including mark and count)</span></code></pre>
+</div>
+</div>
+<div class="admonitionblock tip">
+<div class="table-wrapper"><table>
+<tr>
+<td class="icon">
+<i class="fa icon-tip" title="Tip"></i>
+</td>
+<td class="content">
+Use <code>counttomark</code> immediately before the operation that needs the count. Don&#8217;t store the count for later use if the stack might change.
+</td>
+</tr>
+</table></div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="empty-marked-segment">
+  
+  
+    <a href="index.html#empty-marked-segment" class="anchor-heading" aria-labelledby="empty-marked-segment"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#empty-marked-segment"></a>7.4. Empty Marked Segment
+  
+  
+</h3>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Valid case: mark with no elements</span>
+<span class="nf">mark</span>
+<span class="nf">counttomark</span>         <span class="c1">% Stack: mark 0</span>
+<span class="c1">% Returns 0 for empty segment</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="related-commands">
+  
+  
+    <a href="index.html#related-commands" class="anchor-heading" aria-labelledby="related-commands"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#related-commands"></a>8. Related Commands
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p><a href="../mark/index.html"><code>mark</code></a> - Push a mark object onto stack</p>
+</li>
+<li>
+<p><a href="../cleartomark/index.html"><code>cleartomark</code></a> - Remove elements down to and including mark</p>
+</li>
+<li>
+<p><a href="../count/index.html"><code>count</code></a> - Count total stack depth</p>
+</li>
+<li>
+<p><code>]</code> - Create array from marked elements</p>
+</li>
+<li>
+<p><a href="../pop/index.html"><code>pop</code></a> - Remove single element</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="postscript-level">
+  
+  
+    <a href="index.html#postscript-level" class="anchor-heading" aria-labelledby="postscript-level"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#postscript-level"></a>9. PostScript Level
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="paragraph">
+<p><strong>Available in</strong>: PostScript Level 1 and higher</p>
+</div>
+<div class="paragraph">
+<p>This is a fundamental operator available in all PostScript implementations.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="error-conditions">
+  
+  
+    <a href="index.html#error-conditions" class="anchor-heading" aria-labelledby="error-conditions"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#error-conditions"></a>10. Error Conditions
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="dlist">
+<dl>
+<dt class="hdlist1"><code>unmatchedmark</code></dt>
+<dd>
+<p>No mark object is found on the operand stack when searching from top to bottom.</p>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nf">clear</span>
+<span class="mf">1</span> <span class="mf">2</span> <span class="mf">3</span>
+<span class="nf">counttomark</span>         <span class="c1">% ERROR: unmatchedmark</span></code></pre>
+</div>
+</div>
+</dd>
+<dt class="hdlist1"><code>stackoverflow</code></dt>
+<dd>
+<p>The stack is at maximum capacity and cannot accommodate the count value. This is extremely rare in practice.</p>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% (Only possible if stack nearly full)</span></code></pre>
+</div>
+</div>
+</dd>
+</dl>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="performance-considerations">
+  
+  
+    <a href="index.html#performance-considerations" class="anchor-heading" aria-labelledby="performance-considerations"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#performance-considerations"></a>11. Performance Considerations
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="paragraph">
+<p>The <code>counttomark</code> operator has O(n) time complexity where n is the number of elements between the top of the stack and the mark. The operator must scan the stack to find the mark and count elements.</p>
+</div>
+<div class="paragraph">
+<p>For very deep marks, this can be slightly expensive, but in practice marked segments are usually small and performance is not a concern.</p>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="best-practices">
+  
+  
+    <a href="index.html#best-practices" class="anchor-heading" aria-labelledby="best-practices"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#best-practices"></a>12. Best Practices
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="olist arabic">
+<ol class="arabic">
+<li>
+<p><strong>Use with mark</strong>: Always ensure a <a href="../mark/index.html"><code>mark</code></a> exists before calling <code>counttomark</code></p>
+</li>
+<li>
+<p><strong>Immediate use</strong>: Use the count value immediately; don&#8217;t store it for later</p>
+</li>
+<li>
+<p><strong>Variable arguments</strong>: Ideal for implementing procedures with variable-length argument lists</p>
+</li>
+<li>
+<p><strong>Document expectations</strong>: Clearly document when procedures expect marked arguments</p>
+</li>
+<li>
+<p><strong>Verify count</strong>: For robust code, verify the count matches expectations before processing</p>
+</li>
+</ol>
+</div>
+<div class="sect2">
+<h3 id="variable-argument-pattern">
+  
+  
+    <a href="index.html#variable-argument-pattern" class="anchor-heading" aria-labelledby="variable-argument-pattern"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#variable-argument-pattern"></a>12.1. Variable Argument Pattern
+  
+  
+</h3>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Standard pattern for variable arguments</span>
+<span class="nv">/varArgProc</span> <span class="p">{</span>       <span class="c1">% mark arg1 ... argn -&gt; result</span>
+    <span class="c1">% Get count</span>
+    <span class="nf">counttomark</span>
+
+    <span class="c1">% Process that many arguments</span>
+    <span class="p">{</span>
+        <span class="c1">% Process each argument</span>
+        <span class="c1">% ... operation ...</span>
+    <span class="p">}</span> <span class="nb">repeat</span>
+
+    <span class="c1">% Clean up mark</span>
+    <span class="nb">exch</span> <span class="nb">pop</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="defensive-counting">
+  
+  
+    <a href="index.html#defensive-counting" class="anchor-heading" aria-labelledby="defensive-counting"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#defensive-counting"></a>12.2. Defensive Counting
+  
+  
+</h3>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Verify argument count</span>
+<span class="nv">/strictArgProc</span> <span class="p">{</span>    <span class="c1">% mark arg1 ... argn expected -&gt; result</span>
+    <span class="nf">counttomark</span>
+    <span class="mf">2</span> <span class="nb">copy</span> <span class="kr">ne</span> <span class="p">{</span>
+        <span class="s">(Error: expected )</span> <span class="nb">print</span> <span class="nb">dup</span> <span class="nf">=</span>
+        <span class="s">(got )</span> <span class="nb">print</span> <span class="nf">=</span>
+        <span class="nf">cleartomark</span>
+    <span class="p">}</span> <span class="p">{</span>
+        <span class="nb">pop</span>         <span class="c1">% Remove expected</span>
+        <span class="c1">% Process arguments</span>
+        <span class="c1">% ...</span>
+        <span class="nb">exch</span> <span class="nb">pop</span>    <span class="c1">% Remove mark</span>
+    <span class="p">}</span> <span class="kr">ifelse</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="safe-mark-handling">
+  
+  
+    <a href="index.html#safe-mark-handling" class="anchor-heading" aria-labelledby="safe-mark-handling"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#safe-mark-handling"></a>12.3. Safe Mark Handling
+  
+  
+</h3>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Check for mark before counting</span>
+<span class="nv">/safeCountToMark</span> <span class="p">{</span>  <span class="c1">% ... -&gt; ... n (or 0 if no mark)</span>
+    <span class="kc">false</span>           <span class="c1">% Found flag</span>
+    <span class="nf">count</span> <span class="mf">1</span> <span class="nb">sub</span> <span class="mf">0</span> <span class="mf">1</span> <span class="mf">3</span> <span class="mf">-1</span> <span class="nb">roll</span> <span class="p">{</span>
+        <span class="nb">index</span> <span class="nf">type</span> <span class="nv">/marktype</span> <span class="kr">eq</span> <span class="p">{</span>
+            <span class="c1">% Found mark, count elements</span>
+            <span class="nb">pop</span>
+            <span class="mf">0</span> <span class="nb">exch</span> <span class="mf">0</span> <span class="mf">1</span> <span class="mf">3</span> <span class="mf">-1</span> <span class="nb">roll</span> <span class="p">{</span>
+                <span class="nb">pop</span> <span class="mf">1</span> <span class="nb">add</span>
+            <span class="p">}</span> <span class="kr">for</span>
+            <span class="kc">true</span> <span class="nb">exit</span>
+        <span class="p">}</span> <span class="kr">if</span>
+    <span class="p">}</span> <span class="kr">for</span>
+
+    <span class="kr">not</span> <span class="p">{</span>
+        <span class="mf">0</span>           <span class="c1">% No mark found, return 0</span>
+    <span class="p">}</span> <span class="kr">if</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+</div>
+<div class="sect1">
+<h2 id="see-also">
+  
+  
+    <a href="index.html#see-also" class="anchor-heading" aria-labelledby="see-also"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#see-also"></a>13. See Also
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="ulist">
+<ul>
+<li>
+<p><a href="../../../syntax/operators/index.html">Operators Overview</a> - Understanding PostScript operators</p>
+</li>
+<li>
+<p><a href="../../../usage/basic/stack-operations/index.html">Stack Operations Guide</a> - Stack manipulation tutorial</p>
+</li>
+<li>
+<p><a href="../../../usage/basic/procedures/index.html">Procedures</a> - Implementing variable-argument functions</p>
+</li>
+<li>
+<p><a href="../index.html">Stack Manipulation</a> - All stack operators</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+
+          
+
+          
+            
+          
+        </main>
+        
+<hr>
+<footer>
+  
+    <p><a href="index.html#top" id="back-to-top">Back to top</a></p>
+  
+
+  <p class="text-small mb-0">Copyright &copy; 2025 Ribose. PostScript is a trademark of Adobe. Distributed under the <a href="https://github.com/claricle/postscript-guide/blob/main/LICENSE">MIT License</a>.</p>
+
+  <div class="d-md-none mt-4 fs-2">
+    
+    
+      This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+    
+  </div>
+</footer>
+
+      </div>
+    </div>
+    
+      
+<button id="search-button" class="search-button btn-reset" aria-label="Focus on search">
+  <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+</button>
+
+
+<div class="search-overlay"></div>
+
+    
+  </div>
+
+  
+</body>
+</html>
+

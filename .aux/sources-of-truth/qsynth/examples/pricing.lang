@@ -1,0 +1,9 @@
+(language
+  (primitive plus +)
+  (primitive times *)
+  (primitive below <)
+  (form (tier-charge unit count)
+    (let ((subtotal (times unit count)))
+      (if (below count 10)
+          subtotal
+          (times subtotal 2)))))

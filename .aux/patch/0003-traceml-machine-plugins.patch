@@ -1,0 +1,881 @@
+From a20adcefaa44b1e0cf9076be50ec842d910e0540 Mon Sep 17 00:00:00 2001
+From: Jeeves <jeeves@users.noreply.openai.com>
+Date: Sun, 6 Dec 2026 23:32:46 +0200
+Subject: [PATCH] TraceML: exercise the SDK with G-machine and CCAMR runtime
+ modules
+
+---
+ limestone/traceml/sdk/CMakeLists.txt          |   9 +
+ limestone/traceml/sdk/README.md               |   8 +
+ .../traceml/sdk/plugins/ccamr/CMakeLists.txt  |  18 +
+ limestone/traceml/sdk/plugins/ccamr/README.md |  40 ++
+ .../sdk/plugins/ccamr/ccamr_machine.cpp       | 139 +++++++
+ .../traceml/sdk/plugins/ccamr/test.cmake      |  20 +
+ .../sdk/plugins/gmachine/CMakeLists.txt       |  15 +
+ .../traceml/sdk/plugins/gmachine/README.md    |  63 +++
+ .../traceml/sdk/plugins/gmachine/example.gm   |  28 ++
+ .../traceml/sdk/plugins/gmachine/gmachine.cpp | 365 ++++++++++++++++++
+ .../traceml/sdk/plugins/gmachine/test.cmake   |  74 ++++
+ 11 files changed, 779 insertions(+)
+ create mode 100644 limestone/traceml/sdk/plugins/ccamr/CMakeLists.txt
+ create mode 100644 limestone/traceml/sdk/plugins/ccamr/README.md
+ create mode 100644 limestone/traceml/sdk/plugins/ccamr/ccamr_machine.cpp
+ create mode 100644 limestone/traceml/sdk/plugins/ccamr/test.cmake
+ create mode 100644 limestone/traceml/sdk/plugins/gmachine/CMakeLists.txt
+ create mode 100644 limestone/traceml/sdk/plugins/gmachine/README.md
+ create mode 100644 limestone/traceml/sdk/plugins/gmachine/example.gm
+ create mode 100644 limestone/traceml/sdk/plugins/gmachine/gmachine.cpp
+ create mode 100644 limestone/traceml/sdk/plugins/gmachine/test.cmake
+
+diff --git a/limestone/traceml/sdk/CMakeLists.txt b/limestone/traceml/sdk/CMakeLists.txt
+index 124d9f118..1ae39d13b 100644
+--- a/limestone/traceml/sdk/CMakeLists.txt
++++ b/limestone/traceml/sdk/CMakeLists.txt
+@@ -65,3 +65,12 @@ if(TRACEML_SDK_BUILD_TESTS)
+   enable_testing()
+   add_subdirectory(tests)
+ endif()
++
++option(TRACEML_SDK_BUILD_GMACHINE "Build the G-machine SDK example plugin" ON)
++if(TRACEML_SDK_BUILD_GMACHINE)
++  add_subdirectory(plugins/gmachine)
++endif()
++option(TRACEML_SDK_BUILD_CCAMR_MACHINE "Build the CCAMR-defined machine SDK plugin" OFF)
++if(TRACEML_SDK_BUILD_CCAMR_MACHINE)
++  add_subdirectory(plugins/ccamr)
++endif()
+diff --git a/limestone/traceml/sdk/README.md b/limestone/traceml/sdk/README.md
+index d9d46b747..2ca88f557 100644
+--- a/limestone/traceml/sdk/README.md
++++ b/limestone/traceml/sdk/README.md
+@@ -113,3 +113,11 @@ raw CCAMR scripts as native plugins. A plugin can return traces via its declared
+ format, but the generic host does not add JIT, OSR, or deoptimization to an
+ unrelated machine. An incremental stepping/OSR protocol can be built inside a
+ machine adapter or standardized separately.
++
++## Machine examples
++
++- [G-machine](plugins/gmachine/README.md): a standalone LibLR frontend and lazy
++  graph reducer, with analysis, rewrite and verification capabilities.
++- [CCAMR-defined machine](plugins/ccamr/README.md): compile an annotated scalar
++  interpreter into CESK-Theta and execute it through a dynamically loaded SDK
++  adapter, including its metatracing counters.
+diff --git a/limestone/traceml/sdk/plugins/ccamr/CMakeLists.txt b/limestone/traceml/sdk/plugins/ccamr/CMakeLists.txt
+new file mode 100644
+index 000000000..83e9156bf
+--- /dev/null
++++ b/limestone/traceml/sdk/plugins/ccamr/CMakeLists.txt
+@@ -0,0 +1,18 @@
++if(NOT TARGET traceml_ccamr OR NOT CMAKE_POSITION_INDEPENDENT_CODE)
++  message(FATAL_ERROR "The CCAMR SDK plugin needs Limestone with the CCAMR frontend and -DCMAKE_POSITION_INDEPENDENT_CODE=ON")
++endif()
++add_library(traceml_sdk_ccamr MODULE ccamr_machine.cpp)
++target_compile_features(traceml_sdk_ccamr PRIVATE cxx_std_20)
++target_link_libraries(traceml_sdk_ccamr PRIVATE traceml_sdk_plugin traceml_ccamr)
++set_target_properties(traceml_sdk_ccamr PROPERTIES
++  CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES
++  PREFIX "" OUTPUT_NAME "traceml-ccamr-machine")
++libstone_warnings(traceml_sdk_ccamr)
++if(TRACEML_SDK_BUILD_TESTS)
++  add_test(NAME traceml-sdk-ccamr-machine
++    COMMAND "${CMAKE_COMMAND}"
++      "-DCLI=$<TARGET_FILE:traceml-sdk>" "-DPLUGIN=$<TARGET_FILE:traceml_sdk_ccamr>"
++      "-DWORK=${CMAKE_CURRENT_BINARY_DIR}"
++      "-DEXAMPLE=${CMAKE_CURRENT_SOURCE_DIR}/../../../ccamr/counter-vm.lua"
++      -P "${CMAKE_CURRENT_SOURCE_DIR}/test.cmake")
++endif()
+diff --git a/limestone/traceml/sdk/plugins/ccamr/README.md b/limestone/traceml/sdk/plugins/ccamr/README.md
+new file mode 100644
+index 000000000..c54acbf17
+--- /dev/null
++++ b/limestone/traceml/sdk/plugins/ccamr/README.md
+@@ -0,0 +1,40 @@
++# A CCAMR-defined machine through the TraceML SDK
++
++This optional plugin takes annotated scalar CCAMR implementing a guest machine.
++It compiles that interpreter into CESK-Theta and runs it with normal TraceML
++metatracing, rather than calling a Lua interpreter on every guest operation.
++It complements, rather than replaces, the native G-machine example.
++
++Build in an aggregate configuration with SDK and Limestone enabled:
++
++```sh
++cmake -S . -B build/ccamr-sdk -DLIBSTONE_BUILD_COMPONENTS=OFF \
++  -DLIBSTONE_BUILD_LIMESTONE=ON -DLIBSTONE_BUILD_TRACEML_SDK=ON \
++  -DTRACEML_SDK_BUILD_CCAMR_MACHINE=ON -DCMAKE_POSITION_INDEPENDENT_CODE=ON \
++  -DLIMESTONE_ENABLE_PERSISTENT_CACHE=OFF -DLIMESTONE_ENABLE_NATIVE_FFI=OFF
++cmake --build build/ccamr-sdk --target traceml-sdk traceml_sdk_ccamr
++```
++
++A request begins with the literal `ccamr-machine 1` line. The following lines
++declare an `entry NAME`, stage bindings (`green NAME INTEGER`,
++`blue NAME INTEGER`, `red NAME INTEGER`), and optionally `hot COUNT`
++(`0` means interpretation only). One blank line separates the headers from
++the CCAMR source. The bundled example should return 42 and record traced
++iterations and a guard exit at threshold 1:
++
++```sh
++SDK="$PWD/build/ccamr-sdk/limestone/traceml/sdk"
++P="$SDK/plugins/ccamr/traceml-ccamr-machine.so"
++{
++  printf '%s\n' 'ccamr-machine 1' 'entry dispatch' 'green program 2' \
++    'blue bias 0' 'red remaining 8' 'red acc 0' 'hot 1' ''
++  cat limestone/traceml/ccamr/counter-vm.lua
++} | "$SDK/traceml-sdk" --plugin "$P" run ccamr.run
++```
++
++`ccamr.lower` accepts the same header without red inputs and returns a human-
++readable CESK-Theta listing. The listing is not a reloadable tape format, so
++the SDK makes these separate capabilities rather than claiming they can be
++piped into one another. Each `ccamr.run` starts with fresh machine state and a
++fresh trace cache; no machine, JIT code or continuation handle crosses the v1
++byte-buffer ABI.
+diff --git a/limestone/traceml/sdk/plugins/ccamr/ccamr_machine.cpp b/limestone/traceml/sdk/plugins/ccamr/ccamr_machine.cpp
+new file mode 100644
+index 000000000..0785fd2b0
+--- /dev/null
++++ b/limestone/traceml/sdk/plugins/ccamr/ccamr_machine.cpp
+@@ -0,0 +1,139 @@
++#include <traceml/sdk.h>
++
++#include "frontend.hpp"
++
++#include <charconv>
++#include <sstream>
++#include <string_view>
++
++namespace {
++namespace front = limestone::traceml::ccamr_frontend;
++namespace cesk = limestone::traceml::cesk_theta;
++using Sv = std::string_view;
++
++struct Request {
++    std::string entry;
++    front::Bindings greens, blues, reds;
++    cesk::ExecutionOptions options;
++    Sv source;
++};
++
++template<class T>
++T number(Sv s) {
++    T value{};
++    const auto r = std::from_chars(s.data(), s.data() + s.size(), value);
++    if (r.ec != std::errc{} || r.ptr != s.data() + s.size())
++        throw std::invalid_argument("invalid numeric binding or option");
++    return value;
++}
++
++Request parse(Sv input) {
++    constexpr Sv header = "ccamr-machine 1\n";
++    constexpr Sv separator = "\n\n";
++    if (!input.starts_with(header)) throw std::invalid_argument("expected ccamr-machine 1 header");
++    input.remove_prefix(header.size());
++    const auto boundary = input.find(separator);
++    if (boundary == Sv::npos) throw std::invalid_argument("missing blank line before CCAMR source");
++    Request r;
++    r.source = input.substr(boundary + separator.size());
++    std::istringstream headers{std::string(input.substr(0, boundary))};
++    bool hot_given = false;
++    for (std::string line; std::getline(headers, line);) {
++        std::istringstream words(line);
++        std::string kind, name, value, extra;
++        if (!(words >> kind >> name)) throw std::invalid_argument("expected directive and argument");
++        if (kind == "entry") {
++            if (!r.entry.empty() || (words >> extra)) throw std::invalid_argument("duplicate or malformed entry");
++            r.entry = std::move(name);
++        } else if (kind == "hot") {
++            if (hot_given || (words >> extra)) throw std::invalid_argument("duplicate or malformed hot directive");
++            r.options.hot_threshold = number<size_t>(name);
++            hot_given = true;
++        } else {
++            auto* dest = kind == "green" ? &r.greens : kind == "blue" ? &r.blues : kind == "red" ? &r.reds : nullptr;
++            if (!dest || !(words >> value) || (words >> extra)) throw std::invalid_argument("malformed staged binding");
++            if (!dest->emplace(name, number<cesk::Cell>(value)).second) throw std::invalid_argument("duplicate staged binding");
++        }
++    }
++    if (r.entry.empty()) throw std::invalid_argument("missing entry name");
++    return r;
++}
++
++int32_t write(const traceml_sdk_sink_v1* sink, Sv s) {
++    if (!sink || !sink->write) return TRACEML_SDK_FAILED;
++    return sink->write(sink->ctx, reinterpret_cast<const uint8_t*>(s.data()), s.size());
++}
++
++int32_t status(limestone::Error::Code code) {
++    using Code = limestone::Error::Code;
++    switch (code) {
++        case Code::Parse: case Code::InvalidArgument: case Code::Conflict: case Code::NotFound:
++            return TRACEML_SDK_INVALID_INPUT;
++        case Code::Unsupported: return TRACEML_SDK_UNSUPPORTED;
++        case Code::Timeout: case Code::Interrupted: case Code::ResourceLimit: return TRACEML_SDK_LIMIT;
++        default: return TRACEML_SDK_FAILED;
++    }
++}
++
++template<bool Execute>
++int32_t run(const uint8_t* input, size_t size,
++            const traceml_sdk_sink_v1* out, const traceml_sdk_sink_v1* diag) {
++    try {
++        if (size > 1024*1024) return TRACEML_SDK_LIMIT;
++        if (size != 0 && !input) return TRACEML_SDK_INVALID_INPUT;
++        auto r = parse(size ? Sv(reinterpret_cast<const char*>(input), size) : Sv{});
++        auto bindings = r.greens;
++        for (const auto& [name, value] : r.blues)
++            if (!bindings.emplace(name, value).second) throw std::invalid_argument("conflicting green/blue bindings: " + name);
++        auto compiled = front::lower(r.source, r.entry, bindings);
++        if (!compiled) {
++            (void)write(diag, compiled.error().message);
++            return status(compiled.error().code);
++        }
++        const auto& module = compiled.value();
++        for (const auto& p : module.parameters) {
++            if ((p.role == front::Role::Green && !r.greens.contains(p.name)) ||
++                (p.role == front::Role::Blue && !r.blues.contains(p.name)) ||
++                (p.role != front::Role::Red && r.reds.contains(p.name)))
++                throw std::invalid_argument("supplied binding does not match declared stage: " + p.name);
++        }
++        if constexpr (Execute) {
++            const auto result = front::execute(module, r.reds, r.options);
++            if (!result) {
++                (void)write(diag, result.error().message);
++                return status(result.error().code);
++            }
++            const auto& x = result.value();
++            if (x.suspended || x.state.stack.size() != 1) return TRACEML_SDK_FAILED;
++            std::string output =
++                "result=" + (module.returns_boolean ? std::string(x.state.stack.back() ? "true" : "false")
++                                                    : std::to_string(x.state.stack.back()))
++                + "\niterations=" + std::to_string(x.completed_trace_iterations)
++                + "\nside_exits=" + std::to_string(x.side_exits.size()) + "\n";
++            return write(out, output);
++        } else {
++            if (!r.reds.empty()) throw std::invalid_argument("listing does not use red inputs");
++            return write(out, front::print(module));
++        }
++    } catch (const std::invalid_argument& e) {
++        (void)write(diag, e.what());
++        return TRACEML_SDK_INVALID_INPUT;
++    } catch (...) {
++        (void)write(diag, "CCAMR machine adapter failed");
++        return TRACEML_SDK_FAILED;
++    }
++}
++
++constexpr const char* request_format = "traceml.ccamr.machine-request.v1";
++constexpr traceml_sdk_capability_v1 capabilities[]{
++    {sizeof(traceml_sdk_capability_v1), TRACEML_SDK_FRONTEND, "ccamr.lower", request_format,
++     "text.cesk-theta.listing.v1", run<false>},
++    {sizeof(traceml_sdk_capability_v1), TRACEML_SDK_MACHINE, "ccamr.run", request_format,
++     "text.ccamr.machine-result.v1", run<true>}
++};
++constexpr traceml_sdk_plugin_v1 plugin{
++    TRACEML_SDK_ABI_V1, sizeof(traceml_sdk_plugin_v1), "ccamr-machine", std::size(capabilities), capabilities
++};
++} // namespace
++
++extern "C" TRACEML_SDK_EXPORT const traceml_sdk_plugin_v1* traceml_sdk_query_v1(void) { return &plugin; }
+diff --git a/limestone/traceml/sdk/plugins/ccamr/test.cmake b/limestone/traceml/sdk/plugins/ccamr/test.cmake
+new file mode 100644
+index 000000000..52a2482bc
+--- /dev/null
++++ b/limestone/traceml/sdk/plugins/ccamr/test.cmake
+@@ -0,0 +1,20 @@
++file(READ "${EXAMPLE}" source)
++set(request "${WORK}/ccamr-machine-request.txt")
++file(WRITE "${request}" "ccamr-machine 1\nentry dispatch\ngreen program 2\nblue bias 0\nred remaining 8\nred acc 0\nhot 1\n\n${source}")
++execute_process(COMMAND "${CLI}" --plugin "${PLUGIN}" run ccamr.run
++  INPUT_FILE "${request}" OUTPUT_VARIABLE actual ERROR_VARIABLE err RESULT_VARIABLE rc)
++if(NOT rc EQUAL 0 OR NOT actual MATCHES "^result=42\niterations=[1-9][0-9]*\nside_exits=[1-9][0-9]*\n$")
++  message(FATAL_ERROR "ccamr.run: ${rc}: ${actual} ${err}")
++endif()
++file(WRITE "${request}" "ccamr-machine 1\nentry dispatch\ngreen program 2\nblue bias 0\n\n${source}")
++execute_process(COMMAND "${CLI}" --plugin "${PLUGIN}" run ccamr.lower
++  INPUT_FILE "${request}" OUTPUT_VARIABLE actual ERROR_VARIABLE err RESULT_VARIABLE rc)
++if(NOT rc EQUAL 0 OR NOT actual MATCHES "dispatch")
++  message(FATAL_ERROR "ccamr.lower: ${rc}: ${actual} ${err}")
++endif()
++file(WRITE "${request}" "ccamr-machine 1\nentry dispatch\nblue program 2\ngreen bias 0\n\n${source}")
++execute_process(COMMAND "${CLI}" --plugin "${PLUGIN}" run ccamr.lower
++  INPUT_FILE "${request}" OUTPUT_VARIABLE actual ERROR_VARIABLE err RESULT_VARIABLE rc)
++if(NOT rc EQUAL 1 OR NOT err MATCHES "does not match declared stage")
++  message(FATAL_ERROR "stage mismatch: ${rc}: ${actual} ${err}")
++endif()
+diff --git a/limestone/traceml/sdk/plugins/gmachine/CMakeLists.txt b/limestone/traceml/sdk/plugins/gmachine/CMakeLists.txt
+new file mode 100644
+index 000000000..4c74d8ee3
+--- /dev/null
++++ b/limestone/traceml/sdk/plugins/gmachine/CMakeLists.txt
+@@ -0,0 +1,15 @@
++add_library(traceml_gmachine MODULE gmachine.cpp)
++target_compile_features(traceml_gmachine PRIVATE cxx_std_20)
++target_link_libraries(traceml_gmachine PRIVATE traceml_sdk_plugin)
++target_include_directories(traceml_gmachine PRIVATE "${CMAKE_CURRENT_LIST_DIR}/../../../../.." "${CMAKE_CURRENT_LIST_DIR}/../../..")
++set_target_properties(traceml_gmachine PROPERTIES
++  CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES
++  PREFIX "" OUTPUT_NAME "traceml-gmachine")
++libstone_warnings(traceml_gmachine)
++if(TRACEML_SDK_BUILD_TESTS)
++  add_test(NAME traceml-sdk-gmachine
++    COMMAND "${CMAKE_COMMAND}"
++      "-DCLI=$<TARGET_FILE:traceml-sdk>" "-DPLUGIN=$<TARGET_FILE:traceml_gmachine>"
++      "-DWORK=${CMAKE_CURRENT_BINARY_DIR}"
++      "-DEXAMPLE=${CMAKE_CURRENT_SOURCE_DIR}/example.gm" -P "${CMAKE_CURRENT_SOURCE_DIR}/test.cmake")
++endif()
+diff --git a/limestone/traceml/sdk/plugins/gmachine/README.md b/limestone/traceml/sdk/plugins/gmachine/README.md
+new file mode 100644
+index 000000000..a09377229
+--- /dev/null
++++ b/limestone/traceml/sdk/plugins/gmachine/README.md
+@@ -0,0 +1,63 @@
++# G-machine SDK example
++
++This plugin is a small, lazy, integer G-machine variant, separate from CESK-Theta
++and MetaKrivine. It demonstrates separately registered components over a
++versioned textual tape. It does not add another native tracing engine.
++It follows the lazy graph-reduction model in [Peyton Jones and Lester,
++*Implementing Functional Languages*, chapter 3](https://www.cse.iitb.ac.in/~as/fpcourse/PJ_DL_book.pdf#page=87),
++with a deliberately smaller instruction set.
++
++Build from the repository root:
++
++```sh
++cmake -S limestone/traceml/sdk -B build/traceml-sdk -DTRACEML_SDK_BUILD_TESTS=ON
++cmake --build build/traceml-sdk
++ctest --test-dir build/traceml-sdk --output-on-failure
++
++SDK="$PWD/build/traceml-sdk"
++P="$SDK/plugins/gmachine/traceml-gmachine.so"  # adjust the suffix if needed
++"$SDK/traceml-sdk" --plugin "$P" list
++"$SDK/traceml-sdk" --plugin "$P" run gmachine.parse \
++  < limestone/traceml/sdk/plugins/gmachine/example.gm > example.tape
++"$SDK/traceml-sdk" --plugin "$P" run gmachine.verify-stack < example.tape
++"$SDK/traceml-sdk" --plugin "$P" run gmachine.run < example.tape  # 84
++"$SDK/traceml-sdk" --plugin "$P" pipe traceml.gmachine.asm.v1 \
++  gmachine.parse gmachine.rewrite gmachine.validate gmachine.run \
++  < limestone/traceml/sdk/plugins/gmachine/example.gm  # 84
++```
++
++| Capability | Behavior |
++| --- | --- |
++| `gmachine.parse` | Token PEG via Firestone LibLR; emits a canonical G-machine tape. |
++| `gmachine.run` | Unwinds a spine of applications, enters saturated globals, and updates redexes with indirections. |
++| `gmachine.analyze` | Reports each global's arity, maximum operand-stack height, and instruction count. |
++| `gmachine.profile` | Runs the program and counts completed reductions by global, including shared thunks. |
++| `gmachine.rewrite` | Removes `slide 0` and re-emits the validated tape. |
++| `gmachine.validate` | Checks tape syntax, globals and stack preconditions; passes valid input through unchanged. |
++| `gmachine.verify-stack` | Checks the stack-height invariant for every global independently; not a termination, type, or overflow proof. |
++
++An assembly module contains definitions of the form
++`def name arity: instruction; ... return; end`. The zero-arity entry is
++`main`. Integers are signed 64-bit, comments begin with `#`, and arithmetic
++traps on overflow. A canonical tape starts with `gmachine-tape 1` on its own
++line, then the definitions. Opcodes:
++
++- `push-int n`, `push-global name`: push a node.
++- `push i`: duplicate the node `i` slots below the top (zero means top).
++- `mkap`: pop the function first and the argument second, then push the
++  application without forcing it. Push arguments right to left when building
++  nested applications. At entry, arguments begin on the stack, with the first
++  argument on top.
++- `eval`: force the top to weak head normal form. Under-applied functions are
++  values; applying an integer or explicitly forcing a black hole traps.
++- `add`, `sub`, `mul`: pop right then left, force both to integers, push result.
++- `slide n`: retain the top, removing `n` items below it.
++- `return`: return the top. On entry to a saturated global, the engine marks
++  that heap node as under evaluation. On return it updates that node with an
++  indirection to the result, so aliases see the same reduction.
++
++Execution uses a bounded heap without GC, bounded fuel and bounded evaluation
++depth. The rewrite preserves guest results and traps in the unbounded instruction
++semantics, not host budget consumption. This sample's runtime is C++; a CCAMR
++runtime would need a stateful machine adapter (or a CCAMR interpreter compiled
++through the CCAMR-to-CESK frontend) and its own trace/deopt contract.
+diff --git a/limestone/traceml/sdk/plugins/gmachine/example.gm b/limestone/traceml/sdk/plugins/gmachine/example.gm
+new file mode 100644
+index 000000000..1e02bff7b
+--- /dev/null
++++ b/limestone/traceml/sdk/plugins/gmachine/example.gm
+@@ -0,0 +1,28 @@
++# A shared CAF. Both occurrences in main refer to the same thunk.
++def expensive 0:
++  push-int 7;
++  push-int 6;
++  mul;
++  return;
++end
++
++# The first argument is on top at entry; arithmetic pops right, then left.
++def difference 2:
++  push 0;
++  push 2;
++  sub;
++  return;
++end
++
++def main 0:
++  push-int 0;
++  push-global expensive;
++  push-global difference;
++  mkap;
++  mkap;
++  eval;
++  push-global expensive;
++  add;
++  slide 0;
++  return;
++end
+diff --git a/limestone/traceml/sdk/plugins/gmachine/gmachine.cpp b/limestone/traceml/sdk/plugins/gmachine/gmachine.cpp
+new file mode 100644
+index 000000000..2717f3a00
+--- /dev/null
++++ b/limestone/traceml/sdk/plugins/gmachine/gmachine.cpp
+@@ -0,0 +1,365 @@
++#include <traceml/sdk.h>
++
++#include "firestone/liblr/PEG.hpp"
++#include "integer_ops.h"
++
++#include <algorithm>
++#include <array>
++#include <charconv>
++#include <cstdint>
++#include <map>
++#include <sstream>
++#include <stdexcept>
++#include <string>
++#include <string_view>
++#include <vector>
++
++namespace {
++using firestone::lr::Grammar;
++using firestone::lr::PEG;
++using X = firestone::lr::PEGExpression;
++using firestone::lr::Symbol;
++using Sv = std::string_view;
++
++struct Error : std::runtime_error {
++    int32_t status;
++    Error(int32_t s, const std::string& msg) : std::runtime_error(msg), status(s) {}
++};
++[[noreturn]] void reject(const std::string& msg) { throw Error(TRACEML_SDK_INVALID_INPUT, msg); }
++[[noreturn]] void trap(const std::string& msg) { throw Error(TRACEML_SDK_FAILED, msg); }
++[[noreturn]] void limit(const std::string& msg) { throw Error(TRACEML_SDK_LIMIT, msg); }
++
++constexpr Sv assembly = "traceml.gmachine.asm.v1";
++constexpr Sv tape = "traceml.gmachine.tape.v1";
++enum class Op { integer, global, copy, mkap, eval, add, sub, mul, slide, ret };
++enum class Arg { none, integer, name };
++struct Opcode { const char* text; Arg arg; };
++constexpr std::array ops{
++    Opcode{"push-int", Arg::integer}, Opcode{"push-global", Arg::name},
++    Opcode{"push", Arg::integer}, Opcode{"mkap", Arg::none}, Opcode{"eval", Arg::none},
++    Opcode{"add", Arg::none}, Opcode{"sub", Arg::none}, Opcode{"mul", Arg::none},
++    Opcode{"slide", Arg::integer}, Opcode{"return", Arg::none}
++};
++
++struct Token { Symbol symbol; Sv text; size_t offset; };
++struct Insn { Op op; int64_t value = 0; std::string global; size_t offset = 0; };
++struct Function { std::string name; size_t arity; std::vector<Insn> body; size_t peak = 0; };
++struct Program { std::vector<Function> defs; std::map<std::string,size_t,std::less<>> ids; };
++
++std::string at(size_t offset) { return "byte " + std::to_string(offset) + ": "; }
++
++constexpr bool letter(char c) {
++    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
++}
++constexpr bool digit(char c) { return c >= '0' && c <= '9'; }
++constexpr bool space(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
++
++struct Syntax {
++    Grammar g;
++    Symbol name = g.terminal("name"), integer = g.terminal("integer");
++    Symbol colon = g.terminal(":"), semi = g.terminal(";"), def = g.terminal("def"), end = g.terminal("end");
++    Symbol unit = g.nonterminal("unit"), fn = g.nonterminal("function"), insn = g.nonterminal("instruction");
++    std::array<Symbol,ops.size()> opids{};
++    PEG parser = build();
++    PEG build() {
++        g.setStart(unit);
++        PEG::Rules rules{
++            {unit, X::sequence({X::oneOrMore(X::rule(fn)), X::end()})},
++            {fn, X::sequence({X::token(def), X::token(name), X::token(integer), X::token(colon),
++                              X::oneOrMore(X::rule(insn)), X::token(end)})}
++        };
++        for (size_t i = 0; i < ops.size(); ++i) {
++            opids[i] = g.terminal(ops[i].text);
++            if (ops[i].arg == Arg::integer) g.addProduction(insn, {opids[i], integer, semi});
++            else if (ops[i].arg == Arg::name) g.addProduction(insn, {opids[i], name, semi});
++            else g.addProduction(insn, {opids[i], semi});
++        }
++        return PEG(g, std::move(rules), true);
++    }
++    std::vector<Token> lex(Sv source) const {
++        std::vector<Token> tokens;
++        for (size_t i = 0; i < source.size();) {
++            const size_t start = i;
++            const auto c = source[i++];
++            if (space(c)) continue;
++            if (c == '#') {
++                while (i < source.size() && source[i] != '\n') ++i;
++                continue;
++            }
++            Symbol sym{};
++            if (c == ':') sym = colon;
++            else if (c == ';') sym = semi;
++            else if (letter(c)) {
++                while (i < source.size() && (letter(source[i]) || digit(source[i]) || source[i] == '-')) ++i;
++                sym = g.findTerminal(source.substr(start, i-start)).value_or(name);
++            } else if (digit(c) || (c == '-' && i < source.size() && digit(source[i]))) {
++                while (i < source.size() && digit(source[i])) ++i;
++                sym = integer;
++            } else reject(at(start) + "unexpected character");
++            if (tokens.size() >= 32768) limit("token limit");
++            tokens.push_back({sym, source.substr(start, i-start), start});
++        }
++        return tokens;
++    }
++};
++
++int64_t number(const Token& t) {
++    int64_t v = 0;
++    const auto r = std::from_chars(t.text.data(), t.text.data()+t.text.size(), v);
++    if (r.ec != std::errc{} || r.ptr != t.text.data()+t.text.size()) reject(at(t.offset) + "expected signed 64-bit integer");
++    return v;
++}
++
++Program parse(Sv source, bool canonical) {
++    constexpr Sv header = "gmachine-tape 1\n";
++    size_t base = 0;
++    if (canonical) {
++        if (!source.starts_with(header)) reject("expected gmachine-tape 1 header");
++        base = header.size();
++        source.remove_prefix(base);
++    }
++    static const Syntax syntax;
++    auto tokens = syntax.lex(source);
++    std::vector<Symbol> symbols;
++    symbols.reserve(tokens.size());
++    for (auto& t : tokens) {
++        symbols.push_back(t.symbol);
++        t.offset += base;
++    }
++    size_t farthest{}, budget = 1500000;
++    const auto ast = syntax.parser.parsePrefix(symbols, 0, &farthest, &budget, 12);
++    if (!ast) reject(at(farthest < tokens.size() ? tokens[farthest].offset : source.size()+base)
++                     + "expected a function definition or instruction");
++    Program p;
++    for (const auto& def : ast->children) {
++        if (def.symbol != syntax.fn) continue;
++        const auto& ident = tokens.at(def.begin + 1);
++        const auto arity = number(tokens.at(def.begin + 2));
++        if (arity < 0 || arity > 64) reject(at(ident.offset) + "arity must be in [0,64]");
++        if (!p.ids.emplace(std::string(ident.text), p.defs.size()).second)
++            reject(at(ident.offset) + "duplicate global: " + std::string(ident.text));
++        Function f{std::string(ident.text), static_cast<size_t>(arity), {}, 0};
++        for (const auto& node : def.children) {
++            if (node.symbol != syntax.insn) continue;
++            const auto& t = tokens.at(node.begin);
++            const auto i = static_cast<size_t>(std::find(syntax.opids.begin(), syntax.opids.end(), t.symbol) - syntax.opids.begin());
++            Insn code{static_cast<Op>(i), 0, {}, t.offset};
++            if (ops.at(i).arg == Arg::integer) code.value = number(tokens.at(node.begin+1));
++            if (ops.at(i).arg == Arg::name) code.global = tokens.at(node.begin+1).text;
++            f.body.push_back(std::move(code));
++        }
++        p.defs.push_back(std::move(f));
++    }
++    return p;
++}
++
++void verify(Program& p, int32_t status) {
++    const auto main = p.ids.find("main");
++    if (main == p.ids.end() || p.defs[main->second].arity != 0) throw Error(status, "a zero-arity main is required");
++    for (auto& f : p.defs) {
++        if (f.body.empty() || f.body.back().op != Op::ret) throw Error(status, f.name + ": missing final return");
++        size_t depth = f.arity;
++        f.peak = depth;
++        for (size_t i = 0; i < f.body.size(); ++i) {
++            const auto& insn = f.body[i];
++            auto require = [&](bool b, const char* what) { if (!b) throw Error(status, at(insn.offset) + what); };
++            switch (insn.op) {
++            case Op::global:
++                require(p.ids.contains(insn.global), "unknown global");
++                [[fallthrough]];
++            case Op::integer: ++depth; break;
++            case Op::copy:
++                require(insn.value >= 0 && static_cast<uint64_t>(insn.value) < depth, "bad push index");
++                ++depth; break;
++            case Op::mkap: case Op::add: case Op::sub: case Op::mul:
++                require(depth >= 2, "stack underflow");
++                --depth; break;
++            case Op::slide:
++                require(insn.value >= 0 && static_cast<uint64_t>(insn.value) < depth, "bad slide count");
++                depth -= static_cast<size_t>(insn.value); break;
++            case Op::eval: require(depth != 0, "eval stack underflow"); break;
++            case Op::ret:
++                require(depth != 0 && i + 1 == f.body.size(), "return must be final and have a value"); break;
++            }
++            f.peak = std::max(f.peak, depth);
++        }
++    }
++}
++
++std::string emit(const Program& p, bool eliminate_noops) {
++    std::ostringstream s;
++    s << "gmachine-tape 1\n";
++    for (const auto& f : p.defs) {
++        s << "def " << f.name << ' ' << f.arity << ":\n";
++        for (const auto& i : f.body) {
++            if (eliminate_noops && i.op == Op::slide && i.value == 0) continue;
++            const auto& opcode = ops[static_cast<size_t>(i.op)];
++            s << "  " << opcode.text;
++            if (opcode.arg == Arg::integer) s << ' ' << i.value;
++            if (opcode.arg == Arg::name) s << ' ' << i.global;
++            s << ";\n";
++        }
++        s << "end\n";
++    }
++    return s.str();
++}
++
++class Machine {
++    using Ref = size_t;
++    enum class Kind { integer, global, app, indirection, evaluating };
++    struct Node { Kind kind; Ref left = 0, right = 0; int64_t value = 0; };
++    const Program& p;
++    std::vector<Node> heap;
++    std::vector<Ref> globals;
++    size_t fuel = 50000;
++    std::vector<size_t> reductions;
++    void step() { if (fuel == 0) limit("G-machine fuel exhausted"); --fuel; }
++    Ref make(Node n) {
++        if (heap.size() >= 16384) limit("G-machine heap limit");
++        heap.push_back(n);
++        return heap.size()-1;
++    }
++    Ref force(Ref root, size_t depth) {
++        if (depth >= 128) limit("G-machine evaluation depth limit");
++        for (;;) {
++            std::vector<Ref> spine;
++            Ref r = root;
++            Node node = heap[r];
++            for (;;) {
++                step();
++                node = heap[r];
++                if (node.kind == Kind::indirection) r = node.left;
++                else if (node.kind == Kind::app) { spine.push_back(r); r = node.left; }
++                else break;
++            }
++            switch (node.kind) {
++            case Kind::evaluating: trap("black hole: entered a thunk already being evaluated");
++            case Kind::integer:
++                if (!spine.empty()) trap("attempt to apply an integer");
++                return r;
++            case Kind::global: {
++                const auto& f = p.defs[node.left];
++                if (spine.size() < f.arity) return root; // Partial application is WHNF.
++                const Ref redex = f.arity == 0 ? r : spine[spine.size()-f.arity];
++                std::vector<Ref> stack;
++                stack.reserve(f.peak);
++                for (size_t i = f.arity; i != 0; --i) stack.push_back(heap[spine[spine.size()-i]].right);
++                heap[redex] = {Kind::evaluating};
++                const auto out = body(f, stack, depth);
++                if (out == redex) trap("black hole: thunk returned itself");
++                heap[redex] = {Kind::indirection, out};
++                ++reductions[node.left];
++                break; // Unwind again to handle both the result and over-application.
++            }
++            default: trap("invalid unwind state");
++            }
++        }
++    }
++    int64_t unbox(Ref r, size_t depth) {
++        const auto n = heap[force(r, depth)];
++        if (n.kind != Kind::integer) trap("expected integer, found partial application");
++        return n.value;
++    }
++    Ref body(const Function& f, std::vector<Ref>& stack, size_t depth) {
++        auto pop = [&] { const auto v = stack.back(); stack.pop_back(); return v; };
++        for (const auto& i : f.body) {
++            step();
++            switch (i.op) {
++            case Op::integer: stack.push_back(make({Kind::integer, 0, 0, i.value})); break;
++            case Op::global: stack.push_back(globals[p.ids.at(i.global)]); break;
++            case Op::copy: stack.push_back(stack[stack.size()-1-static_cast<size_t>(i.value)]); break;
++            case Op::mkap: {
++                const auto fun = pop(), arg = pop();
++                stack.push_back(make({Kind::app, fun, arg})); break;
++            }
++            case Op::eval: stack.back() = force(stack.back(), depth+1); break;
++            case Op::add: case Op::sub: case Op::mul: {
++                const auto right = pop(), left = pop();
++                const auto a = unbox(left, depth+1);
++                const auto b = unbox(right, depth+1);
++                const auto op = i.op == Op::add ? TRACEML_ADD : i.op == Op::sub ? TRACEML_SUB : TRACEML_MUL;
++                int64_t value{};
++                if (traceml_integer_op(op, a, b, &value) != TRACEML_OK) trap(at(i.offset) + "integer overflow");
++                stack.push_back(make({Kind::integer, 0, 0, value})); break;
++            }
++            case Op::slide: {
++                const auto result = pop();
++                stack.resize(stack.size()-static_cast<size_t>(i.value));
++                stack.push_back(result); break;
++            }
++            case Op::ret: return stack.back();
++            }
++        }
++        trap("invalid instruction sequence");
++    }
++public:
++    explicit Machine(const Program& program) : p(program), reductions(p.defs.size()) {
++        for (size_t i = 0; i < p.defs.size(); ++i) globals.push_back(make({Kind::global,i}));
++    }
++    int64_t run() { return unbox(globals[p.ids.at("main")], 0); }
++    std::string profile() {
++        std::ostringstream s;
++        const auto result = run();
++        s << "result=" << result << '\n';
++        for (size_t i = 0; i < p.defs.size(); ++i)
++            s << p.defs[i].name << " reductions=" << reductions[i] << '\n';
++        return s.str();
++    }
++};
++
++enum class Task { frontend, machine, profile, analysis, rewrite, validation, verification };
++
++int32_t write(const traceml_sdk_sink_v1* sink, Sv s) {
++    if (!sink || !sink->write) return TRACEML_SDK_FAILED;
++    return sink->write(sink->ctx, reinterpret_cast<const uint8_t*>(s.data()), s.size());
++}
++
++template<Task task>
++int32_t run(const uint8_t* input, size_t n, const traceml_sdk_sink_v1* out, const traceml_sdk_sink_v1* diag) {
++    try {
++        if (n > 512*1024) limit("G-machine source too large");
++        if (n != 0 && input == nullptr) reject("null input");
++        const auto request = n ? Sv(reinterpret_cast<const char*>(input), n) : Sv{};
++        auto p = parse(request, task != Task::frontend);
++        verify(p, (task == Task::verification || task == Task::validation)
++            ? TRACEML_SDK_REJECTED : TRACEML_SDK_INVALID_INPUT);
++        if constexpr (task == Task::frontend) return write(out, emit(p,false));
++        if constexpr (task == Task::machine) return write(out, std::to_string(Machine(p).run())+"\n");
++        if constexpr (task == Task::profile) return write(out, Machine(p).profile());
++        if constexpr (task == Task::rewrite) return write(out, emit(p,true));
++        if constexpr (task == Task::analysis) {
++            std::ostringstream s;
++            for (const auto& f : p.defs)
++                s << f.name << " arity=" << f.arity << " peak-stack=" << f.peak << " instructions=" << f.body.size() << '\n';
++            return write(out, s.str());
++        }
++        if constexpr (task == Task::verification)
++            return write(out, "verified: operand stack bounds and static global references\n"
++                              "not proved: dynamic types, termination, arithmetic safety\n");
++        return write(out, request);
++    } catch (const Error& e) {
++        (void)write(diag, e.what());
++        return e.status;
++    } catch (const std::length_error&) {
++        (void)write(diag, "G-machine parser budget exceeded");
++        return TRACEML_SDK_LIMIT;
++    } catch (...) {
++        (void)write(diag, "internal G-machine failure");
++        return TRACEML_SDK_FAILED;
++    }
++}
++constexpr traceml_sdk_capability_v1 capabilities[]{
++    {sizeof(traceml_sdk_capability_v1), TRACEML_SDK_FRONTEND, "gmachine.parse", assembly.data(), tape.data(), run<Task::frontend>},
++    {sizeof(traceml_sdk_capability_v1), TRACEML_SDK_MACHINE, "gmachine.run", tape.data(), "text.i64.v1", run<Task::machine>},
++    {sizeof(traceml_sdk_capability_v1), TRACEML_SDK_ANALYSIS, "gmachine.profile", tape.data(), "text.gmachine.profile.v1", run<Task::profile>},
++    {sizeof(traceml_sdk_capability_v1), TRACEML_SDK_ANALYSIS, "gmachine.analyze", tape.data(), "text.gmachine.summary.v1", run<Task::analysis>},
++    {sizeof(traceml_sdk_capability_v1), TRACEML_SDK_REWRITE, "gmachine.rewrite", tape.data(), tape.data(), run<Task::rewrite>},
++    {sizeof(traceml_sdk_capability_v1), TRACEML_SDK_VALIDATION, "gmachine.validate", tape.data(), tape.data(), run<Task::validation>},
++    {sizeof(traceml_sdk_capability_v1), TRACEML_SDK_VERIFICATION, "gmachine.verify-stack", tape.data(), "text.gmachine.proof.v1", run<Task::verification>}
++};
++constexpr traceml_sdk_plugin_v1 plugin{
++    TRACEML_SDK_ABI_V1, sizeof(traceml_sdk_plugin_v1), "gmachine", std::size(capabilities), capabilities
++};
++} // namespace
++
++extern "C" TRACEML_SDK_EXPORT const traceml_sdk_plugin_v1* traceml_sdk_query_v1(void) { return &plugin; }
+diff --git a/limestone/traceml/sdk/plugins/gmachine/test.cmake b/limestone/traceml/sdk/plugins/gmachine/test.cmake
+new file mode 100644
+index 000000000..f3f04e8f0
+--- /dev/null
++++ b/limestone/traceml/sdk/plugins/gmachine/test.cmake
+@@ -0,0 +1,74 @@
++function(run cap input output pattern)
++  execute_process(COMMAND "${CLI}" --plugin "${PLUGIN}" run "${cap}"
++    INPUT_FILE "${input}" OUTPUT_VARIABLE actual ERROR_VARIABLE err RESULT_VARIABLE rc)
++  if(NOT rc EQUAL 0 OR NOT actual MATCHES "${pattern}")
++    message(FATAL_ERROR "${cap}: ${rc}: ${actual} ${err}")
++  endif()
++  if(NOT "${output}" STREQUAL "")
++    file(WRITE "${output}" "${actual}")
++  endif()
++endfunction()
++function(fail cap contents pattern expected_rc)
++  file(WRITE "${WORK}/gmachine-invalid.txt" "${contents}")
++  execute_process(COMMAND "${CLI}" --plugin "${PLUGIN}" run "${cap}"
++    INPUT_FILE "${WORK}/gmachine-invalid.txt" OUTPUT_VARIABLE actual ERROR_VARIABLE err RESULT_VARIABLE rc)
++  if(NOT rc EQUAL expected_rc OR NOT actual STREQUAL "" OR NOT err MATCHES "${pattern}")
++    message(FATAL_ERROR "${cap} accepted bad input or returned the wrong error: ${rc}: ${actual} ${err}")
++  endif()
++endfunction()
++set(tape "${WORK}/gmachine-test.tape")
++set(rewritten "${WORK}/gmachine-test-rewritten.tape")
++run(gmachine.parse "${EXAMPLE}" "${tape}" "^gmachine-tape 1")
++run(gmachine.validate "${tape}" "" "^gmachine-tape 1")
++run(gmachine.verify-stack "${tape}" "" "not proved: dynamic types")
++run(gmachine.analyze "${tape}" "" "difference arity=2 peak-stack=4")
++run(gmachine.profile "${tape}" "" "result=84\nexpensive reductions=1\n")
++execute_process(COMMAND "${CLI}" --plugin "${PLUGIN}" pipe traceml.gmachine.asm.v1
++  gmachine.parse gmachine.rewrite gmachine.validate gmachine.run
++  INPUT_FILE "${EXAMPLE}" OUTPUT_VARIABLE actual ERROR_VARIABLE err RESULT_VARIABLE rc)
++if(NOT rc EQUAL 0 OR NOT actual STREQUAL "84\n")
++  message(FATAL_ERROR "SDK pipeline: ${rc}: ${actual} ${err}")
++endif()
++run(gmachine.run "${tape}" "" "^84\n$")
++run(gmachine.rewrite "${tape}" "${rewritten}" "^gmachine-tape 1")
++file(READ "${rewritten}" rewritten_contents)
++if(rewritten_contents MATCHES "slide 0")
++  message(FATAL_ERROR "rewrite did not remove a no-op")
++endif()
++run(gmachine.run "${rewritten}" "" "^84\n$")
++
++fail(gmachine.parse "def main 0: push-int 1 return; end" "expected a function definition or instruction" 1)
++fail(gmachine.parse "def main 0: add; return; end" "stack underflow" 1)
++fail(gmachine.parse "def main 0: push-global nope; return; end" "unknown global" 1)
++fail(gmachine.verify-stack "gmachine-tape 1\ndef main 0: push -1; return; end" "bad push index" 6)
++fail(gmachine.validate "gmachine-tape 1\ndef main 0: push -1; return; end" "bad push index" 6)
++fail(gmachine.run "gmachine-tape 1\ndef main 0: push-global main; eval; return; end" "black hole" 3)
++fail(gmachine.run "gmachine-tape 1\ndef main 0: push-int 9223372036854775807; push-int 1; add; return; end" "overflow" 3)
++
++# Partial application survives Eval; saturated application then computes 42.
++file(WRITE "${WORK}/gmachine-partial.tape" [=[gmachine-tape 1
++def difference 2: push 0; push 2; sub; return; end
++def main 0:
++ push-int 8; push-int 50; push-global difference; mkap; eval; mkap; return;
++end
++]=])
++run(gmachine.run "${WORK}/gmachine-partial.tape" "" "^42\n$")
++
++# Over-application demands the graph returned by identity and uses a leftover argument.
++file(WRITE "${WORK}/gmachine-over.tape" [=[gmachine-tape 1
++def id 1: push 0; return; end
++def main 0:
++ push-int 42; push-global id; push-global id; mkap; mkap; return;
++end
++]=])
++run(gmachine.run "${WORK}/gmachine-over.tape" "" "^42\n$")
++
++# An unused argument remains lazy even when forcing it would trap.
++file(WRITE "${WORK}/gmachine-lazy.tape" [=[gmachine-tape 1
++def bottom 0: push-global bottom; eval; return; end
++def keep 2: push 0; return; end
++def main 0:
++ push-global bottom; push-int 42; push-global keep; mkap; mkap; return;
++end
++]=])
++run(gmachine.run "${WORK}/gmachine-lazy.tape" "" "^42\n$")
+-- 
+2.56.1
+

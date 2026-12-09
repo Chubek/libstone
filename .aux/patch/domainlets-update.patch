@@ -1,0 +1,1117 @@
+diff --git a/commissary/tilly/CMakeLists.txt b/commissary/tilly/CMakeLists.txt
+index d694800..1bc4c20 100644
+--- a/commissary/tilly/CMakeLists.txt
++++ b/commissary/tilly/CMakeLists.txt
+@@ -80,3 +80,11 @@ endif()
+ add_custom_target(tilly_check_stdlib ALL
+   COMMAND $<TARGET_FILE:tilly> check "${CMAKE_CURRENT_SOURCE_DIR}/examples/MD2HTML.tly"
+   DEPENDS tilly VERBATIM)
++
++# Built explicitly, because not every toolchain provides static system libraries.
++if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
++  add_executable(tilly-domainlet-worker EXCLUDE_FROM_ALL src/domainlet_worker.cpp)
++  target_compile_features(tilly-domainlet-worker PRIVATE cxx_std_20)
++  target_include_directories(tilly-domainlet-worker PRIVATE "${stone}/headstone/CCAMR/include")
++  target_link_options(tilly-domainlet-worker PRIVATE -static)
++endif()
+diff --git a/commissary/tilly/DOMAINLETS.md b/commissary/tilly/DOMAINLETS.md
+new file mode 100644
+index 0000000..8eed00d
+--- /dev/null
++++ b/commissary/tilly/DOMAINLETS.md
+@@ -0,0 +1,65 @@
++# Native-kernel Domainlets: the Adler-32 pilot
++
++`cornerstone/Amalgam8/targets/Tilly.t` is a native bridge target;
++`targets/ti/Kernel.ti` describes its ISO/IEC 9899 C header-only input
++profile. They are checked together. The ordinary AMIR template renderer
++does not translate these C headers to Tilly or Lua. The headers are
++amalgamated as C, compiled ahead of time, and exposed to the Lua code through
++one reviewed protocol, not arbitrary native calls.
++
++## Build and run
++
++The pilot uses Linux, Python 3, a C compiler with static libc, the Amalgam8
++native CLI (with `amalgamate` support), and BubbleWrap for execution.
++
++From the repository root, with the path to your Amalgam8 executable:
++
++```sh
++mkdir -p build/domainlet
++python3 commissary/tilly/tools/precompile_kernel.py \
++  --amalgam8 build/amalgam8/amalgam8 --repo-root . \
++  --output build/domainlet/tilly-kernel-adler32
++python3 commissary/tilly/tests/kernel_aot.py build/amalgam8/amalgam8
++make -C commissary/tilly build/tilly-domainlet-worker
++python3 commissary/tilly/tools/run_domainlet.py \
++  --worker "$PWD/commissary/tilly/build/tilly-domainlet-worker" \
++  --kernel "$PWD/build/domainlet/tilly-kernel-adler32" \
++  commissary/tilly/examples/ClampDomainlet.tly
++```
++
++The precompiler uses a trusted checkout, the owned `mulib-adler32.h` source,
++that header's `MULIB_IMPL_ADLER32` implementation selector, and ISO C11.
++The broader profile describes C89/C99/C11; it does not assert that every
++Millstone header builds under all three dialects, or that all kernels are
++already enabled. Each new kernel needs a reviewed wrapper, explicit
++implementation flags, and an ABI and execution policy. The compiler does not
++infer a calling convention from header names or expose a general-purpose FFI.
++
++The pilot uses the dedicated Domainlet runner. The existing `tilly run`
++path remains for ordinary programs and does not execute this new file form. The
++example returns `clamp=10; adler32=103547413`. The process tests can also
++be run directly:
++
++```sh
++python3 commissary/tilly/tests/domainlet.py \
++  commissary/tilly/build/tilly-domainlet-worker \
++  build/domainlet/tilly-kernel-adler32
++```
++
++
++## ABI and policy boundary
++
++The pilot's `stdin-bytes-stdout-u32-v1` helper accepts at most 1 MiB of
++binary input on stdin and returns an unsigned decimal Adler-32 followed by
++a newline. Nonzero exit means failure. The helper is statically linked
++so the sandbox need not mount the checkout, compiler or shared-library
++tree. The build tool never runs the output, and a build failure leaves any
++previous helper untouched.
++
++The Domainlet opts into CCAMR and BubbleWrap. A missing or unusable
++BubbleWrap is a failure, because Mote is not implemented. Provisioning a
++fallback later must not permit running the code unsandboxed. A Domainlet
++does not inherit the normal Tilly program's system functions, module
++loader or ambient access. The Clamp example clamps a number in Lua;
++its Adler-32 operation calls Millstone separately, rather than pretending
++the checksum library implements clamp.
+diff --git a/commissary/tilly/Makefile b/commissary/tilly/Makefile
+index 22c5dac..445df43 100644
+--- a/commissary/tilly/Makefile
++++ b/commissary/tilly/Makefile
+@@ -91,3 +91,10 @@ test: test-closures
+ test-closures: $(BUILD)/tilly $(BUILD)/closure_cells
+ 	sh tests/closures.sh $(BUILD)/tilly .
+ 	$(BUILD)/closure_cells std/imperative/closure.lua tests/closure_cells.lua
++
++# Optional, Linux-only isolated runtime. A static C++ toolchain is required.
++.PHONY: domainlet-worker
++domainlet-worker: $(BUILD)/tilly-domainlet-worker
++$(BUILD)/tilly-domainlet-worker: src/domainlet_worker.cpp
++	mkdir -p $(BUILD)
++	$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(INC) -std=c++20 -static $< -o $@
+diff --git a/commissary/tilly/README.md b/commissary/tilly/README.md
+index 96c96e6..e970a4c 100644
+--- a/commissary/tilly/README.md
++++ b/commissary/tilly/README.md
+@@ -440,3 +440,6 @@ them as a filesystem confinement check.
+ 
+ Run `build/tilly run examples/TextAndPaths.tly label guides/intro.md` for the
+ examples and a procedure that uppercases the basename of its input.
++
++Native header-only kernels can also be precompiled for the isolated
++[Domainlet pilot](DOMAINLETS.md).
+diff --git a/commissary/tilly/examples/ClampDomainlet.tly b/commissary/tilly/examples/ClampDomainlet.tly
+new file mode 100644
+index 0000000..4cf2c8b
+--- /dev/null
++++ b/commissary/tilly/examples/ClampDomainlet.tly
+@@ -0,0 +1,14 @@
++%{LuaEngine=CCAMR, Fallback=failure}
++%{Sandbox=BubbleWrap, Fallback=Mote}
++G:Declare(Clamp, type: Domainlet, specs: Lua, sandbox: true) {
++  {!engine:Amalgam8}
++  {!repo:Millstone}
++  {!prepare:Extract("^mulib-([a-z0-9][a-z0-9-]*)[.]h$", match[1])}
++  local K = tilly.domainlet.kernel
++  local function clamp(value, lower, upper)
++    if value < lower then return lower end
++    if value > upper then return upper end
++    return value
++  end
++  return "clamp=" .. clamp(12, 0, 10) .. "; adler32=" .. K.adler32("hello")
++}
+diff --git a/commissary/tilly/src/domainlet_worker.cpp b/commissary/tilly/src/domainlet_worker.cpp
+new file mode 100644
+index 0000000..03e7304
+--- /dev/null
++++ b/commissary/tilly/src/domainlet_worker.cpp
+@@ -0,0 +1,123 @@
++/* Internal Linux Domainlet runtime. Use tools/run_domainlet.py for isolation. */
++#include "ccamr/ccamr.hpp"
++
++#include <array>
++#include <cerrno>
++#include <charconv>
++#include <cstdint>
++#include <iostream>
++#include <stdexcept>
++#include <string>
++#include <string_view>
++
++#include <fcntl.h>
++#include <sys/mman.h>
++#include <sys/wait.h>
++#include <unistd.h>
++
++namespace {
++
++constexpr std::size_t max_input = 1024 * 1024;
++constexpr std::size_t max_lua = 64 * 1024;
++constexpr std::size_t max_result = 4096;
++// This private worker executes one CCAMR state in one process.
++const char *kernel = nullptr;
++unsigned calls = 0;
++
++struct Fd {
++    int value;
++    explicit Fd(const char *label) : value(::memfd_create(label, MFD_CLOEXEC)) {
++        if (value < 0) throw std::runtime_error("cannot allocate Domainlet IPC buffer");
++    }
++    Fd(const Fd &) = delete;
++    Fd &operator=(const Fd &) = delete;
++    ~Fd() { ::close(value); }
++};
++
++void seek_start(int fd) {
++    if (::lseek(fd, 0, SEEK_SET) < 0) throw std::runtime_error("cannot rewind Domainlet IPC");
++}
++
++uint32_t adler32_bytes(const char *kernel, std::string_view bytes) {
++    if (bytes.size() > max_input) throw std::runtime_error("adler32 input exceeds 1 MiB");
++    Fd input("domainlet-input");
++    Fd output("domainlet-output");
++    while (!bytes.empty()) {
++        const auto n = ::write(input.value, bytes.data(), bytes.size());
++        if (n < 0 && errno == EINTR) continue;
++        if (n <= 0) throw std::runtime_error("cannot write Domainlet IPC");
++        bytes.remove_prefix(static_cast<std::size_t>(n));
++    }
++    seek_start(input.value);
++
++    const pid_t pid = ::fork();
++    if (pid < 0) throw std::runtime_error("cannot launch Domainlet kernel");
++    if (pid == 0) {
++        if (::dup2(input.value, STDIN_FILENO) < 0 || ::dup2(output.value, STDOUT_FILENO) < 0)
++            ::_exit(126);
++        ::execl(kernel, kernel, static_cast<char *>(nullptr));
++        ::_exit(126);
++    }
++    int status;
++    pid_t waited;
++    do { waited = ::waitpid(pid, &status, 0); } while (waited < 0 && errno == EINTR);
++    if (waited < 0 || !WIFEXITED(status) || WEXITSTATUS(status) != 0)
++        throw std::runtime_error("Domainlet kernel exited unsuccessfully");
++
++    seek_start(output.value);
++    std::array<char, 12> buffer{}; // max legal: 10 decimal digits and newline
++    ssize_t count;
++    do { count = ::read(output.value, buffer.data(), buffer.size()); }
++    while (count < 0 && errno == EINTR);
++    if (count < 2 || count > 11 || buffer[static_cast<std::size_t>(count - 1)] != '\n')
++        throw std::runtime_error("invalid adler32 response");
++    uint32_t value = 0;
++    const char *last = buffer.data() + count - 1;
++    auto parsed = std::from_chars(buffer.data(), last, value, 10);
++    if (parsed.ec != std::errc{} || parsed.ptr != last)
++        throw std::runtime_error("invalid adler32 response");
++    return value;
++}
++
++} // namespace
++
++int main(int argc, char **argv) {
++    if (argc != 2 || argv[1][0] != '/') return 2;
++    try {
++        std::string source;
++        std::array<char, 4096> input{};
++        while (std::cin.read(input.data(), input.size()) || std::cin.gcount()) {
++            source.append(input.data(), static_cast<std::size_t>(std::cin.gcount()));
++            if (source.size() > max_lua) throw std::runtime_error("Domainlet Lua exceeds 64 KiB");
++        }
++        if (!std::cin.eof()) throw std::runtime_error("cannot read Domainlet Lua");
++
++        ccamr::StateOptions options{};
++        options.limits.instructions = 100000;
++        options.heap_budget = 8 * 1024 * 1024;
++        ccamr::State state(options);
++        kernel = argv[1];
++        state.register_function("__tilly_domainlet_adler32",
++            [](ccamr::State &, std::span<const ccamr::Value> args, ccamr::Span) {
++                if (args.size() != 1 || !args[0].as_string())
++                    throw std::runtime_error("adler32 expects one byte string");
++                if (++calls > 32) throw std::runtime_error("Domainlet kernel call limit exceeded");
++                return ccamr::Value(static_cast<int64_t>(adler32_bytes(kernel, *args[0].as_string())));
++            });
++        const auto result = ccamr::run(state,
++            "local tilly = { domainlet = { kernel = { adler32 = __tilly_domainlet_adler32 } } }\n"
++            "__tilly_domainlet_adler32 = nil\n" + source);
++        if (result.is_nil()) return 0;
++        if (auto str = result.as_string(); str && str->size() > max_result)
++            throw std::runtime_error("Domainlet result exceeds 4096 bytes");
++        std::string rendered;
++        if (!ccamr::value_tostring(result, rendered))
++            throw std::runtime_error("Domainlet must return a scalar");
++        std::cout.write(rendered.data(), static_cast<std::streamsize>(rendered.size()));
++        std::cout << '\n';
++        if (!std::cout) throw std::runtime_error("cannot write Domainlet result");
++    } catch (const std::exception &error) {
++        std::cerr << "tilly domainlet: " << error.what() << '\n';
++        return 1;
++    }
++}
+diff --git a/commissary/tilly/tests/domainlet.py b/commissary/tilly/tests/domainlet.py
+new file mode 100644
+index 0000000..6381eb1
+--- /dev/null
++++ b/commissary/tilly/tests/domainlet.py
+@@ -0,0 +1,85 @@
++"""Domainlet parser/worker tests; the direct worker check is not a sandbox test."""
++import importlib.util
++import pathlib
++import subprocess
++import sys
++import unittest
++import zlib
++
++BASE = pathlib.Path(__file__).resolve().parents[1]
++spec = importlib.util.spec_from_file_location("run_domainlet", BASE / "tools/run_domainlet.py")
++loader = importlib.util.module_from_spec(spec)
++spec.loader.exec_module(loader)
++WORKER = None
++KERNEL = None
++SAMPLE = (BASE / "examples/ClampDomainlet.tly").read_bytes()
++
++
++class DomainletTests(unittest.TestCase):
++    def test_parser_and_allowlist(self):
++        name, lua = loader.parse(SAMPLE)
++        self.assertEqual(name, "Clamp")
++        self.assertIn(b"local K = tilly.domainlet.kernel", lua)
++        self.assertNotIn(b"{!", lua)
++        for before, after in (
++            (b"CCAMR", b"AnyLua"),
++            (b"Fallback=Mote", b"Fallback=none"),
++            (b"sandbox: true", b"sandbox: false"),
++            (b"Millstone", b"ArbitraryPath"),
++            (b"match[1]", b"match[2]"),
++            (b"^mulib-", b"^evil-"),
++        ):
++            with self.subTest(after=after):
++                with self.assertRaises(loader.DomainletError):
++                    loader.parse(SAMPLE.replace(before, after))
++        for invalid in (SAMPLE + b"\nG:Eval{danger}", b"\x00" + SAMPLE, b"x" * 65537):
++            with self.assertRaises(loader.DomainletError):
++                loader.parse(invalid)
++
++    def test_worker_ipc_and_example(self):
++        if not (WORKER and KERNEL):
++            self.skipTest("pass trusted executable paths to exercise worker IPC")
++        _, lua = loader.parse(SAMPLE)
++        worker = [str(WORKER), str(KERNEL)]
++        result = subprocess.run(worker, input=lua, capture_output=True, timeout=5)
++        self.assertEqual(result.returncode, 0, result.stderr)
++        self.assertEqual(result.stdout, f"clamp=10; adler32={zlib.adler32(b'hello')}\n".encode())
++        data = bytes([0, 65, 255])
++        binary = b'return tilly.domainlet.kernel.adler32("\\000A\\255")\n'
++        result = subprocess.run(worker, input=binary, capture_output=True, timeout=5)
++        self.assertEqual(result.returncode, 0, result.stderr)
++        self.assertEqual(int(result.stdout), zlib.adler32(data))
++        for body in (b"return tilly.domainlet.kernel.loadlib('/tmp/library')",
++                     b"return tilly.domainlet.kernel.adler32(42)",
++                     b"return os.execute('printf unsafe')",
++                     b"while true do end"):
++            with self.subTest(body=body):
++                result = subprocess.run(worker, input=body, capture_output=True, timeout=5)
++                self.assertNotEqual(result.returncode, 0, result.stdout)
++                self.assertEqual(result.stdout, b"")
++
++    def test_real_bubblewrap_or_fail_closed(self):
++        if not (WORKER and KERNEL):
++            self.skipTest("pass trusted executable paths to exercise host sandbox")
++        proc = subprocess.run(
++            [sys.executable, str(BASE / "tools/run_domainlet.py"),
++             "--worker", str(WORKER), "--kernel", str(KERNEL),
++             str(BASE / "examples/ClampDomainlet.tly")],
++            capture_output=True, timeout=10,
++        )
++        if proc.returncode:
++            self.assertEqual(proc.stdout, b"")
++            self.assertTrue(b"Mote fallback is not implemented" in proc.stderr or
++                            b"no unsandboxed fallback" in proc.stderr, proc.stderr)
++            print("Host sandbox unavailable or refused operation; fail-closed verified.",
++                  file=sys.stderr)
++        else:
++            self.assertEqual(proc.stdout, f"clamp=10; adler32={zlib.adler32(b'hello')}\n".encode())
++            print("Successful real BubbleWrap execution verified.", file=sys.stderr)
++
++
++if __name__ == "__main__":
++    if len(sys.argv) == 3:
++        WORKER, KERNEL = (pathlib.Path(x).resolve(strict=True) for x in sys.argv[1:])
++        del sys.argv[1:]
++    unittest.main()
+diff --git a/commissary/tilly/tests/kernel_aot.py b/commissary/tilly/tests/kernel_aot.py
+new file mode 100644
+index 0000000..e1ebaab
+--- /dev/null
++++ b/commissary/tilly/tests/kernel_aot.py
+@@ -0,0 +1,24 @@
++"""Integration test: run Amalgam8, the system compiler, and the native helper."""
++import pathlib
++import subprocess
++import sys
++import tempfile
++import zlib
++
++root = pathlib.Path(__file__).resolve().parents[3]
++driver = pathlib.Path(sys.argv[1]).resolve(strict=True)
++tool = root / "commissary/tilly/tools/precompile_kernel.py"
++
++with tempfile.TemporaryDirectory() as temp:
++    output = pathlib.Path(temp) / "tilly-kernel-adler32"
++    command = [sys.executable, str(tool), "--amalgam8", str(driver),
++               "--repo-root", str(root), "--output", str(output)]
++    subprocess.run(command, check=True, timeout=120)
++    for data in (b"", b"Wikipedia", b"a\0\xffb", bytes(range(256)) * 17, b"x" * (1 << 20)):
++        got = subprocess.run([output], input=data, capture_output=True, check=True, timeout=5)
++        assert got.stdout == (str(zlib.adler32(data)) + "\n").encode() and not got.stderr, got
++    overflow = subprocess.run([output], input=b"x" * ((1 << 20) + 1), capture_output=True, timeout=5)
++    assert overflow.returncode != 0 and not overflow.stdout
++    previous = output.read_bytes()
++    failed = subprocess.run(command + ["--cc", "/nonexistent/compiler"], capture_output=True, timeout=120)
++    assert failed.returncode and previous == output.read_bytes(), failed
+diff --git a/commissary/tilly/tools/precompile_kernel.py b/commissary/tilly/tools/precompile_kernel.py
+new file mode 100644
+index 0000000..9291f41
+--- /dev/null
++++ b/commissary/tilly/tools/precompile_kernel.py
+@@ -0,0 +1,127 @@
++#!/usr/bin/env python3
++"""Build a restricted Tilly Domainlet helper from a reviewed Millstone kernel."""
++
++import argparse
++import json
++import os
++from pathlib import Path
++import subprocess
++import sys
++import tempfile
++
++ABI = "stdin-bytes-stdout-u32-v1"
++STANDARDS = ["c89", "c99", "c11"]
++LIMIT = 1 << 20
++PILOT = "adler32"
++WRAPPER = r"""
++#define MULIB_IMPL_ADLER32
++#include "kernel.h"
++
++int main(void)
++{
++    unsigned char bytes[4096];
++    uint32_t sum = UINT32_C(1);
++    size_t total = 0, count;
++    while ((count = fread(bytes, 1, sizeof bytes, stdin)) != 0) {
++        if (count > @LIMIT@ - total) {
++            fputs("kernel input exceeds limit\n", stderr);
++            return 65;
++        }
++        total += count;
++        sum = mulib_adler32_update(sum, bytes, count);
++    }
++    if (ferror(stdin)) return 74;
++    if (printf("%" PRIu32 "\n", sum) < 0 || fflush(stdout) == EOF) return 74;
++    return 0;
++}
++""".replace("@LIMIT@", str(LIMIT))
++
++
++def descriptor(path):
++    with path.open(encoding="utf-8") as file:
++        data = json.load(file)
++    if not isinstance(data, dict):
++        raise ValueError(f"{path}: expected an object")
++    return data
++
++
++def verify_contract(root):
++    targets = root / "cornerstone/Amalgam8/targets"
++    target = descriptor(targets / "Tilly.t")
++    paradigm = descriptor(targets / "ti/Kernel.ti")
++    pipeline = target.get("native_pipeline")
++    profile = paradigm.get("kernel_profile")
++    if (target.get("id"), target.get("schema"), target.get("kind"), target.get("paradigm")) != (
++        "Tilly", 1, "native-bridge", "Kernel"
++    ) or target.get("semantic_profiles") != ["kernel-aot"] or paradigm.get("id") != "Kernel":
++        raise ValueError("unexpected Tilly/Kernel descriptor contract")
++    for section, key in [(pipeline, "source_standard"), (profile, "c_standards")]:
++        if (not isinstance(section, dict) or section.get(key) != STANDARDS
++                or section.get("interface_format") != ABI
++                or section.get("runtime_form") != "Domainlet"):
++            raise ValueError("Tilly and Kernel descriptors disagree with the helper ABI")
++    if pipeline.get("id") != "kernel-aot" or profile.get("specification") != "ISO/IEC 9899":
++        raise ValueError("unexpected AOT profile")
++
++
++def run(argv):
++    subprocess.run([str(x) for x in argv], check=True, timeout=90,
++                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
++
++
++def precompile(args):
++    root = args.repo_root.resolve(strict=True)
++    verify_contract(root)
++    kernels = (root / "millstone/kernels").resolve(strict=True)
++    header = kernels / f"mulib-{args.kernel}.h"
++    if header.is_symlink() or not header.is_file():
++        raise ValueError(f"expected a regular kernel header: {header}")
++    driver = args.amalgam8.resolve(strict=True)
++    output = args.output.absolute()
++    parent = output.parent.resolve(strict=True)
++    output = parent / output.name
++    if output.is_symlink() or output == driver:
++        raise ValueError("output must not replace a symbolic link or the Amalgam8 executable")
++    # Keep compiler output away from the inputs even if renamed or linked.
++    if output.exists():
++        for protected in (header, driver, Path(__file__).resolve()):
++            if output.samefile(protected):
++                raise ValueError("output would replace an AOT input")
++    if output == root or root in output.parents:
++        if parent == root or not any(p == "build" for p in parent.relative_to(root).parts):
++            raise ValueError("choose an output outside the checkout or under a build directory")
++
++    with tempfile.TemporaryDirectory(prefix=".tilly-kernel-", dir=parent) as tmp:
++        tmp = Path(tmp)
++        bundled = tmp / "kernel.h"
++        run([driver, "amalgamate", "-I", kernels, "-o", bundled, header])
++        source = tmp / "wrapper.c"
++        source.write_text(WRAPPER, encoding="utf-8")
++        artifact = tmp / "helper"
++        run([args.cc, "-std=c11", "-pedantic-errors", "-O2", "-static",
++             source, "-o", artifact])
++        os.replace(artifact, output)
++    return output
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--amalgam8", type=Path, required=True,
++                        help="absolute or relative path to the built native driver")
++    parser.add_argument("--repo-root", type=Path, required=True,
++                        help="trusted libstone checkout containing Millstone and the target descriptors")
++    parser.add_argument("--kernel", choices=[PILOT], default=PILOT)
++    parser.add_argument("--output", type=Path, required=True,
++                        help="helper path; its parent directory must already exist")
++    parser.add_argument("--cc", default=os.environ.get("CC", "cc"),
++                        help="single trusted Linux C compiler executable, with static libc available")
++    try:
++        print(precompile(parser.parse_args()))
++    except (OSError, ValueError, subprocess.SubprocessError) as error:
++        print(f"tilly kernel AOT: {error}", file=sys.stderr)
++        return 1
++    return 0
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/commissary/tilly/tools/run_domainlet.py b/commissary/tilly/tools/run_domainlet.py
+new file mode 100644
+index 0000000..e29cec7
+--- /dev/null
++++ b/commissary/tilly/tools/run_domainlet.py
+@@ -0,0 +1,125 @@
++#!/usr/bin/env python3
++"""Run the first Tilly Domainlet profile in a fail-closed Linux sandbox."""
++import argparse
++import os
++from pathlib import Path
++import re
++import resource
++import subprocess
++import sys
++import tempfile
++
++
++MAX_FILE = 64 * 1024
++MAX_REPLY = 4097
++KERNEL_HEADER = "mulib-adler32.h"
++SELECTOR = r"^mulib-([a-z0-9][a-z0-9-]*)[.]h$"
++EXTRACT = (r'(?:"adler32"|"'
++           + re.escape(SELECTOR) + r'"\s*,\s*match\[1\])')
++HEADER = re.compile(
++    r'''\A[ \t\r\n]*'''
++    r'''%\{\s*LuaEngine\s*=\s*CCAMR\s*,\s*Fallback\s*=\s*failure\s*\}\s*'''
++    r'''%\{\s*Sandbox\s*=\s*BubbleWrap\s*,\s*Fallback\s*=\s*Mote\s*\}\s*'''
++    r'''G:Declare\s*\(\s*(?P<name>[A-Za-z_][A-Za-z_0-9]*)\s*,\s*'''
++    r'''type\s*:\s*Domainlet\s*,\s*specs\s*:\s*Lua\s*,\s*sandbox\s*:\s*true\s*\)\s*\{\s*'''
++    r'''\{!engine\s*:\s*Amalgam8\s*\}\s*\{!repo\s*:\s*Millstone\s*\}\s*'''
++    r'''\{!prepare\s*:\s*Extract\s*\(\s*''' + EXTRACT + r'''\s*\)\s*\}[ \t]*\r?\n'''
++)
++CLOSE = re.compile(r'''(?:\r?\n)[ \t]*\}[ \t\r\n]*\Z''')
++
++
++class DomainletError(ValueError):
++    pass
++
++
++def parse(source):
++    if len(source) > MAX_FILE:
++        raise DomainletError("Domainlet exceeds 64 KiB")
++    try:
++        text = source.decode("utf-8")
++    except UnicodeDecodeError as error:
++        raise DomainletError("Domainlet must be UTF-8") from error
++    if "\0" in text:
++        raise DomainletError("NUL is not allowed in a Domainlet source file")
++    header, close = HEADER.match(text), CLOSE.search(text)
++    if not header:
++        raise DomainletError("unsupported Domainlet preamble or kernel selection; expected "
++                             "CCAMR/failure, BubbleWrap/Mote, Amalgam8, Millstone, "
++                             "and an allowlisted Adler-32 Extract")
++    if not close or close.start() < header.end() or not text[header.end():close.start()].strip():
++        raise DomainletError("expected Lua body followed by the closing declaration brace")
++    matched = re.fullmatch(SELECTOR, KERNEL_HEADER)
++    if matched is None or matched[1] != "adler32":
++        raise DomainletError("the fixed kernel does not match the Extract allowlist")
++    return header["name"], text[header.end():close.start()].encode("utf-8") + b"\n"
++
++
++def local_executable(path):
++    if not path.is_absolute():
++        raise DomainletError("worker and precompiled kernel paths must be absolute")
++    resolved = path.resolve(strict=True)
++    if not resolved.is_file() or not os.access(resolved, os.X_OK):
++        raise DomainletError(f"not an executable regular file: {resolved}")
++    return resolved
++
++
++def sandbox_argv(worker, kernel):
++    bwrap = next((p for p in ("/usr/bin/bwrap", "/bin/bwrap") if os.access(p, os.X_OK)), None)
++    if bwrap is None:
++        raise DomainletError("BubbleWrap is unavailable; Mote fallback is not implemented")
++    return [bwrap, "--unshare-all", "--unshare-user", "--disable-userns", "--die-with-parent",
++            "--new-session", "--cap-drop", "ALL", "--clearenv", "--chdir", "/",
++            "--ro-bind", str(worker), "/domainlet-worker",
++            "--ro-bind", str(kernel), "/domainlet-kernel",
++            "--remount-ro", "/", "--", "/domainlet-worker", "/domainlet-kernel"]
++
++
++def set_limits():
++    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
++    resource.setrlimit(resource.RLIMIT_AS, (256 * 1024 * 1024,) * 2)
++    resource.setrlimit(resource.RLIMIT_FSIZE, ((1024 * 1024),) * 2)
++    resource.setrlimit(resource.RLIMIT_CPU, (4, 4))
++    resource.setrlimit(resource.RLIMIT_NOFILE, (64, 64))
++
++
++def run_sandboxed(worker, kernel, lua):
++    with tempfile.TemporaryFile() as inp, tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
++        inp.write(lua)
++        inp.seek(0)
++        argv = sandbox_argv(worker, kernel)
++        try:
++            proc = subprocess.run(argv, stdin=inp, stdout=out, stderr=err, timeout=6,
++                                  env={}, close_fds=True, preexec_fn=set_limits)
++        except subprocess.TimeoutExpired as error:
++            raise DomainletError("sandbox timed out; no unsandboxed fallback") from error
++        out.seek(0)
++        reply = out.read(MAX_REPLY + 1)
++        if proc.returncode != 0:
++            err.seek(0)
++            diagnostic = err.read(2048).decode("utf-8", errors="replace").strip()
++            raise DomainletError("sandbox or Domainlet failed; no unsandboxed fallback "
++                                 f"(Mote is not implemented): {diagnostic or proc.returncode}")
++        if len(reply) > MAX_REPLY:
++            raise DomainletError("Domainlet result exceeds 4096 bytes")
++        return reply
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("--worker", type=Path, required=True, help="trusted static CCAMR worker")
++    parser.add_argument("--kernel", type=Path, required=True, help="precompiled static adler32 helper")
++    parser.add_argument("program", type=Path)
++    args = parser.parse_args()
++    try:
++        with args.program.open("rb") as fp:
++            _, lua = parse(fp.read(MAX_FILE + 1))
++        reply = run_sandboxed(local_executable(args.worker), local_executable(args.kernel), lua)
++        sys.stdout.buffer.write(reply)
++    except (OSError, RuntimeError, subprocess.SubprocessError, DomainletError) as error:
++        print(f"tilly domainlet: {error}", file=sys.stderr)
++        return 1
++    return 0
++
++
++if __name__ == "__main__":
++    raise SystemExit(main())
+diff --git a/cornerstone/Amalgam8/SDK/am8sdk/engine.py b/cornerstone/Amalgam8/SDK/am8sdk/engine.py
+index d8e3338..9b003a1 100644
+--- a/cornerstone/Amalgam8/SDK/am8sdk/engine.py
++++ b/cornerstone/Amalgam8/SDK/am8sdk/engine.py
+@@ -54,6 +54,9 @@ def sanitize(name, identifier):
+ 
+ class Renderer:
+     def __init__(self, amir, target, paradigm=None):
++        if target.data.get("kind") == "native-bridge":
++            raise AmirError(f"{target.id} is a native kernel AOT target, not an AMIR renderer; "
++                            "use the Amalgam8 kernel precompiler")
+         problems = validate_amir(amir)
+         if problems:
+             raise AmirError("invalid AMIR:\n  " + "\n  ".join(problems))
+diff --git a/cornerstone/Amalgam8/SDK/am8sdk/targets.py b/cornerstone/Amalgam8/SDK/am8sdk/targets.py
+index a2ec086..51c3d98 100644
+--- a/cornerstone/Amalgam8/SDK/am8sdk/targets.py
++++ b/cornerstone/Amalgam8/SDK/am8sdk/targets.py
+@@ -17,6 +17,10 @@ DEFAULT_TARGETS_DIR = _ROOT / "targets"
+ SCHEMA_NAME = "target.schema.json@v1"
+ 
+ PARADIGMS = frozenset({"imperative", "functional", "dataflow", "category", "comblogic"})
++KERNEL_PARADIGM = "Kernel"
++KERNEL_STANDARDS = frozenset({"c89", "c99", "c11"})
++KERNEL_INTERFACE = "stdin-bytes-stdout-u32-v1"
++KERNEL_RUNTIME_FORM = "Domainlet"
+ 
+ DECL_TEMPLATE_KEYS = frozenset({
+     "constant", "alias", "record", "enum", "function", "variable",
+@@ -32,11 +36,13 @@ FORMAT_KEYS = frozenset({
+ IDENTIFIER_KEYS = frozenset({"style", "reserved", "escape", "prefix"})
+ TYPES_KEYS = frozenset({"named", "pointer", "array", "function", "opaque", "default", "qualifiers"})
+ LITERALS_KEYS = frozenset({"true", "false", "null"})
+-TOP_KEYS = frozenset({
+-    "id", "schema", "display", "paradigm", "extension", "kind", "identifier",
+-    "operators", "literals", "types", "format", "declarations", "statements",
+-    "expressions", "preamble", "postamble", "entry",
++TOP_KEYS = frozenset({"id", "schema", "display", "paradigm", "extension", "kind"})
++RENDERER_KEYS = frozenset({
++    "identifier", "operators", "literals", "types", "format", "declarations",
++    "statements", "expressions", "preamble", "postamble", "entry",
+ })
++NATIVE_PIPELINE_KEYS = frozenset({"id", "source_standard", "interface_format", "runtime_form"})
++KERNEL_PROFILE_KEYS = frozenset({"specification", "c_standards", "interface_format", "runtime_form"})
+ 
+ _PLACEHOLDER = re.compile(r"\{([A-Za-z_][A-Za-z0-9_]*)\}")
+ 
+@@ -107,27 +113,79 @@ def _template_placeholders(value, where, problems):
+             problems.append(f"{where}: unknown placeholder {{{key}}}")
+ 
+ 
++def _validate_kernel_interface(obj, where, key, problems):
++    values = obj.get(key)
++    if (not isinstance(values, list) or not values
++            or any(not isinstance(value, str) or value not in KERNEL_STANDARDS for value in values)
++            or len(values) != len(set(values))):
++        problems.append(f"{where}: {key} must list unique c89, c99 or c11 modes")
++    if obj.get("interface_format") != KERNEL_INTERFACE:
++        problems.append(f"{where}: unsupported native interface_format")
++    if obj.get("runtime_form") != KERNEL_RUNTIME_FORM:
++        problems.append(f"{where}: unsupported native runtime_form")
++
++
++def _schema_problems(obj, schema, problems):
++    if schema is not None:
++        try:
++            import jsonschema  # type: ignore
++            validator = jsonschema.Draft7Validator(schema)
++            for err in sorted(validator.iter_errors(obj), key=lambda e: list(e.path)):
++                loc = "/".join(str(p) for p in err.path) or "(root)"
++                problems.append(f"schema:{loc}: {err.message}")
++        except ImportError:
++            pass
++
++
+ def validate_target(obj, schema=None, stem=None):
+     """Return a list of problems (empty means valid)."""
+     problems = []
+     if not isinstance(obj, dict):
+         return ["target: must be an object"]
+     _missing(TOP_KEYS, obj, "target", problems)
+-    if "schema" in obj and obj["schema"] != 1:
++    if "schema" in obj and (type(obj["schema"]) is not int or obj["schema"] != 1):
+         problems.append("target: 'schema' must be 1")
+     if stem is not None and obj.get("id") != stem:
+         problems.append(f"target: id {obj.get('id')!r} does not match file stem {stem!r}")
+-    if obj.get("paradigm") not in PARADIGMS:
+-        problems.append(f"target: invalid paradigm {obj.get('paradigm')!r}")
+-    for hint in obj.get("hints", []):
+-        if hint not in PARADIGMS:
+-            problems.append(f"target: invalid hint paradigm {hint!r}")
++    hints = obj.get("hints", [])
++    if not isinstance(hints, list):
++        problems.append("target: hints must be a list")
++    else:
++        for hint in hints:
++            if not isinstance(hint, str) or hint not in PARADIGMS:
++                problems.append(f"target: invalid hint paradigm {hint!r}")
+     profiles = obj.get("semantic_profiles", [])
+     if (not isinstance(profiles, list)
+             or any(not isinstance(p, str) or re.fullmatch(r"[a-z][a-z0-9-]*", p) is None
+                    for p in profiles)
+             or len(profiles) != len(set(profiles))):
+         problems.append("target: semantic_profiles must be a list of unique profile ids")
++    if obj.get("kind") == "native-bridge":
++        if obj.get("paradigm") != KERNEL_PARADIGM or obj.get("extension") != ".tly":
++            problems.append("target: native-bridge requires the Kernel paradigm and .tly bindings")
++        if profiles != ["kernel-aot"]:
++            problems.append("target: native-bridge requires exactly the kernel-aot profile")
++        for key in sorted(set(obj) - TOP_KEYS - {"hints", "notes", "semantic_profiles", "native_pipeline"}):
++            problems.append(f"target: {key!r} is not valid for a native bridge")
++        pipeline = obj.get("native_pipeline")
++        if not isinstance(pipeline, dict):
++            problems.append("target: native-bridge requires a native_pipeline object")
++        else:
++            _missing(NATIVE_PIPELINE_KEYS, pipeline, "native_pipeline", problems)
++            for key in sorted(set(pipeline) - NATIVE_PIPELINE_KEYS):
++                problems.append(f"native_pipeline: unknown key {key!r}")
++            if pipeline.get("id") != "kernel-aot":
++                problems.append("native_pipeline: id must be kernel-aot")
++            _validate_kernel_interface(pipeline, "native_pipeline", "source_standard", problems)
++        _schema_problems(obj, schema, problems)
++        return problems
++
++    _missing(RENDERER_KEYS, obj, "target", problems)
++    paradigm = obj.get("paradigm")
++    if not isinstance(paradigm, str) or paradigm not in PARADIGMS:
++        problems.append(f"target: invalid renderer paradigm {paradigm!r}")
++    if "native_pipeline" in obj:
++        problems.append("target: native_pipeline is only valid for a native bridge")
+     if obj.get("kind") not in ("compiled", "interpreted"):
+         problems.append("target: invalid kind")
+     if not str(obj.get("extension", "")).startswith("."):
+@@ -166,15 +224,7 @@ def validate_target(obj, schema=None, stem=None):
+             _template_placeholders(obj[key], key, problems)
+ 
+     # Optional full JSON Schema validation.
+-    if schema is not None:
+-        try:
+-            import jsonschema  # type: ignore
+-            validator = jsonschema.Draft7Validator(schema)
+-            for err in sorted(validator.iter_errors(obj), key=lambda e: list(e.path)):
+-                loc = "/".join(str(p) for p in err.path) or "(root)"
+-                problems.append(f"schema:{loc}: {err.message}")
+-        except ImportError:
+-            pass
++    _schema_problems(obj, schema, problems)
+     return problems
+ 
+ 
+@@ -192,6 +242,19 @@ def validate_paradigm(obj, stem=None):
+         _missing({"iteration", "conditional", "return", "assignment"}, control, "control", problems)
+     if "expressible" in obj and not isinstance(obj["expressible"], list):
+         problems.append("paradigm: 'expressible' must be a list")
++    if obj.get("id") == KERNEL_PARADIGM:
++        profile = obj.get("kernel_profile")
++        if not isinstance(profile, dict):
++            problems.append("paradigm: Kernel requires a kernel_profile object")
++        else:
++            _missing(KERNEL_PROFILE_KEYS, profile, "kernel_profile", problems)
++            for key in sorted(set(profile) - KERNEL_PROFILE_KEYS):
++                problems.append(f"kernel_profile: unknown key {key!r}")
++            if profile.get("specification") != "ISO/IEC 9899":
++                problems.append("kernel_profile: specification must be ISO/IEC 9899")
++            _validate_kernel_interface(profile, "kernel_profile", "c_standards", problems)
++    elif "kernel_profile" in obj:
++        problems.append("paradigm: kernel_profile is reserved for Kernel")
+     return problems
+ 
+ 
+@@ -228,6 +291,7 @@ def validate_all(targets_dir=None, schema_path=None):
+ 
+     problems = []
+     targets, paradigms = [], []
++    paradigm_data = {}
+     paradigm_ids = set(list_paradigms(d))
+     for pid in list_paradigms(d):
+         try:
+@@ -237,6 +301,7 @@ def validate_all(targets_dir=None, schema_path=None):
+             continue
+         problems.extend(f"ti/{pid}.ti: {p}" for p in validate_paradigm(obj, stem=pid))
+         paradigms.append(pid)
++        paradigm_data[pid] = obj
+     for tid in list_targets(d):
+         try:
+             obj = _load_json(d / f"{tid}.t")
+@@ -244,10 +309,26 @@ def validate_all(targets_dir=None, schema_path=None):
+             problems.append(f"{tid}.t: {exc}")
+             continue
+         problems.extend(f"{tid}.t: {p}" for p in validate_target(obj, schema=schema, stem=tid))
+-        if obj.get("paradigm") not in paradigm_ids:
+-            problems.append(f"{tid}.t: paradigm {obj.get('paradigm')!r} has no ti/*.ti file")
+-        for hint in obj.get("hints", []):
+-            if hint not in paradigm_ids:
++        if not isinstance(obj, dict):
++            continue
++        paradigm = obj.get("paradigm")
++        if not isinstance(paradigm, str) or paradigm not in paradigm_ids:
++            problems.append(f"{tid}.t: paradigm {paradigm!r} has no ti/*.ti file")
++        hints = obj.get("hints", [])
++        for hint in hints if isinstance(hints, list) else ():
++            if not isinstance(hint, str) or hint not in paradigm_ids:
+                 problems.append(f"{tid}.t: hint {hint!r} has no ti/*.ti file")
++        native = obj.get("native_pipeline")
++        kernel = paradigm_data.get(KERNEL_PARADIGM, {})
++        profile = kernel.get("kernel_profile") if isinstance(kernel, dict) else None
++        if obj.get("kind") == "native-bridge" and isinstance(native, dict) and isinstance(profile, dict):
++            for target_key, profile_key in (
++                ("source_standard", "c_standards"),
++                ("interface_format", "interface_format"),
++                ("runtime_form", "runtime_form"),
++            ):
++                if native.get(target_key) != profile.get(profile_key):
++                    problems.append(f"{tid}.t: native_pipeline.{target_key} must match "
++                                    f"Kernel.ti kernel_profile.{profile_key}")
+         targets.append(tid)
+     return {"targets": sorted(targets), "paradigms": sorted(paradigms), "problems": problems}
+diff --git a/cornerstone/Amalgam8/SDK/tests/test_engine.py b/cornerstone/Amalgam8/SDK/tests/test_engine.py
+index 6f720d4..ac01024 100644
+--- a/cornerstone/Amalgam8/SDK/tests/test_engine.py
++++ b/cornerstone/Amalgam8/SDK/tests/test_engine.py
+@@ -23,6 +23,10 @@ class TestEngine(unittest.TestCase):
+             with self.subTest(target=tid):
+                 t = a.load_target(D, tid)
+                 p = a.load_paradigm(D, t.data["paradigm"])
++                if t.data["kind"] == "native-bridge":
++                    with self.assertRaisesRegex(a.AmirError, "not an AMIR renderer"):
++                        a.adapt(amir, t, p)
++                    continue
+                 out = a.adapt(amir, t, p)
+                 self.assertIsInstance(out, str)
+                 self.assertTrue(out.strip())
+@@ -79,6 +83,10 @@ class TestEngine(unittest.TestCase):
+             with self.subTest(target=tid):
+                 t = a.load_target(D, tid)
+                 p = a.load_paradigm(D, t.data["paradigm"])
++                if t.data["kind"] == "native-bridge":
++                    with self.assertRaisesRegex(a.AmirError, "not an AMIR renderer"):
++                        a.adapt(amir, t, p)
++                    continue
+                 out = a.adapt(amir, t, p)
+                 self.assertIsInstance(out, str)
+                 self.assertTrue(out.strip())
+diff --git a/cornerstone/Amalgam8/SDK/tests/test_targets.py b/cornerstone/Amalgam8/SDK/tests/test_targets.py
+index 9d1a565..38c1df3 100644
+--- a/cornerstone/Amalgam8/SDK/tests/test_targets.py
++++ b/cornerstone/Amalgam8/SDK/tests/test_targets.py
+@@ -1,5 +1,8 @@
+ """Tests for target/paradigm descriptions and catalog-wide validation."""
+ import copy
++import json
++import shutil
++import tempfile
+ import sys
+ import pathlib
+ import unittest
+@@ -14,16 +17,16 @@ FIX = pathlib.Path(__file__).resolve().parents[1] / "examples"
+ class TestTargets(unittest.TestCase):
+     def test_list_targets(self):
+         ids = a.list_targets(D)
+-        for expected in ("C", "C++", "Python", "Java", "SML", "OCaml", "Crystal", "Node"):
++        for expected in ("C", "C++", "Python", "Java", "SML", "OCaml", "Crystal", "Node", "Tilly"):
+             self.assertIn(expected, ids)
+-        self.assertEqual(len(ids), 8)
++        self.assertEqual(len(ids), 9)
+ 
+     def test_list_paradigms(self):
+         ids = a.list_paradigms(D)
+         for expected in ("imperative", "functional", "dataflow",
+-                         "category", "comblogic"):
++                         "category", "comblogic", "Kernel"):
+             self.assertIn(expected, ids)
+-        self.assertEqual(len(ids), 5)
++        self.assertEqual(len(ids), 6)
+ 
+     def test_load_target_C_validates(self):
+         t = a.load_target(D, "C")
+@@ -44,6 +47,46 @@ class TestTargets(unittest.TestCase):
+         self.assertIn("C", result["targets"])
+         self.assertIn("imperative", result["paradigms"])
+ 
++    def test_tilly_native_bridge_contract(self):
++        target = a.load_target(D, "Tilly")
++        kernel = a.load_paradigm(D, "Kernel")
++        self.assertEqual(target.data["kind"], "native-bridge")
++        self.assertEqual(target.data["semantic_profiles"], ["kernel-aot"])
++        self.assertEqual(target.data["native_pipeline"]["source_standard"],
++                         ["c89", "c99", "c11"])
++        self.assertEqual(kernel.data["kernel_profile"]["specification"], "ISO/IEC 9899")
++        self.assertEqual(target.data["native_pipeline"]["interface_format"],
++                         kernel.data["kernel_profile"]["interface_format"])
++        self.assertNotIn("declarations", target.data)
++        amir = a.parse_am8("(library Demo (def value 42))")
++        with self.assertRaisesRegex(a.AmirError, "not an AMIR renderer"):
++            a.adapt(amir, target, kernel)
++
++    def test_native_shape_rejects_renderer_fields_and_unknown_abi(self):
++        good = a.load_target(D, "Tilly").data
++        schema = json.loads(a.default_schema_path(D).read_text(encoding="utf-8"))
++        self.assertEqual(a.validate_target(good, schema=schema, stem="Tilly"), [])
++        mixed = dict(good, declarations={})
++        self.assertTrue(a.validate_target(mixed, schema=schema, stem="Tilly"))
++        bad = copy.deepcopy(good)
++        bad["native_pipeline"]["interface_format"] = "guess-a-c-abi"
++        self.assertTrue(a.validate_target(bad, stem="Tilly"))
++        bad = copy.deepcopy(good)
++        bad["native_pipeline"]["source_standard"] = ["c11", "c11", []]
++        self.assertTrue(a.validate_target(bad, stem="Tilly"))
++
++    def test_kernel_profile_must_agree_with_native_target(self):
++        with tempfile.TemporaryDirectory() as temporary:
++            custom = pathlib.Path(temporary) / "targets"
++            shutil.copytree(D, custom)
++            p = custom / "ti" / "Kernel.ti"
++            kernel = json.loads(p.read_text(encoding="utf-8"))
++            kernel["kernel_profile"]["c_standards"] = ["c11"]
++            p.write_text(json.dumps(kernel), encoding="utf-8")
++            problems = a.validate_all(custom)["problems"]
++            self.assertTrue(any("native_pipeline.source_standard must match" in item
++                                for item in problems), problems)
++
+     def test_validate_target_rejects_broken_target(self):
+         good = a.load_target(D, "C").data
+         # missing a required section
+diff --git a/cornerstone/Amalgam8/targets/Tilly.t b/cornerstone/Amalgam8/targets/Tilly.t
+new file mode 100644
+index 0000000..fbed960
+--- /dev/null
++++ b/cornerstone/Amalgam8/targets/Tilly.t
+@@ -0,0 +1,22 @@
++{
++  "id": "Tilly",
++  "schema": 1,
++  "display": "Tilly native C kernel bridge",
++  "paradigm": "Kernel",
++  "extension": ".tly",
++  "kind": "native-bridge",
++  "semantic_profiles": ["kernel-aot"],
++  "native_pipeline": {
++    "id": "kernel-aot",
++    "source_standard": ["c89", "c99", "c11"],
++    "interface_format": "stdin-bytes-stdout-u32-v1",
++    "runtime_form": "Domainlet"
++  },
++  "notes": [
++    "Consumes an approved ISO/IEC 9899 C header-only kernel and a curated wrapper, not arbitrary AMIR.",
++    "The wrapper is compiled ahead of time to a native executable. The .tly extension describes the Tilly binding, not the native executable.",
++    "Tilly invokes the prebuilt wrapper through Domainlet; neither the target nor the runtime translates C functions into Lua.",
++    "The pilot wire contract is stdin-bytes-stdout-u32-v1. No C symbol, signature, memory layout, or FFI conversion is inferred.",
++    "Native kernels and wrappers are trusted code. This descriptor does not grant filesystem access or provide process isolation."
++  ]
++}
+diff --git a/cornerstone/Amalgam8/targets/target.schema.json@v1 b/cornerstone/Amalgam8/targets/target.schema.json@v1
+index ee81e2d..31c8115 100644
+--- a/cornerstone/Amalgam8/targets/target.schema.json@v1
++++ b/cornerstone/Amalgam8/targets/target.schema.json@v1
+@@ -2,14 +2,40 @@
+   "$schema": "http://json-schema.org/draft-07/schema#",
+   "$id": "https://libstone.dev/amalgam8/target.schema.json@v1",
+   "title": "Amalgam8 target description (v1)",
+-  "description": "Declarative syntax table describing how the Amalgam8 adapter lowers AMIR into one target language. See docs/adapter.md for the normative template contract.",
++  "description": "A declarative syntax renderer or an explicitly separate native bridge profile. See docs/adapter.md for the template contract.",
+   "type": "object",
+   "additionalProperties": false,
+-  "required": [
+-    "id", "schema", "display", "paradigm", "extension", "kind",
+-    "identifier", "operators", "literals", "types", "format",
+-    "declarations", "statements", "expressions",
+-    "preamble", "postamble", "entry"
++  "required": ["id", "schema", "display", "paradigm", "extension", "kind"],
++  "allOf": [
++    {
++      "if": { "properties": { "kind": { "const": "native-bridge" } }, "required": ["kind"] },
++      "then": {
++        "required": ["native_pipeline", "semantic_profiles"],
++        "properties": {
++          "paradigm": { "const": "Kernel" },
++          "extension": { "const": ".tly" },
++          "semantic_profiles": { "const": ["kernel-aot"] }
++        },
++        "not": {
++          "anyOf": [
++            {"required": ["identifier"]}, {"required": ["operators"]},
++            {"required": ["literals"]}, {"required": ["types"]}, {"required": ["format"]},
++            {"required": ["declarations"]}, {"required": ["statements"]}, {"required": ["expressions"]},
++            {"required": ["preamble"]}, {"required": ["postamble"]}, {"required": ["entry"]}
++          ]
++        }
++      },
++      "else": {
++        "required": [
++          "identifier", "operators", "literals", "types", "format", "declarations",
++          "statements", "expressions", "preamble", "postamble", "entry"
++        ],
++        "not": { "anyOf": [
++          { "required": ["native_pipeline"] },
++          { "properties": { "paradigm": { "const": "Kernel" } }, "required": ["paradigm"] }
++        ] }
++      }
++    }
+   ],
+   "properties": {
+     "id": {
+@@ -21,7 +47,7 @@
+     "display": { "type": "string", "minLength": 1 },
+     "paradigm": {
+       "type": "string",
+-      "enum": ["imperative", "functional", "dataflow", "category", "comblogic"],
++      "enum": ["imperative", "functional", "dataflow", "category", "comblogic", "Kernel"],
+       "description": "Id of a ti/<paradigm>.ti paradigm interface."
+     },
+     "hints": {
+@@ -34,7 +60,21 @@
+       "description": "Optional extra paradigm ids consulted for lowering guidance."
+     },
+     "extension": { "type": "string", "pattern": "^\\.[A-Za-z0-9+]+$" },
+-    "kind": { "type": "string", "enum": ["compiled", "interpreted"] },
++    "kind": { "type": "string", "enum": ["compiled", "interpreted", "native-bridge"] },
++    "native_pipeline": {
++      "type": "object",
++      "additionalProperties": false,
++      "required": ["id", "source_standard", "interface_format", "runtime_form"],
++      "properties": {
++        "id": { "const": "kernel-aot" },
++        "source_standard": {
++          "type": "array", "minItems": 1, "uniqueItems": true,
++          "items": { "enum": ["c89", "c99", "c11"] }
++        },
++        "interface_format": { "const": "stdin-bytes-stdout-u32-v1" },
++        "runtime_form": { "const": "Domainlet" }
++      }
++    },
+     "semantic_profiles": {
+       "type": "array",
+       "items": { "type": "string", "pattern": "^[a-z][a-z0-9-]*$" },
+diff --git a/cornerstone/Amalgam8/targets/ti/Kernel.ti b/cornerstone/Amalgam8/targets/ti/Kernel.ti
+new file mode 100644
+index 0000000..d5bed19
+--- /dev/null
++++ b/cornerstone/Amalgam8/targets/ti/Kernel.ti
+@@ -0,0 +1,29 @@
++{
++  "id": "Kernel",
++  "display": "ISO/IEC 9899 native C header-only kernels",
++  "description": "A reusable C implementation supplied in headers, commonly with a single-translation-unit implementation macro, such as a kernel in millstone/kernels. A curated wrapper preserves the C implementation by compiling it natively and exposes an explicit Tilly process interface.",
++  "evaluation": "native-strict",
++  "state_model": "native-process",
++  "control": {
++    "iteration": "native-c",
++    "conditional": "native-c",
++    "return": "native-c",
++    "assignment": "native-c"
++  },
++  "expressible": ["header-kernel", "curated-wrapper", "process-binding"],
++  "kernel_profile": {
++    "specification": "ISO/IEC 9899",
++    "c_standards": ["c89", "c99", "c11"],
++    "interface_format": "stdin-bytes-stdout-u32-v1",
++    "runtime_form": "Domainlet"
++  },
++  "lowering_notes": [
++    "c89 is the compiler label for ANSI C89 / the equivalent ISO C90 language; c99 and c11 select the corresponding ISO revisions.",
++    "The accepted standards are compiler modes, not a promise that every kernel supports every standard. The pilot compiles only explicitly supported kernel-wrapper pairs.",
++    "Compile the approved source and its implementation defines once in a native wrapper translation unit; keep C evaluation, integer behavior, linkage, and object layout native.",
++    "The versioned process interface carries bytes on stdin and a decimal uint32 result on stdout, terminated by a newline. A nonzero process exit is an error.",
++    "Do not infer shared-library exports, raw pointer lifetimes, struct layouts, varargs, callbacks, or other FFI mappings from C header syntax.",
++    "A Tilly Domainlet may invoke the precompiled wrapper for that interface; it does not compile headers or port C semantics to Lua at runtime."
++  ],
++  "required_hints": []
++}

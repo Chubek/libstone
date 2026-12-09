@@ -1,0 +1,1347 @@
+
+
+<!DOCTYPE html>
+
+<html lang="en-US">
+<head>
+  <meta charset="UTF-8">
+  <meta http-equiv="X-UA-Compatible" content="IE=Edge">
+
+  <link rel="stylesheet" href="../../assets/css/just-the-docs-default.css">
+
+  <link rel="stylesheet" href="../../assets/css/just-the-docs-head-nav.css" id="jtd-head-nav-stylesheet">
+
+  <style id="jtd-nav-activation">
+  
+
+    .site-nav > ul.nav-list:first-child > li > a,
+    
+    .site-nav > ul.nav-list:first-child > li > ul > li:not(:nth-child(4)) > a,
+    .site-nav > ul.nav-list:first-child > li > ul > li > ul > li a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:not(:first-child) a,
+    .site-nav li.external a {
+      background-image: none;
+    }
+
+    .site-nav > ul.nav-list:first-child > li:nth-child(5) > ul > li:nth-child(4) > a {
+      font-weight: 600;
+      text-decoration: none;
+    }.site-nav > ul.nav-list:first-child > li:nth-child(5) > button svg,
+    .site-nav > ul.nav-list:first-child > li:nth-child(5) > ul > li:nth-child(4) > button svg {
+      transform: rotate(-90deg);
+    }.site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(5) > ul.nav-list,
+    .site-nav > ul.nav-list:first-child > li.nav-list-item:nth-child(5) > ul.nav-list > li.nav-list-item:nth-child(4) > ul.nav-list {
+      display: block;
+    }
+  </style>
+
+  
+
+  
+    <script src="../../assets/js/vendor/lunr.min.js"></script>
+  
+
+  <script src="../../assets/js/just-the-docs.js"></script>
+
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+
+  
+
+
+
+  <!-- Begin Jekyll SEO tag v2.9.1 -->
+<title>Error Handling | Claricle PostScript Language Guide</title>
+<meta name="generator" content="Jekyll v4.4.1" />
+<meta property="og:title" content="Error Handling" />
+<meta property="og:locale" content="en_US" />
+<meta name="description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<meta name="twitter:description" property="og:description" content="Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples" />
+<link rel="canonical" href="index.html" />
+<meta property="og:url" content="https://www.claricle.org/postscript-guide/usage/error-handling/" />
+<meta property="og:site_name" content="Claricle PostScript Language Guide" />
+<meta property="og:type" content="website" />
+<meta name="twitter:card" content="summary" />
+<meta name="twitter:title" content="Error Handling" />
+<script type="application/ld+json">
+{"@context":"https://schema.org","@type":"WebPage","description":"Comprehensive documentation for the PostScript programming language, covering operators, syntax, and practical usage examples","headline":"Error Handling","publisher":{"@type":"Organization","logo":{"@type":"ImageObject","url":"https://www.claricle.org/postscript-guide/assets/images/logo.svg"}},"url":"https://www.claricle.org/postscript-guide/usage/error-handling/"}</script>
+<!-- End Jekyll SEO tag -->
+
+
+  <!-- Favicon links for better browser support -->
+<link rel="icon" type="image/png" sizes="32x32" href="../../assets/images/favicon-32x32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="../../assets/images/favicon-16x16.png">
+<link rel="apple-touch-icon" sizes="180x180" href="../../assets/images/apple-touch-icon.png">
+<link rel="icon" type="image/svg+xml" href="../../assets/images/logo.svg">
+
+</head>
+
+<body>
+  <a class="skip-to-main" href="index.html#main-content">Skip to main content</a>
+  <svg xmlns="http://www.w3.org/2000/svg" class="d-none">
+  <symbol id="svg-link" viewBox="0 0 24 24">
+  <title>Link</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-link">
+    <path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"></path><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"></path>
+  </svg>
+</symbol>
+
+  <symbol id="svg-menu" viewBox="0 0 24 24">
+  <title>Menu</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-menu">
+    <line x1="3" y1="12" x2="21" y2="12"></line><line x1="3" y1="6" x2="21" y2="6"></line><line x1="3" y1="18" x2="21" y2="18"></line>
+  </svg>
+</symbol>
+
+  <symbol id="svg-arrow-right" viewBox="0 0 24 24">
+  <title>Expand</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-chevron-right">
+    <polyline points="9 18 15 12 9 6"></polyline>
+  </svg>
+</symbol>
+
+  <!-- Feather. MIT License: https://github.com/feathericons/feather/blob/master/LICENSE -->
+<symbol id="svg-external-link" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-external-link">
+  <title id="svg-external-link-title">(external link)</title>
+  <path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path><polyline points="15 3 21 3 21 9"></polyline><line x1="10" y1="14" x2="21" y2="3"></line>
+</symbol>
+
+  
+    <symbol id="svg-doc" viewBox="0 0 24 24">
+  <title>Document</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-file">
+    <path d="M13 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V9z"></path><polyline points="13 2 13 9 20 9"></polyline>
+  </svg>
+</symbol>
+
+    <symbol id="svg-search" viewBox="0 0 24 24">
+  <title>Search</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="feather feather-search">
+    <circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+  </svg>
+</symbol>
+
+  
+  
+    <!-- Bootstrap Icons. MIT License: https://github.com/twbs/icons/blob/main/LICENSE.md -->
+<symbol id="svg-copy" viewBox="0 0 16 16">
+  <title>Copy</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard" viewBox="0 0 16 16">
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1h1a1 1 0 0 1 1 1V14a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V3.5a1 1 0 0 1 1-1h1v-1z"/>
+    <path d="M9.5 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3zm-3-1A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3z"/>
+  </svg>
+</symbol>
+<symbol id="svg-copied" viewBox="0 0 16 16">
+  <title>Copied</title>
+  <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-clipboard-check-fill" viewBox="0 0 16 16">
+    <path d="M6.5 0A1.5 1.5 0 0 0 5 1.5v1A1.5 1.5 0 0 0 6.5 4h3A1.5 1.5 0 0 0 11 2.5v-1A1.5 1.5 0 0 0 9.5 0h-3Zm3 1a.5.5 0 0 1 .5.5v1a.5.5 0 0 1-.5.5h-3a.5.5 0 0 1-.5-.5v-1a.5.5 0 0 1 .5-.5h3Z"/>
+    <path d="M4 1.5H3a2 2 0 0 0-2 2V14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V3.5a2 2 0 0 0-2-2h-1v1A2.5 2.5 0 0 1 9.5 5h-3A2.5 2.5 0 0 1 4 2.5v-1Zm6.854 7.354-3 3a.5.5 0 0 1-.708 0l-1.5-1.5a.5.5 0 0 1 .708-.708L7.5 10.793l2.646-2.647a.5.5 0 0 1 .708.708Z"/>
+  </svg>
+</symbol>
+
+  
+</svg>
+
+  
+    <header class="side-bar">
+  <div class="site-header">
+    <a href="../../index.html" class="site-title lh-tight">
+  <div class="site-logo" role="img" aria-label="Claricle PostScript Language Guide"></div>
+
+</a>
+    <button id="menu-button" class="site-button btn-reset" aria-label="Menu" aria-expanded="false">
+      <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-menu"></use></svg>
+    </button>
+  </div>
+
+  <nav aria-label="Main" id="site-nav" class="site-nav">
+  
+  
+    <ul class="nav-list"><li class="nav-list-item"><a href="../../index.html" class="nav-list-link">Home</a></li><li class="nav-list-item"><a href="../../introduction/index.html" class="nav-list-link">Introduction</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Language Syntax submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../syntax/index.html" class="nav-list-link">Language Syntax</a><ul class="nav-list"><li class="nav-list-item"><a href="../../syntax/objects/index.html" class="nav-list-link">Objects</a></li><li class="nav-list-item"><a href="../../syntax/tokens/index.html" class="nav-list-link">Tokens</a></li><li class="nav-list-item"><a href="../../syntax/operators/index.html" class="nav-list-link">Operators</a></li><li class="nav-list-item"><a href="../../syntax/procedures/index.html" class="nav-list-link">Procedures</a></li><li class="nav-list-item"><a href="../../syntax/arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../../syntax/dictionaries/index.html" class="nav-list-link">Dictionaries</a></li><li class="nav-list-item"><a href="../../syntax/strings/index.html" class="nav-list-link">Strings</a></li><li class="nav-list-item"><a href="../../syntax/data-types/index.html" class="nav-list-link">Data Types</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="PostScript Levels submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../levels/index.html" class="nav-list-link">PostScript Levels</a><ul class="nav-list"><li class="nav-list-item"><a href="../../levels/level-1/index.html" class="nav-list-link">PostScript Level 1</a></li><li class="nav-list-item"><a href="../../levels/level-2/index.html" class="nav-list-link">PostScript Level 2</a></li><li class="nav-list-item"><a href="../../levels/level-3/index.html" class="nav-list-link">PostScript Level 3</a></li><li class="nav-list-item"><a href="../../levels/comparison/index.html" class="nav-list-link">Version Comparison</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Usage Guides submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../index.html" class="nav-list-link">Usage Guides</a><ul class="nav-list"><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Basic Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../basic/index.html" class="nav-list-link">Basic Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../basic/stack-operations/index.html" class="nav-list-link">Stack Operations</a></li><li class="nav-list-item"><a href="../basic/coordinate-systems/index.html" class="nav-list-link">Coordinate Systems</a></li><li class="nav-list-item"><a href="../basic/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../basic/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../basic/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../basic/arrays/index.html" class="nav-list-link">Arrays</a></li><li class="nav-list-item"><a href="../basic/composite-objects/index.html" class="nav-list-link">Composite Objects</a></li><li class="nav-list-item"><a href="../basic/procedures/index.html" class="nav-list-link">Procedures</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Advanced Usage submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../advanced/index.html" class="nav-list-link">Advanced Usage</a><ul class="nav-list"><li class="nav-list-item"><a href="../advanced/fonts-text/index.html" class="nav-list-link">Fonts and Text</a></li><li class="nav-list-item"><a href="../advanced/color-spaces/index.html" class="nav-list-link">Color Spaces</a></li><li class="nav-list-item"><a href="../advanced/patterns/index.html" class="nav-list-link">Patterns</a></li><li class="nav-list-item"><a href="../advanced/forms/index.html" class="nav-list-link">Forms</a></li><li class="nav-list-item"><a href="../advanced/images/index.html" class="nav-list-link">Images</a></li><li class="nav-list-item"><a href="../advanced/device-control/index.html" class="nav-list-link">Device Control</a></li><li class="nav-list-item"><a href="../advanced/file-operations/index.html" class="nav-list-link">File Operations</a></li><li class="nav-list-item"><a href="../advanced/error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../advanced/resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><a href="../debugging/index.html" class="nav-list-link">Debugging</a></li><li class="nav-list-item"><a href="index.html" class="nav-list-link">Error Handling</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Commands submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../commands/index.html" class="nav-list-link">Commands</a><ul class="nav-list"><li class="nav-list-item"><a href="../../commands/stack-manipulation/index.html" class="nav-list-link">Stack Manipulation</a></li><li class="nav-list-item"><a href="../../commands/arithmetic-math/index.html" class="nav-list-link">Arithmetic and Math</a></li><li class="nav-list-item"><a href="../../commands/array-string/index.html" class="nav-list-link">Array and String Operations</a></li><li class="nav-list-item"><a href="../../commands/dictionary/index.html" class="nav-list-link">Dictionary Operations</a></li><li class="nav-list-item"><a href="../../commands/relational-boolean/index.html" class="nav-list-link">Relational and Boolean</a></li><li class="nav-list-item"><a href="../../commands/control-flow/index.html" class="nav-list-link">Control Flow</a></li><li class="nav-list-item"><a href="../../commands/vm/index.html" class="nav-list-link">Virtual Memory</a></li><li class="nav-list-item"><a href="../../commands/graphics-state/index.html" class="nav-list-link">Graphics State</a></li><li class="nav-list-item"><a href="../../commands/path-construction/index.html" class="nav-list-link">Path Construction</a></li><li class="nav-list-item"><a href="../../commands/painting/index.html" class="nav-list-link">Painting</a></li><li class="nav-list-item"><a href="../../commands/font-text/index.html" class="nav-list-link">Font and Text</a></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Command Reference submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../commands/references/index.html" class="nav-list-link">Command Reference</a><ul class="nav-list"><li class="nav-list-item"><a href="../../commands/references/add/index.html" class="nav-list-link">add</a></li><li class="nav-list-item"><a href="../../commands/references/array/index.html" class="nav-list-link">array</a></li><li class="nav-list-item"><a href="../../commands/references/dict/index.html" class="nav-list-link">dict</a></li><li class="nav-list-item"><a href="../../commands/references/eq/index.html" class="nav-list-link">eq</a></li><li class="nav-list-item"><a href="../../commands/references/fill/index.html" class="nav-list-link">fill</a></li><li class="nav-list-item"><a href="../../commands/references/findfont/index.html" class="nav-list-link">findfont</a></li><li class="nav-list-item"><a href="../../commands/references/gsave/index.html" class="nav-list-link">gsave</a></li><li class="nav-list-item"><a href="../../commands/references/if/index.html" class="nav-list-link">if</a></li><li class="nav-list-item"><a href="../../commands/references/moveto/index.html" class="nav-list-link">moveto</a></li><li class="nav-list-item"><a href="../../commands/references/pop/index.html" class="nav-list-link">pop</a></li><li class="nav-list-item"><a href="../../commands/references/showpage/index.html" class="nav-list-link">showpage</a></li><li class="nav-list-item"><a href="../../commands/references/translate/index.html" class="nav-list-link">translate</a></li><li class="nav-list-item"><a href="../../commands/references/begin/index.html" class="nav-list-link">begin</a></li><li class="nav-list-item"><a href="../../commands/references/brackets/index.html" class="nav-list-link">`[` ... `]` (Array Brackets)</a></li><li class="nav-list-item"><a href="../../commands/references/copypage/index.html" class="nav-list-link">copypage</a></li><li class="nav-list-item"><a href="../../commands/references/eofill/index.html" class="nav-list-link">eofill</a></li><li class="nav-list-item"><a href="../../commands/references/exch/index.html" class="nav-list-link">exch</a></li><li class="nav-list-item"><a href="../../commands/references/grestore/index.html" class="nav-list-link">grestore</a></li><li class="nav-list-item"><a href="../../commands/references/ifelse/index.html" class="nav-list-link">ifelse</a></li><li class="nav-list-item"><a href="../../commands/references/ne/index.html" class="nav-list-link">ne</a></li><li class="nav-list-item"><a href="../../commands/references/rmoveto/index.html" class="nav-list-link">rmoveto</a></li><li class="nav-list-item"><a href="../../commands/references/scale/index.html" class="nav-list-link">scale</a></li><li class="nav-list-item"><a href="../../commands/references/scalefont/index.html" class="nav-list-link">scalefont</a></li><li class="nav-list-item"><a href="../../commands/references/sethsbcolor/index.html" class="nav-list-link">sethsbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/sub/index.html" class="nav-list-link">sub</a></li><li class="nav-list-item"><a href="../../commands/references/dup/index.html" class="nav-list-link">dup</a></li><li class="nav-list-item"><a href="../../commands/references/end/index.html" class="nav-list-link">end</a></li><li class="nav-list-item"><a href="../../commands/references/for/index.html" class="nav-list-link">for</a></li><li class="nav-list-item"><a href="../../commands/references/ge/index.html" class="nav-list-link">ge</a></li><li class="nav-list-item"><a href="../../commands/references/lineto/index.html" class="nav-list-link">lineto</a></li><li class="nav-list-item"><a href="../../commands/references/makefont/index.html" class="nav-list-link">makefont</a></li><li class="nav-list-item"><a href="../../commands/references/mul/index.html" class="nav-list-link">mul</a></li><li class="nav-list-item"><a href="../../commands/references/nulldevice/index.html" class="nav-list-link">nulldevice</a></li><li class="nav-list-item"><a href="../../commands/references/rotate/index.html" class="nav-list-link">rotate</a></li><li class="nav-list-item"><a href="../../commands/references/setgray/index.html" class="nav-list-link">setgray</a></li><li class="nav-list-item"><a href="../../commands/references/ufill/index.html" class="nav-list-link">ufill</a></li><li class="nav-list-item"><a href="../../commands/references/aload/index.html" class="nav-list-link">aload</a></li><li class="nav-list-item"><a href="../../commands/references/concat/index.html" class="nav-list-link">concat</a></li><li class="nav-list-item"><a href="../../commands/references/copy/index.html" class="nav-list-link">copy</a></li><li class="nav-list-item"><a href="../../commands/references/def/index.html" class="nav-list-link">def</a></li><li class="nav-list-item"><a href="../../commands/references/div/index.html" class="nav-list-link">div</a></li><li class="nav-list-item"><a href="../../commands/references/gt/index.html" class="nav-list-link">gt</a></li><li class="nav-list-item"><a href="../../commands/references/repeat/index.html" class="nav-list-link">repeat</a></li><li class="nav-list-item"><a href="../../commands/references/rlineto/index.html" class="nav-list-link">rlineto</a></li><li class="nav-list-item"><a href="../../commands/references/setfont/index.html" class="nav-list-link">setfont</a></li><li class="nav-list-item"><a href="../../commands/references/setlinewidth/index.html" class="nav-list-link">setlinewidth</a></li><li class="nav-list-item"><a href="../../commands/references/ueofill/index.html" class="nav-list-link">ueofill</a></li><li class="nav-list-item"><a href="../../commands/references/astore/index.html" class="nav-list-link">astore</a></li><li class="nav-list-item"><a href="../../commands/references/currentfont/index.html" class="nav-list-link">currentfont</a></li><li class="nav-list-item"><a href="../../commands/references/curveto/index.html" class="nav-list-link">curveto</a></li><li class="nav-list-item"><a href="../../commands/references/idiv/index.html" class="nav-list-link">idiv</a></li><li class="nav-list-item"><a href="../../commands/references/le/index.html" class="nav-list-link">le</a></li><li class="nav-list-item"><a href="../../commands/references/load/index.html" class="nav-list-link">load</a></li><li class="nav-list-item"><a href="../../commands/references/loop/index.html" class="nav-list-link">loop</a></li><li class="nav-list-item"><a href="../../commands/references/matrix/index.html" class="nav-list-link">matrix</a></li><li class="nav-list-item"><a href="../../commands/references/psindex/index.html" class="nav-list-link">index</a></li><li class="nav-list-item"><a href="../../commands/references/setrgbcolor/index.html" class="nav-list-link">setrgbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/stroke/index.html" class="nav-list-link">stroke</a></li><li class="nav-list-item"><a href="../../commands/references/definefont/index.html" class="nav-list-link">definefont</a></li><li class="nav-list-item"><a href="../../commands/references/exit/index.html" class="nav-list-link">exit</a></li><li class="nav-list-item"><a href="../../commands/references/get/index.html" class="nav-list-link">get</a></li><li class="nav-list-item"><a href="../../commands/references/identmatrix/index.html" class="nav-list-link">identmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/lt/index.html" class="nav-list-link">lt</a></li><li class="nav-list-item"><a href="../../commands/references/mod/index.html" class="nav-list-link">mod</a></li><li class="nav-list-item"><a href="../../commands/references/rcurveto/index.html" class="nav-list-link">rcurveto</a></li><li class="nav-list-item"><a href="../../commands/references/roll/index.html" class="nav-list-link">roll</a></li><li class="nav-list-item"><a href="../../commands/references/setlinecap/index.html" class="nav-list-link">setlinecap</a></li><li class="nav-list-item"><a href="../../commands/references/store/index.html" class="nav-list-link">store</a></li><li class="nav-list-item"><a href="../../commands/references/strokepath/index.html" class="nav-list-link">strokepath</a></li><li class="nav-list-item"><a href="../../commands/references/abs/index.html" class="nav-list-link">abs</a></li><li class="nav-list-item"><a href="../../commands/references/and/index.html" class="nav-list-link">and</a></li><li class="nav-list-item"><a href="../../commands/references/arc/index.html" class="nav-list-link">arc</a></li><li class="nav-list-item"><a href="../../commands/references/count/index.html" class="nav-list-link">count</a></li><li class="nav-list-item"><a href="../../commands/references/defaultmatrix/index.html" class="nav-list-link">defaultmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/known/index.html" class="nav-list-link">known</a></li><li class="nav-list-item"><a href="../../commands/references/put/index.html" class="nav-list-link">put</a></li><li class="nav-list-item"><a href="../../commands/references/setlinejoin/index.html" class="nav-list-link">setlinejoin</a></li><li class="nav-list-item"><a href="../../commands/references/stop/index.html" class="nav-list-link">stop</a></li><li class="nav-list-item"><a href="../../commands/references/undefinefont/index.html" class="nav-list-link">undefinefont</a></li><li class="nav-list-item"><a href="../../commands/references/ustroke/index.html" class="nav-list-link">ustroke</a></li><li class="nav-list-item"><a href="../../commands/references/arcn/index.html" class="nav-list-link">arcn</a></li><li class="nav-list-item"><a href="../../commands/references/clear/index.html" class="nav-list-link">clear</a></li><li class="nav-list-item"><a href="../../commands/references/currentmatrix/index.html" class="nav-list-link">currentmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/length/index.html" class="nav-list-link">length</a></li><li class="nav-list-item"><a href="../../commands/references/neg/index.html" class="nav-list-link">neg</a></li><li class="nav-list-item"><a href="../../commands/references/or/index.html" class="nav-list-link">or</a></li><li class="nav-list-item"><a href="../../commands/references/setcmykcolor/index.html" class="nav-list-link">setcmykcolor</a></li><li class="nav-list-item"><a href="../../commands/references/show/index.html" class="nav-list-link">show</a></li><li class="nav-list-item"><a href="../../commands/references/stopped/index.html" class="nav-list-link">stopped</a></li><li class="nav-list-item"><a href="../../commands/references/ustrokepath/index.html" class="nav-list-link">ustrokepath</a></li><li class="nav-list-item"><a href="../../commands/references/where/index.html" class="nav-list-link">where</a></li><li class="nav-list-item"><a href="../../commands/references/arct/index.html" class="nav-list-link">arct</a></li><li class="nav-list-item"><a href="../../commands/references/ashow/index.html" class="nav-list-link">ashow</a></li><li class="nav-list-item"><a href="../../commands/references/ceiling/index.html" class="nav-list-link">ceiling</a></li><li class="nav-list-item"><a href="../../commands/references/clip/index.html" class="nav-list-link">clip</a></li><li class="nav-list-item"><a href="../../commands/references/getinterval/index.html" class="nav-list-link">getinterval</a></li><li class="nav-list-item"><a href="../../commands/references/grestoreall/index.html" class="nav-list-link">grestoreall</a></li><li class="nav-list-item"><a href="../../commands/references/mark/index.html" class="nav-list-link">mark</a></li><li class="nav-list-item"><a href="../../commands/references/quit/index.html" class="nav-list-link">quit</a></li><li class="nav-list-item"><a href="../../commands/references/setmatrix/index.html" class="nav-list-link">setmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/undef/index.html" class="nav-list-link">undef</a></li><li class="nav-list-item"><a href="../../commands/references/xor/index.html" class="nav-list-link">xor</a></li><li class="nav-list-item"><a href="../../commands/references/arcto/index.html" class="nav-list-link">arcto</a></li><li class="nav-list-item"><a href="../../commands/references/cleartomark/index.html" class="nav-list-link">cleartomark</a></li><li class="nav-list-item"><a href="../../commands/references/currentdict/index.html" class="nav-list-link">currentdict</a></li><li class="nav-list-item"><a href="../../commands/references/eoclip/index.html" class="nav-list-link">eoclip</a></li><li class="nav-list-item"><a href="../../commands/references/exec/index.html" class="nav-list-link">exec</a></li><li class="nav-list-item"><a href="../../commands/references/floor/index.html" class="nav-list-link">floor</a></li><li class="nav-list-item"><a href="../../commands/references/gstate/index.html" class="nav-list-link">gstate</a></li><li class="nav-list-item"><a href="../../commands/references/initmatrix/index.html" class="nav-list-link">initmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/not/index.html" class="nav-list-link">not</a></li><li class="nav-list-item"><a href="../../commands/references/putinterval/index.html" class="nav-list-link">putinterval</a></li><li class="nav-list-item"><a href="../../commands/references/widthshow/index.html" class="nav-list-link">widthshow</a></li><li class="nav-list-item"><a href="../../commands/references/awidthshow/index.html" class="nav-list-link">awidthshow</a></li><li class="nav-list-item"><a href="../../commands/references/clippath/index.html" class="nav-list-link">clippath</a></li><li class="nav-list-item"><a href="../../commands/references/closepath/index.html" class="nav-list-link">closepath</a></li><li class="nav-list-item"><a href="../../commands/references/concatmatrix/index.html" class="nav-list-link">concatmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/countdictstack/index.html" class="nav-list-link">countdictstack</a></li><li class="nav-list-item"><a href="../../commands/references/counttomark/index.html" class="nav-list-link">counttomark</a></li><li class="nav-list-item"><a href="../../commands/references/forall/index.html" class="nav-list-link">forall</a></li><li class="nav-list-item"><a href="../../commands/references/round/index.html" class="nav-list-link">round</a></li><li class="nav-list-item"><a href="../../commands/references/setgstate/index.html" class="nav-list-link">setgstate</a></li><li class="nav-list-item"><a href="../../commands/references/true/index.html" class="nav-list-link">true</a></li><li class="nav-list-item"><a href="../../commands/references/currentgstate/index.html" class="nav-list-link">currentgstate</a></li><li class="nav-list-item"><a href="../../commands/references/dictstack/index.html" class="nav-list-link">dictstack</a></li><li class="nav-list-item"><a href="../../commands/references/false/index.html" class="nav-list-link">false</a></li><li class="nav-list-item"><a href="../../commands/references/invertmatrix/index.html" class="nav-list-link">invertmatrix</a></li><li class="nav-list-item"><a href="../../commands/references/kshow/index.html" class="nav-list-link">kshow</a></li><li class="nav-list-item"><a href="../../commands/references/newpath/index.html" class="nav-list-link">newpath</a></li><li class="nav-list-item"><a href="../../commands/references/packedarray/index.html" class="nav-list-link">packedarray</a></li><li class="nav-list-item"><a href="../../commands/references/rectfill/index.html" class="nav-list-link">rectfill</a></li><li class="nav-list-item"><a href="../../commands/references/truncate/index.html" class="nav-list-link">truncate</a></li><li class="nav-list-item"><a href="../../commands/references/cshow/index.html" class="nav-list-link">cshow</a></li><li class="nav-list-item"><a href="../../commands/references/currentpoint/index.html" class="nav-list-link">currentpoint</a></li><li class="nav-list-item"><a href="../../commands/references/maxlength/index.html" class="nav-list-link">maxlength</a></li><li class="nav-list-item"><a href="../../commands/references/rectstroke/index.html" class="nav-list-link">rectstroke</a></li><li class="nav-list-item"><a href="../../commands/references/setdash/index.html" class="nav-list-link">setdash</a></li><li class="nav-list-item"><a href="../../commands/references/sqrt/index.html" class="nav-list-link">sqrt</a></li><li class="nav-list-item"><a href="../../commands/references/string/index.html" class="nav-list-link">string</a></li><li class="nav-list-item"><a href="../../commands/references/transform/index.html" class="nav-list-link">transform</a></li><li class="nav-list-item"><a href="../../commands/references/anchorsearch/index.html" class="nav-list-link">anchorsearch</a></li><li class="nav-list-item"><a href="../../commands/references/currentdash/index.html" class="nav-list-link">currentdash</a></li><li class="nav-list-item"><a href="../../commands/references/exp/index.html" class="nav-list-link">exp</a></li><li class="nav-list-item"><a href="../../commands/references/itransform/index.html" class="nav-list-link">itransform</a></li><li class="nav-list-item"><a href="../../commands/references/rectclip/index.html" class="nav-list-link">rectclip</a></li><li class="nav-list-item"><a href="../../commands/references/stringwidth/index.html" class="nav-list-link">stringwidth</a></li><li class="nav-list-item"><a href="../../commands/references/xyshow/index.html" class="nav-list-link">xyshow</a></li><li class="nav-list-item"><a href="../../commands/references/charpath/index.html" class="nav-list-link">charpath</a></li><li class="nav-list-item"><a href="../../commands/references/dtransform/index.html" class="nav-list-link">dtransform</a></li><li class="nav-list-item"><a href="../../commands/references/ln/index.html" class="nav-list-link">ln</a></li><li class="nav-list-item"><a href="../../commands/references/search/index.html" class="nav-list-link">search</a></li><li class="nav-list-item"><a href="../../commands/references/setmiterlimit/index.html" class="nav-list-link">setmiterlimit</a></li><li class="nav-list-item"><a href="../../commands/references/currentlinewidth/index.html" class="nav-list-link">currentlinewidth</a></li><li class="nav-list-item"><a href="../../commands/references/idtransform/index.html" class="nav-list-link">idtransform</a></li><li class="nav-list-item"><a href="../../commands/references/log/index.html" class="nav-list-link">log</a></li><li class="nav-list-item"><a href="../../commands/references/token/index.html" class="nav-list-link">token</a></li><li class="nav-list-item"><a href="../../commands/references/currentlinecap/index.html" class="nav-list-link">currentlinecap</a></li><li class="nav-list-item"><a href="../../commands/references/cvs/index.html" class="nav-list-link">cvs</a></li><li class="nav-list-item"><a href="../../commands/references/sin/index.html" class="nav-list-link">sin</a></li><li class="nav-list-item"><a href="../../commands/references/cos/index.html" class="nav-list-link">cos</a></li><li class="nav-list-item"><a href="../../commands/references/currentlinejoin/index.html" class="nav-list-link">currentlinejoin</a></li><li class="nav-list-item"><a href="../../commands/references/cvn/index.html" class="nav-list-link">cvn</a></li><li class="nav-list-item"><a href="../../commands/references/atan/index.html" class="nav-list-link">atan</a></li><li class="nav-list-item"><a href="../../commands/references/currentmiterlimit/index.html" class="nav-list-link">currentmiterlimit</a></li><li class="nav-list-item"><a href="../../commands/references/cvi/index.html" class="nav-list-link">cvi</a></li><li class="nav-list-item"><a href="../../commands/references/bitshift/index.html" class="nav-list-link">bitshift</a></li><li class="nav-list-item"><a href="../../commands/references/currentgray/index.html" class="nav-list-link">currentgray</a></li><li class="nav-list-item"><a href="../../commands/references/cvr/index.html" class="nav-list-link">cvr</a></li><li class="nav-list-item"><a href="../../commands/references/currentrgbcolor/index.html" class="nav-list-link">currentrgbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/cvlit/index.html" class="nav-list-link">cvlit</a></li><li class="nav-list-item"><a href="../../commands/references/rand/index.html" class="nav-list-link">rand</a></li><li class="nav-list-item"><a href="../../commands/references/currentcmykcolor/index.html" class="nav-list-link">currentcmykcolor</a></li><li class="nav-list-item"><a href="../../commands/references/cvx/index.html" class="nav-list-link">cvx</a></li><li class="nav-list-item"><a href="../../commands/references/srand/index.html" class="nav-list-link">srand</a></li><li class="nav-list-item"><a href="../../commands/references/currenthsbcolor/index.html" class="nav-list-link">currenthsbcolor</a></li><li class="nav-list-item"><a href="../../commands/references/rrand/index.html" class="nav-list-link">rrand</a></li><li class="nav-list-item"><a href="../../commands/references/type/index.html" class="nav-list-link">type</a></li><li class="nav-list-item"><a href="../../commands/references/xcheck/index.html" class="nav-list-link">xcheck</a></li><li class="nav-list-item"><a href="../../commands/references/rcheck/index.html" class="nav-list-link">rcheck</a></li><li class="nav-list-item"><a href="../../commands/references/wcheck/index.html" class="nav-list-link">wcheck</a></li><li class="nav-list-item"><a href="../../commands/references/currentglobal/index.html" class="nav-list-link">currentglobal</a></li><li class="nav-list-item"><a href="../../commands/references/currentpagedevice/index.html" class="nav-list-link">currentpagedevice</a></li><li class="nav-list-item"><a href="../../commands/references/filter/index.html" class="nav-list-link">filter</a></li><li class="nav-list-item"><a href="../../commands/references/makepattern/index.html" class="nav-list-link">makepattern</a></li><li class="nav-list-item"><a href="../../commands/references/setblackgeneration/index.html" class="nav-list-link">setblackgeneration</a></li><li class="nav-list-item"><a href="../../commands/references/setcolor/index.html" class="nav-list-link">setcolor</a></li><li class="nav-list-item"><a href="../../commands/references/setcolorspace/index.html" class="nav-list-link">setcolorspace</a></li><li class="nav-list-item"><a href="../../commands/references/setglobal/index.html" class="nav-list-link">setglobal</a></li><li class="nav-list-item"><a href="../../commands/references/sethalftone/index.html" class="nav-list-link">sethalftone</a></li><li class="nav-list-item"><a href="../../commands/references/setpacking/index.html" class="nav-list-link">setpacking</a></li><li class="nav-list-item"><a href="../../commands/references/setpagedevice/index.html" class="nav-list-link">setpagedevice</a></li><li class="nav-list-item"><a href="../../commands/references/setpattern/index.html" class="nav-list-link">setpattern</a></li><li class="nav-list-item"><a href="../../commands/references/setsmoothness/index.html" class="nav-list-link">setsmoothness</a></li><li class="nav-list-item"><a href="../../commands/references/setundercolorremoval/index.html" class="nav-list-link">setundercolorremoval</a></li><li class="nav-list-item"><a href="../../commands/references/shfill/index.html" class="nav-list-link">shfill</a></li></ul></li><li class="nav-list-item"><a href="../../commands/color/index.html" class="nav-list-link">Color</a></li><li class="nav-list-item"><a href="../../commands/transformations/index.html" class="nav-list-link">Coordinate Transformations</a></li><li class="nav-list-item"><a href="../../commands/device-output/index.html" class="nav-list-link">Device Output</a></li><li class="nav-list-item"><a href="../../commands/error-handling/index.html" class="nav-list-link">Error Handling</a></li><li class="nav-list-item"><a href="../../commands/file-io/index.html" class="nav-list-link">File Io</a></li><li class="nav-list-item"><a href="../../commands/image/index.html" class="nav-list-link">Image</a></li><li class="nav-list-item"><a href="../../commands/resource-management/index.html" class="nav-list-link">Resource Management</a></li></ul></li><li class="nav-list-item"><button class="nav-list-expander btn-reset" aria-label="Practical Examples submenu" aria-expanded="false">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><use xlink:href="#svg-arrow-right"></use></svg>
+      </button><a href="../../examples/index.html" class="nav-list-link">Practical Examples</a><ul class="nav-list"><li class="nav-list-item"><a href="../../examples/hello-world/index.html" class="nav-list-link">Hello World</a></li><li class="nav-list-item"><a href="../../examples/drawing-shapes/index.html" class="nav-list-link">Drawing Shapes</a></li><li class="nav-list-item"><a href="../../examples/text-layout/index.html" class="nav-list-link">Text Layout</a></li><li class="nav-list-item"><a href="../../examples/color-gradients/index.html" class="nav-list-link">Color Gradients</a></li><li class="nav-list-item"><a href="../../examples/image-manipulation/index.html" class="nav-list-link">Image Manipulation</a></li><li class="nav-list-item"><a href="../../examples/pdf-generation/index.html" class="nav-list-link">PDF Generation</a></li></ul></li><li class="nav-list-item"><a href="../../glossary/index.html" class="nav-list-link">Glossary</a></li></ul>
+  
+</nav>
+
+
+<div class="d-md-block d-none site-footer">
+  
+  
+    This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+  
+  </div>
+</header>
+
+  
+  <div class="main" id="top">
+    <div id="main-header" class="main-header">
+  
+    
+
+<div class="search" role="search">
+  <div class="search-input-wrap">
+    <input type="text" id="search-input" class="search-input" tabindex="0" placeholder="Search Claricle PostScript Language Guide" autocomplete="off">
+    <label for="search-input" class="search-label">
+      <span class="sr-only">Search Claricle PostScript Language Guide</span>
+      <svg viewBox="0 0 24 24" class="search-icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+    </label>
+  </div>
+  <div id="search-results" class="search-results"></div>
+</div>
+
+  
+  
+  
+    <nav aria-label="Auxiliary" class="aux-nav">
+  <ul class="aux-nav-list">
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Source
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://github.com/claricle/postscript-guide/issues" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Report Issues
+        </a>
+      </li>
+    
+      <li class="aux-nav-list-item">
+        <a href="https://www.adobe.com/jp/print/postscript/pdfs/PLRM.pdf" class="site-button"
+          
+          target="_blank" rel="noopener noreferrer"
+          
+        >
+          Adobe PostScript Language Reference Manual
+        </a>
+      </li>
+    
+  </ul>
+</nav>
+
+  
+</div>
+
+    <div class="main-content-wrap">
+      <nav aria-label="Breadcrumb" class="breadcrumb-nav">
+  <ol class="breadcrumb-nav-list">
+    <li class="breadcrumb-nav-list-item"><a href="../index.html">Usage Guides</a></li>
+    <li class="breadcrumb-nav-list-item"><span>Error Handling</span></li>
+  </ol>
+</nav>
+
+
+      <div id="main-content" class="main-content">
+        <main>
+          
+            <div id="toc" class="toc">
+<div id="toctitle">Table of Contents</div>
+<ul class="sectlevel1">
+<li><a href="index.html#error-handling">1. Error Handling</a>
+<ul class="sectlevel2">
+<li><a href="index.html#overview">1.1. Overview</a></li>
+<li><a href="index.html#common-error-types">1.2. Common Error Types</a>
+<ul class="sectlevel3">
+<li><a href="index.html#operational-errors">1.2.1. Operational Errors</a></li>
+<li><a href="index.html#resource-errors">1.2.2. Resource Errors</a></li>
+<li><a href="index.html#syntax-errors">1.2.3. Syntax Errors</a></li>
+</ul>
+</li>
+<li><a href="index.html#basic-error-handling">1.3. Basic Error Handling</a>
+<ul class="sectlevel3">
+<li><a href="index.html#the-stopped-operator">1.3.1. The <code>stopped</code> Operator</a></li>
+<li><a href="index.html#simple-error-recovery">1.3.2. Simple Error Recovery</a></li>
+<li><a href="index.html#error-messages">1.3.3. Error Messages</a></li>
+</ul>
+</li>
+<li><a href="index.html#error-prevention">1.4. Error Prevention</a>
+<ul class="sectlevel3">
+<li><a href="index.html#input-validation">1.4.1. Input Validation</a></li>
+<li><a href="index.html#type-checking">1.4.2. Type Checking</a></li>
+<li><a href="index.html#bounds-checking">1.4.3. Bounds Checking</a></li>
+</ul>
+</li>
+<li><a href="index.html#error-reporting">1.5. Error Reporting</a>
+<ul class="sectlevel3">
+<li><a href="index.html#informative-messages">1.5.1. Informative Messages</a></li>
+<li><a href="index.html#error-context">1.5.2. Error Context</a></li>
+</ul>
+</li>
+<li><a href="index.html#practical-error-handling">1.6. Practical Error Handling</a>
+<ul class="sectlevel3">
+<li><a href="index.html#file-operations">1.6.1. File Operations</a></li>
+<li><a href="index.html#array-operations">1.6.2. Array Operations</a></li>
+<li><a href="index.html#calculation-safety">1.6.3. Calculation Safety</a></li>
+</ul>
+</li>
+<li><a href="index.html#error-handling-patterns">1.7. Error Handling Patterns</a>
+<ul class="sectlevel3">
+<li><a href="index.html#try-catch-pattern">1.7.1. Try-Catch Pattern</a></li>
+<li><a href="index.html#default-value-pattern">1.7.2. Default Value Pattern</a></li>
+<li><a href="index.html#retry-pattern">1.7.3. Retry Pattern</a></li>
+</ul>
+</li>
+<li><a href="index.html#best-practices">1.8. Best Practices</a>
+<ul class="sectlevel3">
+<li><a href="index.html#always-handle-errors">1.8.1. Always Handle Errors</a></li>
+<li><a href="index.html#provide-clear-messages">1.8.2. Provide Clear Messages</a></li>
+<li><a href="index.html#clean-up-resources">1.8.3. Clean Up Resources</a></li>
+<li><a href="index.html#use-appropriate-error-levels">1.8.4. Use Appropriate Error Levels</a></li>
+</ul>
+</li>
+<li><a href="index.html#testing-error-handling">1.9. Testing Error Handling</a>
+<ul class="sectlevel3">
+<li><a href="index.html#test-error-paths">1.9.1. Test Error Paths</a></li>
+<li><a href="index.html#verify-error-messages">1.9.2. Verify Error Messages</a></li>
+</ul>
+</li>
+<li><a href="index.html#common-pitfalls">1.10. Common Pitfalls</a>
+<ul class="sectlevel3">
+<li><a href="index.html#swallowing-errors">1.10.1. Swallowing Errors</a></li>
+<li><a href="index.html#not-checking-return-values">1.10.2. Not Checking Return Values</a></li>
+<li><a href="index.html#incomplete-error-handling">1.10.3. Incomplete Error Handling</a></li>
+</ul>
+</li>
+<li><a href="index.html#quick-reference">1.11. Quick Reference</a>
+<ul class="sectlevel3">
+<li><a href="index.html#error-types">1.11.1. Error Types</a></li>
+<li><a href="index.html#basic-template">1.11.2. Basic Template</a></li>
+<li><a href="index.html#error-information">1.11.3. Error Information</a></li>
+</ul>
+</li>
+<li><a href="index.html#next-steps">1.12. Next Steps</a></li>
+<li><a href="index.html#see-also">1.13. See Also</a></li>
+</ul>
+</li>
+</ul>
+</div>
+<div class="sect1">
+<h2 id="error-handling">
+  
+  
+    <a href="index.html#error-handling" class="anchor-heading" aria-labelledby="error-handling"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#error-handling"></a>1. Error Handling
+  
+  
+</h2>
+    
+<div class="sectionbody">
+<div class="paragraph">
+<p>Error handling is a fundamental aspect of writing robust PostScript programs. This guide provides an overview of error handling strategies and best practices suitable for all skill levels.</p>
+</div>
+<div class="sect2">
+<h3 id="overview">
+  
+  
+    <a href="index.html#overview" class="anchor-heading" aria-labelledby="overview"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#overview"></a>1.1. Overview
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>Error handling in PostScript involves:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Understanding errors</strong> - Types and causes</p>
+</li>
+<li>
+<p><strong>Detecting errors</strong> - Catching and identifying issues</p>
+</li>
+<li>
+<p><strong>Recovering from errors</strong> - Graceful degradation</p>
+</li>
+<li>
+<p><strong>Preventing errors</strong> - Defensive programming</p>
+</li>
+<li>
+<p><strong>Reporting errors</strong> - Clear diagnostics</p>
+</li>
+</ul>
+</div>
+<div class="paragraph">
+<p>Good error handling makes programs more reliable and easier to debug.</p>
+</div>
+</div>
+<div class="sect2">
+<h3 id="common-error-types">
+  
+  
+    <a href="index.html#common-error-types" class="anchor-heading" aria-labelledby="common-error-types"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#common-error-types"></a>1.2. Common Error Types
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="operational-errors">
+  
+  
+    <a href="index.html#operational-errors" class="anchor-heading" aria-labelledby="operational-errors"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#operational-errors"></a>1.2.1. Operational Errors
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Errors that occur during normal operation:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% stackunderflow - not enough operands</span>
+<span class="nb">pop</span>  <span class="c1">% ERROR: empty stack</span>
+
+<span class="c1">% typecheck - wrong type</span>
+<span class="mf">5</span> <span class="s">(text)</span> <span class="nb">add</span>  <span class="c1">% ERROR: incompatible types</span>
+
+<span class="c1">% rangecheck - value out of range</span>
+<span class="mf">-5</span> <span class="nb">array</span>  <span class="c1">% ERROR: negative size</span>
+
+<span class="c1">% undefinedresult - invalid operation</span>
+<span class="mf">1</span> <span class="mf">0</span> <span class="nb">div</span>  <span class="c1">% ERROR: division by zero</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="resource-errors">
+  
+  
+    <a href="index.html#resource-errors" class="anchor-heading" aria-labelledby="resource-errors"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#resource-errors"></a>1.2.2. Resource Errors
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Errors related to system resources:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% VMerror - out of memory</span>
+<span class="mf">99999999</span> <span class="nb">array</span>
+
+<span class="c1">% ioerror - file operation failed</span>
+<span class="s">(nonexistent.ps)</span> <span class="s">(r)</span> <span class="nf">file</span>
+
+<span class="c1">% limitcheck - implementation limit exceeded</span>
+<span class="c1">% (varies by interpreter)</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="syntax-errors">
+  
+  
+    <a href="index.html#syntax-errors" class="anchor-heading" aria-labelledby="syntax-errors"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#syntax-errors"></a>1.2.3. Syntax Errors
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Errors in program structure:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% syntaxerror - invalid PostScript syntax</span>
+<span class="p">{</span> <span class="s">( unclosed string
+
+% unmatchedmark - mismatched brackets
+5 10 ]  % ERROR: no matching [</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="basic-error-handling">
+  
+  
+    <a href="index.html#basic-error-handling" class="anchor-heading" aria-labelledby="basic-error-handling"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#basic-error-handling"></a>1.3. Basic Error Handling
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="the-stopped-operator">
+  
+  
+    <a href="index.html#the-stopped-operator" class="anchor-heading" aria-labelledby="the-stopped-operator"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#the-stopped-operator"></a>1.3.1. The <code>stopped</code> Operator
+  
+  
+</h4>
+    
+<div class="paragraph">
+<p>Primary error catching mechanism:</p>
+</div>
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% stopped: mark proc stopped -&gt; true | false</span>
+
+<span class="p">{</span>
+  <span class="c1">% Code that might error</span>
+  <span class="mf">1</span> <span class="mf">0</span> <span class="nb">div</span>
+<span class="p">}</span> <span class="nf">stopped</span> <span class="p">{</span>
+  <span class="c1">% Error occurred</span>
+  <span class="s">(Error: Division by zero)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="p">{</span>
+  <span class="c1">% Success</span>
+  <span class="s">(Division succeeded)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="err">ifelse</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="simple-error-recovery">
+  
+  
+    <a href="index.html#simple-error-recovery" class="anchor-heading" aria-labelledby="simple-error-recovery"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#simple-error-recovery"></a>1.3.2. Simple Error Recovery
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/safeDivide</span> <span class="p">{</span>  <span class="c1">% a b -&gt; result</span>
+  <span class="nb">dup</span> <span class="mf">0</span> <span class="kr">eq</span> <span class="p">{</span>
+    <span class="c1">% Handle error condition</span>
+    <span class="nb">pop</span> <span class="nb">pop</span>
+    <span class="s">(Cannot divide by zero)</span> <span class="nb">print</span>
+    <span class="mf">0</span>  <span class="c1">% Return safe default</span>
+  <span class="p">}</span> <span class="p">{</span>
+    <span class="nb">div</span>
+  <span class="p">}</span> <span class="kr">ifelse</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="mf">10</span> <span class="mf">5</span> <span class="nf">safeDivide</span> <span class="nf">=</span>   <span class="c1">% 2</span>
+<span class="mf">10</span> <span class="mf">0</span> <span class="nf">safeDivide</span> <span class="nf">=</span>   <span class="c1">% 0 (safe default)</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="error-messages">
+  
+  
+    <a href="index.html#error-messages" class="anchor-heading" aria-labelledby="error-messages"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#error-messages"></a>1.3.3. Error Messages
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="p">{</span>
+  <span class="nf">undefined_name</span>
+<span class="p">}</span> <span class="nf">stopped</span> <span class="p">{</span>
+  <span class="s">(An error occurred)</span> <span class="nb">print</span>
+
+  <span class="c1">% Get error details from $error dictionary</span>
+  <span class="nf">$error</span> <span class="nv">/errorname</span> <span class="nb">get</span> <span class="s">(Error type: )</span> <span class="nb">exch</span> <span class="nf">=string</span> <span class="nb">cvs</span> <span class="nf">concatstrings</span> <span class="nb">print</span>
+  <span class="nf">$error</span> <span class="nv">/command</span> <span class="nb">get</span> <span class="s">(Failed command: )</span> <span class="nb">exch</span> <span class="nf">=string</span> <span class="nb">cvs</span> <span class="nf">concatstrings</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="err">if</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="error-prevention">
+  
+  
+    <a href="index.html#error-prevention" class="anchor-heading" aria-labelledby="error-prevention"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#error-prevention"></a>1.4. Error Prevention
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="input-validation">
+  
+  
+    <a href="index.html#input-validation" class="anchor-heading" aria-labelledby="input-validation"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#input-validation"></a>1.4.1. Input Validation
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/divide</span> <span class="p">{</span>  <span class="c1">% a b -&gt; result</span>
+  <span class="c1">% Validate input</span>
+  <span class="nb">dup</span> <span class="mf">0</span> <span class="kr">eq</span> <span class="p">{</span>
+    <span class="nb">pop</span> <span class="nb">pop</span>
+    <span class="s">(Error: divisor cannot be zero)</span> <span class="nb">print</span>
+    <span class="nv">/divisionbyzero</span> <span class="nf">cvx</span>
+  <span class="p">}</span> <span class="p">{</span>
+    <span class="nb">div</span>
+  <span class="p">}</span> <span class="kr">ifelse</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="type-checking">
+  
+  
+    <a href="index.html#type-checking" class="anchor-heading" aria-labelledby="type-checking"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#type-checking"></a>1.4.2. Type Checking
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/addNumbers</span> <span class="p">{</span>  <span class="c1">% a b -&gt; sum</span>
+  <span class="c1">% Check first operand</span>
+  <span class="nb">dup</span> <span class="nf">type</span> <span class="nv">/integertype</span> <span class="kr">ne</span> <span class="p">{</span>
+    <span class="s">(Error: first arg must be integer)</span> <span class="nb">print</span>
+    <span class="nf">stop</span>
+  <span class="p">}</span> <span class="kr">if</span>
+
+  <span class="c1">% Check second operand</span>
+  <span class="mf">1</span> <span class="nb">index</span> <span class="nf">type</span> <span class="nv">/integertype</span> <span class="kr">ne</span> <span class="p">{</span>
+    <span class="s">(Error: second arg must be integer)</span> <span class="nb">print</span>
+    <span class="nf">stop</span>
+  <span class="p">}</span> <span class="kr">if</span>
+
+  <span class="nb">add</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="bounds-checking">
+  
+  
+    <a href="index.html#bounds-checking" class="anchor-heading" aria-labelledby="bounds-checking"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#bounds-checking"></a>1.4.3. Bounds Checking
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/getElement</span> <span class="p">{</span>  <span class="c1">% array index -&gt; element</span>
+  <span class="mf">2</span> <span class="nb">copy</span>
+  <span class="nb">length</span> <span class="kr">ge</span> <span class="p">{</span>
+    <span class="s">(Error: index out of bounds)</span> <span class="nb">print</span>
+    <span class="nf">stop</span>
+  <span class="p">}</span> <span class="kr">if</span>
+  <span class="nb">get</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="error-reporting">
+  
+  
+    <a href="index.html#error-reporting" class="anchor-heading" aria-labelledby="error-reporting"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#error-reporting"></a>1.5. Error Reporting
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="informative-messages">
+  
+  
+    <a href="index.html#informative-messages" class="anchor-heading" aria-labelledby="informative-messages"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#informative-messages"></a>1.5.1. Informative Messages
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/reportError</span> <span class="p">{</span>  <span class="c1">% context message -&gt; -</span>
+  <span class="s">(ERROR in )</span> <span class="nb">print</span>
+  <span class="nb">exch</span> <span class="nb">print</span>
+  <span class="s">(: )</span> <span class="nb">print</span>
+  <span class="nb">print</span>
+  <span class="s">()</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="p">{</span>
+  <span class="mf">1</span> <span class="mf">0</span> <span class="nb">div</span>
+<span class="p">}</span> <span class="nf">stopped</span> <span class="p">{</span>
+  <span class="s">(divide operation)</span> <span class="s">(Division by zero)</span> <span class="nf">reportError</span>
+<span class="p">}</span> <span class="err">if</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="error-context">
+  
+  
+    <a href="index.html#error-context" class="anchor-heading" aria-labelledby="error-context"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#error-context"></a>1.5.2. Error Context
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/withContext</span> <span class="p">{</span>  <span class="c1">% contextName proc -&gt; -</span>
+  <span class="nb">exch</span> <span class="nv">/currentContext</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+  <span class="p">{</span>
+    <span class="nb">exec</span>
+  <span class="p">}</span> <span class="nf">stopped</span> <span class="p">{</span>
+    <span class="s">(Error in context: )</span> <span class="nb">print</span> <span class="nf">currentContext</span> <span class="nb">print</span>
+    <span class="s">()</span> <span class="nb">print</span>
+  <span class="p">}</span> <span class="kr">if</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="s">(file processing)</span> <span class="p">{</span>
+  <span class="s">(nonexistent.ps)</span> <span class="nb">run</span>
+<span class="p">}</span> <span class="err">withContext</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="practical-error-handling">
+  
+  
+    <a href="index.html#practical-error-handling" class="anchor-heading" aria-labelledby="practical-error-handling"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#practical-error-handling"></a>1.6. Practical Error Handling
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="file-operations">
+  
+  
+    <a href="index.html#file-operations" class="anchor-heading" aria-labelledby="file-operations"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#file-operations"></a>1.6.1. File Operations
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/safeFileRead</span> <span class="p">{</span>  <span class="c1">% filename -&gt; content true | false</span>
+  <span class="p">{</span>
+    <span class="s">(r)</span> <span class="nf">file</span>
+    <span class="nb">dup</span> <span class="mf">1024</span> <span class="nf">string</span> <span class="nb">exch</span> <span class="nf">readstring</span> <span class="nb">pop</span>
+    <span class="nb">exch</span> <span class="nf">closefile</span>
+    <span class="kc">true</span>
+  <span class="p">}</span> <span class="nf">stopped</span> <span class="p">{</span>
+    <span class="nb">pop</span>
+    <span class="s">(Could not read file)</span> <span class="nb">print</span>
+    <span class="kc">false</span>
+  <span class="p">}</span> <span class="kr">ifelse</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="s">(data.txt)</span> <span class="nf">safeFileRead</span> <span class="p">{</span>
+  <span class="s">(File contents: )</span> <span class="nb">print</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="p">{</span>
+  <span class="s">(Using default data)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="err">ifelse</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="array-operations">
+  
+  
+    <a href="index.html#array-operations" class="anchor-heading" aria-labelledby="array-operations"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#array-operations"></a>1.6.2. Array Operations
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/safeArrayAccess</span> <span class="p">{</span>  <span class="c1">% array index -&gt; element true | false</span>
+  <span class="p">{</span>
+    <span class="nb">get</span>
+    <span class="kc">true</span>
+  <span class="p">}</span> <span class="nf">stopped</span> <span class="p">{</span>
+    <span class="nb">pop</span> <span class="nb">pop</span>
+    <span class="kc">false</span>
+  <span class="p">}</span> <span class="kr">ifelse</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="p">[</span><span class="mf">10</span> <span class="mf">20</span> <span class="mf">30</span><span class="p">]</span> <span class="mf">5</span> <span class="nf">safeArrayAccess</span> <span class="p">{</span>
+  <span class="nf">=</span>  <span class="c1">% Got element</span>
+<span class="p">}</span> <span class="p">{</span>
+  <span class="s">(Index out of range)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="err">ifelse</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="calculation-safety">
+  
+  
+    <a href="index.html#calculation-safety" class="anchor-heading" aria-labelledby="calculation-safety"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#calculation-safety"></a>1.6.3. Calculation Safety
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/safeCalculate</span> <span class="p">{</span>  <span class="c1">% proc -&gt; result true | errorMessage false</span>
+  <span class="p">{</span>
+    <span class="nb">exec</span>
+    <span class="kc">true</span>
+  <span class="p">}</span> <span class="nf">stopped</span> <span class="p">{</span>
+    <span class="nf">$error</span> <span class="nv">/errorname</span> <span class="nb">get</span>
+    <span class="nf">=string</span> <span class="nb">cvs</span>
+    <span class="s">( error occurred)</span> <span class="nf">concatstrings</span>
+    <span class="kc">false</span>
+  <span class="p">}</span> <span class="kr">ifelse</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="p">{</span> <span class="mf">10</span> <span class="mf">5</span> <span class="nb">div</span> <span class="p">}</span> <span class="nf">safeCalculate</span> <span class="p">{</span>
+  <span class="s">(Result: )</span> <span class="nb">print</span> <span class="nf">=</span>
+<span class="p">}</span> <span class="p">{</span>
+  <span class="s">(Calculation failed: )</span> <span class="nb">print</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="err">ifelse</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="error-handling-patterns">
+  
+  
+    <a href="index.html#error-handling-patterns" class="anchor-heading" aria-labelledby="error-handling-patterns"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#error-handling-patterns"></a>1.7. Error Handling Patterns
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="try-catch-pattern">
+  
+  
+    <a href="index.html#try-catch-pattern" class="anchor-heading" aria-labelledby="try-catch-pattern"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#try-catch-pattern"></a>1.7.1. Try-Catch Pattern
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/try</span> <span class="p">{</span>  <span class="c1">% tryProc catchProc -&gt; -</span>
+  <span class="nb">exch</span>
+  <span class="p">{</span>
+    <span class="nb">exec</span>
+  <span class="p">}</span> <span class="nf">stopped</span> <span class="p">{</span>
+    <span class="nb">exec</span>
+  <span class="p">}</span> <span class="kr">if</span>
+  <span class="nb">pop</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="p">{</span>
+  <span class="c1">% Try this</span>
+  <span class="mf">1</span> <span class="mf">0</span> <span class="nb">div</span>
+<span class="p">}</span> <span class="p">{</span>
+  <span class="c1">% Catch errors here</span>
+  <span class="s">(Caught division error)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="err">try</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="default-value-pattern">
+  
+  
+    <a href="index.html#default-value-pattern" class="anchor-heading" aria-labelledby="default-value-pattern"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#default-value-pattern"></a>1.7.2. Default Value Pattern
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/getOrDefault</span> <span class="p">{</span>  <span class="c1">% proc defaultValue -&gt; result</span>
+  <span class="nb">exch</span>
+  <span class="p">{</span>
+    <span class="nb">exec</span>
+  <span class="p">}</span> <span class="nf">stopped</span> <span class="p">{</span>
+    <span class="c1">% Return default on error</span>
+  <span class="p">}</span> <span class="kr">if</span>
+<span class="p">}</span> <span class="nb">def</span>
+
+<span class="c1">% Usage</span>
+<span class="p">{</span> <span class="nf">nonexistent_variable</span> <span class="p">}</span> <span class="mf">42</span> <span class="nf">getOrDefault</span>
+<span class="c1">% Returns 42 if variable doesn't exist</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="retry-pattern">
+  
+  
+    <a href="index.html#retry-pattern" class="anchor-heading" aria-labelledby="retry-pattern"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#retry-pattern"></a>1.7.3. Retry Pattern
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="nv">/retry</span> <span class="p">{</span>  <span class="c1">% proc maxAttempts -&gt; result</span>
+  <span class="mf">1</span> <span class="nb">dict</span> <span class="nb">begin</span>
+    <span class="nv">/attempts</span> <span class="nb">exch</span> <span class="nb">def</span>
+    <span class="nv">/proc</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+    <span class="mf">1</span> <span class="mf">1</span> <span class="nf">attempts</span> <span class="p">{</span>
+      <span class="nv">/attempt</span> <span class="nb">exch</span> <span class="nb">def</span>
+
+      <span class="p">{</span>
+        <span class="nf">proc</span> <span class="nb">exec</span>
+        <span class="nb">exit</span>  <span class="c1">% Success</span>
+      <span class="p">}</span> <span class="nf">stopped</span> <span class="p">{</span>
+        <span class="nf">attempt</span> <span class="nf">attempts</span> <span class="kr">lt</span> <span class="p">{</span>
+          <span class="s">(Retry attempt )</span> <span class="nb">print</span> <span class="nf">attempt</span> <span class="mf">1</span> <span class="nb">add</span> <span class="nf">=</span>
+        <span class="p">}</span> <span class="p">{</span>
+          <span class="s">(All attempts failed)</span> <span class="nb">print</span>
+          <span class="nf">stop</span>
+        <span class="p">}</span> <span class="kr">ifelse</span>
+      <span class="p">}</span> <span class="kr">ifelse</span>
+    <span class="p">}</span> <span class="kr">for</span>
+  <span class="nb">end</span>
+<span class="p">}</span> <span class="err">def</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="best-practices">
+  
+  
+    <a href="index.html#best-practices" class="anchor-heading" aria-labelledby="best-practices"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#best-practices"></a>1.8. Best Practices
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="always-handle-errors">
+  
+  
+    <a href="index.html#always-handle-errors" class="anchor-heading" aria-labelledby="always-handle-errors"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#always-handle-errors"></a>1.8.1. Always Handle Errors
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: error handled</span>
+<span class="p">{</span>
+  <span class="nf">risky_operation</span>
+<span class="p">}</span> <span class="nf">stopped</span> <span class="p">{</span>
+  <span class="s">(Operation failed, using fallback)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="kr">if</span>
+
+<span class="c1">% Bad: error ignored</span>
+<span class="nf">risky_operation</span>  <span class="c1">% Might crash program</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="provide-clear-messages">
+  
+  
+    <a href="index.html#provide-clear-messages" class="anchor-heading" aria-labelledby="provide-clear-messages"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#provide-clear-messages"></a>1.8.2. Provide Clear Messages
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: descriptive error</span>
+<span class="nb">dup</span> <span class="mf">0</span> <span class="kr">eq</span> <span class="p">{</span>
+  <span class="s">(Error: Cannot divide )</span> <span class="nb">print</span>
+  <span class="mf">2</span> <span class="nb">index</span> <span class="nf">=string</span> <span class="nb">cvs</span> <span class="nb">print</span>
+  <span class="s">( by zero)</span> <span class="nb">print</span>
+  <span class="nf">stop</span>
+<span class="p">}</span> <span class="kr">if</span>
+
+<span class="c1">% Bad: generic error</span>
+<span class="nb">dup</span> <span class="mf">0</span> <span class="kr">eq</span> <span class="p">{</span> <span class="nf">stop</span> <span class="p">}</span> <span class="err">if</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="clean-up-resources">
+  
+  
+    <a href="index.html#clean-up-resources" class="anchor-heading" aria-labelledby="clean-up-resources"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#clean-up-resources"></a>1.8.3. Clean Up Resources
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Good: cleanup on error</span>
+<span class="s">(file.txt)</span> <span class="s">(r)</span> <span class="nf">file</span> <span class="nv">/f</span> <span class="nb">exch</span> <span class="nb">def</span>
+<span class="p">{</span>
+  <span class="nf">f</span> <span class="mf">256</span> <span class="nf">string</span> <span class="nf">readline</span> <span class="nb">pop</span>
+<span class="p">}</span> <span class="nf">stopped</span> <span class="p">{</span>
+  <span class="nf">f</span> <span class="nf">closefile</span>
+  <span class="nf">stop</span>
+<span class="p">}</span> <span class="p">{</span>
+  <span class="nf">f</span> <span class="nf">closefile</span>
+<span class="p">}</span> <span class="kr">ifelse</span>
+
+<span class="c1">% Bad: file left open on error</span>
+<span class="s">(file.txt)</span> <span class="s">(r)</span> <span class="nf">file</span> <span class="nv">/f</span> <span class="nb">exch</span> <span class="nb">def</span>
+<span class="nf">f</span> <span class="mf">256</span> <span class="nf">string</span> <span class="nf">readline</span> <span class="err">pop</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="use-appropriate-error-levels">
+  
+  
+    <a href="index.html#use-appropriate-error-levels" class="anchor-heading" aria-labelledby="use-appropriate-error-levels"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#use-appropriate-error-levels"></a>1.8.4. Use Appropriate Error Levels
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Critical errors: stop execution</span>
+<span class="nb">dup</span> <span class="mf">0</span> <span class="kr">eq</span> <span class="p">{</span> <span class="nf">stop</span> <span class="p">}</span> <span class="kr">if</span>
+
+<span class="c1">% Warnings: log but continue</span>
+<span class="nf">count</span> <span class="mf">10</span> <span class="kr">gt</span> <span class="p">{</span>
+  <span class="s">(Warning: Deep stack)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="kr">if</span>
+
+<span class="c1">% Info: normal operation feedback</span>
+<span class="s">(Processing item )</span> <span class="nb">print</span> <span class="nf">i</span> <span class="err">=</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="testing-error-handling">
+  
+  
+    <a href="index.html#testing-error-handling" class="anchor-heading" aria-labelledby="testing-error-handling"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#testing-error-handling"></a>1.9. Testing Error Handling
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="test-error-paths">
+  
+  
+    <a href="index.html#test-error-paths" class="anchor-heading" aria-labelledby="test-error-paths"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#test-error-paths"></a>1.9.1. Test Error Paths
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Test success case</span>
+<span class="p">{</span> <span class="mf">10</span> <span class="mf">5</span> <span class="nf">divide</span> <span class="p">}</span> <span class="nf">safeCalculate</span> <span class="nb">pop</span>
+
+<span class="c1">% Test error case</span>
+<span class="p">{</span> <span class="mf">10</span> <span class="mf">0</span> <span class="nf">divide</span> <span class="p">}</span> <span class="nf">safeCalculate</span> <span class="kr">not</span> <span class="p">{</span>
+  <span class="s">(Error correctly handled)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="p">{</span>
+  <span class="s">(ERROR: Should have failed!)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="err">ifelse</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="verify-error-messages">
+  
+  
+    <a href="index.html#verify-error-messages" class="anchor-heading" aria-labelledby="verify-error-messages"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#verify-error-messages"></a>1.9.2. Verify Error Messages
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="p">{</span>
+  <span class="nf">undefined_name</span>
+<span class="p">}</span> <span class="nf">stopped</span> <span class="p">{</span>
+  <span class="nf">$error</span> <span class="nv">/errorname</span> <span class="nb">get</span> <span class="nv">/undefined</span> <span class="kr">eq</span> <span class="p">{</span>
+    <span class="s">(Correct error type)</span> <span class="nb">print</span>
+  <span class="p">}</span> <span class="p">{</span>
+    <span class="s">(Wrong error type!)</span> <span class="nb">print</span>
+  <span class="p">}</span> <span class="kr">ifelse</span>
+<span class="p">}</span> <span class="err">if</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="common-pitfalls">
+  
+  
+    <a href="index.html#common-pitfalls" class="anchor-heading" aria-labelledby="common-pitfalls"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#common-pitfalls"></a>1.10. Common Pitfalls
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="swallowing-errors">
+  
+  
+    <a href="index.html#swallowing-errors" class="anchor-heading" aria-labelledby="swallowing-errors"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#swallowing-errors"></a>1.10.1. Swallowing Errors
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Wrong: hides problems</span>
+<span class="p">{</span> <span class="nf">operation</span> <span class="p">}</span> <span class="nf">stopped</span> <span class="nb">pop</span>
+
+<span class="c1">% Correct: log or handle</span>
+<span class="p">{</span> <span class="nf">operation</span> <span class="p">}</span> <span class="nf">stopped</span> <span class="p">{</span>
+  <span class="s">(Error occurred)</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="err">if</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="not-checking-return-values">
+  
+  
+    <a href="index.html#not-checking-return-values" class="anchor-heading" aria-labelledby="not-checking-return-values"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#not-checking-return-values"></a>1.10.2. Not Checking Return Values
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Wrong: assumes success</span>
+<span class="nf">file</span> <span class="nf">string</span> <span class="nf">readline</span> <span class="nb">pop</span>
+
+<span class="c1">% Correct: check boolean</span>
+<span class="nf">file</span> <span class="nf">string</span> <span class="nf">readline</span> <span class="p">{</span>
+  <span class="c1">% Success - got line</span>
+<span class="p">}</span> <span class="p">{</span>
+  <span class="c1">% EOF or error</span>
+<span class="p">}</span> <span class="err">ifelse</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="incomplete-error-handling">
+  
+  
+    <a href="index.html#incomplete-error-handling" class="anchor-heading" aria-labelledby="incomplete-error-handling"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#incomplete-error-handling"></a>1.10.3. Incomplete Error Handling
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Wrong: only handles one error</span>
+<span class="p">{</span> <span class="nf">operation</span> <span class="p">}</span> <span class="nf">stopped</span> <span class="p">{</span>
+  <span class="nf">$error</span> <span class="nv">/errorname</span> <span class="nb">get</span> <span class="nv">/ioerror</span> <span class="kr">eq</span> <span class="p">{</span>
+    <span class="s">(IO error)</span> <span class="nb">print</span>
+  <span class="p">}</span> <span class="kr">if</span>
+  <span class="c1">% Other errors ignored!</span>
+<span class="p">}</span> <span class="kr">if</span>
+
+<span class="c1">% Correct: handle all cases</span>
+<span class="p">{</span> <span class="nf">operation</span> <span class="p">}</span> <span class="nf">stopped</span> <span class="p">{</span>
+  <span class="nf">$error</span> <span class="nv">/errorname</span> <span class="nb">get</span>
+  <span class="nb">dup</span> <span class="nv">/ioerror</span> <span class="kr">eq</span> <span class="p">{</span>
+    <span class="s">(IO error)</span> <span class="nb">print</span>
+  <span class="p">}</span> <span class="p">{</span>
+    <span class="s">(Other error: )</span> <span class="nb">print</span> <span class="nf">=</span>
+  <span class="p">}</span> <span class="kr">ifelse</span>
+<span class="p">}</span> <span class="err">if</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="quick-reference">
+  
+  
+    <a href="index.html#quick-reference" class="anchor-heading" aria-labelledby="quick-reference"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#quick-reference"></a>1.11. Quick Reference
+  
+  
+</h3>
+    
+<div class="sect3">
+<h4 id="error-types">
+  
+  
+    <a href="index.html#error-types" class="anchor-heading" aria-labelledby="error-types"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#error-types"></a>1.11.1. Error Types
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Common errors:</span>
+<span class="c1">% - stackunderflow: not enough values</span>
+<span class="c1">% - typecheck: wrong type</span>
+<span class="c1">% - rangecheck: out of range</span>
+<span class="c1">% - undefined: name not found</span>
+<span class="c1">% - VMerror: out of memory</span>
+<span class="c1">% - ioerror: file error</span>
+<span class="c1">% - syntaxerror: syntax error</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="basic-template">
+  
+  
+    <a href="index.html#basic-template" class="anchor-heading" aria-labelledby="basic-template"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#basic-template"></a>1.11.2. Basic Template
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="p">{</span>
+  <span class="c1">% Risky operation</span>
+  <span class="nf">operation</span>
+<span class="p">}</span> <span class="nf">stopped</span> <span class="p">{</span>
+  <span class="c1">% Error handling</span>
+  <span class="s">(Error: )</span> <span class="nb">print</span>
+  <span class="nf">$error</span> <span class="nv">/errorname</span> <span class="nb">get</span> <span class="nf">=string</span> <span class="nb">cvs</span> <span class="nb">print</span>
+<span class="p">}</span> <span class="err">if</span></code></pre>
+</div>
+</div>
+</div>
+<div class="sect3">
+<h4 id="error-information">
+  
+  
+    <a href="index.html#error-information" class="anchor-heading" aria-labelledby="error-information"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#error-information"></a>1.11.3. Error Information
+  
+  
+</h4>
+    
+<div class="listingblock">
+<div class="content">
+<pre class="rouge highlight"><code data-lang="postscript"><span class="c1">% Get error details:</span>
+<span class="nf">$error</span> <span class="nv">/errorname</span> <span class="nb">get</span>  <span class="c1">% Error type</span>
+<span class="nf">$error</span> <span class="nv">/command</span> <span class="nb">get</span>    <span class="c1">% Failed command</span>
+<span class="nf">$error</span> <span class="nv">/newerror</span> <span class="nb">get</span>   <span class="c1">% Is new error?</span></code></pre>
+</div>
+</div>
+</div>
+</div>
+<div class="sect2">
+<h3 id="next-steps">
+  
+  
+    <a href="index.html#next-steps" class="anchor-heading" aria-labelledby="next-steps"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#next-steps"></a>1.12. Next Steps
+  
+  
+</h3>
+    
+<div class="paragraph">
+<p>For more detailed error handling:</p>
+</div>
+<div class="ulist">
+<ul>
+<li>
+<p><strong>Debugging</strong> - See <a href="../debugging/index.html">Debugging Guide</a> for debugging techniques</p>
+</li>
+<li>
+<p><strong>Advanced Error Handling</strong> - See <a href="../advanced/error-handling/index.html">Advanced Error Handling</a> for complex scenarios</p>
+</li>
+<li>
+<p><strong>Resource Management</strong> - See <a href="../advanced/resource-management/index.html">Resource Management</a> for resource-related errors</p>
+</li>
+</ul>
+</div>
+</div>
+<div class="sect2">
+<h3 id="see-also">
+  
+  
+    <a href="index.html#see-also" class="anchor-heading" aria-labelledby="see-also"><svg viewBox="0 0 16 16" aria-hidden="true"><use xlink:href="#svg-link"></use></svg></a> <a class="anchor" href="index.html#see-also"></a>1.13. See Also
+  
+  
+</h3>
+    
+<div class="ulist">
+<ul>
+<li>
+<p><a href="../debugging/index.html">Debugging</a> - Debugging techniques</p>
+</li>
+<li>
+<p><a href="../advanced/error-handling/index.html">Advanced Error Handling</a> - Detailed error handling</p>
+</li>
+<li>
+<p><a href="../advanced/file-operations/index.html">File Operations</a> - File error handling</p>
+</li>
+<li>
+<p><a href="../basic/stack-operations/index.html">Stack Operations</a> - Stack error prevention</p>
+</li>
+<li>
+<p><a href="../../commands/references/stopped/index.html">stopped command</a> - Error catching operator</p>
+</li>
+</ul>
+</div>
+</div>
+</div>
+</div>
+
+          
+
+          
+            
+          
+        </main>
+        
+<hr>
+<footer>
+  
+    <p><a href="index.html#top" id="back-to-top">Back to top</a></p>
+  
+
+  <p class="text-small mb-0">Copyright &copy; 2025 Ribose. PostScript is a trademark of Adobe. Distributed under the <a href="https://github.com/claricle/postscript-guide/blob/main/LICENSE">MIT License</a>.</p>
+
+  <div class="d-md-none mt-4 fs-2">
+    
+    
+      This site uses <a href="https://github.com/just-the-docs/just-the-docs">Just the Docs</a>, a documentation theme for Jekyll.
+    
+  </div>
+</footer>
+
+      </div>
+    </div>
+    
+      
+<button id="search-button" class="search-button btn-reset" aria-label="Focus on search">
+  <svg viewBox="0 0 24 24" class="icon" aria-hidden="true"><use xlink:href="#svg-search"></use></svg>
+</button>
+
+
+<div class="search-overlay"></div>
+
+    
+  </div>
+
+  
+</body>
+</html>
+

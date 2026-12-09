@@ -1,0 +1,141 @@
+{
+  "private": true,
+  "name": "root",
+  "engines": {
+    "node": ">= 24"
+  },
+  "devDependencies": {
+    "@changesets/changelog-github": "^1.0.1",
+    "@changesets/cli": "^3.0.3",
+    "@oss-docs/sync": "^1.1.4",
+    "@types/express": "^5.0.6",
+    "@types/node": "^24.19.2",
+    "@types/prettier": "^2.7.3",
+    "@types/react": "^18.3.31",
+    "chalk": "^4.1.2",
+    "concurrently": "^9.2.5",
+    "cross-env": "^10.1.0",
+    "fb-watchman": "^2.0.4",
+    "glob": "^14.0.6",
+    "gray-matter": "4.0.3",
+    "prettier": "^2.8.8",
+    "reflect-metadata": "^0.2.2",
+    "remark": "^13.0.0",
+    "remark-html": "^13.0.2",
+    "remark-shiki-twoslash": "^3.1.3"
+  },
+  "pnpm": {
+    "overrides": {
+      "remark-shiki-twoslash>@typescript/twoslash": "link:./packages/ts-twoslasher",
+      "remark-shiki-twoslash>@typescript/vfs": "link:./packages/typescript-vfs",
+      "shiki-twoslash>@typescript/twoslash": "link:./packages/ts-twoslasher",
+      "shiki-twoslash>@typescript/vfs": "link:./packages/typescript-vfs",
+      "@types/react": "^18.3.28",
+      "@types/estree": "0.0.46",
+      "assert": "2.0.0",
+      "rollup-plugin-typescript2": "0.37.0",
+      "typescript": "6.0.3",
+      "tslib": "^2.6.2",
+      "sharp": "0.35.5",
+      "webpack": "^5.105.3",
+      "@types/node": "^24.19.2",
+      "path-to-regexp@0.1.12": "0.1.13",
+      "lodash@<4.18.1": "^4.18.1",
+      "immutable@<3.8.4": "^3.8.4",
+      "dompurify@<3.4.17": "^3.4.17",
+      "cookie@<0.7.0": "^0.7.2",
+      "tmp@<0.2.6": "^0.2.7",
+      "serialize-javascript@<7.1.3": "^7.1.3",
+      "uuid@<11.1.1": "^11.1.1",
+      "resolve-url-loader>postcss": "^8.5.32",
+      "decode-uri-component@<0.5.1": "^0.5.1",
+      "file-type@<21.3.1": "^21.3.1",
+      "@graphql-tools/utils@<12.0.1": "^13.2.1",
+      "webpack-dev-middleware@<7.4.5": "^7.4.5",
+      "glob@>=9.0.0 <14.0.2": "^14.0.2",
+      "minimatch@>=7.0.0 <11.0.1": "^11.0.1",
+      "gatsby-parcel-config>@parcel/reporter-dev-server": "-",
+      "node-stdlib-browser>crypto-browserify": "-",
+      "gatsby>@babel/eslint-parser": "-",
+      "gatsby>@typescript-eslint/eslint-plugin": "-",
+      "gatsby>@typescript-eslint/parser": "-",
+      "gatsby>eslint": "-",
+      "gatsby>eslint-config-react-app": "-",
+      "gatsby>eslint-plugin-flowtype": "-",
+      "gatsby>eslint-plugin-import": "-",
+      "gatsby>eslint-plugin-jsx-a11y": "-",
+      "gatsby>eslint-plugin-react": "-",
+      "gatsby>eslint-plugin-react-hooks": "-",
+      "gatsby>eslint-webpack-plugin": "-",
+      "dts-cli>@typescript-eslint/eslint-plugin": "-",
+      "dts-cli>@typescript-eslint/parser": "-",
+      "dts-cli>eslint": "-",
+      "dts-cli>eslint-config-prettier": "-",
+      "dts-cli>eslint-plugin-flowtype": "-",
+      "dts-cli>eslint-plugin-import": "-",
+      "dts-cli>eslint-plugin-jest": "-",
+      "dts-cli>eslint-plugin-jsx-a11y": "-",
+      "dts-cli>eslint-plugin-prettier": "-",
+      "dts-cli>eslint-plugin-react": "-",
+      "dts-cli>eslint-plugin-react-hooks": "-",
+      "dts-cli>eslint-plugin-testing-library": "-",
+      "react-dev-utils>fork-ts-checker-webpack-plugin": "-",
+      "keyv@<5.5.3": "^5.5.3",
+      "@vscode/monaco-lsp-client>monaco-editor-core": "-"
+    },
+    "patchedDependencies": {
+      "@vscode/monaco-lsp-client@0.1.0": "patches/@vscode__monaco-lsp-client@0.1.0.patch",
+      "gatsby-remark-shiki-twoslash@3.0.38": "patches/gatsby-remark-shiki-twoslash@3.0.38.patch",
+      "coi-serviceworker@0.1.7": "patches/coi-serviceworker@0.1.7.patch",
+      "monaco-editor@0.56.0": "patches/monaco-editor@0.56.0.patch",
+      "query-string@6.14.1": "patches/query-string@6.14.1.patch",
+      "gatsby-core-utils@4.16.0": "patches/gatsby-core-utils@4.16.0.patch",
+      "gatsby-parcel-config@1.16.0": "patches/gatsby-parcel-config@1.16.0.patch",
+      "node-stdlib-browser@1.3.1": "patches/node-stdlib-browser@1.3.1.patch",
+      "gatsby@5.16.1": "patches/gatsby@5.16.1.patch",
+      "dts-cli@2.0.5": "patches/dts-cli@2.0.5.patch"
+    },
+    "ignoredBuiltDependencies": [
+      "@parcel/watcher",
+      "core-js",
+      "core-js-pure",
+      "es5-ext",
+      "lmdb",
+      "msgpackr-extract",
+      "spawn-sync",
+      "unrs-resolver"
+    ],
+    "onlyBuiltDependencies": [
+      "esbuild",
+      "gatsby",
+      "gatsby-cli",
+      "sharp"
+    ]
+  },
+  "jest": {
+    "transformIgnorePatterns": [
+      "/node_modules/(?!intl-messageformat|intl-messageformat-parser).+\\.js$"
+    ]
+  },
+  "scripts": {
+    "bootstrap": "pnpm -r run bootstrap && BOOTSTRAPPING=true pnpm -r run build",
+    "start": "concurrently -p \"[{name}]\" -n \"BUILD,SITE\" -c \"bgBlue.bold,bgMagenta.bold\" \"node watcher.js\" \"pnpm run --filter=typescriptlang-org start\"",
+    "build": "pnpm run --filter=!typescriptlang-org build",
+    "build-site": "pnpm run --filter=typescriptlang-org build",
+    "compile": "pnpm run --filter=typescriptlang-org tsc",
+    "update-snapshots": "pnpm run --filter=typescriptlang-org update-snapshots",
+    "clean": "pnpm run --filter=typescriptlang-org gatsby clean",
+    "clean-twoslash": "rm -rf packages/.cache/twoslash",
+    "test": "CI=true pnpm -r run test",
+    "update-test-snapshots": "CI=true pnpm run --filter=@typescript/twoslash --filter=@typescript/vfs test -u"
+  },
+  "repository": "microsoft/TypeScript-Website",
+  "author": "Deploy Bot <ortam@microsoft.com>",
+  "auto": {
+    "plugins": [
+      "npm"
+    ],
+    "onlyPublishWithReleaseLabel": true
+  },
+  "packageManager": "pnpm@10.30.3+sha512.c961d1e0a2d8e354ecaa5166b822516668b7f44cb5bd95122d590dd81922f606f5473b6d23ec4a5be05e7fcd18e8488d47d978bbe981872f1145d06e9a740017"
+}
