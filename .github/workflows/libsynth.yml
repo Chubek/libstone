@@ -1,0 +1,50 @@
+name: LibSynth
+on:
+  pull_request:
+    paths:
+      - 'firestone/**'
+      - 'headstone/SMTLIB2/**'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/libsynth.yml'
+  push:
+    branches: [main, master]
+    paths:
+      - 'firestone/**'
+      - 'headstone/SMTLIB2/**'
+      - 'cmake/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/libsynth.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  in-tree-solver:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          submodules: false
+          sparse-checkout: |
+            cmake
+            firestone
+            headstone/SMTLIB2
+      - name: Install build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential cmake
+      - name: Configure focused build
+        run: |
+          cmake -S . -B build/libsynth -DCMAKE_BUILD_TYPE=Release \
+            -DLIBSTONE_BUILD_COMPONENTS=OFF -DLIBSTONE_BUILD_FIRESTONE=ON \
+            -DLIBSTONE_BUILD_TESTS=OFF -DLIBSTONE_BUILD_TOOLS=OFF \
+            -DFIRESTONE_BUILD_SYNTH_TESTS=ON -DFIRESTONE_BUILD_SYNTH_BENCHMARK=ON
+      - name: Build and verify in-tree solver
+        run: |
+          cmake --build build/libsynth --parallel 2
+          ctest --test-dir build/libsynth -R '^firestone\.synth\.' --output-on-failure --no-tests=error
+          build/libsynth/firestone/libsynth/firestone_synth_benchmark
