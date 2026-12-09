@@ -1,0 +1,710 @@
+From 79bb46bc6b317b29e282ccb745bbec942584c40d Mon Sep 17 00:00:00 2001
+From: Jeeves <noreply@openai.com>
+Date: Wed, 9 Dec 2026 04:51:28 +0200
+Subject: [PATCH] Generate wasmutils Core 2.0 opcodes at build time
+
+Use an offline, refreshable instruction index and explicitly depend on the generated include. Keep generated files out of the source tree and share the rule with embedding targets.
+---
+ limestone/wasmutils/CMakeLists.txt            |   3 +
+ limestone/wasmutils/README.md                 |  24 +-
+ limestone/wasmutils/WASM-Core-Opcodes.cpp     |   2 +-
+ .../wasmutils/cmake/GenerateCoreOpcodes.cmake |  20 +
+ limestone/wasmutils/tools/core2-opcodes.tsv   | 440 ++++++++++++++++++
+ .../wasmutils/tools/generate_core2_opcodes.py |  97 +++-
+ 6 files changed, 564 insertions(+), 22 deletions(-)
+ create mode 100644 limestone/wasmutils/cmake/GenerateCoreOpcodes.cmake
+ create mode 100644 limestone/wasmutils/tools/core2-opcodes.tsv
+
+diff --git a/limestone/wasmutils/CMakeLists.txt b/limestone/wasmutils/CMakeLists.txt
+index bdc2f3b0..f5bea925 100644
+--- a/limestone/wasmutils/CMakeLists.txt
++++ b/limestone/wasmutils/CMakeLists.txt
+@@ -1,7 +1,10 @@
++include(cmake/GenerateCoreOpcodes.cmake)
++
+ add_library(wasmutils STATIC WASM-Binutils.cpp WASM-Core.cpp WASM-Core-Opcodes.cpp
+   WASM-Module.cpp WASM-Validate.cpp WASM-Link.cpp WASM-Object-Link.cpp
+   WASM-Instance.cpp WASM-Operations.cpp WASM-SIMD.cpp WASM-Runtime.cpp WASM-CC.cpp
+   WAT.cpp WAT-Module.cpp WAT-Print.cpp WIT.cpp WIT-C.cpp WIT-Canonical.cpp)
++wasmutils_generate_core_opcodes(wasmutils)
+ target_link_libraries(wasmutils PUBLIC limestone_foundation)
+ target_compile_features(wasmutils PUBLIC cxx_std_20)
+ libstone_warnings(wasmutils)
+diff --git a/limestone/wasmutils/README.md b/limestone/wasmutils/README.md
+index 9739e55d..ca1db6a9 100644
+--- a/limestone/wasmutils/README.md
++++ b/limestone/wasmutils/README.md
+@@ -123,11 +123,25 @@ build/wasmutils/wasm-disassemble --module input.wasm
+ ```
+ 
+ `--expression` and `--module` emit diagnostic listings, not WAT. Without a
+-mode the CLI decodes a raw sequence without checking nesting. To refresh the
+-checked-in inventory, download the dated W3C HTML linked above and run
+-`python3 limestone/wasmutils/tools/generate_core_opcodes.py PATH_TO_HTML`.
+-`--check` verifies it without writing. The normal build needs neither Python
+-nor the spec download.
++mode the CLI decodes a raw sequence without checking nesting.
++
++CMake generates `WASM-Core-Opcodes.inc` in the build tree before compiling
++the opcode inventory. It uses Python 3.10+ and the local
++`tools/core2-opcodes.tsv` instruction index. The build never downloads the
++spec or reads a source-tree copy of the `.inc` file. Deleting the generated
++include or changing the index or generator makes the next build regenerate it.
++
++To refresh the index, save the pinned W3C HTML linked above and run,
++from the repository root:
++
++```sh
++python3 limestone/wasmutils/tools/generate_core2_opcodes.py --refresh-index PATH_TO_HTML
++```
++
++Add `--check` to verify the index without writing. An embedding CMake target
++that compiles `WASM-Core-Opcodes.cpp` directly should include
++`cmake/GenerateCoreOpcodes.cmake` and call
++`wasmutils_generate_core_opcodes(its_target)` in the target's CMake directory.
+ 
+ ## ANSI C generation
+ 
+diff --git a/limestone/wasmutils/WASM-Core-Opcodes.cpp b/limestone/wasmutils/WASM-Core-Opcodes.cpp
+index 1f07ead8..895f1633 100644
+--- a/limestone/wasmutils/WASM-Core-Opcodes.cpp
++++ b/limestone/wasmutils/WASM-Core-Opcodes.cpp
+@@ -7,7 +7,7 @@ namespace limestone::wasmutils::core {
+ namespace {
+ 
+ constexpr OpcodeInfo inventory[] = {
+-#include "WASM-Core-Opcodes.inc"
++#include <wasmutils-generated/WASM-Core-Opcodes.inc>
+ };
+ 
+ static_assert(std::size(inventory) == 437);
+diff --git a/limestone/wasmutils/cmake/GenerateCoreOpcodes.cmake b/limestone/wasmutils/cmake/GenerateCoreOpcodes.cmake
+new file mode 100644
+index 00000000..3721fb1c
+--- /dev/null
++++ b/limestone/wasmutils/cmake/GenerateCoreOpcodes.cmake
+@@ -0,0 +1,20 @@
++include_guard(GLOBAL)
++
++# Register with the target that compiles WASM-Core-Opcodes.cpp. Each target
++# owns its output so standalone builds and a combined build use the same rule.
++function(wasmutils_generate_core_opcodes target)
++  find_package(Python3 3.10 REQUIRED COMPONENTS Interpreter)
++  set(generator "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../tools/generate_core2_opcodes.py")
++  set(index "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../tools/core2-opcodes.tsv")
++  set(include_dir "${CMAKE_CURRENT_BINARY_DIR}/generated/${target}")
++  set(table "${include_dir}/wasmutils-generated/WASM-Core-Opcodes.inc")
++  add_custom_command(
++    OUTPUT "${table}"
++    COMMAND "${Python3_EXECUTABLE}" -I -B "${generator}"
++      --index "${index}" --output "${table}"
++    DEPENDS "${generator}" "${index}"
++    COMMENT "Generating WebAssembly Core 2.0 opcodes for ${target}"
++    VERBATIM)
++  target_sources(${target} PRIVATE "${table}")
++  target_include_directories(${target} PRIVATE "${include_dir}")
++endfunction()
+diff --git a/limestone/wasmutils/tools/core2-opcodes.tsv b/limestone/wasmutils/tools/core2-opcodes.tsv
+new file mode 100644
+index 00000000..685743ac
+--- /dev/null
++++ b/limestone/wasmutils/tools/core2-opcodes.tsv
+@@ -0,0 +1,440 @@
++# WebAssembly Core 2.0 instruction index (Appendix A.8).
++# https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/#index-instr
++# Opcode byte (hex)	Decoded extension (hex; 00 when absent)	Mnemonic
++00	00	unreachable
++01	00	nop
++02	00	block
++03	00	loop
++04	00	if
++05	00	else
++0b	00	end
++0c	00	br
++0d	00	br_if
++0e	00	br_table
++0f	00	return
++10	00	call
++11	00	call_indirect
++1a	00	drop
++1b	00	select
++1c	00	select
++20	00	local.get
++21	00	local.set
++22	00	local.tee
++23	00	global.get
++24	00	global.set
++25	00	table.get
++26	00	table.set
++28	00	i32.load
++29	00	i64.load
++2a	00	f32.load
++2b	00	f64.load
++2c	00	i32.load8_s
++2d	00	i32.load8_u
++2e	00	i32.load16_s
++2f	00	i32.load16_u
++30	00	i64.load8_s
++31	00	i64.load8_u
++32	00	i64.load16_s
++33	00	i64.load16_u
++34	00	i64.load32_s
++35	00	i64.load32_u
++36	00	i32.store
++37	00	i64.store
++38	00	f32.store
++39	00	f64.store
++3a	00	i32.store8
++3b	00	i32.store16
++3c	00	i64.store8
++3d	00	i64.store16
++3e	00	i64.store32
++3f	00	memory.size
++40	00	memory.grow
++41	00	i32.const
++42	00	i64.const
++43	00	f32.const
++44	00	f64.const
++45	00	i32.eqz
++46	00	i32.eq
++47	00	i32.ne
++48	00	i32.lt_s
++49	00	i32.lt_u
++4a	00	i32.gt_s
++4b	00	i32.gt_u
++4c	00	i32.le_s
++4d	00	i32.le_u
++4e	00	i32.ge_s
++4f	00	i32.ge_u
++50	00	i64.eqz
++51	00	i64.eq
++52	00	i64.ne
++53	00	i64.lt_s
++54	00	i64.lt_u
++55	00	i64.gt_s
++56	00	i64.gt_u
++57	00	i64.le_s
++58	00	i64.le_u
++59	00	i64.ge_s
++5a	00	i64.ge_u
++5b	00	f32.eq
++5c	00	f32.ne
++5d	00	f32.lt
++5e	00	f32.gt
++5f	00	f32.le
++60	00	f32.ge
++61	00	f64.eq
++62	00	f64.ne
++63	00	f64.lt
++64	00	f64.gt
++65	00	f64.le
++66	00	f64.ge
++67	00	i32.clz
++68	00	i32.ctz
++69	00	i32.popcnt
++6a	00	i32.add
++6b	00	i32.sub
++6c	00	i32.mul
++6d	00	i32.div_s
++6e	00	i32.div_u
++6f	00	i32.rem_s
++70	00	i32.rem_u
++71	00	i32.and
++72	00	i32.or
++73	00	i32.xor
++74	00	i32.shl
++75	00	i32.shr_s
++76	00	i32.shr_u
++77	00	i32.rotl
++78	00	i32.rotr
++79	00	i64.clz
++7a	00	i64.ctz
++7b	00	i64.popcnt
++7c	00	i64.add
++7d	00	i64.sub
++7e	00	i64.mul
++7f	00	i64.div_s
++80	00	i64.div_u
++81	00	i64.rem_s
++82	00	i64.rem_u
++83	00	i64.and
++84	00	i64.or
++85	00	i64.xor
++86	00	i64.shl
++87	00	i64.shr_s
++88	00	i64.shr_u
++89	00	i64.rotl
++8a	00	i64.rotr
++8b	00	f32.abs
++8c	00	f32.neg
++8d	00	f32.ceil
++8e	00	f32.floor
++8f	00	f32.trunc
++90	00	f32.nearest
++91	00	f32.sqrt
++92	00	f32.add
++93	00	f32.sub
++94	00	f32.mul
++95	00	f32.div
++96	00	f32.min
++97	00	f32.max
++98	00	f32.copysign
++99	00	f64.abs
++9a	00	f64.neg
++9b	00	f64.ceil
++9c	00	f64.floor
++9d	00	f64.trunc
++9e	00	f64.nearest
++9f	00	f64.sqrt
++a0	00	f64.add
++a1	00	f64.sub
++a2	00	f64.mul
++a3	00	f64.div
++a4	00	f64.min
++a5	00	f64.max
++a6	00	f64.copysign
++a7	00	i32.wrap_i64
++a8	00	i32.trunc_f32_s
++a9	00	i32.trunc_f32_u
++aa	00	i32.trunc_f64_s
++ab	00	i32.trunc_f64_u
++ac	00	i64.extend_i32_s
++ad	00	i64.extend_i32_u
++ae	00	i64.trunc_f32_s
++af	00	i64.trunc_f32_u
++b0	00	i64.trunc_f64_s
++b1	00	i64.trunc_f64_u
++b2	00	f32.convert_i32_s
++b3	00	f32.convert_i32_u
++b4	00	f32.convert_i64_s
++b5	00	f32.convert_i64_u
++b6	00	f32.demote_f64
++b7	00	f64.convert_i32_s
++b8	00	f64.convert_i32_u
++b9	00	f64.convert_i64_s
++ba	00	f64.convert_i64_u
++bb	00	f64.promote_f32
++bc	00	i32.reinterpret_f32
++bd	00	i64.reinterpret_f64
++be	00	f32.reinterpret_i32
++bf	00	f64.reinterpret_i64
++c0	00	i32.extend8_s
++c1	00	i32.extend16_s
++c2	00	i64.extend8_s
++c3	00	i64.extend16_s
++c4	00	i64.extend32_s
++d0	00	ref.null
++d1	00	ref.is_null
++d2	00	ref.func
++fc	00	i32.trunc_sat_f32_s
++fc	01	i32.trunc_sat_f32_u
++fc	02	i32.trunc_sat_f64_s
++fc	03	i32.trunc_sat_f64_u
++fc	04	i64.trunc_sat_f32_s
++fc	05	i64.trunc_sat_f32_u
++fc	06	i64.trunc_sat_f64_s
++fc	07	i64.trunc_sat_f64_u
++fc	08	memory.init
++fc	09	data.drop
++fc	0a	memory.copy
++fc	0b	memory.fill
++fc	0c	table.init
++fc	0d	elem.drop
++fc	0e	table.copy
++fc	0f	table.grow
++fc	10	table.size
++fc	11	table.fill
++fd	00	v128.load
++fd	01	v128.load8x8_s
++fd	02	v128.load8x8_u
++fd	03	v128.load16x4_s
++fd	04	v128.load16x4_u
++fd	05	v128.load32x2_s
++fd	06	v128.load32x2_u
++fd	07	v128.load8_splat
++fd	08	v128.load16_splat
++fd	09	v128.load32_splat
++fd	0a	v128.load64_splat
++fd	0b	v128.store
++fd	0c	v128.const
++fd	0d	i8x16.shuffle
++fd	0e	i8x16.swizzle
++fd	0f	i8x16.splat
++fd	10	i16x8.splat
++fd	11	i32x4.splat
++fd	12	i64x2.splat
++fd	13	f32x4.splat
++fd	14	f64x2.splat
++fd	15	i8x16.extract_lane_s
++fd	16	i8x16.extract_lane_u
++fd	17	i8x16.replace_lane
++fd	18	i16x8.extract_lane_s
++fd	19	i16x8.extract_lane_u
++fd	1a	i16x8.replace_lane
++fd	1b	i32x4.extract_lane
++fd	1c	i32x4.replace_lane
++fd	1d	i64x2.extract_lane
++fd	1e	i64x2.replace_lane
++fd	1f	f32x4.extract_lane
++fd	20	f32x4.replace_lane
++fd	21	f64x2.extract_lane
++fd	22	f64x2.replace_lane
++fd	23	i8x16.eq
++fd	24	i8x16.ne
++fd	25	i8x16.lt_s
++fd	26	i8x16.lt_u
++fd	27	i8x16.gt_s
++fd	28	i8x16.gt_u
++fd	29	i8x16.le_s
++fd	2a	i8x16.le_u
++fd	2b	i8x16.ge_s
++fd	2c	i8x16.ge_u
++fd	2d	i16x8.eq
++fd	2e	i16x8.ne
++fd	2f	i16x8.lt_s
++fd	30	i16x8.lt_u
++fd	31	i16x8.gt_s
++fd	32	i16x8.gt_u
++fd	33	i16x8.le_s
++fd	34	i16x8.le_u
++fd	35	i16x8.ge_s
++fd	36	i16x8.ge_u
++fd	37	i32x4.eq
++fd	38	i32x4.ne
++fd	39	i32x4.lt_s
++fd	3a	i32x4.lt_u
++fd	3b	i32x4.gt_s
++fd	3c	i32x4.gt_u
++fd	3d	i32x4.le_s
++fd	3e	i32x4.le_u
++fd	3f	i32x4.ge_s
++fd	40	i32x4.ge_u
++fd	41	f32x4.eq
++fd	42	f32x4.ne
++fd	43	f32x4.lt
++fd	44	f32x4.gt
++fd	45	f32x4.le
++fd	46	f32x4.ge
++fd	47	f64x2.eq
++fd	48	f64x2.ne
++fd	49	f64x2.lt
++fd	4a	f64x2.gt
++fd	4b	f64x2.le
++fd	4c	f64x2.ge
++fd	4d	v128.not
++fd	4e	v128.and
++fd	4f	v128.andnot
++fd	50	v128.or
++fd	51	v128.xor
++fd	52	v128.bitselect
++fd	53	v128.any_true
++fd	54	v128.load8_lane
++fd	55	v128.load16_lane
++fd	56	v128.load32_lane
++fd	57	v128.load64_lane
++fd	58	v128.store8_lane
++fd	59	v128.store16_lane
++fd	5a	v128.store32_lane
++fd	5b	v128.store64_lane
++fd	5c	v128.load32_zero
++fd	5d	v128.load64_zero
++fd	5e	f32x4.demote_f64x2_zero
++fd	5f	f64x2.promote_low_f32x4
++fd	60	i8x16.abs
++fd	61	i8x16.neg
++fd	62	i8x16.popcnt
++fd	63	i8x16.all_true
++fd	64	i8x16.bitmask
++fd	65	i8x16.narrow_i16x8_s
++fd	66	i8x16.narrow_i16x8_u
++fd	67	f32x4.ceil
++fd	68	f32x4.floor
++fd	69	f32x4.trunc
++fd	6a	f32x4.nearest
++fd	6b	i8x16.shl
++fd	6c	i8x16.shr_s
++fd	6d	i8x16.shr_u
++fd	6e	i8x16.add
++fd	6f	i8x16.add_sat_s
++fd	70	i8x16.add_sat_u
++fd	71	i8x16.sub
++fd	72	i8x16.sub_sat_s
++fd	73	i8x16.sub_sat_u
++fd	74	f64x2.ceil
++fd	75	f64x2.floor
++fd	76	i8x16.min_s
++fd	77	i8x16.min_u
++fd	78	i8x16.max_s
++fd	79	i8x16.max_u
++fd	7a	f64x2.trunc
++fd	7b	i8x16.avgr_u
++fd	7c	i16x8.extadd_pairwise_i8x16_s
++fd	7d	i16x8.extadd_pairwise_i8x16_u
++fd	7e	i32x4.extadd_pairwise_i16x8_s
++fd	7f	i32x4.extadd_pairwise_i16x8_u
++fd	80	i16x8.abs
++fd	81	i16x8.neg
++fd	82	i16x8.q15mulr_sat_s
++fd	83	i16x8.all_true
++fd	84	i16x8.bitmask
++fd	85	i16x8.narrow_i32x4_s
++fd	86	i16x8.narrow_i32x4_u
++fd	87	i16x8.extend_low_i8x16_s
++fd	88	i16x8.extend_high_i8x16_s
++fd	89	i16x8.extend_low_i8x16_u
++fd	8a	i16x8.extend_high_i8x16_u
++fd	8b	i16x8.shl
++fd	8c	i16x8.shr_s
++fd	8d	i16x8.shr_u
++fd	8e	i16x8.add
++fd	8f	i16x8.add_sat_s
++fd	90	i16x8.add_sat_u
++fd	91	i16x8.sub
++fd	92	i16x8.sub_sat_s
++fd	93	i16x8.sub_sat_u
++fd	94	f64x2.nearest
++fd	95	i16x8.mul
++fd	96	i16x8.min_s
++fd	97	i16x8.min_u
++fd	98	i16x8.max_s
++fd	99	i16x8.max_u
++fd	9b	i16x8.avgr_u
++fd	9c	i16x8.extmul_low_i8x16_s
++fd	9d	i16x8.extmul_high_i8x16_s
++fd	9e	i16x8.extmul_low_i8x16_u
++fd	9f	i16x8.extmul_high_i8x16_u
++fd	a0	i32x4.abs
++fd	a1	i32x4.neg
++fd	a3	i32x4.all_true
++fd	a4	i32x4.bitmask
++fd	a7	i32x4.extend_low_i16x8_s
++fd	a8	i32x4.extend_high_i16x8_s
++fd	a9	i32x4.extend_low_i16x8_u
++fd	aa	i32x4.extend_high_i16x8_u
++fd	ab	i32x4.shl
++fd	ac	i32x4.shr_s
++fd	ad	i32x4.shr_u
++fd	ae	i32x4.add
++fd	b1	i32x4.sub
++fd	b5	i32x4.mul
++fd	b6	i32x4.min_s
++fd	b7	i32x4.min_u
++fd	b8	i32x4.max_s
++fd	b9	i32x4.max_u
++fd	ba	i32x4.dot_i16x8_s
++fd	bc	i32x4.extmul_low_i16x8_s
++fd	bd	i32x4.extmul_high_i16x8_s
++fd	be	i32x4.extmul_low_i16x8_u
++fd	bf	i32x4.extmul_high_i16x8_u
++fd	c0	i64x2.abs
++fd	c1	i64x2.neg
++fd	c3	i64x2.all_true
++fd	c4	i64x2.bitmask
++fd	c7	i64x2.extend_low_i32x4_s
++fd	c8	i64x2.extend_high_i32x4_s
++fd	c9	i64x2.extend_low_i32x4_u
++fd	ca	i64x2.extend_high_i32x4_u
++fd	cb	i64x2.shl
++fd	cc	i64x2.shr_s
++fd	cd	i64x2.shr_u
++fd	ce	i64x2.add
++fd	d1	i64x2.sub
++fd	d5	i64x2.mul
++fd	d6	i64x2.eq
++fd	d7	i64x2.ne
++fd	d8	i64x2.lt_s
++fd	d9	i64x2.gt_s
++fd	da	i64x2.le_s
++fd	db	i64x2.ge_s
++fd	dc	i64x2.extmul_low_i32x4_s
++fd	dd	i64x2.extmul_high_i32x4_s
++fd	de	i64x2.extmul_low_i32x4_u
++fd	df	i64x2.extmul_high_i32x4_u
++fd	e0	f32x4.abs
++fd	e1	f32x4.neg
++fd	e3	f32x4.sqrt
++fd	e4	f32x4.add
++fd	e5	f32x4.sub
++fd	e6	f32x4.mul
++fd	e7	f32x4.div
++fd	e8	f32x4.min
++fd	e9	f32x4.max
++fd	ea	f32x4.pmin
++fd	eb	f32x4.pmax
++fd	ec	f64x2.abs
++fd	ed	f64x2.neg
++fd	ef	f64x2.sqrt
++fd	f0	f64x2.add
++fd	f1	f64x2.sub
++fd	f2	f64x2.mul
++fd	f3	f64x2.div
++fd	f4	f64x2.min
++fd	f5	f64x2.max
++fd	f6	f64x2.pmin
++fd	f7	f64x2.pmax
++fd	f8	i32x4.trunc_sat_f32x4_s
++fd	f9	i32x4.trunc_sat_f32x4_u
++fd	fa	f32x4.convert_i32x4_s
++fd	fb	f32x4.convert_i32x4_u
++fd	fc	i32x4.trunc_sat_f64x2_s_zero
++fd	fd	i32x4.trunc_sat_f64x2_u_zero
++fd	fe	f64x2.convert_low_i32x4_s
++fd	ff	f64x2.convert_low_i32x4_u
+diff --git a/limestone/wasmutils/tools/generate_core2_opcodes.py b/limestone/wasmutils/tools/generate_core2_opcodes.py
+index fba9fd72..ed280628 100644
+--- a/limestone/wasmutils/tools/generate_core2_opcodes.py
++++ b/limestone/wasmutils/tools/generate_core2_opcodes.py
+@@ -1,5 +1,5 @@
+ #!/usr/bin/env python3
+-"""Refresh the Core 2.0 opcode table from a local copy of the pinned W3C spec."""
++"""Generate the Core 2.0 opcode include from a local instruction index."""
+ 
+ import argparse
+ from collections import Counter
+@@ -7,11 +7,13 @@ import hashlib
+ from html.parser import HTMLParser
+ from pathlib import Path
+ import re
++import tempfile
+ 
+ 
+ SPEC = "https://www.w3.org/TR/2025/CRD-wasm-core-2-20250616/"
+ SHA256 = "e15693addb533d01add85bb4fb80a80796eb6107bb1e5530032f28209031869e"
+-TABLE = Path(__file__).resolve().parents[1] / "WASM-Core-Opcodes.inc"
++INDEX = Path(__file__).resolve().with_name("core2-opcodes.tsv")
++NAME = re.compile(r"[a-z][a-z0-9_.]*")
+ 
+ 
+ class MathText(HTMLParser):
+@@ -70,7 +72,7 @@ def immediate(byte, ext):
+             0x3F: "zero", 0x40: "zero", 0xD0: "ref_type"}.get(byte, "none")
+ 
+ 
+-def generate(html):
++def extract_spec(html):
+     heading = html.index('id="a8-index-of-instructions"')
+     start = html.index("<tbody>", heading)
+     end = html.index("</table>", start)
+@@ -85,7 +87,7 @@ def generate(html):
+         name = re.sub(r"^((?:[if](?:8|16|32|64)x(?:2|4|8|16)|[if](?:32|64)|v128))(?=[a-z])",
+                       r"\1.", name)
+         name = re.sub(r"(\.const)([if](?:32|64)|v128)$", r"\1", name)
+-        if not re.fullmatch(r"[a-z][a-z0-9_.]*", name):
++        if not NAME.fullmatch(name):
+             raise ValueError(f"invalid mnemonic: {name}")
+         opcode = math_text(cells[1], "mathtt")
+         if not re.fullmatch(r"(?:0x[0-9A-F]{2}){1,3}", opcode):
+@@ -101,14 +103,49 @@ def generate(html):
+             raise ValueError(f"duplicate opcode: {opcode}")
+         ops[first, ext] = name
+ 
++    return ops
++
++
++def validate(ops):
+     groups = Counter(b if b in (0xFC, 0xFD) else 0 for b, _ in ops)
+     if groups != {0: 183, 0xFC: 18, 0xFD: 236}:
+         raise ValueError(f"unexpected Core 2.0 opcode counts: {groups}")
+     duplicates = {name: n for name, n in Counter(ops.values()).items() if n > 1}
+     if duplicates != {"select": 2}:
+         raise ValueError(f"unexpected duplicate mnemonics: {duplicates}")
++
++
++
++def parse_index(text):
++    ops = {}
++    for lineno, line in enumerate(text.splitlines(), 1):
++        if line.startswith("#") or not line:
++            continue
++        fields = line.split("\t")
++        if (len(fields) != 3 or not re.fullmatch(r"[0-9a-f]{2}", fields[0])
++                or not re.fullmatch(r"[0-9a-f]{2}", fields[1])
++                or not NAME.fullmatch(fields[2])):
++            raise ValueError(f"invalid instruction index row {lineno}")
++        b, ext = (int(field, 16) for field in fields[:2])
++        if (ext and b not in (0xFC, 0xFD)) or (b, ext) in ops:
++            raise ValueError(f"unexpected extension or duplicate opcode on row {lineno}")
++        ops[b, ext] = fields[2]
++    return ops
++
++
++def render_index(ops):
+     return (
+-        "// Generated by tools/generate_core_opcodes.py from W3C Core 2.0, Appendix A.8.\n"
++        "# WebAssembly Core 2.0 instruction index (Appendix A.8).\n"
++        f"# {SPEC}#index-instr\n"
++        "# Opcode byte (hex)\tDecoded extension (hex; 00 when absent)\tMnemonic\n"
++        + "".join(f"{b:02x}\t{ext:02x}\t{name}\n"
++                  for (b, ext), name in sorted(ops.items()))
++    )
++
++
++def render_include(ops):
++    return (
++        "// Generated by tools/generate_core2_opcodes.py; do not edit.\n"
+         f"// {SPEC}#index-instr\n"
+         "// Immediate formats follow sections 5.2 and 5.4.\n"
+         + "".join(f'    {{{{0x{b:02x}, 0x{ext:02x}}}, "{name}", Format::{immediate(b, ext)}}},\n'
+@@ -116,20 +153,48 @@ def generate(html):
+     )
+ 
+ 
++def write_output(path, data, check):
++    data = data.encode("ascii")
++    if check:
++        if path.read_bytes() != data:
++            raise ValueError(f"{path} is not up to date")
++        return
++    path.parent.mkdir(parents=True, exist_ok=True)
++    # Publish atomically. Replace even if identical so dependency timestamps
++    # settle after an edit that does not change the generated bytes.
++    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
++        pending = Path(tmp.name)
++        try:
++            tmp.write(data)
++            tmp.close()
++            pending.replace(path)
++        finally:
++            pending.unlink(missing_ok=True)
++
++
+ def main():
+     parser = argparse.ArgumentParser(description=__doc__, epilog=f"Source: {SPEC}")
+-    parser.add_argument("spec_html", type=Path)
+-    parser.add_argument("--check", action="store_true", help="verify the checked-in table")
++    mode = parser.add_mutually_exclusive_group(required=True)
++    mode.add_argument("--output", type=Path, help="write the generated C++ include")
++    mode.add_argument("--refresh-index", type=Path, metavar="SPEC_HTML",
++                      help="extract the input index from a local copy of the pinned W3C HTML")
++    parser.add_argument("--index", type=Path, default=INDEX, help="instruction index path")
++    parser.add_argument("--check", action="store_true", help="compare instead of writing")
+     args = parser.parse_args()
+-    html = args.spec_html.read_bytes()
+-    if hashlib.sha256(html).hexdigest() != SHA256:
+-        parser.error("HTML does not match the pinned Core 2.0 document")
+-    output = generate(html.decode("utf-8")).encode("ascii")
+-    if args.check:
+-        if TABLE.read_bytes() != output:
+-            parser.error(f"{TABLE.name} is not up to date")
+-    else:
+-        TABLE.write_bytes(output)
++    try:
++        if args.refresh_index:
++            html = args.refresh_index.read_bytes()
++            if hashlib.sha256(html).hexdigest() != SHA256:
++                raise ValueError("HTML does not match the pinned Core 2.0 document")
++            ops = extract_spec(html.decode("utf-8"))
++            validate(ops)
++            write_output(args.index, render_index(ops), args.check)
++        else:
++            ops = parse_index(args.index.read_text(encoding="ascii"))
++            validate(ops)
++            write_output(args.output, render_include(ops), args.check)
++    except (OSError, ValueError) as error:
++        parser.error(str(error))
+ 
+ 
+ if __name__ == "__main__":
+-- 
+2.56.1
+

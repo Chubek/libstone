@@ -1,0 +1,1205 @@
+From e361589c82cf3ddc94014641ef092bbc2ba85250 Mon Sep 17 00:00:00 2001
+From: Jeeves <noreply@openai.com>
+Date: Wed, 9 Dec 2026 04:51:29 +0200
+Subject: [PATCH] Add the Cephyr wasm32 backend using wasmutils
+
+Lower the freestanding integer profile to Core WebAssembly and reuse the wasmutils opcode generation rule.
+---
+ cornerstone/Cephyr/CMakeLists.txt             |  17 +
+ cornerstone/Cephyr/README.md                  |  44 ++
+ cornerstone/Cephyr/cmake/NativePackages.cmake |  47 ++-
+ cornerstone/Cephyr/include/cephyr/Cephyr.h    |   5 +-
+ .../Cephyr/include/cephyr/preprocess.hpp      |   2 +
+ cornerstone/Cephyr/src/lower.cpp              |  52 ++-
+ cornerstone/Cephyr/src/lower_expr.cpp         |   6 +-
+ cornerstone/Cephyr/src/main.cpp               | 100 ++++-
+ cornerstone/Cephyr/src/semantics.cpp          |  37 +-
+ cornerstone/Cephyr/src/wasm_backend.cpp       | 391 ++++++++++++++++++
+ cornerstone/Cephyr/src/wasm_backend.hpp       |  27 ++
+ cornerstone/Cephyr/tests/wasm_backend.py      | 182 ++++++++
+ 12 files changed, 874 insertions(+), 36 deletions(-)
+ create mode 100644 cornerstone/Cephyr/src/wasm_backend.cpp
+ create mode 100644 cornerstone/Cephyr/src/wasm_backend.hpp
+ create mode 100644 cornerstone/Cephyr/tests/wasm_backend.py
+
+diff --git a/cornerstone/Cephyr/CMakeLists.txt b/cornerstone/Cephyr/CMakeLists.txt
+index a7efec10..faeaa0a8 100644
+--- a/cornerstone/Cephyr/CMakeLists.txt
++++ b/cornerstone/Cephyr/CMakeLists.txt
+@@ -213,6 +213,15 @@ set_target_properties(cephyr_literal_parser PROPERTIES POSITION_INDEPENDENT_CODE
+ target_compile_definitions(cephyr_literal_parser PRIVATE CEPHYR_LITERAL_PARSER=1)
+ target_link_libraries(cephyr_compiler PRIVATE cephyr_literal_parser)
+ add_library(Cephyr::Cephyr ALIAS cephyr_compiler)
++# Use Limestone's in-process codec, validator, and WAT printer, without
++# pulling the entire Limestone project into a standalone Cephyr build.
++set(cephyr_wasmutils "${cephyr_repo}/limestone/wasmutils")
++target_sources(cephyr_compiler PRIVATE src/wasm_backend.cpp
++  "${cephyr_wasmutils}/WASM-Core.cpp" "${cephyr_wasmutils}/WASM-Core-Opcodes.cpp"
++  "${cephyr_wasmutils}/WASM-Module.cpp" "${cephyr_wasmutils}/WASM-Validate.cpp"
++  "${cephyr_wasmutils}/WASM-Binutils.cpp" "${cephyr_wasmutils}/WAT-Print.cpp")
++include("${cephyr_wasmutils}/cmake/GenerateCoreOpcodes.cmake")
++wasmutils_generate_core_opcodes(cephyr_compiler)
+ target_sources(cephyr_compiler PRIVATE src/sandslab_opt.cpp "${CMAKE_CURRENT_BINARY_DIR}/sandslab_catalog.hpp")
+ target_include_directories(cephyr_compiler PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+ target_link_libraries(cephyr_compiler PRIVATE Sandstone::sandslab)
+@@ -399,6 +408,14 @@ install(FILES examples/sdk_desugar.c DESTINATION "${cephyr_data_dir}/examples")
+ if(CEPHYR_BUILD_TESTS)
+   add_test(NAME cephyr.sandslab COMMAND "${Python3_EXECUTABLE}" -B
+     "${CMAKE_CURRENT_SOURCE_DIR}/tests/test_sandslab.py" "$<TARGET_FILE:cephyr>")
++  find_program(CEPHYR_NODE NAMES node nodejs)
++  set(cephyr_wasm_node_args)
++  if(CEPHYR_NODE)
++    list(APPEND cephyr_wasm_node_args --node "${CEPHYR_NODE}")
++  endif()
++  add_test(NAME cephyr.wasm
++    COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/wasm_backend.py"
++      "$<TARGET_FILE:cephyr>" --library "$<TARGET_FILE:cephyr_compiler>" ${cephyr_wasm_node_args})
+   add_executable(cephyr-diagnostics-test tests/diagnostics.cpp)
+   target_link_libraries(cephyr-diagnostics-test PRIVATE cephyr_diagnostics)
+   add_test(NAME cephyr.diagnostics COMMAND cephyr-diagnostics-test)
+diff --git a/cornerstone/Cephyr/README.md b/cornerstone/Cephyr/README.md
+index 743d0d4d..1be92194 100644
+--- a/cornerstone/Cephyr/README.md
++++ b/cornerstone/Cephyr/README.md
+@@ -458,3 +458,47 @@ they emit instructions (`CQO`/`IDIV`) that it does not support.
+ - Each compilation obeys the native backend's MachineIR and frame limits.
+   GNU driver extensions and later C standards are not emulated; run
+   `cephyr --help` for supported flags.
++
++## WebAssembly
++
++The build generates the opcode table from the local wasmutils instruction
++index. It needs no network access or source-tree generated include.
++
++Cephyr can emit a finalized freestanding Core WebAssembly module directly
++through [Limestone wasmutils](../../limestone/wasmutils/README.md). Select
++`--target=wasm32-unknown-unknown` (or `--target=wasm32`). A single translation
++unit can export externally linked C functions; static helpers stay private.
++
++```sh
++printf '%s\n' 'int add(int a, int b) { return a + b; }' > add.c
++cephyr --target=wasm32-unknown-unknown add.c -o add.wasm
++cephyr --target=wasm32-unknown-unknown -S add.c -o add.wat
++node -e 'const m=new WebAssembly.Module(require("fs").readFileSync("add.wasm")); console.log(new WebAssembly.Instance(m).exports.add(20,22))'
++```
++
++This initial integer profile uses ILP32 for C integer types (`int` and
++`long` are 32-bit, `long long` is 64-bit). It supports automatic integer
++locals, fixed-signature functions (including direct calls and recursion),
++returns, C integer conversions and operations, and lowered branches/loops.
++Function arguments/results use Wasm `i32` up to 32 bits and `i64` above
++that (JavaScript `BigInt`). The driver defaults to `a.wasm`. `-S` uses the
++standard WAT printer; `-E`, `--emit-ast`, `-fsyntax-only`, and explicit
++include paths are available. No standard headers are added automatically.
++For binary capture from the embedding API, explicitly specify the Wasm
++target and `-o -`. The CLI expects a binary output file.
++
++The frontend lowers to Cephyr's typed control flow. The backend maps
++automatic nonescaping scalar slots to Wasm locals, translates CFG edges
++and parallel block-argument copies into a structured dispatcher, and
++validates before publishing. The native Archon/ELF pipeline is unchanged.
++There are no imports, start function, relocatable objects, cross-TU linking,
++WASI, libc, explicit pointers/linear memory, aggregates, global storage,
++floating-point, native plugins, or native optimization passes in this
++profile. Unsupported features are errors, never native fallbacks.
++
++A build intended for Wasm can set `-DCEPHYR_BUILD_NATIVE_RUNTIMES=OFF` to skip
++building native Linux CRT/libc archives and avoid the native cross-compilers.
++The ordinary default is still ON. This option does not turn off the
++existing native machine-code backends. Run the focused regression with
++`ctest --test-dir BUILD -R '^cephyr[.]wasm$' --output-on-failure`; it checks
++execution as well when CMake finds Node.
+diff --git a/cornerstone/Cephyr/cmake/NativePackages.cmake b/cornerstone/Cephyr/cmake/NativePackages.cmake
+index 5ca2ac78..4c39c5c8 100644
+--- a/cornerstone/Cephyr/cmake/NativePackages.cmake
++++ b/cornerstone/Cephyr/cmake/NativePackages.cmake
+@@ -1,6 +1,9 @@
+ # Build trusted host backend modules and target-side CRT/libc exactly once.
+ set(CEPHYR_PREBUILT_RUNTIME_ROOT "" CACHE PATH "Trusted prebuilt target crt0.o and libc.a packages")
+-find_program(CEPHYR_PACKAGE_AR NAMES ar REQUIRED)
++option(CEPHYR_BUILD_NATIVE_RUNTIMES "Package the Linux target CRT and libc archives" ON)
++if(CEPHYR_BUILD_NATIVE_RUNTIMES)
++  find_program(CEPHYR_PACKAGE_AR NAMES ar REQUIRED)
++endif()
+ set(cephyr_packages "${CMAKE_CURRENT_BINARY_DIR}/native-packages")
+ file(GLOB_RECURSE cephyr_generator_inputs CONFIGURE_DEPENDS
+   "${cephyr_archon}/archon/*.py" "${cephyr_archon}/archon/*.c" "${cephyr_archon}/archon/*.h"
+@@ -30,27 +33,31 @@ function(cephyr_package arch abi spec triple)
+   add_library(cephyr_backend_${arch} MODULE ${paths})
+   set_target_properties(cephyr_backend_${arch} PROPERTIES C_STANDARD 99
+     OUTPUT_NAME backend LIBRARY_OUTPUT_DIRECTORY "${dir}")
+-  if(CEPHYR_PREBUILT_RUNTIME_ROOT)
+-    set(input "${CEPHYR_PREBUILT_RUNTIME_ROOT}/${arch}")
+-    add_custom_command(OUTPUT "${dir}/crt0.o" "${dir}/libc.a"
+-      COMMAND "${CMAKE_COMMAND}" -E make_directory "${dir}"
+-      COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${input}/crt0.o" "${input}/libc.a" "${dir}"
+-      DEPENDS "${input}/crt0.o" "${input}/libc.a" VERBATIM)
+-  else()
+-    find_program(CEPHYR_PACKAGE_CC_${arch} NAMES ${cc_names})
+-    if(NOT CEPHYR_PACKAGE_CC_${arch})
+-      message(FATAL_ERROR "Packaging ${triple} libc requires ${triple}-gcc. Set CEPHYR_PACKAGE_CC_${arch} or supply CEPHYR_PREBUILT_RUNTIME_ROOT.")
++  add_dependencies(cephyr_compiler cephyr_backend_${arch})
++  install(TARGETS cephyr_backend_${arch} LIBRARY DESTINATION "${dest}")
++  install(FILES "${dir}/provider.archdb" "${dir}/sources.sha256" DESTINATION "${dest}")
++  if(CEPHYR_BUILD_NATIVE_RUNTIMES)
++    if(CEPHYR_PREBUILT_RUNTIME_ROOT)
++      set(input "${CEPHYR_PREBUILT_RUNTIME_ROOT}/${arch}")
++      add_custom_command(OUTPUT "${dir}/crt0.o" "${dir}/libc.a"
++        COMMAND "${CMAKE_COMMAND}" -E make_directory "${dir}"
++        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${input}/crt0.o" "${input}/libc.a" "${dir}"
++        DEPENDS "${input}/crt0.o" "${input}/libc.a" VERBATIM)
++    else()
++      find_program(CEPHYR_PACKAGE_CC_${arch} NAMES ${cc_names})
++      if(NOT CEPHYR_PACKAGE_CC_${arch})
++        message(FATAL_ERROR "Packaging ${triple} libc requires ${triple}-gcc. Set CEPHYR_PACKAGE_CC_${arch} or supply CEPHYR_PREBUILT_RUNTIME_ROOT.")
++      endif()
++      add_custom_command(OUTPUT "${dir}/crt0.o" "${dir}/libc.a"
++        COMMAND "${CMAKE_COMMAND}" -E env --unset=CEPHYR_LIBC_TARGET_FLAGS "CEPHYR_LIBC_TARGET_OPTION="
++          "CEPHYR_LIBC_CFLAGS=-fno-pic -fno-pie" "CC=${CEPHYR_PACKAGE_CC_${arch}}" "AR=${CEPHYR_PACKAGE_AR}"
++          "CEPHYR_LIBC_TARGET=${triple}" sh "${CMAKE_CURRENT_SOURCE_DIR}/stdlib/build.sh" "${dir}"
++        DEPENDS stdlib/build.sh ${cephyr_runtime_inputs} "${CEPHYR_PACKAGE_CC_${arch}}" "${CEPHYR_PACKAGE_AR}" VERBATIM)
+     endif()
+-    add_custom_command(OUTPUT "${dir}/crt0.o" "${dir}/libc.a"
+-      COMMAND "${CMAKE_COMMAND}" -E env --unset=CEPHYR_LIBC_TARGET_FLAGS "CEPHYR_LIBC_TARGET_OPTION="
+-        "CEPHYR_LIBC_CFLAGS=-fno-pic -fno-pie" "CC=${CEPHYR_PACKAGE_CC_${arch}}" "AR=${CEPHYR_PACKAGE_AR}"
+-        "CEPHYR_LIBC_TARGET=${triple}" sh "${CMAKE_CURRENT_SOURCE_DIR}/stdlib/build.sh" "${dir}"
+-      DEPENDS stdlib/build.sh ${cephyr_runtime_inputs} "${CEPHYR_PACKAGE_CC_${arch}}" "${CEPHYR_PACKAGE_AR}" VERBATIM)
++    add_custom_target(cephyr_runtime_${arch} DEPENDS "${dir}/crt0.o" "${dir}/libc.a")
++    add_dependencies(cephyr_compiler cephyr_runtime_${arch})
++    install(FILES "${dir}/crt0.o" "${dir}/libc.a" DESTINATION "${dest}")
+   endif()
+-  add_custom_target(cephyr_runtime_${arch} DEPENDS "${dir}/crt0.o" "${dir}/libc.a")
+-  add_dependencies(cephyr_compiler cephyr_backend_${arch} cephyr_runtime_${arch})
+-  install(TARGETS cephyr_backend_${arch} LIBRARY DESTINATION "${dest}")
+-  install(FILES "${dir}/provider.archdb" "${dir}/sources.sha256" "${dir}/crt0.o" "${dir}/libc.a" DESTINATION "${dest}")
+ endfunction()
+ cephyr_package(AMD64 SysVAMD64 amd64/root.arch x86_64-linux-gnu ScalarGAS.c AMD64GAS.c)
+ cephyr_package(AArch64 AAPCS64 aarch64/root.arch aarch64-linux-gnu ScalarGAS.c AArch64GAS.c)
+diff --git a/cornerstone/Cephyr/include/cephyr/Cephyr.h b/cornerstone/Cephyr/include/cephyr/Cephyr.h
+index 0e3281c3..e7b99007 100644
+--- a/cornerstone/Cephyr/include/cephyr/Cephyr.h
++++ b/cornerstone/Cephyr/include/cephyr/Cephyr.h
+@@ -47,8 +47,9 @@ unsigned cephyr_python_version(void);
+  * independent of requests and later compilations. A failure can have output.
+  *
+  * Use -o - to capture assembly, MIR, a relocatable object (-c), or a shared
+- * object (-shared); -E captures preprocessed text by default. Executable
+- * capture is not supported. Calls can overlap on different threads, but
++ * object (-shared); -E captures preprocessed text by default. Use an explicit
++ * --target=wasm32-unknown-unknown with -o - to capture a Core Wasm module.
++ * Native executable capture is not supported. Calls can overlap on different threads, but
+  * same-thread recursion is rejected.
+  * Opt into QML through the same argv options and TOML profiles as the CLI.
+  * Select CCAMR extensions through argv or Cephyr.toml, as with the CLI.
+diff --git a/cornerstone/Cephyr/include/cephyr/preprocess.hpp b/cornerstone/Cephyr/include/cephyr/preprocess.hpp
+index d78ba5ba..f2e08e66 100644
+--- a/cornerstone/Cephyr/include/cephyr/preprocess.hpp
++++ b/cornerstone/Cephyr/include/cephyr/preprocess.hpp
+@@ -55,6 +55,8 @@ struct Preprocessed {
+     std::string file;
+     // Target property for semantic analysis, independent of user CPP macros.
+     bool plain_char_signed = false;
++    // The freestanding WebAssembly integer profile uses ILP32, not Linux LP64.
++    bool wasm32 = false;
+     // Set by the driver only for reviewed hardware floating-point ABI routes.
+     bool native_scalar_fp = false;
+     bool native_vla = false; // native provider supports dynamic stack frames
+diff --git a/cornerstone/Cephyr/src/lower.cpp b/cornerstone/Cephyr/src/lower.cpp
+index d813a073..6f92ab21 100644
+--- a/cornerstone/Cephyr/src/lower.cpp
++++ b/cornerstone/Cephyr/src/lower.cpp
+@@ -2,6 +2,7 @@
+ 
+ #include "declarations.hpp"
+ #include "mir_bridge.hpp"
++#include "wasm_backend.hpp"
+ 
+ #ifdef CEPHYR_WITH_MOONSTONE_ANALYSIS
+ #include "moonstone_analysis.hpp"
+@@ -1941,9 +1942,9 @@ void LoweredUnit::apply_elf_names(std::string &assembly) const
+     assembly = std::move(output);
+ }
+ 
+-std::optional<LoweredUnit> lower(cparser::ASTNode *root, const Preprocessed &source,
++static std::optional<LoweredUnit> lower_impl(cparser::ASTNode *root, const Preprocessed &source,
+                                  Diagnostics &diagnostics, bool hosted, detail::MoonstoneAnalysis *analysis,
+-                                 bool optimize_mir, std::uint64_t mir_passes)
++                                 bool optimize_mir, std::uint64_t mir_passes, detail::WasmBackend *wasm)
+ {
+     using namespace detail;
+     using namespace cparser;
+@@ -1966,6 +1967,15 @@ std::optional<LoweredUnit> lower(cparser::ASTNode *root, const Preprocessed &sou
+                 if (!present(decl.getBody()))
+                     return;
+                 auto *symbol = &entity;
++                if (wasm && (symbol->type.variadic || !symbol->type.prototype ||
++                             (!symbol->type.element->integer() &&
++                              symbol->type.element->kind != CType::Kind::void_) ||
++                             !std::all_of(symbol->type.params.begin(), symbol->type.params.end(),
++                                          [](const CType &t) { return t.integer(); }))) {
++                    unit.error(decl.getName(), "Wasm requires a fixed integer or void function signature",
++                               "cephyr.wasm.unsupported");
++                    return;
++                }
+                 if (const auto error = record_abi_error(unit.source, symbol->type); !error.empty()) {
+                     unit.error(decl.getName(), error, "cephyr.abi.aggregate");
+                     return;
+@@ -2002,6 +2012,10 @@ std::optional<LoweredUnit> lower(cparser::ASTNode *root, const Preprocessed &sou
+                 if (symbol->inline_only)
+                     return;
+                 if (errors == diagnostics.error_count()) {
++                    if (wasm) {
++                        wasm->add(f);
++                        return;
++                    }
+ #ifdef CEPHYR_WITH_MOONSTONE_ANALYSIS
+                     if (analysis)
+                         analysis->inspect(f);
+@@ -2016,6 +2030,11 @@ std::optional<LoweredUnit> lower(cparser::ASTNode *root, const Preprocessed &sou
+             },
+             [&](Node *node, const std::string &, Symbol &symbol, unsigned) {
+                 auto &decl = *static_cast<VarDeclASTNode *>(node);
++                if (wasm && symbol.definition) {
++                    unit.error(decl.getName(), "Wasm does not yet support file-scope objects",
++                               "cephyr.wasm.unsupported");
++                    return false;
++                }
+                 return !present(decl.getInit()) || define_global(unit, symbol);
+             },
+         });
+@@ -2055,6 +2074,10 @@ std::optional<LoweredUnit> lower(cparser::ASTNode *root, const Preprocessed &sou
+                     else
+                         unit.error(at, "external function signature is unsupported by the native backend");
+                 }
++            } else if (wasm && (symbol.definition || symbol.used)) {
++                if (diagnostics.error_count() == before)
++                    unit.error(at, "Wasm does not yet support file-scope objects",
++                               "cephyr.wasm.unsupported");
+             } else if (symbol.definition && !symbol.initialized) {
+                 at = symbol.definition;
+                 if (!symbol.internal && symbol.type.kind == CType::Kind::array &&
+@@ -2067,6 +2090,14 @@ std::optional<LoweredUnit> lower(cparser::ASTNode *root, const Preprocessed &sou
+         }
+         if (diagnostics.error_count() != before)
+             return std::nullopt;
++        if (wasm) {
++            if (!unit.globals.empty() || !unit.data_assembly.empty()) {
++                unit.error(at, "Wasm does not yet support static storage or string data",
++                           "cephyr.wasm.unsupported");
++                return std::nullopt;
++            }
++            return LoweredUnit{};
++        }
+         if (functions.size() + imports.size() + unit.globals.size() > max_symbols)
+             throw std::length_error("native backend module symbol limit exceeded");
+ 
+@@ -2108,4 +2139,21 @@ std::optional<LoweredUnit> lower(cparser::ASTNode *root, const Preprocessed &sou
+     return std::nullopt;
+ }
+ 
++std::optional<LoweredUnit> lower(cparser::ASTNode *root, const Preprocessed &source,
++                                Diagnostics &diagnostics, bool hosted, detail::MoonstoneAnalysis *analysis,
++                                bool optimize_mir, std::uint64_t mir_passes)
++{
++    return lower_impl(root, source, diagnostics, hosted, analysis, optimize_mir, mir_passes, nullptr);
++}
++
++std::optional<std::string> detail::lower_wasm(cparser::ASTNode *root, const Preprocessed &source,
++                                            Diagnostics &diagnostics, bool wat)
++{
++    WasmBackend wasm;
++    if (!lower_impl(root, source, diagnostics, false, nullptr, false, 0, &wasm) ||
++        diagnostics.error_count())
++        return std::nullopt;
++    return wasm.finish(diagnostics, source.file, wat);
++}
++
+ } // namespace cephyr
+diff --git a/cornerstone/Cephyr/src/lower_expr.cpp b/cornerstone/Cephyr/src/lower_expr.cpp
+index 4b01a969..52c9fa2f 100644
+--- a/cornerstone/Cephyr/src/lower_expr.cpp
++++ b/cornerstone/Cephyr/src/lower_expr.cpp
+@@ -800,7 +800,8 @@ CType expression_type(Node *node, const TypeContext &context) {
+     return *signature.element;
+   }
+   case cparser::NK_SIZEOF_EXPR:
+-    return layout_operand_type(node, context).valid() ? size_type() : invalid_type();
++    return layout_operand_type(node, context).valid() ?
++        (context.source.wasm32 ? integer_type(32, false) : size_type()) : invalid_type();
+   case cparser::NK_ALIGNOF_EXPR:
+   case cparser::NK_OFFSETOF_EXPR: {
+     const auto size = layout_constant(node, context);
+@@ -1990,7 +1991,8 @@ Expr lower_layout_constant(Function &function, Node *node) {
+       return {size_type(), type.vla_size, std::nullopt};
+     }
+     const auto size = *size_of(type);
+-    return {size_type(), function.constant(size, size_type()), size};
++    const auto result_type = function.unit.source.wasm32 ? integer_type(32, false) : size_type();
++    return {result_type, function.constant(size, result_type), size};
+   }
+   const auto result = layout_constant(node, context);
+   if (!result)
+diff --git a/cornerstone/Cephyr/src/main.cpp b/cornerstone/Cephyr/src/main.cpp
+index f7d32003..04dd2610 100644
+--- a/cornerstone/Cephyr/src/main.cpp
++++ b/cornerstone/Cephyr/src/main.cpp
+@@ -1,6 +1,7 @@
+ #include "sandslab_opt.hpp"
+ #include "blackstone_opt.hpp"
+ #include "driver.hpp"
++#include "wasm_backend.hpp"
+ #include "driver_io.hpp"
+ #include "embedding_internal.hpp"
+ #include "interface.hpp"
+@@ -112,6 +113,11 @@ struct Invocation {
+     bool embedding() const { return !cli_output; }
+ };
+ 
++bool wasm_target(std::string_view target)
++{
++    return target == "wasm32-unknown-unknown" || target == "wasm32";
++}
++
+ constexpr std::string_view help_text = R"(Usage: cephyr [options] file...
+ Compile C11 for an Archon target (default: x86_64-linux-gnu).
+ 
+@@ -149,6 +155,8 @@ Compile C11 for an Archon target (default: x86_64-linux-gnu).
+   --sysroot DIR             Set the target sysroot
+   --stdlib MODE             cephyr, system, or none
+   --target TRIPLE|auto      Select a Lua target or a supported native host target
++                            wasm32-unknown-unknown: freestanding Core WebAssembly
++                            (one C input; default a.wasm; -S writes WAT)
+   --config FILE             Read FILE instead of ./Cephyr.toml
+   --no-factir, --factir      Disable or enable verified FactIR (default: on)
+   --blackstone, --no-blackstone  Toggle Blackstone MIR rewrite passes (default: on)
+@@ -598,7 +606,7 @@ bool parse_options(std::size_t argc, const char *const *argv, bool embedding,
+     if ((opts.stage == Stage::object || opts.stage == Stage::link) && opts.output == "-") {
+         if (!embedding)
+             diag.error("cephyr.option", "binary output to stdout is not supported");
+-        else if (opts.stage == Stage::link && !opts.shared)
++        else if (opts.stage == Stage::link && !opts.shared && !wasm_target(opts.target))
+             diag.error("cephyr.option", "capturing native output requires -c or -shared");
+     }
+     if (opts.shared && opts.static_link == true)
+@@ -1496,6 +1504,94 @@ void resolve_target_environment(Config &config, Options &opts,
+     opts.no_libraries = !config.environment.libraries;
+ }
+ 
++bool compile_wasm(const Options &opts, const Config &config, Invocation &invocation,
++                  Diagnostics &diag, MoonstoneProfile *profile)
++{
++    if (opts.inputs.size() != 1 || (opts.inputs.front().language != Language::c &&
++                                    opts.inputs.front().language != Language::preprocessed)) {
++        diag.error("cephyr.wasm.input", "Wasm requires exactly one C or preprocessed C input");
++        return false;
++    }
++    if (opts.stage != Stage::link && opts.stage != Stage::assembly &&
++        opts.stage != Stage::preprocess && opts.stage != Stage::syntax && opts.stage != Stage::ast) {
++        diag.error("cephyr.wasm.stage",
++                   "Wasm supports final modules, -S WAT, -fsyntax-only, -E and --emit-ast; no relocatable objects or native IR");
++        return false;
++    }
++    if (opts.shared || opts.pic || opts.static_link == false || !opts.assembler_options.empty() || !opts.sysroot.empty() ||
++        (!opts.stdlib.empty() && opts.stdlib != "none") ||
++        opts.environment.mode == EnvironmentMode::hosted ||
++        !config.triple_script.empty() || !config.assembler.empty() || !config.linker.empty()) {
++        diag.error("cephyr.wasm.target", "Wasm is freestanding and does not use native tools, hosted headers, PIC or a sysroot");
++        return false;
++    }
++    if (invocation.request.sdk || !config.extensions.native.empty() ||
++        !config.extensions.load.empty() || !opts.extensions.empty() ||
++        !profile_name(opts, config).empty() || config.qml_profile ||
++        !opts.qml.passes.empty() || !opts.qml.files.empty() || opts.qml.fuel ||
++        !opts.qml.phase_fuel.empty() || !opts.factir_smtlib.empty() ||
++        !opts.factir_facts.empty() || opts.factir_enabled == true ||
++        opts.sandslab_enabled == true || opts.blackstone_enabled == true ||
++        opts.optimize_mir == true || config.moonstone ||
++        (!opts.optimization_level.empty() && opts.optimization_level != "-O0")) {
++        diag.error("cephyr.wasm.options", "native optimization, analysis and SDK extensions are not available for Wasm");
++        return false;
++    }
++    const auto &input = opts.inputs.front();
++    const auto name = input.unit ? input.name() : input.argument == "-" ? "<stdin>" : input.argument;
++    auto output = opts.output;
++    if (output.empty()) {
++        if (opts.stage == Stage::assembly) {
++            output = fs::path(input.argument).filename();
++            output = output == "-" ? fs::path("a.wat") : output.replace_extension(".wat");
++        } else {
++            output = opts.stage == Stage::link ? fs::path("a.wasm") : fs::path("-");
++        }
++    }
++    if (!opts.profile_output.empty() && opts.stage != Stage::syntax &&
++        (output == "-" ? opts.profile_output == "-" :
++                         opts.profile_output != "-" && same_file(output, opts.profile_output))) {
++        diag.error("cephyr.output", "Wasm output and profile output must be distinct");
++        return false;
++    }
++    auto source = measured(profile, "read_source", name, [&] { return read_input(input, invocation, diag); });
++    if (!source)
++        return false;
++    auto cpp = config.preprocess;
++    cpp.hosted = false;
++    cpp.plain_char_signed = true;
++    cpp.wchar_signed = true;
++    cpp.native_atomics = false;
++    for (const auto *macro : {"__CEPHYR__=1", "__wasm__=1", "__wasm32__=1",
++                              "__ILP32__=1", "__SIZEOF_INT__=4", "__SIZEOF_LONG__=4",
++                              "__SIZEOF_LONG_LONG__=8", "__SIZEOF_POINTER__=4"})
++        cpp.macros.emplace(cpp.macros.begin(), true, macro);
++    auto prep = measured(profile, "preprocess", name, [&] {
++        return input.language == Language::preprocessed ?
++            read_preprocessed(*source, name, diag) : preprocess(*source, name, cpp, diag);
++    });
++    if (!prep || diag.error_count())
++        return false;
++    prep->plain_char_signed = true;
++    prep->wchar_signed = true;
++    prep->wasm32 = true;
++    if (opts.stage == Stage::preprocess)
++        return publish_text(output, cpp.line_markers ? prep->output : prep->text, opts, invocation, diag);
++    auto parsed = measured(profile, "parse", name, [&] { return parse(*prep, diag); });
++    if (!parsed || diag.error_count())
++        return false;
++    if (opts.stage == Stage::ast) {
++        const auto text = syntax::emit(opts.ast_format, *parsed, *prep, diag);
++        return text && publish_text(output, *text, opts, invocation, diag);
++    }
++    if (opts.verbose)
++        diag.note("cephyr.target", "wasm32-unknown-unknown (freestanding integer profile)");
++    const auto result = measured(profile, "lower_wasm", name, [&] {
++        return detail::lower_wasm(parsed->root(), *prep, diag, opts.stage == Stage::assembly);
++    });
++    return result && (opts.stage == Stage::syntax || publish_text(output, *result, opts, invocation, diag));
++}
++
+ bool compile(Options &opts, Invocation &invocation, SdkPipeline &request_sdk, Diagnostics &diag,
+              MoonstoneProfile *profile)
+ {
+@@ -1505,6 +1601,8 @@ bool compile(Options &opts, Invocation &invocation, SdkPipeline &request_sdk, Di
+     if (!loaded)
+         return false;
+     auto &config = *loaded;
++    if (config.target && wasm_target(*config.target))
++        return compile_wasm(opts, config, invocation, diag, profile);
+     detail::MoonstoneAnalysis *analysis = nullptr;
+ #ifdef CEPHYR_WITH_MOONSTONE_ANALYSIS
+     std::optional<detail::MoonstoneAnalysis> analysis_storage;
+diff --git a/cornerstone/Cephyr/src/semantics.cpp b/cornerstone/Cephyr/src/semantics.cpp
+index 351990fc..7b07b50a 100644
+--- a/cornerstone/Cephyr/src/semantics.cpp
++++ b/cornerstone/Cephyr/src/semantics.cpp
+@@ -215,11 +215,11 @@ bool fits_literal(std::uint64_t value, const IntegerCandidate &candidate) {
+ }
+ 
+ std::vector<IntegerCandidate> literal_candidates(bool decimal,
+-                                                 const LiteralSuffix &suffix) {
++                                                 const LiteralSuffix &suffix, bool wasm32) {
+     const IntegerCandidate int_ = {32, true, int_rank};
+     const IntegerCandidate uint_ = {32, false, int_rank};
+-    const IntegerCandidate long_ = {64, true, long_rank};
+-    const IntegerCandidate ulong_ = {64, false, long_rank};
++    const IntegerCandidate long_ = {wasm32 ? 32u : 64u, true, long_rank};
++    const IntegerCandidate ulong_ = {wasm32 ? 32u : 64u, false, long_rank};
+     const IntegerCandidate long_long = {64, true, long_long_rank};
+     const IntegerCandidate ulong_long = {64, false, long_long_rank};
+ 
+@@ -302,7 +302,7 @@ std::optional<Constant> parse_integer_spelling(
+                        "invalid integer literal suffix");
+         return std::nullopt;
+     }
+-    for (const auto candidate : literal_candidates(decimal, *suffix)) {
++    for (const auto candidate : literal_candidates(decimal, *suffix, source.wasm32)) {
+         if (fits_literal(value, candidate)) {
+             CType type =
+                 integer_type(candidate.bits, candidate.signed_, candidate.rank);
+@@ -747,7 +747,8 @@ std::optional<CType> infer_integer_type(Node *node, const TypeContext &context,
+     case cparser::NK_SIZEOF_EXPR:
+     case cparser::NK_ALIGNOF_EXPR:
+     case cparser::NK_OFFSETOF_EXPR:
+-        return integer_type(64, false, long_rank);
++        return context.source.wasm32 ? integer_type(32, false, int_rank) :
++                                      integer_type(64, false, long_rank);
+     default:
+         return std::nullopt;
+     }
+@@ -1436,7 +1437,8 @@ CType read_type(Node *node, const TypeContext &context, bool allow_incomplete,
+         return qualify_node(integer_type(1, false, bool_rank));
+     case cparser::NK_INTEGRAL_TYPE: {
+         auto *integer = static_cast<cparser::IntegralTypeASTNode *>(node);
+-        const unsigned bytes = integer->getAlignment();
++        const unsigned bytes = source.wasm32 && integer->getRank() == long_rank ?
++                                   4u : integer->getAlignment();
+         if (bytes == 0 || bytes > 8) {
+             type_error(node, source, diagnostics,
+                        "unsupported integer width in parser AST");
+@@ -1462,6 +1464,10 @@ CType read_type(Node *node, const TypeContext &context, bool allow_incomplete,
+         return qualify_node(type);
+     }
+     case cparser::NK_POINTER_TYPE: {
++        if (source.wasm32) {
++            type_error(node, source, diagnostics, "pointer declarators are outside the Wasm integer profile");
++            return {};
++        }
+         auto *pointer = static_cast<cparser::PointerTypeASTNode *>(node);
+         auto pointee_context = context;
+         pointee_context.allow_vla = false; // VM pointer declarators are not supported.
+@@ -2021,6 +2027,11 @@ CType layout_operand_type(Node *node, const TypeContext &context) {
+     } else if (!alignment) {
+         type = expression_type(operand, context);
+     }
++    if (context.source.wasm32 && type.valid() && !type.integer()) {
++        constant_error(node, context.source, context.diagnostics,
++                       "Wasm only supports sizeof and _Alignof on integer types");
++        return {};
++    }
+     if (type.denotes_bit_field) {
+         constant_error(node, context.source, context.diagnostics, "sizeof cannot be applied to a bit-field");
+         return {};
+@@ -2035,14 +2046,22 @@ CType layout_operand_type(Node *node, const TypeContext &context) {
+ }
+ 
+ std::optional<Constant> layout_constant(Node *node, const TypeContext &context) {
+-    if (node->getKind() == cparser::NK_OFFSETOF_EXPR)
++    if (node->getKind() == cparser::NK_OFFSETOF_EXPR) {
++        if (context.source.wasm32) {
++            constant_error(node, context.source, context.diagnostics,
++                           "Wasm does not yet support aggregate offsets");
++            return std::nullopt;
++        }
+         return member_offset(node, context);
++    }
+     const auto type = layout_operand_type(node, context);
+     if (type.valid()) {
++        const auto size_type = context.source.wasm32 ? integer_type(32, false, int_rank) :
++                                                       integer_type(64, false, long_rank);
+         if (node->getKind() == cparser::NK_ALIGNOF_EXPR)
+-            return Constant{integer_type(64, false, long_rank), align_of(type)};
++            return Constant{size_type, align_of(type)};
+         if (const auto size = size_of(type))
+-            return Constant{integer_type(64, false, long_rank), *size};
++            return Constant{size_type, *size};
+     }
+     return std::nullopt;
+ }
+diff --git a/cornerstone/Cephyr/src/wasm_backend.cpp b/cornerstone/Cephyr/src/wasm_backend.cpp
+new file mode 100644
+index 00000000..bc23be8c
+--- /dev/null
++++ b/cornerstone/Cephyr/src/wasm_backend.cpp
+@@ -0,0 +1,391 @@
++#include "wasm_backend.hpp"
++#include "limestone/wasmutils/WASM-Validate.hpp"
++#include "limestone/wasmutils/WAT-Print.hpp"
++
++#include <algorithm>
++#include <charconv>
++#include <stdexcept>
++
++namespace cephyr::detail {
++namespace {
++
++namespace core = limestone::wasmutils::core;
++
++bool scalar(const CType &type)
++{
++    return type.integer() && !type.is_atomic && !type.is_volatile &&
++        (type.bits == 1 || type.bits == 8 || type.bits == 16 ||
++         type.bits == 32 || type.bits == 64);
++}
++
++core::Type wasm_type(const CType &type)
++{
++    return type.bits == 64 ? core::Type::i64 : core::Type::i32;
++}
++
++struct Unsupported : std::runtime_error {
++    Node *at;
++    Unsupported(Node *node, std::string reason) : std::runtime_error(std::move(reason)), at(node) {}
++};
++
++class Operands {
++public:
++    explicit Operands(const Instruction &inst) : inst_(inst), remaining_(inst.operands) {}
++    std::string_view word()
++    {
++        const auto first = remaining_.find_first_not_of(' ');
++        if (first == std::string_view::npos)
++            throw Unsupported(inst_.origin, "malformed internal operands for " + inst_.opcode);
++        remaining_.remove_prefix(first);
++        const auto size = remaining_.find(' ');
++        const auto token = remaining_.substr(0, size);
++        remaining_.remove_prefix(token.size());
++        return token;
++    }
++    template<class Integer = Id>
++    Integer integer()
++    {
++        const auto token = word();
++        Integer value{};
++        const auto [end, error] = std::from_chars(token.data(), token.data() + token.size(), value);
++        if (error != std::errc{} || end != token.data() + token.size())
++            throw Unsupported(inst_.origin, "invalid internal integer for " + inst_.opcode);
++        return value;
++    }
++    void end() const
++    {
++        if (remaining_.find_first_not_of(' ') != std::string_view::npos)
++            throw Unsupported(inst_.origin, "unexpected internal operands for " + inst_.opcode);
++    }
++private:
++    const Instruction &inst_;
++    std::string_view remaining_;
++};
++
++struct PendingCall {
++    std::size_t instruction;
++    std::string name;
++    Node *origin;
++};
++
++class Emit {
++public:
++    explicit Emit(const Function &f) : f_(f), slots_(f.locals.size(), no_value),
++                                       addresses_(f.values.size(), no_value) {}
++    core::FunctionBody body;
++    core::FunctionType type;
++    std::vector<PendingCall> calls;
++
++    void run()
++    {
++        const auto &sig = f_.symbol.type;
++        if (sig.variadic || !sig.prototype ||
++            (sig.element->kind != CType::Kind::void_ && !scalar(*sig.element)) ||
++            !std::all_of(sig.params.begin(), sig.params.end(), scalar))
++            fail("only prototyped integer parameters and integer or void returns are supported");
++        if (sig.element->integer())
++            type.results.push_back(wasm_type(*sig.element));
++        for (const auto &param : sig.params)
++            type.params.push_back(wasm_type(param));
++        const auto count = static_cast<Id>(type.params.size());
++        const auto value_count = static_cast<Id>(f_.values.size());
++        for (const auto &t : f_.values)
++            if (!scalar(t) && !t.pointer())
++                fail("only integer computations are supported");
++        // C lowering already canonicalizes subword values. Retain its i64
++        // computational representation, even though the public ABI is i32/i64.
++        // Each nonescaping frame slot is a private Wasm local (not an address).
++        const auto frame_base = count + value_count;
++        const auto pc = frame_base + static_cast<Id>(f_.locals.size());
++        if (f_.blocks.empty() || !f_.blocks.front().params.empty())
++            fail("invalid entry block");
++        body.locals = {{pc - count, core::Type::i64}, {1, core::Type::i32}};
++        for (const auto &address : f_.entry_addresses) {
++            at_ = address.origin;
++            Operands args(address);
++            const auto slot = args.integer();
++            args.end();
++            if (address.opcode != "frame_addr" || slot >= slots_.size() ||
++                address.result >= addresses_.size() || slots_[slot] != no_value)
++                fail("invalid frame slot");
++            const auto &t = f_.values[address.result];
++            if (!t.pointer() || !t.element || !scalar(*t.element))
++                fail("only nonvolatile, fixed integer locals are supported");
++            addresses_[address.result] = slot;
++            slots_[slot] = frame_base + slot;
++        }
++        for (Id i = 0; i < count; ++i) {
++            ins("local.get", i);
++            from_abi(sig.params[i]);
++            set(i);
++        }
++        ins("loop", core::BlockType{});
++        for (Id i = 0; i < f_.blocks.size(); ++i) {
++            const auto &block = f_.blocks[i];
++            at_ = nullptr;
++            ins("local.get", pc);
++            ins("i32.const", i);
++            ins("i32.eq");
++            ins("if", core::BlockType{});
++            for (const auto &op : block.instructions)
++                operation(op);
++            at_ = nullptr;
++            const auto &term = block.term;
++            switch (term.kind) {
++            case Term::Kind::ret:
++                if (!type.results.empty()) {
++                    get(term.value);
++                    to_abi(*sig.element);
++                } else if (term.value != no_value) {
++                    fail("value returned from void function");
++                }
++                ins("return");
++                break;
++            case Term::Kind::jump:
++                edge(term.yes, pc);
++                ins("br", std::uint32_t{1});
++                break;
++            case Term::Kind::branch:
++                get(term.value);
++                ins("i64.eqz");
++                ins("i32.eqz");
++                ins("if", core::BlockType{});
++                edge(term.yes, pc);
++                ins("else");
++                edge(term.no, pc);
++                ins("end");
++                ins("br", std::uint32_t{1});
++                break;
++            case Term::Kind::trap:
++                ins("unreachable");
++                break;
++            default:
++                fail("unterminated control-flow block");
++            }
++            ins("end");
++        }
++        ins("unreachable"); // An out-of-range dispatcher state cannot fall through.
++        ins("end");         // loop
++        ins("unreachable"); // No fallthrough into an implicit result.
++        ins("end");         // function
++    }
++
++private:
++    const Function &f_;
++    std::vector<Id> slots_, addresses_;
++    Node *at_ = nullptr;
++
++    [[noreturn]] void fail(const std::string &why) const { throw Unsupported(at_, why); }
++
++    void ins(std::string_view op, core::Immediate value = {})
++    {
++        const auto *info = core::lookup(op);
++        if (!info)
++            fail("unknown wasmutils instruction " + std::string(op));
++        body.instructions.push_back({info->opcode, std::move(value), 0});
++    }
++    Id value_local(Id id) const
++    {
++        if (id >= f_.values.size() || !scalar(f_.values[id]))
++            fail("pointer values and non-integer operations are not supported");
++        return static_cast<Id>(type.params.size()) + id;
++    }
++    void get(Id id) { ins("local.get", value_local(id)); }
++    void set(Id id) { ins("local.set", value_local(id)); }
++
++    void extend(unsigned bits, bool signed_)
++    {
++        if (bits < 1 || bits > 64)
++            fail("invalid integer width");
++        if (bits == 64)
++            return;
++        if (signed_) {
++            ins("i64.const", std::uint64_t{64} - bits);
++            ins("i64.shl");
++            ins("i64.const", std::uint64_t{64} - bits);
++            ins("i64.shr_s");
++        } else {
++            ins("i64.const", (std::uint64_t{1} << bits) - 1);
++            ins("i64.and");
++        }
++    }
++
++    void from_abi(const CType &type)
++    {
++        if (type.bits == 64)
++            return;
++        ins(type.is_signed ? "i64.extend_i32_s" : "i64.extend_i32_u");
++        extend(type.bits, type.is_signed);
++    }
++
++    void to_abi(const CType &type)
++    {
++        if (type.bits != 64)
++            ins("i32.wrap_i64");
++    }
++
++    Id address(Id id, unsigned bytes) const
++    {
++        if (id >= addresses_.size() || addresses_[id] == no_value)
++            fail("memory access requires a nonescaping local integer");
++        const auto slot = addresses_[id];
++        if (f_.locals[slot].first != bytes)
++            fail("overlapping or partial local accesses are not supported");
++        return slots_[slot];
++    }
++
++    void edge(const Edge &e, Id pc)
++    {
++        if (e.target >= f_.blocks.size())
++            fail("invalid control-flow edge");
++        const auto &params = f_.blocks[e.target].params;
++        if (e.args.size() != params.size())
++            fail("control-flow edge does not match its destination");
++        // Push all inputs before setting any output: parallel phi transfer.
++        for (const auto id : e.args)
++            get(id);
++        for (auto iter = params.rbegin(); iter != params.rend(); ++iter)
++            set(*iter);
++        ins("i32.const", e.target);
++        ins("local.set", pc);
++    }
++
++    void operation(const Instruction &op)
++    {
++        at_ = op.origin;
++        Operands args(op);
++        const std::string_view name = op.opcode;
++        if (name == "const") {
++            ins("i64.const", args.integer<std::uint64_t>());
++        } else if (name == "sext" || name == "zext") {
++            get(args.integer());
++            extend(args.integer(), name == "sext");
++        } else if (name == "load" || name.starts_with("load_s") || name.starts_with("load_u")) {
++            const auto ptr = args.integer();
++            unsigned width = 64;
++            if (name == "load_s8" || name == "load_u8") width = 8;
++            else if (name == "load_s16" || name == "load_u16") width = 16;
++            else if (name == "load_s32" || name == "load_u32") width = 32;
++            else if (name != "load") fail("unsupported load operation " + op.opcode);
++            if (args.integer() != 0)
++                fail("nonzero offset from a local address");
++            ins("local.get", address(ptr, width / 8));
++            extend(width, name.starts_with("load_s"));
++        } else if (name == "store" || name == "store8" || name == "store16" || name == "store32") {
++            const auto ptr = args.integer();
++            get(args.integer());
++            if (args.integer() != 0)
++                fail("nonzero offset from a local address");
++            const unsigned width = name == "store" ? 64 : name == "store32" ? 32 :
++                                   name == "store16" ? 16 : 8;
++            extend(width, false);
++            ins("local.set", address(ptr, width / 8));
++        } else if (name == "call") {
++            if (op.result == no_value && args.word() != "-")
++                fail("invalid void call");
++            const std::string callee(args.word());
++            const CType *signature = nullptr;
++            if (const auto found = f_.unit.symbols.find(callee);
++                found != f_.unit.symbols.end() && found->second.name == callee) {
++                signature = &found->second.type;
++            } else {
++                // Some C identifiers are escaped by the common lowering.
++                for (const auto &entry : f_.unit.symbols)
++                    if (entry.second.name == callee) {
++                        signature = &entry.second.type;
++                        break;
++                    }
++            }
++            const auto count = args.integer();
++            if (!signature || signature->kind != CType::Kind::function || !signature->prototype ||
++                signature->variadic || signature->params.size() != count ||
++                !std::all_of(signature->params.begin(), signature->params.end(), scalar) ||
++                (op.result == no_value ? signature->element->kind != CType::Kind::void_
++                                       : !scalar(*signature->element)))
++                fail("unsupported direct call to '" + callee + "'");
++            for (const auto &param : signature->params) {
++                get(args.integer());
++                to_abi(param);
++            }
++            calls.push_back({body.instructions.size(), callee, at_});
++            ins("call", std::uint32_t{0}); // patched with the final module's function index
++            if (op.result != no_value)
++                from_abi(*signature->element);
++        } else {
++            constexpr std::pair<std::string_view, std::string_view> ops[] = {
++                {"add","i64.add"}, {"sub","i64.sub"}, {"mul","i64.mul"},
++                {"div_s","i64.div_s"}, {"div_u","i64.div_u"},
++                {"rem_s","i64.rem_s"}, {"rem_u","i64.rem_u"},
++                {"and","i64.and"}, {"or","i64.or"}, {"xor","i64.xor"},
++                {"shl","i64.shl"}, {"lshr","i64.shr_u"}, {"ashr","i64.shr_s"},
++                {"eq","i64.eq"}, {"slt","i64.lt_s"}, {"ult","i64.lt_u"}
++            };
++            const auto it = std::find_if(std::begin(ops), std::end(ops),
++                [&](const auto &item) { return item.first == name; });
++            if (it == std::end(ops))
++                fail("unsupported lowered operation " + op.opcode);
++            get(args.integer());
++            get(args.integer());
++            ins(it->second);
++            if (name == "eq" || name == "slt" || name == "ult")
++                ins("i64.extend_i32_u");
++        }
++        args.end();
++        if (op.result != no_value)
++            set(op.result);
++    }
++};
++
++} // namespace
++
++bool WasmBackend::add(const Function &f)
++{
++    try {
++        Emit emit(f);
++        emit.run();
++        constexpr std::size_t instruction_limit = 1000000;
++        if (module_.functions.size() == 4096 ||
++            emit.body.instructions.size() > instruction_limit - instruction_count_)
++            throw Unsupported(f.symbol.declaration, "Wasm module exceeds the emission budget");
++        instruction_count_ += emit.body.instructions.size();
++        const auto type_index = static_cast<std::uint32_t>(module_.types.size());
++        const auto index = static_cast<std::uint32_t>(module_.functions.size());
++        module_.types.push_back(std::move(emit.type));
++        module_.functions.push_back({type_index, std::move(emit.body)});
++        indices_.emplace(f.symbol.name, index);
++        if (!f.symbol.internal)
++            module_.exports.push_back({f.source_name, core::ExternalKind::function, index});
++        for (const auto &call : emit.calls)
++            calls_.push_back({index, call.instruction, call.name,
++                location(f.unit.source, call.origin ? call.origin : f.symbol.declaration)});
++        return true;
++    } catch (const Unsupported &error) {
++        f.unit.error(error.at ? error.at : f.symbol.declaration, error.what(), "cephyr.wasm.unsupported");
++        return false;
++    }
++}
++
++std::optional<std::string> WasmBackend::finish(Diagnostics &diag, const std::string &file, bool wat)
++{
++    for (const auto &call : calls_) {
++        const auto index = indices_.find(call.name);
++        if (index == indices_.end()) {
++            diag.error("cephyr.wasm.link", "function '" + call.name + "' is not defined in this translation unit",
++                       call.where);
++            return std::nullopt;
++        }
++        module_.functions[call.function].body.instructions[call.instruction].immediate = index->second;
++    }
++    try {
++        if (wat)
++            return core::print_module(module_); // Includes structural and type validation.
++        core::validate_module(module_);
++        const auto bytes = core::encode_module(module_);
++        return std::string(bytes.begin(), bytes.end());
++    } catch (const limestone::wasmutils::Error &error) {
++        diag.error("cephyr.wasm.validate", error.what(), Location{file});
++        return std::nullopt;
++    }
++}
++
++} // namespace cephyr::detail
+diff --git a/cornerstone/Cephyr/src/wasm_backend.hpp b/cornerstone/Cephyr/src/wasm_backend.hpp
+new file mode 100644
+index 00000000..7b71f712
+--- /dev/null
++++ b/cornerstone/Cephyr/src/wasm_backend.hpp
+@@ -0,0 +1,27 @@
++#pragma once
++
++#include <cephyr/lower.hpp>
++#include "limestone/wasmutils/WASM-Module.hpp"
++
++namespace cephyr::detail {
++
++std::optional<std::string> lower_wasm(Node *, const Preprocessed &, Diagnostics &, bool wat);
++
++class WasmBackend {
++public:
++    bool add(const Function &function);
++    std::optional<std::string> finish(Diagnostics &diag, const std::string &file, bool wat);
++private:
++    struct Call {
++        std::uint32_t function;
++        std::size_t instruction;
++        std::string name;
++        Location where;
++    };
++    limestone::wasmutils::core::Module module_;
++    std::map<std::string, std::uint32_t, std::less<>> indices_;
++    std::vector<Call> calls_;
++    std::size_t instruction_count_ = 0;
++};
++
++} // namespace cephyr::detail
+diff --git a/cornerstone/Cephyr/tests/wasm_backend.py b/cornerstone/Cephyr/tests/wasm_backend.py
+new file mode 100644
+index 00000000..00d27022
+--- /dev/null
++++ b/cornerstone/Cephyr/tests/wasm_backend.py
+@@ -0,0 +1,182 @@
++"""End-to-end tests for Cephyr's freestanding WebAssembly target."""
++import argparse
++import ctypes
++from pathlib import Path
++import subprocess
++import tempfile
++
++parser = argparse.ArgumentParser()
++parser.add_argument("cephyr", type=Path)
++parser.add_argument("--node", default="")
++parser.add_argument("--library", type=Path)
++args = parser.parse_args()
++target = "--target=wasm32-unknown-unknown"
++
++fixture = r"""
++#if __STDC_HOSTED__ || !defined(__wasm32__) || defined(__LP64__)
++#error expected the freestanding ILP32 preset
++#endif
++_Static_assert(sizeof(int) == 4 && sizeof(long) == 4, "ILP32");
++_Static_assert(sizeof(long long) == 8 && sizeof(2147483648L) == 8, "wide integers");
++_Static_assert(_Generic(sizeof(long), unsigned int: 1, default: 0), "size type");
++static long twice(long x);
++
++long sum_to(long n) {
++    long sum = 0;
++    for (long i = 1; i <= n; ++i)
++        sum += i;
++    return sum;
++}
++long pick(long x) {
++    return x < 0 ? twice(-x) : x + 1;
++}
++static long twice(long x) { return x * 2; }
++unsigned long div32(unsigned long x) { return x / 3U; }
++long long div64(long long x) { return x / 3LL; }
++long long rem64(long long x) { return x % 3LL; }
++int narrow(signed char x, unsigned short y) { return x + y; }
++int rank(void) { return (long)-1 < 1U; }
++_Bool logic(int x, int y) { return x != 0 && (y != 0 || x == 9); }
++long recurse(long n) { return n < 2 ? 1 : n * recurse(n - 1); }
++static void noop(void) { return; }
++int labels(int x) {
++    int a = 0;
++top:
++    if (x == 0) goto end;
++    a += x--;
++    goto top;
++end:
++    noop();
++    return a;
++}
++int choice(int code) {
++    int r = 0;
++    switch (code) {
++        case 1: r = 3; /* fall through */
++        case 2: r += 5; break;
++        default: r = -1;
++    }
++    return r;
++}
++int shortcircuit(int x) {
++    int n = 0;
++    (x && ++n);
++    (x || ++n);
++    return n;
++}
++
++"""
++
++with tempfile.TemporaryDirectory() as work:
++    cwd = Path(work)
++
++    def invoke(*argv, ok=True, diagnostic=None):
++        proc = subprocess.run([str(args.cephyr.resolve()), *map(str, argv)], cwd=cwd,
++                              capture_output=True, timeout=30)
++        err = proc.stderr.decode(errors="replace")
++        if ok and proc.returncode:
++            raise AssertionError(f"{argv}: {err}")
++        if not ok and (not proc.returncode or (diagnostic and diagnostic not in err)):
++            raise AssertionError(f"expected {diagnostic!r}: {argv}, status={proc.returncode}: {err}")
++        return proc.stdout
++
++    code = cwd / "fixture.c"
++    code.write_text(fixture)
++    invoke(target, "-fsyntax-only", code)
++    invoke(target, code)
++    wasm = cwd / "a.wasm"
++    after = wasm.read_bytes()
++    assert after.startswith(b"\0asm\1\0\0\0")
++    invoke("--target=wasm32", "-o", "alias.wasm", code)
++    assert (cwd / "alias.wasm").read_bytes() == after
++    wat = invoke(target, "-S", "-o", "-", code).decode()
++    assert "(module" in wat and '"sum_to"' in wat and '"twice"' not in wat
++    invoke(target, "-S", code)
++    assert (cwd / "fixture.wat").read_text() == wat
++    preprocessed = invoke(target, "-E", "-P", code)
++    assert b"#error" not in preprocessed and b"sum_to" in preprocessed
++    (cwd / "fixture.i").write_bytes(preprocessed)
++    invoke(target, "-o", "preprocessed.wasm", "fixture.i")
++    assert (cwd / "preprocessed.wasm").read_bytes() == after
++
++    for source, code_id in [
++        ("extern int outside(int); int f(int x) { return outside(x); }", "cephyr.wasm.link"),
++        ("int *f(int *x) { return x; }", "pointer declarators"),
++        ("float twice(float x) { return x + x; }", "floating"),
++        ("int global = 1; int f(void) { return global; }", "file-scope objects"),
++        ("int f(void) { volatile int n = 1; return n; }", "nonvolatile"),
++        ("int f(void) { int n[2]; n[0] = 4; return n[0]; }", "integer locals"),
++        ("int f(void) { return sizeof(&f); }", "sizeof and _Alignof"),
++    ]:
++        other = cwd / "unsupported.c"
++        other.write_text(source)
++        invoke(target, "-o", wasm, other, ok=False, diagnostic=code_id)
++        assert wasm.read_bytes() == after
++    invoke(target, "-c", code, ok=False, diagnostic="cephyr.wasm.stage")
++    invoke(target, "-O2", code, ok=False, diagnostic="cephyr.wasm.options")
++    invoke(target, code, code, ok=False, diagnostic="cephyr.wasm.input")
++    if args.library:
++        library = ctypes.CDLL(str(args.library.resolve()))
++        pointer, text, size = ctypes.c_void_p, ctypes.c_char_p, ctypes.c_size_t
++
++        class Request(ctypes.Structure):
++            _fields_ = [
++                ("struct_size", size), ("argc", size), ("argv", ctypes.POINTER(text)),
++                ("stdin_data", text), ("stdin_size", size), ("resource_root", text),
++                ("archon_root", text), ("sdk", pointer), ("reserved", pointer),
++            ]
++
++        library.cephyr_compile.argtypes = [ctypes.POINTER(Request), ctypes.POINTER(pointer)]
++        library.cephyr_compile.restype = ctypes.c_int
++        library.cephyr_result_output.argtypes = [pointer, ctypes.POINTER(size)]
++        library.cephyr_result_output.restype = pointer
++        library.cephyr_result_diagnostics.argtypes = [pointer, ctypes.POINTER(size)]
++        library.cephyr_result_diagnostics.restype = pointer
++        library.cephyr_result_destroy.argtypes = [pointer]
++        library.cephyr_result_destroy.restype = None
++        call = (text * 4)(target.encode(), b"-o", b"-", b"-")
++        source = fixture.encode()
++        request = Request(ctypes.sizeof(Request), len(call), call, source, len(source))
++        result = pointer()
++        try:
++            status = library.cephyr_compile(ctypes.byref(request), ctypes.byref(result))
++            length = size()
++            if status != 0:
++                error = library.cephyr_result_diagnostics(result, ctypes.byref(length))
++                message = ctypes.string_at(error, length.value) if error else b""
++                raise AssertionError(f"embedding failed ({status}): {message!r}")
++            ptr = library.cephyr_result_output(result, ctypes.byref(length))
++            assert ctypes.string_at(ptr, length.value) == after
++        finally:
++            library.cephyr_result_destroy(result)
++
++    if args.node:
++        script = cwd / "run.cjs"
++        script.write_text("""
++const fs = require('node:fs');
++const assert = require('node:assert/strict');
++const bytes = fs.readFileSync(process.argv[2]);
++assert(WebAssembly.validate(bytes));
++const mod = new WebAssembly.Module(bytes);
++assert.deepEqual(WebAssembly.Module.imports(mod), []);
++const {exports: x} = new WebAssembly.Instance(mod);
++assert.equal(x.twice, undefined);
++assert.equal(x.sum_to(9), 45);
++assert.equal(x.pick(-7), 14);
++assert.equal(x.pick(7), 8);
++assert.equal(x.div32(-1), 1431655765);
++assert.equal(x.div64(-19n), -6n);
++assert.equal(x.rem64(-19n), -1n);
++assert.equal(x.narrow(-1, 65535), 65534);
++assert.equal(x.rank(), 0);
++assert.equal(x.logic(9, 0), 1);
++assert.equal(x.logic(0, 1), 0);
++assert.equal(x.recurse(5), 120);
++assert.equal(x.labels(6), 21);
++assert.equal(x.choice(1), 8);
++assert.equal(x.choice(2), 5);
++assert.equal(x.choice(3), -1);
++assert.equal(x.shortcircuit(0), 1);
++assert.equal(x.shortcircuit(1), 1);
++""")
++        subprocess.run([args.node, str(script), str(wasm)], cwd=cwd, check=True, timeout=15)
+-- 
+2.56.1
+
