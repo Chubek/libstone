@@ -8,6 +8,7 @@ namespace libstone::firestone::synth {
 struct OracleAnswer {
     Verification status;
     std::optional<Example> counterexample;
+    bool limited = false; // Oracle resource exhaustion, not a logical answer.
 };
 struct CegisResult {
     SearchResult search;
@@ -36,6 +37,12 @@ CegisResult cegis(const Grammar& g, HoleId root, std::span<const Example> seed,
         if (out.oracle_calls == oracle_budget) { limited = true; return true; }
         ++out.oracle_calls;
         auto reply = oracle(term);
+        if (reply.limited) {
+            if (reply.status != Verification::Unknown || reply.counterexample)
+                throw std::invalid_argument("invalid limited oracle answer");
+            limited = true;
+            return true;
+        }
         if (reply.status != Verification::Counterexample) {
             if (reply.counterexample) throw std::invalid_argument("unexpected oracle witness");
             if (reply.status == Verification::Valid) { out.search.term = term; return true; }
@@ -54,6 +61,7 @@ CegisResult cegis(const Grammar& g, HoleId root, std::span<const Example> seed,
     });
     out.search.work = report.work;
     out.search.status = limited ? SearchStatus::Limit : report.status;
+    if (out.search.status != SearchStatus::Found) out.search.term.reset();
     if (out.search.status == SearchStatus::Exhausted &&
         std::any_of(undecided.begin(), undecided.end(), [&](const Term& t) {
             return agrees_all(t, out.counterexamples);

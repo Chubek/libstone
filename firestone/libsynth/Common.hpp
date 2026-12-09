@@ -85,10 +85,25 @@ class Expr final {
     std::size_t index_;
     std::vector<Term> args_;
     std::size_t size_, depth_;
+    std::uint64_t structural_key_;
+
+    static std::uint64_t mix(std::uint64_t h, std::uint64_t v) noexcept {
+        h ^= v + UINT64_C(0x9e3779b97f4a7c15) + (h << 6) + (h >> 2);
+        return (h ^ (h >> 27)) * UINT64_C(0x94d049bb133111eb);
+    }
+    std::uint64_t compute_key() const noexcept {
+        auto h = mix(static_cast<std::uint64_t>(op_), static_cast<std::uint64_t>(sort_));
+        if (op_ == Op::Constant)
+            return mix(h, sort_ == Sort::Int ? static_cast<std::uint64_t>(std::get<std::int64_t>(value_))
+                                              : static_cast<std::uint64_t>(std::get<bool>(value_)));
+        if (op_ == Op::Input) return mix(h, index_);
+        for (const auto& a : args_) h = mix(h, a->structural_key());
+        return h;
+    }
     Expr(Op op, Sort sort, Value val, std::size_t idx, std::vector<Term> args,
          std::size_t size, std::size_t depth)
         : op_(op), sort_(sort), value_(val), index_(idx), args_(std::move(args)),
-          size_(size), depth_(depth) {}
+          size_(size), depth_(depth), structural_key_(compute_key()) {}
 public:
     // Rvalue construction copies so both expressions keep their typed operands.
     Expr(const Expr&) = default;
@@ -125,6 +140,27 @@ public:
     const std::vector<Term>& args() const noexcept { return args_; }
     std::size_t size() const noexcept { return size_; }
     std::size_t depth() const noexcept { return depth_; }
+    // A structural fingerprint, not a proof of equality or a persistent ID.
+    std::uint64_t structural_key() const noexcept { return structural_key_; }
+};
+
+struct TermHash {
+    std::size_t operator()(const Term& term) const noexcept {
+        return term ? static_cast<std::size_t>(term->structural_key()) : 0;
+    }
+};
+struct TermEqual {
+    bool operator()(const Term& a, const Term& b) const noexcept {
+        if (a == b) return true;
+        if (!a || !b || a->structural_key() != b->structural_key() ||
+            a->op() != b->op() || a->sort() != b->sort() || a->size() != b->size() ||
+            a->args().size() != b->args().size()) return false;
+        if (a->op() == Op::Constant) return a->value() == b->value();
+        if (a->op() == Op::Input) return a->input_index() == b->input_index();
+        for (std::size_t i = 0; i < a->args().size(); ++i)
+            if (!(*this)(a->args()[i], b->args()[i])) return false;
+        return true;
+    }
 };
 
 inline bool well_typed(const Term& t, std::span<const Sort> sig) {
@@ -206,6 +242,7 @@ struct SearchResult {
     SearchStatus status = SearchStatus::Exhausted;
     Term term;
     std::size_t work = 0;
+    std::size_t solver_calls = 0; // Actual SMT calls in symbolic synthesis.
 };
 
 } // namespace libstone::firestone::synth

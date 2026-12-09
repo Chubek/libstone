@@ -27,7 +27,7 @@ inline SearchResult synthesize_examples(const Grammar& g, HoleId root, std::span
         solution = t;
         return true;
     });
-    return {report.status, solution, report.work};
+    return {report.status, report.status == SearchStatus::Found ? std::move(solution) : Term{}, report.work};
 }
 
 } // namespace libstone::firestone::synth

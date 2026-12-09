@@ -15,6 +15,7 @@ EnumerationReport enumerate_typed(const Grammar& g, HoleId root, SearchBudget bu
     (void)g.hole(root);
     detail::validate_budget(budget);
     detail::SearchMeter meter{budget, {}};
+    if (!meter.poll()) return meter.report;
     const auto analysis = detail::analyze_grammar(g, root, budget.max_size, [&] { return meter.tick(); });
     if (!analysis || analysis->rules[root].empty()) return meter.report;
     const auto& minimum = analysis->minimum;
@@ -33,12 +34,16 @@ EnumerationReport enumerate_typed(const Grammar& g, HoleId root, SearchBudget bu
         auto [cell, created] = cache[h].try_emplace(goal);
         auto& terms = cell->second;
         if (!created || n < minimum[h] || !height) return &terms;
-        std::unordered_set<std::string> seen;
+        std::unordered_set<Term, TermHash, TermEqual> seen;
         auto emit = [&](Term t) {
             if (!meter.tick()) return false;
-            if (!seen.insert(term_text(t)).second) return true;
+            if (!seen.insert(t).second) return true;
             if (!meter.retain()) return false;
-            if (is_root && visit(t)) { meter.report.status = SearchStatus::Found; return false; }
+            if (is_root) {
+                const bool stop = visit(t);
+                if (!meter.poll()) return false;
+                if (stop) { meter.report.status = SearchStatus::Found; return false; }
+            }
             terms.push_back(std::move(t));
             return true;
         };
@@ -98,7 +103,7 @@ SearchResult synthesize_typed(const Grammar& g, HoleId root, SearchBudget budget
         answer = term;
         return true;
     });
-    return {report.status, std::move(answer), report.work};
+    return {report.status, report.status == SearchStatus::Found ? std::move(answer) : Term{}, report.work};
 }
 
 namespace detail {

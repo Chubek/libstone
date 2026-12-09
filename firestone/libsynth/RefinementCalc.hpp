@@ -127,7 +127,7 @@ SearchResult search_refinement(const Grammar& grammar, HoleId root, SearchBudget
     });
     const auto status = report.status == SearchStatus::Exhausted && unknown
                       ? SearchStatus::Unknown : report.status;
-    return {status, std::move(solution), report.work};
+    return {status, status == SearchStatus::Found ? std::move(solution) : Term{}, report.work};
 }
 } // namespace detail
 

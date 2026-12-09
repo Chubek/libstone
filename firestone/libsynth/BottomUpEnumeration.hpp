@@ -2,6 +2,7 @@
 #define FIRESTONE_LIBSYNTH_BOTTOM_UP_ENUMERATION_HPP
 #include "HoleTypes.hpp"
 #include <unordered_set>
+#include <chrono>
 
 namespace libstone::firestone::synth {
 
@@ -9,6 +10,8 @@ struct SearchBudget {
     std::size_t max_size = 7; // Tree nodes, not distinct DAG nodes.
     std::size_t max_work = 100000;
     std::size_t max_terms = 10000; // Retained terms across all nonterminals.
+    std::size_t max_solver_calls = 256;
+    std::optional<std::chrono::steady_clock::time_point> deadline = std::nullopt;
 };
 struct EnumerationReport {
     SearchStatus status = SearchStatus::Exhausted;
@@ -25,10 +28,18 @@ inline bool can_apply(std::span<const Term> args) {
     return std::none_of(args.begin(), args.end(),
                         [](const Term& t) { return t->depth() == Expr::max_depth; });
 }
+inline bool deadline_elapsed(const SearchBudget& budget) {
+    return budget.deadline && std::chrono::steady_clock::now() >= *budget.deadline;
+}
 struct SearchMeter {
     SearchBudget budget;
     EnumerationReport report;
+    bool poll() {
+        if (deadline_elapsed(budget)) { report.status = SearchStatus::Limit; return false; }
+        return true;
+    }
     bool tick() {
+        if (!poll()) return false;
         if (report.work == budget.max_work) { report.status = SearchStatus::Limit; return false; }
         ++report.work;
         return true;
@@ -49,6 +60,7 @@ EnumerationReport enumerate_bottom_up(const Grammar& g, HoleId root, SearchBudge
     (void)g.hole(root);
     detail::validate_budget(budget);
     detail::SearchMeter meter{budget, {}};
+    if (!meter.poll()) return meter.report;
     const auto analysis = detail::analyze_grammar(g, root, budget.max_size, [&] { return meter.tick(); });
     if (!analysis || analysis->rules[root].empty()) return meter.report;
     using Terms = std::vector<Term>;
@@ -56,13 +68,17 @@ EnumerationReport enumerate_bottom_up(const Grammar& g, HoleId root, SearchBudge
     for (std::size_t size = 1; size <= budget.max_size; ++size) {
         for (HoleId id = 0; id < g.holes().size(); ++id) {
             if (size < analysis->minimum[id] || size > analysis->maximum[id]) continue;
-            std::unordered_set<std::string> seen;
+            std::unordered_set<Term, TermHash, TermEqual> seen;
             auto emit = [&](Term t) {
                 if (!meter.tick()) return false;
-                if (!seen.insert(term_text(t)).second) return true;
+                if (!seen.insert(t).second) return true;
                 if (!meter.retain()) return false;
                 table[id][size].push_back(t);
-                if (id == root && visit(t)) { meter.report.status = SearchStatus::Found; return false; }
+                if (id == root) {
+                    const bool stop = visit(t);
+                    if (!meter.poll()) return false;
+                    if (stop) { meter.report.status = SearchStatus::Found; return false; }
+                }
                 return true;
             };
             for (auto index : analysis->rules[id]) {

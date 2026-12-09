@@ -47,7 +47,7 @@ prose, and parse failures carry source line numbers.
 | `BottomUpEnumeration.hpp` | `enumerate_bottom_up` with a visitor in increasing tree size |
 | `TypeDirectedSynthesis.hpp` | `enumerate_typed` and `synthesize_typed` expand only needed goals; `enumerate_candidates` dispatches by strategy |
 | `RefinementCalc.hpp` | `verify_refinement` checks a pre/postcondition on a finite Cartesian domain; `synthesize_refinement` searches a grammar for a term that satisfies it |
-| `SymbolicRefinement.hpp` | `export_refinement_smt`, `verify_symbolic_refinement`, and `synthesize_symbolic_refinement` check contracts over all typed inputs using a caller-supplied SMT solver |
+| `SymbolicRefinement.hpp` | Export/check contracts, extract evaluator-checked input witnesses, or use `symbolic_reference_oracle` with CEGIS |
 | `InductiveSynth.hpp` | `synthesize_examples` for input/output observations, using either search strategy |
 | `CEGIS.hpp` | `cegis` accepts a caller's verification oracle and learns from witnesses; `finite_reference_oracle` is one implementation |
 | `DecisionTree.hpp` | `learn_decision_tree` builds an if-then-else tree from caller-supplied predicates and leaves |
@@ -68,8 +68,15 @@ prose, and parse failures carry source line numbers.
   grammar analysis and enumeration work, and retained terms. Expression depth
   has an independent limit of `Expr::max_depth` (128). Both strategies skip productions
   that cannot appear in a root term within the size bound.
-  It does not impose a time limit on caller predicates, oracle callbacks, or
-  the cost of reviewing a caller-supplied example set. `Exhausted` means no
+  Search can also have an absolute `steady_clock` deadline. Enumeration polls
+  between work units and after a candidate callback; symbolic search counts
+  each solver query separately and reports it as `SearchResult::solver_calls`.
+  The default symbolic cap is 256 calls; set `max_solver_calls` to change it.
+  A symbolic reference oracle takes its own budget for its entire lifetime;
+  CEGIS also has a separate candidate-oracle budget. Deadlines do not interrupt
+  a blocking callback: configure an appropriate timeout in the transport.
+  Enumerators deduplicate by cached structural fingerprint with structural
+  equality on collisions, not by formatting terms. `Exhausted` means no
   candidate in the searched fragment and bounds, not an unbounded impossibility
   proof. `Limit` means a resource limit blocked completion. `Unknown` is an
   undecided oracle/solver result, never evidence of success.
@@ -91,19 +98,43 @@ prose, and parse failures carry source line numbers.
   violation query and, when present, an unsatisfiable undefined-predicate query.
   Solver timeouts should return `SmtStatus::Unknown`. Symbolic synthesis still
   searches the supplied grammar within the selected search budget.
-- SyGuS uses SMT mathematical `Int`, not checked machine arithmetic. Every
-  imported candidate must belong to the supplied grammar and pass the supplied
-  examples under LibSynth's evaluator. This is not a guarantee of
-  equivalence outside those examples. The library does not spawn a solver;
-  feed the export to a SyGuS 2 solver and hand the reply back to
-  `import_sygus`. Export omits productions that cannot contribute to a
-  start term within LibSynth's node limit. The reader accepts a single
-  prefix `define-fun` for `target`; it does not support full SMT-LIB syntax (`let`, quoted symbols,
-  helper definitions, or solver-specific rewrites outside the grammar).
+- Default SyGuS export pairs signed 64-bit/Boolean values with a definedness
+  bit (BV65/BV2). It uses the same checked operation formulas as symbolic
+  refinement, so overflow and lazy branches behave like the evaluator. Example
+  arguments and outputs carry a true definedness bit. This is a bounded-language
+  bridge, not a proof over all inputs: imported candidates are decoded, checked
+  against the grammar and expression limits, and replayed on every example.
+  Use `SygusSemantics::MathematicalInt` explicitly on **both** export and import
+  for the old mathematical-integer wire format. That format can propose
+  candidates that fail checked evaluation.
+- Checked SyGuS replies must preserve helper applications and literal widths.
+  The importer handles prefix definitions with `#b` and indexed bit-vector
+  literals, but rejects unsupported normalizations such as `let`, helper
+  inlining, and out-of-grammar rewrites rather than accepting an approximation.
 - Version spaces are materialized (not compressed) and may be partial when
   enumeration hits `Limit`. Repair may return a passing best-so-far result
   under `Limit`. Program repair is over the explicit sites and substitutions,
   not source-language editing.
+
+## Pass real models to CEGIS
+
+Use `symbolic_reference_oracle(signature, reference, solver, budget)` with
+`cegis`. The transport accepts a complete SMT-LIB query through
+`(check-sat)` and the input-symbol names. After a `sat` reply, request
+`(get-value (...))` on that solver session only if names are present.
+Return `SmtModelAnswer` with values in the requested order, interpreting
+64-bit bit-vectors as signed two's-complement and Booleans as Booleans.
+LibSynth replays every witness against the evaluator and rejects a missing,
+ill-typed, or non-refuting model. `verify_symbolic_refinement_with_witness`
+applies that same rule to a contract check.
+
+A partial reference can refute a candidate at an input where the reference is
+defined; it cannot establish full equivalence. Solver timeouts should be
+reported as `Unknown`, while exhausting the library's call budget reports
+`Limit`. The library starts no external processes. The test driver
+[`examples/solver_probe.cpp`](examples/solver_probe.cpp) demonstrates a
+Boolean guard learned with two real witnesses. It is not a dependency on
+XenuSynth or a change to that project's integer semantics.
 
 ## Run the focused tests
 
@@ -120,3 +151,13 @@ ctest --test-dir build/libsynth -R '^firestone\.synth\.' --output-on-failure
 
 Installing Firestone also installs these headers and exports
 `Firestone::synth` for projects using `find_package(Firestone CONFIG REQUIRED)`.
+
+### Optional real-solver checks and benchmark
+
+Configure the focused build with `-DFIRESTONE_SYNTH_SOLVER_TESTS=ON` and
+`-DFIRESTONE_BUILD_SYNTH_BENCHMARK=ON` to include Z3/cvc5 integration and
+the standalone benchmark. Make sure both solver binaries are on `PATH`
+(or set `FIRESTONE_SYNTH_Z3` and `FIRESTONE_SYNTH_CVC5` to their paths).
+Rerun the same build and CTest commands. Run
+`build/libsynth/firestone/libsynth/firestone_synth_benchmark` to compare
+candidate and retained counts, abstract work, and elapsed time.

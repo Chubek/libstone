@@ -1,24 +1,80 @@
 #ifndef FIRESTONE_LIBSYNTH_SYGUS_HPP
 #define FIRESTONE_LIBSYNTH_SYGUS_HPP
-#include "InductiveSynth.hpp"
+#include "SymbolicRefinement.hpp"
+#include <bit>
 #include <charconv>
 #include <locale>
 #include <sstream>
 
 namespace libstone::firestone::synth {
 
+enum class SygusSemantics { Checked, MathematicalInt };
+
 namespace detail {
-inline std::string sygus_sort(Sort s) { return s == Sort::Int ? "Int" : "Bool"; }
-inline std::string sygus_value(Value v) {
+inline bool checked(SygusSemantics semantics) {
+    switch (semantics) {
+    case SygusSemantics::Checked: return true;
+    case SygusSemantics::MathematicalInt: return false;
+    }
+    throw std::invalid_argument("invalid SyGuS semantics");
+}
+inline std::string sygus_sort(Sort s, bool packed) {
+    if (packed) return s == Sort::Int ? "(_ BitVec 65)" : "(_ BitVec 2)";
+    return s == Sort::Int ? "Int" : "Bool";
+}
+inline std::string checked_op_name(Op op, Sort flavor) {
+    switch (op) {
+    case Op::Add: return "ls_add";
+    case Op::Sub: return "ls_sub";
+    case Op::Mul: return "ls_mul";
+    case Op::Eq: return flavor == Sort::Int ? "ls_int_eq" : "ls_bool_eq";
+    case Op::Lt: return "ls_lt";
+    case Op::Le: return "ls_le";
+    case Op::Not: return "ls_not";
+    case Op::And: return "ls_and";
+    case Op::Or: return "ls_or";
+    case Op::Ite: return flavor == Sort::Int ? "ls_int_ite" : "ls_bool_ite";
+    default: throw std::invalid_argument("invalid SyGuS operator");
+    }
+}
+inline Sort checked_op_flavor(Op op, std::span<const Sort> args) {
+    return op == Op::Ite ? args[1] : args[0];
+}
+inline std::string checked_op_definition(Op op, std::span<const Sort> sorts, Sort result) {
+    auto def = "(define-fun " + checked_op_name(op, checked_op_flavor(op, sorts)) + " (";
+    std::vector<SmtTerm> args;
+    for (std::size_t i = 0; i < sorts.size(); ++i) {
+        const auto name = "a" + std::to_string(i);
+        const auto integer = sorts[i] == Sort::Int;
+        def += (i ? " (" : "(") + name + " " + sygus_sort(sorts[i], true) + ")";
+        const auto val = smt_call(integer ? "(_ extract 63 0)" : "(_ extract 0 0)", {name});
+        const auto tag = smt_call(integer ? "(_ extract 64 64)" : "(_ extract 1 1)", {name});
+        args.push_back({integer ? val : smt_call("=", {val, "#b1"}), smt_call("=", {tag, "#b1"})});
+    }
+    auto term = encode_smt_operation(op, args, [](const std::string& value) { return value; });
+    const auto tag = smt_call("ite", {term.defined, "#b1", "#b0"});
+    const auto val = result == Sort::Int ? term.value : smt_call("ite", {term.value, "#b1", "#b0"});
+    return def + ") " + sygus_sort(result, true) + " " + smt_call("concat", {tag, val}) + ")\n";
+}
+inline std::string sygus_value(Value v, bool packed) {
+    if (packed) {
+        if (const auto* b = std::get_if<bool>(&v)) return *b ? "#b11" : "#b10";
+        auto bits = static_cast<std::uint64_t>(std::get<std::int64_t>(v));
+        std::string literal = "#b1";
+        for (int i = 63; i >= 0; --i) literal += ((bits >> i) & 1) ? '1' : '0';
+        return literal;
+    }
     auto s = value_text(v);
     return s.front() == '-' ? "(- " + s.substr(1) + ")" : s;
 }
 inline std::string sygus_input(std::size_t i) { return "x" + std::to_string(i); }
 } // namespace detail
 
-// SyGuS 2: integer operators here use mathematical Int. Imported candidates
-// are checked with LibSynth's signed, checked arithmetic on supplied examples.
-inline std::string export_sygus(const Grammar& g, HoleId root, std::span<const Example> rows) {
+// The default encodes the definedness bit with every value (BV65 / BV2).
+// MathematicalInt is an explicit legacy wire mode, not equivalent to evaluation.
+inline std::string export_sygus(const Grammar& g, HoleId root, std::span<const Example> rows,
+                                SygusSemantics semantics = SygusSemantics::Checked) {
+    const auto packed = detail::checked(semantics);
     validate_examples(g, root, rows);
     const auto analysis = detail::analyze_grammar(g, root, Expr::max_nodes, [] { return true; });
     if (analysis->rules[root].empty())
@@ -38,22 +94,38 @@ inline std::string export_sygus(const Grammar& g, HoleId root, std::span<const E
     }
     std::ostringstream s;
     s.imbue(std::locale::classic());
-    s << "(set-logic " << (nonlinear ? "NIA" : "LIA") << ")\n(synth-fun target (";
+    s << "(set-logic " << (packed ? "BV" : nonlinear ? "NIA" : "LIA") << ")\n";
+    if (packed) {
+        std::unordered_set<std::string> seen;
+        for (auto h : order) for (auto i : analysis->rules[h]) {
+            const auto& r = g.hole(h).rules[i];
+            if (r.leaf) continue;
+            Signature args;
+            for (auto k : r.operands) args.push_back(g.hole(k).sort);
+            if (seen.insert(detail::checked_op_name(r.op, detail::checked_op_flavor(r.op, args))).second)
+                s << detail::checked_op_definition(r.op, args, g.hole(h).sort);
+        }
+    }
+    s << "(synth-fun target (";
     for (std::size_t i = 0; i < g.signature().size(); ++i)
-        s << (i ? " " : "") << '(' << detail::sygus_input(i) << ' ' << detail::sygus_sort(g.signature()[i]) << ')';
-    s << ") " << detail::sygus_sort(g.hole(root).sort) << "\n  (";
-    for (auto h : order) s << " (N" << h << ' ' << detail::sygus_sort(g.hole(h).sort) << ')';
+        s << (i ? " " : "") << '(' << detail::sygus_input(i) << ' ' << detail::sygus_sort(g.signature()[i], packed) << ')';
+    s << ") " << detail::sygus_sort(g.hole(root).sort, packed) << "\n  (";
+    for (auto h : order) s << " (N" << h << ' ' << detail::sygus_sort(g.hole(h).sort, packed) << ')';
     s << " )\n  (";
     for (auto h : order) {
-        s << " (N" << h << ' ' << detail::sygus_sort(g.hole(h).sort) << " (";
+        s << " (N" << h << ' ' << detail::sygus_sort(g.hole(h).sort, packed) << " (";
         for (auto index : analysis->rules[h]) {
             const auto& r = g.hole(h).rules[index];
             s << ' ';
             if (r.leaf) {
                 if (r.leaf->op() == Op::Input) s << detail::sygus_input(r.leaf->input_index());
-                else s << detail::sygus_value(r.leaf->value());
+                else s << detail::sygus_value(r.leaf->value(), packed);
             } else {
-                s << '(' << spelling(r.op);
+                s << '(';
+                if (packed) {
+                    const auto k = r.op == Op::Ite ? 1u : 0u;
+                    s << detail::checked_op_name(r.op, g.hole(r.operands[k]).sort);
+                } else s << spelling(r.op);
                 for (auto k : r.operands) s << " N" << k;
                 s << ')';
             }
@@ -66,10 +138,10 @@ inline std::string export_sygus(const Grammar& g, HoleId root, std::span<const E
         if (e.inputs.empty()) s << "target";
         else {
             s << "(target";
-            for (auto v : e.inputs) s << ' ' << detail::sygus_value(v);
+            for (auto v : e.inputs) s << ' ' << detail::sygus_value(v, packed);
             s << ')';
         }
-        s << ' ' << detail::sygus_value(e.output) << "))\n";
+        s << ' ' << detail::sygus_value(e.output, packed) << "))\n";
     }
     return s.str() + "(check-synth)\n";
 }
@@ -110,18 +182,52 @@ public:
             throw std::invalid_argument("invalid or out-of-range SyGuS numeral");
         return value;
     }
+    void require_sort(Sort sort, bool packed) {
+        if (!packed) { require(sygus_sort(sort, false)); return; }
+        require("("); require("_"); require("BitVec");
+        require(sort == Sort::Int ? "65" : "2"); require(")");
+    }
+    static Term binary_value(std::string_view b) {
+        if ((b.size() != 2 && b.size() != 65) || b.front() != '1' ||
+            !std::all_of(b.begin(), b.end(), [](char c) { return c == '0' || c == '1'; }))
+            throw std::invalid_argument("invalid or undefined packed SyGuS literal");
+        if (b.size() == 2) return Expr::literal(b[1] == '1');
+        std::uint64_t bits = 0;
+        for (char c : b.substr(1)) bits = (bits << 1) | static_cast<unsigned>(c - '0');
+        return Expr::literal(std::bit_cast<std::int64_t>(bits));
+    }
+    static Term indexed_value(std::string_view numeral, std::string_view width) {
+        if (!numeral.starts_with("bv")) throw std::invalid_argument("invalid SyGuS bit-vector numeral");
+        numeral.remove_prefix(2);
+        if (width == "2" && (numeral == "2" || numeral == "3"))
+            return Expr::literal(numeral == "3");
+        // Checked integers encode an unsigned integer in [2^64,2^65-1].
+        if (width != "65" || !SygusReader::numeral(numeral) || numeral.size() != 20 ||
+            numeral < "18446744073709551616" || numeral > "36893488147419103231")
+            throw std::invalid_argument("invalid or undefined packed SyGuS literal");
+        std::uint64_t bits = 0;
+        for (char c : numeral) bits = bits * 10 + static_cast<unsigned>(c - '0');
+        return Expr::literal(std::bit_cast<std::int64_t>(bits));
+    }
     Term term(const std::map<std::string_view, Term>& bindings, std::size_t depth,
-              std::size_t& count) {
+              std::size_t& count, bool packed) {
         if (depth > Expr::max_depth || count == Expr::max_nodes)
             throw std::length_error("solver term too large");
         ++count;
         const auto tok = token();
-        if (tok == "true" || tok == "false") return Expr::literal(tok == "true");
-        if (numeral(tok)) return Expr::literal(integer(tok));
+        if (!packed && (tok == "true" || tok == "false")) return Expr::literal(tok == "true");
+        if (!packed && numeral(tok)) return Expr::literal(integer(tok));
         if (auto i = bindings.find(tok); i != bindings.end()) return i->second;
+        if (packed && tok.starts_with("#b")) return binary_value(tok.substr(2));
         if (tok != "(") throw std::invalid_argument("unsupported SyGuS term");
         const auto name = token();
-        if (name == "-" && numeral(peek())) {
+        if (packed && name == "_") {
+            const auto literal = token();
+            const auto width = token();
+            require(")");
+            return indexed_value(literal, width);
+        }
+        if (!packed && name == "-" && numeral(peek())) {
             auto number = token();
             if (peek() == ")") {
                 require(")");
@@ -132,16 +238,25 @@ public:
                 throw std::length_error("solver term too large");
             ++count;
             auto left = Expr::literal(integer(number));
-            auto right = term(bindings, depth + 1, count);
+            auto right = term(bindings, depth + 1, count, packed);
             require(")");
             return Expr::apply(Op::Sub, {left, right});
         }
         for (auto op : {Op::Add, Op::Sub, Op::Mul, Op::Eq, Op::Lt, Op::Le, Op::Not, Op::And, Op::Or, Op::Ite}) {
-            if (spelling(op) != name) continue;
+            if (packed) {
+                if (checked_op_name(op, Sort::Int) != name && checked_op_name(op, Sort::Bool) != name)
+                    continue;
+            } else if (spelling(op) != name) continue;
             std::vector<Term> args;
             while (peek() != ")" && args.size() < Expr::max_arity)
-                args.push_back(term(bindings, depth + 1, count));
+                args.push_back(term(bindings, depth + 1, count, packed));
             require(")");
+            if (packed) {
+                Signature sorts;
+                for (const auto& arg : args) sorts.push_back(arg->sort());
+                if (!result_sort(op, sorts) || checked_op_name(op, checked_op_flavor(op, sorts)) != name)
+                    throw std::invalid_argument("ill-typed packed SyGuS operator");
+            }
             return Expr::apply(op, std::move(args));
         }
         throw std::invalid_argument("unsupported SyGuS operator");
@@ -154,7 +269,8 @@ struct SygusResult { SearchStatus status; Term term; };
 // Supports one target, a bare define-fun or the usual one-item result list.
 // Rejects unsupported solver normalizations and verifies grammar membership.
 inline SygusResult import_sygus(const Grammar& g, HoleId root, std::span<const Example> rows,
-                                std::string_view reply) {
+                                std::string_view reply, SygusSemantics semantics = SygusSemantics::Checked) {
+    const auto packed = detail::checked(semantics);
     validate_examples(g, root, rows);
     detail::SygusReader r(reply);
     auto first = r.token();
@@ -178,12 +294,12 @@ inline SygusResult import_sygus(const Grammar& g, HoleId root, std::span<const E
             name == "true" || name == "false" ||
             !bindings.emplace(name, Expr::input(i, g.signature()[i])).second)
             throw std::invalid_argument("unsupported or duplicate SyGuS parameter");
-        r.require(detail::sygus_sort(g.signature()[i]));
+        r.require_sort(g.signature()[i], packed);
         r.require(")");
     }
-    r.require(")"); r.require(detail::sygus_sort(g.hole(root).sort));
+    r.require(")"); r.require_sort(g.hole(root).sort, packed);
     std::size_t count = 0;
-    auto t = r.term(bindings, 1, count);
+    auto t = r.term(bindings, 1, count, packed);
     r.require(")");
     if (wrapped) r.require(")");
     r.require("");
