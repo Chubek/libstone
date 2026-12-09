@@ -1,3 +1,0 @@
-Name: {{ data.name }}
-Quota: {{ data.quota }}
-Admin: {{ data.admin }}
