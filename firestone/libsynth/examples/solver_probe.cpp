@@ -6,8 +6,9 @@
 using namespace libstone::firestone::synth;
 using I = std::int64_t;
 
-// Test driver only. A supervising test supplies a solver transport; the
-// library never starts an external solver or opens a process itself.
+// Optional external-solver adapter harness. LibSynth's default solver is the
+// in-tree Headstone SMTLIB2 Session; this driver remains for compatibility
+// checks with externally supplied solvers.
 static SmtModelAnswer wire(std::string_view query, std::span<const std::string> input_names) {
     std::cout << "QUERY";
     for (const auto& name : input_names) std::cout << ' ' << name;

@@ -2,23 +2,11 @@
 #define FIRESTONE_LIBSYNTH_SYMBOLIC_REFINEMENT_HPP
 
 #include "CEGIS.hpp"
+#include "SmtLib2Solver.hpp"
+#include "SmtTypes.hpp"
 #include <initializer_list>
 
 namespace libstone::firestone::synth {
-
-enum class SmtStatus { Sat, Unsat, Unknown };
-
-struct SymbolicQueries {
-    std::string violations;
-    std::string undefined_predicates; // Empty if neither predicate is present.
-};
-
-// Solver adapters must return input values in requested symbol order, decoding
-// signed bit-vectors and Booleans. Sat without a requested model is not a witness.
-struct SmtModelAnswer {
-    SmtStatus status = SmtStatus::Unknown;
-    std::optional<Inputs> inputs = std::nullopt;
-};
 
 namespace detail {
 struct SmtTerm {
@@ -344,6 +332,35 @@ SearchResult synthesize_symbolic_refinement(const Grammar& grammar, HoleId root,
     if (out.status == SearchStatus::Exhausted && unknown) out.status = SearchStatus::Unknown;
     if (out.status != SearchStatus::Found) out.term.reset();
     return out;
+}
+
+// The in-tree Headstone SMTLIB2 Session is the default solver. Caller-supplied
+// solver callables remain available through the templates above. Every answer
+// stays honest: SMTLIB2's unsupported QF_BV fragments map to Unknown.
+inline Verification verify_symbolic_refinement(const Contract& contract,
+                                               const Term& candidate) {
+    SmtLib2Solver solver;
+    return verify_symbolic_refinement(contract, candidate, solver);
+}
+
+inline VerificationResult verify_symbolic_refinement_with_witness(const Contract& contract,
+                                                                  const Term& candidate) {
+    SmtLib2Solver solver;
+    return verify_symbolic_refinement_with_witness(contract, candidate, solver);
+}
+
+inline auto symbolic_reference_oracle(Signature signature, Term reference,
+                                      SearchBudget budget = {}) {
+    SmtLib2Solver solver;
+    return symbolic_reference_oracle(std::move(signature), std::move(reference), solver, budget);
+}
+
+inline SearchResult synthesize_symbolic_refinement(const Grammar& grammar, HoleId root,
+                                                   const Contract& contract,
+                                                   SearchBudget budget = {},
+                                                   Strategy strategy = Strategy::BottomUp) {
+    SmtLib2Solver solver;
+    return synthesize_symbolic_refinement(grammar, root, contract, solver, budget, strategy);
 }
 
 } // namespace libstone::firestone::synth

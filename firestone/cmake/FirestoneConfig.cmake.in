@@ -1,6 +1,7 @@
 @PACKAGE_INIT@
 include(CMakeFindDependencyMacro)
 find_dependency(Threads)
+find_dependency(SMTLIB2 CONFIG REQUIRED)
 if(@FIRESTONE_ENABLE_OPENMP@)
   find_dependency(OpenMP COMPONENTS CXX)
 endif()

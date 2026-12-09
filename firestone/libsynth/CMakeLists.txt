@@ -5,6 +5,22 @@ target_compile_features(firestone_synth INTERFACE cxx_std_20)
 target_include_directories(firestone_synth INTERFACE
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
   $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}/firestone/libsynth>)
+
+# LibSynth's default solver is the in-tree header-only Headstone SMTLIB2.
+# Bootstrap only that subdirectory in focused builds so a Firestone-only
+# configuration does not need to enable the whole Headstone aggregate.
+if(NOT TARGET Headstone::SMTLIB2)
+  set(_firestone_synth_saved_build_testing "${BUILD_TESTING}")
+  set(BUILD_TESTING OFF)
+  set(SMTLIB2_BUILD_EXAMPLES OFF)
+  add_subdirectory("${LIBSTONE_SOURCE_DIR}/headstone/SMTLIB2"
+                   "${CMAKE_CURRENT_BINARY_DIR}/headstone/SMTLIB2")
+  set(BUILD_TESTING "${_firestone_synth_saved_build_testing}")
+  unset(SMTLIB2_BUILD_EXAMPLES)
+  unset(_firestone_synth_saved_build_testing)
+endif()
+target_link_libraries(firestone_synth INTERFACE Headstone::SMTLIB2)
+
 install(TARGETS firestone_synth EXPORT FirestoneTargets)
 install(DIRECTORY ./ DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/firestone/libsynth
   FILES_MATCHING PATTERN "*.hpp" PATTERN "tests" EXCLUDE)
@@ -31,7 +47,7 @@ if(FIRESTONE_BUILD_SYNTH_BENCHMARK)
   target_link_libraries(firestone_synth_benchmark PRIVATE Firestone::synth)
 endif()
 
-option(FIRESTONE_SYNTH_SOLVER_TESTS "Run real-solver LibSynth tests (requires Z3 and cvc5)" OFF)
+option(FIRESTONE_SYNTH_SOLVER_TESTS "Run optional external-solver LibSynth compatibility tests (requires Z3 and cvc5)" OFF)
 if(FIRESTONE_SYNTH_SOLVER_TESTS)
   if(NOT FIRESTONE_BUILD_SYNTH_TESTS)
     message(FATAL_ERROR "FIRESTONE_SYNTH_SOLVER_TESTS requires FIRESTONE_BUILD_SYNTH_TESTS")

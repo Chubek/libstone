@@ -11,6 +11,8 @@
 #include "ProgramRepair.hpp"
 #include "ProofExtraction.hpp"
 #include "RefinementCalc.hpp"
+#include "SmtLib2Solver.hpp"
+#include "SmtTypes.hpp"
 #include "SyGuS.hpp"
 #include "SymbolicRefinement.hpp"
 #include "TypeDirectedSynthesis.hpp"
