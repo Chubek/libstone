@@ -15,10 +15,10 @@ ArchVirt prefix is `/usr/local`; set `ARCHVIRT_PREFIX` (and, if needed,
 
 From the libstone root:
 
-    make -C commissary/tilly/vm ARCHVIRT_PREFIX="$HOME/.local"
+    make -C mortarstone/tilly/vm ARCHVIRT_PREFIX="$HOME/.local"
     printf '20 22\n' > /tmp/tilly-vm-input
-    commissary/tilly/vm/build/tilly-vm run \
-      commissary/tilly/vm/build/add.elf \
+    mortarstone/tilly/vm/build/tilly-vm run \
+      mortarstone/tilly/vm/build/add.elf \
       --input /tmp/tilly-vm-input --memory-mib 64 --timeout-ms 5000
 
 On a host with working `/dev/kvm` this example prints `42` followed by a
@@ -60,10 +60,10 @@ paths to the guest. The selected files cannot be symlinks.
   worker and returns 124. Timeout includes ArchVirt initialization and run
   time, not copying the caller's input files.
 
-`make -C commissary/tilly/vm test` builds the example ELF and tests the
+`make -C mortarstone/tilly/vm test` builds the example ELF and tests the
 real launcher process against an ArchVirt API test double. It exercises
 the exact KVM configuration, descriptor staging and seals, stripped
 environment, serial escaping, output limit, absent KVM error propagation
 and timeout. It does not emulate or claim a VM boot.
-`make -C commissary/tilly/vm test-kvm` links against the actual ArchVirt
+`make -C mortarstone/tilly/vm test-kvm` links against the actual ArchVirt
 library and checks the guest output; it skips if `/dev/kvm` is inaccessible.

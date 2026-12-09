@@ -6,7 +6,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 root="$tmp/lib stone"
 mkdir -p "$root"/cornerstone/Cephyr "$root"/firestone/libsynth "$root"/millstone/kernels \
-    "$root"/commissary/tilly "$root"/headstone/CCAMR "$root"/firestone/libsynth/"old space" \
+    "$root"/mortarstone/tilly "$root"/headstone/CCAMR "$root"/firestone/libsynth/"old space" \
     "$root"/firestone/libsynth/new "$tmp/incoming" "$tmp/home"
 export XDG_CONFIG_HOME="$tmp/config" XDG_DATA_HOME="$tmp/data" HOME="$tmp/home"
 export STONE_PLUGIN_TEST="$plugin" STONE_TEST_ROOT="$root"
@@ -14,10 +14,10 @@ unset LIBSTONE_ROOT
 git -C "$root" init -q
 git -C "$root" config user.name FishTests
 git -C "$root" config user.email fish-tests@example.test
-printf '## Tilly\n' >"$root/commissary/tilly/README.md"
+printf '## Tilly\n' >"$root/mortarstone/tilly/README.md"
 printf 'needle [literal]\n' >"$root/firestone/libsynth/a b.cpp"
 printf 'hello\n' >"$root/headstone/CCAMR/README.md"
-printf 'probe:\n\t@printf "build probe\\n"\n' >"$root/commissary/tilly/Makefile"
+printf 'probe:\n\t@printf "build probe\\n"\n' >"$root/mortarstone/tilly/Makefile"
 printf 'placeholder' >"$root/cornerstone/Cephyr/README.md"
 printf 'placeholder' >"$root/millstone/kernels/demo.h"
 touch -d '2022-01-02T03:04:00' "$root/firestone/libsynth/new"

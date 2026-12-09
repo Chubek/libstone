@@ -41,13 +41,13 @@ if(DEFINED LIBSTONE_SOURCE_DIR)
   get_filename_component(_repo_root "${LIBSTONE_SOURCE_DIR}" ABSOLUTE)
   foreach(_extra IN ITEMS
       "${_repo_root}/firestone/tests/consumer/synth.cpp"
-      "${_repo_root}/commissary/toolchest/spellgen-ls/CMakeLists.txt"
-      "${_repo_root}/commissary/toolchest/spellgen-ls/README.md"
-      "${_repo_root}/commissary/toolchest/spellgen-ls/ls.spell"
-      "${_repo_root}/commissary/toolchest/spellgen-ls/mini-ls-backend.hpp"
-      "${_repo_root}/commissary/toolchest/spellgen-ls/spellgen.cpp"
-      "${_repo_root}/commissary/toolchest/spellgen-ls/header_probe.cpp"
-      "${_repo_root}/commissary/toolchest/spellgen-ls/check_spellgen.cmake"
+      "${_repo_root}/mortarstone/toolchest/spellgen-ls/CMakeLists.txt"
+      "${_repo_root}/mortarstone/toolchest/spellgen-ls/README.md"
+      "${_repo_root}/mortarstone/toolchest/spellgen-ls/ls.spell"
+      "${_repo_root}/mortarstone/toolchest/spellgen-ls/mini-ls-backend.hpp"
+      "${_repo_root}/mortarstone/toolchest/spellgen-ls/spellgen.cpp"
+      "${_repo_root}/mortarstone/toolchest/spellgen-ls/header_probe.cpp"
+      "${_repo_root}/mortarstone/toolchest/spellgen-ls/check_spellgen.cmake"
       "${_repo_root}/.github/workflows/libsynth.yml")
     if(EXISTS "${_extra}")
       list(APPEND _checked "${_extra}")

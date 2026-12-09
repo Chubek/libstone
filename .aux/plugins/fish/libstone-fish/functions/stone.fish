@@ -16,7 +16,7 @@ function __stone_revroot -a dir
 end
 
 function __stone_is_root -a dir
-    for marker in cornerstone firestone commissary
+    for marker in cornerstone firestone mortarstone
         if not test -d "$dir/$marker"; and not __stone_git -C "$dir" cat-file -e "HEAD:$marker" 2>/dev/null
             return 1
         end
@@ -69,7 +69,7 @@ end
 function __stone_shelves -a root
     for shelf in "$root"/*/
         set -l name (path basename -- "$shelf")
-        if string match -qi -- '*stone' "$name"; or test "$name" = commissary
+        if string match -qi -- '*stone' "$name"
             printf '%s\n' "$shelf"
         end
     end

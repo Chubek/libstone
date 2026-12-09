@@ -16,9 +16,9 @@ The repository also ships the `millstone/kernels` root, which exposes the
 From the libstone root:
 
 ```sh
-export TILLY_KERNEL_PATH="$PWD/commissary/tilly/examples/kernels:$PWD/millstone/kernels"
+export TILLY_KERNEL_PATH="$PWD/mortarstone/tilly/examples/kernels:$PWD/millstone/kernels"
 TILLY_ALLOW_NATIVE_KERNELS=1 TILLY_CEPHYR=/path/to/cephyr \
-  commissary/tilly/build/tilly run commissary/tilly/examples/RuntimeKernels.tly
+  mortarstone/tilly/build/tilly run mortarstone/tilly/examples/RuntimeKernels.tly
 ```
 
 The program prints `8` and then `42`. `check` and `inspect` still require

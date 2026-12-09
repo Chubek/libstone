@@ -95,6 +95,12 @@ up front in `tag_registry` (design principle, status, scope, kind and domain).
 [scripts/README.md](scripts/README.md) for the tooling.
 
 
+## Mortarstone
+
+[Mortarstone](mortarstone/) houses the [Tilly language and Marble project manager](mortarstone/tilly/README.md)
+and the [SpellGen synthesis example](mortarstone/toolchest/spellgen-ls/README.md).
+Tilly is still built with `LIBSTONE_BUILD_TILLY=ON` or `make -C mortarstone/tilly`.
+
 ## Building libstone
 
 First off, note that some of libstone's tools are header-only C++ libraries. "Building"

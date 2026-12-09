@@ -62,7 +62,7 @@ std::string example_path(const char *name) {
     const std::string candidates[] = {
         std::string("examples/") + name,
         std::string("../examples/") + name,
-        std::string("commissary/tilly/examples/") + name,
+        std::string("mortarstone/tilly/examples/") + name,
     };
     for (const auto &path : candidates) {
         std::ifstream probe(path, std::ios::binary);

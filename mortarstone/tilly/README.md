@@ -451,9 +451,9 @@ The checked-in example roots are described in
 root:
 
 ```sh
-export TILLY_KERNEL_PATH="$PWD/millstone/kernels:$PWD/commissary/tilly/examples/kernels"
+export TILLY_KERNEL_PATH="$PWD/millstone/kernels:$PWD/mortarstone/tilly/examples/kernels"
 TILLY_ALLOW_NATIVE_KERNELS=1 TILLY_CEPHYR=/path/to/cephyr \
-  commissary/tilly/build/tilly run commissary/tilly/examples/RuntimeKernels.tly
+  mortarstone/tilly/build/tilly run mortarstone/tilly/examples/RuntimeKernels.tly
 ```
 
 ### Roots and search order

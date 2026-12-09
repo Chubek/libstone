@@ -775,6 +775,30 @@ subsystems:
   - library/shiraz
   - library/virtio-os
   - library/virtio-guest
+- id: mortarstone
+  path: mortarstone/
+  summary: Tilly language tooling, the Marble project manager, and a SpellGen synthesis example.
+  tags:
+    scope: root
+    status: functional
+    principle: stable-boundaries
+    kind: toolchain
+    domain: [runtime, parsing, interoperability]
+  entrypoint: mortarstone/tilly/README.md
+  completion:
+    assessment: Tilly has a standalone Make build and an opt-in aggregate CMake target.
+    evidence:
+    - mortarstone/tilly/CMakeLists.txt
+    - mortarstone/tilly/tests/
+  usages:
+  - name: Build Tilly
+    description: Build the Tilly command-line tool from the repository root.
+    example: make -C mortarstone/tilly
+  docs:
+  - mortarstone/tilly/README.md
+  - mortarstone/tilly/Marble.md
+  components:
+  - tilly
 - id: sandstone
   path: sandstone/
   summary: 'A retargetable assembler framework and architecture-tooling suite: SandAS with DSymspec profiles

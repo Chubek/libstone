@@ -32,7 +32,7 @@ your own `config.fish` only if you want to pin a default checkout.
 
 ```fish
 stone cd Cephyr                              # changes your Fish working directory
-stone cd Tilly                               # finds commissary/tilly
+stone cd Tilly                               # finds mortarstone/tilly
 stone cd                                     # checkout root
 stone components                             # discover checked-out paths
 stone ls millstone/kernels                   # long listing, directories first
