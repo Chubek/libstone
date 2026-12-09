@@ -188,6 +188,7 @@ struct SolverMeter {
         if (deadline_elapsed(budget)) limited = true;
         return !limited;
     }
+    bool exhausted() const noexcept { return calls == budget.max_solver_calls; }
 };
 
 inline std::vector<std::string> input_symbols(std::size_t count) {
@@ -287,6 +288,8 @@ auto symbolic_reference_oracle(Signature signature, Term reference, Solver&& sol
         const auto answer = solver(std::string_view(query), std::span<const std::string>(names));
         if (!meter.done()) return {Verification::Unknown, {}, true};
         detail::validate_model_status(answer);
+        if (answer.status == SmtStatus::Unknown && meter.exhausted())
+            return {Verification::Unknown, {}, true};
         if (answer.status == SmtStatus::Sat) {
             auto inputs = detail::checked_model(answer, signature);
             auto value = evaluate(reference, inputs);
@@ -301,6 +304,8 @@ auto symbolic_reference_oracle(Signature signature, Term reference, Solver&& sol
         const auto definedness = solver(std::string_view(partial), std::span<const std::string>{});
         if (!meter.done()) return {Verification::Unknown, {}, true};
         detail::validate_model_status(definedness);
+        if (definedness.status == SmtStatus::Unknown && meter.exhausted())
+            return {Verification::Unknown, {}, true};
         return {definedness.status == SmtStatus::Unsat ? Verification::Valid : Verification::Unknown, {}};
     };
 }
@@ -315,7 +320,9 @@ SearchResult synthesize_symbolic_refinement(const Grammar& grammar, HoleId root,
     auto counted = [&](std::string_view query) {
         if (!meter.begin()) return SmtStatus::Unknown;
         const auto answer = solver(query);
-        return meter.done() ? answer : SmtStatus::Unknown;
+        if (!meter.done()) return SmtStatus::Unknown;
+        if (answer == SmtStatus::Unknown && meter.exhausted()) meter.limited = true;
+        return answer;
     };
     SearchResult out;
     bool unknown = false;
