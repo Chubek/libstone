@@ -67,5 +67,5 @@ endforeach()
 
 option(LIBSTONE_BUILD_TILLY "Build the Tilly frontend and runner" OFF)
 if(LIBSTONE_BUILD_TILLY)
-  add_subdirectory(mortarstone/tilly)
+  add_subdirectory(mortarstone/Tilly)
 endif()
