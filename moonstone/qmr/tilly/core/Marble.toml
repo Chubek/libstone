@@ -1,0 +1,7 @@
+"$schema" = "Marble.schema.json@v1"
+name = "qmr-compiler"
+version = "1.0.0"
+entrypoint = "Compile.tly"
+
+[modules]
+"qmr.compiler" = "forms.lua"

@@ -1,5 +1,10 @@
 # Moonstone QMR — Lua-backed template rendering
 
+QMR also has a [Tilly/Mune implementation](tilly/README.md) for the CLI.
+It uses Tilly's standard library and symbols for the compile procedure and
+Millstone Mune for execution. The C++/Kaguya implementation described below
+remains available as the compatibility backend for native embedders.
+
 QMR is a C++20 template compiler and renderer whose **execution engine is the
 vendored Lua VM** at `third_party/lua`, accessed through the vendored Kaguya
 binding at `third_party/kaguya`. It does not use system Lua. The Lua VM is

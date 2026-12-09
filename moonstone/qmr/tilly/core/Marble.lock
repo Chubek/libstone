@@ -1,0 +1,22 @@
+{
+  "lockVersion": 1,
+  "packages": {
+    "qmr-compiler": {
+      "dependencies": [],
+      "entrypoint": {
+        "path": "Compile.tly",
+        "sha256": "4c17e9725f10bc39af478995184bf19b87eaa813eb2915c8658d6979b279f7e6"
+      },
+      "manifestSha256": "5296ab02e7d13eec3824d23d6dbace48f7e40e9d670f41a64b681770883b45b9",
+      "modules": {
+        "qmr.compiler": {
+          "path": "forms.lua",
+          "sha256": "b0643b56171d2b6e53a115b9266a38ba1dbadf0c953b81bf436bdfc8643644be"
+        }
+      },
+      "path": ".",
+      "version": "1.0.0"
+    }
+  },
+  "project": "qmr-compiler"
+}
