@@ -48,3 +48,22 @@ extern "C"
 }
 #endif
 #endif
+#ifndef MULIB_TFIDF_BATCH_H
+#define MULIB_TFIDF_BATCH_H
+#include "mulib-nlp-process.h"
+
+/* JSON request fields: documents (strings). Output is JSON. */
+static inline int mulib_tfidf_run(int input, int output)
+{
+    static char program[] =
+        "import json, sys\n"
+        "r=json.load(sys.stdin)\n"
+        "from sklearn.feature_extraction.text import TfidfVectorizer\n"
+        "v=TfidfVectorizer()\n"
+        "x=v.fit_transform(r['documents'])\n"
+        "result = dict(terms=v.get_feature_names_out().tolist(),weights=x.toarray().tolist())\n"
+        "json.dump(result,sys.stdout,allow_nan=False,default=lambda x:x.item())\n";
+    char *args[] = {(char *)"python3", (char *)"-c", program, NULL};
+    return mulib_nlp_process(args, input, output);
+}
+#endif
