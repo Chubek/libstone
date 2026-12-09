@@ -1,0 +1,1270 @@
+From cceac23c3b2b6fc5bbabebdd7bbfcd1e40d8e69b Mon Sep 17 00:00:00 2001
+From: Jeeves <jeeves@local>
+Date: Wed, 9 Dec 2026 08:05:31 +0200
+Subject: [PATCH] Keep Moonstone QMR examples as runnable fixtures
+
+Drop the nested historical QMR overlay: its three example templates and integration script duplicate canonical files byte-for-byte, and its older tests are covered by the parent implementation tests. Build the single canonical renderer and provide commands for each runnable example.
+
+Upstream base: Chubek/libstone master 042f7f9545d120bc6bb589f66d16aaa1bf013a84.
+---
+ moonstone/qmr/examples/CMakeLists.txt         |  93 -----
+ moonstone/qmr/examples/README.md              | 165 ++------
+ moonstone/qmr/examples/examples/greeting.qmr  |   1 -
+ moonstone/qmr/examples/examples/item.qmr      |   1 -
+ moonstone/qmr/examples/examples/layout.qmr    |  12 -
+ moonstone/qmr/examples/include/qmr/Qmr.hpp    | 108 -----
+ .../qmr/examples/scripts/integrate_root.py    |  26 --
+ moonstone/qmr/examples/src/Compiler.cpp       | 202 ---------
+ moonstone/qmr/examples/src/Engine.cpp         | 383 ------------------
+ moonstone/qmr/examples/templating-simple.qmr  |   3 +
+ moonstone/qmr/examples/tests/compiler.cpp     |  36 --
+ moonstone/qmr/examples/tests/runtime.cpp      |  75 ----
+ moonstone/qmr/examples/tools/qmr.cpp          |  51 ---
+ 13 files changed, 29 insertions(+), 1127 deletions(-)
+ delete mode 100644 moonstone/qmr/examples/CMakeLists.txt
+ delete mode 100644 moonstone/qmr/examples/examples/greeting.qmr
+ delete mode 100644 moonstone/qmr/examples/examples/item.qmr
+ delete mode 100644 moonstone/qmr/examples/examples/layout.qmr
+ delete mode 100644 moonstone/qmr/examples/include/qmr/Qmr.hpp
+ delete mode 100644 moonstone/qmr/examples/scripts/integrate_root.py
+ delete mode 100644 moonstone/qmr/examples/src/Compiler.cpp
+ delete mode 100644 moonstone/qmr/examples/src/Engine.cpp
+ delete mode 100644 moonstone/qmr/examples/tests/compiler.cpp
+ delete mode 100644 moonstone/qmr/examples/tests/runtime.cpp
+ delete mode 100644 moonstone/qmr/examples/tools/qmr.cpp
+
+diff --git a/moonstone/qmr/examples/CMakeLists.txt b/moonstone/qmr/examples/CMakeLists.txt
+deleted file mode 100644
+index f001da3a..00000000
+--- a/moonstone/qmr/examples/CMakeLists.txt
++++ /dev/null
+@@ -1,93 +0,0 @@
+-cmake_minimum_required(VERSION 3.20)
+-if(CMAKE_SOURCE_DIR STREQUAL CMAKE_CURRENT_SOURCE_DIR)
+-  project(MoonstoneQMR VERSION 0.1.0 LANGUAGES C CXX)
+-  include(CTest)
+-  include(GNUInstallDirs)
+-endif()
+-
+-set(_qmr_default_vendor "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party")
+-if(NOT DEFINED MOONSTONE_VENDOR_ROOT)
+-  set(MOONSTONE_VENDOR_ROOT "${_qmr_default_vendor}" CACHE PATH "LibStone third_party directory")
+-endif()
+-option(QMR_BUILD_TOOLS "Build qmr executable" ON)
+-option(QMR_BUILD_TESTS "Build QMR tests" ON)
+-
+-add_library(moonstone_qmr_compiler STATIC src/Compiler.cpp)
+-add_library(Moonstone::QmrCompiler ALIAS moonstone_qmr_compiler)
+-target_compile_features(moonstone_qmr_compiler PUBLIC cxx_std_20)
+-target_include_directories(moonstone_qmr_compiler PUBLIC
+-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+-  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+-
+-set(_qmr_lua_root "${MOONSTONE_VENDOR_ROOT}/lua")
+-set(_qmr_kaguya_root "${MOONSTONE_VENDOR_ROOT}/kaguya/include")
+-if(NOT EXISTS "${_qmr_lua_root}/lua.h" OR
+-   NOT EXISTS "${_qmr_kaguya_root}/kaguya/kaguya.hpp")
+-  message(FATAL_ERROR "QMR requires LibStone's third_party/lua and third_party/kaguya. Set MOONSTONE_VENDOR_ROOT appropriately.")
+-endif()
+-
+-set(_qmr_lua_target "")
+-if(TARGET moonstone_prolific_lua_vendor)
+-  set(_qmr_lua_target moonstone_prolific_lua_vendor)
+-else()
+-  # Build the actual vendored Lua C sources, not a system-Lua ABI lookalike.
+-  set(_qmr_lua_sources lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject
+-    lopcodes lparser lstate lstring ltable ltm lundump lvm lzio lauxlib lbaselib
+-    ldblib liolib lmathlib loslib ltablib lstrlib lutf8lib loadlib lcorolib linit)
+-  list(TRANSFORM _qmr_lua_sources PREPEND "${_qmr_lua_root}/")
+-  list(TRANSFORM _qmr_lua_sources APPEND ".c")
+-  add_library(moonstone_qmr_lua_vendor STATIC ${_qmr_lua_sources})
+-  set_target_properties(moonstone_qmr_lua_vendor PROPERTIES
+-    C_STANDARD 99 C_STANDARD_REQUIRED YES POSITION_INDEPENDENT_CODE ON)
+-  target_include_directories(moonstone_qmr_lua_vendor SYSTEM PUBLIC "${_qmr_lua_root}")
+-  if(UNIX)
+-    target_compile_definitions(moonstone_qmr_lua_vendor PRIVATE LUA_USE_POSIX)
+-    target_link_libraries(moonstone_qmr_lua_vendor PUBLIC m ${CMAKE_DL_LIBS})
+-  endif()
+-  set(_qmr_lua_target moonstone_qmr_lua_vendor)
+-endif()
+-
+-add_library(moonstone_qmr STATIC src/Engine.cpp)
+-add_library(Moonstone::Qmr ALIAS moonstone_qmr)
+-target_compile_features(moonstone_qmr PUBLIC cxx_std_20)
+-target_link_libraries(moonstone_qmr PUBLIC moonstone_qmr_compiler PRIVATE ${_qmr_lua_target})
+-target_include_directories(moonstone_qmr SYSTEM PRIVATE "${_qmr_lua_root}" "${_qmr_kaguya_root}")
+-target_include_directories(moonstone_qmr PUBLIC
+-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+-  $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>)
+-
+-if(MSVC)
+-  target_compile_options(moonstone_qmr_compiler PRIVATE /W4)
+-  target_compile_options(moonstone_qmr PRIVATE /W4)
+-else()
+-  target_compile_options(moonstone_qmr_compiler PRIVATE -Wall -Wextra -Wpedantic)
+-  target_compile_options(moonstone_qmr PRIVATE -Wall -Wextra -Wpedantic)
+-endif()
+-
+-if(QMR_BUILD_TOOLS AND (NOT DEFINED MOONSTONE_BUILD_TOOLS OR MOONSTONE_BUILD_TOOLS))
+-  add_executable(qmr tools/qmr.cpp)
+-  target_link_libraries(qmr PRIVATE moonstone_qmr)
+-  install(TARGETS qmr RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+-endif()
+-
+-if(QMR_BUILD_TESTS AND (NOT DEFINED MOONSTONE_BUILD_TESTS OR MOONSTONE_BUILD_TESTS))
+-  enable_testing()
+-  add_executable(qmr_compiler_tests tests/compiler.cpp)
+-  target_link_libraries(qmr_compiler_tests PRIVATE moonstone_qmr_compiler)
+-  add_test(NAME moonstone.qmr_compiler COMMAND qmr_compiler_tests)
+-  add_executable(qmr_runtime_tests tests/runtime.cpp)
+-  target_link_libraries(qmr_runtime_tests PRIVATE moonstone_qmr)
+-  add_test(NAME moonstone.qmr_runtime COMMAND qmr_runtime_tests)
+-  if(TARGET qmr)
+-    add_test(NAME moonstone.qmr_cli COMMAND qmr "${CMAKE_CURRENT_SOURCE_DIR}/examples/greeting.qmr"
+-      --define name=QMR)
+-    set_tests_properties(moonstone.qmr_cli PROPERTIES PASS_REGULAR_EXPRESSION "Hello, QMR")
+-  endif()
+-endif()
+-
+-install(TARGETS moonstone_qmr moonstone_qmr_compiler
+-  ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+-if(TARGET moonstone_qmr_lua_vendor)
+-  install(TARGETS moonstone_qmr_lua_vendor ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR})
+-endif()
+-install(DIRECTORY include/qmr DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+diff --git a/moonstone/qmr/examples/README.md b/moonstone/qmr/examples/README.md
+index beadfb58..48d4659d 100644
+--- a/moonstone/qmr/examples/README.md
++++ b/moonstone/qmr/examples/README.md
+@@ -1,139 +1,26 @@
+-# Moonstone QMR — Lua-backed template rendering
+-
+-QMR is a C++20 template compiler and renderer whose **execution engine is the
+-vendored Lua VM** at `third_party/lua`, accessed through the vendored Kaguya
+-binding at `third_party/kaguya`. It does not use system Lua. The Lua VM is
+-instantiated afresh per render. This overlay fits in `libstone/moonstone/qmr`.
+-
+-**Implementation status:** C++ API, template-to-Lua compiler, native Lua sink,
+-HTML escaping, include resolution, runtime limits, CLI, tests, sample templates
+-and standalone / opt-in parent CMake integration have been implemented.
+-The compiler test is runnable without Lua. Lua runtime tests require the
+-actual LibStone checkout and are not claimed to have passed in the isolated
+-ZIP build environment.
+-
+-## Syntax
+-
+-| Syntax | Meaning |
+-|---|---|
+-| `{{ data.name }}` | Evaluate a Lua expression, HTML-escape its text |
+-| `{{{ data.trusted_html }}}` | Evaluate an expression WITHOUT HTML escaping |
+-| `{% if condition then %}...{% else %}...{% end %}` | Native Lua control flow |
+-| `{% for _, x in ipairs(data.items) do %}...{% end %}` | Native Lua loop |
+-| `{% local x = data.value %}` | Native Lua statement |
+-| `{% include 'path.qmr' %}` | Include a template by relative path |
+-| `{% include 'path.qmr', {item=x} %}` | Include with `vars.item` set to `x` |
+-| `{# a comment #}` | Discard a comment |
+-| `{{- x -}}` | Trim adjacent template whitespace |
+-
+-`data` is the explicit read model, created from the host C++ `Context`.
+-The `vars` global is an optional table supplied per include invocation.
+-Lua locals in a parent template are **not automatically inherited** by a
+-separately compiled include; pass them explicitly with the second argument.
+-Numeric, boolean, nil and string interpolation is supported; tables/functions
+-must be converted to a scalar explicitly (e.g. `table.concat`).
+-
+-Functions exposed under `qmr`: `qmr.escape_html(s)`, `qmr.escape_url(s)`
+-and `qmr.default(value, fallback)`. Standard `math`, `string`, `table` and
+-`utf8` are available. Autoescaping affects only `{{ ... }}` and only the
+-HTML text-escaping rules; do not treat it as CSS, JavaScript or URL encoding.
+-
+-### A sample
+-
+-```qmr
+-<h1>{{ data.title }}</h1>
+-<ul>
+-{% for _, item in ipairs(data.items) do %}
+-  {% include 'item.qmr', {item=item} %}
+-{% end %}
+-</ul>
+-```
+-
+-`item.qmr`:
+-
+-```qmr
+-<li>{{ vars.item }}</li>
+-```
+-
+-## Building and testing
+-
+-Extract the ZIP at **the LibStone repository root**, then run:
+-
+-```sh
+-# Standalone target (does not require editing the parent build):
+-cmake -S moonstone/qmr -B build-qmr -DCMAKE_BUILD_TYPE=Debug \
+-  -DQMR_BUILD_TESTS=ON -DQMR_BUILD_TOOLS=ON
+-cmake --build build-qmr --parallel
+-ctest --test-dir build-qmr --output-on-failure
+-./build-qmr/qmr moonstone/qmr/examples/greeting.qmr --define name=QMR
+-
+-# Alternatively, register QMR under Moonstone's opt-in build:
+-python3 moonstone/qmr/scripts/integrate_root.py
+-cmake -S moonstone -B build-moonstone -DMOONSTONE_BUILD_QMR=ON
+-cmake --build build-moonstone --target qmr qmr_runtime_tests
+-```
+-
+-The parent integration script makes only an idempotent modification to
+-`moonstone/CMakeLists.txt`, preserving the other Moonstone targets. It adds
+-`MOONSTONE_BUILD_QMR=OFF` so the dependency cost is opt-in.
+-
+-If `moonstone_prolific_lua_vendor` is present in the parent build, QMR reuses
+-that vendored Lua library instead of building a second copy. The QMR-only
+-build builds the original vendor C sources. **Do not link separate Lua VM
+-copies into the same final executable** if you bypass this integration.
+-
+-### CLI
+-
+-```
+-qmr TEMPLATE [--root DIR] [--define KEY=VALUE] [--no-escape]
+-             [--max-output BYTES] [--check]
+-```
+-
+-`--define` can be repeated; values are **strings**. Complex contexts should
+-use the C++ API. `--check` currently performs a dry-output render (it executes
+-Lua but suppresses output), so only use it with trusted templates. Includes
+-resolve within the canonical `--root` path; symlink escapes, absolute paths,
+-`..` traversal and include cycles are rejected. The default root is the main
+-template's parent directory.
+-
+-### C++ embedding
+-
+-```cpp
+-#include <qmr/Qmr.hpp>
+-using namespace moonstone::qmr;
+-int main() {
+-    Context data{
+-        {"title", "Teams & Members"},
+-        {"items", Value::Array{"Ada", "Grace", "Ken"}},
+-    };
+-    Engine engine;
+-    auto html = engine.render_file("templates/layout.qmr", data, "templates");
+-}
+-```
+-
+-The host can supply any `Resolver` to `Options::resolver` for virtual template
+-sources. It must provide a stable source identity to enable cycle detection.
+-`compile()` can be invoked independently to inspect generated Lua source.
+-
+-## Limits and trust boundary
+-
+-Each render runs in a fresh state and caps input bytes, generated code bytes,
+-output bytes, context size/depth, number of template nodes, include depth and
+-Lua instruction count. The Lua API's file I/O, package loader and code-loading
+-entry points are not registered; it is intentionally a reduced environment.
+-**These controls are NOT a security sandbox for attacker-supplied templates.**
+-The Lua VM is in-process, no Lua allocator memory quota is imposed, and Lua
+-code embedded in the template should be trusted. For hostile templates use
+-an OS-isolated process with memory and CPU constraints, plus a stricter
+-expression-only template language. `{{{ raw }}}` is an explicit HTML injection
+-risk unless the data has been independently validated.
+-
+-## Source layout
+-
+-- `include/qmr/Qmr.hpp`: public API
+-- `src/Compiler.cpp`: template lexer/compiler and escaping helpers
+-- `src/Engine.cpp`: Kaguya/Lua VM, evaluation and includes
+-- `tools/qmr.cpp`: command line renderer
+-- `tests/`: compiler + runtime + CLI tests
+-- `scripts/integrate_root.py`: opt-in Moonstone CMake integration
+-- `AGENTS.md`: expansion tasks and acceptance criteria
++# QMR runnable examples
++
++This directory contains input templates and sample data for the QMR renderer
++in the parent directory. Build that renderer once; there is no separate
++implementation or build under examples.
++
++From the libstone root:
++
++    cmake -S moonstone/qmr -B build-qmr -DQMR_BUILD_TOOLS=ON
++    cmake --build build-qmr --parallel
++    ./build-qmr/qmr moonstone/qmr/examples/greeting.qmr --define name=QMR
++    ./build-qmr/qmr moonstone/qmr/examples/templating-simple.qmr \
++        --data moonstone/qmr/examples/data.json
++    ./build-qmr/qmr moonstone/qmr/examples/layout.qmr \
++        --data moonstone/qmr/examples/data.json --root moonstone/qmr/examples
++
++| Example | What it shows |
++| --- | --- |
++| greeting.qmr | Interpolation from one CLI-defined string: Hello, QMR! |
++| templating-simple.qmr | String, numeric, and boolean fields from data.json |
++| layout.qmr | Escaped HTML values, loops, and parameterized includes |
++| item.qmr | An include partial, rendered with vars.item set by its caller |
++| data.json | Sample data shared by the standalone and layout examples |
++
++See [the QMR README](../README.md) for the template syntax, API, and runtime
++limits. Use only trusted templates with the Lua execution path.
+diff --git a/moonstone/qmr/examples/examples/greeting.qmr b/moonstone/qmr/examples/examples/greeting.qmr
+deleted file mode 100644
+index 3079b6ca..00000000
+--- a/moonstone/qmr/examples/examples/greeting.qmr
++++ /dev/null
+@@ -1 +0,0 @@
+-Hello, {{ data.name }}!
+diff --git a/moonstone/qmr/examples/examples/item.qmr b/moonstone/qmr/examples/examples/item.qmr
+deleted file mode 100644
+index bb587f69..00000000
+--- a/moonstone/qmr/examples/examples/item.qmr
++++ /dev/null
+@@ -1 +0,0 @@
+-<li>{{ vars.item }}</li>
+diff --git a/moonstone/qmr/examples/examples/layout.qmr b/moonstone/qmr/examples/examples/layout.qmr
+deleted file mode 100644
+index 0e79d0f9..00000000
+--- a/moonstone/qmr/examples/examples/layout.qmr
++++ /dev/null
+@@ -1,12 +0,0 @@
+-<!doctype html>
+-<html lang="en">
+-<head><meta charset="utf-8"><title>{{ data.title }}</title></head>
+-<body>
+-  <h1>{{ data.title }}</h1>
+-  <ul>
+-  {% for _, item in ipairs(data.items) do %}
+-    {% include 'item.qmr', {item=item} %}
+-  {% end %}
+-  </ul>
+-</body>
+-</html>
+diff --git a/moonstone/qmr/examples/include/qmr/Qmr.hpp b/moonstone/qmr/examples/include/qmr/Qmr.hpp
+deleted file mode 100644
+index e918a766..00000000
+--- a/moonstone/qmr/examples/include/qmr/Qmr.hpp
++++ /dev/null
+@@ -1,108 +0,0 @@
+-#pragma once
+-
+-#include <cstddef>
+-#include <cstdint>
+-#include <filesystem>
+-#include <functional>
+-#include <map>
+-#include <optional>
+-#include <stdexcept>
+-#include <string>
+-#include <string_view>
+-#include <utility>
+-#include <variant>
+-#include <vector>
+-
+-namespace moonstone::qmr {
+-
+-struct Limits {
+-    std::size_t max_template_bytes = 1024 * 1024;
+-    std::size_t max_compiled_bytes = 4 * 1024 * 1024;
+-    std::size_t max_output_bytes = 4 * 1024 * 1024;
+-    std::size_t max_context_bytes = 2 * 1024 * 1024;
+-    std::size_t max_nodes = 100000;
+-    std::size_t max_include_depth = 16;
+-    std::size_t max_instructions = 2'000'000;
+-    std::size_t max_value_depth = 32;
+-};
+-
+-enum class EscapeMode { Html, None };
+-
+-class Error : public std::runtime_error {
+-public:
+-    Error(std::string code, std::string file, std::size_t line, std::size_t column,
+-          std::string message);
+-    const std::string &code() const noexcept { return code_; }
+-    const std::string &file() const noexcept { return file_; }
+-    std::size_t line() const noexcept { return line_; }
+-    std::size_t column() const noexcept { return column_; }
+-private:
+-    std::string code_, file_;
+-    std::size_t line_, column_;
+-};
+-
+-// Explicit model: strings remain strings; numeric values are Lua numbers.
+-// No implicit execution of model fields or user-provided Lua source.
+-struct Value {
+-    using Array = std::vector<Value>;
+-    using Object = std::map<std::string, Value>;
+-    using Storage = std::variant<std::nullptr_t, bool, std::int64_t, double, std::string, Array, Object>;
+-    Storage data = nullptr;
+-    Value() = default;
+-    Value(std::nullptr_t) : data(nullptr) {}
+-    Value(bool v) : data(v) {}
+-    Value(int v) : data(static_cast<std::int64_t>(v)) {}
+-    Value(std::int64_t v) : data(v) {}
+-    Value(double v) : data(v) {}
+-    Value(const char *v) : data(std::string(v)) {}
+-    Value(std::string v) : data(std::move(v)) {}
+-    Value(Array v) : data(std::move(v)) {}
+-    Value(Object v) : data(std::move(v)) {}
+-};
+-using Context = Value::Object;
+-
+-struct Program {
+-    std::string name;
+-    std::string lua_source;
+-    std::size_t nodes = 0;
+-};
+-
+-// Compiles an ordinary text template into text-only Lua code; NEVER loads Lua bytecode.
+-Program compile(std::string_view source, std::string name = "<template>",
+-                const Limits &limits = {});
+-
+-// Resolver returns the included template's source and its *canonical identity*.
+-// A missing result rejects the include rather than silently producing empty output.
+-struct Source {
+-    std::string name;
+-    std::string text;
+-};
+-using Resolver = std::function<std::optional<Source>(std::string_view include_name,
+-                                                    std::string_view including_template)>;
+-
+-struct Options {
+-    Limits limits;
+-    EscapeMode escape = EscapeMode::Html;
+-    Resolver resolver;
+-};
+-
+-class Engine {
+-public:
+-    explicit Engine(Options options = {});
+-    std::string render(std::string_view source, const Context &data = {},
+-                       std::string name = "<template>") const;
+-    std::string render_file(const std::filesystem::path &file, const Context &data = {},
+-                            const std::filesystem::path &root = {}) const;
+-    const Options &options() const noexcept { return options_; }
+-private:
+-    Options options_;
+-};
+-
+-// Reads files with an upper bound. Rejects absolute include names, traversal,
+-// symlink escapes and cycles; files must be under canonical root.
+-Resolver filesystem_resolver(std::filesystem::path root, std::size_t max_source_bytes);
+-
+-std::string escape_html(std::string_view text);
+-std::string escape_url(std::string_view text);
+-
+-} // namespace moonstone::qmr
+diff --git a/moonstone/qmr/examples/scripts/integrate_root.py b/moonstone/qmr/examples/scripts/integrate_root.py
+deleted file mode 100644
+index a43ef217..00000000
+--- a/moonstone/qmr/examples/scripts/integrate_root.py
++++ /dev/null
+@@ -1,26 +0,0 @@
+-#!/usr/bin/env python3
+-"""Idempotently register QMR with moonstone/CMakeLists.txt; no other changes."""
+-from pathlib import Path
+-import sys
+-
+-root = Path(__file__).resolve().parents[2]
+-cmake = root / "CMakeLists.txt"
+-if not cmake.exists():
+-    raise SystemExit(f"Root Moonstone CMakeLists.txt not found at {cmake}")
+-text = cmake.read_text(encoding="utf-8")
+-option = 'option(MOONSTONE_BUILD_QMR "Build Lua-backed QMR template engine" OFF)\n'
+-anchor = 'option(MOONSTONE_BUILD_PROLIFIC '
+-if option not in text:
+-    idx = text.find(anchor)
+-    if idx < 0:
+-        raise SystemExit("Cannot find MOONSTONE_BUILD_PROLIFIC option; edit manually")
+-    idx = text.find('\n', idx) + 1
+-    text = text[:idx] + option + text[idx:]
+-block = '\nif(MOONSTONE_BUILD_QMR)\n  add_subdirectory(qmr)\nendif()\n'
+-if block not in text:
+-    anchor = 'if(MOONSTONE_BUILD_PROLIFIC)\n  add_subdirectory(prolific)\nendif()'
+-    if anchor not in text:
+-        raise SystemExit("Cannot find Prolific inclusion; edit manually")
+-    text = text.replace(anchor, anchor + '\n' + block, 1)
+-cmake.write_text(text, encoding="utf-8")
+-print(f"Registered QMR in {cmake} (default OFF, enable with -DMOONSTONE_BUILD_QMR=ON)")
+diff --git a/moonstone/qmr/examples/src/Compiler.cpp b/moonstone/qmr/examples/src/Compiler.cpp
+deleted file mode 100644
+index 584b68f5..00000000
+--- a/moonstone/qmr/examples/src/Compiler.cpp
++++ /dev/null
+@@ -1,202 +0,0 @@
+-#include "qmr/Qmr.hpp"
+-
+-#include <algorithm>
+-#include <cctype>
+-#include <string>
+-#include <vector>
+-
+-namespace moonstone::qmr {
+-
+-Error::Error(std::string code, std::string file, std::size_t line, std::size_t column,
+-             std::string message)
+-    : std::runtime_error(file + ":" + std::to_string(line) + ":" +
+-                         std::to_string(column) + ": " + code + ": " + message),
+-      code_(std::move(code)), file_(std::move(file)), line_(line), column_(column) {}
+-
+-namespace {
+-bool starts_at(std::string_view s, std::size_t n, std::string_view needle) {
+-    return n <= s.size() && s.substr(n, needle.size()) == needle;
+-}
+-bool white(char c) { return c == ' ' || c == '\t' || c == '\n' || c == '\r'; }
+-std::string_view trim(std::string_view s) {
+-    while (!s.empty() && white(s.front())) s.remove_prefix(1);
+-    while (!s.empty() && white(s.back())) s.remove_suffix(1);
+-    return s;
+-}
+-// A closer inside a Lua string or long bracket is data, not a QMR delimiter.
+-std::size_t find_close(std::string_view src, std::size_t from,
+-                       std::string_view closer, bool is_comment) {
+-    if (is_comment) return src.find(closer, from);
+-    for (std::size_t i = from; i < src.size(); ++i) {
+-        if (src.substr(i, closer.size()) == closer) return i;
+-        if (src[i] == '\'' || src[i] == '"') {
+-            char quote = src[i++];
+-            for (; i < src.size(); ++i) {
+-                if (src[i] == '\\') { if (i + 1 < src.size()) ++i; }
+-                else if (src[i] == quote) break;
+-            }
+-        } else if (src[i] == '[') {
+-            std::size_t j = i + 1;
+-            while (j < src.size() && src[j] == '=') ++j;
+-            if (j >= src.size() || src[j] != '[') continue;
+-            std::string end = "]" + std::string(j - i - 1, '=') + "]";
+-            const auto finish = src.find(end, j + 1);
+-            if (finish == std::string_view::npos) return src.size();
+-            i = finish + end.size() - 1;
+-        }
+-    }
+-    return std::string_view::npos;
+-}
+-std::string lua_string(std::string_view s) {
+-    std::string out = "\"";
+-    out.reserve(s.size() + s.size() / 8 + 2);
+-    for (unsigned char c : s) {
+-        if (c == '\\') out += "\\\\";
+-        else if (c == '"') out += "\\\"";
+-        else if (c == '\n') out += "\\n";
+-        else if (c == '\r') out += "\\r";
+-        else if (c == '\t') out += "\\t";
+-        else if (c < 32 || c == 127) {
+-            out += "\\";
+-            out += static_cast<char>('0' + c / 100);
+-            out += static_cast<char>('0' + c / 10 % 10);
+-            out += static_cast<char>('0' + c % 10);
+-        } else out += static_cast<char>(c);
+-    }
+-    out += '"';
+-    return out;
+-}
+-} // namespace
+-
+-Program compile(std::string_view src, std::string name, const Limits &limits) {
+-    if (name.empty()) name = "<template>";
+-    if (src.size() > limits.max_template_bytes)
+-        throw Error("QMR_SIZE", name, 1, 1, "template exceeds max_template_bytes");
+-    if (limits.max_nodes == 0 || limits.max_compiled_bytes == 0)
+-        throw Error("QMR_LIMIT", name, 1, 1, "zero compilation limit");
+-    std::vector<std::size_t> newlines;
+-    for (std::size_t i = 0; i < src.size(); ++i)
+-        if (src[i] == '\n') newlines.push_back(i);
+-    auto fail = [&](std::size_t pos, const char *code, std::string message) -> void {
+-        auto it = std::lower_bound(newlines.begin(), newlines.end(), pos);
+-        std::size_t line = static_cast<std::size_t>(it - newlines.begin()) + 1;
+-        std::size_t col = pos - (it == newlines.begin() ? 0 : *(it - 1) + 1) + 1;
+-        throw Error(code, name, line, col, std::move(message));
+-    };
+-    Program p;
+-    p.name = name;
+-    p.lua_source = "-- QMR template; generated as Lua source, not bytecode\n"
+-                   "local function __qmr_emit(value, do_escape)\n"
+-                   "  local ok, err = __qmr_emit_native(value, do_escape)\n"
+-                   "  if not ok then error(err, 0) end\n"
+-                   "end\n"
+-                   "local function __qmr_write(text)\n"
+-                   "  local ok, err = __qmr_write_native(text)\n"
+-                   "  if not ok then error(err, 0) end\n"
+-                   "end\n"
+-                   "local function __qmr_include(path, vars)\n"
+-                   "  local ok, err = __qmr_include_native(path, vars)\n"
+-                   "  if not ok then error(err, 0) end\n"
+-                   "end\n";
+-    auto append = [&](std::size_t pos, std::string_view s) {
+-        if (s.size() > limits.max_compiled_bytes ||
+-            p.lua_source.size() > limits.max_compiled_bytes - s.size())
+-            fail(pos, "QMR_COMPILED_SIZE", "compiled template exceeds limit");
+-        p.lua_source.append(s);
+-    };
+-    auto literal = [&](std::string_view text, std::size_t pos) {
+-        if (text.empty()) return;
+-        if (++p.nodes > limits.max_nodes) fail(pos, "QMR_NODES", "too many template nodes");
+-        append(pos, "__qmr_write(");
+-        append(pos, lua_string(text));
+-        append(pos, ")\n");
+-    };
+-    std::size_t pos = 0;
+-    bool strip_next = false;
+-    while (pos < src.size()) {
+-        std::size_t begin = src.find('{', pos);
+-        if (begin == std::string_view::npos) begin = src.size();
+-        std::size_t open = begin;
+-        std::string_view close;
+-        enum { Text, Expr, Raw, Code, Comment } kind = Text;
+-        while (open < src.size()) {
+-            if (starts_at(src, open, "{{{")) { kind = Raw; close = "}}}"; break; }
+-            if (starts_at(src, open, "{{")) { kind = Expr; close = "}}"; break; }
+-            if (starts_at(src, open, "{%")) { kind = Code; close = "%}"; break; }
+-            if (starts_at(src, open, "{#")) { kind = Comment; close = "#}"; break; }
+-            open = src.find('{', open + 1);
+-            if (open == std::string_view::npos) open = src.size();
+-        }
+-        auto text = src.substr(pos, open - pos);
+-        if (strip_next) {
+-            while (!text.empty() && white(text.front())) text.remove_prefix(1);
+-            strip_next = false;
+-        }
+-        const std::size_t open_len = kind == Raw ? 3 : 2;
+-        bool trim_left = kind != Text && open + open_len < src.size() && src[open + open_len] == '-';
+-        if (trim_left) while (!text.empty() && white(text.back())) text.remove_suffix(1);
+-        literal(text, pos);
+-        if (kind == Text) break;
+-        std::size_t body_start = open + open_len + (trim_left ? 1 : 0);
+-        auto end = find_close(src, body_start, close, kind == Comment);
+-        if (end == std::string_view::npos)
+-            fail(open, "QMR_UNCLOSED", "unclosed template delimiter");
+-        bool trim_right = end > body_start && src[end - 1] == '-';
+-        auto body = trim(src.substr(body_start, end - body_start - (trim_right ? 1 : 0)));
+-        if (++p.nodes > limits.max_nodes) fail(open, "QMR_NODES", "too many template nodes");
+-        if ((kind == Expr || kind == Raw || kind == Code) && body.empty())
+-            fail(open, "QMR_EMPTY", "empty expression or statement tag");
+-        if (kind == Expr || kind == Raw) {
+-            append(open, "__qmr_emit((");
+-            append(open, body);
+-            append(open, kind == Expr ? "), true)\n" : "), false)\n");
+-        } else if (kind == Code) {
+-            if (body.substr(0, 7) == "include" &&
+-                (body.size() == 7 || white(body[7]))) {
+-                auto include_expr = trim(body.substr(7));
+-                if (include_expr.empty()) fail(open, "QMR_INCLUDE", "include requires a Lua expression");
+-                append(open, "__qmr_include(");
+-                append(open, include_expr);
+-                append(open, ")\n");
+-            } else {
+-                append(open, body);
+-                append(open, "\n");
+-            }
+-        }
+-        pos = end + close.size();
+-        strip_next = trim_right;
+-    }
+-    return p;
+-}
+-
+-std::string escape_html(std::string_view text) {
+-    std::string out;
+-    out.reserve(text.size());
+-    for (char c : text) {
+-        switch (c) {
+-        case '&': out += "&amp;"; break;
+-        case '<': out += "&lt;"; break;
+-        case '>': out += "&gt;"; break;
+-        case '"': out += "&quot;"; break;
+-        case '\'': out += "&#39;"; break;
+-        default: out += c; break;
+-        }
+-    }
+-    return out;
+-}
+-
+-std::string escape_url(std::string_view text) {
+-    static constexpr char hex[] = "0123456789ABCDEF";
+-    std::string out;
+-    for (unsigned char c : text) {
+-        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+-            (c >= '0' && c <= '9') || c == '-' || c == '_' || c == '.' || c == '~')
+-            out += static_cast<char>(c);
+-        else {
+-            out += '%'; out += hex[c >> 4]; out += hex[c & 15];
+-        }
+-    }
+-    return out;
+-}
+-
+-} // namespace moonstone::qmr
+diff --git a/moonstone/qmr/examples/src/Engine.cpp b/moonstone/qmr/examples/src/Engine.cpp
+deleted file mode 100644
+index 07664f56..00000000
+--- a/moonstone/qmr/examples/src/Engine.cpp
++++ /dev/null
+@@ -1,383 +0,0 @@
+-#include "qmr/Qmr.hpp"
+-
+-extern "C" {
+-#include <lua.h>
+-#include <lauxlib.h>
+-#include <lualib.h>
+-}
+-// The in-tree Lua may be 5.5; adapt the legacy Kaguya declarations locally
+-// rather than changing either vendored dependency.
+-#if LUA_VERSION_NUM >= 505
+-#include <cstdint>
+-inline lua_State *qmr_newstate(lua_Alloc allocator, void *user) {
+-    return lua_newstate(allocator, user, 0);
+-}
+-#define LUA_GCSETPAUSE (-10001)
+-#define LUA_GCSETSTEPMUL (-10002)
+-inline int qmr_gc(lua_State *L, int what, int value) {
+-    if (what == LUA_GCSETPAUSE) return lua_gc(L, LUA_GCPARAM, LUA_GCPPAUSE, value);
+-    if (what == LUA_GCSETSTEPMUL) return lua_gc(L, LUA_GCPARAM, LUA_GCPSTEPMUL, value);
+-    if (what == LUA_GCSTEP) {
+-        auto bytes = value > 0 ? static_cast<std::size_t>(value) : 0;
+-        bytes = bytes > SIZE_MAX / 1024 ? SIZE_MAX : bytes * 1024;
+-        return lua_gc(L, what, bytes);
+-    }
+-    return lua_gc(L, what);
+-}
+-#define lua_newstate(allocator, user) qmr_newstate(allocator, user)
+-#define lua_gc(L, what, value) qmr_gc(L, what, value)
+-#endif
+-#include <kaguya/kaguya.hpp>
+-#if LUA_VERSION_NUM >= 505
+-#undef lua_newstate
+-#undef lua_gc
+-#undef LUA_GCSETPAUSE
+-#undef LUA_GCSETSTEPMUL
+-#endif
+-
+-#include <algorithm>
+-#include <cmath>
+-#include <fstream>
+-#include <iterator>
+-#include <limits>
+-#include <memory>
+-#include <stdexcept>
+-#include <utility>
+-#include <type_traits>
+-
+-namespace moonstone::qmr {
+-namespace {
+-
+-std::string read_bounded(const std::filesystem::path &p, std::size_t limit) {
+-    std::ifstream in(p, std::ios::binary);
+-    if (!in) throw std::runtime_error("cannot read template: " + p.string());
+-    std::string result;
+-    char chunk[8192];
+-    while (in.read(chunk, sizeof chunk) || in.gcount()) {
+-        const auto n = static_cast<std::size_t>(in.gcount());
+-        if (n > limit || result.size() > limit - n)
+-            throw std::runtime_error("template exceeds file size limit: " + p.string());
+-        result.append(chunk, n);
+-    }
+-    if (in.bad()) throw std::runtime_error("template I/O error: " + p.string());
+-    return result;
+-}
+-
+-bool within(const std::filesystem::path &path, const std::filesystem::path &root) {
+-    auto a = path.begin(), b = root.begin();
+-    for (; b != root.end(); ++a, ++b) {
+-        if (a == path.end() || *a != *b) return false;
+-    }
+-    return true;
+-}
+-
+-struct Runtime {
+-    const Options &options;
+-    std::string output;
+-    std::vector<std::string> stack;
+-    std::size_t budget;
+-    std::size_t context_bytes = 0;
+-    lua_State *L = nullptr;
+-
+-    void append(std::string_view piece) {
+-        const auto max = options.limits.max_output_bytes;
+-        if (piece.size() > max || output.size() > max - piece.size())
+-            throw std::runtime_error("QMR_OUTPUT_LIMIT: rendered output exceeds limit");
+-        output.append(piece);
+-    }
+-
+-    void push_value(const Value &value, std::size_t depth) {
+-        if (depth > options.limits.max_value_depth)
+-            throw std::runtime_error("QMR_CONTEXT_DEPTH: model nesting exceeds limit");
+-        std::visit([&](const auto &arg) {
+-            using T = std::decay_t<decltype(arg)>;
+-            if constexpr (std::is_same_v<T, std::nullptr_t>) lua_pushnil(L);
+-            else if constexpr (std::is_same_v<T, bool>) lua_pushboolean(L, arg);
+-            else if constexpr (std::is_same_v<T, std::int64_t>) {
+-                if constexpr (sizeof(lua_Integer) < sizeof(std::int64_t)) {
+-                    if (arg > std::numeric_limits<lua_Integer>::max() ||
+-                        arg < std::numeric_limits<lua_Integer>::min())
+-                        throw std::runtime_error("QMR_CONTEXT: integer out of range");
+-                }
+-                lua_pushinteger(L, static_cast<lua_Integer>(arg));
+-            } else if constexpr (std::is_same_v<T, double>) {
+-                if (!std::isfinite(arg)) throw std::runtime_error("QMR_CONTEXT: non-finite model number");
+-                lua_pushnumber(L, static_cast<lua_Number>(arg));
+-            } else if constexpr (std::is_same_v<T, std::string>) {
+-                context_add(arg.size());
+-                lua_pushlstring(L, arg.data(), arg.size());
+-            } else if constexpr (std::is_same_v<T, Value::Array>) {
+-                context_add(arg.size());
+-                lua_createtable(L, 0, 0);
+-                const int table = lua_absindex(L, -1);
+-                for (std::size_t i = 0; i < arg.size(); ++i) {
+-                    if (i >= static_cast<std::size_t>(std::numeric_limits<lua_Integer>::max()))
+-                        throw std::runtime_error("QMR_CONTEXT: oversized array");
+-                    push_value(arg[i], depth + 1);
+-                    lua_rawseti(L, table, static_cast<lua_Integer>(i + 1));
+-                }
+-            } else if constexpr (std::is_same_v<T, Value::Object>) {
+-                context_add(arg.size());
+-                lua_createtable(L, 0, 0);
+-                const int table = lua_absindex(L, -1);
+-                for (const auto &[key, child] : arg) {
+-                    context_add(key.size());
+-                    lua_pushlstring(L, key.data(), key.size());
+-                    push_value(child, depth + 1);
+-                    lua_rawset(L, table);
+-                }
+-            }
+-        }, value.data);
+-    }
+-    void context_add(std::size_t count) {
+-        const auto max = options.limits.max_context_bytes;
+-        if (count > max || context_bytes > max - count)
+-            throw std::runtime_error("QMR_CONTEXT_LIMIT: data exceeds limit");
+-        context_bytes += count;
+-    }
+-
+-    void run(Source source) {
+-        if (stack.size() >= options.limits.max_include_depth)
+-            throw std::runtime_error("QMR_INCLUDE_DEPTH: maximum include depth exceeded");
+-        if (std::find(stack.begin(), stack.end(), source.name) != stack.end())
+-            throw std::runtime_error("QMR_INCLUDE_CYCLE: " + source.name);
+-        struct StackGuard {
+-            std::vector<std::string> &stack;
+-            explicit StackGuard(std::vector<std::string> &s, std::string name) : stack(s) {
+-                stack.push_back(std::move(name));
+-            }
+-            ~StackGuard() { stack.pop_back(); }
+-        } guard(stack, source.name);
+-        auto program = compile(source.text, source.name, options.limits);
+-        if (luaL_loadbufferx(L, program.lua_source.data(), program.lua_source.size(),
+-                             source.name.c_str(), "t") != LUA_OK) {
+-            std::string error = lua_tostring(L, -1) ? lua_tostring(L, -1) : "Lua syntax error";
+-            lua_pop(L, 1);
+-            throw std::runtime_error("QMR_COMPILE_LUA: " + error);
+-        }
+-        if (lua_pcall(L, 0, 0, 0) != LUA_OK) {
+-            std::string error = lua_tostring(L, -1) ? lua_tostring(L, -1) : "Lua execution error";
+-            lua_pop(L, 1);
+-            throw std::runtime_error("QMR_EVALUATE: " + error);
+-        }
+-    }
+-};
+-
+-Runtime *runtime(lua_State *L) {
+-    return *static_cast<Runtime **>(lua_getextraspace(L));
+-}
+-
+-void qmr_instruction_hook(lua_State *L, lua_Debug *) {
+-    Runtime *state = runtime(L);
+-    if (!state || state->budget <= 100) luaL_error(L, "QMR_INSTRUCTION_LIMIT");
+-    else state->budget -= 100;
+-}
+-
+-// Native renderer callbacks return (ok, error), never raise a Lua longjmp
+-// across a C++ stack containing nontrivial values. Generated Lua raises after
+-// the callback has returned and its C++ destructors have run.
+-int native_write(lua_State *L) {
+-    try {
+-        if (lua_type(L, 1) != LUA_TSTRING) throw std::runtime_error("QMR_WRITE: expected string");
+-        std::size_t n = 0;
+-        const char *s = lua_tolstring(L, 1, &n);
+-        runtime(L)->append(std::string_view(s, n));
+-        lua_pushboolean(L, 1);
+-        lua_pushnil(L);
+-        return 2;
+-    } catch (const std::exception &e) {
+-        lua_pushboolean(L, 0);
+-        lua_pushstring(L, e.what());
+-        return 2;
+-    }
+-}
+-
+-int native_emit(lua_State *L) {
+-    try {
+-        std::string value;
+-        switch (lua_type(L, 1)) {
+-        case LUA_TNIL: break;
+-        case LUA_TBOOLEAN: value = lua_toboolean(L, 1) ? "true" : "false"; break;
+-        case LUA_TSTRING:
+-        case LUA_TNUMBER: {
+-            std::size_t n = 0;
+-            const char *s = lua_tolstring(L, 1, &n);
+-            value.assign(s, n);
+-            break;
+-        }
+-        default: throw std::runtime_error("QMR_TYPE: interpolation requires nil, bool, number or string");
+-        }
+-        if (lua_toboolean(L, 2) && runtime(L)->options.escape == EscapeMode::Html)
+-            value = escape_html(value);
+-        runtime(L)->append(value);
+-        lua_pushboolean(L, 1);
+-        lua_pushnil(L);
+-        return 2;
+-    } catch (const std::exception &e) {
+-        lua_pushboolean(L, 0);
+-        lua_pushstring(L, e.what());
+-        return 2;
+-    }
+-}
+-
+-int native_include(lua_State *L) {
+-    int saved_vars = LUA_NOREF;
+-    auto restore = [&]() {
+-        if (saved_vars != LUA_NOREF) {
+-            lua_rawgeti(L, LUA_REGISTRYINDEX, saved_vars);
+-            lua_setglobal(L, "vars");
+-            luaL_unref(L, LUA_REGISTRYINDEX, saved_vars);
+-            saved_vars = LUA_NOREF;
+-        }
+-    };
+-    try {
+-        if (lua_type(L, 1) != LUA_TSTRING)
+-            throw std::runtime_error("QMR_INCLUDE: path must be a string");
+-        if (!lua_isnoneornil(L, 2) && !lua_istable(L, 2))
+-            throw std::runtime_error("QMR_INCLUDE: optional variables must be a table");
+-        std::size_t size = 0;
+-        const char *text = lua_tolstring(L, 1, &size);
+-        Runtime &r = *runtime(L);
+-        if (!r.options.resolver) throw std::runtime_error("QMR_INCLUDE: no include resolver configured");
+-        const auto name = std::string_view(text, size);
+-        const auto from = std::string_view(r.stack.back());
+-        auto source = r.options.resolver(name, from);
+-        if (!source) throw std::runtime_error("QMR_INCLUDE_NOT_FOUND: " + std::string(name));
+-        lua_getglobal(L, "vars");
+-        saved_vars = luaL_ref(L, LUA_REGISTRYINDEX);
+-        if (lua_istable(L, 2)) lua_pushvalue(L, 2);
+-        else lua_pushnil(L);
+-        lua_setglobal(L, "vars");
+-        r.run(std::move(*source));
+-        restore();
+-        lua_pushboolean(L, 1);
+-        lua_pushnil(L);
+-        return 2;
+-    } catch (const std::exception &e) {
+-        restore();
+-        lua_pushboolean(L, 0);
+-        lua_pushstring(L, e.what());
+-        return 2;
+-    }
+-}
+-
+-int lua_escape_html(lua_State *L) {
+-    std::size_t n = 0;
+-    if (lua_type(L, 1) != LUA_TSTRING) { lua_pushnil(L); return 1; }
+-    const char *v = lua_tolstring(L, 1, &n);
+-    auto encoded = escape_html(std::string_view(v, n));
+-    lua_pushlstring(L, encoded.data(), encoded.size());
+-    return 1;
+-}
+-int lua_escape_url(lua_State *L) {
+-    std::size_t n = 0;
+-    if (lua_type(L, 1) != LUA_TSTRING) { lua_pushnil(L); return 1; }
+-    const char *v = lua_tolstring(L, 1, &n);
+-    auto encoded = escape_url(std::string_view(v, n));
+-    lua_pushlstring(L, encoded.data(), encoded.size());
+-    return 1;
+-}
+-int lua_default(lua_State *L) {
+-    const int type = lua_type(L, 1);
+-    bool missing = type == LUA_TNIL || (type == LUA_TBOOLEAN && !lua_toboolean(L, 1));
+-    if (type == LUA_TSTRING) {
+-        std::size_t n = 0;
+-        (void)lua_tolstring(L, 1, &n);
+-        missing = n == 0;
+-    }
+-    lua_pushvalue(L, missing ? 2 : 1);
+-    return 1;
+-}
+-
+-void set_c_function(lua_State *L, const char *name, lua_CFunction func) {
+-    lua_pushcfunction(L, func);
+-    lua_setglobal(L, name);
+-}
+-
+-} // namespace
+-
+-Resolver filesystem_resolver(std::filesystem::path root, std::size_t max_source_bytes) {
+-    namespace fs = std::filesystem;
+-    root = fs::canonical(root);
+-    if (!fs::is_directory(root)) throw std::runtime_error("QMR_ROOT: root is not a directory");
+-    return [root = std::move(root), max_source_bytes](std::string_view request,
+-                                                      std::string_view including) -> std::optional<Source> {
+-        if (request.empty() || request.size() > 4096 || request.find('\0') != std::string_view::npos)
+-            return std::nullopt;
+-        fs::path relative = fs::path(std::string(request));
+-        if (relative.is_absolute() || relative.has_root_name()) return std::nullopt;
+-        for (const auto &part : relative)
+-            if (part == "..") return std::nullopt;
+-        fs::path parent = fs::path(std::string(including)).parent_path();
+-        if (parent.empty()) parent = root;
+-        std::error_code ec;
+-        auto candidate = fs::canonical(parent / relative, ec);
+-        if (ec || !within(candidate, root) || !fs::is_regular_file(candidate, ec) || ec)
+-            return std::nullopt;
+-        return Source{candidate.string(), read_bounded(candidate, max_source_bytes)};
+-    };
+-}
+-
+-Engine::Engine(Options options) : options_(std::move(options)) {}
+-
+-std::string Engine::render(std::string_view source, const Context &data, std::string name) const {
+-    // A fresh state per render avoids data leakage and avoids sharing Lua VMs across threads.
+-    if (options_.limits.max_instructions < 100 || options_.limits.max_include_depth == 0)
+-        throw std::runtime_error("QMR_LIMIT: invalid runtime limit");
+-    Runtime render_state{options_, {}, {}, options_.limits.max_instructions};
+-    std::string lua_error;
+-    kaguya::State state(kaguya::LoadLibs{{"_G", luaopen_base},
+-                                         {"table", luaopen_table},
+-                                         {"string", luaopen_string},
+-                                         {"math", luaopen_math},
+-                                         {"utf8", luaopen_utf8}});
+-    state.setErrorHandler([&](int, const char *error) { lua_error = error ? error : "Lua error"; });
+-    lua_State *L = state.state();
+-    if (!L) throw std::runtime_error("QMR_LUA: failed to create Lua VM");
+-    render_state.L = L;
+-    // Deliberate subset, not a security boundary for hostile Lua templates.
+-    for (auto *key : {"dofile", "loadfile", "load", "require", "collectgarbage", "print",
+-                      "rawset", "setmetatable", "getmetatable"}) {
+-        lua_pushnil(L);
+-        lua_setglobal(L, key);
+-    }
+-    lua_pushnil(L); lua_setglobal(L, "io");
+-    lua_pushnil(L); lua_setglobal(L, "os");
+-    lua_pushnil(L); lua_setglobal(L, "package");
+-    lua_pushnil(L); lua_setglobal(L, "debug");
+-    *static_cast<Runtime **>(lua_getextraspace(L)) = &render_state;
+-    lua_sethook(L, qmr_instruction_hook, LUA_MASKCOUNT, 100);
+-    set_c_function(L, "__qmr_emit_native", native_emit);
+-    set_c_function(L, "__qmr_write_native", native_write);
+-    set_c_function(L, "__qmr_include_native", native_include);
+-    lua_newtable(L);
+-    lua_pushliteral(L, "0.1"); lua_setfield(L, -2, "version");
+-    lua_pushcfunction(L, lua_escape_html); lua_setfield(L, -2, "escape_html");
+-    lua_pushcfunction(L, lua_escape_url); lua_setfield(L, -2, "escape_url");
+-    lua_pushcfunction(L, lua_default); lua_setfield(L, -2, "default");
+-    lua_setglobal(L, "qmr");
+-    Value root(data);
+-    render_state.push_value(root, 0);
+-    lua_setglobal(L, "data");
+-    const std::string input(source);
+-    // Lua VM is owned by `state`; render_state and callbacks are live until VM teardown.
+-    // Lua-only emitted code can call back into the C++ sink but cannot access host pointers.
+-    render_state.run(Source{std::move(name), input});
+-    (void)lua_error;
+-    return render_state.output;
+-}
+-
+-std::string Engine::render_file(const std::filesystem::path &file, const Context &data,
+-                                const std::filesystem::path &root) const {
+-    namespace fs = std::filesystem;
+-    const auto real_file = fs::canonical(file);
+-    const auto real_root = fs::canonical(root.empty() ? real_file.parent_path() : root);
+-    if (!within(real_file, real_root)) throw std::runtime_error("QMR_ROOT: template outside root");
+-    Options file_options = options_;
+-    if (!file_options.resolver)
+-        file_options.resolver = filesystem_resolver(real_root, options_.limits.max_template_bytes);
+-    return Engine(std::move(file_options)).render(
+-        read_bounded(real_file, options_.limits.max_template_bytes), data, real_file.string());
+-}
+-
+-} // namespace moonstone::qmr
+diff --git a/moonstone/qmr/examples/templating-simple.qmr b/moonstone/qmr/examples/templating-simple.qmr
+index e69de29b..e0d45007 100644
+--- a/moonstone/qmr/examples/templating-simple.qmr
++++ b/moonstone/qmr/examples/templating-simple.qmr
+@@ -0,0 +1,3 @@
++Name: {{ data.name }}
++Quota: {{ data.quota }}
++Admin: {{ data.admin }}
+diff --git a/moonstone/qmr/examples/tests/compiler.cpp b/moonstone/qmr/examples/tests/compiler.cpp
+deleted file mode 100644
+index c525b007..00000000
+--- a/moonstone/qmr/examples/tests/compiler.cpp
++++ /dev/null
+@@ -1,36 +0,0 @@
+-#include "qmr/Qmr.hpp"
+-#include <cassert>
+-#include <string>
+-
+-using namespace moonstone::qmr;
+-int main() {
+-    const auto basic = compile("Hello {{ data.user }}!", "fixture.qmr");
+-    assert(basic.lua_source.find("__qmr_emit((data.user), true)") != std::string::npos);
+-    assert(basic.lua_source.find("__qmr_write(\"Hello \")") != std::string::npos);
+-    auto p = compile("{% for i=1,3 do %}{{{ i }}}{% end %}");
+-    assert(p.lua_source.find("for i=1,3 do") != std::string::npos);
+-    assert(p.lua_source.find("__qmr_emit((i), false)") != std::string::npos);
+-    p = compile("A {# ignored #}B {% include 'other.qmr' %}");
+-    assert(p.lua_source.find("__qmr_include('other.qmr')") != std::string::npos);
+-    assert(p.lua_source.find("ignored") == std::string::npos);
+-    p = compile("{{ qmr.default(nil, '}}') }}");
+-    assert(p.lua_source.find("qmr.default(nil, '}}')") != std::string::npos);
+-    p = compile("a   {{- 'X' -}}    b");
+-    assert(p.lua_source.find("__qmr_write(\"a\")") != std::string::npos);
+-    assert(p.lua_source.find("__qmr_write(\"b\")") != std::string::npos);
+-    p = compile("\0\1\n", "binary.qmr"); // Literal stops at first NUL (C string test).
+-    assert(p.lua_source.find("__qmr_write") != std::string::npos);
+-    assert(escape_html("&<>\"'") == "&amp;&lt;&gt;&quot;&#39;");
+-    assert(escape_url("a b/") == "a%20b%2F");
+-    bool rejected = false;
+-    try { (void)compile("hello\n{{ no", "bad.qmr"); }
+-    catch (const Error &e) {
+-        rejected = e.code() == "QMR_UNCLOSED" && e.file() == "bad.qmr" && e.line() == 2;
+-    }
+-    assert(rejected);
+-    Limits tiny;
+-    tiny.max_template_bytes = 1;
+-    try { (void)compile("abcd", "small", tiny); rejected = false; }
+-    catch (const Error &e) { rejected = e.code() == "QMR_SIZE"; }
+-    assert(rejected);
+-}
+diff --git a/moonstone/qmr/examples/tests/runtime.cpp b/moonstone/qmr/examples/tests/runtime.cpp
+deleted file mode 100644
+index 5fe2ee60..00000000
+--- a/moonstone/qmr/examples/tests/runtime.cpp
++++ /dev/null
+@@ -1,75 +0,0 @@
+-#include "qmr/Qmr.hpp"
+-
+-#include <cassert>
+-#include <filesystem>
+-#include <fstream>
+-#include <string>
+-
+-using namespace moonstone::qmr;
+-int main() {
+-    Engine render;
+-    Context ctx{{"name", "<Ada & Bob>"}, {"nums", Value::Array{1, 2, 3}},
+-                {"user", Value::Object{{"name", "Grace"}, {"admin", true}}}};
+-    assert(render.render("Hello {{ data.name }}!", ctx) == "Hello &lt;Ada &amp; Bob&gt;!");
+-    assert(render.render("{{{ data.name }}}", ctx) == "<Ada & Bob>");
+-    assert(render.render("{% for _,n in ipairs(data.nums) do %}{{n}}{% end %}", ctx) == "123");
+-    assert(render.render("{% if data.user.admin then %}{{ data.user.name }}{% else %}No{% end %}", ctx) == "Grace");
+-    assert(render.render("{{ qmr.default(nil, 'fallback') }}") == "fallback");
+-    assert(render.render("{{ qmr.escape_url('a b') }}") == "a%20b");
+-    bool failed = false;
+-    try { (void)render.render("{{ require('os') }}"); }
+-    catch (const std::exception &) { failed = true; }
+-    assert(failed);
+-    failed = false;
+-    try { (void)render.render("{{ data.nums }}", ctx); }
+-    catch (const std::exception &) { failed = true; }
+-    assert(failed);
+-    failed = false;
+-    try { (void)render.render("{% while true do end %}"); }
+-    catch (const std::exception &e) {
+-        failed = std::string(e.what()).find("QMR_INSTRUCTION_LIMIT") != std::string::npos;
+-    }
+-    assert(failed);
+-    Options small;
+-    small.limits.max_output_bytes = 2;
+-    failed = false;
+-    try { (void)Engine(small).render("abcdef"); }
+-    catch (const std::exception &e) {
+-        failed = std::string(e.what()).find("QMR_OUTPUT_LIMIT") != std::string::npos;
+-    }
+-    assert(failed);
+-    Options incl;
+-    incl.resolver = [](std::string_view key, std::string_view) -> std::optional<Source> {
+-        if (key == "part") return Source{"part", "Hello {{ data.user.name }}"};
+-        if (key == "cycle") return Source{"cycle", "{% include 'cycle' %}"};
+-        return std::nullopt;
+-    };
+-    Engine with_includes(incl);
+-    assert(with_includes.render("{% include 'part' %}!", ctx) == "Hello Grace!");
+-    incl.resolver = [](std::string_view key, std::string_view) -> std::optional<Source> {
+-        if (key == "item") return Source{"item", "{{ vars.name }}"};
+-        return std::nullopt;
+-    };
+-    assert(Engine(incl).render("{% for _,x in ipairs(data.nums) do %}"
+-                              "{% include 'item', {name=x} %}{% end %}", ctx) == "123");
+-    failed = false;
+-    try { (void)with_includes.render("{% include 'cycle' %}"); }
+-    catch (const std::exception &e) {
+-        failed = std::string(e.what()).find("QMR_INCLUDE_CYCLE") != std::string::npos;
+-    }
+-    assert(failed);
+-
+-    auto tmp = std::filesystem::temp_directory_path() / "moonstone-qmr-tests";
+-    std::filesystem::create_directories(tmp);
+-    auto root = tmp / "root";
+-    std::filesystem::create_directories(root);
+-    { std::ofstream f(root / "main.qmr"); f << "{% include 'part.qmr' %}"; }
+-    { std::ofstream f(root / "part.qmr"); f << "{{ data.user.name }}"; }
+-    assert(render.render_file(root / "main.qmr", ctx, root) == "Grace");
+-    failed = false;
+-    { std::ofstream f(root / "bad.qmr"); f << "{% include '../outside.qmr' %}"; }
+-    try { (void)render.render_file(root / "bad.qmr", ctx, root); }
+-    catch (const std::exception &) { failed = true; }
+-    assert(failed);
+-    std::filesystem::remove_all(tmp);
+-}
+diff --git a/moonstone/qmr/examples/tools/qmr.cpp b/moonstone/qmr/examples/tools/qmr.cpp
+deleted file mode 100644
+index 9555d6a3..00000000
+--- a/moonstone/qmr/examples/tools/qmr.cpp
++++ /dev/null
+@@ -1,51 +0,0 @@
+-#include "qmr/Qmr.hpp"
+-
+-#include <filesystem>
+-#include <iostream>
+-#include <stdexcept>
+-#include <string>
+-
+-namespace fs = std::filesystem;
+-
+-int main(int argc, char **argv) {
+-    using namespace moonstone::qmr;
+-    try {
+-        if (argc < 2) {
+-            std::cerr << "Usage: qmr TEMPLATE [--root DIR] [--define KEY=VALUE]"
+-                         " [--no-escape] [--max-output BYTES] [--check]\n";
+-            return 2;
+-        }
+-        const fs::path file = argv[1];
+-        Context context;
+-        Options options;
+-        fs::path root;
+-        bool check_only = false;
+-        for (int i = 2; i < argc; ++i) {
+-            const std::string arg = argv[i];
+-            if (arg == "--root" && i + 1 < argc) root = argv[++i];
+-            else if (arg == "--define" && i + 1 < argc) {
+-                const std::string definition = argv[++i];
+-                const auto eq = definition.find('=');
+-                if (eq == std::string::npos || eq == 0)
+-                    throw std::invalid_argument("--define requires KEY=VALUE");
+-                context[definition.substr(0, eq)] = definition.substr(eq + 1);
+-            } else if (arg == "--no-escape") options.escape = EscapeMode::None;
+-            else if (arg == "--check") check_only = true;
+-            else if (arg == "--max-output" && i + 1 < argc) {
+-                const auto n = std::stoull(argv[++i]);
+-                if (n == 0 || n > 1024ULL * 1024ULL * 1024ULL)
+-                    throw std::invalid_argument("--max-output range: 1..1073741824");
+-                options.limits.max_output_bytes = static_cast<std::size_t>(n);
+-            } else throw std::invalid_argument("unknown or incomplete option: " + arg);
+-        }
+-        if (check_only) {
+-            // --check also exercises the Lua compiler for a full syntax check.
+-            Engine(std::move(options)).render_file(file, context, root);
+-            std::cout << "OK\n";
+-        } else std::cout << Engine(std::move(options)).render_file(file, context, root);
+-        return 0;
+-    } catch (const std::exception &e) {
+-        std::cerr << "qmr: " << e.what() << '\n';
+-        return 1;
+-    }
+-}
+-- 
+2.56.1
+

@@ -1,0 +1,1678 @@
+From 2e2cdf9e5373dafb4acd6307d4d51a843e1bcd1d Mon Sep 17 00:00:00 2001
+From: Jeeves <jeeves@local>
+Date: Wed, 9 Dec 2026 08:08:31 +0200
+Subject: [PATCH] Port the QMR CLI to Tilly and Millstone Mune
+
+Use Tilly standard forms and symbol packs for the compiler entry point, a local Marble form module for template byte scanning and lowering, and a bounded Millstone Mune interpreter for rendering. Retain the native backend and embedding APIs during migration.
+---
+ moonstone/qmr/README.md                    |   5 +
+ moonstone/qmr/tilly/Makefile               |  13 +
+ moonstone/qmr/tilly/README.md              |  74 +++
+ moonstone/qmr/tilly/core/Compile.tly       |  20 +
+ moonstone/qmr/tilly/core/Marble.lock       |  22 +
+ moonstone/qmr/tilly/core/Marble.toml       |   7 +
+ moonstone/qmr/tilly/core/forms.lua         | 394 ++++++++++++++
+ moonstone/qmr/tilly/qmr                    | 296 +++++++++++
+ moonstone/qmr/tilly/runtime/Makefile       |  22 +
+ moonstone/qmr/tilly/runtime/mune_runner.c  | 566 +++++++++++++++++++++
+ moonstone/qmr/tilly/runtime/test_runner.sh |  69 +++
+ moonstone/qmr/tilly/tests/integration.py   |  82 +++
+ 12 files changed, 1570 insertions(+)
+ create mode 100644 moonstone/qmr/tilly/Makefile
+ create mode 100644 moonstone/qmr/tilly/README.md
+ create mode 100644 moonstone/qmr/tilly/core/Compile.tly
+ create mode 100644 moonstone/qmr/tilly/core/Marble.lock
+ create mode 100644 moonstone/qmr/tilly/core/Marble.toml
+ create mode 100644 moonstone/qmr/tilly/core/forms.lua
+ create mode 100755 moonstone/qmr/tilly/qmr
+ create mode 100644 moonstone/qmr/tilly/runtime/Makefile
+ create mode 100644 moonstone/qmr/tilly/runtime/mune_runner.c
+ create mode 100755 moonstone/qmr/tilly/runtime/test_runner.sh
+ create mode 100644 moonstone/qmr/tilly/tests/integration.py
+
+diff --git a/moonstone/qmr/README.md b/moonstone/qmr/README.md
+index 706a885..3631602 100644
+--- a/moonstone/qmr/README.md
++++ b/moonstone/qmr/README.md
+@@ -1,5 +1,10 @@
+ # Moonstone QMR — Lua-backed template rendering
+ 
++QMR also has a [Tilly/Mune implementation](tilly/README.md) for the CLI.
++It uses Tilly's standard library and symbols for the compile procedure and
++Millstone Mune for execution. The C++/Kaguya implementation described below
++remains available as the compatibility backend for native embedders.
++
+ QMR is a C++20 template compiler and renderer whose **execution engine is the
+ vendored Lua VM** at `third_party/lua`, accessed through the vendored Kaguya
+ binding at `third_party/kaguya`. It does not use system Lua. The Lua VM is
+diff --git a/moonstone/qmr/tilly/Makefile b/moonstone/qmr/tilly/Makefile
+new file mode 100644
+index 0000000..cd30ab3
+--- /dev/null
++++ b/moonstone/qmr/tilly/Makefile
+@@ -0,0 +1,13 @@
++TILLY = tilly
++PYTHON = python3
++MUNE_RUNNER = $(CURDIR)/runtime/build/qmr-mune-runner
++NATIVE_QMR =
++
++.PHONY: all check
++all:
++	$(MAKE) -C runtime
++
++check: all
++	$(MAKE) -C runtime check
++	QMR_TILLY="$(TILLY)" QMR_MUNE_RUNNER="$(MUNE_RUNNER)" \
++	  $(PYTHON) tests/integration.py $(if $(NATIVE_QMR),"$(NATIVE_QMR)")
+diff --git a/moonstone/qmr/tilly/README.md b/moonstone/qmr/tilly/README.md
+new file mode 100644
+index 0000000..6818e44
+--- /dev/null
++++ b/moonstone/qmr/tilly/README.md
+@@ -0,0 +1,74 @@
++# QMR in Tilly and Millstone Mune
++
++This is a QMR command-line implementation, not a wrapper around the original
++C++ renderer. Tilly owns the compile procedure, from reading a source bundle
++to returning a Lua render program and a source map. Millstone's Mune evaluates
++that program in a fresh, limited state. Run templates you trust; this is not
++a sandbox.
++
++## Build and run
++
++From the repository root, with a POSIX/Linux build environment and Python 3:
++
++```sh
++make -C commissary/tilly
++make -C moonstone/qmr/tilly
++
++export QMR_TILLY="$PWD/commissary/tilly/build/tilly"
++moonstone/qmr/tilly/qmr moonstone/qmr/examples/greeting.qmr --define name=QMR
++moonstone/qmr/tilly/qmr moonstone/qmr/examples/layout.qmr \
++    --data moonstone/qmr/examples/data.json
++make -C moonstone/qmr/tilly check TILLY="$QMR_TILLY"
++```
++
++The runner links the actual in-tree `millstone/kernels/mulib-mune.h` and uses
++the Mune interpreter, not Lua/Kaguya, the Mune JIT, or Cephyr-generated kernel
++adapters. `--tilly` and `--mune-runner` (or `QMR_TILLY` and `QMR_MUNE_RUNNER`)
++select local executables. Use a Tilly build that supports Marble form modules.
++To compare representative output byte-for-byte with the legacy renderer, pass
++`NATIVE_QMR=/absolute/path/to/legacy-qmr` to `make check`.
++
++## What runs where
++
++| Component | Responsibility |
++| --- | --- |
++| `core/Compile.tly` | Marble entry point; uses Tilly `Proc`, `std.io.file`, `std.text.string`, and the boolean and integer symbol packs. |
++| `core/forms.lua` | Within Tilly, a CCAMR form provider implements byte-oriented template scanning and code generation. It is not a second CLI or renderer. The current Tilly declarative stdlib does not expose the primitives for this scanner as ordinary forms. |
++| `runtime/mune_runner.c` | Small native binding for a bounded Mune VM; supplies the restricted Lua helper surface and writes the returned rendered bytes. It does not recognize QMR tags. |
++| `qmr` | A Python CLI transport: stages templates, validates JSON, passes data as quoted literals, invokes Tilly and Mune without a shell, and maps diagnostics. It does not scan or render templates. |
++
++Marble pins the Tilly entry point and form provider. After editing either, run
++`tilly marble install` in `core/` and review the lock diff. For packaging, keep
++`qmr`, `core/`, and the runner together or explicitly supply the runner path.
++
++## Compatibility and bounds
++
++- Supports escaped and raw tags, Lua statements, trim markers, comments,
++  includes with explicit `vars`, and the HTML, XML, JSON and plain codecs.
++  Codecs escape interpolation, not the surrounding document. Raw blocks and
++  `qmr.safe_html` still require an explicit trust decision.
++- For a template selected under `--root` (default: its containing directory),
++  the launcher stages regular, non-hidden `.qmr` files from that tree and the
++  main template. Includes can only select a staged file. Hidden directories,
++  symlinks, absolute include paths and parent traversal are excluded; recursive
++  includes are detected. Use a dedicated template directory: every staged
++  template is compiled, even if not selected by the render.
++- CLI budgets include 128 sources, 256 KiB per template, 1 MiB per bundle or
++  generated Lua including context, 128 KiB per JSON document, and 1 MiB of
++  rendered output. The CLI also bounds both subprocesses' elapsed time and
++  captured data. Mune separately limits VM memory and execution work. These
++  limits protect the normal workflow; they are not isolation for hostile code.
++- JSON integer inputs must fit signed 64 bits. Lua treats a JSON null as nil,
++  so nulls in arrays are holes and cannot be iterated as ordinary values with
++  `ipairs`. `--define KEY=VALUE` sets strings and overrides the JSON object.
++- Hosted Lua is deliberately narrower than the old runtime. Programs relying
++  on arbitrary Lua standard library facilities must use the legacy backend
++  until their needed operations are ported. `--check` still runs the template.
++- The C++ and C embedding APIs and their CMake executable remain intact. This
++  port does not replace those ABIs, compiled-program caching, or all behaviors
++  of the embedding API. Use the Tilly command explicitly during migration.
++
++`tests/integration.py` exercises both actual processes and checks representative
++comparisons, Unicode and nested context, source diagnostics, unsafe include
++paths, cycles, and exhausted budgets. `runtime/test_runner.sh` exercises the
++standalone Mune bridge.
+diff --git a/moonstone/qmr/tilly/core/Compile.tly b/moonstone/qmr/tilly/core/Compile.tly
+new file mode 100644
+index 0000000..3b22e07
+--- /dev/null
++++ b/moonstone/qmr/tilly/core/Compile.tly
+@@ -0,0 +1,20 @@
++G:Declare(Program, type: CLI, specs: YAML)
++{
++  $schema: "CLISpecs.schema.json@v1"
++  name: "QMRCompiler"
++};
++
++G:Import(File){std.io.file};
++G:Import(Text){std.text.string};
++G:Import(Compiler){qmr.compiler};
++G:SymbolPack(scope: global){symbols.literals.booleans};
++G:SymbolPack(scope: global){symbols.literals.integer};
++
++Proc:Define(name: "compile", inherit: false)
++{
++  Proc:Param(name: "bundle", type: "String");
++  Proc:Returns(type: "String");
++  Proc:Let(name: "payload") { File:ReadText(encoding: "UTF-8"){bundle}; };
++  Proc:Let(name: "bytes") { Text:ByteLength(from: payload); };
++  Proc:Return { Compiler:CompileBundle(from: payload, bytes: bytes, version: 1, strict: true); };
++};
+diff --git a/moonstone/qmr/tilly/core/Marble.lock b/moonstone/qmr/tilly/core/Marble.lock
+new file mode 100644
+index 0000000..483602c
+--- /dev/null
++++ b/moonstone/qmr/tilly/core/Marble.lock
+@@ -0,0 +1,22 @@
++{
++  "lockVersion": 1,
++  "packages": {
++    "qmr-compiler": {
++      "dependencies": [],
++      "entrypoint": {
++        "path": "Compile.tly",
++        "sha256": "4c17e9725f10bc39af478995184bf19b87eaa813eb2915c8658d6979b279f7e6"
++      },
++      "manifestSha256": "5296ab02e7d13eec3824d23d6dbace48f7e40e9d670f41a64b681770883b45b9",
++      "modules": {
++        "qmr.compiler": {
++          "path": "forms.lua",
++          "sha256": "b0643b56171d2b6e53a115b9266a38ba1dbadf0c953b81bf436bdfc8643644be"
++        }
++      },
++      "path": ".",
++      "version": "1.0.0"
++    }
++  },
++  "project": "qmr-compiler"
++}
+diff --git a/moonstone/qmr/tilly/core/Marble.toml b/moonstone/qmr/tilly/core/Marble.toml
+new file mode 100644
+index 0000000..7ea3adb
+--- /dev/null
++++ b/moonstone/qmr/tilly/core/Marble.toml
+@@ -0,0 +1,7 @@
++"$schema" = "Marble.schema.json@v1"
++name = "qmr-compiler"
++version = "1.0.0"
++entrypoint = "Compile.tly"
++
++[modules]
++"qmr.compiler" = "forms.lua"
+diff --git a/moonstone/qmr/tilly/core/forms.lua b/moonstone/qmr/tilly/core/forms.lua
+new file mode 100644
+index 0000000..c73b7e7
+--- /dev/null
++++ b/moonstone/qmr/tilly/core/forms.lua
+@@ -0,0 +1,394 @@
++-- Tilly form provider for the operations missing from its declarative
++-- stdlib: byte scanning, typed source nodes, and generation of Lua chunks.
++local MAX_BUNDLE = 2 * 1024 * 1024
++local MAX_TEMPLATE = 1024 * 1024
++local MAX_COMPILED = 2 * 1024 * 1024
++local MAX_MAP = 2 * 1024 * 1024
++local MAX_FILES = 128
++local MAX_NODES = 40000
++
++local function is_space(c)
++  return c == 32 or c == 9 or c == 10 or c == 13
++end
++local function starts(s, pos, token)
++  return s:sub(pos, pos + #token - 1) == token
++end
++local function trim_span(s, first, last)
++  while first <= last and is_space(s:byte(first)) do first = first + 1 end
++  while last >= first and is_space(s:byte(last)) do last = last - 1 end
++  return first, last
++end
++
++local function good_key(key)
++  if key == "" or #key > 4096 or key:find("[%z\1-\31\127\\]") or
++      key:sub(1,1) == "/" or key:sub(-1) == "/" or key:find("//",1,true) then return false end
++  for component in key:gmatch("[^/]+") do
++    if component == "." or component == ".." then return false end
++  end
++  return true
++end
++local function integer(text, high)
++  assert(#text > 0 and #text < 12 and text:match("^%d+$"), "QMR_BUNDLE: invalid count")
++  local n = tonumber(text)
++  assert(n and n <= high, "QMR_BUNDLE: count limit exceeded")
++  return n
++end
++
++local function unpack_bundle(bundle)
++  assert(#bundle <= MAX_BUNDLE, "QMR_SIZE: bundle exceeds input limit")
++  local at = 1
++  local function line()
++    local past = assert(bundle:find("\n", at, true), "QMR_BUNDLE: truncated header")
++    local text = bundle:sub(at, past - 1)
++    at = past + 1
++    return text
++  end
++  assert(line() == "QMRB1", "QMR_BUNDLE: unsupported version")
++  local codec = line()
++  assert(codec == "html" or codec == "plain" or codec == "json" or codec == "xml",
++    "QMR_BUNDLE: unknown codec")
++  local max_output = integer(line(), 64 * 1024 * 1024)
++  local main = line()
++  assert(good_key(main), "QMR_BUNDLE: invalid main key")
++  local files, order = {}, {}
++  while at <= #bundle do
++    local key = line()
++    assert(good_key(key) and files[key] == nil, "QMR_BUNDLE: invalid or repeated source key")
++    assert(#order < MAX_FILES, "QMR_BUNDLE: too many templates")
++    local n = integer(line(), MAX_TEMPLATE)
++    assert(bundle:sub(at + n, at + n) == "\n", "QMR_BUNDLE: truncated source payload")
++    files[key] = bundle:sub(at, at + n - 1)
++    order[#order + 1] = key
++    at = at + n + 1
++  end
++  assert(files[main], "QMR_BUNDLE: main template is missing")
++  table.sort(order)
++  return codec, max_output, main, files, order
++end
++
++local function long_bracket(s, first)
++  if s:byte(first) ~= 91 then return nil end
++  local last = first + 1
++  while s:byte(last) == 61 do last = last + 1 end
++  if s:byte(last) ~= 91 then return nil end
++  return last + 1, "]" .. s:sub(first + 1, last - 1) .. "]"
++end
++
++local function closer(s, pos, token, template_comment, count_braces)
++  if template_comment then return s:find(token, pos, true) end
++  local braces = 0
++  while pos <= #s do
++    if braces == 0 and starts(s, pos, token) then return pos end
++    local c = s:byte(pos)
++    if c == 34 or c == 39 then
++      local quote = c
++      pos = pos + 1
++      while pos <= #s and s:byte(pos) ~= quote do
++        if s:byte(pos) == 92 then pos = pos + 1 end
++        pos = pos + 1
++      end
++      if pos > #s then return nil end
++      pos = pos + 1
++    elseif c == 45 and s:byte(pos + 1) == 45 then
++      local body, finish = long_bracket(s, pos + 2)
++      if body then
++        local stop = s:find(finish, body, true)
++        if not stop then return nil end
++        pos = stop + #finish
++      else
++        local stop = s:find("[\r\n]", pos + 2)
++        if not stop then return nil end
++        pos = stop + 1
++      end
++    elseif c == 91 then
++      local body, finish = long_bracket(s, pos)
++      if body then
++        local stop = s:find(finish, body, true)
++        if not stop then return nil end
++        pos = stop + #finish
++      else pos = pos + 1 end
++    else
++      if count_braces and c == 123 then braces = braces + 1 end
++      if count_braces and c == 125 and braces > 0 then braces = braces - 1 end
++      pos = pos + 1
++    end
++  end
++end
++
++local function lexer(s, node, fail)
++  local pos, right_trim = 1, false
++  while pos <= #s do
++    local open = s:find("{", pos, true)
++    local mode, take, close
++    while open do
++      if starts(s, open, "{{{") then mode, take, close = "raw", 3, "}}}"; break end
++      if starts(s, open, "{{") then mode, take, close = "expr", 2, "}}"; break end
++      if starts(s, open, "{%") then mode, take, close = "code", 2, "%}"; break end
++      if starts(s, open, "{#") then mode, take, close = "comment", 2, "#}"; break end
++      open = s:find("{", open + 1, true)
++    end
++    local first, last = pos, (open or (#s + 1)) - 1
++    local left_trim = open and s:byte(open + take) == 45
++    if right_trim then while first <= last and is_space(s:byte(first)) do first = first + 1 end end
++    if left_trim then while last >= first and is_space(s:byte(last)) do last = last - 1 end end
++    if first <= last then node("text", first, first, s:sub(first, last)) end
++    if not open then return end
++    first = open + take + (left_trim and 1 or 0)
++    local stop = closer(s, first, close, mode == "comment", mode == "expr" or mode == "raw")
++    if not stop then fail(open, "QMR_UNCLOSED", "unclosed template delimiter") end
++    right_trim = stop > first and s:byte(stop - 1) == 45
++    first, last = trim_span(s, first, stop - (right_trim and 2 or 1))
++    if mode ~= "comment" and first > last then fail(open, "QMR_EMPTY", "empty tag") end
++    node(mode, open, first, s:sub(first, last))
++    pos = stop + #close
++  end
++end
++
++local function locate(s)
++  local lines = {1}
++  local i = 1
++  while i <= #s do
++    local stop = s:find("[\r\n]", i)
++    if not stop then break end
++    local following = s:byte(stop + 1)
++    if (s:byte(stop) == 13 and following == 10) or (s:byte(stop) == 10 and following == 13) then
++      stop = stop + 1
++    end
++    lines[#lines + 1] = stop + 1
++    i = stop + 1
++  end
++  return function(offset)
++    local low, high = 1, #lines
++    while low < high do
++      local center = (low + high + 1) // 2
++      if lines[center] <= offset then low = center else high = center - 1 end
++    end
++    return low, offset - lines[low] + 1
++  end
++end
++
++local function lua_string(text)
++  local result = text:gsub('["\\%z\1-\31\127-\255]', function(c)
++    if c == '"' then return '\\"' end
++    if c == "\\" then return "\\\\" end
++    if c == "\n" then return "\\n" end
++    if c == "\r" then return "\\r" end
++    if c == "\t" then return "\\t" end
++    return string.format("\\%03d", c:byte())
++  end)
++  return '"' .. result .. '"'
++end
++
++-- Renderer support is generated into the Mune chunk. It never loads a host
++-- module, reads a file, or evaluates an include outside the compiled bundle.
++local renderer = [==[
++local data = data or {}
++local __q_templates = {}
++local __q_parts = {}
++local __q_count = 0
++local __q_active = {}
++local __q_depth = 0
++local __q_safe = {}
++local __q_html = {["&"]="&amp;",["<"]="&lt;",[">"]="&gt;",['"']="&quot;",["'"]="&#39;"}
++local __q_hex = "0123456789ABCDEF"
++local function __q_hexbyte(n)
++  local a = n // 16 + 1
++  local b = n % 16 + 1
++  return string.sub(__q_hex,a,a) .. string.sub(__q_hex,b,b)
++end
++local function __q_write(text, site)
++  if #text > __q_limit - __q_count then error((site or "") .. "QMR_OUTPUT: output exceeds configured limit") end
++  __q_count = __q_count + #text
++  __q_parts[#__q_parts + 1] = text
++end
++local function __q_escape(text, codec)
++  local parts = {}
++  if codec == "json" then parts[1] = '"' end
++  for i = 1, #text do
++    local c = string.sub(text,i,i)
++    local n = string.byte(text,i)
++    if codec == "json" then
++      if c == '"' or c == "\\" then c = "\\" .. c
++      elseif n < 32 then c = "\\u00" .. __q_hexbyte(n) end
++    elseif codec == "html" or codec == "xml" then
++      if c == "'" and codec == "xml" then c = "&apos;"
++      else c = __q_html[c] or c end
++    end
++    parts[#parts + 1] = c
++  end
++  if codec == "json" then parts[#parts + 1] = '"' end
++  return table.concat(parts)
++end
++local function __q_text(value, site)
++  local kind = type(value)
++  if kind == "table" and __q_safe[value] ~= nil then return __q_safe[value] end
++  if kind == "nil" then return "" end
++  if kind == "string" or kind == "number" or kind == "boolean" then return tostring(value) end
++  error((site or "") .. "QMR_VALUE: interpolation requires a scalar")
++end
++local function __q_emit(value, escape, site)
++  local text = __q_text(value,site)
++  if escape then
++    local codec = __q_codec
++    local kind = type(value)
++    if codec == "json" and kind == "nil" then text = "null"
++    elseif codec == "json" and kind ~= "number" and kind ~= "boolean" then text = __q_escape(text,codec)
++    elseif codec == "xml" then text = __q_escape(text,codec)
++    elseif codec == "html" and (kind ~= "table" or __q_safe[value] == nil) then text = __q_escape(text,codec) end
++  end
++  __q_write(text,site)
++end
++local qmr = {}
++function qmr.default(value, fallback)
++  if value == nil then return fallback end
++  return value
++end
++function qmr.escape_html(value)
++  return __q_escape(__q_text(value),"html")
++end
++function qmr.escape_url(value)
++  local parts = {}
++  local text = __q_text(value)
++  for i = 1, #text do
++    local n = string.byte(text,i)
++    if n >= 65 and n <= 90 or n >= 97 and n <= 122 or n >= 48 and n <= 57 or
++       n == 45 or n == 46 or n == 95 or n == 126 then
++      parts[#parts + 1] = string.sub(text,i,i)
++    else
++      parts[#parts + 1] = "%" .. __q_hexbyte(n)
++    end
++  end
++  return table.concat(parts)
++end
++function qmr.safe_html(value)
++  local tagged = {}
++  __q_safe[tagged] = __q_text(value)
++  return tagged
++end
++local function __q_invoke(key, vars, site)
++  site = site or ""
++  local fn = __q_templates[key]
++  if not fn then error(site .. "QMR_INCLUDE: unknown template " .. key) end
++  if vars ~= nil and type(vars) ~= "table" then error(site .. "QMR_INCLUDE: vars must be a table") end
++  if __q_active[key] then error(site .. "QMR_INCLUDE_CYCLE: " .. key) end
++  if __q_depth >= 32 then error(site .. "QMR_INCLUDE_DEPTH: include nesting exceeds 32") end
++  __q_active[key] = true
++  __q_depth = __q_depth + 1
++  fn(vars or {})
++  __q_depth = __q_depth - 1
++  __q_active[key] = nil
++end
++local function __q_include(parent, site, path, vars)
++  if type(path) ~= "string" or #path > 4096 or #path == 0 or string.sub(path,1,1) == "/" then
++    error(site .. "QMR_INCLUDE: expected a relative template path")
++  end
++  local parts = {}
++  local begin = 1
++  for i = 1, #path + 1 do
++    local n
++    if i <= #path then n = string.byte(path,i) end
++    if n == 92 or n ~= nil and n < 32 then error(site .. "QMR_INCLUDE: invalid path") end
++    if n == 47 or n == nil then
++      local part = string.sub(path,begin,i - 1)
++      if part == ".." then error(site .. "QMR_INCLUDE: parent traversal is forbidden") end
++      if part ~= "." and part ~= "" then parts[#parts + 1] = part end
++      begin = i + 1
++    end
++  end
++  if #parts == 0 then error(site .. "QMR_INCLUDE: expected a template filename") end
++  __q_invoke(parent .. table.concat(parts,"/"),vars,site)
++end
++]==]
++
++local function compile(bundle)
++  local codec, max_output, main, files, order = unpack_bundle(bundle)
++  local chunks, maps = {}, {}
++  local bytes, map_bytes, lua_line, nodes = 0, 0, 1, 0
++  local function add(segment, key, line, col)
++    assert(bytes + #segment <= MAX_COMPILED, "QMR_COMPILED_SIZE: generated Lua source exceeds limit")
++    chunks[#chunks + 1] = segment
++    bytes = bytes + #segment
++    if key then
++      local record = tostring(lua_line) .. "\t" .. key .. "\t" .. tostring(line) .. "\t" .. tostring(col) .. "\n"
++      assert(map_bytes + #record <= MAX_MAP, "QMR_COMPILED_SIZE: source map exceeds limit")
++      maps[#maps + 1] = record
++      map_bytes = map_bytes + #record
++    end
++    local _, n = segment:gsub("\n", "")
++    lua_line = lua_line + n
++  end
++  add("local __q_codec = " .. lua_string(codec) .. "\n")
++  add("local __q_limit = " .. tostring(max_output) .. "\n")
++  add(renderer)
++  for _, key in ipairs(order) do
++    local s = files[key]
++    local location = locate(s)
++    local function fail(offset, code, message)
++      local line, col = location(offset)
++      error(key .. ":" .. tostring(line) .. ":" .. tostring(col) .. ": " .. code .. ": " .. message, 0)
++    end
++    local parent = key:match("^(.*[/])") or ""
++    add("__q_templates[" .. lua_string(key) .. "] = function(vars)\n", key, 1, 1)
++    local function emit(offset, first, prefix, body, suffix, trailing_line)
++      -- Preserve one map row per generated line. CR/LF pairs count as one;
++      -- bare CR in Lua bodies is normalized like Lua's own lexer.
++      local from = 1
++      while true do
++        local at = body:find("[\r\n]", from)
++        local line, col = location((from == 1) and offset or first + from - 1)
++        if not at then
++          local current = (from == 1 and prefix or "") .. body:sub(from)
++          if trailing_line then
++            add(current .. "\n", key, line, col)
++            add(suffix .. "\n", key, line, col)
++          else add(current .. suffix .. "\n", key, line, col) end
++          break
++        end
++        add((from == 1 and prefix or "") .. body:sub(from, at - 1) .. "\n", key, line, col)
++        local a, b = body:byte(at), body:byte(at + 1)
++        if (a == 10 and b == 13) or (a == 13 and b == 10) then at = at + 1 end
++        from = at + 1
++      end
++    end
++    lexer(s, function(mode, open, first, body)
++      nodes = nodes + 1
++      if nodes > MAX_NODES then fail(open, "QMR_NODES", "too many template nodes") end
++      local origin_line, origin_col = location(open)
++      local site = lua_string(key .. ":" .. tostring(origin_line) .. ":" .. tostring(origin_col) .. ": ")
++      if mode == "text" then
++        emit(open, first, "__q_write(", lua_string(body), "," .. site .. ")")
++      elseif mode == "expr" or mode == "raw" then
++        emit(open, first, "__q_emit((", body, (mode == "expr" and "),true," or "),false,") .. site .. ")", true)
++      elseif mode == "code" then
++        if body == "include" or starts(body, 1, "include") and is_space(body:byte(8)) then
++          local start = first + 7
++          while start < first + #body and is_space(s:byte(start)) do start = start + 1 end
++          if start == first + #body then fail(open, "QMR_INCLUDE", "include requires a path expression") end
++          emit(open, start, "__q_include(" .. lua_string(parent) .. "," .. site .. ",",
++            s:sub(start,first + #body - 1), ")", true)
++        else emit(open, first, "", body, "") end
++      end
++    end, fail)
++    local line, col = location(#s + 1)
++    add("end\n", key, line, col)
++  end
++  add("__q_invoke(" .. lua_string(main) .. ",nil)\n")
++  add("return table.concat(__q_parts)\n")
++  return "QMRP1\n" .. tostring(bytes) .. "\n" .. table.concat(chunks) .. "\n" .. table.concat(maps)
++end
++
++return {
++  forms = {CompileBundle = true},
++  options = {CompileBundle = {from = "string", bytes = "string", version = "number", strict = "boolean"}},
++  lower = function(f)
++    local from, bytes = f.a.from, f.a.bytes
++    assert(f.a.version == 1 and f.a.strict == true and from and bytes,
++      "QMR requires strict version 1 and input/length bindings")
++    assert(#f.kids == 0 and f.raw == "", "CompileBundle does not take a body")
++    return function(env)
++      local bundle = env[from]
++      assert(type(bundle) == "string" and env[bytes] == #bundle, "QMR_BUNDLE: source length mismatch")
++      return compile(bundle)
++    end
++  end
++}
+diff --git a/moonstone/qmr/tilly/qmr b/moonstone/qmr/tilly/qmr
+new file mode 100755
+index 0000000..d28412e
+--- /dev/null
++++ b/moonstone/qmr/tilly/qmr
+@@ -0,0 +1,296 @@
++#!/usr/bin/env python3
++"""Stage trusted QMR inputs, invoke the Tilly compiler, then run Millstone Mune."""
++import argparse
++import json
++import math
++import os
++from pathlib import Path
++import re
++import selectors
++import shutil
++import stat
++import subprocess
++import sys
++import tempfile
++import time
++
++PACKAGE = Path(__file__).resolve().parent
++MAX_SOURCE = 256 * 1024
++MAX_BUNDLE = 1024 * 1024
++MAX_DATA = 128 * 1024
++MAX_CODE = 1024 * 1024
++MAX_OUTPUT = 1024 * 1024
++MAX_TEMPLATES = 128
++MAX_ENTRIES = 4096
++MAX_DEPTH = 24
++
++
++class QmrError(Exception):
++    pass
++
++
++def read_limited(fd, limit):
++    with os.fdopen(fd, "rb") as f:
++        if not stat.S_ISREG(os.fstat(f.fileno()).st_mode):
++            raise QmrError("input must be a regular file")
++        data = f.read(limit + 1)
++    if len(data) > limit:
++        raise QmrError(f"input exceeds {limit} bytes")
++    return data
++
++
++def absolute(path):
++    return Path(os.path.abspath(path))
++
++
++def source_key(path):
++    text = path.as_posix()
++    if any(part in {"", ".", ".."} for part in text.split("/")) or any(
++        ord(c) < 32 or ord(c) == 127 or c == "\\" for c in text
++    ):
++        raise QmrError("invalid root-relative template name")
++    encoded = text.encode("utf-8")
++    if len(encoded) > 1024:
++        raise QmrError("template name exceeds 1024 bytes")
++    return encoded
++
++
++def bundle(args):
++    file = absolute(args.template)
++    root = absolute(args.root) if args.root else file.parent
++    try:
++        main_path = file.relative_to(root)
++        main = source_key(main_path)
++    except ValueError as exc:
++        raise QmrError("template is outside --root") from exc
++    # Open inside each walked directory without following a swapped-in symlink.
++    # The caller selects the trusted root; nested links are never staged.
++    sources, total, visited = {}, 0, 0
++    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK
++    resolved = root.resolve(strict=True)
++    for dirname, dirs, names, fd in os.fwalk(resolved, follow_symlinks=False):
++        rel = Path(dirname).relative_to(resolved)
++        visited += 1 + len(dirs) + len(names)
++        if visited > MAX_ENTRIES or len(rel.parts) > MAX_DEPTH:
++            raise QmrError("template tree traversal limit exceeded")
++        dirs[:] = sorted(d for d in dirs if not d.startswith("."))
++        for name in sorted(names):
++            # The entry point may have any suffix; staged include files use .qmr.
++            path = rel / name
++            if path != main_path and (
++                name.startswith(".") or path.suffix != ".qmr"
++            ):
++                continue
++            info = os.stat(name, dir_fd=fd, follow_symlinks=False)
++            if not stat.S_ISREG(info.st_mode):
++                continue
++            key = source_key(path)
++            body = read_limited(os.open(name, flags, dir_fd=fd), MAX_SOURCE)
++            if b"\0" in body:
++                raise QmrError(f"{path}: NUL is unsupported in a template")
++            total += len(key) + len(body) + 32
++            if total > MAX_BUNDLE - 2048 or len(sources) == MAX_TEMPLATES:
++                raise QmrError("template bundle limit exceeded")
++            sources[key] = body
++    if main not in sources:
++        raise QmrError("template is absent, a symlink, or outside the staged root")
++    records = [b"QMRB1\n", args.codec.encode(), b"\n",
++               str(args.max_output).encode(), b"\n", main, b"\n"]
++    for key, body in sorted(sources.items()):
++        records.extend((key, b"\n", str(len(body)).encode(), b"\n", body, b"\n"))
++    return b"".join(records), sources
++
++
++def pairs_object(pairs):
++    result = {}
++    for key, value in pairs:
++        if key in result:
++            raise QmrError("duplicate key in --data JSON")
++        result[key] = value
++    return result
++
++
++def nonfinite(_):
++    raise QmrError("nonfinite number in --data JSON")
++
++
++# Emit one source line; user input never becomes executable Lua syntax.
++def quote(value):
++    return '"' + "".join(chr(b) if 32 <= b < 127 and b not in (34, 92)
++                         else "\\%03d" % b for b in value.encode("utf-8")) + '"'
++
++
++def literal(value, depth=0, remaining=None):
++    if remaining is None:
++        remaining = [16384]
++    remaining[0] -= 1
++    if depth > 32 or remaining[0] < 0:
++        raise QmrError("context depth or value limit exceeded")
++    if value is None:
++        return "nil"
++    if isinstance(value, bool):
++        return "true" if value else "false"
++    if isinstance(value, str):
++        return quote(value)
++    if isinstance(value, int):
++        if not -(2 ** 63) <= value < 2 ** 63:
++            raise QmrError("integer outside the signed 64-bit range")
++        # No positive signed literal can represent the magnitude of INT64_MIN.
++        return "(-9223372036854775807-1)" if value == -(2 ** 63) else str(value)
++    if isinstance(value, float):
++        if not math.isfinite(value):
++            raise QmrError("nonfinite number in --data JSON")
++        return repr(value)
++    if isinstance(value, list):
++        values = (f"[{i}]={literal(x, depth + 1, remaining)}"
++                  for i, x in enumerate(value, 1))
++    else:
++        values = (f"[{quote(k)}]={literal(x, depth + 1, remaining)}"
++                  for k, x in value.items())
++    return "{" + ",".join(values) + "}"
++
++
++def context(args):
++    data = {}
++    if args.data:
++        raw = read_limited(os.open(args.data, os.O_RDONLY | os.O_NONBLOCK), MAX_DATA)
++        data = json.loads(raw.decode("utf-8"), object_pairs_hook=pairs_object,
++                          parse_constant=nonfinite)
++        if not isinstance(data, dict):
++            raise QmrError("--data JSON root must be an object")
++    for item in args.define:
++        key, sep, value = item.partition("=")
++        if not sep or not key:
++            raise QmrError("--define requires KEY=VALUE")
++        data[key] = value
++    line = ("-- QMR generated source\ndata = " + literal(data) + "\n").encode("ascii")
++    if len(line) > MAX_DATA * 4:
++        raise QmrError("serialized data exceeds the context limit")
++    return line
++
++
++def find_tool(name):
++    result = shutil.which(os.fspath(name))
++    if result is None:
++        raise QmrError(f"missing executable: {name}")
++    return absolute(result)
++
++
++def child(argv, cwd, out_limit, name):
++    """Bound both output streams and the wall time; do not invoke a shell."""
++    env = os.environ.copy()
++    for key in ("MARBLE_VENV", "TILLY_ALLOW_NATIVE_KERNELS", "TILLY_KERNEL_PATH"):
++        env.pop(key, None)
++    deadline = time.monotonic() + 20
++    buffers = [bytearray(), bytearray()]
++    with subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL,
++                          stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
++        try:
++            with selectors.DefaultSelector() as sel:
++                sel.register(proc.stdout, selectors.EVENT_READ, 0)
++                sel.register(proc.stderr, selectors.EVENT_READ, 1)
++                while sel.get_map():
++                    duration = deadline - time.monotonic()
++                    if duration <= 0 or not (ready := sel.select(duration)):
++                        raise QmrError(f"{name} timed out")
++                    for key, _ in ready:
++                        chunk = os.read(key.fd, 65536)
++                        if not chunk:
++                            sel.unregister(key.fd)
++                            continue
++                        b = buffers[key.data]
++                        if len(b) + len(chunk) > (out_limit if key.data == 0 else 65536):
++                            raise QmrError(f"{name} exceeded its output limit")
++                        b.extend(chunk)
++            code = proc.wait(timeout=max(0.001, deadline - time.monotonic()))
++        except BaseException:
++            proc.kill()
++            raise
++    return code, bytes(buffers[0]), buffers[1].decode("utf-8", "replace").strip()
++
++
++def compiled(packet, staged):
++    magic, sep, rest = packet.partition(b"\n")
++    length, sep2, rest = rest.partition(b"\n")
++    if magic != b"QMRP1" or not sep or not sep2 or not re.fullmatch(rb"[0-9]{1,8}", length):
++        raise QmrError("invalid compiler response")
++    n = int(length)
++    if not 0 < n <= MAX_CODE or len(rest) <= n or rest[n:n+1] != b"\n":
++        raise QmrError("invalid generated Lua length")
++    positions = {}
++    for record in rest[n+1:].split(b"\n"):
++        if not record:
++            continue
++        try:
++            generated, name, line, col = record.split(b"\t")
++            if name not in staged:
++                raise ValueError
++            numbers = tuple(int(v) for v in (generated, line, col))
++            if not all(v > 0 for v in numbers) or numbers[0] in positions:
++                raise ValueError
++            positions[numbers[0]] = (name.decode("utf-8"), numbers[1], numbers[2])
++        except ValueError as exc:
++            raise QmrError("invalid compiler source map") from exc
++    return rest[:n], positions
++
++
++def diagnostic(stderr, positions):
++    match = re.fullmatch(r"qmr-mune: ([^:\n]+):(\d+):(\d+): (.*)", stderr, re.S)
++    if not match:
++        return stderr or "Mune runner failed"
++    phase, generated, _, msg = match.groups()
++    # Host prepends a fixed comment and exactly one data line. Do not assign
++    # errors in that prelude to unrelated template source.
++    pos = positions.get(int(generated) - 2)
++    if pos:
++        path, line, column = pos
++        return f"{path}:{line}:{column}: QMR_{phase.upper()}: {msg}"
++    return stderr
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument("template", type=Path)
++    parser.add_argument("--root", type=Path)
++    parser.add_argument("--data", type=Path)
++    parser.add_argument("--define", action="append", default=[], metavar="KEY=VALUE")
++    parser.add_argument("--codec", choices=("html", "xml", "json", "plain"), default="html")
++    parser.add_argument("--no-escape", action="store_const", const="plain", dest="codec")
++    parser.add_argument("--check", action="store_true", help="render without displaying output")
++    parser.add_argument("--max-output", type=int, default=MAX_OUTPUT, metavar="BYTES")
++    parser.add_argument("--tilly", default=os.environ.get("QMR_TILLY", "tilly"))
++    parser.add_argument("--mune-runner", default=os.environ.get(
++        "QMR_MUNE_RUNNER", PACKAGE / "runtime" / "build" / "qmr-mune-runner"
++    ))
++    args = parser.parse_args()
++    if not 1 <= args.max_output <= MAX_OUTPUT:
++        parser.error(f"--max-output must be 1..{MAX_OUTPUT}")
++    try:
++        tilly = find_tool(args.tilly)
++        runner = find_tool(args.mune_runner)
++        data = context(args)
++        packet, staged = bundle(args)
++        with tempfile.TemporaryDirectory(prefix="qmr-tilly-") as work:
++            folder = Path(work)
++            request, source = folder / "bundle.qmrb", folder / "compiled.lua"
++            request.write_bytes(packet)
++            code, out, err = child([tilly, "marble", "run", "compile", request],
++                                   PACKAGE / "core", 3 * MAX_CODE, "Tilly compiler")
++            if code:
++                raise QmrError(err or "Tilly compiler failed")
++            lua, positions = compiled(out, staged)
++            if len(data) + len(lua) > MAX_CODE:
++                raise QmrError("generated Lua plus data exceeds the source limit")
++            source.write_bytes(data + lua)
++            code, output, err = child([runner, source], folder, args.max_output, "Mune runner")
++            if code:
++                raise QmrError(diagnostic(err, positions))
++        sys.stdout.buffer.write(b"OK\n" if args.check else output)
++        return 0
++    except (QmrError, OSError, ValueError, RecursionError, subprocess.TimeoutExpired) as exc:
++        print(f"qmr: {exc}", file=sys.stderr)
++        return 1
++
++
++if __name__ == "__main__":
++    sys.exit(main())
+diff --git a/moonstone/qmr/tilly/runtime/Makefile b/moonstone/qmr/tilly/runtime/Makefile
+new file mode 100644
+index 0000000..278bcf6
+--- /dev/null
++++ b/moonstone/qmr/tilly/runtime/Makefile
+@@ -0,0 +1,22 @@
++CC = cc
++CFLAGS = -O2
++CPPFLAGS =
++BUILD_DIR = build
++MILLSTONE_KERNELS = ../../../../millstone/kernels
++LDLIBS = -lm -pthread -ldl
++RUNNER = $(BUILD_DIR)/qmr-mune-runner
++
++.PHONY: all check clean
++all: $(RUNNER)
++
++$(RUNNER): mune_runner.c $(MILLSTONE_KERNELS)/mulib-mune.h
++	mkdir -p "$(BUILD_DIR)"
++	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -I"$(MILLSTONE_KERNELS)" -MMD -MP -MF "$(BUILD_DIR)/mune_runner.d" -o "$@" mune_runner.c $(LDFLAGS) $(LDLIBS)
++
++-include $(BUILD_DIR)/mune_runner.d
++
++check: $(RUNNER)
++	sh test_runner.sh "$(RUNNER)"
++
++clean:
++	rm -f "$(RUNNER)" "$(BUILD_DIR)/mune_runner.d"
+diff --git a/moonstone/qmr/tilly/runtime/mune_runner.c b/moonstone/qmr/tilly/runtime/mune_runner.c
+new file mode 100644
+index 0000000..564cd21
+--- /dev/null
++++ b/moonstone/qmr/tilly/runtime/mune_runner.c
+@@ -0,0 +1,566 @@
++/*
++ * Byte-oriented host for Lua emitted by the Tilly QMR frontend.
++ * No normal Mune standard libraries, package loading, I/O or native JIT.
++ */
++#define MULIB_IMPL_MUNE
++#define MULIB_IMPL_DYNLOAD
++#define MULIB_IMPL_MIR
++#define MULIB_IMPL_VMWEAVE
++#define MULIB_IMPL_EGRAPH
++#define MULIB_IMPL_REWRITE
++#define MULIB_IMPL_DYNCALL
++#define MULIB_IMPL_JIT
++#define MULIB_IMPL_PARSEC
++#define MULIB_IMPL_PARSER
++#define MULIB_IMPL_PEG
++#define MULIB_IMPL_AST
++#define MULIB_IMPL_STRBUF
++#define MULIB_IMPL_GLOB
++#include "mulib-mune.h"
++
++#include <inttypes.h>
++#include <limits.h>
++#include <math.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++enum { max_source = 1024 * 1024, max_output = 1024 * 1024, max_items = 4096 };
++/* The real Mune formats diagnostics with the first source line. Supply a
++ * synthetic first line so it never previews the data prelude. */
++static const char source_prefix[] = "-- QMR generated source\n";
++#define SOURCE_PREFIX_SIZE (sizeof source_prefix - 1u)
++
++typedef struct host {
++    char message[200];
++    size_t work_left;
++} host;
++typedef mulib_mune_state_t vm;
++typedef mulib_mune_value_t value;
++typedef mulib_mune_result_t result;
++typedef mulib_mune_status_t status;
++
++static status push(result *out, value v)
++{
++    return mulib_mune_result_push(out, v) ? MULIB_MUNE_OK : MULIB_MUNE_MEMORY;
++}
++
++static status push_string(vm *s, result *out, const char *p, size_t n)
++{
++    value v;
++    status rc = mulib_mune_make_string(s, p, n, &v);
++    return rc == MULIB_MUNE_OK ? push(out, v) : rc;
++}
++
++static status charge(void *u, size_t n)
++{
++    host *h = u;
++    if (n > h->work_left) {
++        snprintf(h->message, sizeof h->message, "QMR host operation budget exhausted");
++        return MULIB_MUNE_LIMIT;
++    }
++    h->work_left -= n;
++    return MULIB_MUNE_OK;
++}
++
++static const char *scalar(value v, char buf[64], size_t *n)
++{
++    const char *text;
++    int len;
++    switch (v.type) {
++    case MULIB_MUNE_STRING: return mulib_mune_value_string(v, n);
++    case MULIB_MUNE_INTEGER:
++        len = snprintf(buf, 64, "%" PRId64, v.as.integer);
++        if (len < 0 || len >= 64) return NULL;
++        *n = (size_t)len;
++        return buf;
++    case MULIB_MUNE_NUMBER:
++        if (!isfinite(v.as.number)) return NULL;
++        len = snprintf(buf, 64, "%.17g", v.as.number);
++        if (len < 0 || len >= 64) return NULL;
++        *n = (size_t)len;
++        return buf;
++    case MULIB_MUNE_NIL: text = "nil"; break;
++    case MULIB_MUNE_BOOLEAN: text = v.as.boolean ? "true" : "false"; break;
++    default: return NULL;
++    }
++    *n = strlen(text);
++    return text;
++}
++
++static status base_tostring(vm *s, const value *in, size_t n, result *out, void *u)
++{
++    char buf[64];
++    size_t len;
++    const char *p = n == 1 ? scalar(in[0], buf, &len) : NULL;
++    status rc;
++    if (!p) return MULIB_MUNE_INVALID;
++    if (in[0].type == MULIB_MUNE_STRING) return push(out, in[0]);
++    rc = charge(u, len + 1);
++    return rc == MULIB_MUNE_OK ? push_string(s, out, p, len) : rc;
++}
++
++static status base_type(vm *s, const value *in, size_t n, result *out, void *u)
++{
++    const char *name;
++    (void)u;
++    if (n != 1) return MULIB_MUNE_INVALID;
++    switch (in[0].type) {
++    case MULIB_MUNE_NIL: name = "nil"; break;
++    case MULIB_MUNE_BOOLEAN: name = "boolean"; break;
++    case MULIB_MUNE_INTEGER:
++    case MULIB_MUNE_NUMBER: name = "number"; break;
++    case MULIB_MUNE_STRING: name = "string"; break;
++    case MULIB_MUNE_TABLE: name = "table"; break;
++    case MULIB_MUNE_FUNCTION: name = "function"; break;
++    case MULIB_MUNE_USERDATA: name = "userdata"; break;
++    case MULIB_MUNE_THREAD: name = "thread"; break;
++    default: return MULIB_MUNE_INVALID;
++    }
++    return push_string(s, out, name, strlen(name));
++}
++
++static status base_error(vm *s, const value *in, size_t n, result *out, void *u)
++{
++    host *h = u;
++    char buf[64];
++    size_t len = 0, i;
++    const char *text = n ? scalar(in[0], buf, &len) : NULL;
++    (void)s;
++    (void)out;
++    if (!text) {
++        snprintf(h->message, sizeof h->message, "QMR template error");
++    } else {
++        for (i = 0; i < len && i < sizeof h->message - 1; ++i) {
++            unsigned char c = (unsigned char)text[i];
++            h->message[i] = c >= 32 && c != 127 ? (char)c : ' ';
++        }
++        h->message[i] = '\0';
++    }
++    return MULIB_MUNE_RUNTIME;
++}
++
++static status base_assert(vm *s, const value *in, size_t n, result *out, void *u)
++{
++    size_t i;
++    if (!n || in[0].type == MULIB_MUNE_NIL ||
++        (in[0].type == MULIB_MUNE_BOOLEAN && !in[0].as.boolean)) {
++        value fallback;
++        status rc;
++        if (n > 1) return base_error(s, in + 1, n - 1, out, u);
++        rc = mulib_mune_make_string(s, "assertion failed", sizeof("assertion failed") - 1,
++                                    &fallback);
++        return rc == MULIB_MUNE_OK ? base_error(s, &fallback, 1, out, u) : rc;
++    }
++    for (i = 0; i < n; ++i)
++        if (push(out, in[i]) != MULIB_MUNE_OK) return MULIB_MUNE_MEMORY;
++    return MULIB_MUNE_OK;
++}
++
++static status base_tonumber(vm *s, const value *in, size_t n, result *out, void *u)
++{
++    char buf[129], *end;
++    const char *p;
++    size_t len;
++    double d;
++    long long i;
++    (void)s;
++    (void)u;
++    if (n != 1) return MULIB_MUNE_INVALID; /* one-argument subset */
++    if (in[0].type == MULIB_MUNE_INTEGER || in[0].type == MULIB_MUNE_NUMBER)
++        return push(out, in[0]);
++    p = mulib_mune_value_string(in[0], &len);
++    if (!p || !len || len >= sizeof buf || memchr(p, 0, len))
++        return push(out, mulib_mune_nil());
++    memcpy(buf, p, len);
++    buf[len] = '\0';
++    errno = 0;
++    i = strtoll(buf, &end, 10);
++    if (!errno && end == buf + len && i >= INT64_MIN && i <= INT64_MAX)
++        return push(out, mulib_mune_integer((int64_t)i));
++    errno = 0;
++    d = strtod(buf, &end);
++    if (errno || end != buf + len || !isfinite(d))
++        return push(out, mulib_mune_nil());
++    return push(out, mulib_mune_number(d));
++}
++
++/* Lua-style relative string index, normalized without signed overflow. */
++static int64_t index_for(int64_t index, size_t len)
++{
++    return index < 0 ? (int64_t)len + index + 1 : index;
++}
++
++static status string_sub(vm *s, const value *in, size_t n, result *out, void *u)
++{
++    const char *p;
++    size_t len, count;
++    int64_t from, to;
++    status rc;
++    if ((n != 2 && n != 3) || in[1].type != MULIB_MUNE_INTEGER ||
++        (n == 3 && in[2].type != MULIB_MUNE_INTEGER))
++        return MULIB_MUNE_INVALID;
++    p = mulib_mune_value_string(in[0], &len);
++    if (!p || len > INT64_MAX) return MULIB_MUNE_INVALID;
++    from = index_for(in[1].as.integer, len);
++    to = n == 3 ? index_for(in[2].as.integer, len) : (int64_t)len;
++    if (from < 1) from = 1;
++    if (to > (int64_t)len) to = (int64_t)len;
++    if (from > to) return push_string(s, out, "", 0);
++    count = (size_t)(to - from + 1);
++    rc = charge(u, count + 1);
++    return rc == MULIB_MUNE_OK ? push_string(s, out, p + (size_t)(from - 1), count) : rc;
++}
++
++static status string_byte(vm *s, const value *in, size_t n, result *out, void *u)
++{
++    const char *p;
++    size_t len, i;
++    int64_t from, to;
++    (void)s;
++    if (n < 1 || n > 3 || (n > 1 && in[1].type != MULIB_MUNE_INTEGER) ||
++        (n == 3 && in[2].type != MULIB_MUNE_INTEGER))
++        return MULIB_MUNE_INVALID;
++    p = mulib_mune_value_string(in[0], &len);
++    if (!p || len > INT64_MAX) return MULIB_MUNE_INVALID;
++    from = n > 1 ? index_for(in[1].as.integer, len) : 1;
++    to = n == 3 ? index_for(in[2].as.integer, len) : from;
++    if (from < 1) from = 1;
++    if (to > (int64_t)len) to = (int64_t)len;
++    if (from > to) return MULIB_MUNE_OK; /* empty result list */
++    if (to - from >= max_items || charge(u, (size_t)(to - from + 1)) != MULIB_MUNE_OK)
++        return MULIB_MUNE_LIMIT;
++    for (i = (size_t)(from - 1); i < (size_t)to; ++i)
++        if (push(out, mulib_mune_integer((unsigned char)p[i])) != MULIB_MUNE_OK)
++            return MULIB_MUNE_MEMORY;
++    return MULIB_MUNE_OK;
++}
++
++static status string_char(vm *s, const value *in, size_t n, result *out, void *u)
++{
++    char buf[max_items];
++    size_t i;
++    status rc;
++    if (n > sizeof buf) return MULIB_MUNE_LIMIT;
++    rc = charge(u, n + 1);
++    if (rc != MULIB_MUNE_OK) return rc;
++    for (i = 0; i < n; ++i) {
++        if (in[i].type != MULIB_MUNE_INTEGER || in[i].as.integer < 0 ||
++            in[i].as.integer > UCHAR_MAX) return MULIB_MUNE_INVALID;
++        buf[i] = (char)(unsigned char)in[i].as.integer;
++    }
++    return push_string(s, out, buf, n);
++}
++
++static status table_concat(vm *s, const value *in, size_t n, result *out, void *u)
++{
++    char *buf = NULL;
++    const char *sep = "";
++    size_t cap = 0, used = 0, seplen = 0;
++    int64_t i;
++    status rc = MULIB_MUNE_INVALID;
++    if ((n != 1 && n != 2) || in[0].type != MULIB_MUNE_TABLE)
++        return rc;
++    if (n == 2 && !(sep = mulib_mune_value_string(in[1], &seplen))) return rc;
++    for (i = 1; i <= 100000; ++i) {
++        char scratch[64];
++        const char *p;
++        size_t len, sepbytes, next_size;
++        value item;
++        rc = charge(u, 1);
++        if (rc != MULIB_MUNE_OK) goto done;
++        rc = mulib_mune_raw_get(s, in[0], mulib_mune_integer(i), &item);
++        if (rc != MULIB_MUNE_OK) goto done;
++        if (item.type == MULIB_MUNE_NIL) {
++            rc = push_string(s, out, buf ? buf : "", used);
++            goto done;
++        }
++        p = scalar(item, scratch, &len);
++        if (!p || (item.type != MULIB_MUNE_STRING && item.type != MULIB_MUNE_INTEGER &&
++                   item.type != MULIB_MUNE_NUMBER)) {
++            rc = MULIB_MUNE_INVALID;
++            goto done;
++        }
++        sepbytes = i == 1 ? 0 : seplen;
++        if (sepbytes > max_output - used || len > max_output - used - sepbytes) {
++            rc = MULIB_MUNE_LIMIT;
++            goto done;
++        }
++        next_size = used + sepbytes + len;
++        /* Charge scanned bytes, even if they don't appear in final output. */
++        rc = charge(u, sepbytes + len);
++        if (rc != MULIB_MUNE_OK) goto done;
++        if (next_size > cap) {
++            char *new_buf;
++            cap = cap ? cap : 64;
++            while (cap < next_size) cap *= 2;
++            new_buf = realloc(buf, cap);
++            if (!new_buf) {
++                rc = MULIB_MUNE_MEMORY;
++                goto done;
++            }
++            buf = new_buf;
++        }
++        if (sepbytes) memcpy(buf + used, sep, sepbytes);
++        if (len) memcpy(buf + used + sepbytes, p, len);
++        used = next_size;
++    }
++    rc = MULIB_MUNE_LIMIT;
++done:
++    free(buf);
++    return rc;
++}
++
++static status ipairs_iter(vm *s, const value *in, size_t n, result *out, void *u)
++{
++    value key, v;
++    status rc;
++    if (n != 2 || in[0].type != MULIB_MUNE_TABLE || in[1].type != MULIB_MUNE_INTEGER ||
++        in[1].as.integer < 0 || in[1].as.integer == INT64_MAX)
++        return MULIB_MUNE_INVALID;
++    rc = charge(u, 1);
++    if (rc != MULIB_MUNE_OK) return rc;
++    key = mulib_mune_integer(in[1].as.integer + 1);
++    rc = mulib_mune_raw_get(s, in[0], key, &v);
++    if (rc != MULIB_MUNE_OK) return rc;
++    if (v.type == MULIB_MUNE_NIL) return push(out, v);
++    rc = push(out, key);
++    return rc == MULIB_MUNE_OK ? push(out, v) : rc;
++}
++
++static int key_equal(value a, value b)
++{
++    if (a.type != b.type) {
++        if (a.type == MULIB_MUNE_NUMBER && b.type == MULIB_MUNE_INTEGER) {
++            value t = a;
++            a = b;
++            b = t;
++        }
++        if (a.type == MULIB_MUNE_INTEGER && b.type == MULIB_MUNE_NUMBER &&
++            b.as.number >= -0x1p63 && b.as.number < 0x1p63) {
++            int64_t i = (int64_t)b.as.number;
++            return (double)i == b.as.number && i == a.as.integer;
++        }
++        return 0;
++    }
++    switch (a.type) {
++    case MULIB_MUNE_NIL: return 1;
++    case MULIB_MUNE_BOOLEAN: return a.as.boolean == b.as.boolean;
++    case MULIB_MUNE_INTEGER: return a.as.integer == b.as.integer;
++    case MULIB_MUNE_NUMBER: return a.as.number == b.as.number;
++    case MULIB_MUNE_STRING: {
++        size_t an, bn;
++        const char *ap = mulib_mune_value_string(a, &an);
++        const char *bp = mulib_mune_value_string(b, &bn);
++        return ap && bp && an == bn && (!an || !memcmp(ap, bp, an));
++    }
++    default: return a.as.object == b.as.object;
++    }
++}
++
++static status base_next(vm *s, const value *in, size_t n, result *out, void *u)
++{
++    size_t cursor = 0, prev = 0;
++    value search, key, v;
++    int seen, rc;
++    if (n < 1 || n > 2 || in[0].type != MULIB_MUNE_TABLE) return MULIB_MUNE_INVALID;
++    search = n == 2 ? in[1] : mulib_mune_nil();
++    seen = search.type == MULIB_MUNE_NIL;
++    while ((rc = mulib_mune_table_next(s, in[0], &cursor, &key, &v)) > 0) {
++        size_t cost = cursor - prev;
++        if (search.type == MULIB_MUNE_STRING && key.type == MULIB_MUNE_STRING) {
++            size_t len;
++            (void)mulib_mune_value_string(key, &len);
++            cost += len;
++        }
++        if (charge(u, cost) != MULIB_MUNE_OK) return MULIB_MUNE_LIMIT;
++        prev = cursor;
++        if (seen) {
++            status st = push(out, key);
++            return st == MULIB_MUNE_OK ? push(out, v) : st;
++        }
++        if (key_equal(key, search)) seen = 1;
++    }
++    if (charge(u, cursor - prev) != MULIB_MUNE_OK) return MULIB_MUNE_LIMIT;
++    return rc == 0 && seen ? push(out, mulib_mune_nil()) : MULIB_MUNE_INVALID;
++}
++
++static status make_iter(vm *s, const value *in, size_t n, result *out,
++                        void *u, mulib_mune_native_fn iterator, value first)
++{
++    value f;
++    status rc;
++    if (n != 1 || in[0].type != MULIB_MUNE_TABLE) return MULIB_MUNE_INVALID;
++    rc = mulib_mune_make_function(s, iterator, u, &f);
++    if (rc == MULIB_MUNE_OK) rc = push(out, f);
++    if (rc == MULIB_MUNE_OK) rc = push(out, in[0]);
++    if (rc == MULIB_MUNE_OK) rc = push(out, first);
++    return rc;
++}
++
++static status base_ipairs(vm *s, const value *in, size_t n, result *out, void *u)
++{
++    return make_iter(s, in, n, out, u, ipairs_iter, mulib_mune_integer(0));
++}
++
++static status base_pairs(vm *s, const value *in, size_t n, result *out, void *u)
++{
++    return make_iter(s, in, n, out, u, base_next, mulib_mune_nil());
++}
++
++typedef struct binding {
++    const char *name;
++    mulib_mune_native_fn call;
++} binding;
++
++static status install_library(vm *s, const char *name, const binding *bindings,
++                              size_t count, host *ctx)
++{
++    value t;
++    size_t i;
++    status rc = mulib_mune_make_table(s, &t);
++    /* Pin the table before allocating and installing its fields. */
++    if (rc == MULIB_MUNE_OK) rc = mulib_mune_set_global(s, name, t);
++    for (i = 0; rc == MULIB_MUNE_OK && i < count; ++i) {
++        value f;
++        rc = mulib_mune_make_function(s, bindings[i].call, ctx, &f);
++        if (rc == MULIB_MUNE_OK) rc = mulib_mune_set_field(s, t, bindings[i].name, f);
++    }
++    return rc;
++}
++
++static status install(vm *s, host *ctx)
++{
++    static const binding base[] = {
++        { "type", base_type }, { "tostring", base_tostring },
++        { "tonumber", base_tonumber }, { "error", base_error },
++        { "assert", base_assert }, { "next", base_next },
++        { "pairs", base_pairs }, { "ipairs", base_ipairs },
++    };
++    static const binding strings[] = {
++        { "sub", string_sub }, { "byte", string_byte }, { "char", string_char },
++    };
++    static const binding tables[] = { { "concat", table_concat } };
++    size_t i;
++    status rc = MULIB_MUNE_OK;
++    for (i = 0; rc == MULIB_MUNE_OK && i < sizeof base / sizeof *base; ++i)
++        rc = mulib_mune_bind(s, base[i].name, base[i].call, ctx);
++    if (rc == MULIB_MUNE_OK)
++        rc = install_library(s, "string", strings, sizeof strings / sizeof *strings, ctx);
++    if (rc == MULIB_MUNE_OK)
++        rc = install_library(s, "table", tables, sizeof tables / sizeof *tables, ctx);
++    return rc;
++}
++
++static int read_source(const char *name, char **bytes, size_t *len)
++{
++    FILE *f = fopen(name, "rb");
++    int ok;
++    if (!f) {
++        fprintf(stderr, "qmr-mune: cannot open generated source\n");
++        return 0;
++    }
++    *bytes = malloc(SOURCE_PREFIX_SIZE + max_source + 1u);
++    if (!*bytes) {
++        fclose(f);
++        fprintf(stderr, "qmr-mune: cannot allocate source buffer\n");
++        return 0;
++    }
++    memcpy(*bytes, source_prefix, SOURCE_PREFIX_SIZE);
++    *len = fread(*bytes + SOURCE_PREFIX_SIZE, 1, max_source + 1u, f);
++    ok = !ferror(f);
++    if (fclose(f) != 0) ok = 0;
++    if (!ok) {
++        fprintf(stderr, "qmr-mune: could not read generated source\n");
++        return 0;
++    }
++    if (*len > max_source) {
++        fprintf(stderr, "qmr-mune: generated source exceeds %d bytes\n", max_source);
++        return 0;
++    }
++    return 1;
++}
++
++static void diagnostic(const char *phase, const char *source, size_t n,
++                       mulib_mune_error_t err, const char *override)
++{
++    const char prefix[] = "[string \"-- QMR generated source...\"]:";
++    const char *detail = err.message ? err.message : "Mune error";
++    size_t i, line = 1, col = 1;
++    size_t offset = err.offset > SOURCE_PREFIX_SIZE ? err.offset - SOURCE_PREFIX_SIZE : 0;
++    for (i = 0; i < offset && i < n; ++i) {
++        if (source[SOURCE_PREFIX_SIZE + i] == '\n') {
++            ++line;
++            col = 1;
++        } else {
++            ++col;
++        }
++    }
++    if (!strncmp(detail, prefix, sizeof prefix - 1)) {
++        const char *p = detail + sizeof prefix - 1;
++        while (*p >= '0' && *p <= '9') ++p;
++        if (p[0] == ':' && p[1] == ' ') detail = p + 2;
++    }
++    fprintf(stderr, "qmr-mune: %s:%zu:%zu: %s\n", phase, line, col,
++            *override ? override : detail);
++}
++
++int main(int argc, char **argv)
++{
++    const mulib_mune_parse_options_t frontend = {
++        .source_bytes = max_source + SOURCE_PREFIX_SIZE, .tokens = 100000u, .nodes = 100000u,
++        .symbols = 100000u, .steps = 8000000u,
++    };
++    const mulib_mune_runtime_options_t runtime = {
++        .memory_bytes = 16u * 1024u * 1024u, .steps = 4000000u, .call_depth = 160u,
++        .results = max_items,
++    };
++    char *source = NULL;
++    size_t len = 0, out_len;
++    const char *output;
++    mulib_mune_chunk_t *chunk = NULL;
++    mulib_mune_error_t err = {0};
++    vm *s = NULL;
++    result *out = NULL;
++    host ctx = { .work_left = 16u * 1024u * 1024u };
++    int rc = 1;
++    if (argc != 2) {
++        fprintf(stderr, "usage: qmr-mune-runner GENERATED_LUA\n");
++        return 2;
++    }
++    if (!read_source(argv[1], &source, &len)) goto done;
++    chunk = mulib_mune_parse(source, len + SOURCE_PREFIX_SIZE, &frontend, &err);
++    if (!chunk) {
++        diagnostic("parse", source, len, err, "");
++        goto done;
++    }
++    s = mulib_mune_state_create_bare(&runtime);
++    if (!s || install(s, &ctx) != MULIB_MUNE_OK) {
++        fprintf(stderr, "qmr-mune: cannot initialize bare Mune\n");
++        goto done;
++    }
++    if (mulib_mune_run(s, chunk, &out, &err) != MULIB_MUNE_OK) {
++        diagnostic("runtime", source, len, err, ctx.message);
++        goto done;
++    }
++    if (mulib_mune_result_count(out) != 1 ||
++        !(output = mulib_mune_value_string(mulib_mune_result_get(out, 0), &out_len))) {
++        fprintf(stderr, "qmr-mune: expected exactly one rendered string\n");
++        goto done;
++    }
++    if (out_len > max_output) {
++        fprintf(stderr, "qmr-mune: rendered output exceeds %d bytes\n", max_output);
++        goto done;
++    }
++    if (fwrite(output, 1, out_len, stdout) != out_len || fflush(stdout) != 0) {
++        fprintf(stderr, "qmr-mune: could not write rendered bytes\n");
++        goto done;
++    }
++    rc = 0;
++done:
++    mulib_mune_result_destroy(out);
++    mulib_mune_state_destroy(s);
++    mulib_mune_chunk_destroy(chunk);
++    free(source);
++    return rc;
++}
+diff --git a/moonstone/qmr/tilly/runtime/test_runner.sh b/moonstone/qmr/tilly/runtime/test_runner.sh
+new file mode 100755
+index 0000000..3492bca
+--- /dev/null
++++ b/moonstone/qmr/tilly/runtime/test_runner.sh
+@@ -0,0 +1,69 @@
++#!/bin/sh
++set -eu
++runner=$1
++tmp=$(mktemp -d)
++trap 'rm -rf "$tmp"' EXIT HUP INT TERM
++cat >"$tmp/main.lua" <<'LUA'
++assert(type(2) == "number")
++assert(tonumber("41") == 41)
++assert(io == nil and os == nil and debug == nil and package == nil)
++assert(load == nil and loadfile == nil and dofile == nil and require == nil)
++local pieces = {}
++for i, v in ipairs({40, 2}) do
++    pieces[i] = tostring(v)
++end
++local keys = 0
++for k, v in pairs({first = 1, second = 2}) do
++    if type(k) == "string" then keys = keys + v end
++end
++assert(keys == 3)
++local a, b = string.byte("ab", 1, 2)
++return table.concat(pieces, "+") .. ":" .. string.sub("test", 2, -2) .. string.char(a, b, 0)
++LUA
++printf '40+2:esab\000' >"$tmp/expected"
++"$runner" "$tmp/main.lua" >"$tmp/actual"
++cmp "$tmp/expected" "$tmp/actual"
++
++printf 'local x = 1\nreturn +\n' >"$tmp/bad.lua"
++if "$runner" "$tmp/bad.lua" >"$tmp/actual" 2>"$tmp/error"; then
++    echo 'invalid input unexpectedly parsed' >&2
++    exit 1
++fi
++test ! -s "$tmp/actual"
++grep -Eq '^qmr-mune: parse:2:[0-9]+:' "$tmp/error"
++
++printf 'local x = 1\nerror("QMR custom failure")\n' >"$tmp/bad.lua"
++if "$runner" "$tmp/bad.lua" >"$tmp/actual" 2>"$tmp/error"; then
++    echo 'error unexpectedly returned output' >&2
++    exit 1
++fi
++test ! -s "$tmp/actual"
++grep -Eq '^qmr-mune: runtime:[0-9]+:[0-9]+: QMR custom failure$' "$tmp/error"
++
++printf 'return 42\n' >"$tmp/bad.lua"
++if "$runner" "$tmp/bad.lua" >"$tmp/actual" 2>"$tmp/error"; then
++    echo 'numeric result unexpectedly accepted' >&2
++    exit 1
++fi
++test ! -s "$tmp/actual"
++grep -q 'expected exactly one rendered string' "$tmp/error"
++
++printf 'while true do end\n' >"$tmp/bad.lua"
++if "$runner" "$tmp/bad.lua" >"$tmp/actual" 2>"$tmp/error"; then
++    echo 'infinite loop unexpectedly returned output' >&2
++    exit 1
++fi
++test ! -s "$tmp/actual"
++grep -Eq '^qmr-mune: runtime:[0-9]+:[0-9]+: .*limit' "$tmp/error"
++
++printf 'local private = "PRIVATE-NOT-FOR-STDERR"\nreturn 1 + {}\n' >"$tmp/bad.lua"
++if "$runner" "$tmp/bad.lua" >"$tmp/actual" 2>"$tmp/error"; then
++    echo 'invalid arithmetic unexpectedly succeeded' >&2
++    exit 1
++fi
++test ! -s "$tmp/actual"
++grep -Eq '^qmr-mune: runtime:2:[0-9]+: invalid operands' "$tmp/error"
++if grep -q 'PRIVATE-NOT-FOR-STDERR' "$tmp/error"; then
++    echo 'runtime diagnostic exposed the first source line' >&2
++    exit 1
++fi
+diff --git a/moonstone/qmr/tilly/tests/integration.py b/moonstone/qmr/tilly/tests/integration.py
+new file mode 100644
+index 0000000..a657c37
+--- /dev/null
++++ b/moonstone/qmr/tilly/tests/integration.py
+@@ -0,0 +1,82 @@
++"""End-to-end tests for the Tilly CLI and real Mune runner."""
++import json
++from pathlib import Path
++import subprocess
++import sys
++import tempfile
++
++PKG = Path(__file__).resolve().parents[1]
++CLI = PKG / "qmr"
++EXAMPLES = PKG.parent / "examples"
++NATIVE = Path(sys.argv[1]).resolve() if len(sys.argv) > 1 else None
++
++
++def cli(*args):
++    return subprocess.run([sys.executable, CLI, *args], check=False,
++                          stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=30)
++
++
++def ok(expected, *args):
++    p = cli(*args)
++    assert p.returncode == 0, (args, p.stderr)
++    assert p.stdout == expected, (args, p.stdout, expected)
++    assert not p.stderr, (args, p.stderr)
++    if NATIVE:
++        n = subprocess.run([NATIVE, *args], check=True,
++                           stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=15)
++        assert n.stdout == p.stdout, (args, n.stdout, p.stdout)
++
++
++def fails(needle, *args):
++    p = cli(*args)
++    assert p.returncode != 0 and not p.stdout and needle in p.stderr, (args, p)
++    return p.stderr
++
++
++ok(b"Hello, Zo\xc3\xab &amp; Ada!\n", EXAMPLES / "greeting.qmr", "--define", "name=Zoë & Ada")
++ok(b'Hello, "Grace Hopper"!\n', EXAMPLES / "greeting.qmr",
++   "--codec", "json", "--data", EXAMPLES / "data.json")
++ok(b"OK\n", EXAMPLES / "layout.qmr", "--data", EXAMPLES / "data.json", "--check")
++assert b"<li>Ada Lovelace</li>" in cli(EXAMPLES / "layout.qmr",
++                                    "--data", EXAMPLES / "data.json").stdout
++
++with tempfile.TemporaryDirectory(prefix="qmr-tilly-test-") as tmp:
++    root = Path(tmp)
++    main = root / "main.qmr"
++    # Separate temporary roots or remove intentionally malformed templates so
++    # another test does not compile them as potential includes.
++    main.write_text('A {# hidden #} {{- "}}" -}} B {{{ data.value }}} {{ data.value }}')
++    ok(b"A }}B <x> &lt;x&gt;", main, "--define", "value=<x>")
++    main.write_text("{% if data.enabled then %}{{ data.nested.v }}{% else %}off{% end %}")
++    data = root / "data.json"
++    data.write_text(json.dumps({"enabled": True, "nested": {"v": "雪 &"}}))
++    ok("雪 &amp;".encode(), main, "--data", data)
++    data.write_text('{"enabled":true,"enabled":false}')
++    fails(b"duplicate key", main, "--data", data)
++
++    main.write_text("{% local x = 'Ada' %}{% include 'inner.qmr', {item=x} %}")
++    inner = root / "inner.qmr"
++    inner.write_text("{{ vars.item }}")
++    ok(b"Ada", main)
++    inner.write_text("{% include 'main.qmr' %}")
++    fails(b"QMR_INCLUDE_CYCLE", main)
++    inner.write_text("first\n{{ data. }}")
++    fails(b"inner.qmr:2:", main)
++    inner.unlink()
++    main.write_text("{% include '../outside.qmr' %}")
++    fails(b"traversal", main)
++    main.write_text("{% include 'alias.qmr' %}")
++    (root / "alias.qmr").symlink_to(EXAMPLES / "greeting.qmr")
++    fails(b"unknown template", main)
++    main.write_text("line\n{{ 'unclosed")
++    fails(b"main.qmr:2:1:", main)
++    main.write_text("{{ 'abcd' }}")
++    fails(b"QMR_OUTPUT", main, "--max-output", "3")
++    main.write_text("{% while true do end %}")
++    p = cli(main)
++    assert p.returncode and not p.stdout and p.stderr, p
++    main.write_text("{{ type(io) }} {{ type(os) }} {{ type(require) }}")
++    p = cli(main)
++    assert p.returncode == 0 and p.stdout == b"nil nil nil", p
++
++print("QMR Tilly/Mune integration passed" + (" with native output comparisons" if NATIVE else ""))
