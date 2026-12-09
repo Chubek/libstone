@@ -14,6 +14,7 @@ Corpus directives (first lines of a file):
                                expressions only; use a script for multi-result tests).
   -- ccamr-stderr: CLASS       Assert the expected stderr class (syntax,
                                runtime, limit, io, unsupported, none).
+  -- ccamr-profile: io        Enable the suite-profile host capabilities.
   -- ccamr-sort-lines: 1       Sort output lines before comparing. Use this
                                only when Lua permits any order (table
                                iteration); never to hide deterministic bugs.
@@ -41,6 +42,7 @@ import sys
 EVAL_PREFIX = "-- ccamr-eval:"
 STDERR_PREFIX = "-- ccamr-stderr:"
 SORT_PREFIX = "-- ccamr-sort-lines:"
+PROFILE_PREFIX = "-- ccamr-profile:"
 SKIP_CODE = 77
 
 
@@ -70,6 +72,7 @@ def read_directives(path):
     expression = ""
     expected = None
     sort_lines = False
+    profile = None
     with open(path, "r", encoding="utf-8", errors="replace") as handle:
         for _ in range(8):
             line = handle.readline()
@@ -80,12 +83,16 @@ def read_directives(path):
                 expression = stripped[len(EVAL_PREFIX):].strip()
             elif stripped.startswith(STDERR_PREFIX):
                 expected = stripped[len(STDERR_PREFIX):].strip().lower()
+            elif stripped.startswith(PROFILE_PREFIX):
+                profile = stripped[len(PROFILE_PREFIX):].strip()
+                if profile != "io":
+                    raise ValueError("unknown corpus profile: {}".format(profile))
             elif stripped.startswith(SORT_PREFIX):
                 sort_lines = stripped[len(SORT_PREFIX):].strip().lower() in (
                     "1", "true", "yes", "on")
             elif stripped and not stripped.startswith("--"):
                 break
-    return expression, expected, sort_lines
+    return expression, expected, sort_lines, profile
 
 
 def read_skips(corpus):
@@ -185,6 +192,8 @@ def execute_pair(lua, ccamr, path, expression, timeout, profile=None):
     oracle = [lua]
     if profile == "modules":
         command.append("--allow-modules")
+    elif profile == "io":
+        command.append("--suite-profile")
     elif profile == "portable":
         command.append("--suite-profile")
         oracle.extend(["-e", "_U=true; _port=true; _soft=true"])
@@ -235,12 +244,12 @@ def run_corpus(args, lua):
             continue
         path = os.path.join(corpus, name)
         try:
-            expression, expected, sort_lines = read_directives(path)
-        except OSError as error:
+            expression, expected, sort_lines, profile = read_directives(path)
+        except (OSError, ValueError) as error:
             failures.append((name, "cannot read corpus program: {}".format(error)))
             print("{}: FAIL".format(name))
             continue
-        reference, candidate = execute_pair(lua, args.ccamr, path, expression, args.timeout)
+        reference, candidate = execute_pair(lua, args.ccamr, path, expression, args.timeout, profile)
         if reference is None or candidate is None:
             failures.append((name, "timeout or spawn failure"))
             print("{}: FAIL".format(name))

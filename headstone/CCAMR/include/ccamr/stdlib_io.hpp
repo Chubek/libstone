@@ -938,6 +938,10 @@ inline ResultList lines_impl(State& state, std::span<const Value> args, Span whe
             throw StateError(ErrorKind::unsupported, where,
                              "io.lines: file userdata requires a running VM");
     }
+    // Lua's iterator closure reserves three upvalues for its own state and
+    // accepts at most 250 read formats, for both io.lines and file:lines.
+    if (args.size() > 251)
+        ::ccamr::stdlib::detail::arg_error(where, "lines", 252, "too many arguments");
     const auto* make_iterator = state.find_multi_function(kLinesClosure);
     if (!make_iterator)
         throw StateError(ErrorKind::unsupported, where, "io.lines: iterator seam missing");
