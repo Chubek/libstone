@@ -1,0 +1,12 @@
+int probe(void)
+{
+    mulib_termkey_t decoder;
+    mulib_termkey_event_t event;
+    mulib_termkey_init(&decoder);
+    if (mulib_termkey_feed(&decoder, "\xc3", 1) != 1 ||
+        mulib_termkey_next(&decoder, &event, 0) != 0)
+        return 1;
+    return mulib_termkey_feed(&decoder, "\xa9", 1) != 1 ||
+           mulib_termkey_next(&decoder, &event, 0) != 1 ||
+           event.codepoint != 0xe9;
+}

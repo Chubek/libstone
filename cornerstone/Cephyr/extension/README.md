@@ -83,3 +83,35 @@ requires `--allow-extension-ppx` for this: the executable receives the AST on
 stdin and returns a validated serialized AST on stdout. In-process tools such
 as `ppx.parse`, `ppx.walk`, and `ppx.transform` are available without that flag.
 See the [CCAMR meta guide](../../../headstone/CCAMR/docs/meta.md) for the full API.
+
+## Millstone kernel profiles
+
+Generate a C interface, a single implementation translation unit, and a
+profile-specific CCAMR extension from Millstone's manifest. From
+`cornerstone/Cephyr/extension/millstone`, with Python 3.11+ and PyYAML:
+
+```sh
+python3 profile.py keys --out build --explain
+cephyr -CX ./build/keys.ccamr -Ibuild -I../../../../millstone/kernels -c consumer.c
+python3 profile.py keys --out build --check
+python3 profile.py tty_harness --out build --cc cc --cflag=-D_GNU_SOURCE --check
+python3 check_directives.py /path/to/cephyr
+```
+
+Set `--config` to a project TOML file following the supplied Millstone.toml.
+Include the generated header in consumers and compile the generated
+`<profile>_impl.c` exactly once into the final binary. Load the matching
+extension in every Cephyr compile (or configure its path in
+`[extensions].load`). Use one resolved profile for the whole binary.
+`--explain` prints a dependency path for every selected kernel. The generator
+handles cyclic manifest references by emitting all switches before the includes.
+
+`#pragma cephyr millstone_require termkey` accepts direct and transitive
+members and diagnoses missing names at the pragma. The raw-C hook checks
+known POSIX dependencies against bare ELF, Windows and WebAssembly target
+families. Other kernels and targets need their own compile probes.
+`--check` builds two consumers, links the implementation, and runs on the
+host. Profiles containing termkey also decode a split UTF-8 character.
+Use a native target and a compiler with the headers and facilities required
+by the selected kernels. Host C compiler probes exercise the kernels;
+`check_directives.py` exercises the Cephyr driver and extension diagnostics.

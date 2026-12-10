@@ -1,0 +1,5 @@
+[profiles.keys]
+kernels = ["termkey"]
+
+[profiles.tty_harness]
+kernels = ["termkey", "termutils", "process-stream", "openai-client"]

@@ -1,0 +1,17 @@
+{!CephyrExtension:(v1, "Millstone_@PROFILE@")}
+local available = {
+@ENTRIES@
+}
+local hosted = "@HOST@"
+cephyr.on("desugar", "millstone_target", function(ctx)
+    local triple = ctx.target_triple
+    if hosted ~= "" and (triple:match("unknown%-elf") or triple:match("wasm") or triple:match("windows") or triple:match("mingw")) then
+        cephyr.report("error", "millstone.target", "Profile @PROFILE@ needs POSIX facilities for " .. hosted .. " on " .. triple)
+    end
+end)
+cephyr.directive("millstone_require", function(ctx)
+    local name = ctx.text:match("^%s*([%w_%-]+)%s*$")
+    if not name or not available[name] then
+        cephyr.report("error", "millstone.require", "Profile @PROFILE@ lacks kernel " .. ctx.text, ctx.input_name, ctx.line, ctx.column)
+    end
+end)
