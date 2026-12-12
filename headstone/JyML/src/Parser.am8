@@ -1,0 +1,51 @@
+; The host supplies tokens and receives postfix reductions.
+(library JyMLParser
+  (enum JyToken
+    (JY_END JY_LET JY_NAME JY_INT JY_TRUE JY_FALSE JY_EQ
+     JY_LP JY_RP JY_PLUS JY_MINUS JY_TIMES JY_DIV JY_SEP JY_BIND JY_DEF))
+  (extern int jy_peek ())
+  (extern int jy_take ((int expected) (int action)))
+  (extern int jy_emit ((int action)))
+  (syntax (eat $token) (call jy_take $token JY_END))
+  (syntax (need $test) (if (! $test) (return 0)))
+
+  (fn int jy_atom ((int depth))
+    (block
+      (let int t (call jy_peek))
+      (if (> depth 256) (return 0))
+      (if (== t JY_LP)
+        (block
+          (need (eat JY_LP))
+          (need (call jy_sum (+ depth 1)))
+          (return (eat JY_RP))))
+      (if (|| (|| (== t JY_NAME) (== t JY_INT))
+              (|| (== t JY_TRUE) (== t JY_FALSE)))
+        (return (call jy_take t t)))
+      (return 0)))
+
+  (syntax (chain $name $operand $a $b)
+    (fn int $name ((int depth))
+      (block
+        (need (call $operand depth))
+        (let int op (call jy_peek))
+        (while (|| (== op $a) (== op $b))
+          (block
+            (need (eat op))
+            (need (call $operand depth))
+            (need (call jy_emit op))
+            (set op (call jy_peek))))
+        (return 1))))
+  (chain jy_product jy_atom JY_TIMES JY_DIV)
+  (chain jy_sum jy_product JY_PLUS JY_MINUS)
+
+  (fn int jy_program ()
+    (block
+      (while (== (call jy_peek) JY_LET)
+        (block
+          (need (eat JY_LET))
+          (need (call jy_take JY_NAME JY_BIND))
+          (need (eat JY_EQ))
+          (need (call jy_sum 0))
+          (need (call jy_emit JY_DEF))
+          (if (== (call jy_peek) JY_SEP) (need (eat JY_SEP)))))
+      (return (== (call jy_peek) JY_END)))))
