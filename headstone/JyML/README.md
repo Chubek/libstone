@@ -45,11 +45,15 @@ Markup is parsed and type-checked by JyML; interpolation can insert text,
 descriptions, lists, and options. `DOM.create` and `DOM.instantiate` build
 fresh browser nodes from immutable descriptions.
 
+Stage 6 adds [typed CSS selectors and XPath](docs/language.md#css-selectors-and-xpath).
+Use `DOM.select`, `DOM.selectAll`, and `DOM.evaluate` to run a checked query
+against a live browser context.
+
 Amalgam8 builds the lexer, parser, linker, type checker, and specialization
 passes from `src/Compiler.am8`. `src/host.cpp` provides source I/O, storage, and
 JSON transport.
 `scripts/jymlc.py` passes `functional-v1` output to the checked SDK. With no
 `-o` the CLI writes to stdout. Generated project files live in `build/`.
-`make check-5` runs the cumulative frontend and execution gates in Node and
+`make check-6` runs the cumulative frontend and execution gates in Node and
 Firefox. Set `JYML_FIREFOX` to select a Firefox executable. See
 [STATUS.md](STATUS.md) for verification details.

@@ -4,10 +4,12 @@
   (import "Storage.am8")
   (import "InferCoverage.am8")
   (import "Markup.am8")
+  (import "Css.am8")
+  (import "XPath.am8")
   (export JyType JYT_VAR JYT_UNIT JYT_BOOL JYT_INT JYT_FLOAT JYT_CHAR
     JYT_STRING JYT_BYTES JYT_ARROW JYT_DATA JyDataKind JYD_TUPLE JYD_RECORD
     JYD_LIST JYD_ARRAY JYD_REF JYD_VARIANT JYD_NODE JYD_ELEMENT JYD_FRAGMENT
-    JYD_TEMPLATE JYD_DOM JYD_HANDLE JYD_HTML_TAG
+    JYD_TEMPLATE JYD_DOM JYD_HANDLE JYD_HTML_TAG JYD_SELECTOR JYD_XPATH JYD_ATTRIBUTE
     jy_infer jy_type_of jy_binding_of jy_type_root jy_type_tag jy_type_left
     jy_type_right jy_quantifies jy_polymorphic jy_data_kind jy_data_id
     jy_data_size jy_data_at jy_data_field jy_data_open jy_ctor_of
@@ -18,7 +20,8 @@
   (enum JyType ((JYT_VAR 1) JYT_UNIT JYT_BOOL JYT_INT JYT_FLOAT JYT_CHAR
     JYT_STRING JYT_BYTES JYT_ARROW JYT_DATA))
   (enum JyDataKind ((JYD_TUPLE 1) JYD_RECORD JYD_LIST JYD_ARRAY JYD_REF JYD_VARIANT
-    JYD_NODE JYD_ELEMENT JYD_FRAGMENT JYD_TEMPLATE JYD_DOM JYD_HANDLE JYD_HTML_TAG))
+    JYD_NODE JYD_ELEMENT JYD_FRAGMENT JYD_TEMPLATE JYD_DOM JYD_HANDLE JYD_HTML_TAG
+    JYD_SELECTOR JYD_XPATH JYD_ATTRIBUTE))
   (enum JyBuiltin ((JYB_FLOAT_OF_INT -1) (JYB_INT_OF_FLOAT -2) (JYB_FLOAT_ADD -3)
     (JYB_FLOAT_SUB -4) (JYB_FLOAT_MUL -5) (JYB_FLOAT_DIV -6)
     (JYB_REF -7) (JYB_LIST_MAP -8) (JYB_LIST_FOLD_LEFT -9) (JYB_LIST_LENGTH -10)
@@ -28,7 +31,9 @@
     (JYB_NODE_OF_ELEMENT -20) (JYB_NODE_OF_FRAGMENT -21) (JYB_NODE_TEMPLATE -22)
     (JYB_DOM_CREATE -23) (JYB_DOM_CREATE_ELEMENT -24) (JYB_DOM_OF_HANDLE -25)
     (JYB_DOM_DOCUMENT -26) (JYB_DOM_INSTANTIATE -27) (JYB_DOM_MOUNT -28)
-    (JYB_DOM_REPLACE -29) (JYB_DOM_REMOVE -30)))
+    (JYB_DOM_REPLACE -29) (JYB_DOM_REMOVE -30) (JYB_DOM_SELECT -31)
+    (JYB_DOM_SELECT_ALL -32) (JYB_DOM_EVALUATE -33) (JYB_ATTR_NAME -34)
+    (JYB_ATTR_LOCAL_NAME -35) (JYB_ATTR_NAMESPACE_URI -36) (JYB_ATTR_VALUE -37)))
   (enum JyTypeField (JYI_TAG JYI_LINK JYI_LEFT JYI_RIGHT JYI_LEVEL
     JYI_VISITED JYI_COPY JYI_COPY_LEVEL JYI_DATA_ID JYI_PARTS JYI_SIZE JYI_OPEN
     JYI_TAG_ONLY JYI_TYPE_WIDTH))
@@ -453,7 +458,41 @@
       (if (spells text "#dom_mount") (return JYB_DOM_MOUNT))
       (if (spells text "#dom_replace") (return JYB_DOM_REPLACE))
       (if (spells text "#dom_remove") (return JYB_DOM_REMOVE))
+      (if (spells text "#dom_select") (return JYB_DOM_SELECT))
+      (if (spells text "#dom_select_all") (return JYB_DOM_SELECT_ALL))
+      (if (spells text "#dom_evaluate") (return JYB_DOM_EVALUATE))
+      (if (spells text "#attribute_name") (return JYB_ATTR_NAME))
+      (if (spells text "#attribute_local_name") (return JYB_ATTR_LOCAL_NAME))
+      (if (spells text "#attribute_namespace_uri") (return JYB_ATTR_NAMESPACE_URI))
+      (if (spells text "#attribute_value") (return JYB_ATTR_VALUE))
       (return 0)))
+
+  (fn int jyi_option_of ((int payload))
+    (block
+      (let int type (call jyi_data JYD_VARIANT -1 1 0 0))
+      (expr (call jyi_set_part type 0 0 payload))
+      (return type)))
+
+  (fn int jyi_query_builtin ((int builtin) (int level))
+    (block
+      (if (<= builtin JYB_ATTR_NAME)
+        (block
+          (let int result (base JYT_STRING))
+          (if (== builtin JYB_ATTR_NAMESPACE_URI) (set result (call jyi_option_of result)))
+          (return (arrow (call jyi_data JYD_ATTRIBUTE 0 0 0 0) result))))
+      (let int dom (call jyi_data JYD_DOM 0 0 0 0))
+      (if (== builtin JYB_DOM_EVALUATE)
+        (block
+          (let int result (fresh level))
+          (return (arrow dom (arrow (call jyi_container JYD_XPATH result) result)))))
+      (let int tag (fresh level))
+      (put tag JYI_TAG_ONLY 1)
+      (let int handle (call jyi_container JYD_HANDLE tag))
+      (let int result 0)
+      (if (== builtin JYB_DOM_SELECT)
+        (set result (call jyi_option_of handle))
+        (set result (call jyi_container JYD_LIST handle)))
+      (return (arrow dom (arrow (call jyi_container JYD_SELECTOR tag) result)))))
 
   (fn int jyi_markup_builtin ((int builtin) (int level))
     (block
@@ -477,6 +516,7 @@
 
   (fn int jyi_builtin_type ((int builtin) (int level))
     (block
+      (if (<= builtin JYB_DOM_SELECT) (return (call jyi_query_builtin builtin level)))
       (if (<= builtin JYB_NODE_OF_ELEMENT) (return (call jyi_markup_builtin builtin level)))
       (let int integer (base JYT_INT))
       (if (>= builtin JYB_FLOAT_DIV)
@@ -573,6 +613,9 @@
       (if (spells text "Template") (return JYD_TEMPLATE))
       (if (spells text "DOM") (return JYD_DOM))
       (if (spells text "Handle") (return JYD_HANDLE))
+      (if (spells text "Selector") (return JYD_SELECTOR))
+      (if (spells text "XPath") (return JYD_XPATH))
+      (if (spells text "Attribute") (return JYD_ATTRIBUTE))
       (return 0)))
 
   (fn int jyi_is_html_tag (((ptr (const char)) text))
@@ -590,14 +633,15 @@
 
   (fn int jyi_markup_named_type ((int node) (int kind) (int args) (int size) (int names) (int level))
     (block
-      (let int tagged (|| (== kind JYD_ELEMENT) (== kind JYD_HANDLE)))
-      (if (!= size tagged) (fail node "wrong number of markup type arguments"))
-      (if (! tagged) (return (call jyi_data kind 0 0 0 0)))
+      (let int tagged (|| (== kind JYD_SELECTOR) (|| (== kind JYD_ELEMENT) (== kind JYD_HANDLE))))
+      (if (!= size (|| tagged (== kind JYD_XPATH)))
+        (fail node "wrong number of DOM type arguments"))
+      (if (! size) (return (call jyi_data kind 0 0 0 0)))
       (if (kind args "type_args") (set args (child args 0)))
-      (let int tag (call jyi_annotation args names level))
-      (need tag)
-      (need (call jyi_require_html_tag tag args))
-      (return (call jyi_container kind tag))))
+      (let int item (call jyi_annotation args names level))
+      (need item)
+      (if tagged (need (call jyi_require_html_tag item args)))
+      (return (call jyi_container kind item))))
 
   (fn int jyi_named_type ((int node) (int args) (int names) (int level))
     (block
@@ -1283,6 +1327,20 @@
       (if (&& (== index 1) (! (kind single "hole"))) (return item))
       (return (call jyi_data JYD_FRAGMENT 0 0 0 0))))
 
+  (fn int jyi_xpath_literal ((int node))
+    (block
+      (let int kind (call jy_xpath_kind node))
+      (let int result 0)
+      (if (== kind JYX_NODE_SET)
+        (set result (call jyi_container JYD_LIST (call jyi_data JYD_DOM 0 0 0 0))))
+      (if (== kind JYX_ATTRIBUTE_SET)
+        (set result (call jyi_container JYD_LIST (call jyi_data JYD_ATTRIBUTE 0 0 0 0))))
+      (if (== kind JYX_STRING) (set result (base JYT_STRING)))
+      (if (== kind JYX_NUMBER) (set result (base JYT_FLOAT)))
+      (if (== kind JYX_BOOL) (set result (base JYT_BOOL)))
+      (if (! result) (fail node "cannot classify XPath result"))
+      (return (call jyi_container JYD_XPATH result))))
+
   (fn int jyi_expr_type ((int node) (int scope) (int level))
     (block
       (let int tag (call jyi_primitive (call jy_kind node)))
@@ -1374,8 +1432,9 @@
           (return (call jyi_expression (child node 1) nested level))))
       (if (|| (kind node "html") (kind node "dom"))
         (return (call jyi_markup_literal node scope level)))
-      (if (|| (kind node "css") (kind node "xpath"))
-        (fail node "unsupported CSS or XPath literal; requires Stage 6"))
+      (if (kind node "css")
+        (return (call jyi_container JYD_SELECTOR (call jyi_html_tag node (call jy_css_tag node)))))
+      (if (kind node "xpath") (return (call jyi_xpath_literal node)))
       (fail node "unsupported expression form")))
 
   (fn int jyi_peel ((int node))
@@ -1399,6 +1458,7 @@
       (if (|| (call jyi_primitive (call jy_kind node))
               (|| (kind node "name") (|| (kind node "lambda") (kind node "constructor"))))
         (return 1))
+      (if (|| (kind node "css") (kind node "xpath")) (return 1))
       (if (kind node "apply")
         (return (&& (call jy_ctor_of (call jyi_peel (child node 0)))
           (call jyi_nonexpansive (child node 1)))))

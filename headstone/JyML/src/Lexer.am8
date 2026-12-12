@@ -469,12 +469,12 @@
             (block
               (if quote (bad-end quote_start "unterminated quote in embedded literal"))
               (bad-end start "unterminated embedded literal")))
-          (if (== c (ascii "\\"))
+          (if (&& (!= kind JY_XPATH) (== c (ascii "\\")))
             (block
               (let int escaped (byte (+ at 1)))
               (if (== escaped -1) (bad-end at "unterminated embedded escape"))
               (set at (+ (+ at 1) (call jy_width escaped))))
-            (if (call jy_matches at "${")
+            (if (&& (|| markup (! quote)) (call jy_matches at "${"))
               (block
                 (let int after (+ at 2))
                 (if (! (call jy_embed_chunk chunk at)) (return -1))

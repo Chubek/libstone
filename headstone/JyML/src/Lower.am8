@@ -43,7 +43,9 @@
       JYLD_DOM_ATTRS_EMPTY JYLD_DOM_ATTR_STRING JYLD_DOM_ATTR_BOOL JYLD_DOM_ATTR_VALUE
       JYLD_DOM_ATTR_SPREAD JYLD_DOM_ELEMENT JYLD_DOM_FRAGMENT JYLD_DOM_CREATE
       JYLD_DOM_IDENTITY JYLD_DOM_TEMPLATE JYLD_DOM_DOCUMENT JYLD_DOM_MOUNT
-      JYLD_DOM_REPLACE JYLD_DOM_REMOVE))
+       JYLD_DOM_REPLACE JYLD_DOM_REMOVE
+       JYLD_DOM_SELECTOR JYLD_DOM_XPATH JYLD_DOM_SELECT JYLD_DOM_SELECT_ALL JYLD_DOM_EVALUATE
+       JYLD_ATTR_NAME JYLD_ATTR_LOCAL_NAME JYLD_ATTR_NAMESPACE_URI JYLD_ATTR_VALUE))
 
   (var int jyl_flags 0)
   (var int jyl_imports 0)
@@ -402,8 +404,10 @@
        (data-runtime JYLD_DOM_ATTR_VALUE "dom_attr_value" data (arrow text (arrow type data)))
        (data-runtime JYLD_DOM_ATTR_SPREAD "dom_attr_spread" data (arrow data data))
        (data-runtime JYLD_DOM_ELEMENT "dom_element" text (arrow data (arrow data data)))
-       (data-runtime JYLD_DOM_FRAGMENT "dom_fragment" data data)
-       (data-runtime JYLD_DOM_CREATE "dom_create" data data)
+        (data-runtime JYLD_DOM_FRAGMENT "dom_fragment" data data)
+        (data-runtime JYLD_DOM_CREATE "dom_create" data data)
+        (data-runtime JYLD_DOM_SELECTOR "dom_selector" text data)
+        (data-runtime JYLD_DOM_XPATH "dom_xpath" text (arrow text data))
        (return 0)))
 
   (syntax (runtime1 $id $type $node $a)
@@ -628,8 +632,15 @@
            (typed-builtin-as "#dom_document" JYLD_DOM_DOCUMENT "dom_document")
            (typed-builtin-as "#dom_instantiate" JYLD_DOM_CREATE "dom_create")
            (typed-builtin-as "#dom_mount" JYLD_DOM_MOUNT "dom_mount")
-           (typed-builtin-as "#dom_replace" JYLD_DOM_REPLACE "dom_replace")
-           (typed-builtin-as "#dom_remove" JYLD_DOM_REMOVE "dom_remove")
+            (typed-builtin-as "#dom_replace" JYLD_DOM_REPLACE "dom_replace")
+            (typed-builtin-as "#dom_remove" JYLD_DOM_REMOVE "dom_remove")
+            (typed-builtin-as "#dom_select" JYLD_DOM_SELECT "dom_select")
+            (typed-builtin-as "#dom_select_all" JYLD_DOM_SELECT_ALL "dom_select_all")
+            (typed-builtin-as "#dom_evaluate" JYLD_DOM_EVALUATE "dom_evaluate")
+            (typed-builtin-as "#attribute_name" JYLD_ATTR_NAME "attribute_name")
+            (typed-builtin-as "#attribute_local_name" JYLD_ATTR_LOCAL_NAME "attribute_local_name")
+            (typed-builtin-as "#attribute_namespace_uri" JYLD_ATTR_NAMESPACE_URI "attribute_namespace_uri")
+            (typed-builtin-as "#attribute_value" JYLD_ATTR_VALUE "attribute_value")
            (return (call jyl_error node "unknown runtime binding"))))
       (while scope
         (block
@@ -1216,8 +1227,14 @@
       (if (call jy_same kind "char") (return (call jyl_literal node JYLR_PARSE_CHAR)))
       (if (call jy_same kind "bytes") (return (call jyl_literal node JYLR_PARSE_BYTES)))
        (if (call jy_same kind "string") (return (call jyl_literal node JYLR_PARSE_STRING)))
-       (if (|| (call jy_same kind "html") (call jy_same kind "dom"))
-         (return (call jyl_markup_literal node scope subst self)))
+        (if (|| (call jy_same kind "html") (call jy_same kind "dom"))
+          (return (call jyl_markup_literal node scope subst self)))
+       (if (call jy_same kind "css")
+         (return (runtime1 JYLD_DOM_SELECTOR 0 node (call jyl_string (call jy_text node)))))
+       (if (call jy_same kind "xpath")
+         (return (runtime2 JYLD_DOM_XPATH 0 node
+                   (call jyl_string (call jy_text (call jy_at node 0)))
+                   (call jyl_string (call jy_text node)))))
       (let int ctor (call jy_ctor_of node))
       (if ctor (return (call jyl_constructor node ctor subst)))
       (if (|| (call jy_same kind "name") (call jy_same kind "qualified"))

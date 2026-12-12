@@ -1,0 +1,527 @@
+; Parse a strict browser selector subset. The AST records decoded names and
+; source spans, while the literal root keeps the exact query passed to the DOM.
+(module JyMLCss
+  (import "Lexer.am8")
+  (import "Storage.am8")
+  (export jy_css_parse jy_css_tag)
+
+  (enum JyCssArena ((JYCSS_ARENA 6)))
+  (enum JyCssField (JYCSS_AT JYCSS_END JYCSS_WIDTH))
+  (syntax (state $field) (call jy_get JYCSS_ARENA parser $field))
+  (syntax (store $field $value) (expr (call jy_set JYCSS_ARENA parser $field $value)))
+  (syntax (here) (state JYCSS_AT))
+  (syntax (move $at) (store JYCSS_AT $at))
+  (syntax (advance) (move (+ (here) 1)))
+  (syntax (byte $at) (call jycss_byte parser $at))
+  (syntax (current) (byte (here)))
+  (syntax (next) (byte (+ (here) 1)))
+  (syntax (ascii $text) (index (string $text) 0))
+  (syntax (between $c $first $last) (&& (>= $c $first) (<= $c $last)))
+  (syntax (at $text) (== (current) (ascii $text)))
+  (syntax (same $left $right) (call jy_same $left (string $right)))
+  (syntax (fail $at $message) (return (call jy_error $at (string $message))))
+  (syntax (need $value) (if (! $value) (return 0)))
+  (syntax (attach $parent $value)
+    (block (let int child_node $value) (need child_node)
+           (expr (call jy_child $parent child_node))))
+  (syntax (leaf $kind $start $text) (call jy_text_node (string $kind) $start (here) $text))
+  (syntax (open-node $kind $start) (call jy_node (string $kind) $start $start -1))
+  (syntax (skip-trivia) (if (< (call jycss_trivia parser 1) 0) (return 0)))
+
+  (fn int jycss_byte ((int parser) (int at))
+    (block
+      (if (>= at (state JYCSS_END)) (return -1))
+      (return (call jy_source_byte at))))
+
+  (fn int jycss_newline ((int c))
+    (return (|| (== c 10) (|| (== c 12) (== c 13)))))
+
+  (fn int jycss_space ((int c))
+    (return (|| (== c 32) (|| (== c 9) (call jycss_newline c)))))
+
+  (fn int jycss_lower ((int c))
+    (block
+      (if (between c 65 90) (return (+ c 32)))
+      (return c)))
+
+  (fn (ptr (const char)) jycss_lower_name (((ptr (const char)) name))
+    (block
+      (let int buffer (call jy_string_buffer))
+      (let int i 0)
+      (while (index name i)
+        (block
+          (expr (call jy_append_byte buffer (call jycss_lower (index name i))))
+          (set i (+ i 1))))
+      (return (call jy_buffer_text buffer))))
+
+  (fn int jycss_digit ((int c))
+    (return (between c 48 57)))
+
+  (fn int jycss_name_start ((int c))
+    (return (|| (>= c 128) (|| (== c 95) (between (call jycss_lower c) 97 122)))))
+
+  (fn int jycss_name_char ((int c))
+    (return (|| (call jycss_name_start c) (|| (== c 45) (call jycss_digit c)))))
+
+  (fn int jycss_valid_escape ((int c) (int nextByte))
+    (return (&& (== c 92) (&& (>= nextByte 0) (! (call jycss_newline nextByte))))))
+
+  (fn int jycss_ident_start ((int parser) (int start))
+    (block
+      (let int first (byte start))
+      (let int second (byte (+ start 1)))
+      (if (== first 45)
+        (return (|| (== second 45)
+                   (|| (call jycss_name_start second)
+                       (call jycss_valid_escape second (byte (+ start 2)))))))
+      (return (|| (call jycss_name_start first) (call jycss_valid_escape first second)))))
+
+  (fn (ptr (const char)) jycss_slice ((int start) (int end))
+    (block
+      (let int buffer (call jy_string_buffer))
+      (while (< start end)
+        (block
+          (expr (call jy_append_byte buffer (call jy_source_byte start)))
+          (set start (+ start 1))))
+      (return (call jy_buffer_text buffer))))
+
+  ; Comments end tokens but never introduce a descendant combinator.
+  (fn int jycss_trivia ((int parser) (int allowSpace))
+    (block
+      (let int whitespace 0)
+      (while 1
+        (block
+          (if (&& allowSpace (call jycss_space (current)))
+            (block (set whitespace 1) (advance))
+            (if (&& (at "/") (== (next) (ascii "*")))
+              (block
+                (let int start (here))
+                (move (+ start 2))
+                (while (! (&& (at "*") (== (next) (ascii "/"))))
+                  (block
+                    (if (< (current) 0)
+                      (block
+                        (expr (call jy_error start "unterminated CSS comment"))
+                        (return -1)))
+                    (advance)))
+                (move (+ (here) 2)))
+              (return whitespace)))))
+      (return whitespace)))
+
+  ; Escaped code points consume one optional CSS whitespace, with CRLF
+  ; counting as one. Names and strings otherwise retain UTF-8 bytes.
+  (fn int jycss_space_unit ((int parser))
+    (block
+      (if (&& (== (current) 13) (== (next) 10)) (advance))
+      (advance)
+      (return 1)))
+
+  (fn int jycss_hex ((int c))
+    (block
+      (if (call jycss_digit c) (return (- c 48)))
+      (set c (call jycss_lower c))
+      (if (between c 97 102) (return (- c 87)))
+      (return -1)))
+
+  (fn int jycss_escape ((int parser) (int buffer))
+    (block
+      (advance)
+      (let int hex (call jycss_hex (current)))
+      (if (>= hex 0)
+        (block
+          (let int scalar 0)
+          (let int digits 0)
+          (while (&& (< digits 6) (>= hex 0))
+            (block
+              (set scalar (+ (* scalar 16) hex))
+              (set digits (+ digits 1))
+              (advance)
+              (set hex (call jycss_hex (current)))))
+          (if (call jycss_space (current)) (expr (call jycss_space_unit parser)))
+          (if (|| (== scalar 0) (|| (> scalar 1114111) (between scalar 55296 57343)))
+            (set scalar 65533))
+          (return (call jy_append_scalar buffer scalar))))
+      (expr (call jy_append_byte buffer (current)))
+      (advance)
+      (while (between (current) 128 191)
+        (block
+          (expr (call jy_append_byte buffer (current)))
+          (advance)))
+      (return buffer)))
+
+  (fn (ptr (const char)) jycss_ident ((int parser))
+    (block
+      (let int buffer (call jy_string_buffer))
+      (while 1
+        (block
+          (if (call jycss_name_char (current))
+            (block (expr (call jy_append_byte buffer (current))) (advance))
+            (if (call jycss_valid_escape (current) (next))
+              (expr (call jycss_escape parser buffer))
+              (return (call jy_buffer_text buffer))))))
+      (return (call jy_buffer_text buffer))))
+
+  (fn int jycss_name ((int parser) ((ptr (const char)) kind))
+    (block
+      (let int start (here))
+      (if (! (call jycss_ident_start parser start))
+        (fail start "expected CSS identifier"))
+      (let (ptr (const char)) text (call jycss_ident parser))
+      (return (call jy_text_node kind start (here) text))))
+
+  (fn int jycss_string ((int parser))
+    (block
+      (let int start (here))
+      (let int quote (current))
+      (let int buffer (call jy_string_buffer))
+      (advance)
+      (while (!= (current) quote)
+        (block
+          (if (|| (< (current) 0) (call jycss_newline (current)))
+            (fail (here) "unterminated CSS string"))
+          (if (at "\\")
+            (block
+              (if (< (next) 0) (fail (here) "unterminated CSS string escape"))
+              (if (call jycss_newline (next))
+                (block (advance) (expr (call jycss_space_unit parser)))
+                (expr (call jycss_escape parser buffer))))
+            (block
+              (expr (call jy_append_byte buffer (current)))
+              (advance)))))
+      (advance)
+      (return (leaf "css_string" start (call jy_buffer_text buffer)))))
+
+  (fn int jycss_value ((int parser))
+    (block
+      (if (|| (at "'") (at "\"")) (return (call jycss_string parser)))
+      (return (call jycss_name parser "css_identifier"))))
+
+  (fn int jycss_attribute ((int parser))
+    (block
+      (let int start (here))
+      (let int node (open-node "css_attribute" start))
+      (advance)
+      (skip-trivia)
+      (if (|| (at "|") (&& (at "*") (== (next) 124)))
+        (fail (here) "CSS namespaces are unsupported"))
+      (attach node (call jycss_name parser "css_attribute_name"))
+      (skip-trivia)
+      (if (! (at "]"))
+        (block
+          (let int op (here))
+          (if (! (at "="))
+            (block
+              (if (&& (at "|") (!= (next) 61))
+                (fail op "CSS namespaces are unsupported"))
+              (if (! (&& (== (next) 61)
+                         (|| (|| (at "~") (at "|"))
+                             (|| (at "^") (|| (at "$") (at "*"))))))
+                (fail op "expected CSS attribute operator or ']'"))
+              (advance)))
+          (advance)
+          (attach node (leaf "css_attribute_operator" op (call jycss_slice op (here))))
+          (skip-trivia)
+          (attach node (call jycss_value parser))
+          (skip-trivia)
+          (if (call jycss_ident_start parser (here))
+            (block
+              (let int flag (here))
+              (let (ptr (const char)) text (call jycss_lower_name (call jycss_ident parser)))
+              (if (! (same text "i"))
+                (fail flag "unsupported CSS attribute flag (expected 'i')"))
+              (attach node (leaf "css_attribute_flag" flag text))
+              (skip-trivia)))))
+      (if (! (at "]")) (fail (here) "expected ']' after CSS attribute selector"))
+      (advance)
+      (return (call jy_finish node (here)))))
+
+  (fn int jycss_sign ((int c))
+    (return (|| (== c 43) (== c 45))))
+
+  (fn int jycss_integer ((int parser))
+    (block
+      (if (! (call jycss_digit (current))) (fail (here) "expected CSS nth integer"))
+      (while (call jycss_digit (current)) (advance))
+      (return 1)))
+
+  (fn int jycss_nth_offset ((int parser))
+    (block
+      (need (call jycss_integer parser))
+      (if (call jycss_ident_start parser (here))
+        (fail (here) "expected token boundary after CSS nth offset"))
+      (return 1)))
+
+  ; n, n- and n-123 (including their negative counterparts) are CSS
+  ; identifier tokens or dimension units, not a series of arithmetic tokens.
+  (fn int jycss_n_tail (((ptr (const char)) unit) (int allowNegative))
+    (block
+      (if (&& allowNegative (== (index unit 0) 45)) (set unit (+ unit 1)))
+      (if (!= (index unit 0) 110) (return -1))
+      (if (! (index unit 1)) (return 0))
+      (if (!= (index unit 1) 45) (return -1))
+      (if (! (index unit 2)) (return 1))
+      (let int at 2)
+      (let int64_t magnitude 0)
+      (while (call jycss_digit (index unit at))
+        (block
+          (set magnitude (+ (* magnitude 10) (- (index unit at) 48)))
+          ; Browsers require a signed 32-bit value for the compact -B token.
+          (if (> magnitude 2147483648) (return -1))
+          (set at (+ at 1))))
+      (if (index unit at) (return -1))
+      (return 2)))
+
+  (fn int jycss_nth ((int parser))
+    (block
+      (let int start (here))
+      (let int leadingSign (call jycss_sign (current)))
+      (let int signedInteger (&& leadingSign (call jycss_digit (next))))
+      (let int dimension (|| signedInteger (call jycss_digit (current))))
+      (let int allowNegative 1)
+      (if signedInteger (advance))
+      (if dimension
+        (block
+          (need (call jycss_integer parser))
+          (if (! (call jycss_ident_start parser (here)))
+            (return (leaf "css_an_plus_b" start (call jycss_slice start (here)))))
+          (set allowNegative 0))
+        (if (at "+")
+          (block
+            (advance)
+            (if (< (call jycss_trivia parser 0) 0) (return 0))
+            (set allowNegative 0))))
+      (if (! (call jycss_ident_start parser (here))) (fail (here) "expected CSS nth formula"))
+      (let (ptr (const char)) unit (call jycss_lower_name (call jycss_ident parser)))
+      (if (&& (&& (! dimension) allowNegative) (|| (same unit "odd") (same unit "even")))
+        (return (leaf "css_an_plus_b" start (call jycss_slice start (here)))))
+      (let int tail (call jycss_n_tail unit allowNegative))
+      (if (< tail 0) (fail start "invalid CSS nth formula"))
+      (let int end (here))
+      (if (== tail 1)
+        (block
+          (skip-trivia)
+          (need (call jycss_nth_offset parser))
+          (set end (here))))
+      (if (== tail 0)
+        (block
+          (skip-trivia)
+          (if (call jycss_sign (current))
+            (block
+              (advance)
+              (skip-trivia)
+              (need (call jycss_nth_offset parser))
+              (set end (here))))))
+      (return (call jy_text_node "css_an_plus_b" start end (call jycss_slice start end)))))
+
+  (fn int jycss_simple_pseudo (((ptr (const char)) name))
+    (block
+      (let (ptr (const char)) names "active any-link autofill checked default defined disabled empty enabled first-child first-of-type focus focus-visible focus-within fullscreen hover indeterminate in-range invalid last-child last-of-type link modal only-child only-of-type open optional out-of-range placeholder-shown popover-open read-only read-write required root scope target user-invalid user-valid valid visited")
+      (let int at 0)
+      (while (index names at)
+        (block
+          (let int i 0)
+          (while (&& (index name i) (== (index name i) (index names at)))
+            (block (set i (+ i 1)) (set at (+ at 1))))
+          (if (&& (! (index name i)) (|| (! (index names at)) (== (index names at) 32)))
+            (return 1))
+          (while (&& (index names at) (!= (index names at) 32))
+            (set at (+ at 1)))
+          (if (index names at) (set at (+ at 1)))))
+      (return 0)))
+
+  (fn int jycss_nth_arguments ((int parser) (int node) (int depth) (int inHas) (int allowOf))
+    (block
+      (attach node (call jycss_nth parser))
+      (skip-trivia)
+      (if (&& allowOf (! (at ")")))
+        (block
+          (let int ofStart (here))
+          (if (! (call jycss_ident_start parser ofStart))
+            (fail ofStart "expected 'of' or ')' after CSS nth formula"))
+          (let (ptr (const char)) word (call jycss_lower_name (call jycss_ident parser)))
+          (if (! (same word "of")) (fail ofStart "expected 'of' or ')' after CSS nth formula"))
+          (skip-trivia)
+          (attach node (call jycss_list parser depth 0 inHas 41))))
+      (return 1)))
+
+  (fn int jycss_pseudo_arguments ((int parser) (int node) (int depth) (int inHas))
+    (block
+      (let (ptr (const char)) name (call jy_text node))
+      (let int start (call jy_node_start node))
+      (if (|| (same name "is") (|| (same name "where") (same name "not")))
+        (block
+          (attach node (call jycss_list parser depth 0 inHas 41))
+          (return 1)))
+      (if (same name "has")
+        (block
+          (if inHas (fail start "nested CSS :has() is unsupported"))
+          (attach node (call jycss_list parser depth 1 1 41))
+          (return 1)))
+      (if (|| (same name "nth-child") (same name "nth-last-child"))
+        (return (call jycss_nth_arguments parser node depth inHas 1)))
+      (if (|| (same name "nth-of-type") (same name "nth-last-of-type"))
+        (return (call jycss_nth_arguments parser node depth inHas 0)))
+      (if (same name "dir")
+        (block
+          (let int direction (call jycss_name parser "css_identifier"))
+          (need direction)
+          (let (ptr (const char)) value (call jycss_lower_name (call jy_text direction)))
+          (if (! (|| (same value "ltr") (same value "rtl")))
+            (fail (call jy_node_start direction) "expected CSS direction ltr or rtl"))
+          (attach node direction)
+          (return 1)))
+      (if (same name "lang")
+        (block
+          (attach node (call jycss_name parser "css_identifier"))
+          (return 1)))
+      (return (call jy_error start (call jy_join "unsupported CSS functional pseudo-class :" name)))))
+
+  (fn int jycss_pseudo ((int parser) (int depth) (int inHas))
+    (block
+      (let int start (here))
+      (advance)
+      (if (< (call jycss_trivia parser 0) 0) (return 0))
+      (if (at ":") (fail start "CSS pseudo-elements are unsupported"))
+      (if (! (call jycss_ident_start parser (here))) (fail (here) "expected CSS pseudo-class name"))
+      (let (ptr (const char)) name (call jycss_lower_name (call jycss_ident parser)))
+      (if (|| (same name "before") (|| (same name "after")
+              (|| (same name "first-line") (same name "first-letter"))))
+        (fail start "CSS pseudo-elements are unsupported"))
+      (if (! (at "("))
+        (block
+          (if (! (call jycss_simple_pseudo name))
+            (return (call jy_error start (call jy_join "unsupported CSS pseudo-class :" name))))
+          (return (leaf "css_pseudo_class" start name))))
+      (advance)
+      (let int node (leaf "css_pseudo_class" start name))
+      (skip-trivia)
+      (need (call jycss_pseudo_arguments parser node (+ depth 1) inHas))
+      (skip-trivia)
+      (if (! (at ")")) (fail (here) "expected ')' after CSS pseudo-class arguments"))
+      (advance)
+      (return (call jy_finish node (here)))))
+
+  (fn int jycss_compound ((int parser) (int depth) (int inHas))
+    (block
+      (let int start (here))
+      (let int node (open-node "css_compound" start))
+      (if (at "*")
+        (block
+          (advance)
+          (attach node (leaf "css_universal" start "*")))
+        (if (call jycss_ident_start parser start)
+          (attach node (call jycss_name parser "css_type"))))
+      (let int end (here))
+      (let int more 1)
+      (while more
+        (block
+          (if (< (call jycss_trivia parser 0) 0) (return 0))
+          (let int simpleStart (here))
+          (if (|| (at "#") (at "."))
+            (block
+              (let (ptr (const char)) kind "css_id")
+              (if (at ".")
+                (block
+                  (set kind "css_class")
+                  (advance)
+                  (if (< (call jycss_trivia parser 0) 0) (return 0)))
+                (advance))
+              (if (! (call jycss_ident_start parser (here)))
+                (fail (here) "expected CSS identifier after '#' or '.'"))
+              (let (ptr (const char)) name (call jycss_ident parser))
+              (attach node (call jy_text_node kind simpleStart (here) name)))
+            (if (at "[")
+              (attach node (call jycss_attribute parser))
+              (if (at ":")
+                (attach node (call jycss_pseudo parser depth inHas))
+                (set more 0))))
+          (if more (set end (here)))))
+      (if (! (call jy_count node)) (fail (here) "expected CSS compound selector"))
+      (return (call jy_finish node end))))
+
+  (fn int jycss_explicit ((int c))
+    (return (|| (== c 62) (|| (== c 43) (== c 126)))))
+
+  (fn int jycss_combinator ((int parser))
+    (block
+      (let int start (here))
+      (advance)
+      (return (leaf "css_combinator" start (call jycss_slice start (here))))))
+
+  (fn int jycss_complex ((int parser) (int depth) (int relative) (int inHas) (int stop))
+    (block
+      (let int start (here))
+      (let int node (open-node "css_complex" start))
+      (if (&& relative (call jycss_explicit (current)))
+        (block
+          (attach node (call jycss_combinator parser))
+          (skip-trivia)))
+      (while 1
+        (block
+          (if (at "|") (fail (here) "CSS namespaces and the column combinator are unsupported"))
+          (let int compound (call jycss_compound parser depth inHas))
+          (attach node compound)
+          (let int end (call jy_node_end compound))
+          (let int whitespace (call jycss_trivia parser 1))
+          (if (< whitespace 0) (return 0))
+          (if (|| (at ",") (|| (== (current) stop) (< (current) 0)))
+            (return (call jy_finish node end)))
+          (if (at "|") (fail (here) "CSS namespaces and the column combinator are unsupported"))
+          (if (call jycss_explicit (current))
+            (block
+              (attach node (call jycss_combinator parser))
+              (skip-trivia))
+            (if whitespace
+              (attach node (leaf "css_combinator" end " "))
+              (fail (here) "expected CSS selector combinator, comma, or end of selector")))))
+      (return 0)))
+
+  (fn int jycss_list ((int parser) (int depth) (int relative) (int inHas) (int stop))
+    (block
+      (if (>= depth 256) (fail (here) "CSS selector nesting exceeds 256"))
+      (let int start (here))
+      (let int node (open-node "css_selector_list" start))
+      (while 1
+        (block
+          (let int alternative (call jycss_complex parser depth relative inHas stop))
+          (attach node alternative)
+          (if (! (at ","))
+            (return (call jy_finish node (call jy_node_end alternative))))
+          (advance)
+          (skip-trivia)))
+      (return 0)))
+
+  (fn (ptr (const char)) jy_css_tag ((int node))
+    (block
+      (let int list (call jy_at node 0))
+      (let (ptr (const char)) result "any")
+      (let int i 0)
+      (while (< i (call jy_count list))
+        (block
+          (let int alternative (call jy_at list i))
+          (let int rightmost (call jy_at alternative (- (call jy_count alternative) 1)))
+          (let int type (call jy_at rightmost 0))
+          (if (! (same (call jy_kind type) "css_type")) (return "any"))
+          (let (ptr (const char)) name (call jy_text type))
+          ; HTML folds ASCII tag case, but the same selector on an XML DOM
+          ; can match its exact spelling. Only canonical spellings prove tags.
+          (let int byteIndex 0)
+          (while (index name byteIndex)
+            (block
+              (if (between (index name byteIndex) 65 90) (return "any"))
+              (set byteIndex (+ byteIndex 1))))
+          (if (&& i (! (call jy_same result name))) (return "any"))
+          (set result name)
+          (set i (+ i 1))))
+      (return result)))
+
+  (fn int jy_css_parse ((int node) (int startByte) (int endByte) (int depth))
+    (block
+      (let int parser (call jy_alloc JYCSS_ARENA JYCSS_WIDTH))
+      (store JYCSS_AT startByte)
+      (store JYCSS_END endByte)
+      (skip-trivia)
+      (let int selectors (call jycss_list parser depth 0 0 -1))
+      (need selectors)
+      (attach node selectors)
+      (return node))))

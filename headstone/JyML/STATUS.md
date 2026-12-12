@@ -151,3 +151,31 @@ the generated module in the same relative layout.
 Markup supports a checked subset of HTML. The parser does not perform browser
 error recovery. Ordinary interpolation inserts typed text and descriptions,
 and does not accept raw markup or scriptable attribute contexts.
+
+## Stage 6 — Typed CSS selectors and XPath: Gate passed
+
+- `src/Css.am8`, `src/XPath.am8`, `src/Lexer.am8`, `src/Parser.am8`: add
+  located query grammars, retain verbatim query text, infer query categories,
+  and reject unsupported interpolation and syntax.
+- `src/Infer.am8`, `src/Linker.am8`, `src/Lower.am8`, `src/host.cpp`,
+  `runtime/core.mjs`: add `Selector`, `XPath`, and `Attribute` types and
+  the native query operations. Selection preserves node identity and order;
+  XPath uses the context's own document and namespace bindings.
+- `tests/query/`, `tests/check_queries.py`, `tests/frontend.ast`, `Makefile`,
+  `README.md`, and `docs/`: add the cumulative Firefox differential gate,
+  update the AST snapshot, and document the supported query syntax.
+
+| Command or run | Result |
+|---|---|
+| `make check-5` and a clean cumulative build before changes | Last recorded gate and bootstrap passed. |
+| `make clean && make -j2 check CXXFLAGS='-Wall -Wextra -Wpedantic'` | Warning-free build; Gates 1–6 passed from clean sources. |
+| `make -j2 check-6` | Gates 1–6 passed. Optimized and unoptimized queries replayed byte-for-byte through the SDK. Firefox matched `querySelectorAll` and `document.evaluate` for scoped selectors, escaped names, selector lists, empty results, reverse axes, attributes, XML namespaces, and scalar values. |
+| Gate 6 diagnostics | Rejected malformed queries and incompatible annotations with source locations. An unresolved XPath prefix failed at runtime. |
+| Additional Firefox syntax comparison | 39 accepted and rejected CSS/XPath examples agreed with the native APIs. |
+| Invoke `build/jymlc` from `/tmp/opencode` | Checking, typed IR, optimized AMIR, and optimized JavaScript emission passed. Node loaded the query descriptions without a browser document. |
+| `python3 -m unittest discover -s tests` in `cornerstone/Amalgam8/SDK` | All 43 tests passed. |
+
+Query literals support the browser-oriented subsets described in
+[`docs/language.md`](docs/language.md#css-selectors-and-xpath). CSS
+pseudo-elements and namespaces, and the XPath namespace axis, variables,
+and extension functions, are outside those subsets.

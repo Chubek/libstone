@@ -15,6 +15,7 @@ int main(int argc, char** argv) {
     output.replace_extension(".hpp");
     am8::Options options;
     options.limits.source_bytes = 512 * 1024;
+    options.limits.rewrites = 8192;
     options.limits.expansion_work = 128 * 1024 * 1024;
     try {
         am8::publish(output, am8::compile_file(input, options).source);

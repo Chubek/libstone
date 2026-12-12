@@ -25,7 +25,7 @@ build/jymlc: scripts/jymlc.py build/parser
 	printf '%s\n' '#!/bin/sh' 'exec $(PYTHON) "$$(dirname "$$0")/../scripts/jymlc.py" "$$@"' > $@
 	chmod +x $@
 
-check: check-5
+check: check-6
 
 check-1: all
 	sh tests/check.sh
@@ -42,6 +42,9 @@ check-4: check-3
 
 check-5: check-4
 	$(PYTHON) tests/check_dom.py
+
+check-6: check-5
+	$(PYTHON) tests/check_queries.py
 
 clean:
 	rm -rf build

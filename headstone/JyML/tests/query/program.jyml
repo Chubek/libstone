@@ -1,0 +1,43 @@
+let tree () = DOM.of_handle (dom {<section id="scope"><div class="group">
+  <span id="café" data-code="x1" data-literal="&#36;{literal}" class="note">first</span>
+  <span id="with+plus" data-code="X2" class="note disabled">second</span>
+  <span class="other">third</span>
+</div><p class="note"> a   phrase </p><em class="note">last</em></section>});;
+
+let typed_span : tag_span Selector = css { :scope > div > span.note[data-code^=x]:not(.disabled) };;
+let css_first root = DOM.select root typed_span;;
+let css_all root = DOM.selectAll root typed_span;;
+let css_escaped root = DOM.selectAll root css { #caf\E9, #with\+plus };;
+let escaped_tag : tag_span Selector = css { s\70 an.note, span.other };;
+let css_escaped_tag root = DOM.selectAll root escaped_tag;;
+let css_groups root = DOM.selectAll root css { div + p.note, p.note ~ em, :is(span, strong)[data-code="x2" i] };;
+let css_nth root = DOM.selectAll root css { :scope span:nth-child(2n + 1) };;
+let css_has root = DOM.selectAll root css { div:has(> span.note) };;
+let css_literal root = DOM.selectAll root css { span[data-literal="${literal}"] };;
+let css_upper root = DOM.selectAll root css { SPAN };;
+let css_none root = DOM.select root css { span.absent };;
+let css_empty root = DOM.selectAll root css { .absent };;
+let css_scoped root = DOM.selectAll root css { :scope > .group > .note };;
+let replace_selected root =
+  match (css_first root, css_first root) with
+  | (Some old, Some next) -> DOM.replace (DOM.of_handle old) (DOM.of_handle next)
+  | _ -> ();;
+
+let xp_nodes root = DOM.evaluate root xpath { .//span[@data-code and contains(@class, 'note')] };;
+let xp_axes root = DOM.evaluate root xpath { descendant::span[@data-code]/preceding-sibling::span[1] | descendant::em };;
+let xp_texts root = DOM.evaluate root xpath { .//span/text() };;
+let xp_attributes root = DOM.evaluate root xpath { .//span/@data-code };;
+let attribute_parts (item : Attribute) =
+  (Attribute.name item, Attribute.localName item, Attribute.namespaceURI item, Attribute.value item);;
+let xp_count_expr : float XPath = xpath { count(.//span) };;
+let xp_count root = DOM.evaluate root xp_count_expr;;
+let xp_string root = DOM.evaluate root xpath { normalize-space(string(.//p[1])) };;
+let xp_bool root = DOM.evaluate root xpath { boolean(.//span[@data-code = 'X2']) and count(.//em) = 1 };;
+let xp_number root = DOM.evaluate root xpath { (round(4.6) + 2) div 2 };;
+let xp_nan root = DOM.evaluate root xpath { number('not a number') };;
+let xp_literal root = DOM.evaluate root xpath { concat('${literal}', '\') };;
+let xp_empty root = DOM.evaluate root xpath { .//missing };;
+let xp_document root = DOM.evaluate root xpath { /html/body/aside };;
+let xp_namespace root = DOM.evaluate root xpath { /r/r:entry[r:sub] };;
+let xp_ns_attributes root = DOM.evaluate root xpath { /r/r:entry/@r:key };;
+let xp_unknown_namespace root = DOM.evaluate root xpath { .//unknown:missing };;

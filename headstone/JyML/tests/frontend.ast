@@ -23,8 +23,14 @@
           {"kind":"hole","span":[125,132,3,38,3,45]}
             {"kind":"name","span":[127,131,3,40,3,44],"text":"item"}
           {"kind":"hole","span":[132,157,3,45,3,69]}
-            {"kind":"css","span":[134,156,3,47,3,68]}
-              {"kind":"embed_text","span":[139,155,3,52,3,67],"text":" .note > #café "}
+            {"kind":"css","span":[134,156,3,47,3,68],"text":" .note > #café "}
+              {"kind":"css_selector_list","span":[140,154,3,53,3,66]}
+                {"kind":"css_complex","span":[140,154,3,53,3,66]}
+                  {"kind":"css_compound","span":[140,145,3,53,3,58]}
+                    {"kind":"css_class","span":[140,145,3,53,3,58],"text":"note"}
+                  {"kind":"css_combinator","span":[146,147,3,59,3,60],"text":">"}
+                  {"kind":"css_compound","span":[148,154,3,61,3,66]}
+                    {"kind":"css_id","span":[148,154,3,61,3,66],"text":"café"}
         {"kind":"markup_text","span":[161,164,3,73,3,76],"text":"} "}
   {"kind":"let","span":[168,196,4,1,4,29]}
     {"kind":"name","span":[172,177,4,5,4,10],"text":"group"}

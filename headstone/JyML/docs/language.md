@@ -35,9 +35,9 @@ in quoted literals. Tokens and ASTs retain the spelling before decoding.
 The CLI reports frontend diagnostics on stderr as `path:line:column: message`.
 Token emission validates all lexical input but can succeed on an incomplete
 syntactic expression. AST emission additionally parses the source; it does not
-perform name resolution or inference. It checks the structure of `html` and
-`dom` literals. No output is published on failure. `-o` publishes a completed
-file atomically, and cannot overwrite the input source.
+perform name resolution or JyML inference. It parses the structure of `html`,
+`dom`, `css`, and `xpath` literals. No output is published on failure. `-o`
+publishes a completed file atomically, and cannot overwrite the input source.
 
 Tokens are a JSON array of `{kind, span, text}` objects. The AST is a JSON tree
 rooted at `program`, with `{kind, span, text?, children?}` nodes. Omitted
@@ -64,15 +64,14 @@ The tree uses source child order. The main node layouts are:
 | `html`, `dom` | Ordered markup children, including whitespace |
 | `markup_element` | Attributes and spreads first, then ordered contents |
 | `markup_attr`, `markup_spread` | Static value or hole for `markup_attr` (no child for presence), a hole for `markup_spread` |
-| `css`, `xpath` | `embed_text` and `hole` parts |
+| `css`, `xpath` | Located query ASTs; the literal's `text` retains its verbatim body |
 | `hole` | One ML expression |
 
 Literal, identifier, and constructor nodes are leaves. In pattern position
 there are also wildcard, constructor application, cons, alias, and
 alternative nodes. Type positions use variables, qualified names, record
 types, products, applications and arrows. Markup has `markup_text` and
-`markup_comment` leaves. Selectors, XPath, and event handlers are scheduled
-for Stages 6–7.
+`markup_comment` leaves. Event handlers are scheduled for Stage 7.
 
 ## Binding, modules and evaluation
 
@@ -328,17 +327,81 @@ detaches the instance. Static descriptions can be shared in the generated
 module. `create`, `create_element`, `instantiate`, and `dom { … }` create
 fresh browser trees without reparsing strings as HTML.
 
+## CSS selectors and XPath
+
+`css { … }` and `xpath { … }` parse and check literal queries at their
+original source locations. The compiler retains their verbatim text for
+the browser's query engines. These literals do not interpolate JyML values.
+
+```jyml
+let choice : tag_span Selector = css { :scope > span.note[lang|=en] };;
+let first root = DOM.select root choice;;
+let count root = DOM.evaluate root xpath { count(.//span) };;
+```
+
+CSS supports selector lists, type and universal selectors, IDs, classes,
+escaped identifiers and strings, attribute tests (presence, `=`, `~=`,
+`|=`, `^=`, `$=`, `*=` and the `i` flag), and descendant, child (`>`),
+adjacent-sibling (`+`) and subsequent-sibling (`~`) combinators. Supported
+pseudo-classes include `:scope`, `:root`, child and state tests, `:is()`,
+`:where()`, `:not()`, `:has()` with relative selectors, `:nth-*()`,
+`:lang()` with one identifier, and `:dir()`. Selector-list arguments are
+checked in full.
+CSS namespaces, pseudo-elements, the column combinator, and nested `:has()`
+are outside this subset.
+
+If every alternative has the same explicit type in its rightmost compound,
+the selector has that tag (for example `tag_span Selector`). Otherwise it
+has type `tag_any Selector`. An explicit type with uppercase ASCII also
+falls back to `tag_any`, since XML contexts preserve case. An annotation
+cannot claim a more specific tag than the selector proves. CSS queries use
+native `querySelector` or `querySelectorAll` on the supplied element,
+document, or document fragment.
+`DOM.select` returns `None` when nothing matches. Matches retain native node
+identity, and `selectAll` returns them in document order.
+
+XPath follows XPath 1.0 browser syntax: absolute and relative paths, name
+and node tests, forward and reverse axes, predicates, unions, scalar
+operators, and the XPath core functions with checked arity. Prefixes use
+the native context's namespace bindings; `xml` has its standard binding.
+The namespace axis, variables, and extension functions are unsupported.
+A relative path such as `.//span` starts at the context; an absolute path
+uses the native document root, including when the context belongs to
+another document.
+
+| XPath expression type | JyML literal type |
+|---|---|
+| Node set | `(DOM list) XPath` |
+| Statically attribute-only set | `(Attribute list) XPath` |
+| String | `string XPath` |
+| Boolean | `bool XPath` |
+| Number (the native double, including NaN) | `float XPath` |
+
+`DOM.evaluate` requests a document-order snapshot for node sets and verifies
+the native type for scalar results. An incompatible annotation is a compile
+error. Native query errors, including unresolved namespace prefixes, are
+propagated. A JyML DOM instance used as a query context must have exactly
+one root; XPath requires a context node supported by the native evaluator.
+
+| Function | Type |
+|---|---|
+| `DOM.select` | `DOM -> 'tag Selector -> 'tag Handle option` |
+| `DOM.selectAll` | `DOM -> 'tag Selector -> 'tag Handle list` |
+| `DOM.evaluate` | `DOM -> 'a XPath -> 'a` |
+| `Attribute.name`, `Attribute.localName`, `Attribute.value` | `Attribute -> string` |
+| `Attribute.namespaceURI` | `Attribute -> string option` |
+
 ## Embedded language boundaries
 
 `html`, `dom`, `css` and `xpath` introduce brace-delimited literals. The
-lexer retains embedded text and whitespace, interleaved with `${…}` holes.
-A hole contains a JyML expression and can itself contain an embedded literal.
-Backslash escapes shield embedded delimiters and are retained in raw text.
-Other raw braces balance. Quotes shield braces in CSS, XPath, and in
-HTML/DOM tag attributes; `${…}` can still open a hole inside a quote.
-HTML/DOM comments (`<!-- … -->`) and CSS comments (`/* … */`) are opaque to
-brace and interpolation recognition. Quotes and apostrophes in ordinary
-HTML/DOM text do not start quoted attributes.
-Text chunks and holes have separate source spans; later passes use these
-spans when interpreting markup and selector syntax, validating context and
-types, and constructing runtime values.
+lexer retains embedded text and whitespace. HTML and DOM can interleave
+`${…}` holes, even inside quoted attributes. A hole contains a JyML expression
+and can itself contain an embedded literal.
+
+Quotes shield braces in CSS, XPath, and HTML/DOM attributes. CSS escapes and
+markup escapes also shield escaped delimiters. XPath 1.0 does not use
+backslash escapes in its strings. Query literals do not interpolate; inside a
+quoted CSS or XPath string, `${` is literal text. HTML/DOM comments
+(`<!-- … -->`) and CSS comments (`/* … */`) are opaque to brace and hole
+recognition. Quotes and apostrophes in ordinary HTML/DOM text do not start
+quoted attributes. Embedded syntax retains its original source spans.

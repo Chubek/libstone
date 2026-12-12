@@ -435,15 +435,20 @@ function instantiateDOM(doc, value) {
 
 const handleRoots = new WeakMap();
 
+function liveHandle(nodes, emptyPosition) {
+    Object.freeze(nodes);
+    const handle = Object.freeze({nodes});
+    handleRoots.set(handle, nodes.length ? nodes : [emptyPosition]);
+    return handle;
+}
+
 export const dom_create = value => {
     if (!descriptions.has(value)) throw new TypeError("JyML DOM: expected a description");
     const doc = dom_document();
     const descriptionsToCreate = isGroup(value) ? value.children : [value];
-    const nodes = Object.freeze(descriptionsToCreate.map(root => instantiateDOM(doc, root)));
-    const handle = Object.freeze({nodes});
+    const nodes = descriptionsToCreate.map(root => instantiateDOM(doc, root));
     // Empty descriptions still have a replaceable position after mounting.
-    handleRoots.set(handle, nodes.length ? nodes : [doc.createTextNode("")]);
-    return handle;
+    return liveHandle(nodes, nodes.length ? undefined : doc.createTextNode(""));
 };
 
 export const dom_nodes = handle => {
@@ -511,11 +516,128 @@ export const dom_remove = handle => {
 
 export const dom_replace = old => replacement => {
     const roots = liveRoots(old);
-    if (old === replacement) return;
+    const replacementRoots = liveRoots(replacement);
+    if (roots.length === replacementRoots.length &&
+        roots.every((root, index) => root === replacementRoots[index])) return;
+    // Query handles can overlap an instance without being the same handle.
+    const oldRoots = new Set(roots);
+    if (replacementRoots.some(root => oldRoots.has(root))) {
+        throw new TypeError("JyML DOM: cannot replace an instance with overlapping roots");
+    }
     const parent = roots[0].parentNode;
     if (!parent || roots.some(root => root.parentNode !== parent)) {
         throw new TypeError("JyML DOM: cannot replace an unmounted or split instance");
     }
     insertDOM(parent, replacement, roots[0]);
     dom_remove(old);
+};
+
+// Query descriptors are immutable and can be passed independently of their
+// evaluation context. The source stays verbatim for the native engines.
+const selectors = new WeakMap();
+const xpaths = new WeakMap();
+
+export const dom_selector = source => {
+    const selector = Object.freeze({});
+    selectors.set(selector, source);
+    return selector;
+};
+
+// The compiler supplies the XPath AST's result-kind name.
+export const dom_xpath = kind => source => {
+    const xpath = Object.freeze({});
+    xpaths.set(xpath, {kind, source});
+    return xpath;
+};
+
+function nativeNodeType(node) {
+    if (!globalThis.Node) throw new TypeError("JyML DOM: browser nodes are required");
+    // A native getter checks the WebIDL brand and also accepts other realms.
+    return Object.getOwnPropertyDescriptor(Node.prototype, "nodeType").get.call(node);
+}
+
+function queryContext(value) {
+    if (!handleRoots.has(value)) return value;
+    const {nodes} = value;
+    if (nodes.length !== 1) throw new TypeError("JyML DOM: a query needs exactly one context root");
+    return nodes[0];
+}
+
+function selectorContext(node) {
+    switch (nativeNodeType(node)) {
+    case 1: return Element.prototype;
+    case 9: return Document.prototype;
+    case 11: return DocumentFragment.prototype;
+    default: throw new TypeError("JyML DOM: CSS requires an element, document, or document fragment");
+    }
+}
+
+function selectorSource(selector) {
+    if (!selectors.has(selector)) throw new TypeError("JyML DOM: expected a CSS selector");
+    return selectors.get(selector);
+}
+
+function option(value) {
+    return value === null ? variant_make(-1n)(undefined) : variant_make(-2n)(value);
+}
+
+function orderedList(length, at) {
+    let list = list_nil();
+    for (let index = length - 1; index >= 0; --index) list = list_cons(at(index))(list);
+    return list;
+}
+
+export const dom_select = context => selector => {
+    const node = queryContext(context);
+    const match = selectorContext(node).querySelector.call(node, selectorSource(selector));
+    return option(match === null ? null : liveHandle([match]));
+};
+
+export const dom_select_all = context => selector => {
+    const node = queryContext(context);
+    const matches = selectorContext(node).querySelectorAll.call(node, selectorSource(selector));
+    return orderedList(matches.length, index => liveHandle([matches[index]]));
+};
+
+function xpathDocument(node) {
+    switch (nativeNodeType(node)) {
+    case 9: return node;
+    // Element, attribute, text, CDATA, processing instruction, and comment.
+    case 1: case 2: case 3: case 4: case 7: case 8:
+        return Object.getOwnPropertyDescriptor(Node.prototype, "ownerDocument").get.call(node);
+    default: throw new TypeError("JyML DOM: unsupported XPath context node");
+    }
+}
+
+function attribute(node) {
+    if (nativeNodeType(node) !== 2) throw new TypeError("JyML DOM: expected an attribute");
+    return node;
+}
+
+export const attribute_name = node => attribute(node).name;
+export const attribute_local_name = node => attribute(node).localName;
+export const attribute_namespace_uri = node => option(attribute(node).namespaceURI);
+export const attribute_value = node => attribute(node).value;
+
+export const dom_evaluate = context => xpath => {
+    const query = xpaths.get(xpath);
+    if (!query) throw new TypeError("JyML DOM: expected an XPath expression");
+    const node = queryContext(context);
+    const doc = xpathDocument(node);
+    const resolve = prefix => prefix === "xml" ? "http://www.w3.org/XML/1998/namespace" :
+        Node.prototype.lookupNamespaceURI.call(node, prefix);
+    const {kind, source} = query;
+    const isNodeSet = kind === "node-set" || kind === "attribute-set";
+    const result = Document.prototype.evaluate.call(doc, source, node, resolve,
+        isNodeSet ? XPathResult.ORDERED_NODE_SNAPSHOT_TYPE : XPathResult.ANY_TYPE, null);
+    if (kind === "node-set") {
+        return orderedList(result.snapshotLength, index => liveHandle([result.snapshotItem(index)]));
+    }
+    if (kind === "attribute-set") {
+        return orderedList(result.snapshotLength, index => attribute(result.snapshotItem(index)));
+    }
+    if (kind === "string" && result.resultType === XPathResult.STRING_TYPE) return result.stringValue;
+    if (kind === "number" && result.resultType === XPathResult.NUMBER_TYPE) return result.numberValue;
+    if (kind === "boolean" && result.resultType === XPathResult.BOOLEAN_TYPE) return result.booleanValue;
+    throw new TypeError("JyML DOM: native XPath result does not match the inferred type");
 };

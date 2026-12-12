@@ -173,6 +173,9 @@ struct TypeGraph {
         case JYD_TEMPLATE: json_string("Template"); break;
         case JYD_DOM: json_string("DOM"); break;
         case JYD_HANDLE: json_string("Handle"); break;
+        case JYD_SELECTOR: json_string("Selector"); break;
+        case JYD_XPATH: json_string("XPath"); break;
+        case JYD_ATTRIBUTE: json_string("Attribute"); break;
         case JYD_HTML_TAG:
             json_string("html_tag");
             std::cout << ",\"name\":";

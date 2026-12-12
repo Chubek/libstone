@@ -76,8 +76,11 @@ patterns        = [ pattern, { ";", pattern }, [ ";" ] ] ;
 pattern-field   = name, [ "=", pattern ] ;
 
 literal         = integer | float | string | character | bytes | "true" | "false" ;
-embedded        = ( "html" | "dom" | "css" | "xpath" ), "{",
-                  { embedded-text | "${", expression, "}" }, "}" ;
+embedded        = ( "html" | "dom" ), "{", markup, "}"
+                | "css", "{", css-selector-list, "}"
+                | "xpath", "{", xpath-expression, "}" ;
+(* css-selector-list and xpath-expression use the respective browser query
+   grammars described in language.md. Neither has JyML interpolation. *)
 
 (* The html/dom bodies refine the embedded parts after the lexer delimits
    the literal. Names are case-insensitive ASCII; closing tags must match.
