@@ -6,7 +6,7 @@
   "hints": [],
   "extension": ".mjs",
   "kind": "interpreted",
-  "semantic_profiles": ["exact-int"],
+  "semantic_profiles": ["exact-int", "functional-v1"],
   "identifier": {
     "style": "verbatim",
     "reserved": [

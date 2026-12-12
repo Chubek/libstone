@@ -1,0 +1,14 @@
+{
+  "source_semantics": "functional-v1",
+  "variants": {"MaybeInt": {"None": "unit", "Some": "int"}},
+  "bindings": [
+    ["add", ["lambda", "x", "int", ["lambda", "y", "int",
+      ["binary", "+", ["var", "x"], ["var", "y"]]]]],
+    ["increment", ["apply", ["var", "add"], ["int", "1"]]],
+    ["answer", ["match", ["variant", "MaybeInt", "Some", ["int", "41"]], [
+      ["Some", "x", ["apply", ["var", "increment"], ["var", "x"]]],
+      ["None", "_", ["int", "0"]]
+    ]]]
+  ],
+  "exports": ["answer", "increment"]
+}

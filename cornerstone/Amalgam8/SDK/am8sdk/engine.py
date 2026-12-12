@@ -57,6 +57,8 @@ class Renderer:
         if target.data.get("kind") == "native-bridge":
             raise AmirError(f"{target.id} is a native kernel AOT target, not an AMIR renderer; "
                             "use the Amalgam8 kernel precompiler")
+        if isinstance(amir, dict) and amir.get("source_semantics") == "functional-v1":
+            raise AmirError("use adapt() for functional-v1 units")
         problems = validate_amir(amir)
         if problems:
             raise AmirError("invalid AMIR:\n  " + "\n  ".join(problems))
@@ -295,6 +297,9 @@ class Renderer:
 
 def adapt(amir, target, paradigm=None):
     """Render ``amir`` (dict) with ``target`` (:class:`~.targets.Target`)."""
+    if isinstance(amir, dict) and amir.get("source_semantics") == "functional-v1":
+        from .functional import emit_functional
+        return emit_functional(amir, target)
     return Renderer(amir, target, paradigm).adapt()
 
 

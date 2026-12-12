@@ -73,6 +73,9 @@ def cmd_adapt(args):
         amir = json.loads(text)
     target = load_target(d, args.target, schema=None)
     paradigm = load_paradigm(d, target.data["paradigm"])
+    functional = isinstance(amir, dict) and amir.get("source_semantics") == "functional-v1"
+    if args.semantics and functional != (args.semantics == "functional-v1"):
+        raise ValueError("functional-v1 requires matching source semantics")
     if args.from_ml or args.semantics == "exact-int":
         amir = lower_exact_int(amir, target)
     source = adapt(amir, target, paradigm)
@@ -108,8 +111,8 @@ def build_parser():
                        help="treat INPUT as .am8 source instead of AMIR JSON")
     modes.add_argument("--from-ml", action="store_true",
                        help="parse the MiniML exact-Int/Bool profile (Node only)")
-    a.add_argument("--semantics", choices=("syntax", "exact-int"), default=None,
-                   help="select syntax adaptation or the Node BigInt/Bool profile")
+    a.add_argument("--semantics", choices=("syntax", "exact-int", "functional-v1"), default=None,
+                   help="select syntax, exact-int or checked functional ES modules")
     a.add_argument("input", metavar="INPUT", help="AMIR .json or .am8 file")
     a.add_argument("-o", "--output", metavar="OUT", help="write to OUT instead of stdout")
     a.set_defaults(func=cmd_adapt)

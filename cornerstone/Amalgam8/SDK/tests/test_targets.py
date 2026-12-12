@@ -17,9 +17,9 @@ FIX = pathlib.Path(__file__).resolve().parents[1] / "examples"
 class TestTargets(unittest.TestCase):
     def test_list_targets(self):
         ids = a.list_targets(D)
-        for expected in ("C", "C++", "Python", "Java", "SML", "OCaml", "Crystal", "Node", "Tilly"):
+        for expected in ("C", "C++", "Python", "Java", "SML", "OCaml", "Crystal", "Node", "JavaScript", "Tilly"):
             self.assertIn(expected, ids)
-        self.assertEqual(len(ids), 9)
+        self.assertEqual(len(ids), 10)
 
     def test_list_paradigms(self):
         ids = a.list_paradigms(D)

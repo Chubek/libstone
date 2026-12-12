@@ -103,6 +103,13 @@ def validate_amir(obj):
     problems = []
     if not isinstance(obj, dict):
         return ["amir: document must be an object"]
+    if obj.get("source_semantics") == "functional-v1":
+        from .functional import Compiler
+        try:
+            Compiler().emit(obj)
+        except (AmirError, RecursionError) as exc:
+            return [str(exc)]
+        return []
     _check(obj.get("amir") == AMIR_VERSION,
            f"amir: expected version {AMIR_VERSION!r}, got {obj.get('amir')!r}", problems)
     _check(bool(obj.get("name")), "amir: missing 'name'", problems)

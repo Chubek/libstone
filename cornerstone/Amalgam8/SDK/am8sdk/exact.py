@@ -19,8 +19,8 @@ def lower_exact_int(amir, target):
     remainder; both throw on zero. This function rejects rather than guesses
     at C pointer, fixed-width arithmetic, FFI, and runtime representations.
     """
-    if target.data["id"] != "Node" or "exact-int" not in target.data.get("semantic_profiles", []):
-        raise AmirError("the exact-int profile currently requires the Node target declaring exact-int")
+    if target.data["id"] not in ("Node", "JavaScript") or "exact-int" not in target.data.get("semantic_profiles", []):
+        raise AmirError("the exact-int profile currently requires the Node target or JavaScript target declaring exact-int")
     if target.data["identifier"]["style"] != "verbatim":
         raise AmirError("the exact-int profile requires verbatim Node identifiers")
     try:
@@ -36,7 +36,7 @@ def _lower(amir, target):
     def fail(where, message):
         raise AmirError(f"{where}: {message}")
 
-    if amir["mode"] != "api" or amir.get("entry") is not None or amir.get("entry_raw"):
+    if amir.get("mode") != "api" or amir.get("entry") is not None or amir.get("entry_raw"):
         fail("unit", "exact-int supports API modules only")
     if amir.get("dependencies"):
         fail("unit", "external dependencies are unsupported by exact-int")

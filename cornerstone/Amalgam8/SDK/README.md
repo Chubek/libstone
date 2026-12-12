@@ -166,3 +166,9 @@ rejected by this path. The lowering rewrites checked integer tokens into
 BigInt literals for rendering. The `Node.t` descriptor advertises this
 profile through its optional `semantic_profiles` list. Plain `adapt` and `adapt --from-am8` continue to use legacy
 syntax-only adaptation.
+
+## Checked functional ES modules
+
+External compilers can emit the [functional-v1 profile](docs/functional.md)
+directly. The JavaScript target supports browser ES modules and exact-int
+MiniML. The Node target also accepts functional-v1.

@@ -14,6 +14,6 @@
   },
   "notes": [
     "This descriptor records the retired ahead-of-time Domainlet pilot. The Tilly runtime no longer implements it.",
-    "kernel.ti defines the C source profile and versioned process interface recorded by this target. The AMIR template renderer cannot use it."
+    "Kernel.ti defines the C source profile and versioned process interface recorded by this target. The AMIR template renderer cannot use it."
   ]
 }
