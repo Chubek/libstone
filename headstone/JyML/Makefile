@@ -5,29 +5,29 @@ PYTHON = python3
 
 all: build/jymlc
 
-build/amalgam8: $(AM8)/Amalgam8Base.cpp $(AM8)/*.hpp ../../firestone/libdsl/LibDSL.hpp
+build/amalgam8: scripts/generate.cpp $(AM8)/*.hpp ../../firestone/libdsl/LibDSL.hpp
 	mkdir -p build
-	$(CXX) $(CXXFLAGS) -std=c++20 -I../../firestone/libdsl $(AM8)/Amalgam8Base.cpp -o $@
+	$(CXX) $(CXXFLAGS) -std=c++20 -I$(AM8) -I../../firestone/libdsl scripts/generate.cpp -o $@
 
-build/Lexer.am8: src/Lexer.am8 build/amalgam8
-	cp src/Lexer.am8 build/
+build/Compiler.hpp: src/*.am8 build/amalgam8
+	cp src/*.am8 build/
+	build/amalgam8 --api build/Compiler.am8
 
-build/Parser.hpp: src/Parser.am8 build/Lexer.am8 build/amalgam8
-	cp src/Parser.am8 build/
-	build/amalgam8 --api build/Parser.am8
-
-build/parser: src/host.cpp build/Parser.hpp
+build/parser: src/host.cpp build/Compiler.hpp
 	$(CXX) $(CXXFLAGS) -std=c++20 -Ibuild src/host.cpp -o $@
 
 build/jymlc: scripts/jymlc.py build/parser
 	printf '%s\n' '#!/bin/sh' 'exec $(PYTHON) "$$(dirname "$$0")/../scripts/jymlc.py" "$$@"' > $@
 	chmod +x $@
 
-check: check-1
+check: check-2
 
 check-1: all
 	sh tests/check.sh
 	$(PYTHON) tests/check_frontend.py
+
+check-2: check-1
+	$(PYTHON) tests/check_core.py
 
 clean:
 	rm -rf build

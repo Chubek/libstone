@@ -127,10 +127,54 @@ denotes a single byte. Boolean, unit, character, string and byte values have
 distinct types. Later stages add static inference with a value restriction,
 collection and variant types, and explicit mutable references.
 
-At Stage 1 the execution backend supports only the bootstrap forms listed in
-the [README](../README.md). `--check`, `--emit-amir` and JavaScript emission
-diagnose a parsed form outside that subset. `--emit-amir` emits the SDK's
-`functional-v1` JSON; it does not emit the Amalgam8 native C-oriented AMIR.
+## Typed functional core
+
+The Stage 2 core supports `let`, `let … in`, `fun`, application, `let rec`,
+conditionals, primitive values, and the operators listed below. A function
+definition `let f x y = body` is curried like `let f = fun x -> fun y -> body`.
+Bindings are visible after their definition; recursive function bindings are
+visible while checking their bodies. Local names and parameters can shadow
+outer bindings. Duplicate names in the same top-level scope are errors.
+An `and` group binds simultaneously: only a recursive group exposes the group
+names to its right-hand sides. Name, wildcard and unit binding patterns are
+available in the core; collection and variant patterns belong to Stage 3.
+
+The checker uses Hindley–Milner inference. Each use of a generalized
+binding instantiates its type independently. Inference rejects an infinite
+type, as in `fun x -> x x`. Parenthesized annotations such as `(x : int)` and
+binding annotations constrain the inferred type. Type names are `unit`,
+`bool`, `int`, `float`, `char`, `string`, `bytes`; `->` is right-associative.
+The value restriction generalizes only syntactic values, such as a function,
+name, or literal; the result of an application or conditional is monomorphic.
+
+Stage 2 `+ - * / mod`, unary `+ -`, and comparisons `= <> < <= > >=` are
+integer operations. `&&` and `||` require boolean operands; `^` concatenates
+strings. In `first; second`, `first` must have type `unit`. Floating-point
+arithmetic is explicit through the curried
+`float_add`, `float_sub`, `float_mul`, and `float_div` functions. Use
+`float_of_int` to convert a BigInt to a Number (which may round) and
+`int_of_float` to truncate a finite Number toward zero and convert to BigInt.
+`int_of_float` traps on infinities and NaN. Characters are represented
+as single-scalar JavaScript strings, and bytes as `Uint8Array` values.
+
+The JavaScript interface exports monomorphic top-level bindings. A binding
+with a generalized type is available within its source module and omitted
+from JS exports. To export it at a particular type, declare a monomorphic
+binding, for example `let identity_int : int -> int = id`. Each used
+specialization is lowered to the SDK's monomorphic functional profile. A type
+variable still unconstrained after source inference is represented as `unit`
+in the target. Monomorphic export names retain their JyML spelling.
+
+`--infer` lists type schemes for named top-level bindings; `'_a`-style names
+denote unquantified type variables. `--emit-typed-ir` writes a resolved
+source tree with node IDs, type IDs, binding references, and ordered
+quantifier IDs where applicable. Its `types` table represents a primitive type
+as a name, a variable as `"var"`, and an arrow as `[parameter, result]`.
+`--emit-tokens` and `--emit-ast` remain available for frontend-only inspection.
+Typing and compilation diagnose forms from later stages. `--emit-amir`
+emits the checked SDK `functional-v1` JSON, distinct from the Amalgam8
+native C-oriented AMIR. Primitive runtime imports in Stage 2 point to the
+checkout's `runtime/core.mjs`.
 
 ## Embedded language boundaries
 

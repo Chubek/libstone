@@ -1,0 +1,571 @@
+; Specialize resolved JyML bindings and construct a functional-v1 unit.
+(library JyMLLower
+  (import "Lexer.am8")
+  (import "Storage.am8")
+  (import "Infer.am8")
+  (export jy_lower jy_lower_aliases)
+
+  ; A scope is one source declaration or an `and` group. Every lowered copy of
+  ; a function gets fresh scopes for its local declarations. Instances belong
+  ; to these scopes, rather than to the shared source nodes.
+  (enum JylArena ((JYL_SCOPE 10) JYL_BINDING JYL_INSTANCE JYL_TYPE JYL_SUBST JYL_SELF JYL_FLAGS))
+  (enum JylScope (JYLS_PARENT JYLS_SUBST JYLS_SELF JYLS_BINDINGS JYLS_LAST_BINDING
+                  JYLS_RECURSIVE JYLS_NEXT JYLS_WIDTH))
+  (enum JylBinding (JYLB_NODE JYLB_NAME JYLB_NEXT JYLB_PREV JYLB_FIRST JYLB_LAST JYLB_WIDTH))
+  (enum JylInstance (JYLI_TYPE JYLI_VALUE JYLI_PREV JYLI_NEXT JYLI_WIDTH))
+  (enum JylType (JYLT_ARG JYLT_RESULT JYLT_WIDTH))
+  (enum JylSubst (JYLM_VAR JYLM_TYPE JYLM_NEXT JYLM_WIDTH))
+  (enum JylSelf (JYLF_SCOPE JYLF_BINDING JYLF_SUBST JYLF_PARENT JYLF_WIDTH))
+  (enum JylRuntime
+    (JYLR_PARSE_INT JYLR_PARSE_FLOAT JYLR_PARSE_CHAR JYLR_PARSE_BYTES JYLR_PARSE_STRING
+     JYLR_CONCAT_STRING JYLR_FLOAT_OF_INT JYLR_INT_OF_FLOAT
+     JYLR_FLOAT_ADD JYLR_FLOAT_SUB JYLR_FLOAT_MUL JYLR_FLOAT_DIV
+     JYLR_FLOAT JYLR_CHAR JYLR_BYTES JYLR_WIDTH))
+
+  (var int jyl_flags 0)
+  (var int jyl_imports 0)
+  (var int jyl_has_imports 0)
+  (var int jyl_opaque 0)
+  (var int jyl_aliases 0)
+  (var int jyl_work 0)
+  (var int jyl_active_rhs 0)
+
+  (syntax (need-lower $value) (if (! $value) (return 0)))
+  (syntax (get-lower $arena $id $field) (call jy_get $arena $id $field))
+  (syntax (write-lower $arena $id $field $value) (expr (call jy_set $arena $id $field $value)))
+  (syntax (json-text $text) (call jy_json_string (string $text)))
+
+  (fn int jyl_kind ((int node) ((ptr (const char)) kind))
+    (return (call jy_same (call jy_kind node) kind)))
+
+  (fn int jyl_last ((int node))
+    (return (call jy_at node (- (call jy_count node) 1))))
+
+  (fn int jyl_error ((int node) ((ptr (const char)) message))
+    (return (call jy_error (call jy_node_start node) message)))
+
+  (fn int jyl_work_unit ((int node))
+    (block
+      (set jyl_work (+ jyl_work 1))
+      (if (> jyl_work 200000)
+        (return (call jyl_error node "specialization exceeds lowering work limit")))
+      (return 1)))
+
+  (fn int jyl_primitive ((int tag))
+    (return (- -1 tag)))
+
+  (fn int jyl_form1 (((ptr (const char)) op) (int a))
+    (return (call jy_push (call jy_push (call jy_array) (call jy_json_string op)) a)))
+
+  (fn int jyl_form2 (((ptr (const char)) op) (int a) (int b))
+    (return (call jy_push (call jyl_form1 op a) b)))
+
+  (fn int jyl_form3 (((ptr (const char)) op) (int a) (int b) (int c))
+    (return (call jy_push (call jyl_form2 op a b) c)))
+
+  (fn int jyl_var (((ptr (const char)) name))
+    (return (call jyl_form1 "var" (call jy_json_string name))))
+
+  (fn int jyl_opaque_type ((int flag) ((ptr (const char)) name))
+    (block
+      (let int json (call jy_json_string name))
+      (if (! (get-lower JYL_FLAGS jyl_flags flag))
+        (block
+          (write-lower JYL_FLAGS jyl_flags flag 1)
+          (expr (call jy_push jyl_opaque json))))
+      (return json)))
+
+  (fn int jyl_primitive_json ((int tag))
+    (block
+      (if (== tag JYT_UNIT) (return (json-text "unit")))
+      (if (== tag JYT_BOOL) (return (json-text "bool")))
+      (if (== tag JYT_INT) (return (json-text "int")))
+      (if (== tag JYT_STRING) (return (json-text "string")))
+      (if (== tag JYT_FLOAT) (return (call jyl_opaque_type JYLR_FLOAT "Float")))
+      (if (== tag JYT_CHAR) (return (call jyl_opaque_type JYLR_CHAR "Char")))
+      (if (== tag JYT_BYTES) (return (call jyl_opaque_type JYLR_BYTES "Bytes")))
+      (return 0)))
+
+  (fn int jyl_pair ((int arg) (int result))
+    (return (call jy_push (call jy_push (call jy_array) arg) result)))
+
+  (fn int jyl_type_json ((int type) (int node) (int depth))
+    (block
+      (need-lower (call jyl_work_unit node))
+      (if (> depth 512) (return (call jyl_error node "type exceeds lowering nesting limit")))
+      (if (< type 0)
+        (block
+          (let int json (call jyl_primitive_json (call jyl_primitive type)))
+          (if (! json) (return (call jyl_error node "expected a Stage 2 primitive type")))
+          (return json)))
+      (let int arg (call jyl_type_json (get-lower JYL_TYPE type JYLT_ARG) node (+ depth 1)))
+      (need-lower arg)
+      (let int result (call jyl_type_json (get-lower JYL_TYPE type JYLT_RESULT) node (+ depth 1)))
+      (need-lower result)
+      (return (call jyl_pair arg result))))
+
+  (fn int jyl_lookup_type ((int subst) (int var_id))
+    (block
+      (while subst
+        (block
+          (if (== (get-lower JYL_SUBST subst JYLM_VAR) var_id)
+            (return (get-lower JYL_SUBST subst JYLM_TYPE)))
+          (set subst (get-lower JYL_SUBST subst JYLM_NEXT))))
+      (return 0)))
+
+  ; A variable that has no concrete constraints can be represented by unit.
+  ; The inference tree is never mutated: each specialization owns a substitution.
+  (fn int jyl_type ((int type) (int subst) (int node) (int depth))
+    (block
+      (need-lower (call jyl_work_unit node))
+      (if (> depth 512) (return (call jyl_error node "type exceeds lowering nesting limit")))
+      (set type (call jy_type_root type))
+      (if (! type) (return (call jyl_error node "missing inferred type during lowering")))
+      (let int tag (call jy_type_tag type))
+      (if (== tag JYT_VAR)
+        (block
+          (let int concrete (call jyl_lookup_type subst type))
+          (if concrete (return concrete))
+          (return (call jyl_primitive JYT_UNIT))))
+      (if (!= tag JYT_ARROW) (return (call jyl_primitive tag)))
+      (let int arg (call jyl_type (call jy_type_left type) subst node (+ depth 1)))
+      (need-lower arg)
+      (let int returns (call jyl_type (call jy_type_right type) subst node (+ depth 1)))
+      (need-lower returns)
+      (let int result (call jy_alloc JYL_TYPE JYLT_WIDTH))
+      (write-lower JYL_TYPE result JYLT_ARG arg)
+      (write-lower JYL_TYPE result JYLT_RESULT returns)
+      (return result)))
+
+  (fn int jyl_equal_type ((int left) (int right))
+    (block
+      (if (== left right) (return 1))
+      (if (|| (< left 0) (< right 0)) (return 0))
+      (return (&& (call jyl_equal_type (get-lower JYL_TYPE left JYLT_ARG)
+                                      (get-lower JYL_TYPE right JYLT_ARG))
+                  (call jyl_equal_type (get-lower JYL_TYPE left JYLT_RESULT)
+                                      (get-lower JYL_TYPE right JYLT_RESULT))))))
+
+  (fn int jyl_specialize ((int name) (int scheme) (int concrete) (int subst))
+    (block
+      (set scheme (call jy_type_root scheme))
+      (if (== (call jy_type_tag scheme) JYT_ARROW)
+        (block
+          (set subst (call jyl_specialize name (call jy_type_left scheme)
+                           (get-lower JYL_TYPE concrete JYLT_ARG) subst))
+          (return (call jyl_specialize name (call jy_type_right scheme)
+                        (get-lower JYL_TYPE concrete JYLT_RESULT) subst))))
+      (if (! (call jy_quantifies name scheme)) (return subst))
+      (let int mapping (call jy_alloc JYL_SUBST JYLM_WIDTH))
+      (write-lower JYL_SUBST mapping JYLM_VAR scheme)
+      (write-lower JYL_SUBST mapping JYLM_TYPE concrete)
+      (write-lower JYL_SUBST mapping JYLM_NEXT subst)
+      (return mapping)))
+
+  (fn int jyl_import ((int runtime) ((ptr (const char)) name) (int arg) (int result) (int curried))
+    (block
+      (let (ptr (const char)) local_name (call jy_label "JyRuntime" runtime))
+      (if (! (get-lower JYL_FLAGS jyl_flags runtime))
+        (block
+          (write-lower JYL_FLAGS jyl_flags runtime 1)
+          (set jyl_has_imports 1)
+          (let int arg_json (call jyl_primitive_json arg))
+          (let int result_json (call jyl_primitive_json result))
+          (if curried (set result_json (call jyl_pair arg_json result_json)))
+          (let int type (call jyl_pair arg_json result_json))
+          (expr (call jy_push jyl_imports
+            (call jyl_form3 local_name (json-text "jyml:core") (call jy_json_string name) type)))))
+      (return (call jyl_var local_name))))
+
+  (syntax (runtime-entry $id $name $arg $result $curried)
+    (if (== runtime $id) (return (call jyl_import runtime $name $arg $result $curried))))
+
+  (fn int jyl_runtime ((int runtime))
+    (block
+      (runtime-entry JYLR_PARSE_INT "parse_int" JYT_STRING JYT_INT 0)
+      (runtime-entry JYLR_PARSE_FLOAT "parse_float" JYT_STRING JYT_FLOAT 0)
+      (runtime-entry JYLR_PARSE_CHAR "parse_char" JYT_STRING JYT_CHAR 0)
+      (runtime-entry JYLR_PARSE_BYTES "parse_bytes" JYT_STRING JYT_BYTES 0)
+      (runtime-entry JYLR_PARSE_STRING "parse_string" JYT_STRING JYT_STRING 0)
+      (runtime-entry JYLR_CONCAT_STRING "concat_string" JYT_STRING JYT_STRING 1)
+      (runtime-entry JYLR_FLOAT_OF_INT "float_of_int" JYT_INT JYT_FLOAT 0)
+      (runtime-entry JYLR_INT_OF_FLOAT "int_of_float" JYT_FLOAT JYT_INT 0)
+      (runtime-entry JYLR_FLOAT_ADD "float_add" JYT_FLOAT JYT_FLOAT 1)
+      (runtime-entry JYLR_FLOAT_SUB "float_sub" JYT_FLOAT JYT_FLOAT 1)
+      (runtime-entry JYLR_FLOAT_MUL "float_mul" JYT_FLOAT JYT_FLOAT 1)
+      (runtime-entry JYLR_FLOAT_DIV "float_div" JYT_FLOAT JYT_FLOAT 1)
+      (return 0)))
+
+  (fn int jyl_unwrap ((int node))
+    (block
+      (while (|| (call jyl_kind node "group") (call jyl_kind node "annotated"))
+        (set node (call jy_at node 0)))
+      (return node)))
+
+  (fn (ptr (const char)) jyl_param_name ((int pattern))
+    (return (call jy_label "JyParam" (call jyl_unwrap pattern))))
+
+  (fn (ptr (const char)) jyl_self_name ((int binding))
+    (return (call jy_label "JySelf" binding)))
+
+  (fn (ptr (const char)) jyl_instance_name ((int instance))
+    (return (call jy_label "JyBinding" instance)))
+
+  ; Both lambda syntax and binding sugar store their parameters in child order.
+  ; A recursive form binds its self name before entering the first parameter.
+  (fn int jyl_function ((int node) (int at) (int end) (int type)
+                        (int scope) (int subst) (int self) (int recursive))
+    (block
+      (if (== at end) (return (call jyl_expr (call jyl_last node) scope subst self)))
+      (let int arg (get-lower JYL_TYPE type JYLT_ARG))
+      (let int result (get-lower JYL_TYPE type JYLT_RESULT))
+      (let int body (call jyl_function node (+ at 1) end result scope subst self 0))
+      (need-lower body)
+      (let int param (call jy_json_string (call jyl_param_name (call jy_at node at))))
+      (let int arg_json (call jyl_type_json arg node 0))
+      (need-lower arg_json)
+      (if (! recursive) (return (call jyl_form3 "lambda" param arg_json body)))
+      (let int result_json (call jyl_type_json result node 0))
+      (need-lower result_json)
+      (let int form (call jyl_form3 "rec" (call jy_json_string (call jyl_self_name recursive))
+                          result_json param))
+      (expr (call jy_push form arg_json))
+      (return (call jy_push form body))))
+
+  (fn int jyl_rhs_body ((int node) (int scope) (int binding) (int subst) (int active))
+    (block
+      (let int name (get-lower JYL_BINDING binding JYLB_NAME))
+      (let int rhs (call jyl_last node))
+      (let int end (- (call jy_count node) 1))
+      (if (call jyl_kind (call jy_at node (- end 1)) "annotation") (set end (- end 1)))
+      (let int from 1)
+      (let int recursive 0)
+      (let int body_scope (get-lower JYL_SCOPE scope JYLS_PARENT))
+      (if (get-lower JYL_SCOPE scope JYLS_RECURSIVE)
+        (block
+          (set recursive binding)
+          (set body_scope scope)
+          (let int self (call jy_alloc JYL_SELF JYLF_WIDTH))
+          (write-lower JYL_SELF self JYLF_SCOPE scope)
+          (write-lower JYL_SELF self JYLF_BINDING binding)
+          (write-lower JYL_SELF self JYLF_SUBST subst)
+          (write-lower JYL_SELF self JYLF_PARENT active)
+          (set active self)
+          (if (== from end)
+            (block
+              (set node (call jyl_unwrap rhs))
+              (if (! (call jyl_kind node "lambda"))
+                (return (call jyl_error rhs "recursive value must be a function")))
+              (set from 0)
+              (set end (- (call jy_count node) 1))))))
+      (if (== from end) (return (call jyl_expr rhs body_scope subst active)))
+      (let int type (call jyl_type (call jy_type_of name) subst node 0))
+      (need-lower type)
+      (return (call jyl_function node from end type body_scope subst active recursive))))
+
+  (fn int jyl_rhs ((int scope) (int binding) (int subst) (int active))
+    (block
+      (let int node (get-lower JYL_BINDING binding JYLB_NODE))
+      (need-lower (call jyl_work_unit node))
+      (if (>= jyl_active_rhs 512)
+        (return (call jyl_error node "specialization exceeds lowering nesting limit")))
+      (set jyl_active_rhs (+ jyl_active_rhs 1))
+      (let int value (call jyl_rhs_body node scope binding subst active))
+      (set jyl_active_rhs (- jyl_active_rhs 1))
+      (return value)))
+
+  (fn int jyl_instance ((int scope) (int binding) (int type))
+    (block
+      (let int subst (get-lower JYL_SCOPE scope JYLS_SUBST))
+      (let int name (get-lower JYL_BINDING binding JYLB_NAME))
+      (let int latest (get-lower JYL_BINDING binding JYLB_LAST))
+      (let int instance latest)
+      (while instance
+        (block
+          (if (|| (! type) (call jyl_equal_type type (get-lower JYL_INSTANCE instance JYLI_TYPE)))
+            (return instance))
+          (set instance (get-lower JYL_INSTANCE instance JYLI_PREV))))
+      (if type (set subst (call jyl_specialize name (call jy_type_of name) type subst)))
+      (let int value (call jyl_rhs scope binding subst (get-lower JYL_SCOPE scope JYLS_SELF)))
+      (need-lower value)
+      (set instance (call jy_alloc JYL_INSTANCE JYLI_WIDTH))
+      (write-lower JYL_INSTANCE instance JYLI_TYPE type)
+      (write-lower JYL_INSTANCE instance JYLI_VALUE value)
+      (write-lower JYL_INSTANCE instance JYLI_PREV latest)
+      (write-lower JYL_BINDING binding JYLB_LAST instance)
+      (if latest
+        (write-lower JYL_INSTANCE latest JYLI_NEXT instance)
+        (write-lower JYL_BINDING binding JYLB_FIRST instance))
+      (return instance)))
+
+  ; In a recursive group, a peer can be expressed as a recursive function
+  ; capturing the already bound selves. Each expansion adds one self, so the
+  ; first reference to an active member always closes the cycle.
+  (fn int jyl_binding_ref ((int node) (int scope) (int binding) (int subst) (int self))
+    (block
+      (let int active self)
+      (let int nearest 0)
+      (while active
+        (block
+          (if (== (get-lower JYL_SELF active JYLF_SCOPE) scope)
+            (block
+              (if (== (get-lower JYL_SELF active JYLF_BINDING) binding)
+                (return (call jyl_var (call jyl_self_name binding))))
+              (if (! nearest) (set nearest active))))
+          (set active (get-lower JYL_SELF active JYLF_PARENT))))
+      (if nearest
+        (return (call jyl_rhs scope binding (get-lower JYL_SELF nearest JYLF_SUBST) nearest)))
+      (let int type 0)
+      (if (call jy_polymorphic (get-lower JYL_BINDING binding JYLB_NAME))
+        (block
+          (set type (call jyl_type (call jy_type_of node) subst node 0))
+          (need-lower type)))
+      (let int instance (call jyl_instance scope binding type))
+      (need-lower instance)
+      (return (call jyl_var (call jyl_instance_name instance)))))
+
+  (syntax (builtin-ref $name $id) (if (call jy_same spelling $name) (return (call jyl_runtime $id))))
+
+  (fn int jyl_name ((int node) (int scope) (int subst) (int self))
+    (block
+      (let int name (call jy_binding_of node))
+      (if (<= name 0)
+        (block
+          (let (ptr (const char)) spelling (call jy_text node))
+          (builtin-ref "float_of_int" JYLR_FLOAT_OF_INT)
+          (builtin-ref "int_of_float" JYLR_INT_OF_FLOAT)
+          (builtin-ref "float_add" JYLR_FLOAT_ADD)
+          (builtin-ref "float_sub" JYLR_FLOAT_SUB)
+          (builtin-ref "float_mul" JYLR_FLOAT_MUL)
+          (builtin-ref "float_div" JYLR_FLOAT_DIV)
+          (return (call jyl_error node "unknown runtime binding"))))
+      (while scope
+        (block
+          (let int binding (get-lower JYL_SCOPE scope JYLS_BINDINGS))
+          (while binding
+            (block
+              (if (== (get-lower JYL_BINDING binding JYLB_NAME) name)
+                (return (call jyl_binding_ref node scope binding subst self)))
+              (set binding (get-lower JYL_BINDING binding JYLB_NEXT))))
+          (set scope (get-lower JYL_SCOPE scope JYLS_PARENT))))
+      (return (call jyl_var (call jyl_param_name name)))))
+
+  (fn int jyl_scope ((int group) (int parent) (int subst) (int self))
+    (block
+      (let int recursive (call jyl_kind group "let_rec"))
+      (let int grouped (|| recursive (call jyl_kind group "let_group")))
+      (let int scope (call jy_alloc JYL_SCOPE JYLS_WIDTH))
+      (write-lower JYL_SCOPE scope JYLS_PARENT parent)
+      (write-lower JYL_SCOPE scope JYLS_SUBST subst)
+      (write-lower JYL_SCOPE scope JYLS_SELF self)
+      (write-lower JYL_SCOPE scope JYLS_RECURSIVE recursive)
+      (let int count 1)
+      (if grouped (set count (call jy_count group)))
+      (let int latest 0)
+      (let int at 0)
+      (while (< at count)
+        (block
+          (let int node group)
+          (if grouped (set node (call jy_at group at)))
+          (let int head (call jyl_unwrap (call jy_at node 0)))
+          (let int binding (call jy_alloc JYL_BINDING JYLB_WIDTH))
+          (write-lower JYL_BINDING binding JYLB_NODE node)
+          (if (call jyl_kind head "name") (write-lower JYL_BINDING binding JYLB_NAME head))
+          (write-lower JYL_BINDING binding JYLB_PREV latest)
+          (if latest
+            (write-lower JYL_BINDING latest JYLB_NEXT binding)
+            (write-lower JYL_SCOPE scope JYLS_BINDINGS binding))
+          (set latest binding)
+          (set at (+ at 1))))
+      (write-lower JYL_SCOPE scope JYLS_LAST_BINDING latest)
+      ; Eagerly retain all monomorphic initializers, including unused ones
+      ; that may trap. Generalized bindings are syntactic values, so emitting
+      ; only requested instances cannot skip any observable evaluation.
+      (let int binding (get-lower JYL_SCOPE scope JYLS_BINDINGS))
+      (while binding
+        (block
+          (let int name (get-lower JYL_BINDING binding JYLB_NAME))
+          (if (|| (! name) (! (call jy_polymorphic name)))
+            (need-lower (call jyl_instance scope binding 0)))
+          (set binding (get-lower JYL_BINDING binding JYLB_NEXT))))
+      (return scope)))
+
+  (fn int jyl_wrap_lets ((int binding) (int body))
+    (block
+      (while binding
+        (block
+          (let int instance (get-lower JYL_BINDING binding JYLB_LAST))
+          (while instance
+            (block
+              (set body (call jyl_form3 "let" (call jy_json_string (call jyl_instance_name instance))
+                              (get-lower JYL_INSTANCE instance JYLI_VALUE) body))
+              (set instance (get-lower JYL_INSTANCE instance JYLI_PREV))))
+          (set binding (get-lower JYL_BINDING binding JYLB_PREV))))
+      (return body)))
+
+  (fn int jyl_let ((int node) (int scope) (int subst) (int self))
+    (block
+      (let int local (call jyl_scope (call jy_at node 0) scope subst self))
+      (need-lower local)
+      (let int body (call jyl_expr (call jy_at node 1) local subst self))
+      (need-lower body)
+      (return (call jyl_wrap_lets (get-lower JYL_SCOPE local JYLS_LAST_BINDING) body))))
+
+  (fn int jyl_decimal (((ptr (const char)) text))
+    (block
+      (if (== (index text 0) 48) (return (== (index text 1) 0)))
+      (let int at 0)
+      (while (!= (index text at) 0)
+        (block
+          (let int byte (index text at))
+          (if (|| (< byte 48) (> byte 57)) (return 0))
+          (set at (+ at 1))))
+      (return (> at 0))))
+
+  (fn int jyl_literal ((int node) (int parser))
+    (return (call jyl_form2 "apply" (call jyl_runtime parser)
+                  (call jyl_form1 "string" (call jy_json_string (call jy_text node))))))
+
+  (fn int jyl_bool ((int value))
+    (return (call jyl_form1 "bool" (call jy_json_bool value))))
+
+  (fn int jyl_binary ((int node) (int scope) (int subst) (int self))
+    (block
+      (let int left (call jyl_expr (call jy_at node 0) scope subst self))
+      (need-lower left)
+      (let int right (call jyl_expr (call jy_at node 1) scope subst self))
+      (need-lower right)
+      (let (ptr (const char)) op (call jy_text node))
+      (if (call jy_same op "^")
+        (return (call jyl_form2 "apply"
+                      (call jyl_form2 "apply" (call jyl_runtime JYLR_CONCAT_STRING) left) right)))
+      (if (call jy_same op "<>")
+        (return (call jyl_form3 "if" (call jyl_form3 "binary" (json-text "===") left right)
+                      (call jyl_bool 0) (call jyl_bool 1))))
+      (if (call jy_same op "=") (set op (string "===")))
+      (if (call jy_same op "mod") (set op (string "%")))
+      (return (call jyl_form3 "binary" (call jy_json_string op) left right))))
+
+  (fn int jyl_expr ((int node) (int scope) (int subst) (int self))
+    (block
+      (need-lower (call jyl_work_unit node))
+      (set node (call jyl_unwrap node))
+      (let (ptr (const char)) kind (call jy_kind node))
+      (if (call jy_same kind "unit") (return (call jy_push (call jy_array) (json-text "unit"))))
+      (if (call jy_same kind "bool") (return (call jyl_bool (call jy_same (call jy_text node) "true"))))
+      (if (call jy_same kind "int")
+        (block
+          (let (ptr (const char)) text (call jy_text node))
+          (if (call jyl_decimal text) (return (call jyl_form1 "int" (call jy_json_string text))))
+          (return (call jyl_literal node JYLR_PARSE_INT))))
+      (if (call jy_same kind "float") (return (call jyl_literal node JYLR_PARSE_FLOAT)))
+      (if (call jy_same kind "char") (return (call jyl_literal node JYLR_PARSE_CHAR)))
+      (if (call jy_same kind "bytes") (return (call jyl_literal node JYLR_PARSE_BYTES)))
+      (if (call jy_same kind "string") (return (call jyl_literal node JYLR_PARSE_STRING)))
+      (if (call jy_same kind "name") (return (call jyl_name node scope subst self)))
+      (if (call jy_same kind "let_in") (return (call jyl_let node scope subst self)))
+      (if (call jy_same kind "binary") (return (call jyl_binary node scope subst self)))
+      (if (call jy_same kind "lambda")
+        (block
+          (let int type (call jyl_type (call jy_type_of node) subst node 0))
+          (need-lower type)
+          (return (call jyl_function node 0 (- (call jy_count node) 1) type scope subst self 0))))
+      (if (call jy_same kind "unary")
+        (block
+          (let int value (call jyl_expr (call jy_at node 0) scope subst self))
+          (need-lower value)
+          (if (call jy_same (call jy_text node) "+") (return value))
+          (return (call jyl_form3 "binary" (json-text "-") (call jyl_form1 "int" (json-text "0")) value))))
+      (if (call jy_same kind "apply")
+        (block
+          (let int fn_value (call jyl_expr (call jy_at node 0) scope subst self))
+          (need-lower fn_value)
+          (let int argument (call jyl_expr (call jy_at node 1) scope subst self))
+          (need-lower argument)
+          (return (call jyl_form2 "apply" fn_value argument))))
+      (if (call jy_same kind "if")
+        (block
+          (let int test (call jyl_expr (call jy_at node 0) scope subst self))
+          (need-lower test)
+          (let int yes (call jyl_expr (call jy_at node 1) scope subst self))
+          (need-lower yes)
+          (let int no (call jyl_expr (call jy_at node 2) scope subst self))
+          (need-lower no)
+          (return (call jyl_form3 "if" test yes no))))
+      (if (call jy_same kind "sequence")
+        (block
+          (let int value (call jyl_expr (call jy_at node 0) scope subst self))
+          (need-lower value)
+          (let int body (call jyl_expr (call jy_at node 1) scope subst self))
+          (need-lower body)
+          (return (call jyl_form3 "let" (json-text "JyDiscard") value body))))
+      (return (call jyl_error node "expression is not supported by Stage 2 lowering"))))
+
+  (fn void jyl_emit_top ((int first) (int bindings) (int exports))
+    (block
+      (let int scope first)
+      (while scope
+        (block
+          (let int binding (get-lower JYL_SCOPE scope JYLS_BINDINGS))
+          (while binding
+            (block
+              (let int name (get-lower JYL_BINDING binding JYLB_NAME))
+              (let int next (get-lower JYL_BINDING binding JYLB_NEXT))
+              (let int instance (get-lower JYL_BINDING binding JYLB_FIRST))
+              (let (ptr (const char)) exported (string ""))
+              (if (&& name (! (call jy_polymorphic name)))
+                (block
+                  (set exported (call jy_text name))
+                  (if (! (call jy_safe_name exported))
+                    (block
+                      (let (ptr (const char)) alias (call jy_label "JyExport" name))
+                      (expr (call jy_put jyl_aliases alias (call jy_json_string exported)))
+                      (set exported alias)))
+                  (expr (call jy_push exports (call jy_json_string exported)))))
+              (while instance
+                (block
+                  (let int emitted (call jy_json_string (call jyl_instance_name instance)))
+                  (expr (call jy_push bindings (call jyl_pair emitted
+                    (get-lower JYL_INSTANCE instance JYLI_VALUE))))
+                  (set instance (get-lower JYL_INSTANCE instance JYLI_NEXT))))
+              (if (!= (index exported 0) 0)
+                (expr (call jy_push bindings (call jyl_pair (call jy_json_string exported)
+                  (call jyl_var (call jyl_instance_name (get-lower JYL_BINDING binding JYLB_FIRST)))))))
+              (set binding next)))
+          (set scope (get-lower JYL_SCOPE scope JYLS_NEXT))))))
+
+  (fn int jy_lower_aliases ()
+    (return jyl_aliases))
+
+  (fn int jy_lower ((int root))
+    (block
+      (set jyl_flags (call jy_alloc JYL_FLAGS JYLR_WIDTH))
+      (set jyl_imports (call jy_array))
+      (set jyl_has_imports 0)
+      (set jyl_opaque (call jy_array))
+      (set jyl_aliases (call jy_object))
+      (set jyl_work 0)
+      (set jyl_active_rhs 0)
+      (let int first 0)
+      (let int latest 0)
+      (let int at 0)
+      (while (< at (call jy_count root))
+        (block
+          (let int scope (call jyl_scope (call jy_at root at) latest 0 0))
+          (need-lower scope)
+          (if latest (write-lower JYL_SCOPE latest JYLS_NEXT scope) (set first scope))
+          (set latest scope)
+          (set at (+ at 1))))
+      (let int unit (call jy_object))
+      (let int bindings (call jy_array))
+      (let int exports (call jy_array))
+      (expr (call jyl_emit_top first bindings exports))
+      (expr (call jy_put unit "source_semantics" (json-text "functional-v1")))
+      (expr (call jy_put unit "bindings" bindings))
+      (expr (call jy_put unit "exports" exports))
+      (if jyl_has_imports (expr (call jy_put unit "imports" jyl_imports)))
+      (if (|| (get-lower JYL_FLAGS jyl_flags JYLR_FLOAT)
+            (|| (get-lower JYL_FLAGS jyl_flags JYLR_CHAR) (get-lower JYL_FLAGS jyl_flags JYLR_BYTES)))
+        (expr (call jy_put unit "opaque_types" jyl_opaque)))
+      (return unit)))
+)

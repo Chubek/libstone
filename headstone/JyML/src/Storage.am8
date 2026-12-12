@@ -1,0 +1,28 @@
+; Host storage and transport primitives shared by the semantic passes.
+(module JyMLStorage
+  (export jy_kind jy_text jy_node_start jy_count jy_at jy_same
+    jy_alloc jy_get jy_set jy_meta jy_set_meta jy_label jy_join jy_safe_name
+    jy_array jy_push jy_object jy_put jy_json_string jy_json_bool)
+
+  (extern (ptr (const char)) jy_kind ((int node)))
+  (extern (ptr (const char)) jy_text ((int node)))
+  (extern int jy_node_start ((int node)))
+  (extern int jy_count ((int node)))
+  (extern int jy_at ((int node) (int childIndex)))
+  (extern int jy_same (((ptr (const char)) left) ((ptr (const char)) right)))
+
+  (extern int jy_alloc ((int arena) (int width)))
+  (extern int jy_get ((int arena) (int id) (int field)))
+  (extern int jy_set ((int arena) (int id) (int field) (int value)))
+  (extern int jy_meta ((int node) (int field)))
+  (extern int jy_set_meta ((int node) (int field) (int value)))
+  (extern (ptr (const char)) jy_label (((ptr (const char)) prefix) (int number)))
+  (extern (ptr (const char)) jy_join (((ptr (const char)) prefix) ((ptr (const char)) text)))
+  (extern int jy_safe_name (((ptr (const char)) text)))
+
+  (extern int jy_array ())
+  (extern int jy_push ((int array) (int item)))
+  (extern int jy_object ())
+  (extern int jy_put ((int object) ((ptr (const char)) key) (int value)))
+  (extern int jy_json_string (((ptr (const char)) text)))
+  (extern int jy_json_bool ((int value))))

@@ -9,6 +9,8 @@ cd headstone/JyML
 make check
 build/jymlc --emit-tokens examples/answer.jyml
 build/jymlc --emit-ast examples/answer.jyml
+build/jymlc --infer examples/answer.jyml
+build/jymlc --emit-typed-ir examples/answer.jyml
 build/jymlc --check examples/answer.jyml
 build/jymlc --emit-amir examples/answer.jyml
 build/jymlc examples/answer.jyml -o build/answer.mjs
@@ -20,14 +22,16 @@ Stage 1 defines the [language grammar](docs/grammar.ebnf) and
 structure or `--emit-ast` for parsed syntax, including forms whose semantics
 are scheduled for later stages. Both modes emit deterministic JSON.
 
-The executable subset accepts ordered top-level `let` bindings with optional
-double semicolons, earlier names, booleans, canonical unsigned decimal integers,
-parentheses and `+ - * /`. It exports every binding and returns BigInt results;
-integer division truncates toward zero. The example prints `42n`.
+Stage 2 executes the [typed functional core](docs/language.md#typed-functional-core):
+functions, closures, recursion, local bindings, conditionals, and primitive
+values. Type inference supports let-polymorphism with the value restriction.
+JavaScript output exports monomorphic bindings; polymorphic bindings can be used
+within JyML and are specialized at each concrete type. The example prints `42n`.
 
-Amalgam8 compiles `src/Parser.am8` and its lexer into a header. `src/host.cpp`
-provides byte input, storage, and JSON transport. `scripts/jymlc.py` adapts the
-bootstrap subset into checked `functional-v1` units via the SDK. With no `-o`
-the CLI writes to stdout. Generated project files live in `build/`, and the
-launcher depends on the checkout. `make check-1` runs the cumulative stage 1
-gate; see [STATUS.md](STATUS.md) for verification details.
+Amalgam8 builds the lexer, parser, type checker, and specialization passes
+from `src/Compiler.am8`. `src/host.cpp` provides storage and JSON transport.
+`scripts/jymlc.py` passes `functional-v1` output to the checked SDK. With no
+`-o` the CLI writes to stdout. Generated project files live in `build/`.
+Stage 2 output that imports primitive helpers depends on `runtime/core.mjs`
+in the checkout. `make check-2` includes Stage 1 and runs the Stage 2 gate;
+see [STATUS.md](STATUS.md) for verification details.

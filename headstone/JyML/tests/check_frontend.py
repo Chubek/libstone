@@ -93,9 +93,9 @@ def main():
         (b'let x = html { ${ 1', '--emit-ast', '1:16', 'interpolation'),
         (b'let x =\n  (1 + )', '--emit-ast', '2:8', 'expression'),
         (b'let x = 1 < 2 < 3', '--emit-ast', '1:15', 'comparison'),
-        (b'let x = fun a -> a', '--check', '1:9', 'bootstrap backend'),
+        (b'let x = dom { <p/> }', '--check', '1:9', 'unsupported'),
         (b'let x = 1;;\nlet x = 2', '--check', '2:5', 'duplicate binding'),
-        (b'let x = 1;;\nlet y = z', '--check', '2:5', 'unbound name'),
+        (b'let x = 1;;\nlet y = z', '--check', '2:9', 'unbound name'),
     ):
         bad.write_bytes(source)
         failure(bad.name, mode, position, message, output.name)
