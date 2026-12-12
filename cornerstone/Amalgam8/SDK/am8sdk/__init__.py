@@ -6,7 +6,7 @@ Public API (see docs/adapter.md section 5):
     default_targets_dir, default_schema_path, list_targets, list_paradigms
     load_target, load_paradigm, validate_target, validate_paradigm, validate_all
     Target, Paradigm, TargetError
-    adapt, adapt_file, Renderer
+    adapt, adapt_file, Renderer, functional_ast
     parse_miniml, lower_exact_int
 """
 
@@ -21,6 +21,7 @@ from .targets import (
     validate_target, validate_paradigm, validate_all,
 )
 from .engine import adapt, adapt_file, Renderer
+from .functional import functional_ast
 from .exact import lower_exact_int
 from .miniml import parse_miniml
 
@@ -32,6 +33,6 @@ __all__ = [
     "default_targets_dir", "default_schema_path",
     "list_targets", "list_paradigms", "load_target", "load_paradigm",
     "validate_target", "validate_paradigm", "validate_all",
-    "adapt", "adapt_file", "Renderer",
+    "adapt", "adapt_file", "Renderer", "functional_ast",
     "parse_miniml", "lower_exact_int",
 ]
