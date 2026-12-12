@@ -1,0 +1,833 @@
+; Resolve source namespaces and flatten modules in initialization order.
+(module JyMLLinker
+  (import "Lexer.am8")
+  (import "Parser.am8")
+  (import "Storage.am8")
+  (import "Infer.am8")
+  (export jy_link jy_check_signatures)
+
+  (enum JymNamespace ((JYM_VALUE 1) JYM_TYPE JYM_CTOR JYM_MODULE JYM_SIGNATURE))
+  (enum JymArena ((JYM_FRAMES 20) JYM_ENTRIES JYM_SIGNATURES JYM_CHECKS))
+  (enum JymFrame (JYMF_SCOPE JYMF_MEMBERS JYMF_WIDTH))
+  (enum JymEntry (JYME_NAME JYME_SPACE JYME_TARGET JYME_NEXT JYME_WIDTH))
+  (enum JymSignature (JYMS_BODY JYMS_SCOPE JYMS_WIDTH))
+  (enum JymCheck (JYMC_TYPE JYMC_NAME JYMC_NEXT JYMC_WIDTH))
+  (enum JymMeta ((JYM_SOURCE_MODULE 16) JYM_VISITING (JYM_PRELUDE 19) JYM_PRIVATE JYM_TYPE_SOURCE))
+  (var int jym_program 0)
+  (var int jym_checks 0)
+  (var int jym_file_depth 0)
+
+  (syntax (mget $arena $id $field) (call jy_get $arena $id $field))
+  (syntax (mset $arena $id $field $value) (expr (call jy_set $arena $id $field $value)))
+  (syntax (mk $node $kind) (call jy_same (call jy_kind $node) (string $kind)))
+  (syntax (ma $node $index) (call jy_at $node $index))
+  (syntax (mc $node) (call jy_count $node))
+  (syntax (mt $node) (call jy_text $node))
+  (syntax (need-module $value) (if (! $value) (return 0)))
+  (syntax (module-error $node $message)
+    (return (call jy_error (call jy_node_start $node) (string $message))))
+  (syntax (discard $call) (expr $call))
+
+  (fn int jym_entry ((int name) (int space) (int target) (int tail))
+    (block
+      (let int id (call jy_alloc JYM_ENTRIES JYME_WIDTH))
+      (mset JYM_ENTRIES id JYME_NAME name)
+      (mset JYM_ENTRIES id JYME_SPACE space)
+      (mset JYM_ENTRIES id JYME_TARGET target)
+      (mset JYM_ENTRIES id JYME_NEXT tail)
+      (return id)))
+
+  (fn int jym_lookup ((int scope) (int space) ((ptr (const char)) name))
+    (block
+      (while scope
+        (block
+          (if (&& (== (mget JYM_ENTRIES scope JYME_SPACE) space)
+                  (call jy_same name (mt (mget JYM_ENTRIES scope JYME_NAME))))
+            (return (mget JYM_ENTRIES scope JYME_TARGET)))
+          (set scope (mget JYM_ENTRIES scope JYME_NEXT))))
+      (return 0)))
+
+  (fn int jym_frame ((int parent))
+    (block
+      (let int frame (call jy_alloc JYM_FRAMES JYMF_WIDTH))
+      (mset JYM_FRAMES frame JYMF_SCOPE parent)
+      (return frame)))
+
+  (fn int jym_define ((int frame) (int key) (int space) (int target))
+    (block
+      (let int members (mget JYM_FRAMES frame JYMF_MEMBERS))
+      (if (call jym_lookup members space (mt key))
+        (block
+          (let (ptr (const char)) message (string "duplicate binding "))
+          (if (== space JYM_CTOR) (set message (string "duplicate constructor ")))
+          (return (call jy_error (call jy_node_start key) (call jy_join message (mt key))))))
+      (mset JYM_FRAMES frame JYMF_MEMBERS (call jym_entry key space target members))
+      (mset JYM_FRAMES frame JYMF_SCOPE
+        (call jym_entry key space target (mget JYM_FRAMES frame JYMF_SCOPE)))
+      (return target)))
+
+  (fn int jym_extend ((int scope) (int entries))
+    (block
+      (while entries
+        (block
+          (set scope (call jym_entry (mget JYM_ENTRIES entries JYME_NAME)
+            (mget JYM_ENTRIES entries JYME_SPACE) (mget JYM_ENTRIES entries JYME_TARGET) scope))
+          (set entries (mget JYM_ENTRIES entries JYME_NEXT))))
+      (return scope)))
+
+  (fn int jym_symbol ((int node) (int exported))
+    (block
+      (if exported (return (call jy_clone node 0 0)))
+      (let int target (call jy_clone node 0 (call jy_label "#jym" node)))
+      (discard (call jy_set_meta target JYM_PRIVATE 1))
+      (return target)))
+
+  (fn int jym_resolve ((int node) (int scope) (int space))
+    (block
+      (if (! (mk node "qualified"))
+        (return (call jym_lookup scope space (mt node))))
+      (let int index 0)
+      (let int last (- (mc node) 1))
+      (while (< index last)
+        (block
+          (let int part (ma node index))
+          (let int frame (call jym_lookup scope JYM_MODULE (mt part)))
+          (if (! frame)
+            (return (call jy_error (call jy_node_start part)
+              (call jy_join "unknown module " (mt part)))))
+          (set scope (mget JYM_FRAMES frame JYMF_MEMBERS))
+          (set index (+ index 1))))
+      (let int part (ma node last))
+      (let int result (call jym_lookup scope space (mt part)))
+      (if (! result)
+        (return (call jy_error (call jy_node_start part)
+          (call jy_join "unknown or hidden module member " (mt part)))))
+      (return result)))
+
+  (fn int jym_reference ((int node) (int scope) (int space))
+    (block
+      (let int target (call jym_resolve node scope space))
+      (if target
+        (block
+          (let int copy (call jy_clone node (call jy_kind target) (mt target)))
+          (if (call jy_meta target JYM_PRELUDE)
+            (discard (call jy_set_meta copy JYM_PRELUDE 1)))
+          (return copy)))
+      (if (mk node "qualified") (return 0))
+      (return node)))
+
+  (fn int jym_type ((int node) (int scope))
+    (block
+      (if (|| (mk node "name") (|| (mk node "constructor") (mk node "qualified")))
+        (return (call jym_reference node scope JYM_TYPE)))
+      (if (! (mc node)) (return node))
+      (let int copy (call jy_clone node 0 0))
+      (let int index 0)
+      (if (mk node "field")
+        (block
+          (discard (call jy_child copy (ma node 0)))
+          (set index 1)))
+      (while (< index (mc node))
+        (block
+          (let int child (call jym_type (ma node index) scope))
+          (need-module child)
+          (discard (call jy_child copy child))
+          (set index (+ index 1))))
+      (return copy)))
+
+  ; A pattern introduces names, but its constructor and type references are
+  ; resolved in the enclosing scope. Both arms of an or-pattern share a name.
+  (fn int jym_collect ((int node) (int bindings) (int exported))
+    (block
+      (if (mk node "name")
+        (block
+          (if (call jym_lookup bindings JYM_VALUE (mt node)) (return bindings))
+          (return (call jym_entry node JYM_VALUE (call jym_symbol node exported) bindings))))
+      (if (mk node "annotated") (return (call jym_collect (ma node 0) bindings exported)))
+      (if (mk node "qualified") (return bindings))
+      (let int index 0)
+      (if (|| (mk node "constructor_pattern") (mk node "field")) (set index 1))
+      (while (< index (mc node))
+        (block
+          (set bindings (call jym_collect (ma node index) bindings exported))
+          (set index (+ index 1))))
+      (return bindings)))
+
+  (fn int jym_pattern ((int node) (int scope) (int bindings))
+    (block
+      (if (mk node "name")
+        (block
+          (let int target (call jym_lookup bindings JYM_VALUE (mt node)))
+          (if (! target) (return node))
+          ; Each occurrence retains its site and shares the resolved spelling.
+          (let int copy (call jy_clone node 0 (mt target)))
+          (discard (call jy_set_meta copy JYM_PRIVATE (call jy_meta target JYM_PRIVATE)))
+          (return copy)))
+      (if (|| (mk node "constructor") (mk node "qualified"))
+        (return (call jym_reference node scope JYM_CTOR)))
+      (if (! (mc node)) (return node))
+      (let int copy (call jy_clone node 0 0))
+      (let int index 0)
+      (if (|| (mk node "field") (mk node "field_pun"))
+        (block
+          (if (mk node "field_pun")
+            (block
+              (let int field (call jym_pattern (ma node 0) scope bindings))
+              (need-module field)
+              (set copy (call jy_clone node "field" 0))
+              (discard (call jy_child copy (ma node 0)))
+              (return (call jy_child copy field))))
+          (discard (call jy_child copy (ma node 0)))
+          (set index 1)))
+      (while (< index (mc node))
+        (block
+          (let int child 0)
+          (if (&& (mk node "annotated") (== index 1))
+            (set child (call jym_type (ma node index) scope))
+            (set child (call jym_pattern (ma node index) scope bindings)))
+          (need-module child)
+          (discard (call jy_child copy child))
+          (set index (+ index 1))))
+      (return copy)))
+
+  (fn int jym_function ((int node) (int first) (int scope) (int leading))
+    (block
+      (let int copy (call jy_clone node 0 0))
+      (if leading (discard (call jy_child copy leading)))
+      (let int end (- (mc node) 1))
+      (while (< first end)
+        (block
+          (let int parameter (ma node first))
+          (let int child 0)
+          (if (mk parameter "annotation")
+            (set child (call jym_type parameter scope))
+            (block
+              (let int names (call jym_collect parameter 0 1))
+              (set child (call jym_pattern parameter scope names))
+              (set scope (call jym_extend scope names))))
+          (need-module child)
+          (discard (call jy_child copy child))
+          (set first (+ first 1))))
+      (let int body (call jym_expr (ma node end) scope))
+      (need-module body)
+      (return (call jy_child copy body))))
+
+  ; frame is temporary for a local group, and persistent for module fields.
+  (fn int jym_let ((int node) (int frame) (int exported))
+    (block
+      (let int before (mget JYM_FRAMES frame JYMF_SCOPE))
+      (let int rec (mk node "let_rec"))
+      (let int grouped (|| rec (mk node "let_group")))
+      (let int size 1)
+      (if grouped (set size (mc node)))
+      (let int i 0)
+      (let int names 0)
+      (while (< i size)
+        (block
+          (let int item node)
+          (if grouped (set item (ma node i)))
+          (set names (call jym_collect (ma item 0) 0 exported))
+          (while names
+            (block
+              (need-module (call jym_define frame (mget JYM_ENTRIES names JYME_NAME)
+                JYM_VALUE (mget JYM_ENTRIES names JYME_TARGET)))
+              (set names (mget JYM_ENTRIES names JYME_NEXT))))
+          (set i (+ i 1))))
+      (let int scope before)
+      (if rec (set scope (mget JYM_FRAMES frame JYMF_SCOPE)))
+      (set i 0)
+      (let int copy (call jy_clone node 0 0))
+      (while (< i size)
+        (block
+          (let int item node)
+          (if grouped (set item (ma node i)))
+          (let int pattern (call jym_pattern (ma item 0) before (mget JYM_FRAMES frame JYMF_MEMBERS)))
+          (need-module pattern)
+          (let int binding (call jym_function item 1 scope pattern))
+          (need-module binding)
+          (if (! grouped) (return binding))
+          (discard (call jy_child copy binding))
+          (set i (+ i 1))))
+      (return copy)))
+
+  (fn int jym_type_head ((int node))
+    (block
+      (let int first (ma node 0))
+      (if (mk first "type_params") (return (ma node 1)))
+      (return first)))
+
+  (fn int jym_last ((int node))
+    (return (ma node (- (mc node) 1))))
+
+  (fn int jym_prepare_type ((int node) (int frame) (int exported))
+    (block
+      (let int name (call jym_type_head node))
+      (let int target (call jym_symbol name exported))
+      (discard (call jy_set_meta target JYM_TYPE_SOURCE node))
+      (need-module (call jym_define frame name JYM_TYPE target))
+      (let int body (call jym_last node))
+      (if (! (mk body "variants")) (return 1))
+      (let int i 0)
+      (while (< i (mc body))
+        (block
+          (let int ctor (ma (ma body i) 0))
+          (need-module (call jym_define frame ctor JYM_CTOR (call jym_symbol ctor exported)))
+          (set i (+ i 1))))
+      (return 1)))
+
+  (fn int jym_type_binding ((int node) (int scope))
+    (block
+      (let int copy (call jy_clone node 0 0))
+      (if (mk (ma node 0) "type_params") (discard (call jy_child copy (ma node 0))))
+      (let int name (call jym_reference (call jym_type_head node) scope JYM_TYPE))
+      (need-module name)
+      (discard (call jy_child copy name))
+      (let int original (call jym_last node))
+      (if (! (mk original "variants"))
+        (block
+          (let int body (call jym_type original scope))
+          (need-module body)
+          (return (call jy_child copy body))))
+      (let int variants (call jy_clone original 0 0))
+      (let int i 0)
+      (while (< i (mc original))
+        (block
+          (let int item (ma original i))
+          (let int ctor (call jy_clone item 0 0))
+          (let int label (call jym_reference (ma item 0) scope JYM_CTOR))
+          (need-module label)
+          (discard (call jy_child ctor label))
+          (if (> (mc item) 1)
+            (block
+              (let int payload (call jym_type (ma item 1) scope))
+              (need-module payload)
+              (discard (call jy_child ctor payload))))
+          (discard (call jy_child variants ctor))
+          (set i (+ i 1))))
+      (return (call jy_child copy variants))))
+
+  (fn int jym_types ((int node) (int frame) (int exported))
+    (block
+      (if (! (mk node "type_group"))
+        (block
+          (need-module (call jym_prepare_type node frame exported))
+          (return (call jym_type_binding node (mget JYM_FRAMES frame JYMF_SCOPE)))))
+      (let int i 0)
+      (while (< i (mc node))
+        (block
+          (need-module (call jym_prepare_type (ma node i) frame exported))
+          (set i (+ i 1))))
+      (let int copy (call jy_clone node 0 0))
+      (set i 0)
+      (while (< i (mc node))
+        (block
+          (let int binding (call jym_type_binding (ma node i) (mget JYM_FRAMES frame JYMF_SCOPE)))
+          (need-module binding)
+          (discard (call jy_child copy binding))
+          (set i (+ i 1))))
+      (return copy)))
+
+  (fn int jym_hex ((int byte))
+    (block
+      (if (< byte 58) (return (- byte 48)))
+      (if (< byte 91) (return (- byte 55)))
+      (return (- byte 87))))
+
+  ; Paths and foreign names use validated source string spelling. The typed
+  ; runtime's literal decoding is unnecessary for compiler filesystem access.
+  (fn (ptr (const char)) jym_string ((int node))
+    (block
+      (let (ptr (const char)) spelling (mt node))
+      (let int buffer (call jy_string_buffer))
+      (let int i 1)
+      (while (!= (index spelling (+ i 1)) 0)
+        (block
+          (let int byte (index spelling i))
+          (set i (+ i 1))
+          (if (!= byte 92)
+            (discard (call jy_append_byte buffer byte))
+            (block
+              (let int escape (index spelling i))
+              (set i (+ i 1))
+              (let int scalar escape)
+              (if (== escape 110) (set scalar 10))
+              (if (== escape 114) (set scalar 13))
+              (if (== escape 116) (set scalar 9))
+              (if (== escape 48) (set scalar 0))
+              (if (== escape 120)
+                (block
+                  (set scalar (+ (* 16 (call jym_hex (index spelling i)))
+                    (call jym_hex (index spelling (+ i 1)))))
+                  (set i (+ i 2))))
+              (if (== escape 117)
+                (block
+                  (set scalar 0)
+                  (set i (+ i 1))
+                  (while (!= (index spelling i) 125)
+                    (block
+                      (set scalar (+ (* scalar 16) (call jym_hex (index spelling i))))
+                      (set i (+ i 1))))
+                  (set i (+ i 1))))
+              (if (! scalar)
+                (block
+                  (discard (call jy_error (call jy_node_start node) "NUL in module or external name"))
+                  (return 0)))
+              (discard (call jy_append_scalar buffer scalar))))))
+      (return (call jy_buffer_text buffer))))
+
+  (fn int jym_default_alias ((int origin) ((ptr (const char)) path))
+    (block
+      (let (ptr (const char)) stem (call jy_path_stem path))
+      (let int first (index stem 0))
+      (if (&& (>= first 97) (<= first 122)) (set first (- first 32)))
+      (if (|| (< first 65) (> first 90))
+        (module-error origin "import filename needs an explicit module alias"))
+      (let int buffer (call jy_string_buffer))
+      (discard (call jy_append_byte buffer first))
+      (let int i 1)
+      (while (!= (index stem i) 0)
+        (block
+          (let int byte (index stem i))
+          (if (&& (&& (>= byte 0) (< byte 128))
+                  (! (|| (|| (&& (>= byte 65) (<= byte 90)) (&& (>= byte 97) (<= byte 122)))
+                         (|| (&& (>= byte 48) (<= byte 57)) (|| (== byte 95) (== byte 39))))))
+            (module-error origin "import filename needs an explicit module alias"))
+          (discard (call jy_append_byte buffer byte))
+          (set i (+ i 1))))
+      (return (call jy_clone origin "constructor" (call jy_buffer_text buffer)))))
+
+  (fn int jym_external ((int node) (int frame) (int exported))
+    (block
+      (let int original (ma node 0))
+      (let int target (call jym_symbol original exported))
+      (let int type (call jym_type (ma node 1) (mget JYM_FRAMES frame JYMF_SCOPE)))
+      (need-module type)
+      (let (ptr (const char)) path (call jym_string (ma node 2)))
+      (if (== path 0) (return 0))
+      (let (ptr (const char)) symbol (mt original))
+      (if (> (mc node) 3)
+        (block
+          (set symbol (call jym_string (ma node 3)))
+          (if (== symbol 0) (return 0))))
+      (if (! (call jy_safe_name symbol))
+        (module-error node "external export must be an ASCII ECMAScript identifier"))
+      (if (== (index path 0) 0) (module-error node "external module cannot be empty"))
+      (need-module (call jym_define frame original JYM_VALUE target))
+      (let int copy (call jy_clone node 0 0))
+      (discard (call jy_child copy target))
+      (discard (call jy_child copy type))
+      (discard (call jy_child copy (ma node 2)))
+      (if (> (mc node) 3) (discard (call jy_child copy (ma node 3))))
+      (return (call jy_set_external copy path symbol))))
+
+  (fn int jym_member ((int frame) (int space) (int key))
+    (block
+      (let int target (call jym_lookup (mget JYM_FRAMES frame JYMF_MEMBERS) space (mt key)))
+      (if target (return target))
+      (return (call jy_error (call jy_node_start key)
+        (call jy_join "missing signature member " (mt key))))))
+
+  (fn int jym_signature ((int node) (int scope))
+    (block
+      (if (! (mk node "signature"))
+        (block
+          (let int target (call jym_resolve node scope JYM_SIGNATURE))
+          (if target (return target))
+          (module-error node "unknown module signature")))
+      (let int descriptor (call jy_alloc JYM_SIGNATURES JYMS_WIDTH))
+      (mset JYM_SIGNATURES descriptor JYMS_BODY node)
+      (mset JYM_SIGNATURES descriptor JYMS_SCOPE scope)
+      (return descriptor)))
+
+  (fn int jym_require_type ((int original) (int type) (int value))
+    (block
+      (let int name (call jym_symbol (call jy_clone original "name" 0) 0))
+      (let int binding (call jy_clone original "let_annotated" 0))
+      (let int annotation (call jy_clone type "annotation" 0))
+      (discard (call jy_child annotation type))
+      (discard (call jy_child binding name))
+      (discard (call jy_child binding annotation))
+      (discard (call jy_child binding value))
+      (discard (call jy_child jym_program binding))
+      (let int check (call jy_alloc JYM_CHECKS JYMC_WIDTH))
+      (mset JYM_CHECKS check JYMC_TYPE type)
+      (mset JYM_CHECKS check JYMC_NAME name)
+      (mset JYM_CHECKS check JYMC_NEXT jym_checks)
+      (set jym_checks check)
+      (return name)))
+
+  (fn int jym_type_params ((int spec))
+    (block
+      (let int first (ma spec 0))
+      (if (mk first "type_params") (return first))
+      (return 0)))
+
+  (fn int jym_applied_type ((int spec) (int target))
+    (block
+      (let int reference (call jy_clone (call jym_type_head spec) "name" (mt target)))
+      (let int params (call jym_type_params spec))
+      (if (! params) (return reference))
+      (let int applied (call jy_clone spec "type_apply" 0))
+      (let int arguments (call jy_clone params "type_args" 0))
+      (let int i 0)
+      (while (< i (mc params))
+        (block
+          (discard (call jy_child arguments (call jy_clone (ma params i) 0 0)))
+          (set i (+ i 1))))
+      (if (== (mc params) 1) (set arguments (ma arguments 0)))
+      (discard (call jy_child applied arguments))
+      (return (call jy_child applied reference))))
+
+  (fn int jym_project_type ((int spec) (int actual) (int frame))
+    (block
+      (if (mk spec "type_group")
+        (block
+          (let int i 0)
+          (while (< i (mc spec))
+            (block
+              (need-module (call jym_project_type (ma spec i) actual frame))
+              (set i (+ i 1))))
+          (return 1)))
+      (let int name (call jym_type_head spec))
+      (let int target (call jym_member actual JYM_TYPE name))
+      (need-module target)
+      (let int source (call jy_meta target JYM_TYPE_SOURCE))
+      (if (!= (mc (call jym_type_params spec)) (mc (call jym_type_params source)))
+        (module-error name "signature type has the wrong number of parameters"))
+      (need-module (call jym_define frame name JYM_TYPE target))
+      (let int body (call jym_last spec))
+      (if (== body name)
+        (block
+          (if (! (mk (call jym_last source) "variants"))
+            (module-error name "abstract signature types require a nominal variant"))
+          (return 1)))
+      (if (! (mk body "variants")) (return 1))
+      (let int constructors (call jym_last source))
+      (if (|| (! (mk constructors "variants")) (!= (mc constructors) (mc body)))
+        (module-error body "variant does not match the signature constructors"))
+      (let int i 0)
+      (while (< i (mc body))
+        (block
+          (let int ctor (ma (ma body i) 0))
+          (let int found (call jym_member actual JYM_CTOR ctor))
+          (need-module found)
+          (need-module (call jym_define frame ctor JYM_CTOR found))
+          (set i (+ i 1))))
+      (return 1)))
+
+  (fn int jym_verify_type ((int spec) (int frame))
+    (block
+      (if (mk spec "type_group")
+        (block
+          (let int i 0)
+          (while (< i (mc spec))
+            (block
+              (need-module (call jym_verify_type (ma spec i) frame))
+              (set i (+ i 1))))
+          (return 1)))
+      (let int name (call jym_type_head spec))
+      (let int body (call jym_last spec))
+      (if (== body name) (return 1))
+      (let int target (call jym_member frame JYM_TYPE name))
+      (need-module target)
+      (let int scope (mget JYM_FRAMES frame JYMF_SCOPE))
+      (if (mk body "variants")
+        (block
+          (let int i 0)
+          (while (< i (mc body))
+            (block
+              (let int variant (ma body i))
+              (let int label (ma variant 0))
+              (let int ctor (call jym_reference label scope JYM_CTOR))
+              (need-module ctor)
+              (let int type (call jym_applied_type spec target))
+              (if (> (mc variant) 1)
+                (block
+                  (let int payload (call jym_type (ma variant 1) scope))
+                  (need-module payload)
+                  (let int arrow (call jy_clone variant "type_arrow" 0))
+                  (discard (call jy_child arrow payload))
+                  (set type (call jy_child arrow type))))
+              (need-module (call jym_require_type label type ctor))
+              (set i (+ i 1))))
+          (return 1)))
+      ; Check a manifest equation with a private identity witness.
+      (let int expected (call jym_type body scope))
+      (need-module expected)
+      (let int actual (call jym_applied_type spec target))
+      (let int arrow (call jy_clone spec "type_arrow" 0))
+      (discard (call jy_child arrow actual))
+      (discard (call jy_child arrow expected))
+      (let int witness (call jy_clone spec "lambda" 0))
+      (let int parameter (call jy_clone name "name" (string "#witness")))
+      (discard (call jy_child witness parameter))
+      (discard (call jy_child witness (call jy_clone parameter 0 0)))
+      (return (call jym_require_type name arrow witness))))
+
+  (fn int jym_constrain ((int actual_module) (int signature))
+    (block
+      (let int body (mget JYM_SIGNATURES signature JYMS_BODY))
+      (let int scope (mget JYM_SIGNATURES signature JYMS_SCOPE))
+      (let int frame (call jym_frame scope))
+      (let int i 0)
+      ; Type and signature specifications are visible to later value checks.
+      (while (< i (mc body))
+        (block
+          (let int spec (ma body i))
+          (if (|| (mk spec "type") (mk spec "type_group"))
+            (need-module (call jym_project_type spec actual_module frame)))
+          (if (mk spec "module_type")
+            (block
+              (let int nested (call jym_signature (ma spec 1) (mget JYM_FRAMES frame JYMF_SCOPE)))
+              (need-module nested)
+              (need-module (call jym_define frame (ma spec 0) JYM_SIGNATURE nested))))
+          (set i (+ i 1))))
+      (set i 0)
+      (while (< i (mc body))
+        (block
+          (let int spec (ma body i))
+          (let int name (ma spec 0))
+          (let int scope (mget JYM_FRAMES frame JYMF_SCOPE))
+          (if (mk spec "module")
+            (block
+              (let int actual (call jym_member actual_module JYM_MODULE name))
+              (need-module actual)
+              (let int desc (call jym_signature (ma (ma spec 1) 0) scope))
+              (need-module desc)
+              (let int nested (call jym_constrain actual desc))
+              (need-module nested)
+              (need-module (call jym_define frame name JYM_MODULE nested))))
+          (if (mk spec "val")
+            (block
+              (let int value (call jym_member actual_module JYM_VALUE name))
+              (need-module value)
+              (let int type (call jym_type (ma spec 1) scope))
+              (need-module type)
+              (let int target (call jym_require_type name type (call jy_clone name "name" (mt value))))
+              (need-module (call jym_define frame name JYM_VALUE target))))
+          (if (|| (mk spec "type") (mk spec "type_group"))
+            (need-module (call jym_verify_type spec frame)))
+          (set i (+ i 1))))
+      (return frame)))
+
+  (fn int jym_module ((int node) (int frame))
+    (block
+      (let int name (ma node 0))
+      (let int scope (mget JYM_FRAMES frame JYMF_SCOPE))
+      (let int body (call jym_last node))
+      (let int built 0)
+      (if (mk body "structure")
+        (block
+          (set built (call jym_frame scope))
+          (need-module (call jym_declarations body built 0)))
+        (set built (call jym_resolve body scope JYM_MODULE)))
+      (if (! built) (module-error body "unknown module"))
+      (if (== (mc node) 3)
+        (block
+          (let int signature (call jym_signature (ma (ma node 1) 0) scope))
+          (need-module signature)
+          (set built (call jym_constrain built signature))
+          (need-module built)))
+      (return (call jym_define frame name JYM_MODULE built))))
+
+  (fn int jym_prelude ((int node))
+    (block
+      (let int frame (call jym_frame 0))
+      (let int list (call jym_frame 0))
+      (let int array (call jym_frame 0))
+      (let int string_module (call jym_frame 0))
+      (discard (call jym_define frame (call jy_clone node "constructor" "List") JYM_MODULE list))
+      (discard (call jym_define frame (call jy_clone node "constructor" "Array") JYM_MODULE array))
+      (discard (call jym_define frame (call jy_clone node "constructor" "String") JYM_MODULE string_module))
+      (prelude-entry list "map" "list_map")
+      (prelude-entry list "fold_left" "list_fold_left")
+      (prelude-entry list "length" "list_length")
+      (prelude-entry list "reverse" "list_reverse")
+      (prelude-entry list "append" "list_append")
+      (prelude-entry array "length" "array_length")
+      (prelude-entry array "get" "array_get")
+      (prelude-entry array "set" "array_set")
+      (prelude-entry string_module "length" "string_length")
+      (prelude-entry string_module "get" "string_get")
+      (prelude-entry string_module "concat" "string_concat")
+      (prelude-entry string_module "slice" "string_slice")
+      (return (mget JYM_FRAMES frame JYMF_SCOPE))))
+
+  (syntax (prelude-entry $frame $name $binding)
+    (block
+      (let int (fresh target) (call jy_clone node (string "name") (string $binding)))
+      (discard (call jy_set_meta (fresh target) JYM_PRELUDE 1))
+      (discard (call jym_define $frame (call jy_clone node (string "name") (string $name))
+        JYM_VALUE (fresh target)))))
+
+  (fn int jym_file ((int root) (int site) (int exported))
+    (block
+      (let int saved (call jy_meta root JYM_SOURCE_MODULE))
+      (if saved (return saved))
+      (if (call jy_meta root JYM_VISITING)
+        (module-error site "cyclic import"))
+      (if (>= jym_file_depth 64) (module-error site "import nesting limit exceeded"))
+      (set jym_file_depth (+ jym_file_depth 1))
+      (discard (call jy_set_meta root JYM_VISITING 1))
+      (let int frame (call jym_frame (call jym_prelude root)))
+      (need-module (call jym_declarations root frame exported))
+      (discard (call jy_set_meta root JYM_SOURCE_MODULE frame))
+      (set jym_file_depth (- jym_file_depth 1))
+      (return frame)))
+
+  (fn int jym_import ((int node) (int frame))
+    (block
+      (let int origin (ma node 0))
+      (let (ptr (const char)) path (call jym_string origin))
+      (if (== path 0) (return 0))
+      (let int name (ma node 1))
+      (if (! name) (set name (call jym_default_alias origin path)))
+      (need-module name)
+      (let int root (call jy_import_source origin path))
+      (need-module root)
+      (let int linked (call jym_file root origin 0))
+      (need-module linked)
+      (return (call jym_define frame name JYM_MODULE linked))))
+
+  (fn int jym_declaration ((int node) (int frame) (int exported))
+    (block
+      (let int scope (mget JYM_FRAMES frame JYMF_SCOPE))
+      (if (mk node "module") (return (call jym_module node frame)))
+      (if (mk node "module_type")
+        (block
+          (let int signature (call jym_signature (ma node 1) scope))
+          (need-module signature)
+          (return (call jym_define frame (ma node 0) JYM_SIGNATURE signature))))
+      (if (mk node "import") (return (call jym_import node frame)))
+      (if (mk node "open")
+        (block
+          (let int opened (call jym_resolve (ma node 0) scope JYM_MODULE))
+          (if (! opened) (module-error node "unknown module in open"))
+          (mset JYM_FRAMES frame JYMF_SCOPE (call jym_extend scope (mget JYM_FRAMES opened JYMF_MEMBERS)))
+          (return 1)))
+      (let int output 0)
+      (if (|| (mk node "type") (mk node "type_group"))
+        (set output (call jym_types node frame exported))
+        (if (mk node "external")
+          (set output (call jym_external node frame exported))
+          (set output (call jym_let node frame exported))))
+      (need-module output)
+      (return (call jy_child jym_program output))))
+
+  (fn int jym_declarations ((int node) (int frame) (int exported))
+    (block
+      (let int i 0)
+      (while (< i (mc node))
+        (block
+          (need-module (call jym_declaration (ma node i) frame exported))
+          (set i (+ i 1))))
+      (return 1)))
+
+  (fn int jym_check_vars ((int type) (int name) (int seen))
+    (block
+      (if (mk type "type_var")
+        (block
+          (let int inferred (call jy_type_root (call jy_type_of type)))
+          (if (! (call jy_quantifies name inferred))
+            (module-error type "signature type variable is not polymorphic"))
+          (let int item (mget JYM_CHECKS seen JYMC_NEXT))
+          (while item
+            (block
+              (if (&& (== inferred (mget JYM_CHECKS item JYMC_TYPE))
+                      (! (call jy_same (mt type) (mt (mget JYM_CHECKS item JYMC_NAME)))))
+                (module-error type "signature type variables were forced to be equal"))
+              (set item (mget JYM_CHECKS item JYMC_NEXT))))
+          (let int entry (call jy_alloc JYM_CHECKS JYMC_WIDTH))
+          (mset JYM_CHECKS entry JYMC_TYPE inferred)
+          (mset JYM_CHECKS entry JYMC_NAME type)
+          (mset JYM_CHECKS entry JYMC_NEXT (mget JYM_CHECKS seen JYMC_NEXT))
+          (mset JYM_CHECKS seen JYMC_NEXT entry)
+          (return 1)))
+      (let int i 0)
+      (while (< i (mc type))
+        (block
+          (need-module (call jym_check_vars (ma type i) name seen))
+          (set i (+ i 1))))
+      (return 1)))
+
+  (fn int jy_check_signatures ()
+    (block
+      (let int check jym_checks)
+      (while check
+        (block
+          (need-module (call jym_check_vars (mget JYM_CHECKS check JYMC_TYPE)
+            (mget JYM_CHECKS check JYMC_NAME) (call jy_alloc JYM_CHECKS JYMC_WIDTH)))
+          (set check (mget JYM_CHECKS check JYMC_NEXT))))
+      (return 1)))
+
+  (fn int jy_link ((int root))
+    (block
+      (set jym_program (call jy_clone root 0 0))
+      (set jym_checks 0)
+      (set jym_file_depth 0)
+      (need-module (call jym_file root root 1))
+      (return jym_program)))
+
+  (fn int jym_case ((int node) (int scope))
+    (block
+      (let int names (call jym_collect (ma node 0) 0 1))
+      (let int pattern (call jym_pattern (ma node 0) scope names))
+      (need-module pattern)
+      (set scope (call jym_extend scope names))
+      (let int copy (call jy_clone node 0 0))
+      (discard (call jy_child copy pattern))
+      (let int index 1)
+      (while (< index (mc node))
+        (block
+          (let int part (call jym_expr (ma node index) scope))
+          (need-module part)
+          (discard (call jy_child copy part))
+          (set index (+ index 1))))
+      (return copy)))
+
+  (fn int jym_expr ((int node) (int scope))
+    (block
+      (if (mk node "name") (return (call jym_reference node scope JYM_VALUE)))
+      (if (mk node "constructor") (return (call jym_reference node scope JYM_CTOR)))
+      (if (mk node "qualified")
+        (block
+          (let int category JYM_VALUE)
+          (if (mk (ma node (- (mc node) 1)) "constructor") (set category JYM_CTOR))
+          (return (call jym_reference node scope category))))
+      (if (mk node "lambda") (return (call jym_function node 0 scope 0)))
+      (if (mk node "case") (return (call jym_case node scope)))
+      (if (! (mc node)) (return node))
+      (let int copy (call jy_clone node 0 0))
+      (if (mk node "let_in")
+        (block
+          (let int frame (call jym_frame scope))
+          (let int binding (call jym_let (ma node 0) frame 1))
+          (need-module binding)
+          (let int body (call jym_expr (ma node 1) (mget JYM_FRAMES frame JYMF_SCOPE)))
+          (need-module body)
+          (discard (call jy_child copy binding))
+          (return (call jy_child copy body))))
+      (if (mk node "field_pun")
+        (block
+          (let int field (ma node 0))
+          (let int value (call jym_reference field scope JYM_VALUE))
+          (need-module value)
+          (set copy (call jy_clone node "field" 0))
+          (discard (call jy_child copy field))
+          (return (call jy_child copy value))))
+      (let int index 0)
+      (while (< index (mc node))
+        (block
+          (let int part (ma node index))
+          (if (|| (&& (mk node "field") (== index 0)) (&& (mk node "project") (== index 1)))
+            (discard (call jy_child copy part))
+            (block
+              (let int child 0)
+              (if (&& (mk node "annotated") (== index 1))
+                (set child (call jym_type part scope))
+                (set child (call jym_expr part scope)))
+              (need-module child)
+              (discard (call jy_child copy child))))
+          (set index (+ index 1))))
+      (return copy)))
+)

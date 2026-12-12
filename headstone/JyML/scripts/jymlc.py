@@ -16,8 +16,8 @@ class SourceError(ValueError):
     """A diagnostic beginning with a line and column."""
 
 
-def frontend(source, mode):
-    command = [ROOT / 'build/parser', mode]
+def frontend(source, path, mode):
+    command = [ROOT / 'build/parser', mode, path]
     parsed = subprocess.run(command, input=source, capture_output=True)
     if parsed.returncode:
         if parsed.returncode == 1 and parsed.stderr:
@@ -30,7 +30,7 @@ def format_type(types, root, quantified):
     variables = {}
     quantified = set(quantified)
 
-    def render(key, parameter=False):
+    def render(key, context=0):
         ty = types[str(key)]
         if ty == 'var':
             if key not in variables:
@@ -42,25 +42,54 @@ def format_type(types, root, quantified):
             return variables[key]
         if isinstance(ty, str):
             return ty
-        text = f'{render(ty[0], True)} -> {render(ty[1])}'
-        return f'({text})' if parameter else text
+        if isinstance(ty, list):
+            text = f'{render(ty[0], 1)} -> {render(ty[1])}'
+            return f'({text})' if context else text
+        kind = ty['kind']
+        if kind == 'record':
+            fields = [f'{name} : {render(field)}' for name, field in ty['fields']]
+            if ty.get('open'):
+                fields.append('..')
+            return '{' + '; '.join(fields) + '}'
+        args = ty['args']
+        if kind == 'tuple':
+            text = ' * '.join(render(item, 2) for item in args)
+            return f'({text})' if context > 1 else text
+        name = ty.get('name', kind)
+        if not args:
+            return name
+        if len(args) == 1:
+            return f'{render(args[0], 2)} {name}'
+        return f"({', '.join(render(arg) for arg in args)}) {name}"
 
     return render(root)
 
 
 def inference_report(typed):
+    def names(pattern):
+        kind = pattern['kind']
+        if kind == 'name':
+            yield pattern
+            return
+        children = pattern.get('children', [])
+        if kind in ('field', 'constructor_pattern'):
+            children = children[1:]
+        if kind in ('annotated', 'or_pattern'):
+            children = children[:1]
+        for child in children:
+            yield from names(child)
+
     def report(declaration):
         children = declaration.get('children', [])
         if declaration['kind'] in ('let_group', 'let_rec'):
             for binding in children:
                 yield from report(binding)
-        elif children:
-            name = children[0]
-            while name['kind'] in ('annotated', 'group'):
-                name = name['children'][0]
-            if name['kind'] == 'name':
-                ty = format_type(typed['types'], name['type'], name.get('quantified', []))
-                yield f"val {name['text']} : {ty}\n"
+        elif children and declaration['kind'] in ('let', 'let_pattern', 'let_function',
+                                                   'let_annotated', 'external'):
+            for name in names(children[0]):
+                if 'type' in name and not name.get('private'):
+                    ty = format_type(typed['types'], name['type'], name.get('quantified', []))
+                    yield f"val {name['text']} : {ty}\n"
 
     return ''.join(line for decl in typed['tree'].get('children', []) for line in report(decl))
 
@@ -73,15 +102,18 @@ def adapt(unit, aliases):
     for imported in unit.get('imports', []):
         if imported[1] == 'jyml:core':
             imported[1] = core
+        elif Path(imported[1]).is_absolute():
+            imported[1] = Path(imported[1]).as_uri()
     target = am8sdk.load_target(am8sdk.default_targets_dir(), 'JavaScript')
     return am8sdk.adapt(unit, target)
 
 
-def publish(text, output, source):
+def publish(text, output, source, dependencies=()):
     if not output:
         sys.stdout.buffer.write(text.encode('utf-8'))
         return
-    if output.resolve() == source.resolve():
+    destination = output.resolve()
+    if destination == source.resolve() or any(destination == Path(path) for path in dependencies):
         raise ValueError("refusing to overwrite source")
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         out = Path(tmp) / 'output'
@@ -103,27 +135,31 @@ def main():
     args = parser.parse_args()
     try:
         source = args.source.read_bytes()
+        dependencies = ()
         if args.emit_tokens:
-            data = frontend(source, '--tokens')
+            data = frontend(source, args.source, '--tokens')
         elif args.emit_ast:
-            data = frontend(source, '--ast')
+            data = frontend(source, args.source, '--ast')
         elif args.infer or args.emit_typed_ir:
-            data = frontend(source, '--typed')
+            data = frontend(source, args.source, '--typed')
+            dependencies = data['sources']
             if args.infer:
-                publish(inference_report(data), args.o, args.source)
+                publish(inference_report(data), args.o, args.source, dependencies)
                 return
         else:
-            compiled = frontend(source, '--amir')
+            compiled = frontend(source, args.source, '--amir')
             data = compiled['unit']
+            dependencies = compiled['sources']
             js = adapt(data, compiled['aliases'])
             if args.check:
                 return
             if not args.emit_amir:
-                publish(js, args.o, args.source)
+                publish(js, args.o, args.source, dependencies)
                 return
-        publish(json.dumps(data, indent=2, ensure_ascii=False) + '\n', args.o, args.source)
+        publish(json.dumps(data, indent=2, ensure_ascii=False) + '\n', args.o, args.source,
+                dependencies)
     except SourceError as exc:
-        parser.exit(1, f'{args.source}:{exc}\n')
+        parser.exit(1, f'{exc}\n')
     except (OSError, ValueError, RecursionError) as exc:
         parser.exit(1, f'{args.source}: {exc}\n')
 

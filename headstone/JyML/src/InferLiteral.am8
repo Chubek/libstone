@@ -1,0 +1,163 @@
+; Literal heads compare by represented value, including escaped characters
+; and arbitrary-size integers spelled in different bases.
+(module JyMLInferLiteral
+  (include stdlib.h)
+  (import "Storage.am8")
+  (export jy_literal_equal)
+
+  (syntax (ascii $text) (index (string $text) 0))
+  (syntax (digit-range $c $first $last) (&& (>= $c (ascii $first)) (<= $c (ascii $last))))
+  (syntax (byte $text $index) (& (index $text $index) 255))
+  (syntax (get $id $index) (call jy_get 4 $id $index))
+  (syntax (put $id $index $value) (expr (call jy_set 4 $id $index $value)))
+
+  (fn int jylit_digit ((int byte))
+    (block
+      (if (digit-range byte "0" "9") (return (- byte (ascii "0"))))
+      (if (digit-range byte "A" "F") (return (+ (- byte (ascii "A")) 10)))
+      (return (+ (- byte (ascii "a")) 10))))
+
+  (fn int jylit_length (((ptr (const char)) text))
+    (block
+      (let int size 0)
+      (while (index text size) (set size (+ size 1)))
+      (return size)))
+
+  ; Little-endian base 2^24, so multiplication by any lexical base is
+  ; exact using ordinary host ints. A literal of n digits needs <= n cells.
+  (fn int jylit_integer (((ptr (const char)) text) (int negative))
+    (block
+      (let int data (call jy_alloc 4 (+ (call jylit_length text) 2)))
+      (let int base 10)
+      (let int at 0)
+      (if (== (index text 0) (ascii "0"))
+        (block
+          (let int prefix (| (index text 1) 32))
+          (if (== prefix (ascii "x")) (set base 16))
+          (if (== prefix (ascii "o")) (set base 8))
+          (if (== prefix (ascii "b")) (set base 2))
+          (if (!= base 10) (set at 2))))
+      (let int used 2)
+      (while (index text at)
+        (block
+          (let int ch (index text at))
+          (set at (+ at 1))
+          (if (!= ch (ascii "_"))
+            (block
+              (let int carry (call jylit_digit ch))
+              (let int index 2)
+              (while (< index used)
+                (block
+                  (let int value (+ (* base (get data index)) carry))
+                  (put data index (& value 16777215))
+                  (set carry (>> value 24))
+                  (set index (+ index 1))))
+              (if carry
+                (block (put data used carry) (set used (+ used 1))))))))
+      (put data 0 used)
+      (put data 1 (&& (> used 2) negative))
+      (return data)))
+
+  (fn int jylit_text (((ptr (const char)) text) (int start))
+    (block
+      (let int end (- (call jylit_length text) 1))
+      (let int data (call jy_alloc 4 (+ end 1)))
+      (let int used 1)
+      (while (< start end)
+        (block
+          (let int scalar (byte text start))
+          (set start (+ start 1))
+          (if (== scalar (ascii "\\"))
+            (block
+              (set scalar (byte text start))
+              (set start (+ start 1))
+              (if (== scalar (ascii "n")) (set scalar 10)
+                (if (== scalar (ascii "r")) (set scalar 13)
+                  (if (== scalar (ascii "t")) (set scalar 9)
+                    (if (== scalar (ascii "0")) (set scalar 0)
+                      (if (== scalar (ascii "x"))
+                        (block
+                          (set scalar (+ (* 16 (call jylit_digit (byte text start)))
+                                         (call jylit_digit (byte text (+ start 1)))))
+                          (set start (+ start 2)))
+                        (if (== scalar (ascii "u"))
+                          (block
+                            (set scalar 0)
+                            (set start (+ start 1))
+                            (while (!= (byte text start) (ascii "}"))
+                              (block
+                                (set scalar (+ (* 16 scalar) (call jylit_digit (byte text start))))
+                                (set start (+ start 1))))
+                            (set start (+ start 1))))))))))
+            (block
+              (let int remaining 0)
+              (if (>= scalar 240) (block (set scalar (& scalar 7)) (set remaining 3))
+                (if (>= scalar 224) (block (set scalar (& scalar 15)) (set remaining 2))
+                  (if (>= scalar 192) (block (set scalar (& scalar 31)) (set remaining 1)))))
+              (while remaining
+                (block
+                  (set scalar (+ (* 64 scalar) (& (byte text start) 63)))
+                  (set start (+ start 1))
+                  (set remaining (- remaining 1))))))
+          (put data used scalar)
+          (set used (+ used 1))))
+      (put data 0 used)
+      (return data)))
+
+  (fn int jylit_equal_data ((int left) (int right))
+    (block
+      (let int size (get left 0))
+      (if (!= size (get right 0)) (return 0))
+      (let int at 1)
+      (while (< at size)
+        (block
+          (if (!= (get left at) (get right at)) (return 0))
+          (set at (+ at 1))))
+      (return 1)))
+
+  ; Delegate decimal-to-binary rounding to the C library, like the target's
+  ; Number conversion. Amalgam8 does not model allocator casts or C headers.
+  (fn double jylit_float (((ptr (const char)) text))
+    (block
+      (let int size (+ (call jylit_length text) 1))
+      (let (ptr char) clean (raw "new char[size]"))
+      (let int at 0)
+      (let int used 0)
+      (while (index text at)
+        (block
+          (let char ch (index text at))
+          (if (!= ch (ascii "_"))
+            (block (set (index clean used) ch) (set used (+ used 1))))
+          (set at (+ at 1))))
+      (set (index clean used) 0)
+      (let double value (raw "strtod(clean, nullptr)"))
+      (expr (raw "delete[] clean"))
+      (return value)))
+
+  (fn int jylit_float_equal (((ptr (const char)) a) (int negA) ((ptr (const char)) b) (int negB))
+    (block
+      (let double left (call jylit_float a))
+      (let double right (call jylit_float b))
+      (if negA (set left (- left)))
+      (if negB (set right (- right)))
+      (return (== left right))))
+
+  (fn int jy_literal_equal ((int left) (int right))
+    (block
+      (if (== left right) (return 1))
+      (let int negLeft (call jy_same (call jy_kind left) (string "unary")))
+      (let int negRight (call jy_same (call jy_kind right) (string "unary")))
+      (if negLeft (set left (call jy_at left 0)))
+      (if negRight (set right (call jy_at right 0)))
+      (let (ptr (const char)) kind (call jy_kind left))
+      (if (! (call jy_same kind (call jy_kind right))) (return 0))
+      (let (ptr (const char)) a (call jy_text left))
+      (let (ptr (const char)) b (call jy_text right))
+      (if (&& (== negLeft negRight) (call jy_same a b)) (return 1))
+      (if (call jy_same kind (string "int"))
+        (return (call jylit_equal_data (call jylit_integer a negLeft) (call jylit_integer b negRight))))
+      (if (call jy_same kind (string "float"))
+        (return (call jylit_float_equal a negLeft b negRight)))
+      (let int start 1)
+      (if (call jy_same kind (string "bytes")) (set start 2))
+      (return (call jylit_equal_data (call jylit_text a start) (call jylit_text b start))))))

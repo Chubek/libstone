@@ -81,9 +81,10 @@ are string literals resolved relative to the importing source. An import
 introduces a module name after `as`; with `as` omitted, the filename stem
 with its first ASCII letter capitalized must form a module name. `open`
 makes public module members available by unqualified name in the following
-scope. Linkers use canonical file identity and diagnose cycles. Stage 1
-parses module and foreign declarations; resolution, visibility and linking
-belong to Stage 3.
+scope. Source linking uses canonical file identity and diagnoses cycles. It
+initializes an imported file once at its first import, even when different
+module aliases or paths name it. The JavaScript entry module exposes its
+monomorphic value declarations; linked module internals remain private.
 
 ## Precedence and associativity
 
@@ -124,8 +125,7 @@ Float values use ECMAScript Number; conversions between integer and float
 are explicit. A character is a Unicode scalar. Strings are Unicode text;
 `\xHH` in a string or character denotes U+00HH, and in a byte literal it
 denotes a single byte. Boolean, unit, character, string and byte values have
-distinct types. Later stages add static inference with a value restriction,
-collection and variant types, and explicit mutable references.
+distinct types.
 
 ## Typed functional core
 
@@ -137,7 +137,7 @@ visible while checking their bodies. Local names and parameters can shadow
 outer bindings. Duplicate names in the same top-level scope are errors.
 An `and` group binds simultaneously: only a recursive group exposes the group
 names to its right-hand sides. Name, wildcard and unit binding patterns are
-available in the core; collection and variant patterns belong to Stage 3.
+available in the core; Stage 3 adds collection and variant patterns.
 
 The checker uses Hindley–Milner inference. Each use of a generalized
 binding instantiates its type independently. Inference rejects an infinite
@@ -173,8 +173,54 @@ as a name, a variable as `"var"`, and an arrow as `[parameter, result]`.
 `--emit-tokens` and `--emit-ast` remain available for frontend-only inspection.
 Typing and compilation diagnose forms from later stages. `--emit-amir`
 emits the checked SDK `functional-v1` JSON, distinct from the Amalgam8
-native C-oriented AMIR. Primitive runtime imports in Stage 2 point to the
-checkout's `runtime/core.mjs`.
+native C-oriented AMIR. Runtime imports point to the checkout's
+`runtime/core.mjs`.
+
+## Data, effects and modules
+
+Tuples have positional fields, records have named fields, and lists and
+arrays have a single element type. Construct a list with `[a; b]` or `a :: xs`,
+an array with `[|a; b|]`, and a record with `{field = value; other}`. A field
+pun reads the local binding with the field's name. Pattern puns bind that
+name. Records support projection with `record.field`.
+
+`type 'a tree = Leaf of 'a | Branch of 'a tree * 'a tree` declares a nominal
+parameterized variant. A constructor without `of` takes no payload. The
+prelude provides `'a option` with `None` and `Some`, and `('a, 'e) result`
+with `Ok` and `Error`. `match` supports nested destructuring, alias patterns,
+alternatives with the same bound names, and boolean `when` guards. A guarded
+case is not deemed exhaustive by itself. A structurally inapplicable case
+does not run its guard.
+
+`ref value` creates a reference, `!cell` reads it, and `cell := value` writes
+it and returns `unit`. Arrays are mutable; records, tuples, lists and variants
+are immutable values. The value restriction does not generalize a reference
+allocation or a mutable array literal. Evaluation order for source operands,
+literal fields, scrutinees, and guards is observable through mutation.
+
+The collection prelude is curried. `List.map f xs` applies `f` from head to
+tail, and `List.fold_left f init xs` passes the accumulator before the next
+element. `List.length`, `List.reverse`, and `List.append` operate on lists;
+`@` appends lists as well. `Array.length`, `Array.get`, and `Array.set` use
+zero-based integer indices. `String.length`, `String.get`, `String.concat`,
+and `String.slice` use Unicode scalars, with an exclusive slice end.
+An out-of-bounds index traps. The corresponding flat names, such as
+`list_map` and `array_get`, are available as ordinary prelude bindings.
+
+`module M : S = struct … end` checks and exposes the members declared in
+`S`. A signature can narrow a value's type and hide other members. Abstract
+type specifications can hide constructors of a nominal variant. A manifest
+type specification checks the stated equation or variant shape.
+`external f : int -> int = "./bridge.mjs" "transform"` declares a trusted
+monomorphic JavaScript export; when the final string is absent, the export
+name is `f`. Relative foreign specifiers are resolved from the declaring JyML
+source file. JavaScript imports use the same curried calling convention and
+primitive representations as generated code.
+
+Linked typed IR records the source files and retains each imported node's
+original location. Compound types describe their arguments and record
+fields, even though the checked JavaScript profile transports aggregates
+through opaque types and typed operations.
 
 ## Embedded language boundaries
 

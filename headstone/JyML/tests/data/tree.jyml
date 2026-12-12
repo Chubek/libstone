@@ -1,0 +1,9 @@
+type 'a tree = Leaf of 'a | Branch of 'a tree * 'a tree;;
+
+let rec sum tree = match tree with
+  | Leaf value -> value
+  | Branch (left, right) -> sum left + sum right;;
+
+let rec map fn tree = match tree with
+  | Leaf value -> Leaf (fn value)
+  | Branch (left, right) -> Branch (map fn left, map fn right);;

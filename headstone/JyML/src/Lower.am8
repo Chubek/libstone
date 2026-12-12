@@ -8,19 +8,34 @@
   ; A scope is one source declaration or an `and` group. Every lowered copy of
   ; a function gets fresh scopes for its local declarations. Instances belong
   ; to these scopes, rather than to the shared source nodes.
-  (enum JylArena ((JYL_SCOPE 10) JYL_BINDING JYL_INSTANCE JYL_TYPE JYL_SUBST JYL_SELF JYL_FLAGS))
+  (enum JylArena ((JYL_SCOPE 10) JYL_BINDING JYL_INSTANCE JYL_TYPE JYL_SUBST JYL_SELF
+                 JYL_FLAGS JYL_TYPE_PART JYL_IMPORT JYL_CAPTURE))
   (enum JylScope (JYLS_PARENT JYLS_SUBST JYLS_SELF JYLS_BINDINGS JYLS_LAST_BINDING
                   JYLS_RECURSIVE JYLS_NEXT JYLS_WIDTH))
-  (enum JylBinding (JYLB_NODE JYLB_NAME JYLB_NEXT JYLB_PREV JYLB_FIRST JYLB_LAST JYLB_WIDTH))
+  (enum JylBinding (JYLB_NODE JYLB_NAME JYLB_NEXT JYLB_PREV JYLB_FIRST JYLB_LAST
+                    JYLB_CAPTURES JYLB_OWNER JYLB_WIDTH))
   (enum JylInstance (JYLI_TYPE JYLI_VALUE JYLI_PREV JYLI_NEXT JYLI_WIDTH))
-  (enum JylType (JYLT_ARG JYLT_RESULT JYLT_WIDTH))
+  (enum JylType (JYLT_ARG JYLT_RESULT JYLT_SOURCE JYLT_PARTS JYLT_WIDTH))
+  (enum JylTypePart (JYLP_TYPE JYLP_INDEX JYLP_NEXT JYLP_WIDTH))
+  (enum JylImport (JYLJ_SYMBOL JYLJ_EXTERNAL JYLJ_TYPE JYLJ_NEXT JYLJ_WIDTH))
+  (enum JylCapture (JYLC_NAME JYLC_NEXT JYLC_WIDTH))
   (enum JylSubst (JYLM_VAR JYLM_TYPE JYLM_NEXT JYLM_WIDTH))
   (enum JylSelf (JYLF_SCOPE JYLF_BINDING JYLF_SUBST JYLF_PARENT JYLF_WIDTH))
   (enum JylRuntime
     (JYLR_PARSE_INT JYLR_PARSE_FLOAT JYLR_PARSE_CHAR JYLR_PARSE_BYTES JYLR_PARSE_STRING
      JYLR_CONCAT_STRING JYLR_FLOAT_OF_INT JYLR_INT_OF_FLOAT
      JYLR_FLOAT_ADD JYLR_FLOAT_SUB JYLR_FLOAT_MUL JYLR_FLOAT_DIV
-     JYLR_FLOAT JYLR_CHAR JYLR_BYTES JYLR_WIDTH))
+      JYLR_FLOAT JYLR_CHAR JYLR_BYTES JYLR_DATA JYLR_WIDTH))
+
+  (enum JylDataRuntime
+    (JYLD_EMPTY JYLD_PUSH JYLD_SLOT JYLD_CONCAT
+     JYLD_RECORD_EMPTY JYLD_RECORD_PUT JYLD_RECORD_GET JYLD_RECORD_MERGE
+     JYLD_LIST_NIL JYLD_LIST_CONS JYLD_LIST_EMPTY JYLD_LIST_HEAD JYLD_LIST_TAIL JYLD_LIST_APPEND
+     JYLD_VARIANT_MAKE JYLD_VARIANT_TAG JYLD_VARIANT_PAYLOAD JYLD_REF_GET JYLD_REF_SET
+     JYLD_STRING_EQUAL JYLD_CHAR_EQUAL JYLD_FLOAT_EQUAL JYLD_BYTES_EQUAL
+     JYLD_MATCH_FAIL JYLD_REF JYLD_LIST_MAP JYLD_LIST_FOLD JYLD_LIST_LENGTH
+     JYLD_LIST_REVERSE JYLD_ARRAY_LENGTH JYLD_ARRAY_GET JYLD_ARRAY_SET
+     JYLD_STRING_LENGTH JYLD_STRING_GET JYLD_STRING_CONCAT JYLD_STRING_SLICE))
 
   (var int jyl_flags 0)
   (var int jyl_imports 0)
@@ -29,6 +44,8 @@
   (var int jyl_aliases 0)
   (var int jyl_work 0)
   (var int jyl_active_rhs 0)
+  (var int jyl_import_cache 0)
+  (var int jyl_temporary 0)
 
   (syntax (need-lower $value) (if (! $value) (return 0)))
   (syntax (get-lower $arena $id $field) (call jy_get $arena $id $field))
@@ -66,6 +83,20 @@
   (fn int jyl_var (((ptr (const char)) name))
     (return (call jyl_form1 "var" (call jy_json_string name))))
 
+  (fn (ptr (const char)) jyl_temp ()
+    (block
+      (set jyl_temporary (+ jyl_temporary 1))
+      (return (call jy_label "JyTemp" jyl_temporary))))
+
+  (fn int jyl_unit ()
+    (return (call jy_push (call jy_array) (json-text "unit"))))
+
+  (fn int jyl_int ((int value))
+    (return (call jyl_form1 "int" (call jy_json_string (call jy_label "" value)))))
+
+  (fn int jyl_string (((ptr (const char)) value))
+    (return (call jyl_form1 "string" (call jy_json_string value))))
+
   (fn int jyl_opaque_type ((int flag) ((ptr (const char)) name))
     (block
       (let int json (call jy_json_string name))
@@ -84,6 +115,7 @@
       (if (== tag JYT_FLOAT) (return (call jyl_opaque_type JYLR_FLOAT "Float")))
       (if (== tag JYT_CHAR) (return (call jyl_opaque_type JYLR_CHAR "Char")))
       (if (== tag JYT_BYTES) (return (call jyl_opaque_type JYLR_BYTES "Bytes")))
+      (if (== tag JYT_DATA) (return (call jyl_opaque_type JYLR_DATA "Data")))
       (return 0)))
 
   (fn int jyl_pair ((int arg) (int result))
@@ -92,12 +124,14 @@
   (fn int jyl_type_json ((int type) (int node) (int depth))
     (block
       (need-lower (call jyl_work_unit node))
+      (if (! type) (return (call jyl_error node "missing specialized type during lowering")))
       (if (> depth 512) (return (call jyl_error node "type exceeds lowering nesting limit")))
       (if (< type 0)
         (block
           (let int json (call jyl_primitive_json (call jyl_primitive type)))
-          (if (! json) (return (call jyl_error node "expected a Stage 2 primitive type")))
+          (if (! json) (return (call jyl_error node "expected a lowerable primitive type")))
           (return json)))
+      (if (get-lower JYL_TYPE type JYLT_SOURCE) (return (call jyl_primitive_json JYT_DATA)))
       (let int arg (call jyl_type_json (get-lower JYL_TYPE type JYLT_ARG) node (+ depth 1)))
       (need-lower arg)
       (let int result (call jyl_type_json (get-lower JYL_TYPE type JYLT_RESULT) node (+ depth 1)))
@@ -113,6 +147,32 @@
           (set subst (get-lower JYL_SUBST subst JYLM_NEXT))))
       (return 0)))
 
+  (fn int jyl_arrow ((int arg) (int returns))
+    (block
+      (let int type (call jy_alloc JYL_TYPE JYLT_WIDTH))
+      (write-lower JYL_TYPE type JYLT_ARG arg)
+      (write-lower JYL_TYPE type JYLT_RESULT returns)
+      (return type)))
+
+  (fn int jyl_data_type ((int source) (int subst) (int node) (int depth))
+    (block
+      (let int type (call jy_alloc JYL_TYPE JYLT_WIDTH))
+      (write-lower JYL_TYPE type JYLT_SOURCE source)
+      (let int at (call jy_data_size source))
+      (let int parts 0)
+      (while (> at 0)
+        (block
+          (set at (- at 1))
+          (let int concrete (call jyl_type (call jy_data_at source at) subst node (+ depth 1)))
+          (need-lower concrete)
+          (let int part (call jy_alloc JYL_TYPE_PART JYLP_WIDTH))
+          (write-lower JYL_TYPE_PART part JYLP_TYPE concrete)
+          (write-lower JYL_TYPE_PART part JYLP_INDEX at)
+          (write-lower JYL_TYPE_PART part JYLP_NEXT parts)
+          (set parts part)))
+      (write-lower JYL_TYPE type JYLT_PARTS parts)
+      (return type)))
+
   ; A variable that has no concrete constraints can be represented by unit.
   ; The inference tree is never mutated: each specialization owns a substitution.
   (fn int jyl_type ((int type) (int subst) (int node) (int depth))
@@ -127,24 +187,68 @@
           (let int concrete (call jyl_lookup_type subst type))
           (if concrete (return concrete))
           (return (call jyl_primitive JYT_UNIT))))
+      (if (== tag JYT_DATA) (return (call jyl_data_type type subst node depth)))
       (if (!= tag JYT_ARROW) (return (call jyl_primitive tag)))
       (let int arg (call jyl_type (call jy_type_left type) subst node (+ depth 1)))
       (need-lower arg)
       (let int returns (call jyl_type (call jy_type_right type) subst node (+ depth 1)))
       (need-lower returns)
-      (let int result (call jy_alloc JYL_TYPE JYLT_WIDTH))
-      (write-lower JYL_TYPE result JYLT_ARG arg)
-      (write-lower JYL_TYPE result JYLT_RESULT returns)
-      (return result)))
+      (return (call jyl_arrow arg returns))))
 
-  (fn int jyl_equal_type ((int left) (int right))
+  (fn int jyl_field_part ((int type) ((ptr (const char)) name))
     (block
+      (let int source (get-lower JYL_TYPE type JYLT_SOURCE))
+      (let int part (get-lower JYL_TYPE type JYLT_PARTS))
+      (while part
+        (block
+          (if (call jy_same name (call jy_data_field source (get-lower JYL_TYPE_PART part JYLP_INDEX)))
+            (return part))
+          (set part (get-lower JYL_TYPE_PART part JYLP_NEXT))))
+      (return 0)))
+
+  (fn int jyl_equal_data ((int left) (int right) (int ls) (int rs))
+    (block
+      (let int kind (call jy_data_kind ls))
+      (if (|| (|| (!= kind (call jy_data_kind rs)) (!= (call jy_data_id ls) (call jy_data_id rs)))
+              (|| (!= (call jy_data_size ls) (call jy_data_size rs))
+                  (!= (call jy_data_open ls) (call jy_data_open rs))))
+        (return 0))
+      (let int lp (get-lower JYL_TYPE left JYLT_PARTS))
+      (let int rp (get-lower JYL_TYPE right JYLT_PARTS))
+      (while lp
+        (block
+          (if (== kind JYD_RECORD)
+            (set rp (call jyl_field_part right
+                      (call jy_data_field ls (get-lower JYL_TYPE_PART lp JYLP_INDEX)))))
+          (if (|| (! rp) (! (call jyl_equal_type (get-lower JYL_TYPE_PART lp JYLP_TYPE)
+                                                 (get-lower JYL_TYPE_PART rp JYLP_TYPE) 0)))
+            (return 0))
+          (set lp (get-lower JYL_TYPE_PART lp JYLP_NEXT))
+          (set rp (get-lower JYL_TYPE_PART rp JYLP_NEXT))))
+      (return 1)))
+
+  (fn int jyl_erased ((int type))
+    (block
+      (if (&& (> type 0) (get-lower JYL_TYPE type JYLT_SOURCE))
+        (return (call jyl_primitive JYT_DATA)))
+      (return type)))
+
+  (fn int jyl_equal_type ((int left) (int right) (int erase))
+    (block
+      (if erase
+        (block
+          (set left (call jyl_erased left))
+          (set right (call jyl_erased right))))
       (if (== left right) (return 1))
-      (if (|| (< left 0) (< right 0)) (return 0))
+      (if (|| (<= left 0) (<= right 0)) (return 0))
+      (let int ls (get-lower JYL_TYPE left JYLT_SOURCE))
+      (let int rs (get-lower JYL_TYPE right JYLT_SOURCE))
+      (if (|| ls rs)
+        (return (&& (&& ls rs) (call jyl_equal_data left right ls rs))))
       (return (&& (call jyl_equal_type (get-lower JYL_TYPE left JYLT_ARG)
-                                      (get-lower JYL_TYPE right JYLT_ARG))
-                  (call jyl_equal_type (get-lower JYL_TYPE left JYLT_RESULT)
-                                      (get-lower JYL_TYPE right JYLT_RESULT))))))
+                                       (get-lower JYL_TYPE right JYLT_ARG) erase)
+                   (call jyl_equal_type (get-lower JYL_TYPE left JYLT_RESULT)
+                                       (get-lower JYL_TYPE right JYLT_RESULT) erase)))))
 
   (fn int jyl_specialize ((int name) (int scheme) (int concrete) (int subst))
     (block
@@ -154,7 +258,20 @@
           (set subst (call jyl_specialize name (call jy_type_left scheme)
                            (get-lower JYL_TYPE concrete JYLT_ARG) subst))
           (return (call jyl_specialize name (call jy_type_right scheme)
-                        (get-lower JYL_TYPE concrete JYLT_RESULT) subst))))
+                         (get-lower JYL_TYPE concrete JYLT_RESULT) subst))))
+      (if (== (call jy_type_tag scheme) JYT_DATA)
+        (block
+          (let int part (get-lower JYL_TYPE concrete JYLT_PARTS))
+          (let int at 0)
+          (while (< at (call jy_data_size scheme))
+            (block
+              (if (== (call jy_data_kind scheme) JYD_RECORD)
+                (set part (call jyl_field_part concrete (call jy_data_field scheme at))))
+              (set subst (call jyl_specialize name (call jy_data_at scheme at)
+                            (get-lower JYL_TYPE_PART part JYLP_TYPE) subst))
+              (set part (get-lower JYL_TYPE_PART part JYLP_NEXT))
+              (set at (+ at 1))))
+          (return subst)))
       (if (! (call jy_quantifies name scheme)) (return subst))
       (let int mapping (call jy_alloc JYL_SUBST JYLM_WIDTH))
       (write-lower JYL_SUBST mapping JYLM_VAR scheme)
@@ -196,6 +313,90 @@
       (runtime-entry JYLR_FLOAT_DIV "float_div" JYT_FLOAT JYT_FLOAT 1)
       (return 0)))
 
+  ; A single JavaScript export may appear with different monomorphic signatures.
+  ; Cache by the checked representation: every aggregate crosses the boundary
+  ; as Data even though its structural type still matters for specialization.
+  (fn int jyl_foreign ((int symbol) (int external) ((ptr (const char)) module_name)
+                      ((ptr (const char)) export_name) (int type) (int node))
+    (block
+      (let int imported jyl_import_cache)
+      (while imported
+        (block
+          (if (&& (&& (== (get-lower JYL_IMPORT imported JYLJ_SYMBOL) symbol)
+                      (== (get-lower JYL_IMPORT imported JYLJ_EXTERNAL) external))
+                  (call jyl_equal_type type (get-lower JYL_IMPORT imported JYLJ_TYPE) 1))
+            (return (call jyl_var (call jy_label "JyForeign" imported))))
+          (set imported (get-lower JYL_IMPORT imported JYLJ_NEXT))))
+      (let int json (call jyl_type_json type node 0))
+      (need-lower json)
+      (set imported (call jy_alloc JYL_IMPORT JYLJ_WIDTH))
+      (write-lower JYL_IMPORT imported JYLJ_SYMBOL symbol)
+      (write-lower JYL_IMPORT imported JYLJ_EXTERNAL external)
+      (write-lower JYL_IMPORT imported JYLJ_TYPE type)
+      (write-lower JYL_IMPORT imported JYLJ_NEXT jyl_import_cache)
+      (set jyl_import_cache imported)
+      (set jyl_has_imports 1)
+      (let (ptr (const char)) local_name (call jy_label "JyForeign" imported))
+      (expr (call jy_push jyl_imports (call jyl_form3 local_name
+              (call jy_json_string module_name) (call jy_json_string export_name) json)))
+      (return (call jyl_var local_name))))
+
+  (syntax (data-runtime $id $name $arg $result)
+    (if (== runtime $id)
+      (return (call jyl_foreign $id 0 "jyml:core" $name (call jyl_arrow $arg $result) node))))
+  (syntax (arrow $arg $result) (call jyl_arrow $arg $result))
+
+  (fn int jyl_data_runtime ((int runtime) (int type) (int node))
+    (block
+      (let int data (call jyl_primitive JYT_DATA))
+      (let int unit_type (call jyl_primitive JYT_UNIT))
+      (let int integer (call jyl_primitive JYT_INT))
+      (let int text (call jyl_primitive JYT_STRING))
+      (let int boolean (call jyl_primitive JYT_BOOL))
+      (data-runtime JYLD_EMPTY "data_empty" unit_type data)
+       (data-runtime JYLD_PUSH "data_push" data (arrow type data))
+       (data-runtime JYLD_SLOT "data_slot" data (arrow integer type))
+       (data-runtime JYLD_CONCAT "data_concat" data (arrow data data))
+      (data-runtime JYLD_RECORD_EMPTY "record_empty" unit_type data)
+      (data-runtime JYLD_RECORD_PUT "record_put" data (arrow text (arrow type data)))
+       (data-runtime JYLD_RECORD_GET "record_get" data (arrow text type))
+       (data-runtime JYLD_RECORD_MERGE "record_merge" data (arrow data data))
+      (data-runtime JYLD_LIST_NIL "list_nil" unit_type data)
+      (data-runtime JYLD_LIST_CONS "list_cons" type (arrow data data))
+      (data-runtime JYLD_LIST_EMPTY "list_empty" data boolean)
+      (data-runtime JYLD_LIST_HEAD "list_head" data type)
+      (data-runtime JYLD_LIST_TAIL "list_tail" data data)
+      (data-runtime JYLD_LIST_APPEND "list_append" data (arrow data data))
+      (data-runtime JYLD_VARIANT_MAKE "variant_make" integer (arrow type data))
+      (data-runtime JYLD_VARIANT_TAG "variant_tag" data integer)
+      (data-runtime JYLD_VARIANT_PAYLOAD "variant_payload" data type)
+      (data-runtime JYLD_REF_GET "ref_get" data type)
+      (data-runtime JYLD_REF_SET "ref_set" data (arrow type unit_type))
+      (data-runtime JYLD_STRING_EQUAL "string_equal" type (arrow type boolean))
+      (data-runtime JYLD_CHAR_EQUAL "char_equal" type (arrow type boolean))
+      (data-runtime JYLD_FLOAT_EQUAL "float_equal" type (arrow type boolean))
+      (data-runtime JYLD_BYTES_EQUAL "bytes_equal" type (arrow type boolean))
+      (data-runtime JYLD_MATCH_FAIL "match_fail" unit_type type)
+      (data-runtime JYLD_ARRAY_LENGTH "array_length" data integer)
+      (return 0)))
+
+  (syntax (runtime1 $id $type $node $a)
+    (call jyl_form2 "apply" (call jyl_data_runtime $id $type $node) $a))
+  (syntax (runtime2 $id $type $node $a $b)
+    (call jyl_form2 "apply" (runtime1 $id $type $node $a) $b))
+  (syntax (runtime3 $id $type $node $a $b $c)
+    (call jyl_form2 "apply" (runtime2 $id $type $node $a $b) $c))
+
+  (fn int jyl_node_type ((int node) (int subst))
+    (return (call jyl_type (call jy_type_of (call jyl_unwrap node)) subst node 0)))
+
+  (fn int jyl_checked_equal ((int left) (int right))
+    (return (call jyl_form3 "binary" (json-text "===") left right)))
+
+  (fn int jyl_check ((int type) (int node))
+    ; Coverage checks make this unreachable for well-typed source values.
+    (return (runtime1 JYLD_MATCH_FAIL type node (call jyl_unit))))
+
   (fn int jyl_unwrap ((int node))
     (block
       (while (|| (call jyl_kind node "group") (call jyl_kind node "annotated"))
@@ -214,14 +415,21 @@
   ; Both lambda syntax and binding sugar store their parameters in child order.
   ; A recursive form binds its self name before entering the first parameter.
   (fn int jyl_function ((int node) (int at) (int end) (int type)
-                        (int scope) (int subst) (int self) (int recursive))
+                         (int scope) (int subst) (int self) (int recursive))
     (block
       (if (== at end) (return (call jyl_expr (call jyl_last node) scope subst self)))
       (let int arg (get-lower JYL_TYPE type JYLT_ARG))
       (let int result (get-lower JYL_TYPE type JYLT_RESULT))
       (let int body (call jyl_function node (+ at 1) end result scope subst self 0))
       (need-lower body)
-      (let int param (call jy_json_string (call jyl_param_name (call jy_at node at))))
+      (let int pattern (call jyl_unwrap (call jy_at node at)))
+      (let (ptr (const char)) param_name (call jyl_param_name pattern))
+      (if (! (|| (call jyl_kind pattern "name")
+              (|| (call jyl_kind pattern "unit") (call jyl_kind pattern "wildcard"))))
+        (block
+          (set body (call jyl_bind_pattern pattern (call jyl_var param_name) body result subst))
+          (need-lower body)))
+      (let int param (call jy_json_string param_name))
       (let int arg_json (call jyl_type_json arg node 0))
       (need-lower arg_json)
       (if (! recursive) (return (call jyl_form3 "lambda" param arg_json body)))
@@ -235,7 +443,29 @@
   (fn int jyl_rhs_body ((int node) (int scope) (int binding) (int subst) (int active))
     (block
       (let int name (get-lower JYL_BINDING binding JYLB_NAME))
+      (if (call jyl_kind node "external")
+        (block
+          (let int type (call jyl_node_type name subst))
+          (need-lower type)
+          (return (call jyl_foreign 0 node (call jy_external_module node)
+                        (call jy_external_symbol node) type node))))
       (let int rhs (call jyl_last node))
+      (let int owner (get-lower JYL_BINDING binding JYLB_OWNER))
+      (if owner
+        (block
+          (let int type (call jyl_node_type name subst))
+          (need-lower type)
+          (let int captures 0)
+          ; A generalized RHS is nonexpansive. Specialize its projected
+          ; component without reevaluating any effectful initializer.
+          (if (call jy_polymorphic name)
+            (set captures (call jyl_capture_rhs node scope subst active))
+            (block
+              (let int base (call jyl_instance scope owner 0))
+              (need-lower base)
+              (set captures (call jyl_var (call jyl_instance_name base)))))
+          (need-lower captures)
+          (return (runtime2 JYLD_RECORD_GET type name captures (call jyl_string (call jy_text name))))))
       (let int end (- (call jy_count node) 1))
       (if (call jyl_kind (call jy_at node (- end 1)) "annotation") (set end (- end 1)))
       (let int from 1)
@@ -258,7 +488,11 @@
                 (return (call jyl_error rhs "recursive value must be a function")))
               (set from 0)
               (set end (- (call jy_count node) 1))))))
-      (if (== from end) (return (call jyl_expr rhs body_scope subst active)))
+      (if (== from end)
+        (block
+          (if (get-lower JYL_BINDING binding JYLB_CAPTURES)
+            (return (call jyl_capture_rhs node scope subst active)))
+          (return (call jyl_expr rhs body_scope subst active))))
       (let int type (call jyl_type (call jy_type_of name) subst node 0))
       (need-lower type)
       (return (call jyl_function node from end type body_scope subst active recursive))))
@@ -282,7 +516,7 @@
       (let int instance latest)
       (while instance
         (block
-          (if (|| (! type) (call jyl_equal_type type (get-lower JYL_INSTANCE instance JYLI_TYPE)))
+          (if (|| (! type) (call jyl_equal_type type (get-lower JYL_INSTANCE instance JYLI_TYPE) 0))
             (return instance))
           (set instance (get-lower JYL_INSTANCE instance JYLI_PREV))))
       (if type (set subst (call jyl_specialize name (call jy_type_of name) type subst)))
@@ -325,6 +559,12 @@
       (return (call jyl_var (call jyl_instance_name instance)))))
 
   (syntax (builtin-ref $name $id) (if (call jy_same spelling $name) (return (call jyl_runtime $id))))
+  (syntax (typed-builtin $name $id)
+    (if (call jy_same spelling $name)
+      (block
+        (let int type (call jyl_node_type node subst))
+        (need-lower type)
+        (return (call jyl_foreign $id 0 "jyml:core" $name type node)))))
 
   (fn int jyl_name ((int node) (int scope) (int subst) (int self))
     (block
@@ -336,9 +576,22 @@
           (builtin-ref "int_of_float" JYLR_INT_OF_FLOAT)
           (builtin-ref "float_add" JYLR_FLOAT_ADD)
           (builtin-ref "float_sub" JYLR_FLOAT_SUB)
-          (builtin-ref "float_mul" JYLR_FLOAT_MUL)
-          (builtin-ref "float_div" JYLR_FLOAT_DIV)
-          (return (call jyl_error node "unknown runtime binding"))))
+           (builtin-ref "float_mul" JYLR_FLOAT_MUL)
+           (builtin-ref "float_div" JYLR_FLOAT_DIV)
+          (typed-builtin "ref" JYLD_REF)
+          (typed-builtin "list_map" JYLD_LIST_MAP)
+          (typed-builtin "list_fold_left" JYLD_LIST_FOLD)
+          (typed-builtin "list_length" JYLD_LIST_LENGTH)
+          (typed-builtin "list_reverse" JYLD_LIST_REVERSE)
+          (typed-builtin "list_append" JYLD_LIST_APPEND)
+          (typed-builtin "array_length" JYLD_ARRAY_LENGTH)
+          (typed-builtin "array_get" JYLD_ARRAY_GET)
+          (typed-builtin "array_set" JYLD_ARRAY_SET)
+          (typed-builtin "string_length" JYLD_STRING_LENGTH)
+          (typed-builtin "string_get" JYLD_STRING_GET)
+          (typed-builtin "string_concat" JYLD_STRING_CONCAT)
+          (typed-builtin "string_slice" JYLD_STRING_SLICE)
+           (return (call jyl_error node "unknown runtime binding"))))
       (while scope
         (block
           (let int binding (get-lower JYL_SCOPE scope JYLS_BINDINGS))
@@ -348,7 +601,21 @@
                 (return (call jyl_binding_ref node scope binding subst self)))
               (set binding (get-lower JYL_BINDING binding JYLB_NEXT))))
           (set scope (get-lower JYL_SCOPE scope JYLS_PARENT))))
-      (return (call jyl_var (call jyl_param_name name)))))
+       (return (call jyl_var (call jyl_param_name name)))))
+
+  (fn int jyl_add_binding ((int scope) (int node) (int name) (int owner))
+    (block
+      (let int binding (call jy_alloc JYL_BINDING JYLB_WIDTH))
+      (let int latest (get-lower JYL_SCOPE scope JYLS_LAST_BINDING))
+      (write-lower JYL_BINDING binding JYLB_NODE node)
+      (write-lower JYL_BINDING binding JYLB_NAME name)
+      (write-lower JYL_BINDING binding JYLB_OWNER owner)
+      (write-lower JYL_BINDING binding JYLB_PREV latest)
+      (if latest
+        (write-lower JYL_BINDING latest JYLB_NEXT binding)
+        (write-lower JYL_SCOPE scope JYLS_BINDINGS binding))
+      (write-lower JYL_SCOPE scope JYLS_LAST_BINDING binding)
+      (return binding)))
 
   (fn int jyl_scope ((int group) (int parent) (int subst) (int self))
     (block
@@ -361,23 +628,25 @@
       (write-lower JYL_SCOPE scope JYLS_RECURSIVE recursive)
       (let int count 1)
       (if grouped (set count (call jy_count group)))
-      (let int latest 0)
       (let int at 0)
       (while (< at count)
         (block
           (let int node group)
           (if grouped (set node (call jy_at group at)))
           (let int head (call jyl_unwrap (call jy_at node 0)))
-          (let int binding (call jy_alloc JYL_BINDING JYLB_WIDTH))
-          (write-lower JYL_BINDING binding JYLB_NODE node)
-          (if (call jyl_kind head "name") (write-lower JYL_BINDING binding JYLB_NAME head))
-          (write-lower JYL_BINDING binding JYLB_PREV latest)
-          (if latest
-            (write-lower JYL_BINDING latest JYLB_NEXT binding)
-            (write-lower JYL_SCOPE scope JYLS_BINDINGS binding))
-          (set latest binding)
+          (if (call jyl_kind head "name")
+            (expr (call jyl_add_binding scope node head 0))
+            (block
+              (let int owner (call jyl_add_binding scope node 0 0))
+              (if (! (|| (call jyl_kind head "wildcard") (call jyl_kind head "unit")))
+                (block
+                  (write-lower JYL_BINDING owner JYLB_CAPTURES 1)
+                  (let int capture (call jyl_pattern_names head 0))
+                  (while capture
+                    (block
+                      (expr (call jyl_add_binding scope node (get-lower JYL_CAPTURE capture JYLC_NAME) owner))
+                      (set capture (get-lower JYL_CAPTURE capture JYLC_NEXT))))))))
           (set at (+ at 1))))
-      (write-lower JYL_SCOPE scope JYLS_LAST_BINDING latest)
       ; Eagerly retain all monomorphic initializers, including unused ones
       ; that may trap. Generalized bindings are syntactic values, so emitting
       ; only requested instances cannot skip any observable evaluation.
@@ -429,6 +698,318 @@
   (fn int jyl_bool ((int value))
     (return (call jyl_form1 "bool" (call jy_json_bool value))))
 
+  (fn int jyl_constructor ((int node) (int ctor) (int subst))
+    (block
+      (let int tag (call jyl_int ctor))
+      (if (! (call jy_ctor_has_payload ctor))
+        (return (runtime2 JYLD_VARIANT_MAKE (call jyl_primitive JYT_UNIT) node tag (call jyl_unit))))
+      (let int type (call jyl_node_type node subst))
+      (need-lower type)
+      (let int arg (get-lower JYL_TYPE type JYLT_ARG))
+      (let int json (call jyl_type_json arg node 0))
+      (need-lower json)
+      (let (ptr (const char)) param (call jyl_temp))
+      (return (call jyl_form3 "lambda" (call jy_json_string param) json
+                     (runtime2 JYLD_VARIANT_MAKE arg node tag (call jyl_var param))))))
+
+  (fn int jyl_collection_range ((int node) (int scope) (int subst) (int self)
+                                (int first) (int end))
+    (block
+      (let int count (- end first))
+      (let int list (call jyl_kind node "list"))
+      (let int record (call jyl_kind node "record"))
+      ; Keep the nesting of the checked IR logarithmic for wide literals.
+      ; Each segment constructs a fresh aggregate; joining them preserves
+      ; the source evaluation order and cannot mutate an observable value.
+      (if (> count 16)
+        (block
+          (let int middle (+ first (/ count 2)))
+          (let int left (call jyl_collection_range node scope subst self first middle))
+          (need-lower left)
+          (let int right (call jyl_collection_range node scope subst self middle end))
+          (need-lower right)
+          (let int join JYLD_CONCAT)
+          (if list (set join JYLD_LIST_APPEND))
+          (if record (set join JYLD_RECORD_MERGE))
+          (return (runtime2 join 0 node left right))))
+      (let int at 0)
+      (let int empty JYLD_EMPTY)
+      (if list (set empty JYLD_LIST_NIL))
+      (if record (set empty JYLD_RECORD_EMPTY))
+      (let int value (runtime1 empty 0 node (call jyl_unit)))
+      (while (< at count)
+        (block
+          (let int item (call jy_at node (+ first at)))
+          (if list (set item (call jy_at node (- (- end 1) at))))
+          (let int element item)
+          (if record (set element (call jyl_last item)))
+          (let int lowered (call jyl_expr element scope subst self))
+          (need-lower lowered)
+          (let int type (call jyl_node_type element subst))
+          (need-lower type)
+          (if list
+            ; The curried head application is evaluated before its tail.
+            (set value (runtime2 JYLD_LIST_CONS type item lowered value))
+            (if record
+              (set value (runtime3 JYLD_RECORD_PUT type item value
+                                   (call jyl_string (call jy_text (call jy_at item 0))) lowered))
+              (set value (runtime2 JYLD_PUSH type item value lowered))))
+          (set at (+ at 1))))
+      (return value)))
+
+  (fn int jyl_collection ((int node) (int scope) (int subst) (int self))
+    (return (call jyl_collection_range node scope subst self 0 (call jy_count node))))
+
+  ; Or-patterns introduce the same names in each arm. Only the canonical
+  ; (first) arm contributes definitions; every arm writes by spelling to
+  ; the same fresh capture record.
+  (fn int jyl_pattern_names ((int pattern) (int tail))
+    (block
+      (set pattern (call jyl_unwrap pattern))
+      (if (call jyl_kind pattern "name")
+        (block
+          (let int capture (call jy_alloc JYL_CAPTURE JYLC_WIDTH))
+          (write-lower JYL_CAPTURE capture JYLC_NAME pattern)
+          (write-lower JYL_CAPTURE capture JYLC_NEXT tail)
+          (return capture)))
+      (if (|| (call jyl_kind pattern "field") (call jyl_kind pattern "field_pun"))
+        (return (call jyl_pattern_names (call jyl_last pattern) tail)))
+      (if (call jyl_kind pattern "constructor_pattern")
+        (return (call jyl_pattern_names (call jy_at pattern 1) tail)))
+      (if (call jyl_kind pattern "or_pattern")
+        (return (call jyl_pattern_names (call jy_at pattern 0) tail)))
+      (if (|| (call jyl_kind pattern "tuple") (|| (call jyl_kind pattern "record")
+              (|| (call jyl_kind pattern "list") (|| (call jyl_kind pattern "array")
+              (|| (call jyl_kind pattern "cons_pattern") (call jyl_kind pattern "alias_pattern"))))))
+        (block
+          (let int at (call jy_count pattern))
+          (while (> at 0)
+            (block
+              (set at (- at 1))
+              (set tail (call jyl_pattern_names (call jy_at pattern at) tail))))))
+      (return tail)))
+
+  (fn int jyl_pattern_literal ((int pattern) (int value) (int subst))
+    (block
+      (let int type (call jyl_node_type pattern subst))
+      (need-lower type)
+      (let int literal 0)
+      (if (&& (== type (call jyl_primitive JYT_FLOAT)) (call jyl_kind pattern "unary"))
+        (set literal (call jyl_form2 "apply" (call jyl_runtime JYLR_PARSE_FLOAT)
+                           (call jyl_string (call jy_join "-" (call jy_text (call jy_at pattern 0))))))
+        (set literal (call jyl_expr pattern 0 subst 0)))
+      (need-lower literal)
+      (if (== type (call jyl_primitive JYT_INT))
+        (return (call jyl_checked_equal value literal)))
+      (if (== type (call jyl_primitive JYT_BOOL))
+        (block
+          (let int truth (call jy_same (call jy_text pattern) "true"))
+          (return (call jyl_form3 "if" value (call jyl_bool truth) (call jyl_bool (! truth))))))
+      (let int equal JYLD_STRING_EQUAL)
+      (if (== type (call jyl_primitive JYT_CHAR)) (set equal JYLD_CHAR_EQUAL))
+      (if (== type (call jyl_primitive JYT_FLOAT)) (set equal JYLD_FLOAT_EQUAL))
+      (if (== type (call jyl_primitive JYT_BYTES)) (set equal JYLD_BYTES_EQUAL))
+      (return (runtime2 equal type pattern value literal))))
+
+  (syntax (both $test $next) (call jyl_form3 "if" $test $next (call jyl_bool 0)))
+
+  (fn int jyl_pattern_elements ((int pattern) (int value) (int captures) (int subst))
+    (block
+      (let int record (call jyl_kind pattern "record"))
+      (let int at (call jy_count pattern))
+      (let int test (call jyl_bool 1))
+      (while (> at 0)
+        (block
+          (set at (- at 1))
+          (let int item (call jy_at pattern at))
+          (let int field item)
+          (if record (set item (call jyl_last field)))
+          (let int type (call jyl_node_type item subst))
+          (need-lower type)
+          (let int selected 0)
+          (if record
+            (set selected (runtime2 JYLD_RECORD_GET type item value
+                           (call jyl_string (call jy_text (call jy_at field 0)))))
+            (set selected (runtime2 JYLD_SLOT type item value (call jyl_int at))))
+          (let int matches (call jyl_pattern item selected captures subst))
+          (need-lower matches)
+          (set test (both matches test))))
+      (if (call jyl_kind pattern "array")
+        (set test (both (call jyl_checked_equal (runtime1 JYLD_ARRAY_LENGTH 0 pattern value)
+                        (call jyl_int (call jy_count pattern))) test)))
+      (return test)))
+
+  (fn int jyl_pattern_list ((int pattern) (int at) (int value) (int captures) (int subst))
+    (block
+      (let int empty (runtime1 JYLD_LIST_EMPTY 0 pattern value))
+      (if (== at (call jy_count pattern)) (return empty))
+      (let int cons (call jyl_kind pattern "cons_pattern"))
+      (let int head (call jy_at pattern at))
+      (let int type (call jyl_node_type head subst))
+      (need-lower type)
+      (let int head_test (call jyl_pattern head (runtime1 JYLD_LIST_HEAD type head value)
+                           captures subst))
+      (need-lower head_test)
+      (let int tail (runtime1 JYLD_LIST_TAIL 0 pattern value))
+      (let int tail_test 0)
+      (if cons
+        (set tail_test (call jyl_pattern (call jy_at pattern 1) tail captures subst))
+        (block
+          (let (ptr (const char)) name (call jyl_temp))
+          (set tail_test (call jyl_pattern_list pattern (+ at 1) (call jyl_var name) captures subst))
+          (need-lower tail_test)
+          (set tail_test (call jyl_form3 "let" (call jy_json_string name) tail tail_test))))
+      (need-lower tail_test)
+      (return (call jyl_form3 "if" empty (call jyl_bool 0) (both head_test tail_test)))))
+
+  (fn int jyl_pattern_test ((int pattern) (int value) (int captures) (int subst))
+    (block
+      (need-lower (call jyl_work_unit pattern))
+      (let (ptr (const char)) kind (call jy_kind pattern))
+      (if (|| (call jy_same kind "wildcard") (call jy_same kind "unit"))
+        (return (call jyl_bool 1)))
+      (if (call jy_same kind "name")
+        (block
+          (let int type (call jyl_node_type pattern subst))
+          (need-lower type)
+          (return (call jyl_form3 "let" (json-text "JyDiscard")
+                          (runtime3 JYLD_RECORD_PUT type pattern captures
+                                    (call jyl_string (call jy_text pattern)) value)
+                          (call jyl_bool 1)))))
+      (if (call jy_same kind "alias_pattern")
+        (block
+          (let int test (call jyl_pattern_test (call jyl_unwrap (call jy_at pattern 0)) value captures subst))
+          (need-lower test)
+          (let int alias (call jyl_pattern_test (call jy_at pattern 1) value captures subst))
+          (need-lower alias)
+          (return (both test alias))))
+      (if (call jy_same kind "or_pattern")
+        (block
+          (let int at (call jy_count pattern))
+          (let int test (call jyl_bool 0))
+          (while (> at 0)
+            (block
+              (set at (- at 1))
+              (let int option (call jyl_pattern_test (call jyl_unwrap (call jy_at pattern at))
+                                     value captures subst))
+              (need-lower option)
+              (set test (call jyl_form3 "if" option (call jyl_bool 1) test))))
+          (return test)))
+      (if (|| (call jy_same kind "tuple") (|| (call jy_same kind "record") (call jy_same kind "array")))
+        (return (call jyl_pattern_elements pattern value captures subst)))
+      (if (|| (call jy_same kind "list") (call jy_same kind "cons_pattern"))
+        (return (call jyl_pattern_list pattern 0 value captures subst)))
+      (let int ctor_node pattern)
+      (if (call jy_same kind "constructor_pattern") (set ctor_node (call jy_at pattern 0)))
+      (let int ctor (call jy_ctor_of ctor_node))
+      (if ctor
+        (block
+          (let int tag_test (call jyl_checked_equal (runtime1 JYLD_VARIANT_TAG 0 pattern value)
+                              (call jyl_int ctor)))
+          (if (! (call jy_ctor_has_payload ctor)) (return tag_test))
+          (let int payload (call jy_at pattern 1))
+          (let int type (call jyl_node_type payload subst))
+          (need-lower type)
+          (let int nested (call jyl_pattern payload (runtime1 JYLD_VARIANT_PAYLOAD type payload value)
+                                 captures subst))
+          (need-lower nested)
+          (return (both tag_test nested))))
+      (return (call jyl_pattern_literal pattern value subst))))
+
+  (fn int jyl_pattern ((int pattern) (int value) (int captures) (int subst))
+    (block
+      (let (ptr (const char)) name (call jyl_temp))
+      (let int test (call jyl_pattern_test (call jyl_unwrap pattern) (call jyl_var name) captures subst))
+      (need-lower test)
+      (return (call jyl_form3 "let" (call jy_json_string name) value test))))
+
+  (fn int jyl_capture_bindings ((int pattern) (int captures) (int body) (int subst))
+    (block
+      (let int name_list (call jyl_pattern_names pattern 0))
+      (while name_list
+        (block
+          (let int name (get-lower JYL_CAPTURE name_list JYLC_NAME))
+          (let int type (call jyl_node_type name subst))
+          (need-lower type)
+          (let int value (runtime2 JYLD_RECORD_GET type name captures (call jyl_string (call jy_text name))))
+          (set body (call jyl_form3 "let" (call jy_json_string (call jyl_param_name name)) value body))
+          (set name_list (get-lower JYL_CAPTURE name_list JYLC_NEXT))))
+      (return body)))
+
+  (fn int jyl_bind_pattern ((int pattern) (int value) (int body) (int result) (int subst))
+    (block
+      (let (ptr (const char)) name (call jyl_temp))
+      (let int captures (call jyl_var name))
+      (let int test (call jyl_pattern pattern value captures subst))
+      (need-lower test)
+      (set body (call jyl_capture_bindings pattern captures body subst))
+      (need-lower body)
+      (return (call jyl_form3 "let" (call jy_json_string name)
+                    (runtime1 JYLD_RECORD_EMPTY 0 pattern (call jyl_unit))
+                    (call jyl_form3 "if" test body (call jyl_check result pattern))))))
+
+  (fn int jyl_capture_rhs ((int node) (int scope) (int subst) (int self))
+    (block
+      (let int rhs (call jyl_expr (call jyl_last node) (get-lower JYL_SCOPE scope JYLS_PARENT) subst self))
+      (need-lower rhs)
+      (let int pattern (call jy_at node 0))
+      (let (ptr (const char)) name (call jyl_temp))
+      (let int captures (call jyl_var name))
+      (let int test (call jyl_pattern pattern rhs captures subst))
+      (need-lower test)
+      (return (call jyl_form3 "let" (call jy_json_string name)
+                    (runtime1 JYLD_RECORD_EMPTY 0 node (call jyl_unit))
+                    (call jyl_form3 "if" test captures
+                      (call jyl_check (call jyl_primitive JYT_DATA) pattern))))))
+
+  (fn int jyl_match_case ((int node) (int value) (int next) (int scope) (int subst) (int self))
+    (block
+      (let int pattern (call jy_at node 0))
+      (let int body (call jyl_expr (call jyl_last node) scope subst self))
+      (need-lower body)
+      (let (ptr (const char)) name (call jyl_temp))
+      (let int captures (call jyl_var name))
+      (let int test (call jyl_pattern pattern value captures subst))
+      (need-lower test)
+      (let int guarded (== (call jy_count node) 3))
+      (let int fallthrough next)
+      (let (ptr (const char)) fallback (string ""))
+      (if guarded
+        (block
+          ; Both a failed pattern and a false guard continue at the next case.
+          ; Sharing it as a thunk keeps the serialized decision tree linear.
+          (set fallback (call jyl_temp))
+          (set fallthrough (call jyl_form2 "apply" (call jyl_var fallback) (call jyl_unit)))
+          (let int guard (call jyl_expr (call jy_at (call jy_at node 1) 0) scope subst self))
+          (need-lower guard)
+          (set body (call jyl_form3 "if" guard body fallthrough))))
+      (set body (call jyl_capture_bindings pattern captures body subst))
+      (need-lower body)
+      (set body (call jyl_form3 "let" (call jy_json_string name)
+                    (runtime1 JYLD_RECORD_EMPTY 0 pattern (call jyl_unit))
+                    (call jyl_form3 "if" test body fallthrough)))
+      (if guarded
+        (set body (call jyl_form3 "let" (call jy_json_string fallback)
+                        (call jyl_form3 "lambda" (json-text "JyDiscard") (json-text "unit") next) body)))
+      (return body)))
+
+  (fn int jyl_match ((int node) (int scope) (int subst) (int self))
+    (block
+      (let int subject (call jyl_expr (call jy_at node 0) scope subst self))
+      (need-lower subject)
+      (let int type (call jyl_node_type node subst))
+      (need-lower type)
+      (let (ptr (const char)) name (call jyl_temp))
+      (let int value (call jyl_var name))
+      (let int next (call jyl_check type node))
+      (let int at (call jy_count node))
+      (while (> at 1)
+        (block
+          (set at (- at 1))
+          (set next (call jyl_match_case (call jy_at node at) value next scope subst self))
+          (need-lower next)))
+      (return (call jyl_form3 "let" (call jy_json_string name) subject next))))
+
   (fn int jyl_binary ((int node) (int scope) (int subst) (int self))
     (block
       (let int left (call jyl_expr (call jy_at node 0) scope subst self))
@@ -436,6 +1017,12 @@
       (let int right (call jyl_expr (call jy_at node 1) scope subst self))
       (need-lower right)
       (let (ptr (const char)) op (call jy_text node))
+      (if (call jy_same op "::")
+        (block
+          (let int type (call jyl_node_type (call jy_at node 0) subst))
+          (need-lower type)
+          (return (runtime2 JYLD_LIST_CONS type node left right))))
+      (if (call jy_same op "@") (return (runtime2 JYLD_LIST_APPEND 0 node left right)))
       (if (call jy_same op "^")
         (return (call jyl_form2 "apply"
                       (call jyl_form2 "apply" (call jyl_runtime JYLR_CONCAT_STRING) left) right)))
@@ -446,12 +1033,30 @@
       (if (call jy_same op "mod") (set op (string "%")))
       (return (call jyl_form3 "binary" (call jy_json_string op) left right))))
 
+  (fn int jyl_data_expr ((int node) (int scope) (int subst) (int self))
+    (block
+      (let int first (call jyl_expr (call jy_at node 0) scope subst self))
+      (need-lower first)
+      (if (call jyl_kind node "assign")
+        (block
+          (let int right (call jy_at node 1))
+          (let int value (call jyl_expr right scope subst self))
+          (need-lower value)
+          (let int type (call jyl_node_type right subst))
+          (need-lower type)
+          (return (runtime2 JYLD_REF_SET type node first value))))
+      (let int type (call jyl_node_type node subst))
+      (need-lower type)
+      (if (call jyl_kind node "deref") (return (runtime1 JYLD_REF_GET type node first)))
+      (return (runtime2 JYLD_RECORD_GET type node first
+                       (call jyl_string (call jy_text (call jy_at node 1)))))))
+
   (fn int jyl_expr ((int node) (int scope) (int subst) (int self))
     (block
       (need-lower (call jyl_work_unit node))
       (set node (call jyl_unwrap node))
       (let (ptr (const char)) kind (call jy_kind node))
-      (if (call jy_same kind "unit") (return (call jy_push (call jy_array) (json-text "unit"))))
+      (if (call jy_same kind "unit") (return (call jyl_unit)))
       (if (call jy_same kind "bool") (return (call jyl_bool (call jy_same (call jy_text node) "true"))))
       (if (call jy_same kind "int")
         (block
@@ -462,7 +1067,16 @@
       (if (call jy_same kind "char") (return (call jyl_literal node JYLR_PARSE_CHAR)))
       (if (call jy_same kind "bytes") (return (call jyl_literal node JYLR_PARSE_BYTES)))
       (if (call jy_same kind "string") (return (call jyl_literal node JYLR_PARSE_STRING)))
-      (if (call jy_same kind "name") (return (call jyl_name node scope subst self)))
+      (let int ctor (call jy_ctor_of node))
+      (if ctor (return (call jyl_constructor node ctor subst)))
+      (if (|| (call jy_same kind "name") (call jy_same kind "qualified"))
+        (return (call jyl_name node scope subst self)))
+      (if (|| (call jy_same kind "tuple") (|| (call jy_same kind "record")
+              (|| (call jy_same kind "list") (call jy_same kind "array"))))
+        (return (call jyl_collection node scope subst self)))
+      (if (|| (call jy_same kind "assign") (|| (call jy_same kind "deref") (call jy_same kind "project")))
+        (return (call jyl_data_expr node scope subst self)))
+      (if (call jy_same kind "match") (return (call jyl_match node scope subst self)))
       (if (call jy_same kind "let_in") (return (call jyl_let node scope subst self)))
       (if (call jy_same kind "binary") (return (call jyl_binary node scope subst self)))
       (if (call jy_same kind "lambda")
@@ -499,7 +1113,7 @@
           (let int body (call jyl_expr (call jy_at node 1) scope subst self))
           (need-lower body)
           (return (call jyl_form3 "let" (json-text "JyDiscard") value body))))
-      (return (call jyl_error node "expression is not supported by Stage 2 lowering"))))
+      (return (call jyl_error node "expression is not supported by Stage 3 lowering"))))
 
   (fn void jyl_emit_top ((int first) (int bindings) (int exports))
     (block
@@ -513,7 +1127,7 @@
               (let int next (get-lower JYL_BINDING binding JYLB_NEXT))
               (let int instance (get-lower JYL_BINDING binding JYLB_FIRST))
               (let (ptr (const char)) exported (string ""))
-              (if (&& name (! (call jy_polymorphic name)))
+               (if (&& (&& name (call jy_module_public name)) (! (call jy_polymorphic name)))
                 (block
                   (set exported (call jy_text name))
                   (if (! (call jy_safe_name exported))
@@ -546,15 +1160,20 @@
       (set jyl_aliases (call jy_object))
       (set jyl_work 0)
       (set jyl_active_rhs 0)
+      (set jyl_import_cache 0)
+      (set jyl_temporary 0)
       (let int first 0)
       (let int latest 0)
       (let int at 0)
       (while (< at (call jy_count root))
         (block
-          (let int scope (call jyl_scope (call jy_at root at) latest 0 0))
-          (need-lower scope)
-          (if latest (write-lower JYL_SCOPE latest JYLS_NEXT scope) (set first scope))
-          (set latest scope)
+           (let int declaration (call jy_at root at))
+           (if (! (|| (call jyl_kind declaration "type") (call jyl_kind declaration "type_group")))
+             (block
+               (let int scope (call jyl_scope declaration latest 0 0))
+               (need-lower scope)
+               (if latest (write-lower JYL_SCOPE latest JYLS_NEXT scope) (set first scope))
+               (set latest scope)))
           (set at (+ at 1))))
       (let int unit (call jy_object))
       (let int bindings (call jy_array))
@@ -564,8 +1183,8 @@
       (expr (call jy_put unit "bindings" bindings))
       (expr (call jy_put unit "exports" exports))
       (if jyl_has_imports (expr (call jy_put unit "imports" jyl_imports)))
-      (if (|| (get-lower JYL_FLAGS jyl_flags JYLR_FLOAT)
-            (|| (get-lower JYL_FLAGS jyl_flags JYLR_CHAR) (get-lower JYL_FLAGS jyl_flags JYLR_BYTES)))
+      (if (|| (|| (get-lower JYL_FLAGS jyl_flags JYLR_FLOAT) (get-lower JYL_FLAGS jyl_flags JYLR_DATA))
+              (|| (get-lower JYL_FLAGS jyl_flags JYLR_CHAR) (get-lower JYL_FLAGS jyl_flags JYLR_BYTES)))
         (expr (call jy_put unit "opaque_types" jyl_opaque)))
       (return unit)))
 )

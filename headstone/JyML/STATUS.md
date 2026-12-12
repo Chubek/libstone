@@ -60,3 +60,34 @@ No known Gate 2 failures. Large mutually recursive groups can exceed the
 specialization work budget because peers expand into nested recursive closures.
 Primitive runtime imports use absolute file URLs into the checkout;
 relocatable output is Stage 4 work.
+
+## Stage 3 — Data, effects and modules: Gate passed
+
+- `src/Infer.am8`, `src/InferCoverage.am8`, `src/InferLiteral.am8`: added
+  aggregate and nominal data types, references and mutation, value restriction
+  for mutable values, typed externals, and matrix-based match checking.
+- `src/Lower.am8`, `runtime/core.mjs`: lower construction, field access,
+  mutation, guarded patterns and collection operations through typed imports
+  in checked `functional-v1`. Wide literals use bounded-depth construction.
+- `src/Linker.am8`, `src/Compiler.am8`, `src/Parser.am8`, `src/Storage.am8`,
+  `src/host.cpp`, `scripts/jymlc.py`, `scripts/generate.cpp`: added canonical
+  source imports, source-aware diagnostics, module and signature resolution,
+  foreign module binding, and located compound types in typed IR.
+- `tests/data/`, `tests/check_data.py`, `Makefile`, `README.md`,
+  `docs/language.md`: added the cumulative data gate and documented the
+  module, signature, collection and mutation semantics.
+
+| Command or run | Result |
+|---|---|
+| `make check-2` and `make clean && make check` before changes | Last recorded gate and bootstrap passed. |
+| `make clean && make -j2 check CXXFLAGS='-Wall -Wextra -Wpedantic'` | Warning-free build; Gates 1–3 passed. Node executed multi-file tree traversal, collection folds, projection, matches, typed externals, and shared mutable state. SDK replay matched the generated JS. |
+| Gate 3 effect assertions | The scrutinee and applicable failed guard performed exactly two effects; an inapplicable guard did not run. A later pattern saw the failed guard's array mutation, and application evaluated in order `123`. |
+| Gate 3 diagnostics and width regression | Cycles, mutable polymorphism, duplicate constructors, unknown fields, incomplete/redundant cases and signature mismatches were rejected. A 600-element list and a 600-element array compiled and ran. |
+| `python3 -m unittest discover -s tests` in `cornerstone/Amalgam8/SDK` | All 39 tests passed. |
+| Invoke `build/jymlc` from `/tmp/opencode` | `--check`, `--infer`, typed IR, AMIR and JavaScript output succeeded for the multi-file fixture. Node verified traversal, projection, mutation order and the foreign call. |
+| UBSan build; multi-file fixture and 150 seeded Boolean-tuple pattern matrices | No sanitizer diagnostics. Coverage and redundancy agreed with exhaustive enumeration. |
+
+No known Gate 3 failures. Abstract signature types require a nominal
+variant implementation; structural aliases can be declared with manifest
+equations. Coverage diagnostics report missing constructors where possible
+and identify redundant cases; they do not generate complete nested witnesses.

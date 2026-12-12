@@ -1,0 +1,3 @@
+let counter = ref 0;;
+let bump value = counter := !counter + 1; value;;
+let get () = !counter;;

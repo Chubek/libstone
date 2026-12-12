@@ -1,0 +1,66 @@
+import "./tree.jyml";;
+import "shared.jyml" as Shared;;
+import "./shared.jyml" as Again;;
+
+let tree = Tree.Branch (Tree.Leaf 19, Tree.Branch (Tree.Leaf 20, Tree.Leaf 3));;
+let total = Tree.sum tree;;
+let mapped_tree = Tree.map (fun n -> n + 1) tree;;
+let mapped_total = Tree.sum mapped_tree;;
+
+let mapped_list = List.map (fun n -> n * 2) [8; 9; 4];;
+let folded = List.fold_left (fun sum n -> sum + n) 0 mapped_list;;
+let row = {number = 42; description = "café"};;
+let projected = row.number;;
+let read_number row = row.number;;
+let projected_open = read_number {number = 42; ready = true};;
+let {number; description = label} = row;;
+let scalar = String.get label 3;;
+let label_length = String.length label;;
+
+let vector = [|0; 1; 2|];;
+let () = Array.set vector 0 42;;
+let stored = Array.get vector 0;;
+
+let guarded = match Shared.bump (Ok (Some 42)) with
+  | Error _ when Again.bump true -> 0
+  | Ok (Some n) when Again.bump false -> n + 1
+  | Ok (Some n) -> n
+  | Ok None -> 0
+  | Error _ -> 0;;
+let guard_evaluations = Shared.get ();;
+let matrix = match (false, true) with
+  | (true, _) -> 0
+  | (false, true) -> 42
+  | (false, false) -> 0;;
+let alternative = match Some true with
+  | (Some (false | true) as whole) -> (match whole with
+      | Some _ -> 42
+      | None -> 0)
+  | None -> 0;;
+let vector_pattern = match vector with
+  | [|a; _; _|] -> a
+  | _ -> 0;;
+let mutable_scrutinee = [|1|];;
+let after_guard = match mutable_scrutinee with
+  | [|1|] when (let () = Array.set mutable_scrutinee 0 42 in false) -> 0
+  | [|42|] -> 42
+  | _ -> 0;;
+
+let digits = ref 0;;
+let mark digit = digits := !digits * 10 + digit; digit;;
+let add x y = x + y;;
+let arguments = (let _ = mark 1 in add) (mark 2) (mark 3);;
+let argument_order = !digits;;
+
+module type Base = sig val base : int end;;
+module Config : Base = struct let base = 21;; let hidden = true end;;
+module Alias = Config;;
+open Alias;;
+module Box : sig type t;; val make : int -> t;; val get : t -> int end = struct
+  type t = Box of int;;
+  let make value = Box value;;
+  let get box = match box with Box value -> value;;
+end;;
+let abstract_value = Box.get (Box.make 42);;
+external twice : int -> int = "./ffi.mjs" "doubled";;
+let foreign = twice base;;

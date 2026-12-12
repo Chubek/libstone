@@ -3,4 +3,5 @@
   (import "Lexer.am8")
   (import "Parser.am8")
   (import "Infer.am8")
-  (import "Lower.am8"))
+  (import "Lower.am8")
+  (import "Linker.am8"))

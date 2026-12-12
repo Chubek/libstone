@@ -1,7 +1,7 @@
 ; Located syntax. The host owns the token and node storage.
 (library JyMLParser
   (import "Lexer.am8")
-  (export jy_program)
+  (export jy_program jy_child)
   (extern int jy_peek ((int lookahead)))
   (extern int jy_advance ())
   (extern int jy_cursor ())

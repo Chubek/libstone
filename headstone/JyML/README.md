@@ -28,10 +28,15 @@ values. Type inference supports let-polymorphism with the value restriction.
 JavaScript output exports monomorphic bindings; polymorphic bindings can be used
 within JyML and are specialized at each concrete type. The example prints `42n`.
 
-Amalgam8 builds the lexer, parser, type checker, and specialization passes
-from `src/Compiler.am8`. `src/host.cpp` provides storage and JSON transport.
+Stage 3 adds [data, effects, and modules](docs/language.md#data-effects-and-modules):
+aggregate types, pattern checking, shared mutable state, source imports, and
+typed ECMAScript externals.
+
+Amalgam8 builds the lexer, parser, linker, type checker, and specialization
+passes from `src/Compiler.am8`. `src/host.cpp` provides source I/O, storage, and
+JSON transport.
 `scripts/jymlc.py` passes `functional-v1` output to the checked SDK. With no
 `-o` the CLI writes to stdout. Generated project files live in `build/`.
-Stage 2 output that imports primitive helpers depends on `runtime/core.mjs`
-in the checkout. `make check-2` includes Stage 1 and runs the Stage 2 gate;
+Output that imports primitive or aggregate helpers depends on `runtime/core.mjs`
+in the checkout. `make check-3` runs the cumulative frontend and execution gates;
 see [STATUS.md](STATUS.md) for verification details.

@@ -1,0 +1,199 @@
+; Usefulness of a pattern vector against preceding unguarded rows. A finite
+; signature is complete when all its distinct head alternatives occur in the
+; first column; otherwise the default matrix describes the absent heads.
+(module JyMLInferCoverage
+  (import "Storage.am8")
+  (import "InferLiteral.am8")
+  (export jyc_head jyc_or jyc_cons jyc_useful jyc_after_effect JYC_OR JYC_CTOR JYC_NIL JYC_CONS
+    JYC_TUPLE JYC_RECORD JYC_ARRAY JYC_BOOL JYC_UNIT JYC_LITERAL)
+
+  (enum JyCoverageKind ((JYC_OR 1) JYC_CTOR JYC_NIL JYC_CONS JYC_TUPLE
+    JYC_RECORD JYC_ARRAY JYC_BOOL JYC_UNIT JYC_LITERAL))
+  (enum JyCoverageHead (JYC_KIND JYC_ID JYC_FINITE JYC_CHILDREN JYC_WIDTH))
+  (enum JyCoverageCell (JYC_ITEM JYC_NEXT))
+
+  (syntax (get $id $field) (call jy_get 3 $id $field))
+  (syntax (put $id $field $value) (expr (call jy_set 3 $id $field $value)))
+  (syntax (item $id) (get $id JYC_ITEM))
+  (syntax (tail $id) (get $id JYC_NEXT))
+  (syntax (cons $item $tail) (call jyc_cons $item $tail))
+
+  (fn int jyc_cons ((int item) (int tail))
+    (block
+      (let int cell (call jy_alloc 3 2))
+      (put cell JYC_ITEM item)
+      (put cell JYC_NEXT tail)
+      (return cell)))
+
+  (fn int jyc_head ((int tag) (int id) (int finite) (int children))
+    (block
+      (let int head (call jy_alloc 3 JYC_WIDTH))
+      (put head JYC_KIND tag)
+      (put head JYC_ID id)
+      (put head JYC_FINITE finite)
+      (put head JYC_CHILDREN children)
+      (return head)))
+
+  (fn int jyc_or ((int alternatives))
+    (return (call jyc_head JYC_OR 0 0 alternatives)))
+
+  (fn int jyc_same ((int left) (int right))
+    (block
+      (let int tag (get left JYC_KIND))
+      (if (!= tag (get right JYC_KIND)) (return 0))
+      (if (== tag JYC_LITERAL)
+        (return (call jy_literal_equal (get left JYC_ID) (get right JYC_ID))))
+      (return (== (get left JYC_ID) (get right JYC_ID)))))
+
+  (fn int jyc_prepend ((int columns) (int rest) (int wild))
+    (block
+      (if (! columns) (return rest))
+      (let int first (item columns))
+      (if wild (set first 0))
+      (return (cons first (call jyc_prepend (tail columns) rest wild)))))
+
+  ; A zero destination head selects the default matrix (wildcards only).
+  (fn int jyc_specialize_row ((int lead) (int rest) (int head) (int rows))
+    (block
+      (if (! lead)
+        (return (cons (call jyc_prepend (get head JYC_CHILDREN) rest 1) rows)))
+      (if (== (get lead JYC_KIND) JYC_OR)
+        (block
+          (let int alts (get lead JYC_CHILDREN))
+          (while alts
+            (block
+              (set rows (call jyc_specialize_row (item alts) rest head rows))
+              (set alts (tail alts))))
+          (return rows)))
+      (if (&& head (call jyc_same head lead))
+        (return (cons (call jyc_prepend (get lead JYC_CHILDREN) rest 0) rows)))
+      (return rows)))
+
+  (fn int jyc_specialize ((int matrix) (int head))
+    (block
+      (let int result 0)
+      (while matrix
+        (block
+          (let int row (item matrix))
+          (set result (call jyc_specialize_row (item row) (tail row) head result))
+          (set matrix (tail matrix))))
+      (return result)))
+
+  (fn int jyc_collect ((int lead) (int heads))
+    (block
+      (if (|| (! lead) (! (get lead JYC_FINITE)))
+        (block
+          (if (!= (get lead JYC_KIND) JYC_OR) (return heads))
+          (let int alts (get lead JYC_CHILDREN))
+          (while alts
+            (block
+              (set heads (call jyc_collect (item alts) heads))
+              (set alts (tail alts))))
+          (return heads)))
+      (let int seen heads)
+      (while seen
+        (block
+          (if (call jyc_same lead (item seen)) (return heads))
+          (set seen (tail seen))))
+      (return (cons lead heads))))
+
+  (fn int jyc_complete ((int matrix))
+    (block
+      (let int heads 0)
+      (while matrix
+        (block
+          (set heads (call jyc_collect (item (item matrix)) heads))
+          (set matrix (tail matrix))))
+      (let int expected (get (item heads) JYC_FINITE))
+      (let int cell heads)
+      (while cell
+        (block
+          (set expected (- expected 1))
+          (set cell (tail cell))))
+      (if expected (return 0))
+      (return heads)))
+
+  (fn int jyc_test_head ((int matrix) (int lead) (int rest))
+    (block
+      (if (== (get lead JYC_KIND) JYC_OR)
+        (block
+          (let int alts (get lead JYC_CHILDREN))
+          (while alts
+            (block
+              (if (call jyc_test_head matrix (item alts) rest) (return 1))
+              (set alts (tail alts))))
+          (return 0)))
+      (if lead
+        (return (call jyc_useful (call jyc_specialize matrix lead)
+          (call jyc_prepend (get lead JYC_CHILDREN) rest 0))))
+      ; If wildcard rows already cover the tail, the finite alternatives
+      ; cannot uncover anything. Avoid expanding recursive heads in that case.
+      (if (! (call jyc_useful (call jyc_specialize matrix 0) rest)) (return 0))
+      (let int heads (call jyc_complete matrix))
+      (if (! heads) (return 1))
+      (while heads
+        (block
+          (let int head (item heads))
+          (if (call jyc_useful (call jyc_specialize matrix head)
+                (call jyc_prepend (get head JYC_CHILDREN) rest 1))
+            (return 1))
+          (set heads (tail heads))))
+      (return 0)))
+
+  (fn int jyc_useful ((int matrix) (int candidate))
+    (block
+      (if (! matrix) (return 1))
+      (if (! candidate) (return 0))
+      (return (call jyc_test_head matrix (item candidate) (tail candidate)))))
+
+  (fn int jyc_wildcard ((int pattern))
+    (block
+      (if (! pattern) (return 1))
+      (if (!= (get pattern JYC_KIND) JYC_OR) (return 0))
+      (let int alts (get pattern JYC_CHILDREN))
+      (while alts
+        (block
+          (if (call jyc_wildcard (item alts)) (return 1))
+          (set alts (tail alts))))
+      (return 0)))
+
+  ; A failing effectful guard can change array elements seen by later cases.
+  ; Preserve previous coverage only for observations which cannot change.
+  ; Minus one denotes a pattern with no proven stable subset.
+  (fn int jyc_stable ((int pattern))
+    (block
+      (if (! pattern) (return 0))
+      (let int tag (get pattern JYC_KIND))
+      (let int columns (get pattern JYC_CHILDREN))
+      (if (! columns) (return pattern))
+      (let int stable (call jyc_stable_columns columns tag))
+      (if (< stable 0) (return -1))
+      (if (&& (== tag JYC_OR) (! stable)) (return -1))
+      (if (== stable columns) (return pattern))
+      (return (call jyc_head tag (get pattern JYC_ID) (get pattern JYC_FINITE) stable))))
+
+  (fn int jyc_stable_columns ((int columns) (int tag))
+    (block
+      (if (! columns) (return 0))
+      (let int first (item columns))
+      (let int stable -1)
+      (if (== tag JYC_ARRAY)
+        (if (call jyc_wildcard first) (set stable 0))
+        (set stable (call jyc_stable first)))
+      (if (&& (< stable 0) (!= tag JYC_OR)) (return -1))
+      (let int rest (call jyc_stable_columns (tail columns) tag))
+      (if (< rest 0) (return -1))
+      (if (< stable 0) (return rest))
+      (if (&& (== stable first) (== rest (tail columns))) (return columns))
+      (return (cons stable rest))))
+
+  (fn int jyc_after_effect ((int matrix))
+    (block
+      (let int result 0)
+      (while matrix
+        (block
+          (let int row (item matrix))
+          (let int stable (call jyc_stable_columns row 0))
+          (if (>= stable 0) (set result (cons stable result)))
+          (set matrix (tail matrix))))
+      (return result))))

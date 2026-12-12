@@ -2,23 +2,38 @@
 (library JyMLInfer
   (import "Lexer.am8")
   (import "Storage.am8")
+  (import "InferCoverage.am8")
   (export JyType JYT_VAR JYT_UNIT JYT_BOOL JYT_INT JYT_FLOAT JYT_CHAR
-    JYT_STRING JYT_BYTES JYT_ARROW
+    JYT_STRING JYT_BYTES JYT_ARROW JYT_DATA JyDataKind JYD_TUPLE JYD_RECORD
+    JYD_LIST JYD_ARRAY JYD_REF JYD_VARIANT
     jy_infer jy_type_of jy_binding_of jy_type_root jy_type_tag jy_type_left
-    jy_type_right jy_quantifies jy_polymorphic)
+    jy_type_right jy_quantifies jy_polymorphic jy_data_kind jy_data_id
+    jy_data_size jy_data_at jy_data_field jy_data_open jy_ctor_of
+    jy_ctor_has_payload jy_ctor_name)
 
   ; Zero represents a missing type. Name resolution uses positive source node
   ; IDs and negative builtin IDs; zero means that the node is not a resolved use.
   (enum JyType ((JYT_VAR 1) JYT_UNIT JYT_BOOL JYT_INT JYT_FLOAT JYT_CHAR
-    JYT_STRING JYT_BYTES JYT_ARROW))
+    JYT_STRING JYT_BYTES JYT_ARROW JYT_DATA))
+  (enum JyDataKind ((JYD_TUPLE 1) JYD_RECORD JYD_LIST JYD_ARRAY JYD_REF JYD_VARIANT))
   (enum JyBuiltin ((JYB_FLOAT_OF_INT -1) (JYB_INT_OF_FLOAT -2) (JYB_FLOAT_ADD -3)
-    (JYB_FLOAT_SUB -4) (JYB_FLOAT_MUL -5) (JYB_FLOAT_DIV -6)))
+    (JYB_FLOAT_SUB -4) (JYB_FLOAT_MUL -5) (JYB_FLOAT_DIV -6)
+    (JYB_REF -7) (JYB_LIST_MAP -8) (JYB_LIST_FOLD_LEFT -9) (JYB_LIST_LENGTH -10)
+    (JYB_LIST_REVERSE -11) (JYB_LIST_APPEND -12) (JYB_ARRAY_LENGTH -13)
+    (JYB_ARRAY_GET -14) (JYB_ARRAY_SET -15) (JYB_STRING_LENGTH -16)
+    (JYB_STRING_GET -17) (JYB_STRING_CONCAT -18) (JYB_STRING_SLICE -19)))
   (enum JyTypeField (JYI_TAG JYI_LINK JYI_LEFT JYI_RIGHT JYI_LEVEL
-    JYI_VISITED JYI_COPY JYI_TYPE_WIDTH))
+    JYI_VISITED JYI_COPY JYI_COPY_LEVEL JYI_DATA_ID JYI_PARTS JYI_SIZE JYI_OPEN JYI_TYPE_WIDTH))
+  ; An open record carries required fields and a level for the rest of the
+  ; row. A scheme can quantify its row independently of field types.
   ; List cells hold a declaration node or quantified type variable. Annotation
   ; cells extend that layout with a type ID.
   (enum JyCellField (JYI_ITEM JYI_NEXT JYI_ANNOTATION_TYPE))
-  (enum JyMetaField (JYI_TYPE JYI_BINDING JYI_SCHEME))
+  (enum JyMetaField (JYI_TYPE JYI_BINDING JYI_SCHEME JYI_CTOR JYI_CTOR_PAYLOAD
+    JYI_ALIAS_ACTIVE (JYI_PRELUDE 19)))
+  (var int jyi_types 0)
+  (var int jyi_ctors 0)
+  (var int jyi_checks 0)
 
   (syntax (allocate $width) (call jy_alloc 1 $width))
   (syntax (get $id $field) (call jy_get 1 $id $field))
@@ -31,12 +46,24 @@
   (syntax (fail $node $message)
     (return (call jy_error (call jy_node_start $node) (string $message))))
   (syntax (need $value) (if (! $value) (return 0)))
+  (syntax (part $type $index)
+    (call jy_get 2 (get $type JYI_PARTS) (* 2 $index)))
+  (syntax (part-type $type $index)
+    (call jy_get 2 (get $type JYI_PARTS) (+ (* 2 $index) 1)))
 
   (fn int jy_type_of ((int node))
     (return (call jy_meta node JYI_TYPE)))
 
   (fn int jy_binding_of ((int node))
-    (return (call jy_meta node JYI_BINDING)))
+    (block
+      (let int id (call jy_meta node JYI_BINDING))
+      (if (<= id 0) (return id))
+      (let int next (call jy_meta id JYI_BINDING))
+      (while (&& (> next 0) (!= next id))
+        (block
+          (set id next)
+          (set next (call jy_meta id JYI_BINDING))))
+      (return id)))
 
   (fn int jy_type_root ((int type))
     (block
@@ -60,14 +87,67 @@
   (fn int jy_type_left ((int type))
     (block
       (set type (call jy_type_root type))
-      (if (! type) (return 0))
+      (if (!= (get type JYI_TAG) JYT_ARROW) (return 0))
       (return (call jy_type_root (get type JYI_LEFT)))))
 
   (fn int jy_type_right ((int type))
     (block
       (set type (call jy_type_root type))
-      (if (! type) (return 0))
+      (if (!= (get type JYI_TAG) JYT_ARROW) (return 0))
       (return (call jy_type_root (get type JYI_RIGHT)))))
+
+  (fn int jy_data_kind ((int type))
+    (block
+      (set type (call jy_type_root type))
+      (if (!= (get type JYI_TAG) JYT_DATA) (return 0))
+      (return (get type JYI_LEFT))))
+  (fn int jy_data_id ((int type))
+    (return (get (call jy_type_root type) JYI_DATA_ID)))
+  (fn int jy_data_size ((int type))
+    (return (get (call jy_type_root type) JYI_SIZE)))
+  (fn int jy_data_open ((int type))
+    (return (get (call jy_type_root type) JYI_OPEN)))
+  (fn int jy_data_at ((int type) (int index))
+    (block
+      (set type (call jy_type_root type))
+      (if (|| (< index 0) (>= index (get type JYI_SIZE))) (return 0))
+      (return (call jy_type_root (part-type type index)))))
+  (fn (ptr (const char)) jy_data_field ((int type) (int index))
+    (block
+      (set type (call jy_type_root type))
+      (if (|| (< index 0) (>= index (get type JYI_SIZE))) (return (string "")))
+      (return (call jy_text (part type index)))))
+
+  (fn int jyi_set_part ((int type) (int index) (int name) (int value))
+    (block
+      (let int parts (get type JYI_PARTS))
+      (expr (call jy_set 2 parts (* 2 index) name))
+      (expr (call jy_set 2 parts (+ (* 2 index) 1) value))
+      (return value)))
+
+  (fn int jyi_data ((int kind) (int id) (int size) (int level) (int open))
+    (block
+      (let int type (call jyi_type JYT_DATA level kind 0))
+      (put type JYI_DATA_ID id)
+      (put type JYI_SIZE size)
+      (put type JYI_OPEN open)
+      (if size (put type JYI_PARTS (call jy_alloc 2 (* 2 size))))
+      (return type)))
+
+  (fn int jyi_container ((int kind) (int item))
+    (block
+      (let int type (call jyi_data kind 0 1 0 0))
+      (expr (call jyi_set_part type 0 0 item))
+      (return type)))
+
+  (fn int jyi_find_field ((int type) ((ptr (const char)) text))
+    (block
+      (let int index 0)
+      (while (< index (get type JYI_SIZE))
+        (block
+          (if (call jy_same text (call jy_text (part type index))) (return index))
+          (set index (+ index 1))))
+      (return -1)))
 
   (fn int jyi_type ((int tag) (int level) (int left) (int right))
     (block
@@ -114,11 +194,80 @@
       (if (== (get type JYI_VISITED) visit) (return 1))
       (put type JYI_VISITED visit)
       (let int tag (get type JYI_TAG))
-      (if (&& (== tag JYT_VAR) (> (get type JYI_LEVEL) level))
-        (put type JYI_LEVEL level))
+       (if (&& (|| (== tag JYT_VAR) (get type JYI_OPEN)) (> (get type JYI_LEVEL) level))
+         (put type JYI_LEVEL level))
       (if (== tag JYT_ARROW)
         (return (&& (call jyi_restrict (get type JYI_LEFT) variable level visit)
           (call jyi_restrict (get type JYI_RIGHT) variable level visit))))
+       (let int index 0)
+       (while (< index (get type JYI_SIZE))
+         (block
+           (need (call jyi_restrict (part-type type index) variable level visit))
+           (set index (+ index 1))))
+       (return 1)))
+
+  (fn int jyi_field_error ((int node) ((ptr (const char)) prefix) ((ptr (const char)) field))
+    (return (call jy_error (call jy_node_start node) (call jy_join prefix field))))
+
+  (fn int jyi_unify_records ((int left) (int right) (int node) ((ptr (const char)) message))
+    (block
+      ; Put the open requirement on the left when only one side is open.
+      (if (&& (! (get left JYI_OPEN)) (get right JYI_OPEN))
+        (return (call jyi_unify_records right left node message)))
+      (let int index 0)
+      (let int extra 0)
+      (while (< index (get left JYI_SIZE))
+        (block
+          (let (ptr (const char)) name (call jy_text (part left index)))
+          (let int other (call jyi_find_field right name))
+          (if (>= other 0)
+            (need (call jyi_unify (part-type left index) (part-type right other) node message))
+            (block
+              (if (! (get right JYI_OPEN))
+                (return (call jyi_field_error node "record has no field " name)))
+              (set extra (+ extra 1))))
+          (set index (+ index 1))))
+      (if (! (get left JYI_OPEN))
+        (block
+          (set index 0)
+          (while (< index (get right JYI_SIZE))
+            (block
+              (let (ptr (const char)) name (call jy_text (part right index)))
+              (if (< (call jyi_find_field left name) 0)
+                (return (call jyi_field_error node "record has no field " name)))
+              (set index (+ index 1))))
+          (return 1)))
+
+      (let int level (get left JYI_LEVEL))
+      (if (&& (get right JYI_OPEN) (< (get right JYI_LEVEL) level))
+        (set level (get right JYI_LEVEL)))
+      (if (! (call jyi_restrict right left level (allocate 1)))
+        (fail node "infinite record type (occurs check)"))
+      (if (get right JYI_OPEN)
+        (block
+          (if (! (call jyi_restrict left right level (allocate 1)))
+            (fail node "infinite record type (occurs check)"))
+          (if extra
+            (block
+              (let int merged (call jyi_data JYD_RECORD 0 (+ (get right JYI_SIZE) extra) level 1))
+              (set index 0)
+              (while (< index (get right JYI_SIZE))
+                (block
+                  (expr (call jyi_set_part merged index (part right index) (part-type right index)))
+                  (set index (+ index 1))))
+              (let int next index)
+              (set index 0)
+              (while (< index (get left JYI_SIZE))
+                (block
+                  (let int name (part left index))
+                  (if (< (call jyi_find_field right (call jy_text name)) 0)
+                    (block
+                      (expr (call jyi_set_part merged next name (part-type left index)))
+                      (set next (+ next 1))))
+                  (set index (+ index 1))))
+              (put right JYI_LINK merged)
+              (set right merged)))))
+      (put left JYI_LINK right)
       (return 1)))
 
   (fn int jyi_unify ((int left) (int right) (int node) ((ptr (const char)) message))
@@ -139,16 +288,30 @@
               (set right other)))
           (if (! (call jyi_restrict right left (get left JYI_LEVEL) (allocate 1)))
             (fail node "infinite type (occurs check)"))
-          (put left JYI_LINK right)
-          (return 1)))
+           (put left JYI_LINK right)
+           (return 1)))
       (if (!= leftTag rightTag)
         (return (call jy_error (call jy_node_start node) message)))
       (if (== leftTag JYT_ARROW)
         (block
           (need (call jyi_unify (get left JYI_LEFT) (get right JYI_LEFT) node message))
-          (need (call jyi_unify (get left JYI_RIGHT) (get right JYI_RIGHT) node message))
-          (put left JYI_LINK right)))
-      (return 1)))
+           (need (call jyi_unify (get left JYI_RIGHT) (get right JYI_RIGHT) node message))
+           (put left JYI_LINK right)))
+       (if (== leftTag JYT_DATA)
+         (block
+           (if (|| (!= (get left JYI_LEFT) (get right JYI_LEFT))
+                   (!= (get left JYI_DATA_ID) (get right JYI_DATA_ID)))
+             (return (call jy_error (call jy_node_start node) message)))
+           (if (== (get left JYI_LEFT) JYD_RECORD)
+             (return (call jyi_unify_records left right node message)))
+           (if (!= (get left JYI_SIZE) (get right JYI_SIZE))
+             (return (call jy_error (call jy_node_start node) message)))
+           (let int index 0)
+           (while (< index (get left JYI_SIZE))
+             (block
+               (need (call jyi_unify (part-type left index) (part-type right index) node message))
+               (set index (+ index 1))))))
+       (return 1)))
 
   (fn int jyi_generalize ((int type) (int level) (int vars) (int visit))
     (block
@@ -156,25 +319,56 @@
       (if (== (get type JYI_VISITED) visit) (return vars))
       (put type JYI_VISITED visit)
       (let int tag (get type JYI_TAG))
-      (if (&& (== tag JYT_VAR) (> (get type JYI_LEVEL) level))
-        (return (call jyi_cons type vars)))
+       (if (&& (== tag JYT_VAR) (> (get type JYI_LEVEL) level))
+         (return (call jyi_cons type vars)))
+       (if (&& (get type JYI_OPEN) (> (get type JYI_LEVEL) level))
+         (set vars (call jyi_cons type vars)))
       (if (== tag JYT_ARROW)
         (block
           (set vars (call jyi_generalize (get type JYI_LEFT) level vars visit))
           (set vars (call jyi_generalize (get type JYI_RIGHT) level vars visit))))
-      (return vars)))
+       (let int index 0)
+       (while (< index (get type JYI_SIZE))
+         (block
+           (set vars (call jyi_generalize (part-type type index) level vars visit))
+           (set index (+ index 1))))
+       (return vars)))
 
   (fn int jyi_copy_type ((int type) (int visit))
     (block
       (set type (call jy_type_root type))
-      (if (== (get type JYI_VISITED) visit) (return (get type JYI_COPY)))
+      (let int seeded (== (get type JYI_VISITED) visit))
+      (if (&& seeded (! (get type JYI_OPEN))) (return (get type JYI_COPY)))
       (let int result type)
+      (if (&& seeded (get type JYI_COPY)) (return (get type JYI_COPY)))
       (if (== (get type JYI_TAG) JYT_ARROW)
         (block
           (let int left (call jyi_copy_type (get type JYI_LEFT) visit))
           (let int right (call jyi_copy_type (get type JYI_RIGHT) visit))
           (if (|| (!= left (get type JYI_LEFT)) (!= right (get type JYI_RIGHT)))
             (set result (arrow left right)))))
+      (if (&& (== (get type JYI_TAG) JYT_DATA) (|| seeded (! (get type JYI_OPEN))))
+        (block
+          (let int index 0)
+          (let int size (get type JYI_SIZE))
+          (if seeded
+            (set result (call jyi_data JYD_RECORD 0 size (get type JYI_COPY_LEVEL) 1)))
+          (while (< index size)
+            (block
+              (let int original (part-type type index))
+              (let int copied (call jyi_copy_type original visit))
+              (if (&& (== result type) (!= copied original))
+                (block
+                  (set result (call jyi_data (get type JYI_LEFT) (get type JYI_DATA_ID)
+                    size 0 0))
+                  (let int earlier 0)
+                  (while (< earlier index)
+                    (block
+                      (expr (call jyi_set_part result earlier (part type earlier) (part-type type earlier)))
+                      (set earlier (+ earlier 1))))))
+              (if (!= result type)
+                (expr (call jyi_set_part result index (part type index) copied)))
+              (set index (+ index 1))))))
       (put type JYI_VISITED visit)
       (put type JYI_COPY result)
       (return result)))
@@ -186,7 +380,11 @@
         (block
           (let int variable (get vars JYI_ITEM))
           (put variable JYI_VISITED visit)
-          (put variable JYI_COPY (fresh level))
+          (if (get variable JYI_OPEN)
+            (block
+              (put variable JYI_COPY 0)
+              (put variable JYI_COPY_LEVEL level))
+            (put variable JYI_COPY (fresh level)))
           (set vars (get vars JYI_NEXT))))
       (return (call jyi_copy_type type visit))))
 
@@ -207,24 +405,64 @@
       (if (spells text "float_sub") (return JYB_FLOAT_SUB))
       (if (spells text "float_mul") (return JYB_FLOAT_MUL))
       (if (spells text "float_div") (return JYB_FLOAT_DIV))
+      (if (spells text "ref") (return JYB_REF))
+      (if (spells text "list_map") (return JYB_LIST_MAP))
+      (if (spells text "list_fold_left") (return JYB_LIST_FOLD_LEFT))
+      (if (spells text "list_length") (return JYB_LIST_LENGTH))
+      (if (spells text "list_reverse") (return JYB_LIST_REVERSE))
+      (if (spells text "list_append") (return JYB_LIST_APPEND))
+      (if (spells text "array_length") (return JYB_ARRAY_LENGTH))
+      (if (spells text "array_get") (return JYB_ARRAY_GET))
+      (if (spells text "array_set") (return JYB_ARRAY_SET))
+      (if (spells text "string_length") (return JYB_STRING_LENGTH))
+      (if (spells text "string_get") (return JYB_STRING_GET))
+      (if (spells text "string_concat") (return JYB_STRING_CONCAT))
+      (if (spells text "string_slice") (return JYB_STRING_SLICE))
       (return 0)))
 
-  (fn int jyi_builtin_type ((int builtin))
+  (fn int jyi_builtin_type ((int builtin) (int level))
     (block
-      (let int floating (base JYT_FLOAT))
-      (if (== builtin JYB_FLOAT_OF_INT) (return (arrow (base JYT_INT) floating)))
-      (if (== builtin JYB_INT_OF_FLOAT) (return (arrow floating (base JYT_INT))))
-      (return (arrow floating (arrow floating floating)))))
+      (let int integer (base JYT_INT))
+      (if (>= builtin JYB_FLOAT_DIV)
+        (block
+          (let int floating (base JYT_FLOAT))
+          (if (== builtin JYB_FLOAT_OF_INT) (return (arrow integer floating)))
+          (if (== builtin JYB_INT_OF_FLOAT) (return (arrow floating integer)))
+          (return (arrow floating (arrow floating floating)))))
+      (if (<= builtin JYB_STRING_LENGTH)
+        (block
+          (let int text (base JYT_STRING))
+          (if (== builtin JYB_STRING_LENGTH) (return (arrow text integer)))
+          (if (== builtin JYB_STRING_GET) (return (arrow text (arrow integer (base JYT_CHAR)))))
+          (if (== builtin JYB_STRING_CONCAT) (return (arrow text (arrow text text))))
+          (return (arrow text (arrow integer (arrow integer text))))))
+      (let int item (fresh level))
+      (if (== builtin JYB_REF) (return (arrow item (call jyi_container JYD_REF item))))
+      (if (<= builtin JYB_ARRAY_LENGTH)
+        (block
+          (let int array (call jyi_container JYD_ARRAY item))
+          (if (== builtin JYB_ARRAY_LENGTH) (return (arrow array integer)))
+          (if (== builtin JYB_ARRAY_GET) (return (arrow array (arrow integer item))))
+          (return (arrow array (arrow integer (arrow item (base JYT_UNIT)))))))
+      (let int list (call jyi_container JYD_LIST item))
+      (if (== builtin JYB_LIST_LENGTH) (return (arrow list integer)))
+      (if (== builtin JYB_LIST_REVERSE) (return (arrow list list)))
+      (if (== builtin JYB_LIST_APPEND) (return (arrow list (arrow list list))))
+      (let int result (fresh level))
+      (if (== builtin JYB_LIST_MAP)
+        (return (arrow (arrow item result) (arrow list (call jyi_container JYD_LIST result)))))
+      (return (arrow (arrow result (arrow item result)) (arrow result (arrow list result))))))
 
   (fn int jyi_resolve ((int node) (int scope) (int level))
     (block
       (let (ptr (const char)) text (call jy_text node))
-      (let int decl (call jyi_lookup scope 0 text))
+      (let int decl 0)
+      (if (! (call jy_meta node JYI_PRELUDE)) (set decl (call jyi_lookup scope 0 text)))
       (if (! decl) (set decl (call jyi_builtin text)))
       (if (! decl)
         (return (call jy_error (call jy_node_start node) (call jy_join "unbound name " text))))
       (expr (call jy_set_meta node JYI_BINDING decl))
-      (if (< decl 0) (return (call jyi_builtin_type decl)))
+      (if (< decl 0) (return (call jyi_builtin_type decl level)))
       (let int type (call jy_type_of decl))
       (let int vars (call jy_meta decl JYI_SCHEME))
       (if vars (return (call jyi_instantiate type level vars)))
@@ -246,57 +484,444 @@
   ; one such scope; an expression ascription starts its own scope.
   (fn int jyi_annotation_var ((int node) (int names) (int level))
     (block
-      (let int cell (get names JYI_NEXT))
-      (let (ptr (const char)) text (call jy_text node))
-      (while cell
-        (block
-          (if (call jy_same text (call jy_text (get cell JYI_ITEM)))
-            (return (get cell JYI_ANNOTATION_TYPE)))
-          (set cell (get cell JYI_NEXT))))
+      (let int type (call jyi_annotation_lookup node names))
+      (if type (return type))
+      (if (== (get names JYI_ITEM) 1) (fail node "undeclared type parameter"))
+      (if (== (get names JYI_ITEM) 2) (fail node "external signature must be monomorphic"))
+      (return (call jyi_add_annotation_var node names level))))
+
+  (fn int jyi_add_annotation_var ((int node) (int names) (int level))
+    (block
       (let int type (fresh level))
-      (set cell (allocate 3))
+      (let int cell (allocate 3))
       (put cell JYI_ITEM node)
       (put cell JYI_NEXT (get names JYI_NEXT))
       (put cell JYI_ANNOTATION_TYPE type)
       (put names JYI_NEXT cell)
       (return type)))
 
+  (fn int jyi_type_params ((int decl))
+    (block
+      (let int first (child decl 0))
+      (if (kind first "type_params") (return first))
+      (return 0)))
+
+  (fn int jyi_type_body ((int decl))
+    (return (child decl (- (count decl) 1))))
+
+  (fn int jyi_named_type ((int node) (int args) (int names) (int level))
+    (block
+      (let (ptr (const char)) text (call jy_text node))
+      (let int primitive (call jyi_primitive text))
+      (let int size 0)
+      (if args
+        (block
+          (set size 1)
+          (if (kind args "type_args") (set size (count args)))))
+      (if primitive
+        (block
+          (if size (fail node "primitive type does not take arguments"))
+          (return (base primitive))))
+      (let int kind JYD_VARIANT)
+      (let int id 0)
+      (let int arity 1)
+      (if (spells text "list") (set kind JYD_LIST)
+        (if (spells text "array") (set kind JYD_ARRAY)
+          (if (spells text "ref") (set kind JYD_REF)
+            (if (spells text "option") (set id -1)
+              (if (spells text "result") (block (set id -2) (set arity 2))
+                (block
+                  (let int declaration (call jyi_lookup jyi_types 0 text))
+                  (if (! declaration) (fail node "unknown type name"))
+                  (set id (call jy_binding_of declaration))
+                  (set arity (count (call jyi_type_params id)))))))))
+      (if (!= size arity) (fail node "wrong number of type arguments"))
+      (let int type (call jyi_data kind id size 0 0))
+      (let int index 0)
+      (while (< index size)
+        (block
+          (let int arg args)
+          (if (kind args "type_args") (set arg (child args index)))
+          (let int part (call jyi_annotation arg names level))
+          (need part)
+          (expr (call jyi_set_part type index 0 part))
+          (set index (+ index 1))))
+      (if (&& (> id 0) (! (kind (call jyi_type_body id) "variants")))
+        (block
+          (let int alias (call jyi_alias id))
+          (need alias)
+          (let int params (call jyi_type_params id))
+          (let int visit (allocate 1))
+          (set index 0)
+          (while (< index size)
+            (block
+              (let int param (call jy_type_of (child params index)))
+              (put param JYI_VISITED visit)
+              (put param JYI_COPY (part-type type index))
+              (set index (+ index 1))))
+          (return (call jyi_copy_type alias visit))))
+      (return type)))
+
+  (fn int jyi_field_node ((int field) (int pun))
+    (block
+      (if (kind field "field_pun") (return (child field pun)))
+      (return (child field 1))))
+
+  (fn int jyi_record_shape ((int node) (int level) (int open))
+    (block
+      (let int size (count node))
+      (let int type (call jyi_data JYD_RECORD 0 size level open))
+      (let int index 0)
+      (while (< index size)
+        (block
+          (let int name (child (child node index) 0))
+          (let int prior (call jyi_find_field type (call jy_text name)))
+          (if (&& (>= prior 0) (< prior index))
+            (return (call jyi_field_error name "duplicate record field " (call jy_text name))))
+          (expr (call jyi_set_part type index name 0))
+          (set index (+ index 1))))
+      (return type)))
+
   (fn int jyi_annotation ((int node) (int names) (int level))
     (block
       (let int type 0)
-      (if (kind node "name")
+      (if (|| (kind node "name") (kind node "constructor"))
+        (set type (call jyi_named_type node 0 names level)))
+      (if (kind node "type_apply")
         (block
-          (let int tag (call jyi_primitive (call jy_text node)))
-          (if (! tag) (fail node "unknown type name"))
-          (set type (base tag)))
-        (if (kind node "type_var") (set type (call jyi_annotation_var node names level))
-          (if (kind node "group") (set type (call jyi_annotation (child node 0) names level))
-            (if (kind node "type_arrow")
-              (block
-                (let int left (call jyi_annotation (child node 0) names level))
-                (need left)
-                (let int right (call jyi_annotation (child node 1) names level))
-                (need right)
-                (set type (arrow left right)))
-              (fail node "unsupported type form; requires Stage 3")))))
+          (let int name (child node 1))
+          (set type (call jyi_named_type name (child node 0) names level))
+          (need type)
+          (typed name type)))
+      (if (kind node "type_var") (set type (call jyi_annotation_var node names level)))
+      (if (kind node "group") (set type (call jyi_annotation (child node 0) names level)))
+      (if (kind node "type_arrow")
+        (block
+          (let int left (call jyi_annotation (child node 0) names level))
+          (need left)
+          (let int right (call jyi_annotation (child node 1) names level))
+          (need right)
+          (set type (arrow left right))))
+      (if (|| (kind node "type_tuple") (kind node "record_type"))
+        (block
+          (let int record (kind node "record_type"))
+          (if record (set type (call jyi_record_shape node 0 0))
+            (set type (call jyi_data JYD_TUPLE 0 (count node) 0 0)))
+          (need type)
+          (let int index 0)
+          (while (< index (count node))
+            (block
+              (let int entry (child node index))
+              (let int value entry)
+              (if record (set value (child entry 1)))
+              (let int item (call jyi_annotation value names level))
+              (need item)
+              (expr (call jyi_set_part type index (part type index) item))
+              (if record
+                (block (typed entry item) (typed (child entry 0) item)))
+              (set index (+ index 1))))))
       (need type)
       (typed node type)
       (return type)))
 
-  (fn int jyi_parameter ((int node) (int type) (int names) (int level))
+  (fn int jyi_decl_params ((int decl))
+    (block
+      (let int params (call jyi_type_params decl))
+      (let int names (allocate 2))
+      (let int index 0)
+      (while (< index (count params))
+        (block
+          (let int param (child params index))
+          (if (call jyi_annotation_lookup param names) (fail param "duplicate type parameter"))
+          (typed param (call jyi_add_annotation_var param names 1))
+          (set index (+ index 1))))
+      (put names JYI_ITEM 1)
+      (return names)))
+
+  (fn int jyi_annotation_lookup ((int node) (int names))
+    (block
+      (let int cell (get names JYI_NEXT))
+      (while cell
+        (block
+          (if (call jy_same (call jy_text node) (call jy_text (get cell JYI_ITEM)))
+            (return (get cell JYI_ANNOTATION_TYPE)))
+          (set cell (get cell JYI_NEXT))))
+      (return 0)))
+
+  (fn int jyi_alias ((int decl))
+    (block
+      (let int type (call jy_type_of decl))
+      (if type (return type))
+      (if (call jy_meta decl JYI_ALIAS_ACTIVE) (fail decl "cyclic type alias"))
+      (expr (call jy_set_meta decl JYI_ALIAS_ACTIVE 1))
+      (let int names (call jyi_decl_params decl))
+      (need names)
+      (set type (call jyi_annotation (call jyi_type_body decl) names 1))
+      (need type)
+      (typed decl type)
+      (typed (call jyi_type_name decl) type)
+      (expr (call jy_set_meta decl JYI_ALIAS_ACTIVE 0))
+      (return type)))
+
+  (fn int jyi_type_name ((int decl))
+    (block
+      (if (call jyi_type_params decl) (return (child decl 1)))
+      (return (child decl 0))))
+
+  (fn int jyi_builtin_ctor (((ptr (const char)) text))
+    (block
+      (if (spells text "None") (return -1))
+      (if (spells text "Some") (return -2))
+      (if (spells text "Ok") (return -3))
+      (if (spells text "Error") (return -4))
+      (return 0)))
+
+  (fn int jy_ctor_of ((int node))
+    (return (call jy_meta node JYI_CTOR)))
+
+  (fn int jy_ctor_has_payload ((int id))
+    (block
+      (if (< id 0) (return (< id -1)))
+      (return (call jy_meta id JYI_CTOR_PAYLOAD))))
+
+  (fn (ptr (const char)) jy_ctor_name ((int id))
+    (block
+      (if (== id -1) (return (string "None")))
+      (if (== id -2) (return (string "Some")))
+      (if (== id -3) (return (string "Ok")))
+      (if (== id -4) (return (string "Error")))
+      (return (call jy_source_text id))))
+
+  (fn int jyi_ctor ((int node) (int level))
+    (block
+      (let (ptr (const char)) text (call jy_text node))
+      (let int id (call jyi_lookup jyi_ctors 0 text))
+      (if (! id) (set id (call jyi_builtin_ctor text)))
+      (if (! id) (return (call jyi_field_error node "unknown constructor " text)))
+      (expr (call jy_set_meta node JYI_CTOR id))
+      (if (> id 0)
+        (return (call jyi_instantiate (call jy_type_of id) level (call jy_meta id JYI_SCHEME))))
+      (let int item (fresh level))
+      (if (>= id -2)
+        (block
+          (let int option (call jyi_data JYD_VARIANT -1 1 0 0))
+          (expr (call jyi_set_part option 0 0 item))
+          (if (== id -2) (return (arrow item option)))
+          (return option)))
+      (let int error (fresh level))
+      (let int result (call jyi_data JYD_VARIANT -2 2 0 0))
+      (expr (call jyi_set_part result 0 0 item))
+      (expr (call jyi_set_part result 1 0 error))
+      (if (== id -3) (return (arrow item result)))
+      (return (arrow error result))))
+
+  (fn int jyi_variants ((int decl))
+    (block
+      (let int names (call jyi_decl_params decl))
+      (need names)
+      (let int params (call jyi_type_params decl))
+      (let int type (call jyi_data JYD_VARIANT decl (count params) 0 0))
+      (let int index 0)
+      (while (< index (count params))
+        (block
+          (expr (call jyi_set_part type index 0 (call jy_type_of (child params index))))
+          (set index (+ index 1))))
+      (typed decl type)
+      (typed (call jyi_type_name decl) type)
+      (let int variants (call jyi_type_body decl))
+      (set index 0)
+      (while (< index (count variants))
+        (block
+          (let int variant (child variants index))
+          (let int name (child variant 0))
+          (let (ptr (const char)) text (call jy_text name))
+          (if (|| (call jyi_lookup jyi_ctors 0 text) (call jyi_builtin_ctor text))
+            (return (call jyi_field_error name "duplicate constructor " text)))
+          (let int signature type)
+          (let int payload (child variant 1))
+          (if payload
+            (block
+              (let int argument (call jyi_annotation payload names 1))
+              (need argument)
+              (set signature (arrow argument type))))
+          (typed variant signature)
+          (typed name signature)
+          (expr (call jy_set_meta variant JYI_CTOR name))
+          (expr (call jy_set_meta name JYI_CTOR name))
+          (expr (call jy_set_meta name JYI_CTOR_PAYLOAD (!= payload 0)))
+          (expr (call jy_set_meta name JYI_SCHEME
+            (call jyi_generalize signature 0 0 (allocate 1))))
+          (set jyi_ctors (call jyi_cons name jyi_ctors))
+          (set index (+ index 1))))
+      (return 1)))
+
+  (fn int jyi_type_declaration ((int node))
+    (block
+      (let int group (kind node "type_group"))
+      (let int size 1)
+      (if group (set size (count node)))
+      (let int index 0)
+      (while (< index size)
+        (block
+          (let int decl (call jyi_group_item node group index))
+          (let int name (call jyi_type_name decl))
+          (let (ptr (const char)) text (call jy_text name))
+          (if (|| (call jyi_lookup jyi_types 0 text)
+                  (|| (call jyi_primitive text)
+                    (|| (spells text "list") (|| (spells text "array")
+                      (|| (spells text "ref") (|| (spells text "option") (spells text "result")))))))
+            (return (call jyi_field_error name "duplicate type " text)))
+          (expr (call jy_set_meta name JYI_BINDING decl))
+          (set jyi_types (call jyi_cons name jyi_types))
+          (set index (+ index 1))))
+      (set index 0)
+      (while (< index size)
+        (block
+          (let int decl (call jyi_group_item node group index))
+          (if (kind (call jyi_type_body decl) "variants")
+            (need (call jyi_variants decl))
+            (need (call jyi_alias decl)))
+          (set index (+ index 1))))
+      (return 1)))
+
+  (fn int jyi_bind_pattern ((int node) (int type) (int bindings))
+    (block
+      (let (ptr (const char)) text (call jy_text node))
+      (if (call jyi_lookup bindings 0 text)
+        (return (call jyi_field_error node "duplicate pattern binding " text)))
+      (typed node type)
+      (expr (call jy_set_meta node JYI_BINDING node))
+      (expr (call jy_set_meta node JYI_SCHEME 0))
+      (return (call jyi_cons node bindings))))
+
+  (fn int jyi_pattern_or ((int node) (int type) (int names) (int level) (int bindings))
+    (block
+      (let int canonical (call jyi_pattern (child node 0) type names level bindings))
+      (need canonical)
+      (let int index 1)
+      (while (< index (count node))
+        (block
+          (let int alternative (child node index))
+          (let int branch (call jyi_pattern alternative type names level bindings))
+          (need branch)
+          (let int cell branch)
+          (let int found 0)
+          (while (!= cell bindings)
+            (block
+              (let int name (get cell JYI_ITEM))
+              (let int other (call jyi_lookup canonical bindings (call jy_text name)))
+              (if (! other) (fail name "or-pattern alternatives must bind the same names"))
+              (need (call jyi_unify (call jy_type_of name) (call jy_type_of other) name
+                (string "or-pattern binding type mismatch")))
+              (expr (call jy_set_meta name JYI_BINDING other))
+              (set found (+ found 1))
+              (set cell (get cell JYI_NEXT))))
+          (set cell canonical)
+          (while (!= cell bindings)
+            (block
+              (set found (- found 1))
+              (set cell (get cell JYI_NEXT))))
+          (if found (fail alternative "or-pattern alternatives must bind the same names"))
+          (set index (+ index 1))))
+      (return canonical)))
+
+  (fn int jyi_pattern_collection ((int node) (int type) (int names) (int level) (int bindings))
+    (block
+      (let int dataKind JYD_TUPLE)
+      (if (kind node "record") (set dataKind JYD_RECORD))
+      (if (kind node "list") (set dataKind JYD_LIST))
+      (if (kind node "array") (set dataKind JYD_ARRAY))
+      (let int shape 0)
+      (let int element 0)
+      (if (== dataKind JYD_RECORD) (set shape (call jyi_record_shape node level 1))
+        (if (== dataKind JYD_TUPLE) (set shape (call jyi_data JYD_TUPLE 0 (count node) 0 0))
+          (block
+            (set element (fresh level))
+            (set shape (call jyi_container dataKind element)))))
+      (need shape)
+      (let int index 0)
+      (while (< index (count node))
+        (block
+          (let int entry (child node index))
+          (let int target entry)
+          (if (== dataKind JYD_RECORD)
+            (set target (call jyi_field_node entry 0)))
+          (let int item element)
+          (if (! item)
+            (block
+              (set item (fresh level))
+              (expr (call jyi_set_part shape index (part shape index) item))))
+          (set bindings (call jyi_pattern target item names level bindings))
+          (need bindings)
+          (if (== dataKind JYD_RECORD)
+            (block (typed entry item) (typed (child entry 0) item)))
+          (set index (+ index 1))))
+      (need (call jyi_unify type shape node (string "collection pattern type mismatch")))
+      (return bindings)))
+
+  (fn int jyi_pattern ((int node) (int type) (int names) (int level) (int bindings))
     (block
       (typed node type)
-      (if (|| (kind node "name") (kind node "wildcard")) (return 1))
-      (if (kind node "unit")
-        (return (call jyi_unify type (base JYT_UNIT) node (string "parameter type mismatch"))))
+      (if (kind node "wildcard") (return bindings))
+      (if (kind node "name") (return (call jyi_bind_pattern node type bindings)))
+      (if (kind node "or_pattern") (return (call jyi_pattern_or node type names level bindings)))
+      (if (kind node "alias_pattern")
+        (block
+          (set bindings (call jyi_pattern (child node 0) type names level bindings))
+          (need bindings)
+          (return (call jyi_bind_pattern (child node 1) type bindings))))
       (if (kind node "annotated")
         (block
           (let int annotation (child node 1))
           (need (call jyi_unify type (call jyi_annotation annotation names level)
-            annotation (string "parameter annotation mismatch")))))
+            annotation (string "pattern annotation mismatch")))))
       (if (|| (kind node "group") (kind node "annotated"))
-        (return (call jyi_parameter (child node 0) type names level)))
-      (fail node "unsupported destructuring function parameter; requires Stage 3")))
+        (return (call jyi_pattern (child node 0) type names level bindings)))
+      (if (|| (kind node "constructor") (kind node "constructor_pattern"))
+        (block
+          (let int name node)
+          (let int payload (kind node "constructor_pattern"))
+          (if payload (set name (child node 0)))
+          (let int signature (call jyi_ctor name level))
+          (need signature)
+          (let int id (call jy_ctor_of name))
+          (expr (call jy_set_meta node JYI_CTOR id))
+          (typed name signature)
+          (if (!= payload (call jy_ctor_has_payload id))
+            (fail node "constructor pattern has wrong number of arguments"))
+          (if payload
+            (block
+              (need (call jyi_unify type (call jy_type_right signature) node
+                (string "constructor pattern type mismatch")))
+              (return (call jyi_pattern (child node 1) (call jy_type_left signature) names level bindings))))
+          (need (call jyi_unify type signature node (string "constructor pattern type mismatch")))
+          (return bindings)))
+      (if (kind node "cons_pattern")
+        (block
+          (let int item (fresh level))
+          (need (call jyi_unify type (call jyi_container JYD_LIST item) node
+            (string "cons pattern requires a list")))
+          (set bindings (call jyi_pattern (child node 0) item names level bindings))
+          (need bindings)
+          (return (call jyi_pattern (child node 1) type names level bindings))))
+      (if (|| (|| (kind node "tuple") (kind node "record"))
+              (|| (kind node "list") (kind node "array")))
+        (return (call jyi_pattern_collection node type names level bindings)))
+      (let int literal node)
+      (if (kind node "unary") (set literal (child node 0)))
+      (let int tag (call jyi_primitive (call jy_kind literal)))
+      (if (! tag) (fail node "unsupported pattern form"))
+      (typed literal type)
+      (need (call jyi_unify type (base tag) node (string "literal pattern type mismatch")))
+      (return bindings)))
+
+  (fn int jyi_extend_scope ((int names) (int scope))
+    (block
+      (while (get names JYI_ITEM)
+        (block
+          (set scope (call jyi_cons (get names JYI_ITEM) scope))
+          (set names (get names JYI_NEXT))))
+      (return scope)))
 
   ; Shared shape for lambda and let_function: a run of parameters, optional
   ; result annotation (let_function only), then the body.
@@ -313,9 +938,9 @@
             (set annotation parameter)
             (block
               (let int type (fresh level))
-              (need (call jyi_parameter parameter type names level))
-              (let int name (call jyi_peel parameter))
-              (if (kind name "name") (set scope (call jyi_cons name scope)))
+              (let int bindings (call jyi_pattern parameter type names level (call jyi_cons 0 0)))
+              (need bindings)
+              (set scope (call jyi_extend_scope bindings scope))
               (set parameters (call jyi_cons type parameters))))
           (set first (+ first 1))))
       (let int result (call jyi_expression (child node bodyIndex) scope level))
@@ -334,6 +959,19 @@
   (fn int jyi_binary ((int node) (int scope) (int level))
     (block
       (let (ptr (const char)) text (call jy_text node))
+      (if (|| (spells text "::") (spells text "@"))
+        (block
+          (let int item (fresh level))
+          (let int list (call jyi_container JYD_LIST item))
+          (let int left (child node 0))
+          (let int leftType list)
+          (if (spells text "::") (set leftType item))
+          (need (call jyi_unify (call jyi_expression left scope level) leftType left
+            (string "list operator left operand type mismatch")))
+          (let int right (child node 1))
+          (need (call jyi_unify (call jyi_expression right scope level) list right
+            (string "list operator right operand type mismatch")))
+          (return list)))
       (let int operandTag JYT_INT)
       (let int resultTag JYT_INT)
       (if (|| (spells text "&&") (spells text "||"))
@@ -346,7 +984,7 @@
             (set resultTag JYT_BOOL)
             (if (! (|| (|| (spells text "+") (spells text "-"))
                       (|| (spells text "*") (|| (spells text "/") (spells text "mod")))))
-              (fail node "unsupported list operator; requires Stage 3")))))
+               (fail node "unsupported binary operator")))))
       (let int expected (base operandTag))
       (let int index 0)
       (while (< index 2)
@@ -364,14 +1002,97 @@
       (typed node type)
       (return type)))
 
+  (fn int jyi_expr_collection ((int node) (int scope) (int level) (int dataKind))
+    (block
+      (let int type 0)
+      (let int element 0)
+      (if (== dataKind JYD_RECORD) (set type (call jyi_record_shape node 0 0))
+        (if (== dataKind JYD_TUPLE) (set type (call jyi_data JYD_TUPLE 0 (count node) 0 0))
+          (block
+            (set element (fresh level))
+            (set type (call jyi_container dataKind element)))))
+      (need type)
+      (let int index 0)
+      (while (< index (count node))
+        (block
+          (let int entry (child node index))
+          (let int value entry)
+          (if (== dataKind JYD_RECORD) (set value (call jyi_field_node entry 0)))
+          (let int item (call jyi_expression value scope level))
+          (need item)
+          (if element
+            (need (call jyi_unify item element value (string "collection element type mismatch")))
+            (expr (call jyi_set_part type index (part type index) item)))
+          (if (== dataKind JYD_RECORD)
+            (block (typed entry item) (typed (child entry 0) item)))
+          (set index (+ index 1))))
+      (return type)))
+
+  (fn int jyi_match ((int node) (int scope) (int level))
+    (block
+      (let int subject (call jyi_expression (child node 0) scope level))
+      (need subject)
+      (let int result (fresh level))
+      (let int index 1)
+      (while (< index (count node))
+        (block
+          (let int caseNode (child node index))
+          (let int pattern (child caseNode 0))
+          (let int bindings (call jyi_pattern pattern subject (allocate 2) level (call jyi_cons 0 0)))
+          (need bindings)
+          (let int branch (call jyi_extend_scope bindings scope))
+          (if (== (count caseNode) 3)
+            (block
+              (let int guard (child caseNode 1))
+              (let int boolean (base JYT_BOOL))
+              (need (call jyi_unify (call jyi_expression (child guard 0) branch level) boolean guard
+                (string "match guard must be bool")))
+              (typed guard boolean)))
+          (let int body (child caseNode (- (count caseNode) 1)))
+          (need (call jyi_unify result (call jyi_expression body branch level) body
+            (string "match branch type mismatch")))
+          (typed caseNode result)
+          (set index (+ index 1))))
+      (set jyi_checks (call jyi_cons node jyi_checks))
+      (return result)))
+
   (fn int jyi_expr_type ((int node) (int scope) (int level))
     (block
       (let int tag (call jyi_primitive (call jy_kind node)))
       (if tag (return (base tag)))
       (if (kind node "name") (return (call jyi_resolve node scope level)))
+      (if (kind node "constructor") (return (call jyi_ctor node level)))
       (if (kind node "group") (return (call jyi_expression (child node 0) scope level)))
       (if (kind node "lambda") (return (call jyi_function node 0 scope level)))
       (if (kind node "binary") (return (call jyi_binary node scope level)))
+      (if (kind node "tuple") (return (call jyi_expr_collection node scope level JYD_TUPLE)))
+      (if (kind node "record") (return (call jyi_expr_collection node scope level JYD_RECORD)))
+      (if (kind node "list") (return (call jyi_expr_collection node scope level JYD_LIST)))
+      (if (kind node "array") (return (call jyi_expr_collection node scope level JYD_ARRAY)))
+      (if (kind node "match") (return (call jyi_match node scope level)))
+      (if (kind node "project")
+        (block
+          (let int source (child node 0))
+          (let int record (call jyi_expression source scope level))
+          (need record)
+          (let int field (child node 1))
+          (let int item (fresh level))
+          (let int expected (call jyi_data JYD_RECORD 0 1 level 1))
+          (expr (call jyi_set_part expected 0 field item))
+          (need (call jyi_unify record expected field (string "field projection requires a record")))
+          (typed field item)
+          (return item)))
+      (if (|| (kind node "assign") (kind node "deref"))
+        (block
+          (let int target (child node 0))
+          (let int item (fresh level))
+          (need (call jyi_unify (call jyi_expression target scope level)
+            (call jyi_container JYD_REF item) target (string "reference operation requires a ref")))
+          (if (kind node "deref") (return item))
+          (let int value (child node 1))
+          (need (call jyi_unify (call jyi_expression value scope level) item value
+            (string "assignment type mismatch")))
+          (return (base JYT_UNIT))))
       (if (kind node "unary")
         (block
           (let int operand (child node 0))
@@ -428,7 +1149,7 @@
         (fail node "unsupported HTML or DOM literal; requires Stage 5"))
       (if (|| (kind node "css") (kind node "xpath"))
         (fail node "unsupported CSS or XPath literal; requires Stage 6"))
-      (fail node "unsupported expression form; requires Stage 3")))
+      (fail node "unsupported expression form")))
 
   (fn int jyi_peel ((int node))
     (block
@@ -443,9 +1164,29 @@
   (fn int jyi_is_value ((int binding))
     (block
       (if (kind binding "let_function") (return 1))
-      (let int node (call jyi_peel (child binding (- (count binding) 1))))
-      (return (|| (call jyi_primitive (call jy_kind node))
-        (|| (kind node "name") (kind node "lambda"))))))
+      (return (call jyi_nonexpansive (child binding (- (count binding) 1))))))
+
+  (fn int jyi_nonexpansive ((int node))
+    (block
+      (set node (call jyi_peel node))
+      (if (|| (call jyi_primitive (call jy_kind node))
+              (|| (kind node "name") (|| (kind node "lambda") (kind node "constructor"))))
+        (return 1))
+      (if (kind node "apply")
+        (return (&& (call jy_ctor_of (call jyi_peel (child node 0)))
+          (call jyi_nonexpansive (child node 1)))))
+      (if (&& (kind node "binary") (spells (call jy_text node) "::"))
+        (return (&& (call jyi_nonexpansive (child node 0)) (call jyi_nonexpansive (child node 1)))))
+      (if (! (|| (kind node "tuple") (|| (kind node "record") (kind node "list"))))
+        (return 0))
+      (let int index 0)
+      (while (< index (count node))
+        (block
+          (let int item (child node index))
+          (if (kind node "record") (set item (call jyi_field_node item 0)))
+          (need (call jyi_nonexpansive item))
+          (set index (+ index 1))))
+      (return 1)))
 
   (fn int jyi_rhs ((int binding) (int scope) (int level))
     (block
@@ -465,47 +1206,194 @@
       (if group (return (child node index)))
       (return node)))
 
+  (fn int jyi_add_scope ((int name) (int scope) (int end))
+    (block
+      (let (ptr (const char)) text (call jy_text name))
+      (if (call jyi_lookup scope end text)
+        (return (call jyi_field_error name "duplicate binding " text)))
+      (return (call jyi_cons name scope))))
+
+  (fn int jyi_external ((int node) (int scope))
+    (block
+      (let int name (child node 0))
+      (set scope (call jyi_add_scope name scope 0))
+      (need scope)
+      (let int names (allocate 2))
+      (put names JYI_ITEM 2)
+      (let int type (call jyi_annotation (child node 1) names 0))
+      (need type)
+      (typed node type)
+      (typed name type)
+      (expr (call jy_set_meta name JYI_BINDING name))
+      (return scope)))
+
+  (fn int jyi_variant_count ((int type))
+    (block
+      (let int id (call jy_data_id type))
+      (if (< id 0) (return 2))
+      (return (count (call jyi_type_body id)))))
+
+  (fn int jyi_list_pattern ((int node) (int index))
+    (block
+      (if (== index (count node)) (return (call jyc_head JYC_NIL 0 2 0)))
+      (return (call jyc_head JYC_CONS 0 2 (call jyc_cons (call jyi_normal_pattern (child node index))
+        (call jyc_cons (call jyi_list_pattern node (+ index 1)) 0))))))
+
+  (fn int jyi_record_pattern_field ((int node) ((ptr (const char)) name))
+    (block
+      (let int index 0)
+      (while (< index (count node))
+        (block
+          (let int field (child node index))
+          (if (call jy_same name (call jy_text (child field 0)))
+            (return (call jyi_field_node field 0)))
+          (set index (+ index 1))))
+      (return 0)))
+
+  (fn int jyi_normal_pattern ((int node))
+    (block
+      (set node (call jyi_peel node))
+      (if (|| (! node) (|| (kind node "name") (kind node "wildcard"))) (return 0))
+      (if (kind node "alias_pattern") (return (call jyi_normal_pattern (child node 0))))
+      (let int type (call jy_type_of node))
+      (let int ctor (call jy_ctor_of node))
+      (if ctor
+        (block
+          (let int payload 0)
+          (if (call jy_ctor_has_payload ctor)
+            (set payload (call jyc_cons (call jyi_normal_pattern (child node 1)) 0)))
+          (return (call jyc_head JYC_CTOR ctor (call jyi_variant_count type) payload))))
+      (if (kind node "list") (return (call jyi_list_pattern node 0)))
+      (if (kind node "cons_pattern")
+        (return (call jyc_head JYC_CONS 0 2 (call jyc_cons (call jyi_normal_pattern (child node 0))
+          (call jyc_cons (call jyi_normal_pattern (child node 1)) 0)))))
+      (if (kind node "bool")
+        (return (call jyc_head JYC_BOOL (spells (call jy_text node) "true") 2 0)))
+      (if (kind node "unit") (return (call jyc_head JYC_UNIT 0 1 0)))
+      (let int record (kind node "record"))
+      (let int tag 0)
+      (let int finite 1)
+      (let int id 0)
+      (let int size (count node))
+      (if record (block (set tag JYC_RECORD) (set size (call jy_data_size type))))
+      (if (kind node "tuple") (set tag JYC_TUPLE))
+      (if (kind node "array") (block (set tag JYC_ARRAY) (set id size) (set finite 0)))
+      (if (kind node "or_pattern") (set tag JYC_OR))
+      (if (! tag) (return (call jyc_head JYC_LITERAL node 0 0)))
+      (let int items 0)
+      (while (> size 0)
+        (block
+          (set size (- size 1))
+          (let int item (child node size))
+          (if record (set item (call jyi_record_pattern_field node (call jy_data_field type size))))
+          (set items (call jyc_cons (call jyi_normal_pattern item) items))))
+      (if (== tag JYC_OR) (return (call jyc_or items)))
+      (return (call jyc_head tag id finite items))))
+
+  (fn (ptr (const char)) jyi_missing_case ((int type) (int matrix))
+    (block
+      (if (== (call jy_type_tag type) JYT_BOOL)
+        (block
+          (let int falseCase (call jyc_head JYC_BOOL 0 2 0))
+          (if (call jyc_useful matrix (call jyc_cons falseCase 0))
+            (return (string "non-exhaustive match: missing false")))
+          (return (string "non-exhaustive match: missing true"))))
+      (if (== (call jy_data_kind type) JYD_LIST)
+        (block
+          (let int emptyCase (call jyc_head JYC_NIL 0 2 0))
+          (if (call jyc_useful matrix (call jyc_cons emptyCase 0))
+            (return (string "non-exhaustive match: missing []")))
+          (return (string "non-exhaustive match: uncovered nonempty list"))))
+      (if (== (call jy_data_kind type) JYD_VARIANT)
+        (block
+          (let int variants (call jy_data_id type))
+          (let int index 0)
+          (let int size (call jyi_variant_count type))
+          (while (< index size)
+            (block
+              (let int id 0)
+              (if (< variants 0)
+                (set id (- (+ (* 2 variants) 1) index))
+                (set id (child (child (call jyi_type_body variants) index) 0)))
+              (let int payload 0)
+              (if (call jy_ctor_has_payload id) (set payload (call jyc_cons 0 0)))
+              (let int sample (call jyc_head JYC_CTOR id size payload))
+              (if (call jyc_useful matrix (call jyc_cons sample 0))
+                (return (call jy_join "non-exhaustive match: uncovered values of "
+                  (call jy_ctor_name id))))
+              (set index (+ index 1))))))
+      (return (string "non-exhaustive match: add a case covering the remaining values"))))
+
+  (fn int jyi_check_match ((int node))
+    (block
+      (let int matrix 0)
+      (let int index 1)
+      (while (< index (count node))
+        (block
+          (let int caseNode (child node index))
+          (let int pattern (child caseNode 0))
+          (let int candidate (call jyc_cons (call jyi_normal_pattern pattern) 0))
+          (if (! (call jyc_useful matrix candidate)) (fail pattern "redundant match case"))
+          (if (== (count caseNode) 2) (set matrix (call jyc_cons candidate matrix))
+            (if (! (call jyi_nonexpansive (child (child caseNode 1) 0)))
+              (set matrix (call jyc_after_effect matrix))))
+          (set index (+ index 1))))
+      (if (call jyc_useful matrix (call jyc_cons 0 0))
+        (return (call jy_error (call jy_node_start node)
+          (call jyi_missing_case (call jy_type_of (child node 0)) matrix))))
+      (return 1)))
+
+  (fn int jyi_check_patterns ()
+    (block
+      (let int ordered 0)
+      (while jyi_checks
+        (block
+          (set ordered (call jyi_cons (get jyi_checks JYI_ITEM) ordered))
+          (set jyi_checks (get jyi_checks JYI_NEXT))))
+      (while ordered
+        (block
+          (need (call jyi_check_match (get ordered JYI_ITEM)))
+          (set ordered (get ordered JYI_NEXT))))
+      (return 1)))
+
   (fn int jyi_declaration ((int node) (int scope) (int level) (int top))
     (block
+      (if (|| (kind node "type") (kind node "type_group"))
+        (block
+          (need (call jyi_type_declaration node))
+          (return scope)))
+      (if (kind node "external") (return (call jyi_external node scope)))
       (let int recursive (kind node "let_rec"))
       (let int group (|| recursive (kind node "let_group")))
       (let int size 1)
       (if group (set size (count node))
         (if (! (|| (kind node "let") (|| (kind node "let_function")
                 (|| (kind node "let_annotated") (kind node "let_pattern")))))
-          (fail node "unsupported declaration form; requires Stage 3")))
+          (fail node "unsupported declaration form")))
       (let int nested scope)
       (let int duplicateEnd scope)
       (if top (set duplicateEnd 0))
       (let int rhsLevel (+ level 1))
       (let int index 0)
-      (while (< index size)
+      (while (&& recursive (< index size))
         (block
           (let int binding (call jyi_group_item node group index))
           (let int pattern (child binding 0))
           (let int name (call jyi_peel pattern))
-          (let int named (kind name "name"))
-          (if (! (|| named (|| (kind name "unit") (kind name "wildcard"))))
-            (fail pattern "unsupported destructuring let binding; requires Stage 3"))
-          (if recursive
-            (block
-              (if (! named) (fail pattern "recursive bindings require a name"))
-              (if (! (call jyi_is_function binding))
-                (fail binding "recursive bindings must be syntactic functions"))
-              (typed name (fresh rhsLevel))))
-          (if named
-            (block
-              (let (ptr (const char)) text (call jy_text name))
-              (if (call jyi_lookup nested duplicateEnd text)
-                (return (call jy_error (call jy_node_start name)
-                          (call jy_join "duplicate binding " text))))
-              (expr (call jy_set_meta name JYI_SCHEME 0))
-              (set nested (call jyi_cons name nested))))
+          (if (! (kind name "name")) (fail pattern "recursive bindings require a name"))
+          (if (! (call jyi_is_function binding))
+            (fail binding "recursive bindings must be syntactic functions"))
+          (typed name (fresh rhsLevel))
+          (expr (call jy_set_meta name JYI_BINDING name))
+          (expr (call jy_set_meta name JYI_SCHEME 0))
+          (set nested (call jyi_add_scope name nested duplicateEnd))
+          (need nested)
           (set index (+ index 1))))
 
       ; Non-recursive `and` bindings are simultaneous; recursive `and` bindings
       ; instead share a scope with monomorphic placeholders until all RHSs check.
       (let int rhsScope scope)
+      (let int generalize 0)
       (if recursive (set rhsScope nested))
       (set index 0)
       (while (< index size)
@@ -518,26 +1406,37 @@
           (if recursive
             (need (call jyi_unify (call jy_type_of name) type name
               (string "recursive binding type mismatch"))))
-          (need (call jyi_parameter pattern type (allocate 2) rhsLevel))
+          (let int bindings (call jyi_pattern pattern type (allocate 2) rhsLevel (call jyi_cons 0 0)))
+          (need bindings)
           (typed binding type)
-          (if (! (call jyi_is_value binding))
+          (let int value (call jyi_is_value binding))
+          (if (! value)
             (expr (call jyi_restrict type 0 level (allocate 1))))
+          (while (get bindings JYI_ITEM)
+            (block
+              (let int bound (get bindings JYI_ITEM))
+              (if (! recursive)
+                (block
+                  (set nested (call jyi_add_scope bound nested duplicateEnd))
+                  (need nested)))
+              (if value (set generalize (call jyi_cons bound generalize)))
+              (set bindings (get bindings JYI_NEXT))))
           (set index (+ index 1))))
 
-      (set index 0)
-      (while (< index size)
+      (while generalize
         (block
-          (let int binding (call jyi_group_item node group index))
-          (let int name (call jyi_peel (child binding 0)))
-          (if (&& (kind name "name") (call jyi_is_value binding))
-            (expr (call jy_set_meta name JYI_SCHEME
-              (call jyi_generalize (call jy_type_of name) level 0 (allocate 1)))))
-          (set index (+ index 1))))
+          (let int name (get generalize JYI_ITEM))
+          (expr (call jy_set_meta name JYI_SCHEME
+            (call jyi_generalize (call jy_type_of name) level 0 (allocate 1))))
+          (set generalize (get generalize JYI_NEXT))))
       (return nested)))
 
   (fn int jy_infer ((int root))
     (block
       (need root)
+      (set jyi_types 0)
+      (set jyi_ctors 0)
+      (set jyi_checks 0)
       ; The sentinel keeps a successful empty scope distinct from failure.
       (let int scope (call jyi_cons 0 0))
       (let int index 0)
@@ -546,4 +1445,4 @@
           (set scope (call jyi_declaration (child root index) scope 0 1))
           (need scope)
           (set index (+ index 1))))
-      (return 1))))
+      (return (call jyi_check_patterns)))))
