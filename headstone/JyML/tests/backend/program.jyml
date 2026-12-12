@@ -1,0 +1,41 @@
+import "./support.jyml" as Support;;
+import "support.jyml" as Again;;
+external twice : int -> int = "././host.mjs" "twice";;
+
+let class = 42;;
+let await = twice 21;;
+let default = class;;
+let foreign = Support.twice 21;;
+let folded = let ignored = 9 * 7 in if 2 + 3 = 5 then 6 * 7 else 1 / 0;;
+let skipped = (false && (1 / 0 = 0)) || (true || (1 / 0 = 0));;
+
+let rec unary n =
+  if n = 0 then 42 else unary (n - 1);;
+let unary_result = unary 100000;;
+let rec short n = n = 0 || short (n - 1);;
+let short_result = short 100000;;
+
+let rec swap n a b =
+  match n = 0 with
+  | true -> a - b
+  | false when n < 0 -> 0
+  | false -> let next = n - 1 in swap next b a;;
+let curried_result = swap 100001 0 42;;
+
+let rec keep n save =
+  if n = 0 then save ()
+  else
+    let captured = if n = 100000 then (fun () -> n) else save in
+    keep (n - 1) captured;;
+let captured_result = keep 100000 (fun () -> 0);;
+
+let order =
+  let _ = Support.mark 1 in
+  (let _ = Again.mark 2 in Support.combine) (Support.mark 3) (Again.mark 4);;
+let trace = Again.trace ();;
+let current_trace = Again.trace;;
+let rec patterned (Some n) digit =
+  if n = 0 then Again.mark digit else patterned None (Again.mark digit);;
+let fail_pattern () = patterned (Some 1) 5;;
+let fail = Support.fail;;
+let fail_bounds = Support.fail_bounds;;

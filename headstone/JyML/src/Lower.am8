@@ -3,7 +3,9 @@
   (import "Lexer.am8")
   (import "Storage.am8")
   (import "Infer.am8")
+  (import "Markup.am8")
   (export jy_lower jy_lower_aliases)
+  (extern int jy_origin ((int node)))
 
   ; A scope is one source declaration or an `and` group. Every lowered copy of
   ; a function gets fresh scopes for its local declarations. Instances belong
@@ -21,6 +23,7 @@
   (enum JylCapture (JYLC_NAME JYLC_NEXT JYLC_WIDTH))
   (enum JylSubst (JYLM_VAR JYLM_TYPE JYLM_NEXT JYLM_WIDTH))
   (enum JylSelf (JYLF_SCOPE JYLF_BINDING JYLF_SUBST JYLF_PARENT JYLF_WIDTH))
+  (enum JylMeta ((JYLM_STATIC_DESCRIPTION 23)))
   (enum JylRuntime
     (JYLR_PARSE_INT JYLR_PARSE_FLOAT JYLR_PARSE_CHAR JYLR_PARSE_BYTES JYLR_PARSE_STRING
      JYLR_CONCAT_STRING JYLR_FLOAT_OF_INT JYLR_INT_OF_FLOAT
@@ -35,7 +38,12 @@
      JYLD_STRING_EQUAL JYLD_CHAR_EQUAL JYLD_FLOAT_EQUAL JYLD_BYTES_EQUAL
      JYLD_MATCH_FAIL JYLD_REF JYLD_LIST_MAP JYLD_LIST_FOLD JYLD_LIST_LENGTH
      JYLD_LIST_REVERSE JYLD_ARRAY_LENGTH JYLD_ARRAY_GET JYLD_ARRAY_SET
-     JYLD_STRING_LENGTH JYLD_STRING_GET JYLD_STRING_CONCAT JYLD_STRING_SLICE))
+      JYLD_STRING_LENGTH JYLD_STRING_GET JYLD_STRING_CONCAT JYLD_STRING_SLICE
+      JYLD_DOM_TEXT JYLD_DOM_COMMENT JYLD_DOM_CHILDREN_EMPTY JYLD_DOM_CHILDREN_ADD
+      JYLD_DOM_ATTRS_EMPTY JYLD_DOM_ATTR_STRING JYLD_DOM_ATTR_BOOL JYLD_DOM_ATTR_VALUE
+      JYLD_DOM_ATTR_SPREAD JYLD_DOM_ELEMENT JYLD_DOM_FRAGMENT JYLD_DOM_CREATE
+      JYLD_DOM_IDENTITY JYLD_DOM_TEMPLATE JYLD_DOM_DOCUMENT JYLD_DOM_MOUNT
+      JYLD_DOM_REPLACE JYLD_DOM_REMOVE))
 
   (var int jyl_flags 0)
   (var int jyl_imports 0)
@@ -46,6 +54,7 @@
   (var int jyl_active_rhs 0)
   (var int jyl_import_cache 0)
   (var int jyl_temporary 0)
+  (var int jyl_static_bindings 0)
 
   (syntax (need-lower $value) (if (! $value) (return 0)))
   (syntax (get-lower $arena $id $field) (call jy_get $arena $id $field))
@@ -79,6 +88,11 @@
 
   (fn int jyl_form3 (((ptr (const char)) op) (int a) (int b) (int c))
     (return (call jy_push (call jyl_form2 op a b) c)))
+
+  (fn int jyl_loc ((int node) (int value))
+    (block
+      (need-lower value)
+      (return (call jyl_form2 "loc" (call jy_origin node) value))))
 
   (fn int jyl_var (((ptr (const char)) name))
     (return (call jyl_form1 "var" (call jy_json_string name))))
@@ -376,16 +390,28 @@
       (data-runtime JYLD_CHAR_EQUAL "char_equal" type (arrow type boolean))
       (data-runtime JYLD_FLOAT_EQUAL "float_equal" type (arrow type boolean))
       (data-runtime JYLD_BYTES_EQUAL "bytes_equal" type (arrow type boolean))
-      (data-runtime JYLD_MATCH_FAIL "match_fail" unit_type type)
-      (data-runtime JYLD_ARRAY_LENGTH "array_length" data integer)
-      (return 0)))
+       (data-runtime JYLD_MATCH_FAIL "match_fail" unit_type type)
+       (data-runtime JYLD_ARRAY_LENGTH "array_length" data integer)
+       (data-runtime JYLD_DOM_TEXT "dom_text" text data)
+       (data-runtime JYLD_DOM_COMMENT "dom_comment" text data)
+       (data-runtime JYLD_DOM_CHILDREN_EMPTY "dom_children_empty" unit_type data)
+       (data-runtime JYLD_DOM_CHILDREN_ADD "dom_children_add" data (arrow type data))
+       (data-runtime JYLD_DOM_ATTRS_EMPTY "dom_attrs_empty" unit_type data)
+       (data-runtime JYLD_DOM_ATTR_STRING "dom_attr_string" data (arrow text (arrow text data)))
+       (data-runtime JYLD_DOM_ATTR_BOOL "dom_attr_bool" data (arrow text (arrow boolean data)))
+       (data-runtime JYLD_DOM_ATTR_VALUE "dom_attr_value" data (arrow text (arrow type data)))
+       (data-runtime JYLD_DOM_ATTR_SPREAD "dom_attr_spread" data (arrow data data))
+       (data-runtime JYLD_DOM_ELEMENT "dom_element" text (arrow data (arrow data data)))
+       (data-runtime JYLD_DOM_FRAGMENT "dom_fragment" data data)
+       (data-runtime JYLD_DOM_CREATE "dom_create" data data)
+       (return 0)))
 
   (syntax (runtime1 $id $type $node $a)
-    (call jyl_form2 "apply" (call jyl_data_runtime $id $type $node) $a))
+    (call jyl_loc $node (call jyl_form2 "apply" (call jyl_data_runtime $id $type $node) $a)))
   (syntax (runtime2 $id $type $node $a $b)
-    (call jyl_form2 "apply" (runtime1 $id $type $node $a) $b))
+    (call jyl_loc $node (call jyl_form2 "apply" (runtime1 $id $type $node $a) $b)))
   (syntax (runtime3 $id $type $node $a $b $c)
-    (call jyl_form2 "apply" (runtime2 $id $type $node $a $b) $c))
+    (call jyl_loc $node (call jyl_form2 "apply" (runtime2 $id $type $node $a $b) $c)))
 
   (fn int jyl_node_type ((int node) (int subst))
     (return (call jyl_type (call jy_type_of (call jyl_unwrap node)) subst node 0)))
@@ -432,13 +458,13 @@
       (let int param (call jy_json_string param_name))
       (let int arg_json (call jyl_type_json arg node 0))
       (need-lower arg_json)
-      (if (! recursive) (return (call jyl_form3 "lambda" param arg_json body)))
+      (if (! recursive) (return (call jyl_loc pattern (call jyl_form3 "lambda" param arg_json body))))
       (let int result_json (call jyl_type_json result node 0))
       (need-lower result_json)
       (let int form (call jyl_form3 "rec" (call jy_json_string (call jyl_self_name recursive))
                           result_json param))
       (expr (call jy_push form arg_json))
-      (return (call jy_push form body))))
+      (return (call jyl_loc node (call jy_push form body)))))
 
   (fn int jyl_rhs_body ((int node) (int scope) (int binding) (int subst) (int active))
     (block
@@ -560,11 +586,13 @@
 
   (syntax (builtin-ref $name $id) (if (call jy_same spelling $name) (return (call jyl_runtime $id))))
   (syntax (typed-builtin $name $id)
+    (typed-builtin-as $name $id $name))
+  (syntax (typed-builtin-as $name $id $export)
     (if (call jy_same spelling $name)
       (block
         (let int type (call jyl_node_type node subst))
         (need-lower type)
-        (return (call jyl_foreign $id 0 "jyml:core" $name type node)))))
+        (return (call jyl_foreign $id 0 "jyml:core" $export type node)))))
 
   (fn int jyl_name ((int node) (int scope) (int subst) (int self))
     (block
@@ -589,8 +617,19 @@
           (typed-builtin "array_set" JYLD_ARRAY_SET)
           (typed-builtin "string_length" JYLD_STRING_LENGTH)
           (typed-builtin "string_get" JYLD_STRING_GET)
-          (typed-builtin "string_concat" JYLD_STRING_CONCAT)
-          (typed-builtin "string_slice" JYLD_STRING_SLICE)
+           (typed-builtin "string_concat" JYLD_STRING_CONCAT)
+           (typed-builtin "string_slice" JYLD_STRING_SLICE)
+           (typed-builtin-as "#node_of_element" JYLD_DOM_IDENTITY "dom_identity")
+           (typed-builtin-as "#node_of_fragment" JYLD_DOM_IDENTITY "dom_identity")
+           (typed-builtin-as "#node_template" JYLD_DOM_TEMPLATE "dom_template_node")
+           (typed-builtin-as "#dom_create" JYLD_DOM_CREATE "dom_create")
+           (typed-builtin-as "#dom_create_element" JYLD_DOM_CREATE "dom_create")
+           (typed-builtin-as "#dom_of_handle" JYLD_DOM_IDENTITY "dom_identity")
+           (typed-builtin-as "#dom_document" JYLD_DOM_DOCUMENT "dom_document")
+           (typed-builtin-as "#dom_instantiate" JYLD_DOM_CREATE "dom_create")
+           (typed-builtin-as "#dom_mount" JYLD_DOM_MOUNT "dom_mount")
+           (typed-builtin-as "#dom_replace" JYLD_DOM_REPLACE "dom_replace")
+           (typed-builtin-as "#dom_remove" JYLD_DOM_REMOVE "dom_remove")
            (return (call jyl_error node "unknown runtime binding"))))
       (while scope
         (block
@@ -971,27 +1010,20 @@
       (let int captures (call jyl_var name))
       (let int test (call jyl_pattern pattern value captures subst))
       (need-lower test)
-      (let int guarded (== (call jy_count node) 3))
-      (let int fallthrough next)
-      (let (ptr (const char)) fallback (string ""))
-      (if guarded
+      (if (== (call jy_count node) 3)
         (block
-          ; Both a failed pattern and a false guard continue at the next case.
-          ; Sharing it as a thunk keeps the serialized decision tree linear.
-          (set fallback (call jyl_temp))
-          (set fallthrough (call jyl_form2 "apply" (call jyl_var fallback) (call jyl_unit)))
           (let int guard (call jyl_expr (call jy_at (call jy_at node 1) 0) scope subst self))
           (need-lower guard)
-          (set body (call jyl_form3 "if" guard body fallthrough))))
+          ; The guard and body read the same private captures. Combining the
+          ; tests keeps a single fallthrough without hiding it in a closure.
+          (set guard (call jyl_capture_bindings pattern captures guard subst))
+          (need-lower guard)
+          (set test (call jyl_form3 "if" test guard (call jyl_bool 0)))))
       (set body (call jyl_capture_bindings pattern captures body subst))
       (need-lower body)
-      (set body (call jyl_form3 "let" (call jy_json_string name)
+      (return (call jyl_form3 "let" (call jy_json_string name)
                     (runtime1 JYLD_RECORD_EMPTY 0 pattern (call jyl_unit))
-                    (call jyl_form3 "if" test body fallthrough)))
-      (if guarded
-        (set body (call jyl_form3 "let" (call jy_json_string fallback)
-                        (call jyl_form3 "lambda" (json-text "JyDiscard") (json-text "unit") next) body)))
-      (return body)))
+                    (call jyl_form3 "if" test body next)))))
 
   (fn int jyl_match ((int node) (int scope) (int subst) (int self))
     (block
@@ -1055,6 +1087,123 @@
     (block
       (need-lower (call jyl_work_unit node))
       (set node (call jyl_unwrap node))
+      (return (call jyl_loc node (call jyl_expr_body node scope subst self)))))
+
+  (fn int jyl_markup_attr ((int node) (int attrs) (int scope) (int subst) (int self))
+    (block
+      (let int value (call jy_at node 0))
+      (if (call jyl_kind node "markup_spread")
+        (block
+          (let int spread (call jyl_expr (call jy_at value 0) scope subst self))
+          (need-lower spread)
+          (return (runtime2 JYLD_DOM_ATTR_SPREAD 0 node attrs spread))))
+      (let int name (call jyl_string (call jy_text node)))
+      (if (! value)
+        (return (runtime3 JYLD_DOM_ATTR_BOOL 0 node attrs name (call jyl_bool 1))))
+      (if (call jyl_kind value "markup_text")
+        (return (runtime3 JYLD_DOM_ATTR_STRING 0 node attrs name (call jyl_string (call jy_text value)))))
+      (let int hole (call jy_at value 0))
+      (let int type (call jyl_node_type hole subst))
+      (need-lower type)
+      (let int item (call jyl_expr hole scope subst self))
+      (need-lower item)
+      (return (runtime3 JYLD_DOM_ATTR_VALUE type hole attrs name item))))
+
+  (fn int jyl_markup_children ((int node) (int at) (int end) (int scope) (int subst) (int self))
+    (block
+      ; Fold large sibling ranges in balanced groups to bound functional IR depth.
+      (if (> (- end at) 16)
+        (block
+          (let int middle (+ at (/ (- end at) 2)))
+          (let int left (call jyl_markup_children node at middle scope subst self))
+          (need-lower left)
+          (let int right (call jyl_markup_children node middle end scope subst self))
+          (need-lower right)
+          (return (runtime2 JYLD_DOM_CHILDREN_ADD (call jyl_primitive JYT_DATA) node
+            left (runtime1 JYLD_DOM_FRAGMENT 0 node right)))))
+      (let int children (runtime1 JYLD_DOM_CHILDREN_EMPTY 0 node (call jyl_unit)))
+      (while (< at end)
+        (block
+          (let int item (call jy_at node at))
+          (let int value 0)
+          (let int type (call jyl_primitive JYT_DATA))
+          (if (call jyl_kind item "hole")
+            (block
+              (set item (call jy_at item 0))
+              (set type (call jyl_node_type item subst))
+              (need-lower type)
+              (set value (call jyl_expr item scope subst self)))
+            (set value (call jyl_markup_node item scope subst self)))
+          (need-lower value)
+          (set children (runtime2 JYLD_DOM_CHILDREN_ADD type item children value))
+          (set at (+ at 1))))
+      (return children)))
+
+  (fn int jyl_markup_node ((int node) (int scope) (int subst) (int self))
+    (block
+      (need-lower (call jyl_work_unit node))
+      (let int text (call jyl_string (call jy_text node)))
+      (if (call jyl_kind node "markup_text") (return (runtime1 JYLD_DOM_TEXT 0 node text)))
+      (if (call jyl_kind node "markup_comment") (return (runtime1 JYLD_DOM_COMMENT 0 node text)))
+      (let int at 0)
+      (let int attrs (runtime1 JYLD_DOM_ATTRS_EMPTY 0 node (call jyl_unit)))
+      (let int item (call jy_at node at))
+      (while (|| (call jyl_kind item "markup_attr") (call jyl_kind item "markup_spread"))
+        (block
+          (set attrs (call jyl_markup_attr item attrs scope subst self))
+          (need-lower attrs)
+          (set at (+ at 1))
+          (set item (call jy_at node at))))
+      (let int children (call jyl_markup_children node at (call jy_count node) scope subst self))
+      (need-lower children)
+      (return (runtime3 JYLD_DOM_ELEMENT 0 node text attrs children))))
+
+  (fn int jyl_static_markup ((int node) ((ptr (const char)) parent))
+    (block
+      (if (call jyl_kind node "hole") (return 0))
+      ; URL parsing can trap at runtime. Keep those constructors at the
+      ; expression site even if their input is source text.
+      (if (&& (call jyl_kind node "markup_attr")
+              (== (call jym_attribute parent (call jy_text node)) 3))
+        (return 0))
+      (if (call jyl_kind node "markup_element") (set parent (call jy_text node)))
+      (let int at 0)
+      (while (< at (call jy_count node))
+        (block
+          (need-lower (call jyl_static_markup (call jy_at node at) parent))
+          (set at (+ at 1))))
+      (return 1)))
+
+  (fn int jyl_markup_description ((int node) (int scope) (int subst) (int self))
+    (block
+      (let int root (call jy_at node 0))
+      (if (&& (== (call jy_count node) 1) (! (call jyl_kind root "hole")))
+        (return (call jyl_markup_node root scope subst self)))
+      (let int children (call jyl_markup_children node 0 (call jy_count node) scope subst self))
+      (need-lower children)
+      (return (runtime1 JYLD_DOM_FRAGMENT 0 node children))))
+
+  (fn int jyl_markup_literal ((int node) (int scope) (int subst) (int self))
+    (block
+      (let int description 0)
+      (if (call jyl_static_markup node (string ""))
+        (block
+          (let (ptr (const char)) name (call jy_label "JyDescription" node))
+          (if (!= (call jy_meta node JYLM_STATIC_DESCRIPTION) jyl_static_bindings)
+            (block
+              (set description (call jyl_markup_description node scope subst self))
+              (need-lower description)
+              (expr (call jy_push jyl_static_bindings (call jyl_pair (call jy_json_string name) description)))
+              (expr (call jy_set_meta node JYLM_STATIC_DESCRIPTION jyl_static_bindings))))
+          (set description (call jyl_var name)))
+        (set description (call jyl_markup_description node scope subst self)))
+      (need-lower description)
+      (if (call jyl_kind node "dom")
+        (return (runtime1 JYLD_DOM_CREATE 0 node description)))
+      (return description)))
+
+  (fn int jyl_expr_body ((int node) (int scope) (int subst) (int self))
+    (block
       (let (ptr (const char)) kind (call jy_kind node))
       (if (call jy_same kind "unit") (return (call jyl_unit)))
       (if (call jy_same kind "bool") (return (call jyl_bool (call jy_same (call jy_text node) "true"))))
@@ -1066,7 +1215,9 @@
       (if (call jy_same kind "float") (return (call jyl_literal node JYLR_PARSE_FLOAT)))
       (if (call jy_same kind "char") (return (call jyl_literal node JYLR_PARSE_CHAR)))
       (if (call jy_same kind "bytes") (return (call jyl_literal node JYLR_PARSE_BYTES)))
-      (if (call jy_same kind "string") (return (call jyl_literal node JYLR_PARSE_STRING)))
+       (if (call jy_same kind "string") (return (call jyl_literal node JYLR_PARSE_STRING)))
+       (if (|| (call jy_same kind "html") (call jy_same kind "dom"))
+         (return (call jyl_markup_literal node scope subst self)))
       (let int ctor (call jy_ctor_of node))
       (if ctor (return (call jyl_constructor node ctor subst)))
       (if (|| (call jy_same kind "name") (call jy_same kind "qualified"))
@@ -1162,6 +1313,7 @@
       (set jyl_active_rhs 0)
       (set jyl_import_cache 0)
       (set jyl_temporary 0)
+      (set jyl_static_bindings (call jy_array))
       (let int first 0)
       (let int latest 0)
       (let int at 0)
@@ -1176,7 +1328,7 @@
                (set latest scope)))
           (set at (+ at 1))))
       (let int unit (call jy_object))
-      (let int bindings (call jy_array))
+       (let int bindings jyl_static_bindings)
       (let int exports (call jy_array))
       (expr (call jyl_emit_top first bindings exports))
       (expr (call jy_put unit "source_semantics" (json-text "functional-v1")))

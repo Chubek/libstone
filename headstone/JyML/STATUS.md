@@ -58,8 +58,8 @@ inner grammars and runtime semantics are later-stage work.
 
 No known Gate 2 failures. Large mutually recursive groups can exceed the
 specialization work budget because peers expand into nested recursive closures.
-Primitive runtime imports use absolute file URLs into the checkout;
-relocatable output is Stage 4 work.
+Stage 2 used absolute runtime imports; Stage 4 replaces them with an embedded
+runtime.
 
 ## Stage 3 — Data, effects and modules: Gate passed
 
@@ -91,3 +91,63 @@ No known Gate 3 failures. Abstract signature types require a nominal
 variant implementation; structural aliases can be declared with manifest
 equations. Coverage diagnostics report missing constructors where possible
 and identify redundant cases; they do not generate complete nested witnesses.
+
+## Stage 4 — ECMAScript backend and runtime: Gate passed
+
+- `src/Normalize.am8`, `src/Compiler.am8`, `src/host.cpp`: normalize lowered
+  functional IR and optionally fold constants and remove dead pure bindings
+  with `-O2`.
+- `src/Lower.am8`, `src/host.cpp`, `cornerstone/Amalgam8/SDK`: preserve source
+  spans, emit a checked JavaScript AST and inline source map, and lower direct
+  self-tail calls to loops. Guarded matches keep subsequent cases in tail
+  position.
+- `scripts/jymlc.py`, `src/Infer.am8`, `src/Linker.am8`: add `--emit-anf` and
+  `--emit-js-ast`, embed the core runtime, rebase local foreign imports, and
+  reject conflicting declarations of a foreign export.
+- `tests/backend/`, `tests/check_backend.py`, `Makefile`, `README.md`,
+  `docs/language.md`: add and document the cumulative Node and Firefox gate.
+
+| Command or run | Result |
+|---|---|
+| `make check-3` and `make clean && make -j2 check` before changes | Last recorded gate and clean build passed. |
+| `make clean && make -j2 check CXXFLAGS='-Wall -Wextra -Wpedantic'` | Warning-free build; Gates 1–4 passed. |
+| Gate 4 with Node and headless Firefox | Ran relocated multi-file modules in both optimization modes, with no JyML sources present at runtime. Checked 100,000-step self recursion, closure captures, reserved export names, single initialization, argument effects, and equivalent traps. |
+| Gate 4 inspection, replay, and diagnostics | Repeated output was deterministic, AMIR replay matched the JavaScript byte for byte, and Node mapped a division trap to `support.jyml:7:30`. Incompatible primitive and aggregate foreign signatures were rejected without replacing the existing output. |
+| `python3 -m unittest discover -s tests` in `cornerstone/Amalgam8/SDK` | All 43 tests passed. |
+| Stage 2 and 3 execution and diagnostic fixtures with `-O2` | Both suites passed, including SDK replay and the wide literal regression. |
+| Invoke `build/jymlc -O2` from `/tmp/opencode` | Checking, ANF, JavaScript AST, AMIR, and JavaScript emission passed. Node verified the resulting module and located the trap at the same source column. |
+
+Direct saturated self-tail calls are stack-safe when the curried prefix only
+binds parameters. Calls with checks between arguments and calls to recursive
+peers use the JavaScript stack. Local foreign JavaScript files must accompany
+the generated module in the same relative layout.
+
+## Stage 5 — Node literals and DOM construction: Gate passed
+
+- `src/Markup.am8`, `src/Parser.am8`, `src/Storage.am8`, `src/host.cpp`,
+  `scripts/generate_entities.py`: parse located markup trees and decode the
+  generated HTML5 named-entity catalog and numeric references. CSS and XPath
+  remain in their existing raw lexer modes.
+- `src/Infer.am8`, `src/Linker.am8`, `src/Lower.am8`: add markup and live DOM
+  types, check interpolation and known nesting, and lower descriptions through
+  checked imports. Static, nontrapping descriptions use module-level bindings.
+- `runtime/core.mjs`: create fresh native trees from immutable descriptions,
+  validate dynamic attributes and nesting, and mount, replace, and remove
+  instances with any number of roots.
+- `tests/dom/`, `tests/check_dom.py`, `tests/browser.py`, `Makefile`,
+  `README.md`, and `docs/`: add the cumulative DOM gate, updated AST snapshot,
+  and usage documentation.
+
+| Command or run | Result |
+|---|---|
+| `make check-4` and `make clean && make -j2 check` before changes | Last recorded gate and clean build passed. |
+| `make clean && make -j2 check CXXFLAGS='-Wall -Wextra -Wpedantic'` | Warning-free build; Gates 1–5 passed from clean sources. |
+| `make -j2 check-5` | Gates 1–5 passed. Firefox checked fresh trees, text and entity decoding, list/option/template fragments, spreads, effect order, and mount/replace/remove. Node verified module evaluation without a document. Both optimization modes replayed byte-for-byte through the SDK. |
+| Gate 5 diagnostics | Rejected mismatches, bad nesting (including tag-typed holes), unsafe attributes and URLs, unknown entities, bad child types, and unsafe spreads with original locations. |
+| Entity and width checks | All 2,125 semicolon-terminated HTML5 names decoded to the standard-library reference values. A description with 600 interpolated siblings compiled with `-O2` and ran in order. |
+| Invoke `build/jymlc` from `/tmp/opencode` | Checking, inference, optimized AMIR, and optimized JavaScript emission passed. Node loaded the result and verified immutability and effect order. |
+| `python3 -m unittest discover -s tests` in `cornerstone/Amalgam8/SDK` | All 43 tests passed. |
+
+Markup supports a checked subset of HTML. The parser does not perform browser
+error recovery. Ordinary interpolation inserts typed text and descriptions,
+and does not accept raw markup or scriptable attribute contexts.

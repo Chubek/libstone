@@ -5,12 +5,19 @@
     jy_array jy_push jy_object jy_put jy_json_string jy_json_bool
     jy_clone jy_import_source jy_path_stem jy_string_buffer jy_append_byte
     jy_append_scalar jy_buffer_text jy_module_public
-    jy_set_external jy_external_module jy_external_symbol)
+    jy_set_external jy_external_module jy_external_symbol
+    jy_node jy_child jy_finish jy_source_byte jy_node_end jy_text_node)
 
   (extern (ptr (const char)) jy_kind ((int node)))
   (extern (ptr (const char)) jy_text ((int node)))
   (extern (ptr (const char)) jy_source_text ((int node)))
   (extern int jy_node_start ((int node)))
+  (extern int jy_node_end ((int node)))
+  (extern int jy_source_byte ((int at)))
+  (extern int jy_node (((ptr (const char)) kind) (int start) (int end) (int token)))
+  (extern int jy_text_node (((ptr (const char)) kind) (int start) (int end) ((ptr (const char)) text)))
+  (extern int jy_child ((int parent) (int child)))
+  (extern int jy_finish ((int node) (int end)))
   (extern int jy_count ((int node)))
   (extern int jy_at ((int node) (int childIndex)))
   (extern int jy_same (((ptr (const char)) left) ((ptr (const char)) right)))

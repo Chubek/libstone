@@ -1,0 +1,31 @@
+let entry (name : string) = html {<strong>${name}</strong>};;
+
+let description = html {<section class="${"report"}" aria-label="A &quot;label&quot;" ...${{id = "report"; title = "quoted \">"; hidden = false}}>
+  <!--preserved ${as text}-->
+  <p>Hi &amp; caf&eacute; &#x1F642; &NotEqualTilde; \{ok\} ${"<b>literal</b>"}!</p>
+  <div>${[entry "one"; entry "two"]}${Some [entry "three"]}${(None : string option)} ${42}${2.5}<br></div>
+  <input type="checkbox" readonly disabled="${true}" checked="${false}" tabindex="${Some 3}">
+  <a href="${"/help?q=one&x=two"}" title="${(None : string option)}">link</a>
+</section>};;
+
+let fragments = html { left <span>middle</span><!--note--><em>last</em> right };;
+let typed_create () : tag_section Handle = DOM.create_element (description : tag_section Element);;
+let create () = DOM.of_handle (typed_create ());;
+let template = Node.template (Node.of_fragment fragments);;
+let create_fragments () = DOM.instantiate template;;
+let nested_template () = DOM.of_handle (dom {<aside>${template}</aside>});;
+let literal () = DOM.of_handle (dom {<em>live</em>});;
+let button () = DOM.of_handle (dom {<button>button</button>});;
+let mount target instance = DOM.mount target instance;;
+let replace current next = DOM.replace current next;;
+let remove instance = DOM.remove instance;;
+let mount_body () =
+  let child = DOM.of_handle (dom {<span id="from-jyml">body child</span>}) in
+  DOM.mount (DOM.document ()) child; child;;
+let with_url (url : string) = DOM.create_element (html {<a href="${url}">link</a>});;
+
+let trace = ref 0;;
+let mark digit value = trace := !trace * 10 + digit; value;;
+let effects = html {<div title="${mark 1 "first"}" ...${mark 2 {id = "ordered"}}>${mark 3 "one"}${mark 4 (Some "two")}</div>};;
+let create_effects () = DOM.create (Node.of_element effects);;
+let effect_order () = !trace;;

@@ -17,13 +17,15 @@
     {"kind":"lambda","span":[101,165,3,14,3,77]}
       {"kind":"name","span":[105,109,3,18,3,22],"text":"item"}
       {"kind":"html","span":[113,165,3,26,3,77]}
-        {"kind":"embed_text","span":[119,125,3,32,3,38],"text":" <p>\\{"}
-        {"kind":"hole","span":[125,132,3,38,3,45]}
-          {"kind":"name","span":[127,131,3,40,3,44],"text":"item"}
-        {"kind":"hole","span":[132,157,3,45,3,69]}
-          {"kind":"css","span":[134,156,3,47,3,68]}
-            {"kind":"embed_text","span":[139,155,3,52,3,67],"text":" .note > #café "}
-        {"kind":"embed_text","span":[157,164,3,69,3,76],"text":"</p>\\} "}
+        {"kind":"markup_text","span":[119,120,3,32,3,33],"text":" "}
+        {"kind":"markup_element","span":[120,161,3,33,3,73],"text":"p"}
+          {"kind":"markup_text","span":[123,125,3,36,3,38],"text":"{"}
+          {"kind":"hole","span":[125,132,3,38,3,45]}
+            {"kind":"name","span":[127,131,3,40,3,44],"text":"item"}
+          {"kind":"hole","span":[132,157,3,45,3,69]}
+            {"kind":"css","span":[134,156,3,47,3,68]}
+              {"kind":"embed_text","span":[139,155,3,52,3,67],"text":" .note > #café "}
+        {"kind":"markup_text","span":[161,164,3,73,3,76],"text":"} "}
   {"kind":"let","span":[168,196,4,1,4,29]}
     {"kind":"name","span":[172,177,4,5,4,10],"text":"group"}
     {"kind":"binary","span":[180,196,4,13,4,29],"text":"::"}

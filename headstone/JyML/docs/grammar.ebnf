@@ -79,6 +79,21 @@ literal         = integer | float | string | character | bytes | "true" | "false
 embedded        = ( "html" | "dom" | "css" | "xpath" ), "{",
                   { embedded-text | "${", expression, "}" }, "}" ;
 
+(* The html/dom bodies refine the embedded parts after the lexer delimits
+   the literal. Names are case-insensitive ASCII; closing tags must match.
+   The supported tags, void tags, and attribute contexts are semantic checks. *)
+markup          = { markup-text | comment | markup-element | hole } ;
+markup-element  = "<", tag-name, { markup-space, markup-attribute }, [ markup-space ],
+                  ( ">", markup, "</", tag-name, [ markup-space ], ">" | ">" | "/>" ) ;
+markup-attribute = attribute-name, [ [ markup-space ], "=", [ markup-space ], attribute-value ]
+                 | [ "..." ], hole ;
+attribute-value = quoted-text | unquoted-text | hole | '"', hole, '"' | "'", hole, "'" ;
+tag-name        = ascii-letter, { ascii-letter | digit | "_" | "-" } ;
+attribute-name  = tag-name ;
+markup-space    = ? one or more ASCII spaces, tabs, LF, CR, or FF ? ;
+hole            = "${", expression, "}" ;
+comment         = "<!--", comment-text, "-->" ;
+
 (* Lexical productions. These operate on adjacent characters; the lexer
    handles whitespace and comments outside literal tokens. *)
 integer         = decimal | ("0x" | "0X"), hex-digits

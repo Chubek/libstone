@@ -1,0 +1,381 @@
+; Normalize the specialized functional unit, before validation and JS emission.
+(library JyMLNormalize
+  (import "Storage.am8")
+  (export jy_normalize)
+
+  (extern int jy_json_at ((int array) (int offset)))
+  (extern int jy_json_count ((int array)))
+  (extern (ptr (const char)) jy_json_text ((int value)))
+  (extern int jy_json_truth ((int value)))
+  (extern int jy_json_member ((int object) ((ptr (const char)) name)))
+
+  (enum JynArena ((JYN_BINDING 30) JYN_REGION))
+  (enum JynBinding (JYN_NAME JYN_ORIGINAL JYN_OUTER JYN_LITERAL JYN_VALUE
+                    JYN_USED JYN_IMPORTED JYN_PREVIOUS JYN_WIDTH))
+  (enum JynRegion (JYN_LAST JYN_REGION_WIDTH))
+  (var int jyn_serial 0)
+  (var int jyn_optimize 0)
+
+  (syntax (item $array $at) (call jy_json_at $array $at))
+  (syntax (text $value) (call jy_json_text $value))
+  (syntax (read-bind $binding $field) (call jy_get JYN_BINDING $binding $field))
+  (syntax (write-bind $binding $field $value) (expr (call jy_set JYN_BINDING $binding $field $value)))
+  (syntax (form $operator) (call jy_push (call jy_array) (call jy_json_string $operator)))
+  (syntax (push-form $form $value) (call jy_push $form $value))
+
+  (fn int jyn_form2 (((ptr (const char)) op) (int a) (int b))
+    (return (push-form (push-form (form op) a) b)))
+
+  (fn int jyn_form3 (((ptr (const char)) op) (int a) (int b) (int c))
+    (return (push-form (call jyn_form2 op a b) c)))
+
+  (fn int jyn_is ((int value) ((ptr (const char)) form_name))
+    (return (call jy_same (text (item value 0)) form_name)))
+
+  (fn int jyn_loc ((int range) (int value))
+    (block
+      (if range (return (call jyn_form2 "loc" range value)))
+      (return value)))
+
+  (fn int jyn_unwrap ((int value))
+    (block
+      (while (call jyn_is value "loc") (set value (item value 2)))
+      (return value)))
+
+  (fn int jyn_range ((int value))
+    (block
+      (let int range 0)
+      (while (call jyn_is value "loc")
+        (block
+          (set range (item value 1))
+          (set value (item value 2))))
+      (return range)))
+
+  (fn int jyn_literal ((int value))
+    (return (|| (call jyn_is value "int") (|| (call jyn_is value "bool")
+              (|| (call jyn_is value "string") (call jyn_is value "unit"))))))
+
+  (fn int jyn_bool ((int value))
+    (return (push-form (form "bool") (call jy_json_bool value))))
+
+  (fn int jyn_find ((int scope) (int name))
+    (block
+      (while scope
+        (block
+          (if (call jy_same (text (read-bind scope JYN_ORIGINAL)) (text name))
+            (return scope))
+          (set scope (read-bind scope JYN_OUTER))))
+      (return 0)))
+
+  (fn int jyn_parameter ((int scope) (int name))
+    (block
+      (let int binding (call jy_alloc JYN_BINDING JYN_WIDTH))
+      (write-bind binding JYN_ORIGINAL name)
+      (write-bind binding JYN_NAME name)
+      (write-bind binding JYN_OUTER scope)
+      (return binding)))
+
+  (fn int jyn_reference ((int value) (int scope))
+    (block
+      (let int binding (call jyn_find scope (item value 1)))
+      (if (! binding) (return value))
+      (let int literal (read-bind binding JYN_LITERAL))
+      (if literal (return literal))
+      (write-bind binding JYN_USED 1)
+      (return (push-form (form "var") (read-bind binding JYN_NAME)))))
+
+  (fn int jyn_imported ((int value) (int scope))
+    (return (&& (call jyn_is value "var")
+              (read-bind (call jyn_find scope (item value 1)) JYN_IMPORTED))))
+
+  ; A read of an imported live binding can fail (TDZ) or change across calls.
+  ; Snapshot imports where an operand would otherwise be evaluated later.
+  (fn int jyn_stable_atom ((int value) (int scope))
+    (return (|| (call jyn_literal value)
+              (&& (call jyn_is value "var") (! (call jyn_imported value scope))))))
+
+  (fn int jyn_bind ((int region) (int value))
+    (block
+      (let int binding (call jy_alloc JYN_BINDING JYN_WIDTH))
+      (set jyn_serial (+ jyn_serial 1))
+      (write-bind binding JYN_NAME (call jy_json_string (call jy_label "JyAnf" jyn_serial)))
+      (write-bind binding JYN_VALUE value)
+      (write-bind binding JYN_PREVIOUS (call jy_get JYN_REGION region JYN_LAST))
+      (expr (call jy_set JYN_REGION region JYN_LAST binding))
+      (return binding)))
+
+  (fn int jyn_atom ((int value) (int scope) (int region))
+    (block
+      (let int result (call jyn_expr value scope region 0))
+      (if (call jyn_stable_atom (call jyn_unwrap result) scope) (return result))
+      (let int binding (call jyn_bind region result))
+      (write-bind binding JYN_USED 1)
+      (return (push-form (form "var") (read-bind binding JYN_NAME)))))
+
+  ; Limit folding to a bounded subset of BigInt. Eighteen decimal input
+  ; digits leave headroom for exact addition and subtraction in int64_t.
+  ; An unrepresentable result stays a runtime BigInt.
+  (fn int jyn_small_integer (((ptr (const char)) digits) ((ptr int64_t) value))
+    (block
+      (let int sign 1)
+      (if (== (index digits 0) 45)
+        (block
+          (set sign -1)
+          (set digits (+ digits 1))))
+      (let int at 0)
+      (let int64_t magnitude 0)
+      (while (index digits at)
+        (block
+          (if (== at 18) (return 0))
+          (set magnitude (+ (* magnitude 10) (- (index digits at) 48)))
+          (set at (+ at 1))))
+      (set (* value) (* sign magnitude))
+      (return 1)))
+
+  (fn int jyn_integer ((int64_t value))
+    (block
+      (let int buffer (call jy_string_buffer))
+      (if (< value 0)
+        (block
+          (expr (call jy_append_byte buffer 45))
+          (set value (- value))))
+      (let int64_t place 1)
+      (while (>= (/ value place) 10) (set place (* place 10)))
+      (while place
+        (block
+          (expr (call jy_append_byte buffer (+ 48 (/ value place))))
+          (set value (% value place))
+          (set place (/ place 10))))
+      (return (push-form (form "int") (call jy_json_string (call jy_buffer_text buffer))))))
+
+  (fn int jyn_product ((int64_t left) (int64_t right))
+    (block
+      (if (|| (! left) (! right)) (return (call jyn_integer 0)))
+      (let int64_t abs_left left)
+      (let int64_t abs_right right)
+      (if (< left 0) (set abs_left (- left)))
+      (if (< right 0) (set abs_right (- right)))
+      (if (> abs_left (/ 9223372036854775807 abs_right)) (return 0))
+      (return (call jyn_integer (* left right)))))
+
+  (fn int jyn_fold ((int operator_json) (int lhs) (int rhs))
+    (block
+      (set lhs (call jyn_unwrap lhs))
+      (set rhs (call jyn_unwrap rhs))
+      (if (! (&& (call jyn_is lhs "int") (call jyn_is rhs "int"))) (return 0))
+      (let (ptr (const char)) op (text operator_json))
+      (let int64_t left 0)
+      (let int64_t right 0)
+      (if (! (&& (call jyn_small_integer (text (item lhs 1)) (& left))
+                (call jyn_small_integer (text (item rhs 1)) (& right))))
+        (return 0))
+      (if (call jy_same op "+") (return (call jyn_integer (+ left right))))
+      (if (call jy_same op "-") (return (call jyn_integer (- left right))))
+      (if (call jy_same op "*") (return (call jyn_product left right)))
+      (if (&& right (call jy_same op "/")) (return (call jyn_integer (/ left right))))
+      (if (&& right (call jy_same op "%")) (return (call jyn_integer (% left right))))
+      (if (call jy_same op "===") (return (call jyn_bool (== left right))))
+      (if (call jy_same op "<") (return (call jyn_bool (< left right))))
+      (if (call jy_same op "<=") (return (call jyn_bool (<= left right))))
+      (if (call jy_same op ">") (return (call jyn_bool (> left right))))
+      (if (call jy_same op ">=") (return (call jyn_bool (>= left right))))
+      (return 0)))
+
+  (fn int jyn_branch ((int test) (int yes) (int no) (int scope) (int region) (int tail_self) (int range))
+    (block
+      (let int condition (call jyn_atom test scope region))
+      (let int bare (call jyn_unwrap condition))
+      (if (&& jyn_optimize (call jyn_is bare "bool"))
+        (block
+          (if (call jy_json_truth (item bare 1)) (return (call jyn_expr yes scope region tail_self)))
+          (return (call jyn_expr no scope region tail_self))))
+      (let int then_value (call jyn_region yes scope tail_self))
+      (let int else_value (call jyn_region no scope tail_self))
+      (return (call jyn_loc range (call jyn_form3 "if" condition then_value else_value)))))
+
+  (fn int jyn_binary ((int value) (int scope) (int region) (int tail_self) (int range))
+    (block
+      (let int op (item value 1))
+      (let int left (item value 2))
+      (let int right (item value 3))
+      (if (call jy_same (text op) "&&")
+        (return (call jyn_branch left right (call jyn_bool 0) scope region tail_self range)))
+      (if (call jy_same (text op) "||")
+        (return (call jyn_branch left (call jyn_bool 1) right scope region tail_self range)))
+      (set left (call jyn_atom left scope region))
+      (set right (call jyn_atom right scope region))
+      (if jyn_optimize
+        (block
+          (let int folded (call jyn_fold op left right))
+          (if folded (return (call jyn_loc range folded)))))
+      (return (call jyn_loc range (call jyn_form3 "binary" op left right)))))
+
+  (fn int jyn_self_call ((int value) (int scope) (int tail_self))
+    (block
+      (if (! tail_self) (return 0))
+      (set value (call jyn_unwrap value))
+      (while (call jyn_is value "apply") (set value (call jyn_unwrap (item value 1))))
+      (return (&& (call jyn_is value "var")
+                (== (call jyn_find scope (item value 1)) tail_self)))))
+
+  ; Keep the self application spine visible to tail-call lowering. Arguments
+  ; after the first have a local region, so their bindings cannot run before
+  ; the preceding partial application.
+  (fn int jyn_tail_application ((int value) (int scope) (int region))
+    (block
+      (let int bare (call jyn_unwrap value))
+      (let int range (call jyn_range value))
+      (if (! (call jyn_is bare "apply"))
+        (return (call jyn_loc range (call jyn_reference bare scope))))
+      (let int callee (call jyn_tail_application (item bare 1) scope region))
+      (let int argument 0)
+      (if (call jyn_is (call jyn_unwrap callee) "var")
+        (set argument (call jyn_atom (item bare 2) scope region))
+        (set argument (call jyn_region (item bare 2) scope 0)))
+      (return (call jyn_loc range (call jyn_form2 "apply" callee argument)))))
+
+  (fn int jyn_function ((int value) (int scope) (int tail_self) (int range))
+    (block
+      (let int body_index 3)
+      (let int op (item value 0))
+      (if (call jyn_is value "rec")
+        (block
+          (set tail_self (call jyn_parameter scope (item value 1)))
+          (set scope tail_self)
+          (set body_index 5)))
+      (let int result (call jy_array))
+      (expr (push-form result op))
+      (let int at 1)
+      (while (< at body_index)
+        (block
+          (expr (push-form result (item value at)))
+          (set at (+ at 1))))
+      (set scope (call jyn_parameter scope (item value (- body_index 2))))
+      (expr (push-form result (call jyn_region (item value body_index) scope tail_self)))
+      (return (call jyn_loc range result))))
+
+  (fn int jyn_match ((int value) (int scope) (int region) (int tail_self) (int range))
+    (block
+      (let int subject (call jyn_atom (item value 1) scope region))
+      (let int cases (item value 2))
+      (let int result (call jy_array))
+      (let int at 0)
+      (while (< at (call jy_json_count cases))
+        (block
+          (let int arm (item cases at))
+          (let int name (item arm 1))
+          (let int body (call jyn_region (item arm 2) (call jyn_parameter scope name) tail_self))
+          (let int normalized (push-form (push-form (call jy_array) (item arm 0)) name))
+          (expr (push-form result (push-form normalized body)))
+          (set at (+ at 1))))
+      (return (call jyn_loc range (call jyn_form2 "match" subject result)))))
+
+  (fn int jyn_expr ((int value) (int scope) (int region) (int tail_self))
+    (block
+      (let int original value)
+      (let int range (call jyn_range value))
+      (set value (call jyn_unwrap value))
+      (if (call jyn_literal value) (return original))
+      (if (call jyn_is value "var")
+        (return (call jyn_loc range (call jyn_reference value scope))))
+      (if (call jyn_is value "let")
+        (block
+          (let int rhs (call jyn_expr (item value 2) scope region 0))
+          (let int bare (call jyn_unwrap rhs))
+          (let int bound (call jyn_bind region rhs))
+          (write-bind bound JYN_ORIGINAL (item value 1))
+          (write-bind bound JYN_OUTER scope)
+          (if (&& jyn_optimize (call jyn_literal bare)) (write-bind bound JYN_LITERAL bare))
+          (return (call jyn_expr (item value 3) bound region tail_self))))
+      (if (call jyn_is value "if")
+        (return (call jyn_branch (item value 1) (item value 2) (item value 3) scope region tail_self range)))
+      (if (call jyn_is value "binary") (return (call jyn_binary value scope region tail_self range)))
+      (if (|| (call jyn_is value "lambda") (call jyn_is value "rec"))
+        (return (call jyn_function value scope tail_self range)))
+      (if (call jyn_is value "apply")
+        (block
+          (if (call jyn_self_call value scope tail_self)
+            (return (call jyn_tail_application original scope region)))
+          (let int callee (call jyn_atom (item value 1) scope region))
+          (let int argument (call jyn_atom (item value 2) scope region))
+          (return (call jyn_loc range (call jyn_form2 "apply" callee argument)))))
+      (if (call jyn_is value "variant")
+        (return (call jyn_loc range (call jyn_form3 "variant" (item value 1) (item value 2)
+                                   (call jyn_atom (item value 3) scope region)))))
+      (if (call jyn_is value "match") (return (call jyn_match value scope region tail_self range)))
+      ; The callee validates functional-v1. Pass unknown forms through.
+      (return original)))
+
+  (fn int jyn_dead ((int binding))
+    (block
+      (if (|| (! jyn_optimize) (read-bind binding JYN_USED)) (return 0))
+      (let int rhs (call jyn_unwrap (read-bind binding JYN_VALUE)))
+      ; Constructing a closure does not enter its body. Applications and
+      ; operations with unknown operands are retained, even for discarded results.
+      (return (|| (call jyn_literal rhs) (|| (call jyn_is rhs "lambda") (call jyn_is rhs "rec"))))))
+
+  (fn int jyn_region ((int value) (int scope) (int tail_self))
+    (block
+      (let int region (call jy_alloc JYN_REGION JYN_REGION_WIDTH))
+      (let int tail (call jyn_expr value scope region tail_self))
+      (let int binding (call jy_get JYN_REGION region JYN_LAST))
+      (let int forward 0)
+      (while binding
+        (block
+          (let int previous (read-bind binding JYN_PREVIOUS))
+          (if (! (call jyn_dead binding))
+            (block
+              (write-bind binding JYN_PREVIOUS forward)
+              (set forward binding)))
+          (set binding previous)))
+      (if (! forward) (return tail))
+      (if (! (read-bind forward JYN_PREVIOUS))
+        (return (call jyn_form3 "let" (read-bind forward JYN_NAME) (read-bind forward JYN_VALUE) tail)))
+      (let int bindings (call jy_array))
+      (while forward
+        (block
+          (let int entry (push-form (call jy_array) (read-bind forward JYN_NAME)))
+          (expr (push-form bindings (push-form entry (read-bind forward JYN_VALUE))))
+          (set forward (read-bind forward JYN_PREVIOUS))))
+      (return (call jyn_form2 "let*" bindings tail))))
+
+  (syntax (copy-field $name)
+    (block
+      (let int field (call jy_json_member unit $name))
+      (if field (expr (call jy_put result $name field)))))
+
+  (fn int jy_normalize ((int unit) (int optimize))
+    (block
+      (set jyn_serial 0)
+      (set jyn_optimize optimize)
+      (let int result (call jy_object))
+      (copy-field "source_semantics")
+      (copy-field "opaque_types")
+      (copy-field "variants")
+      (copy-field "imports")
+      (copy-field "exports")
+      (let int imports (call jy_json_member unit "imports"))
+      (let int scope 0)
+      (let int at 0)
+      (while (< at (call jy_json_count imports))
+        (block
+          (set scope (call jyn_parameter scope (item (item imports at) 0)))
+          (write-bind scope JYN_IMPORTED 1)
+          (set at (+ at 1))))
+      (let int input (call jy_json_member unit "bindings"))
+      (let int bindings (call jy_array))
+      (set at 0)
+      (while (< at (call jy_json_count input))
+        (block
+          (let int entry (item input at))
+          (let int name (item entry 0))
+          (let int body (call jyn_region (item entry 1) scope 0))
+          (expr (push-form bindings (push-form (push-form (call jy_array) name) body)))
+          (if (&& jyn_optimize (call jyn_literal (call jyn_unwrap body)))
+            (block
+              (set scope (call jyn_parameter scope name))
+              (write-bind scope JYN_LITERAL (call jyn_unwrap body))))
+          (set at (+ at 1))))
+      (expr (call jy_put result "bindings" bindings))
+      (return result)))
+)

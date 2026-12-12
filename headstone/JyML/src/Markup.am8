@@ -1,0 +1,588 @@
+; Parse the HTML/DOM subset over the original bytes. The ML parser supplies
+; already-parsed interpolation nodes, in source order.
+(module JyMLMarkup
+  (import "Lexer.am8")
+  (import "MarkupEntities.am8")
+  (import "Storage.am8")
+  (export jym_parse jym_attribute jym_context jym_child_allowed jym_text_allowed)
+
+  (enum JyMarkupState (JYM_ARENA))
+  (enum JyMarkupField (JYM_AT JYM_END JYM_HOLES JYM_NEXT JYM_WIDTH))
+  (enum JyMarkupContext ((JYM_PHRASING 1) (JYM_ANCHOR 2) (JYM_BUTTON 4) (JYM_FORM 8) (JYM_LABEL 16)))
+  (syntax (state $field) (call jy_get JYM_ARENA parser $field))
+  (syntax (store $field $value) (expr (call jy_set JYM_ARENA parser $field $value)))
+  (syntax (move $at) (store JYM_AT $at))
+  (syntax (here) (state JYM_AT))
+  (syntax (byte $at) (call jym_byte parser $at))
+  (syntax (current) (byte (here)))
+  (syntax (ascii $text) (index (string $text) 0))
+  (syntax (starts $text) (call jym_matches parser (here) (string $text)))
+  (syntax (same $left $right) (call jy_same $left (string $right)))
+  (syntax (one-of $name $words) (call jym_one_of $name (string $words)))
+  (syntax (need $value) (if (! $value) (return 0)))
+  (syntax (error $at $message) (return (call jy_error $at $message)))
+  (syntax (attach $parent $node)
+    (block (let int child_node $node) (need child_node) (expr (call jy_child $parent child_node))))
+
+  (fn int jym_byte ((int parser) (int at))
+    (block
+      (if (>= at (state JYM_END)) (return -1))
+      (return (call jy_source_byte at))))
+
+  (fn int jym_matches ((int parser) (int at) ((ptr (const char)) word))
+    (block
+      (let int index 0)
+      (while (!= (index word index) 0)
+        (block
+          (if (!= (byte (+ at index)) (index word index)) (return 0))
+          (set index (+ index 1))))
+      (return 1)))
+
+  (fn int jym_one_of (((ptr (const char)) name) ((ptr (const char)) words))
+    (block
+      (let int at 0)
+      (while (!= (index words at) 0)
+        (block
+          (let int offset 0)
+          (while (&& (!= (index name offset) 0) (== (index name offset) (index words at)))
+            (block (set offset (+ offset 1)) (set at (+ at 1))))
+          (if (&& (== (index name offset) 0)
+                   (|| (== (index words at) 0) (== (index words at) (ascii " "))))
+            (return 1))
+          (while (&& (!= (index words at) 0) (!= (index words at) (ascii " ")))
+            (set at (+ at 1)))
+          (if (!= (index words at) 0) (set at (+ at 1)))))
+      (return 0)))
+
+  (fn int jym_space ((int c))
+    (return (|| (== c 32) (|| (== c 9) (|| (== c 10) (|| (== c 12) (== c 13)))))))
+
+  (fn int jym_letter ((int c))
+    (return (|| (&& (>= c (ascii "a")) (<= c (ascii "z")))
+                (&& (>= c (ascii "A")) (<= c (ascii "Z"))))))
+
+  (fn int jym_lower ((int c))
+    (block
+      (if (&& (>= c (ascii "A")) (<= c (ascii "Z"))) (return (+ c 32)))
+      (return c)))
+
+  (fn int jym_name_byte ((int c))
+    (return (|| (call jym_letter c) (|| (&& (>= c (ascii "0")) (<= c (ascii "9")))
+      (|| (== c (ascii "-")) (== c (ascii "_")))))))
+
+  (fn int jym_skip_space ((int parser))
+    (block
+      (let int start (here))
+      (while (call jym_space (current)) (move (+ (here) 1)))
+      (return (!= start (here)))))
+
+  (fn (ptr (const char)) jym_name ((int parser))
+    (block
+      (let int buffer (call jy_string_buffer))
+      (while (call jym_name_byte (current))
+        (block
+          (expr (call jy_append_byte buffer (call jym_lower (current))))
+          (move (+ (here) 1))))
+      (return (call jy_buffer_text buffer))))
+
+  (fn int jym_prefix (((ptr (const char)) text) ((ptr (const char)) prefix))
+    (block
+      (let int i 0)
+      (while (!= (index prefix i) 0)
+        (block
+          (if (!= (call jym_lower (index text i)) (index prefix i)) (return 0))
+          (set i (+ i 1))))
+      (return 1)))
+
+  (fn int jym_lower_name (((ptr (const char)) name))
+    (block
+      (if (! (call jym_letter (index name 0))) (return 0))
+      (let int i 0)
+      (while (!= (index name i) 0)
+        (block
+          (let int c (index name i))
+          (if (|| (! (call jym_name_byte c)) (!= c (call jym_lower c))) (return 0))
+          (set i (+ i 1))))
+      (return 1)))
+
+  (fn int jym_void (((ptr (const char)) tag))
+    (return (one-of tag "br col hr img input wbr")))
+
+  (fn int jym_phrasing (((ptr (const char)) tag))
+    (return (one-of tag "a abbr b br button canvas cite code del em i img input kbd label mark q s samp select small span strong sub sup textarea time u var wbr")))
+
+  (fn int jym_tag (((ptr (const char)) tag))
+    (return (|| (call jym_phrasing tag)
+      (one-of tag "article aside blockquote caption col colgroup dd div dl dt fieldset figcaption figure footer form h1 h2 h3 h4 h5 h6 header hr legend li main nav ol optgroup option p pre section table tbody td tfoot th thead tr ul"))))
+
+  ; One classifier is used for literal attributes and statically known spreads.
+  ; 0: forbidden; 1: text; 2: Boolean; 3: URL.
+  (fn int jym_attribute (((ptr (const char)) tag) ((ptr (const char)) name))
+    (block
+      (if (! (call jym_lower_name name)) (return 0))
+      (if (|| (one-of name "id class title lang dir role tabindex")
+              (|| (&& (call jym_prefix name "aria-") (!= (index name 5) 0))
+                  (&& (call jym_prefix name "data-") (!= (index name 5) 0))))
+        (return 1))
+      (if (one-of name "hidden inert") (return 2))
+      (if (same tag "a")
+        (block
+          (if (same name "href") (return 3))
+          (if (one-of name "download hreflang rel") (return 1))))
+      (if (same tag "img")
+        (block
+          (if (same name "src") (return 3))
+          (if (one-of name "alt width height loading decoding") (return 1))))
+      (if (one-of tag "input button select textarea fieldset option optgroup")
+        (if (same name "disabled") (return 2)))
+      (if (one-of tag "input select textarea")
+        (if (same name "required") (return 2)))
+      (if (one-of tag "input button select textarea")
+        (if (same name "name") (return 1)))
+      (if (one-of tag "input button option")
+        (if (same name "value") (return 1)))
+      (if (one-of tag "input select")
+        (if (same name "multiple") (return 2)))
+      (if (one-of tag "input textarea")
+        (block
+          (if (same name "readonly") (return 2))
+          (if (one-of name "placeholder autocomplete minlength maxlength") (return 1))))
+      (if (same tag "input")
+        (block
+          (if (same name "checked") (return 2))
+          (if (one-of name "type min max step pattern size accept") (return 1))))
+      (if (&& (same tag "button") (same name "type")) (return 1))
+      (if (&& (same tag "textarea") (one-of name "rows cols")) (return 1))
+      (if (&& (same tag "select") (same name "size")) (return 1))
+      (if (&& (same tag "option") (same name "selected")) (return 2))
+      (if (&& (one-of tag "option optgroup") (same name "label")) (return 1))
+      (if (&& (same tag "label") (same name "for")) (return 1))
+      (if (&& (same tag "canvas") (one-of name "width height")) (return 1))
+      (if (&& (same tag "time") (same name "datetime")) (return 1))
+      (if (&& (same tag "ol") (same name "reversed")) (return 2))
+      (if (&& (same tag "ol") (one-of name "start type")) (return 1))
+      (if (&& (same tag "li") (same name "value")) (return 1))
+      (if (&& (one-of tag "td th") (one-of name "colspan rowspan headers")) (return 1))
+      (if (&& (same tag "th") (same name "scope")) (return 1))
+      (if (&& (one-of tag "col colgroup") (same name "span")) (return 1))
+      (return 0)))
+
+  (fn int jym_http_authority (((ptr (const char)) value) (int i))
+    (block
+      (let int start i)
+      (while (!= (index value i) 0)
+        (block
+          (let int c (index value i))
+          (if (|| (== c (ascii "/")) (|| (== c (ascii "?")) (== c (ascii "#"))))
+            (return (> i start)))
+          (if (== c 32) (return 0))
+          (set i (+ i 1))))
+      (return (> i start))))
+
+  (fn int jym_safe_url (((ptr (const char)) name) ((ptr (const char)) value))
+    (block
+      (let int i 0)
+      (while (!= (index value i) 0)
+        (block
+          (let int c (& (index value i) 255))
+          (if (|| (< c 32) (|| (== c 127) (== c (ascii "\\")))) (return 0))
+          (set i (+ i 1))))
+      (while (== (index value 0) 32) (set value (+ value 1)))
+      (if (call jym_prefix value "//") (return 0))
+      (set i 0)
+      (while (!= (index value i) 0)
+        (block
+          (let int c (index value i))
+          (if (|| (== c (ascii "/")) (|| (== c (ascii "?")) (== c (ascii "#"))))
+            (return 1))
+          (if (== c (ascii ":"))
+            (block
+              (if (call jym_prefix value "http://") (return (call jym_http_authority value 7)))
+              (if (call jym_prefix value "https://") (return (call jym_http_authority value 8)))
+              (return (&& (same name "href")
+                (|| (call jym_prefix value "mailto:") (call jym_prefix value "tel:"))))))
+          (set i (+ i 1))))
+      (return 1)))
+
+  (fn int jym_hole ((int parser))
+    (block
+      (let int hole (call jy_at (state JYM_HOLES) (state JYM_NEXT)))
+      (if (&& hole (== (call jy_node_start hole) (here))) (return hole))
+      (return 0)))
+
+  (fn int jym_take_hole ((int parser))
+    (block
+      (let int hole (call jym_hole parser))
+      (if (! hole) (error (here) "expected markup interpolation"))
+      (move (call jy_node_end hole))
+      (store JYM_NEXT (+ (state JYM_NEXT) 1))
+      (return hole)))
+
+  (fn int jym_entity_offset ((int row))
+    (block
+      (let (ptr (const char)) offsets (call jym_entity_offsets))
+      (let int width (call jym_entity_width))
+      (let int at (* row width))
+      (let int end (+ at width))
+      (let int offset 0)
+      (while (< at end)
+        (block
+          (set offset (+ (* offset 10) (- (index offsets at) (ascii "0"))))
+          (set at (+ at 1))))
+      (return offset)))
+
+  ; Rows are NAME=SCALAR; or NAME=SCALAR,SCALAR;. A semicolon in the source
+  ; compares as end-of-name, so prefixes sort before longer names.
+  (fn int jym_entity_compare ((int parser) ((ptr (const char)) row))
+    (block
+      (let int i 0)
+      (let int actual (current))
+      (let int expected (index row i))
+      (while (&& (!= expected (ascii "=")) (== actual expected))
+        (block
+          (set i (+ i 1))
+          (set actual (byte (+ (here) i)))
+          (set expected (index row i))))
+      (if (== actual (ascii ";")) (set actual 0))
+      (if (== expected (ascii "=")) (set expected 0))
+      (return (- actual expected))))
+
+  (fn int jym_decode_entity_row ((int parser) ((ptr (const char)) row) (int buffer))
+    (block
+      (let int at 0)
+      (while (!= (index row at) (ascii "=")) (set at (+ at 1)))
+      (move (+ (+ (here) at) 1))
+      (let int scalar 0)
+      (while (!= (index row at) (ascii ";"))
+        (block
+          (set at (+ at 1))
+          (let int c (index row at))
+          (if (|| (== c (ascii ",")) (== c (ascii ";")))
+            (block
+              (expr (call jy_append_scalar buffer scalar))
+              (set scalar 0))
+            (set scalar (+ (* scalar 10) (- c (ascii "0")))))))
+      (return 1)))
+
+  (fn int jym_named_entity ((int parser) (int buffer))
+    (block
+      (let (ptr (const char)) data (call jym_entity_data))
+      (let int low 0)
+      (let int high (call jym_entity_count))
+      (while (< low high)
+        (block
+          (let int middle (+ low (/ (- high low) 2)))
+          (let (ptr (const char)) row (+ data (call jym_entity_offset middle)))
+          (let int order (call jym_entity_compare parser row))
+          (if (== order 0) (return (call jym_decode_entity_row parser row buffer)))
+          (if (< order 0) (set high middle) (set low (+ middle 1)))))
+      (return 0)))
+
+  (fn int jym_digit ((int c))
+    (block
+      (if (&& (>= c (ascii "0")) (<= c (ascii "9"))) (return (- c (ascii "0"))))
+      (set c (call jym_lower c))
+      (if (&& (>= c (ascii "a")) (<= c (ascii "f"))) (return (+ (- c (ascii "a")) 10)))
+      (return -1)))
+
+  (fn int jym_numeric_entity ((int parser))
+    (block
+      (move (+ (here) 1))
+      (let int base 10)
+      (if (== (call jym_lower (current)) (ascii "x"))
+        (block (set base 16) (move (+ (here) 1))))
+      (let int start (here))
+      (let int number 0)
+      (let int digit (call jym_digit (current)))
+      (while (&& (>= digit 0) (< digit base))
+        (block
+          (set number (+ (* number base) digit))
+          (if (> number 1114111) (return -1))
+          (move (+ (here) 1))
+          (set digit (call jym_digit (current)))))
+      (if (|| (== (here) start) (|| (== number 0) (&& (>= number 55296) (<= number 57343))))
+        (return -1))
+      (return number)))
+
+  (fn int jym_entity ((int parser) (int buffer))
+    (block
+      (let int start (here))
+      (move (+ start 1))
+      (if (== (current) (ascii "#"))
+        (block
+          (let int scalar (call jym_numeric_entity parser))
+          (if (|| (< scalar 0) (!= (current) (ascii ";")))
+            (error start "invalid numeric markup entity"))
+          (move (+ (here) 1))
+          (return (call jy_append_scalar buffer scalar))))
+      (if (! (call jym_named_entity parser buffer))
+        (error start "unknown named markup entity"))
+      (return 1)))
+
+  (fn int jym_entity_start ((int parser))
+    (block
+      (let int start (+ (here) 1))
+      (if (== (byte start) (ascii "#")) (return 1))
+      (if (! (call jym_letter (byte start))) (return 0))
+      (let int at (+ start 1))
+      (while (call jym_name_byte (byte at)) (set at (+ at 1)))
+      (return (== (byte at) (ascii ";")))))
+
+  (fn int jym_text_byte ((int parser) (int buffer) (int quote))
+    (block
+      (let int c (current))
+      (if (== c 0) (error (here) "NUL in markup"))
+      (if (&& (== c (ascii "&")) (call jym_entity_start parser))
+        (return (call jym_entity parser buffer)))
+      (if (== c (ascii "\\"))
+        (block
+          (let int next (byte (+ (here) 1)))
+          (if (|| (&& quote (== next quote))
+                  (|| (== next (ascii "\\")) (|| (== next (ascii "$")) (|| (== next (ascii "<"))
+                    (|| (== next (ascii "{")) (== next (ascii "}")))))))
+            (block (set c next) (move (+ (here) 1))))))
+      (move (+ (here) 1))
+      (return (call jy_append_byte buffer c))))
+
+  (fn int jym_markup_start ((int parser))
+    (block
+      (if (!= (current) (ascii "<")) (return 0))
+      (let int next (byte (+ (here) 1)))
+      (return (|| (call jym_letter next)
+        (|| (== next (ascii "/")) (|| (== next (ascii "!")) (== next (ascii "?"))))))))
+
+  (fn int jym_text ((int parser))
+    (block
+      (let int start (here))
+      (let int buffer (call jy_string_buffer))
+      (while (&& (< (here) (state JYM_END)) (&& (! (call jym_markup_start parser)) (! (call jym_hole parser))))
+        (need (call jym_text_byte parser buffer 0)))
+      (return (call jy_text_node "markup_text" start (here) (call jy_buffer_text buffer)))))
+
+  (fn int jym_comment ((int parser))
+    (block
+      (let int start (here))
+      (move (+ start 4))
+      (let int buffer (call jy_string_buffer))
+      (while (! (starts "-->"))
+        (block
+          (let int c (current))
+          (if (== c -1) (error start "unterminated markup comment"))
+          (if (== c 0) (error (here) "NUL in markup comment"))
+          (expr (call jy_append_byte buffer c))
+          (move (+ (here) 1))))
+      (move (+ (here) 3))
+      (return (call jy_text_node "markup_comment" start (here) (call jy_buffer_text buffer)))))
+
+  (fn int jym_attribute_end ((int parser) (int quote))
+    (block
+      (if quote (return (== (current) quote)))
+      (return (|| (call jym_space (current)) (|| (== (current) (ascii ">")) (starts "/>"))))))
+
+  (fn int jym_attribute_value ((int parser))
+    (block
+      (let int quote 0)
+      (if (|| (== (current) (ascii "\"")) (== (current) (ascii "'")))
+        (block (set quote (current)) (move (+ (here) 1))))
+      (let int start (here))
+      (let int value 0)
+      (if (call jym_hole parser)
+        (block
+          (set value (call jym_take_hole parser))
+          (need value)
+          (if (! (call jym_attribute_end parser quote))
+            (error (here) "attribute interpolation must be the whole value")))
+        (block
+          (let int buffer (call jy_string_buffer))
+          (while (! (call jym_attribute_end parser quote))
+            (block
+              (let int c (current))
+              (if (== c -1) (error start "unterminated markup attribute value"))
+              (if (call jym_hole parser)
+                (error (here) "attribute interpolation must be the whole value"))
+              (if (&& (! quote)
+                      (|| (== c (ascii "<")) (|| (== c (ascii "="))
+                        (|| (== c (ascii "`")) (|| (== c (ascii "'")) (== c (ascii "\"")))))))
+                (error (here) "invalid unquoted markup attribute value"))
+              (need (call jym_text_byte parser buffer quote))))
+          (if (&& (! quote) (== start (here)))
+            (error start "expected markup attribute value"))
+          (set value (call jy_text_node "markup_text" start (here) (call jy_buffer_text buffer)))))
+      (if quote (move (+ (here) 1)))
+      (return value)))
+
+  (fn int jym_duplicate_attribute ((int element) ((ptr (const char)) name))
+    (block
+      (let int index 0)
+      (while (< index (call jy_count element))
+        (block
+          (let int attribute (call jy_at element index))
+          (if (same (call jy_kind attribute) "markup_attr")
+            (if (call jy_same (call jy_text attribute) name) (return 1)))
+          (set index (+ index 1))))
+      (return 0)))
+
+  (fn int jym_attribute_node ((int parser) (int element) ((ptr (const char)) tag))
+    (block
+      (let int start (here))
+      (if (|| (starts "...") (call jym_hole parser))
+        (block
+          (if (starts "...") (move (+ start 3)))
+          (let int hole (call jym_take_hole parser))
+          (need hole)
+          (let int spread (call jy_node "markup_spread" start (here) -1))
+          (attach spread hole)
+          (return spread)))
+      (if (! (call jym_letter (current))) (error start "expected markup attribute name"))
+      (let (ptr (const char)) name (call jym_name parser))
+      (let int end (here))
+      (let int kind (call jym_attribute tag name))
+      (if (! kind) (error start (call jy_join "unsafe or unsupported markup attribute: " name)))
+      (if (call jym_duplicate_attribute element name)
+        (error start (call jy_join "duplicate markup attribute: " name)))
+      (expr (call jym_skip_space parser))
+      (if (! (starts "="))
+        (block
+          (move end)
+          (if (!= kind 2) (error start "only Boolean markup attributes allow a presence value"))
+          (return (call jy_text_node "markup_attr" start end name))))
+      (move (+ (here) 1))
+      (expr (call jym_skip_space parser))
+      (let int value (call jym_attribute_value parser))
+      (need value)
+      (if (same (call jy_kind value) "markup_text")
+        (block
+          (let (ptr (const char)) text (call jy_text value))
+          (if (&& (== kind 3) (! (call jym_safe_url name text)))
+            (error (call jy_node_start value) "unsafe markup URL"))
+          (if (== kind 2)
+            (block
+              (if (! (|| (same text "") (call jy_same text name)))
+                (error (call jy_node_start value) "Boolean markup attribute needs presence or a Boolean interpolation"))
+              (set value 0)))))
+      (let int attr (call jy_text_node "markup_attr" start (here) name))
+      (if value (attach attr value))
+      (return attr)))
+
+  (fn int jym_open_end ((int parser) (int element) ((ptr (const char)) tag))
+    (block
+      (while 1
+        (block
+          (let int separated (call jym_skip_space parser))
+          (if (starts ">")
+            (block (move (+ (here) 1)) (return 1)))
+          (if (starts "/>")
+            (block
+              (if (! (call jym_void tag)) (error (here) "only void markup elements can use '/>'"))
+              (move (+ (here) 2))
+              (return 1)))
+          (if (== (current) -1) (error (here) "unterminated markup opening tag"))
+          (if (! separated)
+            (error (here) "expected space or end of markup opening tag"))
+          (attach element (call jym_attribute_node parser element tag))))
+      (return 0)))
+
+  (fn int jym_context (((ptr (const char)) tag) (int context))
+    (block
+      (if (one-of tag "p pre h1 h2 h3 h4 h5 h6 abbr b button cite code em i kbd label mark q s samp small span strong sub sup time u var")
+        (set context (| context JYM_PHRASING)))
+      (if (same tag "a") (set context (| context JYM_ANCHOR)))
+      (if (same tag "button") (set context (| context JYM_BUTTON)))
+      (if (same tag "form") (set context (| context JYM_FORM)))
+      (if (same tag "label") (set context (| context JYM_LABEL)))
+      (return context)))
+
+  (fn int jym_child_allowed (((ptr (const char)) parent) ((ptr (const char)) child) (int context))
+    (block
+      (if (&& (& context JYM_PHRASING) (! (call jym_phrasing child))) (return 0))
+      (if (&& (& context (| JYM_ANCHOR JYM_BUTTON)) (one-of child "a button input label select textarea")) (return 0))
+      (if (&& (& context JYM_FORM) (same child "form")) (return 0))
+      (if (&& (& context JYM_LABEL) (same child "label")) (return 0))
+      (if (one-of parent "option textarea") (return 0))
+      (if (one-of parent "ul ol") (return (same child "li")))
+      (if (same parent "dl") (return (one-of child "dt dd")))
+      (if (same parent "table") (return (one-of child "caption colgroup thead tbody tfoot tr")))
+      (if (one-of parent "thead tbody tfoot") (return (same child "tr")))
+      (if (same parent "tr") (return (one-of child "td th")))
+      (if (same parent "colgroup") (return (same child "col")))
+      (if (same parent "select") (return (one-of child "optgroup option")))
+      (if (same parent "optgroup") (return (same child "option")))
+      ; Context-dependent tags can be fragment roots so a hole can place them
+      ; in the appropriate list, table, or select.
+      (if (same parent "") (return 1))
+      (if (one-of child "li dt dd caption col colgroup td th thead tbody tfoot tr option optgroup")
+        (return 0))
+      (if (same child "legend") (return (same parent "fieldset")))
+      (if (same child "figcaption") (return (same parent "figure")))
+      (return 1)))
+
+  (fn int jym_text_allowed (((ptr (const char)) tag) ((ptr (const char)) text))
+    (block
+      (if (! (one-of tag "ul ol dl table thead tbody tfoot tr colgroup select optgroup"))
+        (return 1))
+      (let int i 0)
+      (while (call jym_space (index text i)) (set i (+ i 1)))
+      (return (== (index text i) 0))))
+
+  (fn int jym_close ((int parser) (int start) ((ptr (const char)) tag))
+    (block
+      (move (+ start 2))
+      (if (! (call jym_letter (current))) (error (here) "expected markup closing tag name"))
+      (let (ptr (const char)) name (call jym_name parser))
+      (if (call jym_void name)
+        (error start (call jy_join "void markup element cannot have a closing tag: " name)))
+      (if (same tag "") (error start (call jy_join "unexpected markup closing tag: " name)))
+      (if (! (call jy_same name tag))
+        (error start (call jy_join "mismatched markup closing tag; expected </" (call jy_join tag ">"))))
+      (expr (call jym_skip_space parser))
+      (if (! (starts ">")) (error (here) "expected '>' after markup closing tag name"))
+      (move (+ (here) 1))
+      (return 1)))
+
+  (fn int jym_element ((int parser) ((ptr (const char)) parent) (int context) (int depth))
+    (block
+      (let int start (here))
+      (if (>= depth 256) (error start "markup nesting limit exceeded"))
+      (move (+ start 1))
+      (if (! (call jym_letter (current))) (error start "expected supported markup element"))
+      (let (ptr (const char)) tag (call jym_name parser))
+      (if (! (call jym_tag tag)) (error start (call jy_join "unsafe or unsupported markup tag: " tag)))
+      (if (! (call jym_child_allowed parent tag context))
+        (error start (call jy_join "invalid markup nesting for <" (call jy_join tag ">"))))
+      (let int node (call jy_text_node "markup_element" start (here) tag))
+      (need (call jym_open_end parser node tag))
+      (if (! (call jym_void tag))
+        (need (call jym_children parser node tag (call jym_context tag context) (+ depth 1))))
+      (return (call jy_finish node (here)))))
+
+  (fn int jym_children ((int parser) (int parent) ((ptr (const char)) tag) (int context) (int depth))
+    (block
+      (while (< (here) (state JYM_END))
+        (block
+          (if (starts "</") (return (call jym_close parser (here) tag)))
+          (let int child 0)
+          (if (call jym_hole parser)
+            (set child (call jym_take_hole parser))
+            (if (starts "<!--")
+              (set child (call jym_comment parser))
+              (if (call jym_markup_start parser)
+                (set child (call jym_element parser tag context depth))
+                (block
+                  (set child (call jym_text parser))
+                  (need child)
+                  (if (! (call jym_text_allowed tag (call jy_text child)))
+                    (error (call jy_node_start child) (call jy_join "text is not allowed inside <" (call jy_join tag ">"))))))))
+          (attach parent child)))
+      (if (! (same tag ""))
+        (error (here) (call jy_join "missing markup closing tag </" (call jy_join tag ">"))))
+      (return 1)))
+
+  (fn int jym_parse ((int root) (int holes) (int start) (int end) (int depth))
+    (block
+      (let int parser (call jy_alloc JYM_ARENA JYM_WIDTH))
+      (store JYM_AT start)
+      (store JYM_END end)
+      (store JYM_HOLES holes)
+      (need (call jym_children parser root "" 0 depth))
+      (return root)))
+)

@@ -26,21 +26,24 @@ struct Node {
     const char* replacement = nullptr;
     const char* external_module = nullptr;
     const char* external_symbol = nullptr;
+    int origin = 0;
 };
 struct Source {
     std::filesystem::path physical;
     std::string display, bytes;
     int start;
-    std::vector<int> lines, continuations;
+    std::vector<int> lines, continuations, supplementary;
     int root = 0;
+    int origin_path = 0;
 };
-enum class JsonKind { array, object, string, boolean };
+enum class JsonKind { array, object, string, boolean, integer };
 struct Json {
     JsonKind kind;
     std::vector<int> items{};
     std::vector<std::pair<std::string, int>> members{};
     std::string text{};
     bool flag = false;
+    int number = 0;
 };
 
 std::deque<Source> sources;
@@ -56,7 +59,7 @@ int cursor, error_offset;
 const char* error_message;
 bool lexing = false;
 
-const Source& source_at(int offset) {
+Source& source_at(int offset) {
     auto next = std::upper_bound(sources.begin(), sources.end(), offset,
                                  [](int at, const Source& entry) { return at < entry.start; });
     return *std::prev(next);
@@ -164,6 +167,17 @@ struct TypeGraph {
         case JYD_LIST: json_string("list"); break;
         case JYD_ARRAY: json_string("array"); break;
         case JYD_REF: json_string("ref"); break;
+        case JYD_NODE: json_string("Node"); break;
+        case JYD_ELEMENT: json_string("Element"); break;
+        case JYD_FRAGMENT: json_string("Fragment"); break;
+        case JYD_TEMPLATE: json_string("Template"); break;
+        case JYD_DOM: json_string("DOM"); break;
+        case JYD_HANDLE: json_string("Handle"); break;
+        case JYD_HTML_TAG:
+            json_string("html_tag");
+            std::cout << ",\"name\":";
+            json_string(std::string("tag_") + jy_text(jy_data_id(type)));
+            break;
         case JYD_VARIANT:
             json_string("variant");
             std::cout << ",\"name\":";
@@ -310,6 +324,7 @@ void json_write(int id) {
         break;
     case JsonKind::string: json_string(value.text); break;
     case JsonKind::boolean: std::cout << (value.flag ? "true" : "false"); break;
+    case JsonKind::integer: std::cout << value.number; break;
     }
 }
 
@@ -327,6 +342,10 @@ int jy_byte(int offset) {
     const auto& source = sources[active_source].bytes;
     return static_cast<std::size_t>(offset) < source.size()
         ? static_cast<unsigned char>(source[offset]) : -1;
+}
+
+int jy_source_byte(int offset) {
+    return jy_byte(offset - sources[active_source].start);
 }
 
 int jy_token(int kind, int start, int end) {
@@ -364,6 +383,12 @@ int jy_node(const char* kind, int start, int end, int value) {
     return static_cast<int>(nodes.size());
 }
 
+int jy_text_node(const char* kind, int start, int end, const char* text) {
+    int id = jy_node(kind, start, end, -1);
+    nodes[id - 1].replacement = jy_join("", text);
+    return id;
+}
+
 int jy_child(int parent, int child) {
     nodes[parent - 1].children.push_back(child);
     return parent;
@@ -385,6 +410,7 @@ const char* jy_source_text(int id) {
     return value < 0 ? jy_text(id) : tokens[value].text.c_str();
 }
 int jy_node_start(int node) { return node ? nodes[node - 1].start : 0; }
+int jy_node_end(int node) { return node ? nodes[node - 1].end : 0; }
 int jy_count(int node) { return node ? static_cast<int>(nodes[node - 1].children.size()) : 0; }
 int jy_at(int node, int child) {
     return child >= 0 && child < jy_count(node) ? nodes[node - 1].children[child] : 0;
@@ -479,6 +505,44 @@ int jy_put(int object, const char* key, int value) {
 int jy_json_string(const char* text) { return json_add({JsonKind::string, {}, {}, text}); }
 int jy_json_bool(int value) { return json_add({JsonKind::boolean, {}, {}, {}, value != 0}); }
 
+int jy_json_count(int array) {
+    return array ? static_cast<int>(json[array - 1].items.size()) : 0;
+}
+int jy_json_at(int array, int index) {
+    return index >= 0 && index < jy_json_count(array) ? json[array - 1].items[index] : 0;
+}
+const char* jy_json_text(int value) { return value ? json[value - 1].text.c_str() : ""; }
+int jy_json_truth(int value) { return value && json[value - 1].flag; }
+int jy_json_member(int object, const char* name) {
+    for (const auto& [key, value] : json[object - 1].members) {
+        if (key == name) return value;
+    }
+    return 0;
+}
+
+int jy_origin(int id) {
+    auto& node = nodes[id - 1];
+    if (node.origin) return node.origin;
+    auto& source = source_at(node.start);
+    if (!source.origin_path) {
+        source.origin_path = jy_json_string(source.physical.empty()
+            ? "<stdin>" : source.physical.c_str());
+    }
+
+    int span = jy_push(jy_array(), source.origin_path);
+    for (int offset : {node.start, node.end}) {
+        auto [line, column] = location(source, offset);
+        auto first = std::lower_bound(source.supplementary.begin(), source.supplementary.end(),
+                                      source.lines[line - 1]);
+        auto last = std::lower_bound(first, source.supplementary.end(), offset);
+        int utf16_column = column - 1 + static_cast<int>(last - first);
+        jy_push(span, json_add({.kind = JsonKind::integer, .number = line - 1}));
+        jy_push(span, json_add({.kind = JsonKind::integer, .number = utf16_column}));
+    }
+    node.origin = span;
+    return span;
+}
+
 namespace {
 bool add_source(std::filesystem::path path, std::string display, std::string bytes, int site) {
     constexpr int max_source_bytes = std::numeric_limits<int>::max() - 8;
@@ -486,16 +550,18 @@ bool add_source(std::filesystem::path path, std::string display, std::string byt
     if (sources.size() == 256 || start > max_source_bytes || bytes.size() > max_source_bytes - start) {
         return jy_error(site, "source graph exceeds size limit");
     }
-    std::vector<int> lines{static_cast<int>(start)}, continuations;
+    std::vector<int> lines{static_cast<int>(start)}, continuations, supplementary;
     for (std::size_t i = 0; i < bytes.size(); ++i) {
         unsigned char byte = bytes[i];
         if (byte == '\n') lines.push_back(static_cast<int>(start + i + 1));
         if ((byte & 0xc0) == 0x80) continuations.push_back(static_cast<int>(start + i));
+        if (byte >= 0xf0 && byte <= 0xf4) supplementary.push_back(static_cast<int>(start + i));
     }
     active_source = sources.size();
     if (!path.empty()) source_paths.emplace(path.string(), active_source);
     sources.push_back({std::move(path), std::move(display), std::move(bytes),
-                       static_cast<int>(start), std::move(lines), std::move(continuations)});
+                       static_cast<int>(start), std::move(lines), std::move(continuations),
+                       std::move(supplementary)});
     return true;
 }
 
@@ -577,6 +643,8 @@ int main(int argc, char** argv) {
         } else {
             int unit = jy_lower(root);
             if (!unit) return fail();
+            bool optimize = argc >= 4 && std::string_view(argv[3]) == "-O2";
+            unit = jy_normalize(unit, optimize);
             std::cout << "{\"unit\":";
             json_write(unit);
             std::cout << ",\"aliases\":";

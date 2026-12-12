@@ -3,9 +3,11 @@
   (import "Lexer.am8")
   (import "Storage.am8")
   (import "InferCoverage.am8")
+  (import "Markup.am8")
   (export JyType JYT_VAR JYT_UNIT JYT_BOOL JYT_INT JYT_FLOAT JYT_CHAR
     JYT_STRING JYT_BYTES JYT_ARROW JYT_DATA JyDataKind JYD_TUPLE JYD_RECORD
-    JYD_LIST JYD_ARRAY JYD_REF JYD_VARIANT
+    JYD_LIST JYD_ARRAY JYD_REF JYD_VARIANT JYD_NODE JYD_ELEMENT JYD_FRAGMENT
+    JYD_TEMPLATE JYD_DOM JYD_HANDLE JYD_HTML_TAG
     jy_infer jy_type_of jy_binding_of jy_type_root jy_type_tag jy_type_left
     jy_type_right jy_quantifies jy_polymorphic jy_data_kind jy_data_id
     jy_data_size jy_data_at jy_data_field jy_data_open jy_ctor_of
@@ -15,15 +17,21 @@
   ; IDs and negative builtin IDs; zero means that the node is not a resolved use.
   (enum JyType ((JYT_VAR 1) JYT_UNIT JYT_BOOL JYT_INT JYT_FLOAT JYT_CHAR
     JYT_STRING JYT_BYTES JYT_ARROW JYT_DATA))
-  (enum JyDataKind ((JYD_TUPLE 1) JYD_RECORD JYD_LIST JYD_ARRAY JYD_REF JYD_VARIANT))
+  (enum JyDataKind ((JYD_TUPLE 1) JYD_RECORD JYD_LIST JYD_ARRAY JYD_REF JYD_VARIANT
+    JYD_NODE JYD_ELEMENT JYD_FRAGMENT JYD_TEMPLATE JYD_DOM JYD_HANDLE JYD_HTML_TAG))
   (enum JyBuiltin ((JYB_FLOAT_OF_INT -1) (JYB_INT_OF_FLOAT -2) (JYB_FLOAT_ADD -3)
     (JYB_FLOAT_SUB -4) (JYB_FLOAT_MUL -5) (JYB_FLOAT_DIV -6)
     (JYB_REF -7) (JYB_LIST_MAP -8) (JYB_LIST_FOLD_LEFT -9) (JYB_LIST_LENGTH -10)
     (JYB_LIST_REVERSE -11) (JYB_LIST_APPEND -12) (JYB_ARRAY_LENGTH -13)
     (JYB_ARRAY_GET -14) (JYB_ARRAY_SET -15) (JYB_STRING_LENGTH -16)
-    (JYB_STRING_GET -17) (JYB_STRING_CONCAT -18) (JYB_STRING_SLICE -19)))
+    (JYB_STRING_GET -17) (JYB_STRING_CONCAT -18) (JYB_STRING_SLICE -19)
+    (JYB_NODE_OF_ELEMENT -20) (JYB_NODE_OF_FRAGMENT -21) (JYB_NODE_TEMPLATE -22)
+    (JYB_DOM_CREATE -23) (JYB_DOM_CREATE_ELEMENT -24) (JYB_DOM_OF_HANDLE -25)
+    (JYB_DOM_DOCUMENT -26) (JYB_DOM_INSTANTIATE -27) (JYB_DOM_MOUNT -28)
+    (JYB_DOM_REPLACE -29) (JYB_DOM_REMOVE -30)))
   (enum JyTypeField (JYI_TAG JYI_LINK JYI_LEFT JYI_RIGHT JYI_LEVEL
-    JYI_VISITED JYI_COPY JYI_COPY_LEVEL JYI_DATA_ID JYI_PARTS JYI_SIZE JYI_OPEN JYI_TYPE_WIDTH))
+    JYI_VISITED JYI_COPY JYI_COPY_LEVEL JYI_DATA_ID JYI_PARTS JYI_SIZE JYI_OPEN
+    JYI_TAG_ONLY JYI_TYPE_WIDTH))
   ; An open record carries required fields and a level for the rest of the
   ; row. A scheme can quantify its row independently of field types.
   ; List cells hold a declaration node or quantified type variable. Annotation
@@ -34,6 +42,8 @@
   (var int jyi_types 0)
   (var int jyi_ctors 0)
   (var int jyi_checks 0)
+  (var int jyi_externals 0)
+  (var int jyi_html_tags 0)
 
   (syntax (allocate $width) (call jy_alloc 1 $width))
   (syntax (get $id $field) (call jy_get 1 $id $field))
@@ -270,6 +280,16 @@
       (put left JYI_LINK right)
       (return 1)))
 
+  (fn int jyi_require_html_tag ((int type) (int node))
+    (block
+      (set type (call jy_type_root type))
+      (if (== (get type JYI_TAG) JYT_VAR)
+        (block
+          (put type JYI_TAG_ONLY 1)
+          (return 1)))
+      (if (== (call jy_data_kind type) JYD_HTML_TAG) (return 1))
+      (fail node "expected an HTML tag type, such as tag_div")))
+
   (fn int jyi_unify ((int left) (int right) (int node) ((ptr (const char)) message))
     (block
       (need left)
@@ -284,9 +304,10 @@
           (if (!= leftTag JYT_VAR)
             (block
               (let int other left)
-              (set left right)
-              (set right other)))
-          (if (! (call jyi_restrict right left (get left JYI_LEVEL) (allocate 1)))
+               (set left right)
+               (set right other)))
+           (if (get left JYI_TAG_ONLY) (need (call jyi_require_html_tag right node)))
+           (if (! (call jyi_restrict right left (get left JYI_LEVEL) (allocate 1)))
             (fail node "infinite type (occurs check)"))
            (put left JYI_LINK right)
            (return 1)))
@@ -384,7 +405,10 @@
             (block
               (put variable JYI_COPY 0)
               (put variable JYI_COPY_LEVEL level))
-            (put variable JYI_COPY (fresh level)))
+             (block
+               (let int copy (fresh level))
+               (put copy JYI_TAG_ONLY (get variable JYI_TAG_ONLY))
+               (put variable JYI_COPY copy)))
           (set vars (get vars JYI_NEXT))))
       (return (call jyi_copy_type type visit))))
 
@@ -418,10 +442,42 @@
       (if (spells text "string_get") (return JYB_STRING_GET))
       (if (spells text "string_concat") (return JYB_STRING_CONCAT))
       (if (spells text "string_slice") (return JYB_STRING_SLICE))
+      (if (spells text "#node_of_element") (return JYB_NODE_OF_ELEMENT))
+      (if (spells text "#node_of_fragment") (return JYB_NODE_OF_FRAGMENT))
+      (if (spells text "#node_template") (return JYB_NODE_TEMPLATE))
+      (if (spells text "#dom_create") (return JYB_DOM_CREATE))
+      (if (spells text "#dom_create_element") (return JYB_DOM_CREATE_ELEMENT))
+      (if (spells text "#dom_of_handle") (return JYB_DOM_OF_HANDLE))
+      (if (spells text "#dom_document") (return JYB_DOM_DOCUMENT))
+      (if (spells text "#dom_instantiate") (return JYB_DOM_INSTANTIATE))
+      (if (spells text "#dom_mount") (return JYB_DOM_MOUNT))
+      (if (spells text "#dom_replace") (return JYB_DOM_REPLACE))
+      (if (spells text "#dom_remove") (return JYB_DOM_REMOVE))
       (return 0)))
+
+  (fn int jyi_markup_builtin ((int builtin) (int level))
+    (block
+      (let int node (call jyi_data JYD_NODE 0 0 0 0))
+      (let int dom (call jyi_data JYD_DOM 0 0 0 0))
+      (let int templateType (call jyi_data JYD_TEMPLATE 0 0 0 0))
+      (let int tag (fresh level))
+      (put tag JYI_TAG_ONLY 1)
+      (let int element (call jyi_container JYD_ELEMENT tag))
+      (let int handle (call jyi_container JYD_HANDLE tag))
+      (if (== builtin JYB_NODE_OF_ELEMENT) (return (arrow element node)))
+      (if (== builtin JYB_NODE_OF_FRAGMENT) (return (arrow (call jyi_data JYD_FRAGMENT 0 0 0 0) node)))
+      (if (== builtin JYB_NODE_TEMPLATE) (return (arrow node templateType)))
+      (if (== builtin JYB_DOM_CREATE) (return (arrow node dom)))
+      (if (== builtin JYB_DOM_CREATE_ELEMENT) (return (arrow element handle)))
+      (if (== builtin JYB_DOM_OF_HANDLE) (return (arrow handle dom)))
+      (if (== builtin JYB_DOM_DOCUMENT) (return (arrow (base JYT_UNIT) dom)))
+      (if (== builtin JYB_DOM_INSTANTIATE) (return (arrow templateType dom)))
+      (if (== builtin JYB_DOM_REMOVE) (return (arrow dom (base JYT_UNIT))))
+      (return (arrow dom (arrow dom (base JYT_UNIT))))))
 
   (fn int jyi_builtin_type ((int builtin) (int level))
     (block
+      (if (<= builtin JYB_NODE_OF_ELEMENT) (return (call jyi_markup_builtin builtin level)))
       (let int integer (base JYT_INT))
       (if (>= builtin JYB_FLOAT_DIV)
         (block
@@ -509,6 +565,40 @@
   (fn int jyi_type_body ((int decl))
     (return (child decl (- (count decl) 1))))
 
+  (fn int jyi_markup_kind (((ptr (const char)) text))
+    (block
+      (if (spells text "Node") (return JYD_NODE))
+      (if (spells text "Element") (return JYD_ELEMENT))
+      (if (spells text "Fragment") (return JYD_FRAGMENT))
+      (if (spells text "Template") (return JYD_TEMPLATE))
+      (if (spells text "DOM") (return JYD_DOM))
+      (if (spells text "Handle") (return JYD_HANDLE))
+      (return 0)))
+
+  (fn int jyi_is_html_tag (((ptr (const char)) text))
+    (return (&& (&& (== (index text 0) 116) (== (index text 1) 97))
+      (&& (&& (== (index text 2) 103) (== (index text 3) 95)) (index text 4)))))
+
+  (fn int jyi_html_tag ((int node) ((ptr (const char)) text))
+    (block
+      (let int name (call jyi_lookup jyi_html_tags 0 text))
+      (if (! name)
+        (block
+          (set name (call jy_clone node "markup_tag" text))
+          (set jyi_html_tags (call jyi_cons name jyi_html_tags))))
+      (return (call jyi_data JYD_HTML_TAG name 0 0 0))))
+
+  (fn int jyi_markup_named_type ((int node) (int kind) (int args) (int size) (int names) (int level))
+    (block
+      (let int tagged (|| (== kind JYD_ELEMENT) (== kind JYD_HANDLE)))
+      (if (!= size tagged) (fail node "wrong number of markup type arguments"))
+      (if (! tagged) (return (call jyi_data kind 0 0 0 0)))
+      (if (kind args "type_args") (set args (child args 0)))
+      (let int tag (call jyi_annotation args names level))
+      (need tag)
+      (need (call jyi_require_html_tag tag args))
+      (return (call jyi_container kind tag))))
+
   (fn int jyi_named_type ((int node) (int args) (int names) (int level))
     (block
       (let (ptr (const char)) text (call jy_text node))
@@ -522,6 +612,12 @@
         (block
           (if size (fail node "primitive type does not take arguments"))
           (return (base primitive))))
+      (let int markup (call jyi_markup_kind text))
+      (if markup (return (call jyi_markup_named_type node markup args size names level)))
+      (if (call jyi_is_html_tag text)
+        (block
+          (if size (fail node "HTML tag type does not take arguments"))
+          (return (call jyi_html_tag node (+ text 4)))))
       (let int kind JYD_VARIANT)
       (let int id 0)
       (let int arity 1)
@@ -555,9 +651,11 @@
           (set index 0)
           (while (< index size)
             (block
-              (let int param (call jy_type_of (child params index)))
-              (put param JYI_VISITED visit)
-              (put param JYI_COPY (part-type type index))
+               (let int param (call jy_type_of (child params index)))
+               (let int argument (part-type type index))
+               (if (get param JYI_TAG_ONLY) (need (call jyi_require_html_tag argument args)))
+               (put param JYI_VISITED visit)
+               (put param JYI_COPY argument)
               (set index (+ index 1))))
           (return (call jyi_copy_type alias visit))))
       (return type)))
@@ -767,7 +865,8 @@
           (let int name (call jyi_type_name decl))
           (let (ptr (const char)) text (call jy_text name))
           (if (|| (call jyi_lookup jyi_types 0 text)
-                  (|| (call jyi_primitive text)
+                   (|| (|| (call jyi_primitive text)
+                           (|| (call jyi_markup_kind text) (call jyi_is_html_tag text)))
                     (|| (spells text "list") (|| (spells text "array")
                       (|| (spells text "ref") (|| (spells text "option") (spells text "result")))))))
             (return (call jyi_field_error name "duplicate type " text)))
@@ -1056,6 +1155,134 @@
       (set jyi_checks (call jyi_cons node jyi_checks))
       (return result)))
 
+  (fn int jyi_option ((int type))
+    (return (&& (== (call jy_data_kind type) JYD_VARIANT) (== (call jy_data_id type) -1))))
+
+  (fn int jyi_markup_child ((int site) (int type) ((ptr (const char)) parent) (int context))
+    (block
+      (let int tag (call jy_type_tag type))
+      (if (== tag JYT_VAR)
+        (return (call jyi_unify type (base JYT_STRING) site (string "invalid markup child type"))))
+      (if (|| (== tag JYT_STRING) (|| (== tag JYT_INT) (== tag JYT_FLOAT))) (return 1))
+      (let int dataKind (call jy_data_kind type))
+      (if (|| (== dataKind JYD_NODE) (|| (== dataKind JYD_FRAGMENT) (== dataKind JYD_TEMPLATE))) (return 1))
+      (if (== dataKind JYD_ELEMENT)
+        (block
+          (let int item (call jy_data_at type 0))
+          (if (== (call jy_data_kind item) JYD_HTML_TAG)
+            (block
+              (let (ptr (const char)) element (call jy_text (call jy_data_id item)))
+              (if (! (call jym_child_allowed parent element context))
+                (return (call jyi_field_error site "invalid markup nesting for interpolated element: " element)))))
+          (return 1)))
+      (if (|| (== dataKind JYD_LIST) (call jyi_option type))
+        (return (call jyi_markup_child site (call jy_data_at type 0) parent context)))
+      (fail site "invalid markup child type: expected string, number, Node, Element, Fragment, Template, list or option")))
+
+  (fn int jyi_markup_attr_type ((int site) (int category) (int type))
+    (block
+      (if (call jyi_option type) (set type (call jy_data_at type 0)))
+      (let int tag (call jy_type_tag type))
+      (if (== category 2)
+        (return (call jyi_unify type (base JYT_BOOL) site
+          (string "Boolean markup attribute requires bool or bool option"))))
+      (if (== category 3)
+        (return (call jyi_unify type (base JYT_STRING) site
+          (string "markup URL attribute requires string or string option"))))
+      (if (== tag JYT_VAR)
+        (return (call jyi_unify type (base JYT_STRING) site (string "invalid markup attribute type"))))
+      (if (|| (== tag JYT_STRING) (|| (== tag JYT_INT) (== tag JYT_FLOAT))) (return 1))
+      (fail site "invalid markup attribute type: expected string, number or option")))
+
+  (fn int jyi_markup_spread ((int site) ((ptr (const char)) element) (int type))
+    (block
+      (if (|| (!= (call jy_data_kind type) JYD_RECORD) (call jy_data_open type))
+        (fail site "markup attribute spread requires a closed record type"))
+      (let int index 0)
+      (while (< index (call jy_data_size type))
+        (block
+          (let (ptr (const char)) name (call jy_data_field type index))
+          (let int category (call jym_attribute element name))
+          (if (! category) (return (call jyi_field_error site "unsafe or unsupported spread attribute: " name)))
+          (need (call jyi_markup_attr_type site category (call jy_data_at type index)))
+          (set index (+ index 1))))
+      (return 1)))
+
+  (fn int jyi_markup_part ((int node) (int scope) (int level)
+                           ((ptr (const char)) parent) (int context))
+    (block
+      (let int type (call jyi_markup_part_type node scope level parent context))
+      (need type)
+      (typed node type)
+      (return type)))
+
+  (fn int jyi_markup_part_type ((int node) (int scope) (int level)
+                                ((ptr (const char)) parent) (int context))
+    (block
+      (if (|| (kind node "markup_text") (kind node "markup_comment"))
+        (return (call jyi_data JYD_NODE 0 0 0 0)))
+      (if (kind node "markup_element")
+        (block
+          (let (ptr (const char)) tag (call jy_text node))
+          (let int nested (call jym_context tag context))
+          (let int index 0)
+          (while (< index (count node))
+            (block
+              (need (call jyi_markup_part (child node index) scope level tag nested))
+              (set index (+ index 1))))
+          (return (call jyi_container JYD_ELEMENT (call jyi_html_tag node tag)))))
+      (if (kind node "hole")
+        (block
+          (let int expr (child node 0))
+          (let int type (call jyi_expression expr scope level))
+          (need type)
+          (need (call jyi_markup_child expr type parent context))
+          (return type)))
+      (if (kind node "markup_spread")
+        (block
+          (let int hole (child node 0))
+          (let int expr (child hole 0))
+          (let int type (call jyi_expression expr scope level))
+          (need type)
+          (need (call jyi_markup_spread expr parent type))
+          (typed hole type)
+          (return type)))
+      (if (kind node "markup_attr")
+        (block
+          (let int value (child node 0))
+          (if (! value) (return (base JYT_BOOL)))
+          (if (kind value "markup_text")
+            (block
+              (let int type (base JYT_STRING))
+              (typed value type)
+              (return type)))
+          (let int expr (child value 0))
+          (let int type (call jyi_expression expr scope level))
+          (need type)
+          (need (call jyi_markup_attr_type expr
+            (call jym_attribute parent (call jy_text node)) type))
+          (typed value type)
+          (return type)))
+      (fail node "invalid structured markup part")))
+
+  (fn int jyi_markup_literal ((int node) (int scope) (int level))
+    (block
+      (let int index 0)
+      (let int item 0)
+      (while (< index (count node))
+        (block
+          (set item (call jyi_markup_part (child node index) scope level (string "") 0))
+          (need item)
+          (set index (+ index 1))))
+      (let int single (child node 0))
+      (let int exact (&& (== index 1) (kind single "markup_element")))
+      (if (kind node "dom")
+        (block
+          (if exact (return (call jyi_container JYD_HANDLE (call jy_data_at item 0))))
+          (return (call jyi_data JYD_DOM 0 0 0 0))))
+      (if (&& (== index 1) (! (kind single "hole"))) (return item))
+      (return (call jyi_data JYD_FRAGMENT 0 0 0 0))))
+
   (fn int jyi_expr_type ((int node) (int scope) (int level))
     (block
       (let int tag (call jyi_primitive (call jy_kind node)))
@@ -1146,7 +1373,7 @@
           (need nested)
           (return (call jyi_expression (child node 1) nested level))))
       (if (|| (kind node "html") (kind node "dom"))
-        (fail node "unsupported HTML or DOM literal; requires Stage 5"))
+        (return (call jyi_markup_literal node scope level)))
       (if (|| (kind node "css") (kind node "xpath"))
         (fail node "unsupported CSS or XPath literal; requires Stage 6"))
       (fail node "unsupported expression form")))
@@ -1213,6 +1440,53 @@
         (return (call jyi_field_error name "duplicate binding " text)))
       (return (call jyi_cons name scope))))
 
+  ; External declarations describe one shared ABI per module export. Compare
+  ; their closed types before lowering can erase aggregate and nominal types.
+  (fn int jyi_same_external_type ((int left) (int right))
+    (block
+      (set left (call jy_type_root left))
+      (set right (call jy_type_root right))
+      (if (== left right) (return 1))
+      (let int tag (get left JYI_TAG))
+      (if (!= tag (get right JYI_TAG)) (return 0))
+      (if (== tag JYT_ARROW)
+        (return (&& (call jyi_same_external_type (get left JYI_LEFT) (get right JYI_LEFT))
+                    (call jyi_same_external_type (get left JYI_RIGHT) (get right JYI_RIGHT)))))
+      (if (!= tag JYT_DATA) (return (!= tag JYT_VAR)))
+      (let int kind (get left JYI_LEFT))
+      (let int size (get left JYI_SIZE))
+      (if (|| (!= kind (get right JYI_LEFT))
+              (|| (!= (get left JYI_DATA_ID) (get right JYI_DATA_ID))
+                  (!= size (get right JYI_SIZE))))
+        (return 0))
+      (let int index 0)
+      (while (< index size)
+        (block
+          (let int other index)
+          (if (== kind JYD_RECORD)
+            (set other (call jyi_find_field right (call jy_text (part left index)))))
+          (if (< other 0) (return 0))
+          (need (call jyi_same_external_type (part-type left index) (part-type right other)))
+          (set index (+ index 1))))
+      (return 1)))
+
+  (fn int jyi_check_external ((int node) (int type))
+    (block
+      (let (ptr (const char)) module_name (call jy_external_module node))
+      (let (ptr (const char)) symbol (call jy_external_symbol node))
+      (let int items jyi_externals)
+      (while items
+        (block
+          (let int other (get items JYI_ITEM))
+          (if (&& (call jy_same module_name (call jy_external_module other))
+                  (call jy_same symbol (call jy_external_symbol other)))
+            (block
+              (if (call jyi_same_external_type type (call jy_type_of other)) (return 1))
+              (return (call jyi_field_error node "incompatible foreign signature for export " symbol))))
+          (set items (get items JYI_NEXT))))
+      (set jyi_externals (call jyi_cons node jyi_externals))
+      (return 1)))
+
   (fn int jyi_external ((int node) (int scope))
     (block
       (let int name (child node 0))
@@ -1222,6 +1496,7 @@
       (put names JYI_ITEM 2)
       (let int type (call jyi_annotation (child node 1) names 0))
       (need type)
+      (need (call jyi_check_external node type))
       (typed node type)
       (typed name type)
       (expr (call jy_set_meta name JYI_BINDING name))
@@ -1437,6 +1712,8 @@
       (set jyi_types 0)
       (set jyi_ctors 0)
       (set jyi_checks 0)
+      (set jyi_externals 0)
+      (set jyi_html_tags 0)
       ; The sentinel keeps a successful empty scope distinct from failure.
       (let int scope (call jyi_cons 0 0))
       (let int index 0)

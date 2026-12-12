@@ -1,0 +1,8 @@
+external twice : int -> int = "./host.mjs" "twice";;
+let state = ref 0;;
+let mark n = state := !state * 10 + n; n;;
+let trace () = !state;;
+let combine x y = x * 10 + y;;
+let fail () =
+  let café = "🙂" in let _ = 21 / 0 in 42;;
+let fail_bounds () = Array.get [|42|] 1;;

@@ -35,15 +35,16 @@ in quoted literals. Tokens and ASTs retain the spelling before decoding.
 The CLI reports frontend diagnostics on stderr as `path:line:column: message`.
 Token emission validates all lexical input but can succeed on an incomplete
 syntactic expression. AST emission additionally parses the source; it does not
-perform name resolution, inference, or checking specific to the embedded
-languages. No output is published on failure. `-o` publishes a completed file
-atomically, and cannot overwrite the input source.
+perform name resolution or inference. It checks the structure of `html` and
+`dom` literals. No output is published on failure. `-o` publishes a completed
+file atomically, and cannot overwrite the input source.
 
 Tokens are a JSON array of `{kind, span, text}` objects. The AST is a JSON tree
 rooted at `program`, with `{kind, span, text?, children?}` nodes. Omitted
-`children` means an empty list. `text`, when present, is the exact spelling of
+`children` means an empty list. For ML nodes, `text` is the exact spelling of
 the node's value-bearing token (for example, an identifier, literal, or
-operator). A node span covers the whole construct. The frontend limits
+operator). Markup nodes can carry decoded text or a canonicalized name. A node
+span covers the construct in the original source. The frontend limits
 syntax and AST depth to 256 and diagnoses over-limit input. Embedded lexer
 mode transitions also have a nesting limit.
 
@@ -60,14 +61,18 @@ The tree uses source child order. The main node layouts are:
 | `tuple`, `list`, `array`, `record`, `record_type` | Values, patterns, or fields as appropriate in context |
 | `type`, `type_group`, `variants`, `variant` | Optional parameters, name, optional body for `type`; type definitions for `type_group`; constructors for `variants`; constructor name and optional payload type for `variant` |
 | `module`, `module_type`, `import`, `open`, `external`, `val` | Name or path first; any type, alias, signature, or module/external definition in source order |
-| `html`, `dom`, `css`, `xpath` | `embed_text` and `hole` parts; a `hole` has an expression child |
+| `html`, `dom` | Ordered markup children, including whitespace |
+| `markup_element` | Attributes and spreads first, then ordered contents |
+| `markup_attr`, `markup_spread` | Static value or hole for `markup_attr` (no child for presence), a hole for `markup_spread` |
+| `css`, `xpath` | `embed_text` and `hole` parts |
+| `hole` | One ML expression |
 
 Literal, identifier, and constructor nodes are leaves. In pattern position
 there are also wildcard, constructor application, cons, alias, and
 alternative nodes. Type positions use variables, qualified names, record
-types, products, applications and arrows. DOM attributes and events are
-inside node literals; selectors and XPath have their own grammars inside
-their raw parts. Those embedded grammars are interpreted at Stages 5–7.
+types, products, applications and arrows. Markup has `markup_text` and
+`markup_comment` leaves. Selectors, XPath, and event handlers are scheduled
+for Stages 6–7.
 
 ## Binding, modules and evaluation
 
@@ -173,8 +178,7 @@ as a name, a variable as `"var"`, and an arrow as `[parameter, result]`.
 `--emit-tokens` and `--emit-ast` remain available for frontend-only inspection.
 Typing and compilation diagnose forms from later stages. `--emit-amir`
 emits the checked SDK `functional-v1` JSON, distinct from the Amalgam8
-native C-oriented AMIR. Runtime imports point to the checkout's
-`runtime/core.mjs`.
+native C-oriented AMIR.
 
 ## Data, effects and modules
 
@@ -215,17 +219,119 @@ type specification checks the stated equation or variant shape.
 monomorphic JavaScript export; when the final string is absent, the export
 name is `f`. Relative foreign specifiers are resolved from the declaring JyML
 source file. JavaScript imports use the same curried calling convention and
-primitive representations as generated code.
+primitive representations as generated code. Declarations of the same
+foreign export in a linked program must agree on their JyML type, including
+aggregate structure and nominal type identity. The declaration is trusted
+as the contract with the JavaScript implementation.
 
 Linked typed IR records the source files and retains each imported node's
 original location. Compound types describe their arguments and record
 fields, even though the checked JavaScript profile transports aggregates
 through opaque types and typed operations.
 
+## ECMAScript output
+
+JyML source imports are linked before emission, so each source module is
+initialized once. Generated ES modules embed the core runtime and run in
+Node or a browser without compiler files. A local `external` remains a
+relative ES module import, rebased to the output directory (or the current
+directory for stdout). Move the module together with its JavaScript
+dependencies, preserving their relative layout. Serve browser modules over
+HTTP with a JavaScript MIME type.
+
+`--emit-anf` shows the normalized functional IR before preparing its imports
+and public export aliases. Sequential bindings name intermediate values
+without moving evaluation across a closure, branch, or argument boundary.
+`--emit-amir` emits replayable checked IR with prepared imports.
+`--emit-js-ast` emits the checked ECMAScript program as JSON.
+To replay AMIR containing relative imports, write the SDK's JavaScript output
+to the directory the imports were prepared for.
+
+The backend converts direct, saturated self-tail calls to loops where the
+curried function performs no work between arguments. Each iteration binds
+fresh parameter values for closures to capture. Calls through another function
+or a recursive peer, and calls through curried prefixes that perform pattern
+checks between arguments, use ordinary JavaScript calls.
+`-O2` additionally folds supported constant expressions and discards unused
+pure local bindings. Effects and operations that may trap still run in order.
+
+Generated modules contain an inline Source Map v3. Browser developer tools
+and Node with `--enable-source-maps` can use it to identify original JyML
+locations, including in imported source modules.
+
+## HTML and DOM literals
+
+`html { … }` builds an immutable description; `dom { … }` builds a fresh
+live instance in the current browser document. A literal with exactly one
+element root has a tag-specific type such as `tag_div Element` or
+`tag_div Handle`. Root whitespace counts as text, so
+`html {<div></div>}` has an element type while `html { <div></div> }` is
+a `Fragment`. A sole text or comment root in `html` has type `Node`; empty
+and multi-root descriptions are `Fragment` values. Multiple roots retain
+their order.
+
+```jyml
+let paragraph (name : string) = html {<p>Hello, ${name}!</p>};;
+let show () =
+  let live = DOM.create_element (paragraph "JyML") in
+  DOM.mount (DOM.document ()) (DOM.of_handle live);;
+```
+
+- Static text, comments, whitespace, and entity-decoded text are preserved.
+  Numeric entities use decimal `&#…;` or hexadecimal `&#x…;` scalar values;
+  the HTML5 named references also require a semicolon. Escape literal
+  delimiters with backslashes, such as `\{` and `\}`.
+- Tags and attributes are ASCII case-insensitive. Non-void elements need a
+  matching closing tag. Void elements (`br`, `col`, `hr`, `img`, `input`,
+  and `wbr`) use `>` or `/>` without content or a closing tag. JyML checks
+  nesting and does not apply the browser's parser error recovery.
+- A child hole accepts strings, `int`, `float`, descriptions, and recursively
+  lists and options of those types. Lists insert in order and `None` inserts
+  nothing. Strings always become text, even when they contain `<` or `&`.
+  An unconstrained child type defaults to `string`; add an annotation when
+  the value should have another renderable type.
+- A dynamic attribute binds the entire value, as in `title="${name}"`.
+  `...${record}` spreads the fields of a closed record. Text attributes
+  accept strings or numbers, URL attributes accept strings, and Boolean
+  attributes accept `bool`. An `option` wraps any of those types, with
+  `None` omitting the attribute. Boolean presence represents `true`, and
+  `false` omits the attribute. Later entries can replace or omit earlier
+  attributes. Attributes and child holes evaluate once in source order when
+  the description is created.
+- The supported elements and attributes are an HTML subset. Attribute
+  names, value types, and element contexts are checked. Inline handlers,
+  styles, executable tags, and raw markup interpolation are unavailable.
+  URLs allow relative paths and `http`/`https`, plus `mailto`/`tel` for
+  links. The compiler checks literal URL text and the runtime checks
+  dynamically supplied URLs.
+
+The DOM prelude uses curried functions:
+
+| Function | Type |
+|---|---|
+| `Node.of_element` | `'tag Element -> Node` |
+| `Node.of_fragment` | `Fragment -> Node` |
+| `Node.template` | `Node -> Template` |
+| `DOM.create` | `Node -> DOM` |
+| `DOM.create_element` | `'tag Element -> 'tag Handle` |
+| `DOM.instantiate` | `Template -> DOM` |
+| `DOM.of_handle` | `'tag Handle -> DOM` |
+| `DOM.document` | `unit -> DOM` |
+| `DOM.mount`, `DOM.replace` | `DOM -> DOM -> unit` |
+| `DOM.remove` | `DOM -> unit` |
+
+`DOM.mount parent child` appends the child's roots. Mounting to
+`DOM.document ()` appends to the document body; an instance with a single
+element root can also be the parent. `DOM.replace old next` inserts the new
+roots at the mounted instance's position and removes its roots; `DOM.remove`
+detaches the instance. Static descriptions can be shared in the generated
+module. `create`, `create_element`, `instantiate`, and `dom { … }` create
+fresh browser trees without reparsing strings as HTML.
+
 ## Embedded language boundaries
 
-`html`, `dom`, `css` and `xpath` introduce brace-delimited literals. A literal
-retains its embedded text and whitespace, interleaved with `${…}` holes.
+`html`, `dom`, `css` and `xpath` introduce brace-delimited literals. The
+lexer retains embedded text and whitespace, interleaved with `${…}` holes.
 A hole contains a JyML expression and can itself contain an embedded literal.
 Backslash escapes shield embedded delimiters and are retained in raw text.
 Other raw braces balance. Quotes shield braces in CSS, XPath, and in

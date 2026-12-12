@@ -1,11 +1,13 @@
 """CLI and SDK transport for the generated JyML frontend."""
 import argparse
+from base64 import b64encode
 import json
 import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT.parents[1] / "cornerstone/Amalgam8/SDK"))
@@ -16,8 +18,10 @@ class SourceError(ValueError):
     """A diagnostic beginning with a line and column."""
 
 
-def frontend(source, path, mode):
+def frontend(source, path, mode, optimize=False):
     command = [ROOT / 'build/parser', mode, path]
+    if optimize:
+        command.append('-O2')
     parsed = subprocess.run(command, input=source, capture_output=True)
     if parsed.returncode:
         if parsed.returncode == 1 and parsed.stderr:
@@ -94,18 +98,28 @@ def inference_report(typed):
     return ''.join(line for decl in typed['tree'].get('children', []) for line in report(decl))
 
 
-def adapt(unit, aliases):
+def prepare_unit(unit, aliases, output):
     if aliases:
         unit['exports'] = [[name, aliases[name]] if name in aliases else name
                            for name in unit['exports']]
-    core = (ROOT / 'runtime/core.mjs').as_uri()
+    base = output.parent.resolve() if output else Path.cwd()
+    dependencies = set()
+    core_path = ROOT / 'runtime/core.mjs'
+    core_url = None
     for imported in unit.get('imports', []):
-        if imported[1] == 'jyml:core':
-            imported[1] = core
-        elif Path(imported[1]).is_absolute():
-            imported[1] = Path(imported[1]).as_uri()
-    target = am8sdk.load_target(am8sdk.default_targets_dir(), 'JavaScript')
-    return am8sdk.adapt(unit, target)
+        specifier = imported[1]
+        if specifier == 'jyml:core':
+            if core_url is None:
+                encoded = b64encode(core_path.read_bytes()).decode('ascii')
+                core_url = f'data:text/javascript;base64,{encoded}'
+                dependencies.add(core_path)
+            imported[1] = core_url
+        elif Path(specifier).is_absolute():
+            path = Path(specifier)
+            dependencies.add(path)
+            relative = quote(os.path.relpath(path, base))
+            imported[1] = relative if relative.startswith('../') else f'./{relative}'
+    return dependencies
 
 
 def publish(text, output, source, dependencies=()):
@@ -113,7 +127,7 @@ def publish(text, output, source, dependencies=()):
         sys.stdout.buffer.write(text.encode('utf-8'))
         return
     destination = output.resolve()
-    if destination == source.resolve() or any(destination == Path(path) for path in dependencies):
+    if destination == source.resolve() or any(destination == Path(path).resolve() for path in dependencies):
         raise ValueError("refusing to overwrite source")
     with tempfile.TemporaryDirectory(dir=output.parent) as tmp:
         out = Path(tmp) / 'output'
@@ -125,6 +139,8 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('source', type=Path)
     parser.add_argument('-o', type=Path)
+    parser.add_argument('-O2', dest='optimize', action='store_true',
+                        help='fold constants and remove dead pure bindings')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--check', action='store_true')
     mode.add_argument('--emit-amir', action='store_true')
@@ -132,6 +148,8 @@ def main():
     mode.add_argument('--emit-ast', action='store_true', help='emit the located source AST as JSON')
     mode.add_argument('--infer', action='store_true', help='show inferred top-level binding types')
     mode.add_argument('--emit-typed-ir', action='store_true', help='emit resolved AST and types as JSON')
+    mode.add_argument('--emit-anf', action='store_true', help='emit normalized functional IR as JSON')
+    mode.add_argument('--emit-js-ast', action='store_true', help='emit the checked ECMAScript AST as JSON')
     args = parser.parse_args()
     try:
         source = args.source.read_bytes()
@@ -147,15 +165,21 @@ def main():
                 publish(inference_report(data), args.o, args.source, dependencies)
                 return
         else:
-            compiled = frontend(source, args.source, '--amir')
+            compiled = frontend(source, args.source, '--amir', args.optimize)
             data = compiled['unit']
-            dependencies = compiled['sources']
-            js = adapt(data, compiled['aliases'])
-            if args.check:
-                return
-            if not args.emit_amir:
-                publish(js, args.o, args.source, dependencies)
-                return
+            dependencies = set(compiled['sources'])
+            if not args.emit_anf:
+                dependencies.update(prepare_unit(data, compiled['aliases'], args.o))
+                target = am8sdk.load_target(am8sdk.default_targets_dir(), 'JavaScript')
+                if args.emit_js_ast:
+                    data = am8sdk.functional_ast(data, target)
+                else:
+                    js = am8sdk.adapt(data, target)
+                    if args.check:
+                        return
+                    if not args.emit_amir:
+                        publish(js, args.o, args.source, dependencies)
+                        return
         publish(json.dumps(data, indent=2, ensure_ascii=False) + '\n', args.o, args.source,
                 dependencies)
     except SourceError as exc:

@@ -130,3 +130,392 @@ export const string_slice = text => start => end => {
     if (first > last) throw new RangeError("JyML string slice ends before it starts");
     return scalars.slice(first, last).join("");
 };
+
+// Keep the runtime subset in sync with src/Markup.am8. Runtime checks are
+// necessary for spread values and descriptions assembled by interpolation.
+const wordSet = words => new Set(words.split(" "));
+const phrasingTags = wordSet(
+    "a abbr b br button canvas cite code del em i img input kbd label mark q s samp select " +
+    "small span strong sub sup textarea time u var wbr");
+const flowTags = wordSet(
+    "article aside blockquote caption col colgroup dd div dl dt fieldset figcaption figure footer " +
+    "form h1 h2 h3 h4 h5 h6 header hr legend li main nav ol optgroup option p pre section table " +
+    "tbody td tfoot th thead tr ul");
+const voidTags = wordSet("br col hr img input wbr");
+const globalTextAttrs = wordSet("id class title lang dir role tabindex");
+const globalBoolAttrs = wordSet("hidden inert");
+const textAttrs = {
+    a: "download hreflang rel",
+    button: "name type value",
+    canvas: "width height",
+    col: "span",
+    colgroup: "span",
+    img: "alt width height loading decoding",
+    input: "name value placeholder autocomplete minlength maxlength type min max step pattern size accept",
+    label: "for",
+    li: "value",
+    ol: "start type",
+    optgroup: "label",
+    option: "value label",
+    select: "name size",
+    td: "colspan rowspan headers",
+    textarea: "name placeholder autocomplete minlength maxlength rows cols",
+    th: "colspan rowspan headers scope",
+    time: "datetime",
+};
+const boolAttrs = {
+    button: "disabled",
+    fieldset: "disabled",
+    input: "disabled required multiple readonly checked",
+    ol: "reversed",
+    optgroup: "disabled",
+    option: "disabled selected",
+    select: "disabled required multiple",
+    textarea: "disabled required readonly",
+};
+
+function domAttributeKind(tag, name) {
+    if (globalTextAttrs.has(name) || /^(?:aria|data)-[a-z0-9_-]+$/.test(name) ||
+        (Object.hasOwn(textAttrs, tag) && textAttrs[tag].split(" ").includes(name))) {
+        return "text";
+    }
+    if (globalBoolAttrs.has(name) ||
+        (Object.hasOwn(boolAttrs, tag) && boolAttrs[tag].split(" ").includes(name))) {
+        return "bool";
+    }
+    if ((tag === "a" && name === "href") || (tag === "img" && name === "src")) return "url";
+    throw new TypeError(`JyML DOM: unsafe attribute ${name} on <${tag}>`);
+}
+
+function checkedURL(name, value) {
+    const url = value.replace(/^ +/, "");
+    const scheme = /^[^/?#]*:/.test(url);
+    const network = /^https?:\/\/[^ /?#]+(?=[/?#]|$)/i.test(url);
+    const link = name === "href" && /^(?:mailto|tel):/i.test(url);
+    if (/[\x00-\x1f\x7f\\]/.test(value) || url.startsWith("//") ||
+        (scheme && !network && !link)) {
+        throw new TypeError(`JyML DOM: unsafe URL for ${name}`);
+    }
+    // WHATWG parsing also verifies host syntax and the normalized scheme.
+    // Keep the original value for setAttribute, including relative spelling.
+    let parsed;
+    try {
+        parsed = new URL(url, "https://jyml.invalid/");
+    } catch {
+        throw new TypeError(`JyML DOM: invalid URL for ${name}`);
+    }
+    if (!["http:", "https:"].includes(parsed.protocol) && !link) {
+        throw new TypeError(`JyML DOM: unsafe URL for ${name}`);
+    }
+    return value;
+}
+
+const descriptions = new WeakSet();
+const emptyDOMArray = Object.freeze([]);
+
+function description(fields) {
+    const value = Object.freeze(fields);
+    descriptions.add(value);
+    return value;
+}
+
+function textDescription(kind, text) {
+    if (typeof text !== "string") throw new TypeError("JyML DOM: expected text");
+    return description({kind, text});
+}
+
+export const dom_text = text => textDescription("text", text);
+export const dom_comment = text => textDescription("comment", text);
+export const dom_children_empty = () => null;
+export const dom_attrs_empty = () => null;
+export const dom_identity = value => value;
+
+function isGroup(value) {
+    return value.kind === "fragment" || value.kind === "template";
+}
+
+function collectChildren(children, value) {
+    const pending = [value];
+    while (pending.length) {
+        const child = pending.pop();
+        if (descriptions.has(child)) {
+            if (isGroup(child)) {
+                for (const root of child.children) children.push(root);
+            } else {
+                children.push(child);
+            }
+        } else if (typeof child === "string" || typeof child === "bigint" ||
+            typeof child === "number") {
+            children.push(dom_text(String(child)));
+        } else if (child === null || child?.tag === -1n) {
+            // The empty list and None each contribute no child.
+        } else if (child?.tag === -2n) {
+            pending.push(child.payload);
+        } else if (child && Object.hasOwn(child, "head") && Object.hasOwn(child, "tail")) {
+            pending.push(child.tail, child.head);
+        } else {
+            throw new TypeError("JyML DOM: invalid child");
+        }
+    }
+}
+
+// Persistent accumulators preserve left-to-right evaluation without copying
+// all prior siblings for each interpolation or attribute.
+export const dom_children_add = children => value => {
+    const items = [];
+    collectChildren(items, value);
+    return items.length ? Object.freeze({items: Object.freeze(items), previous: children}) : children;
+};
+
+function flattenDOMEntries(entries) {
+    if (entries === null) return emptyDOMArray;
+    const segments = [];
+    for (let entry = entries; entry !== null; entry = entry.previous) segments.push(entry.items);
+    const items = [];
+    for (let i = segments.length - 1; i >= 0; --i) {
+        for (const item of segments[i]) items.push(item);
+    }
+    return Object.freeze(items);
+}
+
+function attributeEntry(name, value) {
+    if (typeof name !== "string" || !/^[a-z][a-z0-9_-]*$/.test(name)) {
+        throw new TypeError("JyML DOM: invalid attribute name");
+    }
+    if (value?.tag === -1n) return Object.freeze([name, null]);
+    if (value?.tag === -2n) value = value.payload;
+    if (!["string", "boolean", "number", "bigint"].includes(typeof value)) {
+        throw new TypeError(`JyML DOM: invalid value for attribute ${name}`);
+    }
+    return Object.freeze([name, value]);
+}
+
+export const dom_attr_value = attrs => name => value =>
+    Object.freeze({items: Object.freeze([attributeEntry(name, value)]), previous: attrs});
+export const dom_attr_string = dom_attr_value;
+export const dom_attr_bool = dom_attr_value;
+
+export const dom_attr_spread = attrs => record => {
+    const items = Object.entries(record).map(([name, value]) => attributeEntry(name, value));
+    return items.length ? Object.freeze({items: Object.freeze(items), previous: attrs}) : attrs;
+};
+
+function elementAttributes(tag, attrs) {
+    const values = new Map();
+    for (const [name, value] of flattenDOMEntries(attrs)) {
+        const kind = domAttributeKind(tag, name);
+        if (value === null || (kind === "bool" && value === false)) {
+            values.delete(name);
+        } else if (kind === "bool" && value === true) {
+            values.set(name, "");
+        } else if (kind === "url" && typeof value === "string") {
+            values.set(name, checkedURL(name, value));
+        } else if (kind === "text" && typeof value !== "boolean") {
+            values.set(name, String(value));
+        } else {
+            throw new TypeError(`JyML DOM: invalid value for ${kind} attribute ${name} on <${tag}>`);
+        }
+    }
+    return Object.freeze(Array.from(values, entry => Object.freeze(entry)));
+}
+
+const phrasingParents = wordSet(
+    "abbr b button cite code em h1 h2 h3 h4 h5 h6 i kbd label mark p pre q " +
+    "s samp small span strong sub sup time u var");
+const interactiveTags = wordSet("a button input label select textarea");
+const elementOnlyParents = {
+    colgroup: wordSet("col"),
+    dl: wordSet("dt dd"),
+    ol: wordSet("li"),
+    optgroup: wordSet("option"),
+    select: wordSet("option optgroup"),
+    table: wordSet("caption colgroup thead tbody tfoot tr"),
+    tbody: wordSet("tr"),
+    tfoot: wordSet("tr"),
+    thead: wordSet("tr"),
+    tr: wordSet("td th"),
+    ul: wordSet("li"),
+};
+const childParentRules = new Map();
+for (const [parent, children] of Object.entries(elementOnlyParents)) {
+    for (const child of children) {
+        if (!childParentRules.has(child)) childParentRules.set(child, new Set());
+        childParentRules.get(child).add(parent);
+    }
+}
+childParentRules.set("legend", new Set(["fieldset"]));
+childParentRules.set("figcaption", new Set(["figure"]));
+const interactive = 1;
+const label = 2;
+const form = 4;
+const nonPhrasing = 8;
+
+function tagFlags(tag) {
+    let flags = phrasingTags.has(tag) ? 0 : nonPhrasing;
+    if (interactiveTags.has(tag)) flags |= interactive;
+    if (tag === "label") flags |= label;
+    if (tag === "form") flags |= form;
+    return flags;
+}
+
+function forbiddenDescendants(tag) {
+    let flags = phrasingParents.has(tag) ? nonPhrasing : 0;
+    if (tag === "a" || tag === "button") flags |= interactive;
+    if (tag === "label") flags |= label;
+    if (tag === "form") flags |= form;
+    return flags;
+}
+
+function validDOMChild(parent, childKind, childTag, flags, text) {
+    if (voidTags.has(parent)) return false;
+    const restricted = Object.hasOwn(elementOnlyParents, parent) ? elementOnlyParents[parent] : null;
+    if (childKind === "comment") return true;
+    if (childKind === "text") return !restricted || /^[\t\n\f\r ]*$/.test(text);
+    if (parent === "textarea" || parent === "option") return false;
+    if (restricted && !restricted.has(childTag)) return false;
+    const allowedParents = childParentRules.get(childTag);
+    if (allowedParents && !allowedParents.has(parent)) return false;
+    return !(forbiddenDescendants(parent) & flags);
+}
+
+function invalidDOMChild(parent, childKind, childTag) {
+    const child = childKind === "element" ? `<${childTag}>` : childKind;
+    return new TypeError(`JyML DOM: invalid nesting of ${child} under <${parent}>`);
+}
+
+export const dom_element = tag => attrs => children => {
+    if (!phrasingTags.has(tag) && !flowTags.has(tag)) {
+        throw new TypeError(`JyML DOM: unsafe tag ${tag}`);
+    }
+    const attributes = elementAttributes(tag, attrs);
+    const roots = flattenDOMEntries(children);
+    let flags = tagFlags(tag);
+    for (const child of roots) {
+        if (!validDOMChild(tag, child.kind, child.tag, child.flags, child.text)) {
+            throw invalidDOMChild(tag, child.kind, child.tag);
+        }
+        flags |= child.flags ?? 0;
+    }
+    return description({kind: "element", tag, attributes, children: roots, flags});
+};
+
+export const dom_fragment = children =>
+    description({kind: "fragment", children: flattenDOMEntries(children)});
+export const dom_template = children =>
+    description({kind: "template", children: flattenDOMEntries(children)});
+export const dom_template_node = value =>
+    dom_template(dom_children_add(dom_children_empty())(value));
+
+export const dom_document = () => {
+    if (!globalThis.document) throw new TypeError("JyML DOM: a browser document is required");
+    return globalThis.document;
+};
+
+function makeDOMNode(doc, value) {
+    if (value.kind === "text") return doc.createTextNode(value.text);
+    if (value.kind === "comment") return doc.createComment(value.text);
+    const element = doc.createElement(value.tag);
+    for (const [name, text] of value.attributes) element.setAttribute(name, text);
+    return element;
+}
+
+function instantiateDOM(doc, value) {
+    const root = makeDOMNode(doc, value);
+    const pending = [[root, value]];
+    while (pending.length) {
+        const [parent, item] = pending.pop();
+        for (const child of item.children ?? emptyDOMArray) {
+            const node = makeDOMNode(doc, child);
+            parent.appendChild(node);
+            if (child.kind === "element") pending.push([node, child]);
+        }
+    }
+    return root;
+}
+
+const handleRoots = new WeakMap();
+
+export const dom_create = value => {
+    if (!descriptions.has(value)) throw new TypeError("JyML DOM: expected a description");
+    const doc = dom_document();
+    const descriptionsToCreate = isGroup(value) ? value.children : [value];
+    const nodes = Object.freeze(descriptionsToCreate.map(root => instantiateDOM(doc, root)));
+    const handle = Object.freeze({nodes});
+    // Empty descriptions still have a replaceable position after mounting.
+    handleRoots.set(handle, nodes.length ? nodes : [doc.createTextNode("")]);
+    return handle;
+};
+
+export const dom_nodes = handle => {
+    if (!handleRoots.has(handle)) throw new TypeError("JyML DOM: expected a live instance");
+    return handle.nodes;
+};
+
+function liveRoots(handle) {
+    const roots = handleRoots.get(handle);
+    if (!roots) throw new TypeError("JyML DOM: expected a live instance");
+    return roots;
+}
+
+function mountTarget(target) {
+    const roots = handleRoots.get(target);
+    if (roots && roots.length !== 1) throw new TypeError("JyML DOM: expected one parent element");
+    if (roots) target = roots[0];
+    if (target?.nodeType === 9) target = target.body;
+    if (target?.nodeType !== 1 && target?.nodeType !== 11) {
+        throw new TypeError("JyML DOM: expected a parent element or document fragment");
+    }
+    return target;
+}
+
+function liveNodeFlags(root) {
+    let flags = tagFlags(root.localName);
+    for (const child of root.querySelectorAll("*")) flags |= tagFlags(child.localName);
+    return flags;
+}
+
+function insertDOM(parent, handle, before = null) {
+    const roots = liveRoots(handle);
+    for (const root of roots) {
+        if (root.contains(parent)) throw new TypeError("JyML DOM: cannot mount under a descendant");
+    }
+    if (parent.nodeType === 1) {
+        if (parent.localName === "script" || parent.localName === "style") {
+            throw new TypeError(`JyML DOM: unsafe mount target <${parent.localName}>`);
+        }
+        let forbidden = 0;
+        for (let ancestor = parent.parentElement; ancestor; ancestor = ancestor.parentElement) {
+            forbidden |= forbiddenDescendants(ancestor.localName);
+        }
+        for (const root of handle.nodes) {
+            const kind = root.nodeType === 1 ? "element" : root.nodeType === 3 ? "text" : "comment";
+            const flags = kind === "element" ? liveNodeFlags(root) : 0;
+            if ((flags & forbidden) ||
+                !validDOMChild(parent.localName, kind, root.localName, flags, root.nodeValue)) {
+                throw invalidDOMChild(parent.localName, kind, root.localName);
+            }
+        }
+    }
+    const batch = parent.ownerDocument.createDocumentFragment();
+    for (const root of roots) batch.appendChild(root);
+    parent.insertBefore(batch, before);
+}
+
+export const dom_mount = target => handle => {
+    insertDOM(mountTarget(target), handle);
+};
+
+export const dom_remove = handle => {
+    for (const root of liveRoots(handle)) root.remove();
+};
+
+export const dom_replace = old => replacement => {
+    const roots = liveRoots(old);
+    if (old === replacement) return;
+    const parent = roots[0].parentNode;
+    if (!parent || roots.some(root => root.parentNode !== parent)) {
+        throw new TypeError("JyML DOM: cannot replace an unmounted or split instance");
+    }
+    insertDOM(parent, replacement, roots[0]);
+    dom_remove(old);
+};
