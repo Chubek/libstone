@@ -14,6 +14,9 @@ endif()
 
 include(GNUInstallDirs)
 include(CMakePackageConfigHelpers)
+if(NOT TARGET Cephyr::Runtime)
+  add_subdirectory(runtime)
+endif()
 add_subdirectory(preprocessor)
 option(CEPHYR_BUILD_TESTS "Build and register Cephyr tests" ON)
 option(CEPHYR_INSTALL_PYTHON "Install the in-process Python bindings" ON)
@@ -395,7 +398,7 @@ install(FILES benchmark/README.md benchmark/run.py benchmark/workloads.py benchm
   DESTINATION "${cephyr_data_dir}/benchmark")
 install(FILES benchmark/tools/time_sandslab.py DESTINATION "${cephyr_data_dir}/benchmark/tools")
 install(DIRECTORY benchmark/fixtures DESTINATION "${cephyr_data_dir}/benchmark")
-install(FILES Cephyr.toml README.md C11.md EMBEDDING.md SDK.md
+install(FILES Cephyr.toml README.md C11.md EMBEDDING.md SDK.md RUNTIME.md
   DESTINATION "${cephyr_data_dir}")
 install(FILES MOONSTONE.md MOONSTONE_ANALYSIS.md DESTINATION "${cephyr_data_dir}" OPTIONAL)
 install(FILES extension/README.md extension/CONFIGURATION.md DESTINATION "${cephyr_data_dir}/extension")

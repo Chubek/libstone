@@ -132,6 +132,9 @@ file-scope declarations and target layouts without generating code.
 
 ## Embedding and extensions
 
+The [runtime SDK](RUNTIME.md) exposes Millstone containers and projected C
+functions through a shared C ABI for language hosts.
+
 The installed shared library, `libcephyr`, exposes a versioned C ABI through
 `<cephyr/Cephyr.h>` and a C++ convenience wrapper in `<cephyr/Cephyr.hpp>`.
 CMake applications can use `find_package(Cephyr CONFIG REQUIRED)` and link

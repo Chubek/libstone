@@ -1,0 +1,84 @@
+# Cephyr runtime SDK v1
+
+Language hosts can link Cephyr::Runtime and include `<cephyr/CephyrRuntime.h>`.
+The standalone build needs a C11 compiler and C++20 compiler. From the repository root run
+
+```sh
+cmake -S cornerstone/Cephyr/runtime -B build/runtime
+cmake --build build/runtime
+cmake --install build/runtime --prefix "$PWD/local"
+```
+
+Use `find_package(CephyrRuntime CONFIG REQUIRED)` after a standalone install or
+`find_package(Cephyr CONFIG REQUIRED)` after a compiler install. FFI clients
+can load libcephyr_runtime.so.1 and compare cephyr_rt_version() with 1.
+
+## Host contract
+
+Open one runtime per execution. Serialize access to each instance. Import by
+name and enumerate operations with cephyr_rt_count and cephyr_rt_operation.
+Cache indices only with their module. The runtime owns descriptors, names,
+module pointers and live containers until cephyr_rt_close. Destroy invalidates
+one container immediately. Handle tokens are process-local and belong to one
+runtime and adapter. Never persist them or treat them as addresses.
+
+```c
+#include <cephyr/CephyrRuntime.h>
+#include <string.h>
+
+int make_queue(cephyr_runtime *rt, const cephyr_module **queue, cephyr_value *handle)
+{
+    if (cephyr_rt_import(rt, "kernels.millstone.queue", queue)) return -1;
+    for (size_t i = 0; i < cephyr_rt_count(*queue); ++i) {
+        const cephyr_operation *op = cephyr_rt_operation(*queue, i);
+        if (!strcmp(op->name, "New"))
+            return cephyr_rt_call(rt, *queue, i, NULL, 0, handle);
+    }
+    return -1;
+}
+```
+
+Open with flags 0 for built-ins. Calls take up to eight tagged values.
+Pass a writable result even for CEPHYR_VOID. Configure, import and call return
+zero on success. On failure ignore outputs and copy cephyr_rt_error(rt)
+before the next such operation. CEPHYR_RT_CHECK allows discovery and rejects
+execution.
+
+## Built-in modules
+
+Append one suffix to `kernels.millstone.`. All modules expose New() returning a
+handle, Size(h) returning an integer and Destroy(h) returning void. Each
+operation below takes h first. Remaining arguments and nonvoid results are
+signed 64-bit integers. Indices start at zero.
+
+| Suffix | Operations after the handle |
+| --- | --- |
+| vec | Push(value), Pop(), Get(index), Set(index, value) |
+| stack | Push(value), Pop() in LIFO order |
+| queue | Push(value), Pop() in FIFO order |
+| deque | PushFront(value), PushBack(value), PopFront(), PopBack() |
+| set | Add(value), Contains(value), Remove(value) |
+| map, avl | Set(key, value), Get(key), Remove(key) |
+| arena | Alloc(value), Get(index), Set(index, value), Reset() |
+
+Pop and Get return values. Empty pops, missing reads and invalid indices fail.
+Contains and Remove return 0 or 1. Arena Alloc returns a cell index. Reset
+invalidates all indices and subsequent allocations may reuse them.
+Other mutations return void. Map converts integer keys to decimal strings
+internally. The AVL adapter uses integer keys directly.
+
+## Native headers
+
+On Linux x86-64, opt into trusted native code with CEPHYR_RT_NATIVE. Before
+importing, call cephyr_rt_configure(rt, roots, driver, cc, timeout). Roots is
+a colon-separated list of directories with v1 `.tilly` manifests. The last
+three arguments default to cephyr, cc and 120 seconds when null. The host
+supplies these strings explicitly. The runtime copies them. For example,
+use root `millstone/kernels` and import `kernels.mulib.popcount`.
+
+Cephyr projects the C interface. Check mode stops after projection. Execution
+builds and loads a private shared object with the host compiler. Native imports
+run with host privileges. The scalar projection accepts integer arguments and
+integer or void results with range checks. Pointer ownership and struct layout
+require explicit adapters. The built-in namespace is reserved and never
+searches the filesystem.

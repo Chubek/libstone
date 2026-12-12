@@ -1,0 +1,10 @@
+G:Declare(Program, type: CLI, specs: YAML)
+{
+  $schema: "CLISpecs.schema.json@v1"
+  name: "Millstone queue"
+};
+G:ImportKernel(Q){kernels.millstone.queue};
+Env:Let(name: jobs){Q:New{};};
+Q:Push{Env:Get{jobs}; Expr:Eval{6 * 7};};
+Q:Pop{Env:Get{jobs};};
+Q:Destroy{Env:Get{jobs};};

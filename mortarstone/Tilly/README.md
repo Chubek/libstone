@@ -427,6 +427,14 @@ examples and a procedure that uppercases the basename of its input.
 
 ## Runtime imports from C headers
 
+The [Cephyr runtime SDK](../../cornerstone/Cephyr/RUNTIME.md) provides
+built-in containers under `kernels.millstone.*`. These imports need no
+kernel path, compiler or trust flag. Tilly represents handles as integer
+tokens. Pass them back to the same adapter within the same execution.
+See [Millstone.tly](examples/Millstone.tly) for a FIFO queue.
+
+### External C headers
+
 On Linux x86-64, a Tilly CLI program can import selected functions from C
 headers through a generated bridge. Tilly projects the declarations with
 Cephyr; `run` then checks them with the host C compiler, builds a private
@@ -436,7 +444,7 @@ Imported functions and companion libraries execute as **native code inside the
 Tilly process**. They run with Tilly's permissions, environment and open file
 descriptors; the bridge is not a sandbox. Set
 `TILLY_ALLOW_NATIVE_KERNELS=1` only when both the Tilly program and every
-directory on `TILLY_KERNEL_PATH` are trusted. Without that variable each
+directory on `TILLY_KERNEL_PATH` are trusted. Without that variable each external
 `G:ImportKernel` fails.
 
 ```text
@@ -609,7 +617,7 @@ functions, and one execution may import at most 64 aliases.
 
 ### check, inspect, and run
 
-Cephyr is always involved: it runs a Tilly Lua compiler extension and projects
+Cephyr is always involved: it runs a Cephyr runtime compiler extension and projects
 the C interface. `TILLY_CEPHYR` defaults to `cephyr` on `PATH`. Like
 `TILLY_KERNEL_CC`, it names an executable, not a shell command line; use a
 small wrapper script when extra flags are required. All three modes still

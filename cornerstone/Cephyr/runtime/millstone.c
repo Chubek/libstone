@@ -1,0 +1,16 @@
+#define MULIB_IMPL_VEC
+#include "mulib-vec.h"
+#define MULIB_IMPL_STACK
+#include "mulib-stack.h"
+#define MULIB_IMPL_QUEUE
+#include "mulib-queue.h"
+#define MULIB_IMPL_DEQUE
+#include "mulib-deque.h"
+#define MULIB_IMPL_MAP
+#include "mulib-map.h"
+#define MULIB_IMPL_SET
+#include "mulib-set.h"
+#define MULIB_IMPL_AVL
+#include "mulib-avl.h"
+#define MULIB_IMPL_ARENA
+#include "mulib-arena.h"
