@@ -1,0 +1,49 @@
+%YAML 1.2
+---
+name: Amalgam8
+file_extensions: [am8]
+scope: source.amalgam8
+contexts:
+  main:
+    - match: ';.*$'
+      scope: comment.line.semicolon.amalgam8
+    - match: '"'
+      scope: punctuation.definition.string.begin.amalgam8
+      push: quoted
+    - match: '\('
+      scope: punctuation.section.group.begin.amalgam8
+    - match: '\)'
+      scope: punctuation.section.group.end.amalgam8
+    - match: '(?:library|module|import|export|include|use|native)(?=$|[\s();])'
+      scope: keyword.control.import.amalgam8
+    - match: '(?:declarations|def|type|record|enum|fn|extern|var|cli|cpp-type)(?=$|[\s();])'
+      scope: storage.type.amalgam8
+    - match: '(?:syntax|stage|stage-bind|stage-fn|lambda|equal\?|list|quote|quasiquote|splice|splice-list|fresh)(?=$|[\s();])'
+      scope: keyword.other.macro.amalgam8
+    - match: '(?:block|let|set|if|while|return|expr)(?=$|[\s();])'
+      scope: keyword.control.amalgam8
+    - match: '(?:call|field|ptr-field|index|string|raw|c|cpp)(?=$|[\s();])'
+      scope: support.function.amalgam8
+    - match: '(?:void|char|short|int|long|float|double|signed|unsigned|bool|size_t|ptrdiff_t|ptr|const|volatile|array|function|u?int(?:8|16|32|64)_t)(?=$|[\s();])'
+      scope: support.type.amalgam8
+    - match: '(?:true|false)(?=$|[\s();])'
+      scope: constant.language.amalgam8
+    - match: '\$[A-Za-z_][\w-]*'
+      scope: variable.parameter.amalgam8
+    - match: '[A-Za-z_]\w*\.[A-Za-z_]\w*'
+      scope: variable.other.qualified.amalgam8
+    - match: '[+-]?(?:0[xX][\da-fA-F]+(?:\.[\da-fA-F]*)?(?:[pP][+-]?\d+)?|(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)[uUlLfF]*(?=$|[\s();])'
+      scope: constant.numeric.amalgam8
+    - match: '[+*/%<>=!&|^~-]+(?=$|[\s();])'
+      scope: keyword.operator.amalgam8
+    - match: '[^\s();"]+'
+      scope: variable.other.amalgam8
+  quoted:
+    - meta_scope: string.quoted.double.amalgam8
+    - match: '\\[nrt"\\]'
+      scope: constant.character.escape.amalgam8
+    - match: '\\.'
+      scope: invalid.illegal.escape.amalgam8
+    - match: '"'
+      scope: punctuation.definition.string.end.amalgam8
+      pop: true
