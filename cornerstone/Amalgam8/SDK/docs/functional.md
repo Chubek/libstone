@@ -19,7 +19,10 @@ The native C compiler's --emit-amir output retains its original representation.
 ## Unit format
 
 Use an object with source_semantics set to "functional-v1", ordered bindings
-of [name, expression] pairs and an exports array of names. Optional fields are
+of [name, expression] pairs and an exports array. Each export is a binding
+name or `[local, public]`, where `public` is a unique ECMAScript export name.
+An alias can contain arbitrary Unicode scalars and is quoted when necessary.
+Optional fields are
 opaque_types (unique names), variants (type to constructor to payload type),
 and imports (ordered [local, moduleSpecifier, exportedName, type] entries).
 Use ASCII identifiers beginning with a letter or underscore. Import paths resolve

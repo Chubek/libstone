@@ -4,13 +4,16 @@ import re
 from .amir import AmirError
 
 
+IDENTIFIER = re.compile(r'[A-Za-z_][A-Za-z_0-9]*')
+
+
 def require(ok, message):
     if not ok:
         raise AmirError(message)
 
 
 def name(value):
-    require(isinstance(value, str) and re.fullmatch(r'[A-Za-z_][A-Za-z_0-9]*', value),
+    require(isinstance(value, str) and IDENTIFIER.fullmatch(value),
             'expected an identifier')
     return value
 
@@ -18,6 +21,12 @@ def name(value):
 def quoted(value):
     require(isinstance(value, str), 'expected string')
     return json.dumps(value, ensure_ascii=True).replace('<', r'\u003c')
+
+
+def export_name(value):
+    require(isinstance(value, str) and not any(0xD800 <= ord(c) <= 0xDFFF for c in value),
+            'expected a Unicode scalar export name')
+    return value if IDENTIFIER.fullmatch(value) else quoted(value)
 
 
 def sequence(value):
@@ -167,9 +176,16 @@ class Compiler:
             env[key] = (ty, local)
             lines.append(f'const {local} = {value};')
         exports = {}
-        for key in sequence(unit.get('exports')):
-            require(name(key) in env and key not in exports, 'unknown or duplicate export ' + key)
-            exports[key] = env[key][1] + ' as ' + key
+        for entry in sequence(unit.get('exports')):
+            if isinstance(entry, str):
+                key, public = entry, entry
+            else:
+                require(len(sequence(entry)) == 2, 'expected export name or [local, public]')
+                key, public = entry
+            rendered = export_name(public)
+            require(name(key) in env and public not in exports,
+                    'unknown or duplicate export ' + rendered)
+            exports[public] = env[key][1] + ' as ' + rendered
         lines.append('export { ' + ', '.join(exports.values()) + ' };')
         return '\n'.join(lines) + '\n'
 

@@ -35,6 +35,25 @@ class Functional(unittest.TestCase):
         self.assertNotIn('process.', js)
         self.assertEqual(js, sdk.adapt(self.unit, self.target))
 
+    def test_bad_export_aliases(self):
+        for entries in ([['answer']], [['missing', 'valid']], [['answer', 1]],
+                        [['answer', '\ud800']], ['answer', ['increment', 'answer']]):
+            with self.subTest(entries=entries), self.assertRaises(sdk.AmirError):
+                self.unit['exports'] = entries
+                sdk.adapt(self.unit, self.target)
+
+    @unittest.skipUnless(shutil.which('node'), 'requires Node')
+    def test_export_aliases(self):
+        self.unit['exports'] = ['answer', ['answer', 'café'], ['increment', 'with-dash']]
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / 'out.mjs').write_text(sdk.adapt(self.unit, self.target))
+            subprocess.run(['node', '--input-type=module', '-e', '''
+                import * as result from "./out.mjs";
+                if (result.answer !== 42n || result["café"] !== 42n ||
+                    result["with-dash"](4n) !== 5n) throw Error("wrong exports");
+            '''], cwd=root, check=True)
+
     @unittest.skipUnless(shutil.which('node'), 'requires Node')
     def test_runtime(self):
         u = self.unit
