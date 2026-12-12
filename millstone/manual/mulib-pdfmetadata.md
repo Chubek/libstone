@@ -7,7 +7,7 @@
 
 ## Purpose
 
-Owned bounded registry of PDF metadata entries; replace, lookup and remove by name.
+Document Info dictionary emission and metadata registry.
 
 ## API
 
@@ -19,6 +19,16 @@ int mulib_pdfmetadata_set(mulib_pdfmetadata_table_t *table, const char *key, con
 const char *mulib_pdfmetadata_get(const mulib_pdfmetadata_table_t *table, const char *key);
 int mulib_pdfmetadata_erase(mulib_pdfmetadata_table_t *table, const char *key);
 ```
+
+## PDF emission
+
+```c
+int mulib_pdfmetadata_info(const mulib_pdfmetadata_table_t *t, mulib_typecore_buf_t *out);
+```
+
+Serialize UTF-8 Title, Author, Subject, Keywords, Creator and Producer values into Unicode PDF strings. Other keys fail to prevent silent loss.
+
+Return 1 on success and 0 on failure. Output buffers retain their original bytes on failure.
 
 ## Behavior and limitations
 

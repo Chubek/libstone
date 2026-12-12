@@ -7,7 +7,7 @@
 
 ## Purpose
 
-Owned bounded registry of bookmark titles and destinations; replace, lookup and remove by name.
+Flat outline tree serialization and bookmark registry.
 
 ## API
 
@@ -19,6 +19,18 @@ int mulib_pdfoutline_set(mulib_pdfoutline_table_t *table, const char *key, const
 const char *mulib_pdfoutline_get(const mulib_pdfoutline_table_t *table, const char *key);
 int mulib_pdfoutline_erase(mulib_pdfoutline_table_t *table, const char *key);
 ```
+
+## PDF emission
+
+```c
+int mulib_pdfoutline_root(size_t first, size_t count, mulib_typecore_buf_t *out);
+int mulib_pdfoutline_item(size_t parent, size_t first, size_t count, size_t index,
+                          size_t page, const char *title, mulib_typecore_buf_t *out);
+```
+
+Append a root or a single bookmark body. Assign consecutive object numbers beginning at first for the items. Index is zero-based. Parent and page are indirect object numbers. Titles are UTF-8.
+
+Return 1 on success and 0 on failure. Output buffers retain their original bytes on failure.
 
 ## Behavior and limitations
 

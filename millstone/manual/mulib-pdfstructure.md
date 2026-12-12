@@ -7,7 +7,7 @@
 
 ## Purpose
 
-Owned bounded registry of structural role tags; replace, lookup and remove by name.
+PDF 1.4 object assembly, stream serialization and structure registry.
 
 ## API
 
@@ -19,6 +19,18 @@ int mulib_pdfstructure_set(mulib_pdfstructure_table_t *table, const char *key, c
 const char *mulib_pdfstructure_get(const mulib_pdfstructure_table_t *table, const char *key);
 int mulib_pdfstructure_erase(mulib_pdfstructure_table_t *table, const char *key);
 ```
+
+## PDF emission
+
+```c
+int mulib_pdfstructure_stream(mulib_typecore_slice_t data, mulib_typecore_buf_t *out);
+int mulib_pdfstructure_write(const mulib_typecore_slice_t *objects, size_t count,
+                             size_t root, size_t info, mulib_typecore_buf_t *out);
+```
+
+Supply trusted object bodies in ID order starting at 1. Include the catalog and page tree. Pass 0 for absent Info. The writer requires an empty destination and generates generation-zero classic xref entries. It does not validate object syntax or references inside bodies. Stream takes raw bytes and emits an unfiltered stream body.
+
+Return 1 on success and 0 on failure. Output buffers retain their original bytes on failure.
 
 ## Behavior and limitations
 
@@ -75,3 +87,12 @@ Compile the example from the repository root on Linux:
 cc -std=c11 -Wall -Wextra -Wpedantic -Werror -UNDEBUG -Ikernels examples/mulib-pdfstructure.c -pthread -lm -ldl -o mulib-example
 ```
 <!-- /manual-reference -->
+
+## Combined example
+
+From millstone run `make build/test-pdf-emit` and then
+`build/test-pdf-emit example.pdf`. The [integration test](../tests/test-pdf-emit.c)
+assembles eleven objects, including a binary image, a note, two bookmarks
+and a Unicode title. It checks the offsets against the serialized object IDs.
+Object numbers correspond to array indices plus one. Keep all borrowed slices
+alive until the writer returns. Free each owned buffer with `mulib_typecore_free`.

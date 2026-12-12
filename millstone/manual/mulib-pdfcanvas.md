@@ -7,13 +7,24 @@
 
 ## Purpose
 
-Single-page PDF 1.4 document writer with Helvetica ASCII text.
+Isolated image placement and single-page PDF 1.4 ASCII text writer.
 
 ## API
 
 ```c
 int mulib_pdfcanvas_write_text(const char *text,double x,double y,double font_size,mulib_typecore_buf_t *out);
 ```
+
+## PDF emission
+
+```c
+int mulib_pdfcanvas_image(unsigned resource, int x, int y, int width, int height,
+                          mulib_typecore_buf_t *out);
+```
+
+Place an image named Im followed by the positive resource number. Width and height are positive integer page units. The emitted q and Q isolate the transform.
+
+Return 1 on success and 0 on failure. Output buffers retain their original bytes on failure.
 
 ## Behavior and limitations
 

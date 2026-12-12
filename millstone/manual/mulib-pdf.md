@@ -88,3 +88,15 @@ Compile the example from the repository root on Linux:
 cc -std=c11 -Wall -Wextra -Wpedantic -Werror -UNDEBUG -Ikernels examples/modules/pdf.c -pthread -lm -ldl -o mulib-example
 ```
 <!-- /manual-reference -->
+
+## Graphics state and curves
+
+Use `mulib_pdf_save(doc, page)` and `mulib_pdf_restore(doc, page)` around
+temporary color or transform changes. Each page has an independent limit of
+64 saves. Restore underflow and writing with outstanding saves return
+`MULIB_PDF_EINVAL`. The document remains editable after either error.
+
+`mulib_pdf_concat(doc, page, matrix)` takes six doubles in PDF operand order.
+`mulib_pdf_cubic(doc, page, xy, width)` strokes a cubic from four consecutive
+x,y pairs (start, two controls, end). Both use the existing coordinate bounds
+and three-decimal rounding. Use mulib-pdfstructure for custom object graphs.

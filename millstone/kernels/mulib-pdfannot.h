@@ -1,5 +1,5 @@
 /** @file mulib-pdfannot.h
- * @brief Owned bounded registry of annotations and destinations; replace, lookup and remove by name.
+ * @brief Text annotation serialization and destination registry.
  * ISO C11, no third-party libraries. Define MULIB_IMPL_PDFANNOT once.
  * Public implementation depends on mulib-typecore.h (MULIB_IMPL_TYPECORE).
  * See manual/mulib-pdfannot.md for scope and limitations.
@@ -18,6 +18,8 @@ void mulib_pdfannot_destroy(mulib_pdfannot_table_t *table);
 int mulib_pdfannot_set(mulib_pdfannot_table_t *table, const char *key, const char *value);
 const char *mulib_pdfannot_get(const mulib_pdfannot_table_t *table, const char *key);
 int mulib_pdfannot_erase(mulib_pdfannot_table_t *table, const char *key);
+int mulib_pdfannot_text(int left, int bottom, int right, int top,
+                        const char *text, mulib_typecore_buf_t *out);
 #ifdef __cplusplus
 }
 #endif
@@ -36,6 +38,19 @@ int mulib_pdfannot_set(mulib_pdfannot_table_t *t,const char *key,const char *val
  if(t->count==t->capacity){if(t->capacity>SIZE_MAX/sizeof(*t->entries)/2){free(k);free(v);return 0;}size_t c=t->capacity?t->capacity*2:8;void *p=realloc(t->entries,c*sizeof(*t->entries));if(!p){free(k);free(v);return 0;}t->entries=(mulib_pdfannot_entry_t*)p;t->capacity=c;}
  t->entries[t->count++]=(mulib_pdfannot_entry_t){k,v};return 1;}
 int mulib_pdfannot_erase(mulib_pdfannot_table_t *t,const char *key){if(!t||!key)return 0;for(size_t i=0;i<t->count;i++)if(!strcmp(t->entries[i].key,key)){free(t->entries[i].key);free(t->entries[i].value);memmove(t->entries+i,t->entries+i+1,(t->count-i-1)*sizeof(*t->entries));t->count--;return 1;}return 0;}
+
+#include "detail/mulib-pdfemit.h"
+
+int mulib_pdfannot_text(int left, int bottom, int right, int top,
+                        const char *text, mulib_typecore_buf_t *out)
+{
+    if (!out || left >= right || bottom >= top) return 0;
+    mulib_typecore_buf_t b = {0};
+    int ok = mulib_pdfemit_fmt(&b, "<< /Type /Annot /Subtype /Text /Rect [%d %d %d %d] /Contents ",
+                               left, bottom, right, top) &&
+             mulib_pdfemit_string(&b, text) && mulib_typecore_text(&b, " >>");
+    return mulib_pdfemit_finish(out, &b, ok);
+}
 #ifdef __cplusplus
 }
 #endif

@@ -7,7 +7,7 @@
 
 ## Purpose
 
-Bounds-checked output pdfimage structures binary inspection and record access.
+Raw 8-bit image XObject emission and binary inspection.
 
 ## API
 
@@ -18,6 +18,17 @@ int mulib_pdfimage_read_u16(const mulib_pdfimage_view_t *v, size_t offset, uint1
 int mulib_pdfimage_read_u32(const mulib_pdfimage_view_t *v, size_t offset, uint32_t *value);
 int mulib_pdfimage_slice(const mulib_pdfimage_view_t *v, size_t offset, size_t length, mulib_typecore_slice_t *out);
 ```
+
+## PDF emission
+
+```c
+int mulib_pdfimage_xobject(const mulib_pdfimage_view_t *v, size_t width, size_t height,
+                           unsigned channels, mulib_typecore_buf_t *out);
+```
+
+Supply tightly packed top-down rows. Channels 1, 3 and 4 select DeviceGray, DeviceRGB and DeviceCMYK. No alpha or compression. The byte count must match exactly.
+
+Return 1 on success and 0 on failure. Output buffers retain their original bytes on failure.
 
 ## Behavior and limitations
 

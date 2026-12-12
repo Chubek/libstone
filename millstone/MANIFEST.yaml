@@ -7211,7 +7211,7 @@ modules:
   header: kernels/mulib-pdfcanvas.h
   manual: manual/mulib-pdfcanvas.md
   macro: MULIB_IMPL_PDFCANVAS
-  purpose: Single-page PDF 1.4 document writer with Helvetica ASCII text.
+  purpose: Isolated image placement and single-page PDF 1.4 ASCII text writer.
   dependencies: [typecore]
   status: implemented
   example: examples/mulib-pdfcanvas.c
@@ -7219,7 +7219,7 @@ modules:
   header: kernels/mulib-pdffont.h
   manual: manual/mulib-pdffont.md
   macro: MULIB_IMPL_PDFFONT
-  purpose: Bounds-checked output pdffont structures binary inspection and record access.
+  purpose: Standard 14 Type 1 font dictionary emission and binary inspection.
   dependencies: [typecore]
   status: implemented
   example: examples/mulib-pdffont.c
@@ -7227,7 +7227,7 @@ modules:
   header: kernels/mulib-pdfimage.h
   manual: manual/mulib-pdfimage.md
   macro: MULIB_IMPL_PDFIMAGE
-  purpose: Bounds-checked output pdfimage structures binary inspection and record access.
+  purpose: Raw 8-bit image XObject emission and binary inspection.
   dependencies: [typecore]
   status: implemented
   example: examples/mulib-pdfimage.c
@@ -7235,7 +7235,7 @@ modules:
   header: kernels/mulib-pdfannot.h
   manual: manual/mulib-pdfannot.md
   macro: MULIB_IMPL_PDFANNOT
-  purpose: Owned bounded registry of annotations and destinations; replace, lookup and remove by name.
+  purpose: Text annotation serialization and destination registry.
   dependencies: [typecore]
   status: implemented
   example: examples/mulib-pdfannot.c
@@ -7243,7 +7243,7 @@ modules:
   header: kernels/mulib-pdfoutline.h
   manual: manual/mulib-pdfoutline.md
   macro: MULIB_IMPL_PDFOUTLINE
-  purpose: Owned bounded registry of bookmark titles and destinations; replace, lookup and remove by name.
+  purpose: Flat outline tree serialization and bookmark registry.
   dependencies: [typecore]
   status: implemented
   example: examples/mulib-pdfoutline.c
@@ -7251,7 +7251,7 @@ modules:
   header: kernels/mulib-pdfstructure.h
   manual: manual/mulib-pdfstructure.md
   macro: MULIB_IMPL_PDFSTRUCTURE
-  purpose: Owned bounded registry of structural role tags; replace, lookup and remove by name.
+  purpose: PDF 1.4 object assembly, stream serialization and structure registry.
   dependencies: [typecore]
   status: implemented
   example: examples/mulib-pdfstructure.c
@@ -7259,7 +7259,7 @@ modules:
   header: kernels/mulib-pdfmetadata.h
   manual: manual/mulib-pdfmetadata.md
   macro: MULIB_IMPL_PDFMETADATA
-  purpose: Owned bounded registry of PDF metadata entries; replace, lookup and remove by name.
+  purpose: Document Info dictionary emission and metadata registry.
   dependencies: [typecore]
   status: implemented
   example: examples/mulib-pdfmetadata.c

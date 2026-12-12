@@ -1,5 +1,5 @@
 /** @file mulib-pdfcanvas.h
- * @brief Single-page PDF 1.4 document writer with Helvetica ASCII text.
+ * @brief Isolated image placement and single-page PDF 1.4 ASCII text writer.
  * ISO C11, no third-party libraries. Define MULIB_IMPL_PDFCANVAS once.
  * Public implementation depends on mulib-typecore.h (MULIB_IMPL_TYPECORE).
  * See manual/mulib-pdfcanvas.md for scope and limitations.
@@ -13,6 +13,8 @@
 extern "C" {
 #endif
 int mulib_pdfcanvas_write_text(const char *text,double x,double y,double font_size,mulib_typecore_buf_t *out);
+int mulib_pdfcanvas_image(unsigned resource, int x, int y, int width, int height,
+                          mulib_typecore_buf_t *out);
 #ifdef __cplusplus
 }
 #endif
@@ -37,6 +39,18 @@ int mulib_pdfcanvas_write_text(const char *text,double x,double y,double pt,muli
  if(!mulib_typecore_text(&b,"trailer << /Size 6 /Root 1 0 R >>\nstartxref\n")||!mulib_pdfcanvas_printf_(&b,"%zu",xref)||!mulib_typecore_text(&b,"\n%%EOF\n")||!mulib_typecore_append(out,b.data,b.size))goto fail;
  mulib_typecore_free(&content);mulib_typecore_free(&b);return 1;
  fail:mulib_typecore_free(&content);mulib_typecore_free(&b);return 0;}
+
+#include "detail/mulib-pdfemit.h"
+
+int mulib_pdfcanvas_image(unsigned resource, int x, int y, int width, int height,
+                          mulib_typecore_buf_t *out)
+{
+    if (!resource || width <= 0 || height <= 0) return 0;
+    mulib_typecore_buf_t b = {0};
+    int ok = mulib_pdfemit_fmt(&b, "q %d 0 0 %d %d %d cm /Im%u Do Q\n",
+                               width, height, x, y, resource);
+    return mulib_pdfemit_finish(out, &b, ok);
+}
 #ifdef __cplusplus
 }
 #endif

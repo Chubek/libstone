@@ -49,6 +49,14 @@ extern "C"
   int mulib_pdf_rect (mulib_pdf_t *pdf, size_t page, double x, double y,
                       double width, double height, int fill,
                       double line_width);
+  /** Save and restore page graphics state. Balance all saves before writing. */
+  int mulib_pdf_save (mulib_pdf_t *pdf, size_t page);
+  int mulib_pdf_restore (mulib_pdf_t *pdf, size_t page);
+  /** Concatenate the six PDF matrix operands in a,b,c,d,e,f order. */
+  int mulib_pdf_concat (mulib_pdf_t *pdf, size_t page, const double matrix[6]);
+  /** Stroke a cubic from point 0 via controls 1 and 2 to point 3. */
+  int mulib_pdf_cubic (mulib_pdf_t *pdf, size_t page, const double xy[8],
+                       double width);
   /** @brief Append a complete PDF with classic xref/trailer. At least one page
    * is required. Does not freeze pdf; input document remains reusable. */
   int mulib_pdf_write (const mulib_pdf_t *pdf, mulib_buffer_t *out);
@@ -65,6 +73,7 @@ struct mulib_pdf_page
 {
   mulib_strbuf_t content;
   double width, height;
+  unsigned depth;
 };
 static int
 mulib_pdf_printf_ (mulib_strbuf_t *out, const char *format, ...)
@@ -229,6 +238,58 @@ mulib_pdf_rect (mulib_pdf_t *d, size_t page, double x, double y, double width,
   return mulib_pdf_commit_ (d, page, &s, ok);
 }
 int
+mulib_pdf_save (mulib_pdf_t *d, size_t page)
+{
+  if (!mulib_pdf_page_valid_ (d, page))
+    return MULIB_PDF_EINVAL;
+  if (d->pages[page].depth >= 64)
+    return MULIB_PDF_ELIMIT;
+  if (!mulib_strbuf_append (&d->pages[page].content, "q\n"))
+    return MULIB_PDF_ENOMEM;
+  ++d->pages[page].depth;
+  return 0;
+}
+int
+mulib_pdf_restore (mulib_pdf_t *d, size_t page)
+{
+  if (!mulib_pdf_page_valid_ (d, page) || !d->pages[page].depth)
+    return MULIB_PDF_EINVAL;
+  if (!mulib_strbuf_append (&d->pages[page].content, "Q\n"))
+    return MULIB_PDF_ENOMEM;
+  --d->pages[page].depth;
+  return 0;
+}
+static int
+mulib_pdf_operands_ (mulib_pdf_t *d, size_t page, const double *v, size_t n,
+                     double width)
+{
+  mulib_strbuf_t b = { 0 };
+  int ok = 1;
+  if (!mulib_pdf_page_valid_ (d, page) || !v || !isfinite (width)
+      || width < 0 || width > 1000)
+    return MULIB_PDF_EINVAL;
+  for (size_t i = 0; i < n; ++i)
+    if (!mulib_pdf_coord_ (v[i]))
+      return MULIB_PDF_EINVAL;
+  if (n == 8)
+    ok = mulib_pdf_number_ (&b, width) && mulib_strbuf_append (&b, " w ");
+  for (size_t i = 0; ok && i < n; ++i)
+    ok = mulib_pdf_number_ (&b, v[i])
+         && mulib_strbuf_append (&b, n == 8 && i == 1 ? " m " : " ");
+  return mulib_pdf_commit_ (d, page, &b,
+                            ok && mulib_strbuf_append (&b, n == 8 ? "c S\n" : "cm\n"));
+}
+int
+mulib_pdf_concat (mulib_pdf_t *d, size_t page, const double matrix[6])
+{
+  return mulib_pdf_operands_ (d, page, matrix, 6, 0);
+}
+int
+mulib_pdf_cubic (mulib_pdf_t *d, size_t page, const double xy[8], double width)
+{
+  return mulib_pdf_operands_ (d, page, xy, 8, width);
+}
+int
 mulib_pdf_write (const mulib_pdf_t *d, mulib_buffer_t *out)
 {
   mulib_strbuf_t s = { 0 };
@@ -242,6 +303,8 @@ mulib_pdf_write (const mulib_pdf_t *d, mulib_buffer_t *out)
    * without first attempting an equally huge temporary allocation. */
   for (i = 0; i < d->count; ++i)
     {
+      if (d->pages[i].depth)
+        return MULIB_PDF_EINVAL;
       if (d->pages[i].content.length > UINT32_MAX - total)
         return MULIB_PDF_ELIMIT;
       total += d->pages[i].content.length;

@@ -1,5 +1,5 @@
 /** @file mulib-pdfoutline.h
- * @brief Owned bounded registry of bookmark titles and destinations; replace, lookup and remove by name.
+ * @brief Flat outline tree serialization and bookmark registry.
  * ISO C11, no third-party libraries. Define MULIB_IMPL_PDFOUTLINE once.
  * Public implementation depends on mulib-typecore.h (MULIB_IMPL_TYPECORE).
  * See manual/mulib-pdfoutline.md for scope and limitations.
@@ -18,6 +18,9 @@ void mulib_pdfoutline_destroy(mulib_pdfoutline_table_t *table);
 int mulib_pdfoutline_set(mulib_pdfoutline_table_t *table, const char *key, const char *value);
 const char *mulib_pdfoutline_get(const mulib_pdfoutline_table_t *table, const char *key);
 int mulib_pdfoutline_erase(mulib_pdfoutline_table_t *table, const char *key);
+int mulib_pdfoutline_root(size_t first, size_t count, mulib_typecore_buf_t *out);
+int mulib_pdfoutline_item(size_t parent, size_t first, size_t count, size_t index,
+                          size_t page, const char *title, mulib_typecore_buf_t *out);
 #ifdef __cplusplus
 }
 #endif
@@ -36,6 +39,32 @@ int mulib_pdfoutline_set(mulib_pdfoutline_table_t *t,const char *key,const char 
  if(t->count==t->capacity){if(t->capacity>SIZE_MAX/sizeof(*t->entries)/2){free(k);free(v);return 0;}size_t c=t->capacity?t->capacity*2:8;void *p=realloc(t->entries,c*sizeof(*t->entries));if(!p){free(k);free(v);return 0;}t->entries=(mulib_pdfoutline_entry_t*)p;t->capacity=c;}
  t->entries[t->count++]=(mulib_pdfoutline_entry_t){k,v};return 1;}
 int mulib_pdfoutline_erase(mulib_pdfoutline_table_t *t,const char *key){if(!t||!key)return 0;for(size_t i=0;i<t->count;i++)if(!strcmp(t->entries[i].key,key)){free(t->entries[i].key);free(t->entries[i].value);memmove(t->entries+i,t->entries+i+1,(t->count-i-1)*sizeof(*t->entries));t->count--;return 1;}return 0;}
+
+#include "detail/mulib-pdfemit.h"
+
+int mulib_pdfoutline_root(size_t first, size_t count, mulib_typecore_buf_t *out)
+{
+    if (!first || !count || first > 1000000 || count > 1000001 - first) return 0;
+    mulib_typecore_buf_t b = {0};
+    int ok = mulib_pdfemit_fmt(&b, "<< /Type /Outlines /First %zu 0 R /Last %zu 0 R /Count %zu >>",
+                               first, first + count - 1, count);
+    return mulib_pdfemit_finish(out, &b, ok);
+}
+
+int mulib_pdfoutline_item(size_t parent, size_t first, size_t count, size_t index,
+                          size_t page, const char *title, mulib_typecore_buf_t *out)
+{
+    if (!parent || !page || !first || index >= count || first > 1000000 ||
+        count > 1000001 - first || (parent >= first && parent < first + count)) return 0;
+    mulib_typecore_buf_t b = {0};
+    size_t id = first + index;
+    int ok = mulib_typecore_text(&b, "<< /Title ") && mulib_pdfemit_string(&b, title) &&
+             mulib_pdfemit_fmt(&b, " /Parent %zu 0 R /Dest [%zu 0 R /Fit]", parent, page) &&
+             (!index || mulib_pdfemit_fmt(&b, " /Prev %zu 0 R", id - 1)) &&
+             (index + 1 == count || mulib_pdfemit_fmt(&b, " /Next %zu 0 R", id + 1)) &&
+             mulib_typecore_text(&b, " >>");
+    return mulib_pdfemit_finish(out, &b, ok);
+}
 #ifdef __cplusplus
 }
 #endif

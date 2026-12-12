@@ -7,7 +7,7 @@
 
 ## Purpose
 
-Owned bounded registry of annotations and destinations; replace, lookup and remove by name.
+Text annotation serialization and destination registry.
 
 ## API
 
@@ -19,6 +19,17 @@ int mulib_pdfannot_set(mulib_pdfannot_table_t *table, const char *key, const cha
 const char *mulib_pdfannot_get(const mulib_pdfannot_table_t *table, const char *key);
 int mulib_pdfannot_erase(mulib_pdfannot_table_t *table, const char *key);
 ```
+
+## PDF emission
+
+```c
+int mulib_pdfannot_text(int left, int bottom, int right, int top,
+                        const char *text, mulib_typecore_buf_t *out);
+```
+
+Append a Text annotation body with a positive-area rectangle in page units and UTF-8 contents. Reference it from the page Annots array.
+
+Return 1 on success and 0 on failure. Output buffers retain their original bytes on failure.
 
 ## Behavior and limitations
 

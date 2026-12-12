@@ -7,7 +7,7 @@
 
 ## Purpose
 
-Bounds-checked output pdffont structures binary inspection and record access.
+Standard 14 Type 1 font dictionary emission and binary inspection.
 
 ## API
 
@@ -18,6 +18,16 @@ int mulib_pdffont_read_u16(const mulib_pdffont_view_t *v, size_t offset, uint16_
 int mulib_pdffont_read_u32(const mulib_pdffont_view_t *v, size_t offset, uint32_t *value);
 int mulib_pdffont_slice(const mulib_pdffont_view_t *v, size_t offset, size_t length, mulib_typecore_slice_t *out);
 ```
+
+## PDF emission
+
+```c
+int mulib_pdffont_standard(const char *name, mulib_typecore_buf_t *out);
+```
+
+Pass a standard BaseFont name without a slash. Latin fonts use WinAnsiEncoding. Symbol and ZapfDingbats retain their built-in encoding. No embedding.
+
+Return 1 on success and 0 on failure. Output buffers retain their original bytes on failure.
 
 ## Behavior and limitations
 
