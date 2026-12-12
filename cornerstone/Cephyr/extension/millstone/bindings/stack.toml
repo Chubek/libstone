@@ -1,0 +1,19 @@
+[kernel]
+name = "stack"
+type = "mulib_stack_t"
+ownership = "managed"
+pointer = true
+state = ""
+init = 'self = mulib_stack_create(); if (!self) throw std::bad_alloc(); mulib_stack_set_stride(self, sizeof(Word));'
+destroy = 'mulib_stack_destroy(self);'
+size = "self->length"
+
+[operations.Push]
+arguments = ["handle", "i64"]
+returns = "void"
+body = '''require(mulib_stack_push(self, &x));'''
+
+[operations.Pop]
+arguments = ["handle"]
+returns = "i64"
+body = '''Word out; found(mulib_stack_pop(self, &out)); return out;'''

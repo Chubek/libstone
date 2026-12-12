@@ -1,0 +1,24 @@
+[kernel]
+name = "avl"
+type = "mulib_avl_t"
+ownership = "managed"
+pointer = false
+state = ""
+init = 'mulib_avl_init(&self);'
+destroy = 'mulib_avl_free(&self);'
+size = "self.size"
+
+[operations.Get]
+arguments = ["handle", "i64"]
+returns = "i64"
+body = '''uint64_t bits; found(mulib_avl_get(&self, x, &bits)); return std::bit_cast<Word>(bits);'''
+
+[operations.Set]
+arguments = ["handle", "i64", "i64"]
+returns = "void"
+body = '''require(mulib_avl_set(&self, x, std::bit_cast<uint64_t>(y)));'''
+
+[operations.Remove]
+arguments = ["handle", "i64"]
+returns = "i64"
+body = '''return mulib_avl_remove(&self, x, nullptr);'''

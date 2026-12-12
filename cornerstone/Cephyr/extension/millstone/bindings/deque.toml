@@ -1,0 +1,29 @@
+[kernel]
+name = "deque"
+type = "mulib_deque_t"
+ownership = "managed"
+pointer = false
+state = ""
+init = 'mulib_deque_init(&self, sizeof(Word));'
+destroy = 'mulib_deque_free(&self);'
+size = "self.length"
+
+[operations.PushFront]
+arguments = ["handle", "i64"]
+returns = "void"
+body = '''require(mulib_deque_push_front(&self, &x));'''
+
+[operations.PopFront]
+arguments = ["handle"]
+returns = "i64"
+body = '''Word out; found(mulib_deque_pop_front(&self, &out)); return out;'''
+
+[operations.PushBack]
+arguments = ["handle", "i64"]
+returns = "void"
+body = '''require(mulib_deque_push_back(&self, &x));'''
+
+[operations.PopBack]
+arguments = ["handle"]
+returns = "i64"
+body = '''Word out; found(mulib_deque_pop_back(&self, &out)); return out;'''

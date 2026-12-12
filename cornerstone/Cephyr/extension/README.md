@@ -115,3 +115,43 @@ host. Profiles containing termkey also decode a split UTF-8 character.
 Use a native target and a compiler with the headers and facilities required
 by the selected kernels. Host C compiler probes exercise the kernels;
 `check_directives.py` exercises the Cephyr driver and extension diagnostics.
+
+### Runtime bindings
+
+From the Millstone extension directory, generate the default SDK profile with
+
+```sh
+python3 profile.py runtime_containers --out build --explain
+```
+
+The existing manifest supplies dependency order, headers and implementation
+switches. Only explicit roots receive adapters. The generator emits the C
+implementation once, a JSON operation catalog, C++ adapter and registry
+includes, and a C translation unit referencing the bound types and functions.
+Use a separate output directory per runtime profile. Pass
+`--project /path/to/cephyr` to project that unit to a .sexp interface with
+the generated extension active. Pass `--embed --cc cc` for the SDK's runtime
+mode. See [SDK build options](../RUNTIME.md).
+
+```c
+#pragma cephyr millstone_require vec
+#pragma cephyr millstone_export vec
+#pragma cephyr millstone_handle mulib_vec_t
+```
+
+The first directive checks membership including dependencies. The others
+assert that the selected profile exports the named adapter and recognizes
+the managed type. They do not change the profile or synthesize ownership.
+
+For a new managed container, add bindings/NAME.toml and include NAME in a
+binding profile. Use bindings/queue.toml as a minimal example. Descriptors
+are trusted build inputs containing C++20 snippets. The generator supplies
+New, Destroy and Size and an instance named self with the specified type.
+The pointer flag selects pointer storage. Optional state declares additional
+members. The init and destroy snippets own the instance lifetime. Destroy
+must not throw. Size is an expression. Each operation takes a handle and
+up to two signed 64-bit arguments named x and y. Return an integer for i64
+operations. The helpers require and found translate allocation and lookup
+failures. Use direct mulib_NAME(...) calls so the generator can resolve their
+addresses in runtime mode. The C++ compiler checks calls against header types.
+Profile generation does not infer pointer ownership from C declarations.

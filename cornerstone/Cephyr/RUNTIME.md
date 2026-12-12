@@ -1,7 +1,7 @@
 # Cephyr runtime SDK v1
 
 Language hosts can link Cephyr::Runtime and include `<cephyr/CephyrRuntime.h>`.
-The standalone build needs a C11 compiler and C++20 compiler. From the repository root run
+The standalone build needs C11 and C++20 compilers, Python 3.11+ and PyYAML. From the repository root run
 
 ```sh
 cmake -S cornerstone/Cephyr/runtime -B build/runtime
@@ -12,6 +12,39 @@ cmake --install build/runtime --prefix "$PWD/local"
 Use `find_package(CephyrRuntime CONFIG REQUIRED)` after a standalone install or
 `find_package(Cephyr CONFIG REQUIRED)` after a compiler install. FFI clients
 can load libcephyr_runtime.so.1 and compare cephyr_rt_version() with 1.
+
+## Selecting a binding profile
+
+Set `-DCEPHYR_RUNTIME_PROFILE=runtime_containers` (the default) and
+`-DCEPHYR_RUNTIME_MODE=shared` at configure time. The same options work
+when building Tilly. All three builds retain ABI 1.
+
+| Mode | Result |
+| --- | --- |
+| static | Archive including the generated profile implementation. Link with a C++ linker. |
+| shared | Shared SDK including the generated profile implementation. |
+| runtime | Shared SDK with embedded preprocessed C. On the first execution import per runtime, the configured C compiler builds the selected profile into a private shared object. |
+
+Runtime mode requires native Linux x86-64, a compatible build and execution
+toolchain, and CEPHYR_RT_NATIVE (Tilly uses TILLY_ALLOW_NATIVE_KERNELS=1).
+The embedded profile fixes the allowed modules at build time. Check mode
+uses generated descriptors without compiling or loading that image.
+The separate native header importer remains available in all modes.
+
+To select a subset, pass an absolute TOML path via CEPHYR_RUNTIME_CONFIG
+and select the matching profile name. For example
+
+```toml
+[profiles.small]
+kernels = ["queue", "set"]
+bindings = true
+```
+
+CEPHYR_RUNTIME_BINDINGS selects the descriptor directory. The generator
+installs profile metadata and the CCAMR extension under share/cephyr/profiles.
+Set CEPHYR_RUNTIME_DRIVER to an existing Cephyr executable to additionally
+project the C declarations and validate the binding pragmas during generation.
+See [profile generation](extension/README.md) for descriptor details.
 
 ## Host contract
 
@@ -38,7 +71,7 @@ int make_queue(cephyr_runtime *rt, const cephyr_module **queue, cephyr_value *ha
 }
 ```
 
-Open with flags 0 for built-ins. Calls take up to eight tagged values.
+Open with flags 0 for static or shared built-ins. Calls take up to eight tagged values.
 Pass a writable result even for CEPHYR_VOID. Configure, import and call return
 zero on success. On failure ignore outputs and copy cephyr_rt_error(rt)
 before the next such operation. CEPHYR_RT_CHECK allows discovery and rejects

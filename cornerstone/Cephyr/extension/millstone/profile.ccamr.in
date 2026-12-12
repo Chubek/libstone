@@ -15,3 +15,18 @@ cephyr.directive("millstone_require", function(ctx)
         cephyr.report("error", "millstone.require", "Profile @PROFILE@ lacks kernel " .. ctx.text, ctx.input_name, ctx.line, ctx.column)
     end
 end)
+
+local exports = {@EXPORTS@}
+local handles = {@HANDLES@}
+local function check_binding(which, members, ctx)
+    local name = ctx.text:match("^%s*([%w_]+)%s*$")
+    if not name or not members[name] then
+        cephyr.report("error", "millstone." .. which, "Profile @PROFILE@ lacks " .. which .. " " .. ctx.text, ctx.input_name, ctx.line, ctx.column)
+    end
+end
+cephyr.directive("millstone_export", function(ctx)
+    check_binding("export", exports, ctx)
+end)
+cephyr.directive("millstone_handle", function(ctx)
+    check_binding("handle", handles, ctx)
+end)

@@ -1,12 +1,6 @@
 #include "projection.hpp"
-#include "mulib-vec.h"
-#include "mulib-stack.h"
-#include "mulib-queue.h"
-#include "mulib-deque.h"
-#include "mulib-map.h"
-#include "mulib-set.h"
-#include "mulib-avl.h"
-#include "mulib-arena.h"
+#include CEPHYR_PROFILE_HEADER
+#include <string_view>
 #include <string>
 #include <vector>
 #include <unordered_map>
@@ -14,125 +8,58 @@
 #include <bit>
 
 using Word = int64_t;
+namespace {
+struct BindingLibrary {
+#ifdef CEPHYR_LAZY_PROFILE
+    std::shared_ptr<Module> image;
+    void load(const Tools &tools) {
+        if (image) return;
+        static constexpr char source[] =
+#include "embedded.inc"
+        ;
+        Temp temp;
+        const auto input = temp.path / "profile.i";
+        const auto output = temp.path / "profile.so";
+        write(input, source);
+        tool({tools.cc, "-std=c11", "-O2", "-fPIC", "-shared", "-Wl,-z,defs",
+              input.string(), "-o", output.string()}, temp.path / "diagnostics",
+             timeout_seconds(tools.timeout));
+        auto loaded = std::make_shared<Module>();
+        loaded->handle = dlopen(output.c_str(), RTLD_NOW | RTLD_LOCAL);
+        if (!loaded->handle) throw std::runtime_error(dlerror());
+        image = std::move(loaded);
+    }
+    template<class T> T lookup(const char *symbol) const {
+        dlerror();
+        auto address = dlsym(image->handle, symbol);
+        if (const char *error = dlerror()) throw std::runtime_error(error);
+        if (!address) throw std::runtime_error("null profile symbol");
+        return reinterpret_cast<T>(address);
+    }
+#define BIND_SYMBOL(lib, symbol) lib.lookup<decltype(&::symbol)>(#symbol)
+#else
+#define BIND_SYMBOL(lib, symbol) (&::symbol)
+#endif
+};
+
 struct Object {
     std::string type;
-    mulib_vec_t vec{};
-    mulib_stack_t *stack{};
-    mulib_queue_t queue{};
-    mulib_deque_t deque{};
-    mulib_map_t map{};
-    mulib_set_t set{};
-    mulib_avl_t avl{};
-    mulib_arena_t arena{};
-    std::vector<Word *> cells;
-
-    explicit Object(const std::string &name) : type(name) {
-        mulib_vec_init(&vec, sizeof(Word));
-        mulib_queue_init(&queue, sizeof(Word));
-        mulib_deque_init(&deque, sizeof(Word));
-        mulib_map_init(&map);
-        mulib_set_init(&set);
-        mulib_avl_init(&avl);
-        mulib_arena_init(&arena, 4096);
-        if (type == "stack") {
-            stack = mulib_stack_create();
-            if (!stack) throw std::bad_alloc();
-            mulib_stack_set_stride(stack, sizeof(Word));
-        }
-    }
-    ~Object() {
-        mulib_vec_free(&vec);
-        if (stack) mulib_stack_destroy(stack);
-        mulib_queue_free(&queue);
-        mulib_deque_free(&deque);
-        for (size_t i = 0; i < map.length; ++i)
-            delete static_cast<Word *>(map.items[i].value);
-        mulib_map_free(&map);
-        mulib_set_free(&set);
-        mulib_avl_free(&avl);
-        mulib_arena_reset(&arena);
-    }
-    Object(const Object &) = delete;
-    Object &operator=(const Object &) = delete;
-
-    Word apply(std::string_view op, Word x, Word y) {
-        auto require = [](int ok) { if (!ok) throw std::bad_alloc(); };
-        auto found = [](int ok) { if (!ok) throw std::out_of_range("empty container or missing key"); };
-        Word out = 0;
-        if (type == "vec") {
-            if (op == "Size") return vec.length;
-            if (op == "Push") require(mulib_vec_push(&vec, &x));
-            else if (op == "Pop") found(mulib_vec_pop(&vec, &out));
-            else {
-                auto *slot = static_cast<Word *>(mulib_vec_at(&vec, x));
-                if (!slot) throw std::out_of_range("invalid vector index");
-                if (op == "Set") *slot = y;
-                else return *slot;
-            }
-        } else if (type == "stack") {
-            if (op == "Size") return stack->length;
-            if (op == "Push") require(mulib_stack_push(stack, &x));
-            else found(mulib_stack_pop(stack, &out));
-        } else if (type == "queue") {
-            if (op == "Size") return queue.length;
-            if (op == "Push") require(mulib_queue_push(&queue, &x));
-            else found(mulib_queue_pop(&queue, &out));
-        } else if (type == "deque") {
-            if (op == "Size") return deque.length;
-            if (op == "PushFront") require(mulib_deque_push_front(&deque, &x));
-            else if (op == "PushBack") require(mulib_deque_push_back(&deque, &x));
-            else if (op == "PopFront") found(mulib_deque_pop_front(&deque, &out));
-            else found(mulib_deque_pop_back(&deque, &out));
-        } else if (type == "set") {
-            if (op == "Size") return set.length;
-            if (op == "Contains") return mulib_set_contains(&set, x);
-            if (op == "Remove") return mulib_set_remove(&set, x);
-            require(mulib_set_add(&set, x));
-        } else if (type == "map") {
-            if (op == "Size") return map.length;
-            auto key = std::to_string(x);
-            void *ptr = nullptr;
-            int exists = mulib_map_get(&map, key.c_str(), &ptr);
-            auto *slot = static_cast<Word *>(ptr);
-            if (op == "Remove") {
-                if (!exists) return 0;
-                mulib_map_remove(&map, key.c_str());
-                delete slot;
-                return 1;
-            }
-            if (op == "Get") { found(exists); return *slot; }
-            if (exists) *slot = y;
-            else {
-                auto cell = std::make_unique<Word>(y);
-                require(mulib_map_set(&map, key.c_str(), cell.get()));
-                cell.release();
-            }
-        } else if (type == "avl") {
-            if (op == "Size") return avl.size;
-            if (op == "Remove") return mulib_avl_remove(&avl, x, nullptr);
-            if (op == "Get") {
-                uint64_t bits;
-                found(mulib_avl_get(&avl, x, &bits));
-                return std::bit_cast<Word>(bits);
-            }
-            require(mulib_avl_set(&avl, x, std::bit_cast<uint64_t>(y)));
-        } else {
-            if (op == "Size") return cells.size();
-            if (op == "Reset") {
-                cells.clear();
-                mulib_arena_reset(&arena);
-            } else if (op == "Alloc") {
-                auto *cell = static_cast<Word *>(mulib_arena_alloc(&arena, sizeof(Word)));
-                require(cell != nullptr);
-                *cell = x;
-                cells.push_back(cell);
-                return cells.size() - 1;
-            } else if (op == "Set") *cells.at(x) = y;
-            else return *cells.at(x);
-        }
-        return out;
+    explicit Object(const char *name) : type(name) {}
+    virtual ~Object() = default;
+    virtual Word apply(std::string_view, Word, Word) = 0;
+    static void require(int ok) { if (!ok) throw std::bad_alloc(); }
+    static void found(int ok) {
+        if (!ok) throw std::out_of_range("empty container or missing key");
     }
 };
+
+template<class T> std::unique_ptr<Object> make_object(const BindingLibrary &lib) {
+    return std::make_unique<T>(lib);
+}
+
+#include "adapters.inc"
+#undef BIND_SYMBOL
+} // namespace
 
 struct cephyr_module {
     std::string type;
@@ -146,30 +73,11 @@ struct cephyr_module {
             op.args[i] = i == 0 && !type.empty() ? CEPHYR_HANDLE : CEPHYR_I64;
         ops.push_back(op);
     }
+    std::unique_ptr<Object> (*factory)(const BindingLibrary &) = nullptr;
     void builtin(std::string kind) {
         type = std::move(kind);
-        add("New", 0, CEPHYR_HANDLE);
-        add("Destroy", 1);
-        add("Size", 1, CEPHYR_I64);
-        if (type == "vec" || type == "stack" || type == "queue") {
-            add("Push", 2);
-            add("Pop", 1, CEPHYR_I64);
-        }
-        if (type == "deque") {
-            add("PushFront", 2); add("PushBack", 2);
-            add("PopFront", 1, CEPHYR_I64); add("PopBack", 1, CEPHYR_I64);
-        } else if (type == "set") {
-            add("Add", 2); add("Contains", 2, CEPHYR_I64);
-        } else if (type == "arena") {
-            add("Alloc", 2, CEPHYR_I64); add("Reset", 1);
-        } else if (type != "vec" && type != "stack" && type != "queue" &&
-                   type != "map" && type != "avl") {
-            throw std::invalid_argument("unknown Millstone runtime adapter");
-        }
-        if (type == "set" || type == "map" || type == "avl") add("Remove", 2, CEPHYR_I64);
-        if (type == "vec" || type == "map" || type == "avl" || type == "arena") {
-            add("Get", 2, CEPHYR_I64); add("Set", 3);
-        }
+#include "registry.inc"
+        throw std::invalid_argument("unknown Millstone runtime adapter");
     }
 };
 
@@ -177,6 +85,8 @@ struct cephyr_runtime {
     unsigned flags;
     char error[4096]{};
     std::unordered_map<std::string, std::unique_ptr<cephyr_module>> modules;
+    // Keep the loaded code alive through the last adapter destructor.
+    BindingLibrary library;
     std::unordered_map<Word, std::unique_ptr<Object>> objects;
 #if defined(__linux__) && defined(__x86_64__)
     Tools tools{"", "cephyr", "cc", ""};
@@ -211,7 +121,7 @@ struct cephyr_runtime {
             static std::atomic<uint64_t> next{1};
             auto id = next.fetch_add(1);
             if (id > INT64_MAX) throw std::overflow_error("handle limit");
-            objects.emplace(id, std::make_unique<Object>(m.type));
+            objects.emplace(id, m.factory(library));
             return id;
         }
         auto it = objects.find(a[0].value);
@@ -263,7 +173,16 @@ int cephyr_rt_import(cephyr_runtime *rt, const char *path, const cephyr_module *
         if (rt->modules.size() >= 64) throw std::length_error("too many kernel imports");
         auto m = std::make_unique<cephyr_module>();
         constexpr std::string_view prefix = "kernels.millstone.";
-        if (key.starts_with(prefix)) m->builtin(key.substr(prefix.size()));
+        if (key.starts_with(prefix)) {
+            m->builtin(key.substr(prefix.size()));
+#ifdef CEPHYR_LAZY_PROFILE
+            if (!(rt->flags & CEPHYR_RT_CHECK)) {
+                if (!(rt->flags & CEPHYR_RT_NATIVE))
+                    throw std::runtime_error("runtime profile requires native execution permission");
+                rt->library.load(rt->tools);
+            }
+#endif
+        }
         else {
 #if defined(__linux__) && defined(__x86_64__)
             if (!(rt->flags & CEPHYR_RT_NATIVE)) throw std::runtime_error("native imports disabled");

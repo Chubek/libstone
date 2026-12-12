@@ -3,3 +3,7 @@ kernels = ["termkey"]
 
 [profiles.tty_harness]
 kernels = ["termkey", "termutils", "process-stream", "openai-client"]
+
+[profiles.runtime_containers]
+kernels = ["vec", "stack", "queue", "deque", "map", "set", "avl", "arena"]
+bindings = true
