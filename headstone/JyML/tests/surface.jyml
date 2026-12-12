@@ -1,0 +1,19 @@
+import "./support.jyml" as Support;;
+module Local : sig val value : int end = struct let value = 5 end;;
+open Local;;
+external length : string -> int = "length";;
+type 'a tree = Leaf of 'a | Branch of 'a tree * 'a tree;;
+type point = {x : int; y : int};;
+let rec walk tree =
+  match tree with
+  | Leaf -1 -> 0
+  | Leaf n when n > 0 -> n
+  | Leaf _ -> 0
+  | Branch (left, right) -> walk left + walk right;;
+let examples = (true, "quote: \"", 'λ', b"\x00", 1.25e-2, (), [1; 2], [|3; 4|]);;
+let records = fun {x = left; y = right} -> {x = right; y = left};;
+let selectors = (dom { <div>${if true then "ok" else "no"}</div> },
+                 xpath { count(//div) });;
+let markup = html { it's <p title="}">${{greeting = "hi"}.greeting}</p><!-- ${ ignored } --> };;
+let query = css { [data-value="}"] /* ${ ignored } */ };;
+let chained = let cell = ref Local.value in cell := !cell + 1; !cell;;

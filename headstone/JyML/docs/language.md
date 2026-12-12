@@ -1,0 +1,148 @@
+# JyML 1.0 language contract
+
+[Grammar](grammar.ebnf) · [Implementation stages](../AGENTS.md)
+
+## Source and locations
+
+A JyML source file is UTF-8. Tokens carry the original spelling, including
+non-ASCII characters, and the AST uses the same source coordinates. Spans are
+half-open `[startByte, endByte, startLine, startColumn, endLine, endColumn]`
+arrays. Bytes are zero-based; lines and Unicode scalar columns are one-based.
+LF ends a line, so CRLF advances the line once. Tabs occupy one column.
+The EOF token is zero-width and covers the end of the input.
+
+ML whitespace is ASCII space, tab, LF, CR, vertical tab and form feed.
+`(* … *)` comments nest. Identifiers start with an ASCII letter, underscore,
+or non-ASCII scalar; continuation characters may also be ASCII digits or
+apostrophes. Non-ASCII names are case-sensitive and kept without normalization.
+An ASCII uppercase initial denotes a constructor or module name; `_` alone
+is the wildcard. The words `true false let in rec and fun if then else match
+with when type of module struct sig end val import open as external mod` are
+reserved. The four embedded-language names are special only when followed by
+`{` after optional trivia. An initial UTF-8 BOM is rejected.
+
+Integers are decimal, hexadecimal (`0x`), octal (`0o`), or binary (`0b`);
+capitalized base prefixes are also allowed. A float uses decimal digits
+with a fractional part, an exponent, or both. Underscores separate digits.
+A leading sign is a separate operator. Strings use double quotes, characters
+use single quotes with one scalar or escape, and `'a` (without a closing quote)
+denotes a type variable. `b"…"` is a byte literal. Literal escapes are `\\`,
+`\"`, `\'`, `\n`, `\r`, `\t`, `\0`, `\xHH` and `\u{H…}`. The Unicode escape
+requires one to six hex digits and a scalar value; byte literals only allow
+ASCII text or byte escapes. Raw controls below U+0020 and DEL are not allowed
+in quoted literals. Tokens and ASTs retain the spelling before decoding.
+
+The CLI reports frontend diagnostics on stderr as `path:line:column: message`.
+Token emission validates all lexical input but can succeed on an incomplete
+syntactic expression. AST emission additionally parses the source; it does not
+perform name resolution, inference, or checking specific to the embedded
+languages. No output is published on failure. `-o` publishes a completed file
+atomically, and cannot overwrite the input source.
+
+Tokens are a JSON array of `{kind, span, text}` objects. The AST is a JSON tree
+rooted at `program`, with `{kind, span, text?, children?}` nodes. Omitted
+`children` means an empty list. `text`, when present, is the exact spelling of
+the node's value-bearing token (for example, an identifier, literal, or
+operator). A node span covers the whole construct. The frontend limits
+syntax and AST depth to 256 and diagnoses over-limit input. Embedded lexer
+mode transitions also have a nesting limit.
+
+The tree uses source child order. The main node layouts are:
+
+| Nodes | Children |
+|---|---|
+| `program`, `structure`, `signature` | Declarations or interface specifications |
+| `let`, `let_pattern`, `let_function`, `let_annotated` | Binding pattern, any parameters, optional `annotation`, then the value or body |
+| `let_rec`, `let_group`, `let_in`, `lambda` | Bindings in order; one binding or group followed by the body for `let_in`; parameters followed by the body for `lambda` |
+| `apply`, `binary`, `assign`, `sequence`, `project` | Two operands; `apply` has function first, `project` has base expression first |
+| `unary`, `deref`, `group`, `annotated` | Operand, plus the type for `annotated` |
+| `if`, `match`, `case` | Condition and both branches; scrutinee and cases; pattern, optional `guard`, and body, respectively |
+| `tuple`, `list`, `array`, `record`, `record_type` | Values, patterns, or fields as appropriate in context |
+| `type`, `type_group`, `variants`, `variant` | Optional parameters, name, optional body for `type`; type definitions for `type_group`; constructors for `variants`; constructor name and optional payload type for `variant` |
+| `module`, `module_type`, `import`, `open`, `external`, `val` | Name or path first; any type, alias, signature, or module/external definition in source order |
+| `html`, `dom`, `css`, `xpath` | `embed_text` and `hole` parts; a `hole` has an expression child |
+
+Literal, identifier, and constructor nodes are leaves. In pattern position
+there are also wildcard, constructor application, cons, alias, and
+alternative nodes. Type positions use variables, qualified names, record
+types, products, applications and arrows. DOM attributes and events are
+inside node literals; selectors and XPath have their own grammars inside
+their raw parts. Those embedded grammars are interpreted at Stages 5–7.
+
+## Binding, modules and evaluation
+
+The grammar distinguishes declarations from expressions. A source file is a
+module with ordered declarations. A `struct … end` body holds the same forms,
+and a `sig … end` body holds interface declarations. `module type` names an
+interface. A constrained module exposes members specified by its signature;
+an unconstrained module exposes its top-level declarations. `;;` can
+separate declarations. Qualified names use dots; imported `.jyml` file paths
+are string literals resolved relative to the importing source. An import
+introduces a module name after `as`; with `as` omitted, the filename stem
+with its first ASCII letter capitalized must form a module name. `open`
+makes public module members available by unqualified name in the following
+scope. Linkers use canonical file identity and diagnose cycles. Stage 1
+parses module and foreign declarations; resolution, visibility and linking
+belong to Stage 3.
+
+## Precedence and associativity
+
+| Highest to lowest | Form | Grouping |
+|---|---|---|
+| 1 | Atoms, field projection `.`, dereferencing `!` | projections left; `!` nests right |
+| 2 | Function application | left |
+| 3 | Unary `+ -` | right |
+| 4 | `* / mod` | left |
+| 5 | `+ -` | left |
+| 6 | `::` | right |
+| 7 | `@ ^` | right |
+| 8 | `= <> < <= > >=` | nonassociative |
+| 9 | `&&` | left |
+| 10 | `\|\|` | left |
+| 11 | `:=` | right |
+| 12 | `;` | right |
+
+Use parentheses to pass a signed or control expression as an application
+argument. An unparenthesized semicolon separates list and array items and
+record fields; it sequences expressions in a sequence context. The else
+branch of an `if` stops at a bare sequence separator, so `if p then x else y; z`
+evaluates `z` afterward. `let … in`, `fun … ->`, and `match … with` bodies use
+the surrounding delimiter context. Parentheses reset that context.
+
+## Evaluation
+
+Evaluation is strict and left to right. A `let` evaluates its bound expression
+once before the body, and function application evaluates function then
+argument. `if` evaluates only the selected branch. `&&` and `||` short-circuit.
+Closures use lexical scope, may be curried, and capture the environment at
+their definition. Recursive declarations require `rec`. A `match` evaluates
+its scrutinee once, tries cases in source order, and tests a guard only after
+the corresponding pattern matches.
+
+Integers are ECMAScript BigInt values and division truncates toward zero.
+Float values use ECMAScript Number; conversions between integer and float
+are explicit. A character is a Unicode scalar. Strings are Unicode text;
+`\xHH` in a string or character denotes U+00HH, and in a byte literal it
+denotes a single byte. Boolean, unit, character, string and byte values have
+distinct types. Later stages add static inference with a value restriction,
+collection and variant types, and explicit mutable references.
+
+At Stage 1 the execution backend supports only the bootstrap forms listed in
+the [README](../README.md). `--check`, `--emit-amir` and JavaScript emission
+diagnose a parsed form outside that subset. `--emit-amir` emits the SDK's
+`functional-v1` JSON; it does not emit the Amalgam8 native C-oriented AMIR.
+
+## Embedded language boundaries
+
+`html`, `dom`, `css` and `xpath` introduce brace-delimited literals. A literal
+retains its embedded text and whitespace, interleaved with `${…}` holes.
+A hole contains a JyML expression and can itself contain an embedded literal.
+Backslash escapes shield embedded delimiters and are retained in raw text.
+Other raw braces balance. Quotes shield braces in CSS, XPath, and in
+HTML/DOM tag attributes; `${…}` can still open a hole inside a quote.
+HTML/DOM comments (`<!-- … -->`) and CSS comments (`/* … */`) are opaque to
+brace and interpolation recognition. Quotes and apostrophes in ordinary
+HTML/DOM text do not start quoted attributes.
+Text chunks and holes have separate source spans; later passes use these
+spans when interpreting markup and selector syntax, validating context and
+types, and constructing runtime values.

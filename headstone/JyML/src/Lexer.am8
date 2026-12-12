@@ -1,0 +1,568 @@
+; The host owns the source and the token stream. Lexer cursors are byte offsets.
+(module JyMLLexer
+  ; Both the lexer and the parser report diagnostics through the host.
+  (export JyToken jy_lex jy_token_name jy_error
+    JY_EOF JY_NAME JY_CONSTRUCTOR JY_INT JY_FLOAT JY_STRING JY_CHAR JY_BYTES
+    JY_TYPEVAR JY_TRUE JY_FALSE JY_LET JY_IN JY_REC JY_AND JY_FUN JY_IF JY_THEN
+    JY_ELSE JY_MATCH JY_WITH JY_WHEN JY_TYPE JY_OF JY_MODULE JY_STRUCT JY_SIG
+    JY_END JY_VAL JY_IMPORT JY_OPEN JY_AS JY_EXTERNAL
+    JY_LP JY_RP JY_LB JY_RB JY_LC JY_RC JY_ARRAY_OPEN JY_ARRAY_CLOSE
+    JY_COMMA JY_DOT JY_COLON JY_SEMI JY_SEP JY_BAR JY_WILDCARD
+    JY_EQ JY_NE JY_LT JY_LE JY_GT JY_GE JY_PLUS JY_MINUS JY_TIMES JY_DIV
+    JY_MOD JY_CONCAT JY_APPEND JY_CONS JY_ASSIGN JY_OROR JY_ANDAND JY_BANG
+    JY_ARROW JY_HTML JY_DOM JY_CSS JY_XPATH JY_EMBED_TEXT JY_HOLE_OPEN JY_HOLE_CLOSE)
+  (enum JyToken
+    ((JY_EOF 0) JY_NAME JY_CONSTRUCTOR JY_INT JY_FLOAT JY_STRING JY_CHAR JY_BYTES
+     JY_TYPEVAR JY_TRUE JY_FALSE JY_LET JY_IN JY_REC JY_AND JY_FUN JY_IF JY_THEN
+     JY_ELSE JY_MATCH JY_WITH JY_WHEN JY_TYPE JY_OF JY_MODULE JY_STRUCT JY_SIG
+     JY_END JY_VAL JY_IMPORT JY_OPEN JY_AS JY_EXTERNAL
+     JY_LP JY_RP JY_LB JY_RB JY_LC JY_RC JY_ARRAY_OPEN JY_ARRAY_CLOSE
+     JY_COMMA JY_DOT JY_COLON JY_SEMI JY_SEP JY_BAR JY_WILDCARD
+     JY_EQ JY_NE JY_LT JY_LE JY_GT JY_GE JY_PLUS JY_MINUS JY_TIMES JY_DIV
+     JY_MOD JY_CONCAT JY_APPEND JY_CONS JY_ASSIGN JY_OROR JY_ANDAND JY_BANG
+     JY_ARROW JY_HTML JY_DOM JY_CSS JY_XPATH JY_EMBED_TEXT JY_HOLE_OPEN JY_HOLE_CLOSE))
+
+  (extern int jy_byte ((int offset)))
+  (extern int jy_token ((int kind) (int start) (int end)))
+  (extern int jy_error ((int at) ((ptr (const char)) message)))
+
+  (syntax (byte $at) (call jy_byte $at))
+  (syntax (ascii $text) (index (string $text) 0))
+  (syntax (between $value $first $last) (&& (>= $value $first) (<= $value $last)))
+  (syntax (need $test) (if (! $test) (return 0)))
+  (syntax (bad-end $at $message) (block (expr (call jy_error $at $message)) (return -1)))
+  (syntax (token-name $tag $name) (if (== kind $tag) (return (string $name))))
+
+  (fn (ptr (const char)) jy_token_name ((int kind))
+    (block
+      (token-name JY_EOF "EOF")
+      (token-name JY_NAME "NAME")
+      (token-name JY_CONSTRUCTOR "CONSTRUCTOR")
+      (token-name JY_INT "INT")
+      (token-name JY_FLOAT "FLOAT")
+      (token-name JY_STRING "STRING")
+      (token-name JY_CHAR "CHAR")
+      (token-name JY_BYTES "BYTES")
+      (token-name JY_TYPEVAR "TYPEVAR")
+      (token-name JY_TRUE "TRUE")
+      (token-name JY_FALSE "FALSE")
+      (token-name JY_LET "LET")
+      (token-name JY_IN "IN")
+      (token-name JY_REC "REC")
+      (token-name JY_AND "AND")
+      (token-name JY_FUN "FUN")
+      (token-name JY_IF "IF")
+      (token-name JY_THEN "THEN")
+      (token-name JY_ELSE "ELSE")
+      (token-name JY_MATCH "MATCH")
+      (token-name JY_WITH "WITH")
+      (token-name JY_WHEN "WHEN")
+      (token-name JY_TYPE "TYPE")
+      (token-name JY_OF "OF")
+      (token-name JY_MODULE "MODULE")
+      (token-name JY_STRUCT "STRUCT")
+      (token-name JY_SIG "SIG")
+      (token-name JY_END "END")
+      (token-name JY_VAL "VAL")
+      (token-name JY_IMPORT "IMPORT")
+      (token-name JY_OPEN "OPEN")
+      (token-name JY_AS "AS")
+      (token-name JY_EXTERNAL "EXTERNAL")
+      (token-name JY_LP "LP")
+      (token-name JY_RP "RP")
+      (token-name JY_LB "LB")
+      (token-name JY_RB "RB")
+      (token-name JY_LC "LC")
+      (token-name JY_RC "RC")
+      (token-name JY_ARRAY_OPEN "ARRAY_OPEN")
+      (token-name JY_ARRAY_CLOSE "ARRAY_CLOSE")
+      (token-name JY_COMMA "COMMA")
+      (token-name JY_DOT "DOT")
+      (token-name JY_COLON "COLON")
+      (token-name JY_SEMI "SEMI")
+      (token-name JY_SEP "SEP")
+      (token-name JY_BAR "BAR")
+      (token-name JY_WILDCARD "WILDCARD")
+      (token-name JY_EQ "EQ")
+      (token-name JY_NE "NE")
+      (token-name JY_LT "LT")
+      (token-name JY_LE "LE")
+      (token-name JY_GT "GT")
+      (token-name JY_GE "GE")
+      (token-name JY_PLUS "PLUS")
+      (token-name JY_MINUS "MINUS")
+      (token-name JY_TIMES "TIMES")
+      (token-name JY_DIV "DIV")
+      (token-name JY_MOD "MOD")
+      (token-name JY_CONCAT "CONCAT")
+      (token-name JY_APPEND "APPEND")
+      (token-name JY_CONS "CONS")
+      (token-name JY_ASSIGN "ASSIGN")
+      (token-name JY_OROR "OROR")
+      (token-name JY_ANDAND "ANDAND")
+      (token-name JY_BANG "BANG")
+      (token-name JY_ARROW "ARROW")
+      (token-name JY_HTML "HTML")
+      (token-name JY_DOM "DOM")
+      (token-name JY_CSS "CSS")
+      (token-name JY_XPATH "XPATH")
+      (token-name JY_EMBED_TEXT "EMBED_TEXT")
+      (token-name JY_HOLE_OPEN "HOLE_OPEN")
+      (token-name JY_HOLE_CLOSE "HOLE_CLOSE")
+      (return (string "UNKNOWN"))))
+
+  (fn int jy_matches ((int at) ((ptr (const char)) spelling))
+    (block
+      (let int i 0)
+      (while (!= (index spelling i) 0)
+        (block
+          (if (!= (byte (+ at i)) (index spelling i)) (return 0))
+          (set i (+ i 1))))
+      (return 1)))
+
+  (fn int jy_width ((int c))
+    (block
+      (if (< c 128) (return 1))
+      (if (< c 224) (return 2))
+      (if (< c 240) (return 3))
+      (return 4)))
+
+  ; Validate source before using width to step through a non-ASCII scalar.
+  (fn int jy_utf8 ()
+    (block
+      (let int at 0)
+      (let int c (byte at))
+      (while (!= c -1)
+        (block
+          (if (&& (>= c 128) (! (between c 194 244)))
+            (return (call jy_error at "invalid UTF-8 leading byte")))
+          (let int width (call jy_width c))
+          (let int i 1)
+          (while (< i width)
+            (block
+              (let int d (byte (+ at i)))
+              (if (== d -1) (return (call jy_error at "truncated UTF-8 sequence")))
+              (if (! (between d 128 191))
+                (return (call jy_error (+ at i) "invalid UTF-8 continuation byte")))
+              (if (&& (== i 1)
+                      (|| (|| (&& (== c 224) (< d 160)) (&& (== c 237) (> d 159)))
+                          (|| (&& (== c 240) (< d 144)) (&& (== c 244) (> d 143)))))
+                (return (call jy_error (+ at i) "invalid UTF-8 scalar")))
+              (set i (+ i 1))))
+          (if (&& (== at 0)
+                  (&& (== c 239) (&& (== (byte 1) 187) (== (byte 2) 191))))
+            (return (call jy_error 0 "UTF-8 BOM is not supported")))
+          (set at (+ at width))
+          (set c (byte at))))
+      (return 1)))
+
+  (fn int jy_space ((int c))
+    (return (|| (== c 32) (between c 9 13))))
+
+  (fn int jy_trivia_end ((int at))
+    (block
+      (while 1
+        (block
+          (if (call jy_space (byte at))
+            (set at (+ at 1))
+            (if (call jy_matches at "(*")
+              (block
+                (let int start at)
+                (let int depth 1)
+                (set at (+ at 2))
+                (while (> depth 0)
+                  (block
+                    (if (== (byte at) -1) (bad-end start "unterminated ML comment"))
+                    (if (call jy_matches at "(*")
+                      (block (set depth (+ depth 1)) (set at (+ at 2)))
+                      (if (call jy_matches at "*)")
+                        (block (set depth (- depth 1)) (set at (+ at 2)))
+                        (set at (+ at (call jy_width (byte at)))))))))
+              (return at)))))
+      (return at)))
+
+  (fn int jy_upper ((int c))
+    (return (between c (ascii "A") (ascii "Z"))))
+
+  (fn int jy_letter ((int c))
+    (return (|| (call jy_upper c) (between c (ascii "a") (ascii "z")))))
+
+  (fn int jy_name_start ((int c))
+    (return (|| (call jy_letter c) (|| (== c (ascii "_")) (>= c 128)))))
+
+  (fn int jy_digit ((int c))
+    (return (between c (ascii "0") (ascii "9"))))
+
+  (fn int jy_name_end ((int at) (int allow_prime))
+    (block
+      (let int c (byte at))
+      (while (|| (call jy_name_start c)
+                 (|| (call jy_digit c) (&& allow_prime (== c (ascii "'")))))
+        (block (set at (+ at (call jy_width c))) (set c (byte at))))
+      (return at)))
+
+  (fn int jy_word ((int start) (int end) ((ptr (const char)) spelling))
+    (block
+      (let int i 0)
+      (while (!= (index spelling i) 0)
+        (block
+          (if (|| (== (+ start i) end) (!= (byte (+ start i)) (index spelling i)))
+            (return 0))
+          (set i (+ i 1))))
+      (return (== (+ start i) end))))
+
+  (syntax (keyword $spelling $kind)
+    (if (call jy_word start end (string $spelling)) (return $kind)))
+
+  (fn int jy_name_kind ((int start) (int end))
+    (block
+      (if (call jy_upper (byte start)) (return JY_CONSTRUCTOR))
+      (keyword "_" JY_WILDCARD)
+      (keyword "true" JY_TRUE)
+      (keyword "false" JY_FALSE)
+      (keyword "let" JY_LET)
+      (keyword "in" JY_IN)
+      (keyword "rec" JY_REC)
+      (keyword "and" JY_AND)
+      (keyword "fun" JY_FUN)
+      (keyword "if" JY_IF)
+      (keyword "then" JY_THEN)
+      (keyword "else" JY_ELSE)
+      (keyword "match" JY_MATCH)
+      (keyword "with" JY_WITH)
+      (keyword "when" JY_WHEN)
+      (keyword "type" JY_TYPE)
+      (keyword "of" JY_OF)
+      (keyword "module" JY_MODULE)
+      (keyword "struct" JY_STRUCT)
+      (keyword "sig" JY_SIG)
+      (keyword "end" JY_END)
+      (keyword "val" JY_VAL)
+      (keyword "import" JY_IMPORT)
+      (keyword "open" JY_OPEN)
+      (keyword "as" JY_AS)
+      (keyword "external" JY_EXTERNAL)
+      (keyword "mod" JY_MOD)
+      (return JY_NAME)))
+
+  (fn int jy_embed_kind ((int start) (int end))
+    (block
+      (keyword "html" JY_HTML)
+      (keyword "dom" JY_DOM)
+      (keyword "css" JY_CSS)
+      (keyword "xpath" JY_XPATH)
+      (return JY_NAME)))
+
+  (fn int jy_hex_value ((int c))
+    (block
+      (if (call jy_digit c) (return (- c (ascii "0"))))
+      (if (between c (ascii "a") (ascii "f")) (return (+ (- c (ascii "a")) 10)))
+      (if (between c (ascii "A") (ascii "F")) (return (+ (- c (ascii "A")) 10)))
+      (return -1)))
+
+  (fn int jy_base_digit ((int at) (int base))
+    (block
+      (let int value (call jy_hex_value (byte at)))
+      (return (between value 0 (- base 1)))))
+
+  (fn int jy_digits_end ((int at) (int base))
+    (block
+      (if (! (call jy_base_digit at base)) (bad-end at "expected digit in number"))
+      (set at (+ at 1))
+      (while (|| (call jy_base_digit at base) (== (byte at) (ascii "_")))
+        (block
+          (if (&& (== (byte at) (ascii "_"))
+                  (! (call jy_base_digit (+ at 1) base)))
+            (bad-end at "numeric separator must be between digits"))
+          (set at (+ at 1))))
+      (return at)))
+
+  (fn int jy_int_base ((int at))
+    (block
+      (if (!= (byte at) (ascii "0")) (return 10))
+      (let int prefix (byte (+ at 1)))
+      (if (|| (== prefix (ascii "x")) (== prefix (ascii "X"))) (return 16))
+      (if (|| (== prefix (ascii "o")) (== prefix (ascii "O"))) (return 8))
+      (if (|| (== prefix (ascii "b")) (== prefix (ascii "B"))) (return 2))
+      (return 10)))
+
+  ; Finishing a token advances the cursor, or propagates a host failure.
+  (fn int jy_finish ((int kind) (int start) (int end))
+    (block (if (! (call jy_token kind start end)) (return -1)) (return end)))
+
+  (fn int jy_number ((int start))
+    (block
+      (let int base (call jy_int_base start))
+      (let int at start)
+      (let int kind JY_INT)
+      (if (!= base 10) (set at (+ at 2)))
+      (set at (call jy_digits_end at base))
+      (if (< at 0) (return -1))
+      (if (== base 10)
+        (block
+          (if (&& (== (byte at) (ascii ".")) (call jy_digit (byte (+ at 1))))
+            (block
+              (set kind JY_FLOAT)
+              (set at (call jy_digits_end (+ at 1) 10))
+              (if (< at 0) (return -1))))
+          (if (|| (== (byte at) (ascii "e")) (== (byte at) (ascii "E")))
+            (block
+              (set kind JY_FLOAT)
+              (set at (+ at 1))
+              (if (|| (== (byte at) (ascii "+")) (== (byte at) (ascii "-")))
+                (set at (+ at 1)))
+              (set at (call jy_digits_end at 10))
+              (if (< at 0) (return -1))))))
+      (if (|| (call jy_name_start (byte at))
+              (|| (call jy_digit (byte at)) (== (byte at) (ascii "'"))))
+        (bad-end at "invalid digit or suffix in number"))
+      (return (call jy_finish kind start at))))
+
+  (fn int jy_unicode_escape ((int start))
+    (block
+      (if (! (call jy_matches (+ start 1) "u{"))
+        (bad-end start "expected Unicode escape of the form \\u{hex}"))
+      (let int at (+ start 3))
+      (let int digits 0)
+      (let int value 0)
+      (let int digit (call jy_hex_value (byte at)))
+      (while (&& (< digits 6) (>= digit 0))
+        (block
+          (set value (+ (* value 16) digit))
+          (set digits (+ digits 1))
+          (set at (+ at 1))
+          (set digit (call jy_hex_value (byte at)))))
+      (if (|| (== digits 0) (!= (byte at) (ascii "}")))
+        (bad-end start "Unicode escape needs one to six hex digits and a closing '}'"))
+      (if (|| (> value 1114111) (between value 55296 57343))
+        (bad-end start "Unicode escape is not a scalar value"))
+      (return (+ at 1))))
+
+  (fn int jy_escape_end ((int start) (int bytes))
+    (block
+      (let int c (byte (+ start 1)))
+      (if (|| (== c (ascii "x")) (== c (ascii "u")))
+        (block
+          (if (== c (ascii "u"))
+            (block
+              (if bytes (bad-end start "Unicode escape in byte string"))
+              (return (call jy_unicode_escape start))))
+          (if (|| (< (call jy_hex_value (byte (+ start 2))) 0)
+                  (< (call jy_hex_value (byte (+ start 3))) 0))
+            (bad-end start "hex escape needs two hex digits"))
+          (return (+ start 4))))
+      (if (|| (|| (== c (ascii "\\")) (== c (ascii "\""))) (== c (ascii "'")))
+        (return (+ start 2)))
+      (if (|| (|| (== c (ascii "n")) (== c (ascii "r")))
+              (|| (== c (ascii "t")) (== c (ascii "0"))))
+        (return (+ start 2)))
+      (bad-end start "invalid literal escape")))
+
+  (fn int jy_literal_atom ((int at) (int bytes))
+    (block
+      (let int c (byte at))
+      (if (== c (ascii "\\")) (return (call jy_escape_end at bytes)))
+      (if (|| (< c 32) (== c 127)) (bad-end at "unescaped control byte in literal"))
+      (if (&& bytes (>= c 128)) (bad-end at "non-ASCII text in byte string; use \\xHH"))
+      (return (+ at (call jy_width c)))))
+
+  (fn int jy_string ((int start) (int bytes))
+    (block
+      (let int at (+ start 1))
+      (let int kind JY_STRING)
+      (if bytes (block (set kind JY_BYTES) (set at (+ at 1))))
+      (while (!= (byte at) (ascii "\""))
+        (block
+          (if (== (byte at) -1) (bad-end start "unterminated string literal"))
+          (set at (call jy_literal_atom at bytes))
+          (if (< at 0) (return -1))))
+      (return (call jy_finish kind start (+ at 1)))))
+
+  (fn int jy_apostrophe ((int start))
+    (block
+      (let int at (+ start 1))
+      (let int c (byte at))
+      (if (== c -1) (bad-end start "unterminated character literal or missing type variable"))
+      (if (== c (ascii "'")) (bad-end start "empty character literal"))
+      (let int end (call jy_literal_atom at 0))
+      (if (< end 0) (return -1))
+      (if (== (byte end) (ascii "'"))
+        (return (call jy_finish JY_CHAR start (+ end 1))))
+      (if (call jy_name_start c)
+        (block
+          (set end (call jy_name_end at 0))
+          (if (!= (byte end) (ascii "'"))
+            (return (call jy_finish JY_TYPEVAR start end)))))
+      (bad-end start "expected one character and a closing apostrophe")))
+
+  (syntax (operator $spelling $kind $width)
+    (if (call jy_matches at (string $spelling))
+      (return (call jy_finish $kind at (+ at $width)))))
+
+  (fn int jy_operator ((int at))
+    (block
+      (operator "[|" JY_ARRAY_OPEN 2)
+      (operator "|]" JY_ARRAY_CLOSE 2)
+      (operator ";;" JY_SEP 2)
+      (operator "<>" JY_NE 2)
+      (operator "<=" JY_LE 2)
+      (operator ">=" JY_GE 2)
+      (operator "::" JY_CONS 2)
+      (operator ":=" JY_ASSIGN 2)
+      (operator "||" JY_OROR 2)
+      (operator "&&" JY_ANDAND 2)
+      (operator "->" JY_ARROW 2)
+      (operator "(" JY_LP 1)
+      (operator ")" JY_RP 1)
+      (operator "[" JY_LB 1)
+      (operator "]" JY_RB 1)
+      (operator "{" JY_LC 1)
+      (operator "}" JY_RC 1)
+      (operator "," JY_COMMA 1)
+      (operator "." JY_DOT 1)
+      (operator ":" JY_COLON 1)
+      (operator ";" JY_SEMI 1)
+      (operator "|" JY_BAR 1)
+      (operator "=" JY_EQ 1)
+      (operator "<" JY_LT 1)
+      (operator ">" JY_GT 1)
+      (operator "+" JY_PLUS 1)
+      (operator "-" JY_MINUS 1)
+      (operator "*" JY_TIMES 1)
+      (operator "/" JY_DIV 1)
+      (operator "^" JY_CONCAT 1)
+      (operator "@" JY_APPEND 1)
+      (operator "!" JY_BANG 1)
+      (bad-end at "unexpected byte in ML source")))
+
+  (fn int jy_embed_chunk ((int start) (int end))
+    (return (|| (== start end) (call jy_token JY_EMBED_TEXT start end))))
+
+  (fn int jy_raw_comment_end ((int start) (int opening_width)
+                             ((ptr (const char)) closing) (int closing_width))
+    (block
+      (let int at (+ start opening_width))
+      (while (! (call jy_matches at closing))
+        (block
+          (if (== (byte at) -1) (bad-end start "unterminated embedded comment"))
+          (set at (+ at (call jy_width (byte at))))))
+      (return (+ at closing_width))))
+
+  (fn int jy_tag_start ((int c))
+    (return (|| (call jy_letter c)
+                (|| (== c (ascii "/")) (|| (== c (ascii "!")) (== c (ascii "?")))))))
+
+  (fn int jy_embed ((int start) (int kind) (int depth))
+    (block
+      (if (! (call jy_token JY_LC start (+ start 1))) (return -1))
+      (let int at (+ start 1))
+      (let int chunk at)
+      (let int braces 0)
+      (let int quote 0)
+      (let int quote_start 0)
+      (let int markup (|| (== kind JY_HTML) (== kind JY_DOM)))
+      (let int in_tag 0)
+      (while 1
+        (block
+          (let int c (byte at))
+          (if (== c -1)
+            (block
+              (if quote (bad-end quote_start "unterminated quote in embedded literal"))
+              (bad-end start "unterminated embedded literal")))
+          (if (== c (ascii "\\"))
+            (block
+              (let int escaped (byte (+ at 1)))
+              (if (== escaped -1) (bad-end at "unterminated embedded escape"))
+              (set at (+ (+ at 1) (call jy_width escaped))))
+            (if (call jy_matches at "${")
+              (block
+                (let int after (+ at 2))
+                (if (! (call jy_embed_chunk chunk at)) (return -1))
+                (if (! (call jy_token JY_HOLE_OPEN at after)) (return -1))
+                (set at (call jy_ml after at depth))
+                (if (< at 0) (return -1))
+                (set chunk at))
+              (if quote
+                (block
+                  (if (== c quote) (set quote 0))
+                  (set at (+ at (call jy_width c))))
+                (if (&& markup (call jy_matches at "<!--"))
+                  (block
+                    (set at (call jy_raw_comment_end at 4 "-->" 3))
+                    (if (< at 0) (return -1)))
+                  (if (&& (== kind JY_CSS) (call jy_matches at "/*"))
+                    (block
+                      (set at (call jy_raw_comment_end at 2 "*/" 2))
+                      (if (< at 0) (return -1)))
+                    (block
+                      (if (&& (|| (! markup) in_tag)
+                              (|| (== c (ascii "'")) (== c (ascii "\""))))
+                        (block (set quote c) (set quote_start at)))
+                      (if (&& markup (== c (ascii "<")))
+                        (set in_tag (call jy_tag_start (byte (+ at 1)))))
+                      (if (== c (ascii ">")) (set in_tag 0))
+                      (if (== c (ascii "{")) (set braces (+ braces 1)))
+                      (if (== c (ascii "}"))
+                        (block
+                          (if (== braces 0)
+                            (block
+                              (if (! (call jy_embed_chunk chunk at)) (return -1))
+                              (return (call jy_finish JY_RC at (+ at 1)))))
+                          (set braces (- braces 1))))
+                      (set at (+ at (call jy_width c)))))))))))
+      (return -1)))
+
+  (fn int jy_scan_name ((int start) (int depth))
+    (block
+      (let int end (call jy_name_end start 1))
+      (let int embed (call jy_embed_kind start end))
+      (if (!= embed JY_NAME)
+        (block
+          (let int brace (call jy_trivia_end end))
+          (if (< brace 0) (return -1))
+          (if (== (byte brace) (ascii "{"))
+            (block
+              (if (>= depth 256) (bad-end brace "embedded literal nesting exceeds 256"))
+              (if (! (call jy_token embed start end)) (return -1))
+              (return (call jy_embed brace embed (+ depth 1)))))
+          (if (! (call jy_token JY_NAME start end)) (return -1))
+          (return brace)))
+      (return (call jy_finish (call jy_name_kind start end) start end))))
+
+  (fn int jy_ml_token ((int at) (int c) (int depth))
+    (block
+      (if (call jy_digit c) (return (call jy_number at)))
+      (if (== c (ascii "\"")) (return (call jy_string at 0)))
+      (if (== c (ascii "'")) (return (call jy_apostrophe at)))
+      (if (call jy_matches at "b\"") (return (call jy_string at 1)))
+      (if (call jy_name_start c) (return (call jy_scan_name at depth)))
+      (return (call jy_operator at))))
+
+  ; In a hole, ordinary ML braces nest before the enclosing `}` closes it.
+  (fn int jy_ml ((int at) (int hole) (int depth))
+    (block
+      (let int braces 0)
+      (while 1
+        (block
+          (set at (call jy_trivia_end at))
+          (if (< at 0) (return -1))
+          (let int c (byte at))
+          (if (== c -1)
+            (block
+              (if (>= hole 0) (bad-end hole "unterminated interpolation"))
+              (return (call jy_finish JY_EOF at at))))
+          (if (>= hole 0)
+            (block
+              (if (== c (ascii "{")) (set braces (+ braces 1)))
+              (if (== c (ascii "}"))
+                (block
+                  (if (== braces 0) (return (call jy_finish JY_HOLE_CLOSE at (+ at 1))))
+                  (set braces (- braces 1))))))
+          (set at (call jy_ml_token at c depth))
+          (if (< at 0) (return -1))))
+      (return -1)))
+
+  (fn int jy_lex ()
+    (block
+      (need (call jy_utf8))
+      (return (>= (call jy_ml 0 -1 0) 0)))))

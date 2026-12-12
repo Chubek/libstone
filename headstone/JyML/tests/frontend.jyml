@@ -1,0 +1,4 @@
+(* Outer comment (* nested *) with UTF-8: café. *)
+let café = 9 - 3 - 1 + 8 / 2 * 3;;
+let render = fun item -> html { <p>\{${item}${css { .note > #café }}</p>\} };;
+let group = f a b :: c :: [];;

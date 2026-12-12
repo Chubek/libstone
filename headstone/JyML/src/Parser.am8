@@ -1,51 +1,757 @@
-; The host supplies tokens and receives postfix reductions.
+; Located syntax. The host owns the token and node storage.
 (library JyMLParser
-  (enum JyToken
-    (JY_END JY_LET JY_NAME JY_INT JY_TRUE JY_FALSE JY_EQ
-     JY_LP JY_RP JY_PLUS JY_MINUS JY_TIMES JY_DIV JY_SEP JY_BIND JY_DEF))
-  (extern int jy_peek ())
-  (extern int jy_take ((int expected) (int action)))
-  (extern int jy_emit ((int action)))
-  (syntax (eat $token) (call jy_take $token JY_END))
-  (syntax (need $test) (if (! $test) (return 0)))
+  (import "Lexer.am8")
+  (export jy_program)
+  (extern int jy_peek ((int lookahead)))
+  (extern int jy_advance ())
+  (extern int jy_cursor ())
+  (extern int jy_start ((int token)))
+  (extern int jy_end ((int token)))
+  (extern int jy_node (((ptr (const char)) kind) (int startByte) (int endByte) (int valueToken)))
+  (extern int jy_child ((int parent) (int child)))
+  (extern int jy_finish ((int node) (int endByte)))
+
+  (syntax (peek) (call jy_peek 0))
+  (syntax (at $token) (== (peek) $token))
+  (syntax (here) (call jy_start (call jy_cursor)))
+  (syntax (last-end) (call jy_end (- (call jy_cursor) 1)))
+  (syntax (error $message) (call jy_error (here) $message))
+  (syntax (need $value) (if (! $value) (return 0)))
+  (syntax (take $token $message) (need (call jy_expect $token $message)))
+  (syntax (open-node $kind $start) (call jy_node (string $kind) $start $start -1))
+  (syntax (finish $node) (call jy_finish $node (last-end)))
+  (syntax (attach $parent $child) (need (call jy_attach $parent $child)))
+  (syntax (leaf $kind) (call jy_leaf (string $kind)))
+  (syntax (nest $depth)
+    (if (>= $depth 256) (return (error (string "syntax nesting limit exceeded")))))
+  (syntax (full $depth $floor) (call jy_expr $depth $floor $floor))
+
+  (fn int jy_expect ((int token) ((ptr (const char)) message))
+    (block
+      (if (! (at token)) (return (error message)))
+      (expr (call jy_advance))
+      (return 1)))
+
+  (fn int jy_attach ((int parent) (int child))
+    (block
+      (need parent)
+      (need child)
+      (return (call jy_child parent child))))
+
+  (fn int jy_leaf (((ptr (const char)) kind))
+    (block
+      (let int token (call jy_advance))
+      (return (call jy_node kind (call jy_start token) (call jy_end token) token))))
+
+  (fn int jy_named ((int token) ((ptr (const char)) kind) ((ptr (const char)) message))
+    (block
+      (if (! (at token)) (return (error message)))
+      (return (call jy_leaf kind))))
+
+  (fn int jy_pair (((ptr (const char)) kind) (int start) (int token) (int left) (int right))
+    (block
+      (need right)
+      (let int node (call jy_node kind start (last-end) token))
+      (attach node left)
+      (attach node right)
+      (return node)))
+
+  (fn int jy_literal_token ((int token))
+    (return (|| (|| (== token JY_INT) (== token JY_FLOAT))
+      (|| (|| (== token JY_STRING) (== token JY_CHAR))
+        (|| (== token JY_BYTES) (|| (== token JY_TRUE) (== token JY_FALSE)))))))
+
+  (fn int jy_literal ()
+    (block
+      (if (at JY_INT) (return (leaf "int")))
+      (if (at JY_FLOAT) (return (leaf "float")))
+      (if (at JY_STRING) (return (leaf "string")))
+      (if (at JY_CHAR) (return (leaf "char")))
+      (if (at JY_BYTES) (return (leaf "bytes")))
+      (return (leaf "bool"))))
+
+  ; A lower-case path segment ends qualification; an expression may then
+  ; project fields. In a module path, every segment must be a constructor.
+  (fn int jy_path ((int modules))
+    (block
+      (let int start (here))
+      (if (&& (! modules) (at JY_NAME)) (return (leaf "name")))
+      (let int first (call jy_named JY_CONSTRUCTOR (string "constructor")
+                                   (string "expected module or constructor name")))
+      (need first)
+      (if (! (at JY_DOT)) (return first))
+      (let int path (open-node "qualified" start))
+      (attach path first)
+      (while (at JY_DOT)
+        (block
+          (expr (call jy_advance))
+          (if (&& (! modules) (at JY_NAME))
+            (block
+              (attach path (leaf "name"))
+              (return (finish path))))
+          (attach path (call jy_named JY_CONSTRUCTOR (string "constructor")
+                                    (string "expected name after '.'")))))
+      (return (finish path))))
+
+  ; Delimited terms share separators, but their field and element syntax
+  ; belongs to the expression, pattern, or type grammar respectively.
+  (enum JyParseTerm (JYP_EXPR JYP_PATTERN JYP_TYPE))
+
+  (fn int jy_item ((int mode) (int depth))
+    (block
+      (if (== mode JYP_PATTERN) (return (call jy_pattern depth 1)))
+      (if (== mode JYP_TYPE) (return (call jy_type depth)))
+      (return (full depth 2))))
+
+  (fn int jy_field ((int mode) (int depth))
+    (block
+      (let int start (here))
+      (let int name (call jy_named JY_NAME (string "name") (string "expected record field name")))
+      (need name)
+      (let int separator JY_EQ)
+      (if (== mode JYP_TYPE) (set separator JY_COLON))
+      (if (! (at separator))
+        (block
+          (if (== mode JYP_TYPE) (return (error (string "expected ':' after field name"))))
+          (let int pun (open-node "field_pun" start))
+          (attach pun name)
+          (return (finish pun))))
+      (expr (call jy_advance))
+      (return (call jy_pair (string "field") start -1 name (call jy_item mode depth)))))
+
+  (fn int jy_items (((ptr (const char)) kind) (int mode) (int close)
+                   (int fields) (int depth))
+    (block
+      (let int start (here))
+      (let int node (call jy_node kind start start -1))
+      (need node)
+      (expr (call jy_advance))
+      (while (! (at close))
+        (block
+          (if fields
+            (attach node (call jy_field mode depth))
+            (attach node (call jy_item mode depth)))
+          (if (! (at close)) (take JY_SEMI (string "expected ';' or closing delimiter")))))
+      (expr (call jy_advance))
+      (return (finish node))))
+
+  (fn int jy_paren ((int mode) (int depth))
+    (block
+      (let int start (here))
+      (expr (call jy_advance))
+      (if (at JY_RP)
+        (block
+          (if (== mode JYP_TYPE) (return (error (string "expected type"))))
+          (expr (call jy_advance))
+          (return (call jy_node (string "unit") start (last-end) -1))))
+      (let int first 0)
+      (if (== mode JYP_EXPR)
+        (set first (full depth 1))
+        (set first (call jy_item mode depth)))
+      (need first)
+      (let int node 0)
+      (let int comma (at JY_COMMA))
+      (if comma
+        (block
+          (if (== mode JYP_TYPE)
+            (set node (open-node "type_args" start))
+            (set node (open-node "tuple" start)))
+          (attach node first)
+          (while (at JY_COMMA)
+            (block
+              (expr (call jy_advance))
+              (if (== mode JYP_EXPR)
+                (attach node (full depth 1))
+                (attach node (call jy_item mode depth))))))
+        (if (&& (!= mode JYP_TYPE) (at JY_COLON))
+          (block
+            (expr (call jy_advance))
+            (set node (open-node "annotated" start))
+            (attach node first)
+            (attach node (call jy_type depth)))
+          (block
+            (set node (open-node "group" start))
+            (attach node first))))
+      (take JY_RP (string "expected ')'"))
+      (if (&& (&& comma (== mode JYP_TYPE)) (! (call jy_type_name_token (peek))))
+        (return (error (string "expected type constructor after type arguments"))))
+      (return (finish node))))
+
+  (fn int jy_pattern_atom_token ((int token))
+    (return (|| (call jy_literal_token token)
+      (|| (|| (== token JY_NAME) (== token JY_CONSTRUCTOR))
+        (|| (|| (== token JY_WILDCARD) (== token JY_LP))
+          (|| (|| (== token JY_LB) (== token JY_LC))
+              (|| (== token JY_ARRAY_OPEN) (== token JY_MINUS))))))))
+
+  (fn int jy_pattern_atom ((int depth))
+    (block
+      (nest depth)
+      (if (at JY_NAME) (return (leaf "name")))
+      (if (at JY_CONSTRUCTOR) (return (call jy_path 1)))
+      (if (at JY_WILDCARD) (return (leaf "wildcard")))
+      (if (call jy_literal_token (peek)) (return (call jy_literal)))
+      (if (at JY_MINUS)
+        (block
+          (let int token (call jy_advance))
+          (if (! (|| (at JY_INT) (at JY_FLOAT)))
+            (return (error (string "expected numeric pattern after '-'"))))
+          (let int node (call jy_node (string "unary") (call jy_start token)
+                                      (here) token))
+          (attach node (call jy_literal))
+          (return (finish node))))
+      (if (at JY_LP) (return (call jy_paren JYP_PATTERN (+ depth 1))))
+      (if (at JY_LB) (return (call jy_items (string "list") JYP_PATTERN JY_RB 0 (+ depth 1))))
+      (if (at JY_ARRAY_OPEN)
+        (return (call jy_items (string "array") JYP_PATTERN JY_ARRAY_CLOSE 0 (+ depth 1))))
+      (if (at JY_LC) (return (call jy_items (string "record") JYP_PATTERN JY_RC 1 (+ depth 1))))
+      (return (error (string "expected pattern")))))
+
+  (fn int jy_pattern_cons ((int depth))
+    (block
+      (nest depth)
+      (let int start (here))
+      (let int constructor (at JY_CONSTRUCTOR))
+      (let int pattern (call jy_pattern_atom depth))
+      (need pattern)
+      (if (&& constructor (call jy_pattern_atom_token (peek)))
+        (set pattern (call jy_pair (string "constructor_pattern") start -1 pattern
+                              (call jy_pattern_atom (+ depth 1)))))
+      (need pattern)
+      (if (at JY_CONS)
+        (block
+          (let int token (call jy_advance))
+          (return (call jy_pair (string "cons_pattern") start token pattern
+                                (call jy_pattern_cons (+ depth 1))))))
+      (return pattern)))
+
+  (fn int jy_pattern_alias ((int depth))
+    (block
+      (let int start (here))
+      (let int pattern (call jy_pattern_cons depth))
+      (need pattern)
+      (if (at JY_AS)
+        (block
+          (expr (call jy_advance))
+          (return (call jy_pair (string "alias_pattern") start -1 pattern
+                         (call jy_named JY_NAME (string "name") (string "expected alias name"))))))
+      (return pattern)))
+
+  (fn int jy_pattern ((int depth) (int alternatives))
+    (block
+      (let int start (here))
+      (let int first (call jy_pattern_alias depth))
+      (need first)
+      (if (! (&& alternatives (at JY_BAR))) (return first))
+      (let int node (open-node "or_pattern" start))
+      (attach node first)
+      (while (at JY_BAR)
+        (block
+          (expr (call jy_advance))
+          (attach node (call jy_pattern_alias depth))))
+      (return (finish node))))
+
+  (fn int jy_type_name_token ((int token))
+    (return (|| (== token JY_NAME) (== token JY_CONSTRUCTOR))))
+
+  (fn int jy_type_application ((int depth))
+    (block
+      (let int start (here))
+      (let int type 0)
+      (if (at JY_TYPEVAR) (set type (leaf "type_var"))
+        (if (at JY_LP) (set type (call jy_paren JYP_TYPE (+ depth 1)))
+          (if (at JY_LC)
+            (set type (call jy_items (string "record_type") JYP_TYPE JY_RC 1 (+ depth 1)))
+            (if (call jy_type_name_token (peek)) (set type (call jy_path 0))
+              (return (error (string "expected type")))))))
+      (need type)
+      (while (call jy_type_name_token (peek))
+        (block
+          (set type (call jy_pair (string "type_apply") start -1 type (call jy_path 0)))
+          (need type)))
+      (return type)))
+
+  (fn int jy_type_product ((int depth))
+    (block
+      (let int start (here))
+      (let int first (call jy_type_application depth))
+      (need first)
+      (if (! (at JY_TIMES)) (return first))
+      (let int node (open-node "type_tuple" start))
+      (attach node first)
+      (while (at JY_TIMES)
+        (block
+          (expr (call jy_advance))
+          (attach node (call jy_type_application depth))))
+      (return (finish node))))
+
+  (fn int jy_type ((int depth))
+    (block
+      (nest depth)
+      (let int start (here))
+      (let int domain (call jy_type_product depth))
+      (need domain)
+      (if (at JY_ARROW)
+        (block
+          (let int token (call jy_advance))
+          (return (call jy_pair (string "type_arrow") start token domain
+                                (call jy_type (+ depth 1))))))
+      (return domain)))
+
+  (fn int jy_embedded (((ptr (const char)) kind) (int depth))
+    (block
+      (let int start (here))
+      (expr (call jy_advance))
+      (take JY_LC (string "expected '{' after embedded language"))
+      (let int node (call jy_node kind start start -1))
+      (need node)
+      (while (! (at JY_RC))
+        (if (at JY_EMBED_TEXT)
+          (attach node (leaf "embed_text"))
+          (block
+            (let int hole_start (here))
+            (take JY_HOLE_OPEN (string "expected embedded text, interpolation, or '}'"))
+            (let int hole (open-node "hole" hole_start))
+            (attach hole (full depth 1))
+            (take JY_HOLE_CLOSE (string "expected '}' after interpolation"))
+            (attach node (finish hole)))))
+      (expr (call jy_advance))
+      (return (finish node))))
+
+  (stage-fn embedded-kind-case (tag name)
+    (quasiquote (if (== token (splice tag)) (return (string (splice name))))))
+
+  (stage (quasiquote
+    (fn (ptr (const char)) jy_embedded_kind ((int token))
+      (block
+        (splice (embedded-kind-case (quote JY_HTML) "html"))
+        (splice (embedded-kind-case (quote JY_DOM) "dom"))
+        (splice (embedded-kind-case (quote JY_CSS) "css"))
+        (splice (embedded-kind-case (quote JY_XPATH) "xpath"))
+        (return 0)))))
+
+  (fn int jy_expression_atom_token ((int token))
+    (return (|| (call jy_literal_token token)
+      (|| (|| (== token JY_NAME) (== token JY_CONSTRUCTOR))
+        (|| (|| (== token JY_LP) (== token JY_LB))
+          (|| (|| (== token JY_LC) (== token JY_ARRAY_OPEN))
+            (|| (!= (call jy_embedded_kind token) 0) (== token JY_BANG))))))))
 
   (fn int jy_atom ((int depth))
     (block
-      (let int t (call jy_peek))
-      (if (> depth 256) (return 0))
-      (if (== t JY_LP)
+      (nest depth)
+      (if (call jy_literal_token (peek)) (return (call jy_literal)))
+      (if (call jy_type_name_token (peek)) (return (call jy_path 0)))
+      (if (at JY_LP) (return (call jy_paren JYP_EXPR (+ depth 1))))
+      (if (at JY_LB) (return (call jy_items (string "list") JYP_EXPR JY_RB 0 (+ depth 1))))
+      (if (at JY_ARRAY_OPEN)
+        (return (call jy_items (string "array") JYP_EXPR JY_ARRAY_CLOSE 0 (+ depth 1))))
+      (if (at JY_LC) (return (call jy_items (string "record") JYP_EXPR JY_RC 1 (+ depth 1))))
+      (let (ptr (const char)) embedded (call jy_embedded_kind (peek)))
+      (if (!= embedded 0) (return (call jy_embedded embedded (+ depth 1))))
+      (return (error (string "expected expression")))))
+
+  (fn int jy_projected ((int depth))
+    (block
+      (nest depth)
+      (let int start (here))
+      (if (at JY_BANG)
         (block
-          (need (eat JY_LP))
-          (need (call jy_sum (+ depth 1)))
-          (return (eat JY_RP))))
-      (if (|| (|| (== t JY_NAME) (== t JY_INT))
-              (|| (== t JY_TRUE) (== t JY_FALSE)))
-        (return (call jy_take t t)))
+          (let int token (call jy_advance))
+          (let int node (call jy_node (string "deref") start (call jy_end token) token))
+          (attach node (call jy_projected (+ depth 1)))
+          (return (finish node))))
+      (let int left (call jy_atom depth))
+      (need left)
+      (while (at JY_DOT)
+        (block
+          (expr (call jy_advance))
+          (set left (call jy_pair (string "project") start -1 left
+                      (call jy_named JY_NAME (string "name") (string "expected field name after '.'"))))
+          (need left)))
+      (return left)))
+
+  (fn int jy_apply ((int depth))
+    (block
+      (let int start (here))
+      (let int left (call jy_projected depth))
+      (need left)
+      (while (call jy_expression_atom_token (peek))
+        (block
+          (set left (call jy_pair (string "apply") start -1 left (call jy_projected depth)))
+          (need left)))
+      (return left)))
+
+  (fn int jy_binding ((int depth) (int floor) (int start))
+    (block
+      (let int head_token (call jy_cursor))
+      (let int is_name (at JY_NAME))
+      (let int head (call jy_pattern depth 0))
+      (need head)
+      (let int simple (&& is_name (== (call jy_cursor) (+ head_token 1))))
+      (let (ptr (const char)) kind (string "let_pattern"))
+      (if simple
+        (block
+          (if (call jy_pattern_atom_token (peek))
+            (set kind (string "let_function"))
+            (if (at JY_COLON)
+              (set kind (string "let_annotated"))
+              (set kind (string "let"))))))
+      (let int node (call jy_node kind start start -1))
+      (attach node head)
+      (if simple
+        (while (call jy_pattern_atom_token (peek))
+          (attach node (call jy_pattern_atom depth))))
+      (if (at JY_COLON)
+        (block
+          (expr (call jy_advance))
+          (let int annotation (open-node "annotation" (call jy_start (- (call jy_cursor) 1))))
+          (attach annotation (call jy_type depth))
+          (attach node (finish annotation))))
+      (take JY_EQ (string "expected '=' in let binding"))
+      (attach node (full depth floor))
+      (return (finish node))))
+
+  (fn int jy_let ((int depth) (int floor))
+    (block
+      (let int start (here))
+      (expr (call jy_advance))
+      (let int recursive (at JY_REC))
+      (if recursive (expr (call jy_advance)))
+      (let int first (call jy_binding depth floor start))
+      (need first)
+      (if (! (|| recursive (at JY_AND))) (return first))
+      (let int node 0)
+      (if recursive
+        (set node (open-node "let_rec" start))
+        (set node (open-node "let_group" start)))
+      (attach node first)
+      (while (at JY_AND)
+        (block
+          (let int next (here))
+          (expr (call jy_advance))
+          (attach node (call jy_binding depth floor next))))
+      (return (finish node))))
+
+  (fn int jy_local ((int depth) (int floor))
+    (block
+      (let int node (open-node "let_in" (here)))
+      (attach node (call jy_let depth floor))
+      (take JY_IN (string "expected 'in' after local binding"))
+      (attach node (full depth floor))
+      (return (finish node))))
+
+  (fn int jy_lambda ((int depth) (int floor))
+    (block
+      (let int node (open-node "lambda" (here)))
+      (need node)
+      (expr (call jy_advance))
+      (attach node (call jy_pattern_atom depth))
+      (while (call jy_pattern_atom_token (peek))
+        (attach node (call jy_pattern_atom depth)))
+      (take JY_ARROW (string "expected '->' after function parameters"))
+      (attach node (full depth floor))
+      (return (finish node))))
+
+  (fn int jy_conditional ((int depth))
+    (block
+      (let int node (open-node "if" (here)))
+      (need node)
+      (expr (call jy_advance))
+      (attach node (full depth 1))
+      (take JY_THEN (string "expected 'then' after condition"))
+      (attach node (full depth 1))
+      (take JY_ELSE (string "expected 'else' after then branch"))
+      (attach node (full depth 2))
+      (return (finish node))))
+
+  (fn int jy_case ((int depth) (int floor))
+    (block
+      (let int node (open-node "case" (here)))
+      (attach node (call jy_pattern depth 1))
+      (if (at JY_WHEN)
+        (block
+          (let int guard (open-node "guard" (here)))
+          (need guard)
+          (expr (call jy_advance))
+          (attach guard (full depth 1))
+          (attach node (finish guard))))
+      (take JY_ARROW (string "expected '->' after match pattern"))
+      (attach node (full depth floor))
+      (return (finish node))))
+
+  (fn int jy_match ((int depth) (int floor))
+    (block
+      (let int node (open-node "match" (here)))
+      (need node)
+      (expr (call jy_advance))
+      (attach node (full depth 1))
+      (take JY_WITH (string "expected 'with' after match expression"))
+      (if (at JY_BAR) (expr (call jy_advance)))
+      (attach node (call jy_case depth floor))
+      (while (at JY_BAR)
+        (block
+          (expr (call jy_advance))
+          (attach node (call jy_case depth floor))))
+      (return (finish node))))
+
+  ; Declared in binding order so both the Pratt loop and its comparison
+  ; check refer to the same precedence.
+  (enum JyPrecedence
+    ((JYP_SEQUENCE 1) JYP_ASSIGNMENT JYP_DISJUNCTION JYP_CONJUNCTION
+      JYP_COMPARISON JYP_JOIN JYP_CONS JYP_SUM JYP_PRODUCT))
+
+  (fn int jy_precedence ((int token))
+    (block
+      (if (== token JY_SEMI) (return JYP_SEQUENCE))
+      (if (== token JY_ASSIGN) (return JYP_ASSIGNMENT))
+      (if (== token JY_OROR) (return JYP_DISJUNCTION))
+      (if (== token JY_ANDAND) (return JYP_CONJUNCTION))
+      (if (|| (|| (== token JY_EQ) (== token JY_NE))
+            (|| (|| (== token JY_LT) (== token JY_LE))
+                (|| (== token JY_GT) (== token JY_GE)))) (return JYP_COMPARISON))
+      (if (|| (== token JY_CONCAT) (== token JY_APPEND)) (return JYP_JOIN))
+      (if (== token JY_CONS) (return JYP_CONS))
+      (if (|| (== token JY_PLUS) (== token JY_MINUS)) (return JYP_SUM))
+      (if (|| (== token JY_TIMES) (|| (== token JY_DIV) (== token JY_MOD)))
+        (return JYP_PRODUCT))
       (return 0)))
 
-  (syntax (chain $name $operand $a $b)
-    (fn int $name ((int depth))
-      (block
-        (need (call $operand depth))
-        (let int op (call jy_peek))
-        (while (|| (== op $a) (== op $b))
-          (block
-            (need (eat op))
-            (need (call $operand depth))
-            (need (call jy_emit op))
-            (set op (call jy_peek))))
-        (return 1))))
-  (chain jy_product jy_atom JY_TIMES JY_DIV)
-  (chain jy_sum jy_product JY_PLUS JY_MINUS)
+  (fn int jy_prefix ((int depth) (int floor))
+    (block
+      (nest depth)
+      (if (at JY_LET) (return (call jy_local (+ depth 1) floor)))
+      (if (at JY_FUN) (return (call jy_lambda (+ depth 1) floor)))
+      (if (at JY_IF) (return (call jy_conditional (+ depth 1))))
+      (if (at JY_MATCH) (return (call jy_match (+ depth 1) floor)))
+      (if (|| (at JY_PLUS) (at JY_MINUS))
+        (block
+          (let int token (call jy_advance))
+          (let int node (call jy_node (string "unary") (call jy_start token)
+                       (call jy_end token) token))
+          (attach node (call jy_prefix (+ depth 1) floor))
+          (return (finish node))))
+      (return (call jy_apply depth))))
+
+  (fn int jy_expr ((int depth) (int minimum) (int floor))
+    (block
+      (nest depth)
+      (let int start (here))
+      (let int left (call jy_prefix depth floor))
+      (need left)
+      (let int precedence (call jy_precedence (peek)))
+      (while (>= precedence minimum)
+        (block
+          (let int token (call jy_advance))
+          (let int right_min (+ precedence 1))
+          (if (|| (|| (== precedence JYP_SEQUENCE) (== precedence JYP_ASSIGNMENT))
+                  (|| (== precedence JYP_JOIN) (== precedence JYP_CONS)))
+            (set right_min precedence))
+          (let int right (call jy_expr (+ depth 1) right_min floor))
+          (need right)
+          (let (ptr (const char)) kind (string "binary"))
+          (if (== precedence JYP_SEQUENCE) (set kind (string "sequence")))
+          (if (== precedence JYP_ASSIGNMENT) (set kind (string "assign")))
+          (set left (call jy_pair kind start token left right))
+          (need left)
+          (if (&& (== precedence JYP_COMPARISON)
+                   (== (call jy_precedence (peek)) JYP_COMPARISON))
+            (return (error (string "comparison operators do not chain; use parentheses"))))
+          (set precedence (call jy_precedence (peek)))))
+      (return left)))
+
+  (fn int jy_variants ((int depth))
+    (block
+      (let int variants (open-node "variants" (here)))
+      (need variants)
+      (if (at JY_BAR) (expr (call jy_advance)))
+      (attach variants (call jy_variant depth))
+      (while (at JY_BAR)
+        (block
+          (expr (call jy_advance))
+          (attach variants (call jy_variant depth))))
+      (return (finish variants))))
+
+  (fn int jy_variant ((int depth))
+    (block
+      (let int node (open-node "variant" (here)))
+      (attach node (call jy_named JY_CONSTRUCTOR (string "constructor")
+                                  (string "expected variant constructor")))
+      (if (at JY_OF)
+        (block
+          (expr (call jy_advance))
+          (attach node (call jy_type depth))))
+      (return (finish node))))
+
+  (fn int jy_type_parameters ()
+    (block
+      (let int node (open-node "type_params" (here)))
+      (need node)
+      (if (at JY_TYPEVAR)
+        (attach node (leaf "type_var"))
+        (block
+          (expr (call jy_advance))
+          (attach node (call jy_named JY_TYPEVAR (string "type_var")
+                                      (string "expected type variable")))
+          (while (at JY_COMMA)
+            (block
+              (expr (call jy_advance))
+              (attach node (call jy_named JY_TYPEVAR (string "type_var")
+                                          (string "expected type variable")))))
+          (take JY_RP (string "expected ')' after type parameters"))))
+      (return (finish node))))
+
+  (fn int jy_type_binding ((int depth) (int signature) (int start))
+    (block
+      (let int node (open-node "type" start))
+      (need node)
+      (if (|| (at JY_TYPEVAR) (at JY_LP))
+        (attach node (call jy_type_parameters)))
+      (attach node (call jy_named JY_NAME (string "name") (string "expected type name")))
+      (if (&& signature (! (at JY_EQ))) (return (finish node)))
+      (take JY_EQ (string "expected '=' in type declaration"))
+      ; A bare constructor here starts a variant; parentheses can
+      ; disambiguate aliases such as `type t = (Node)`.
+      (let int next (call jy_peek 1))
+      (if (|| (at JY_BAR)
+            (&& (at JY_CONSTRUCTOR)
+                (! (|| (== next JY_DOT)
+                    (|| (call jy_type_name_token next)
+                        (|| (== next JY_TIMES) (== next JY_ARROW)))))))
+        (attach node (call jy_variants depth))
+        (attach node (call jy_type depth)))
+      (return (finish node))))
+
+  (fn int jy_type_declaration ((int depth) (int signature))
+    (block
+      (let int start (here))
+      (expr (call jy_advance))
+      (let int first (call jy_type_binding depth signature start))
+      (need first)
+      (if (! (at JY_AND)) (return first))
+      (let int group (open-node "type_group" start))
+      (attach group first)
+      (while (at JY_AND)
+        (block
+          (let int next (here))
+          (expr (call jy_advance))
+          (attach group (call jy_type_binding depth signature next))))
+      (return (finish group))))
+
+  (fn int jy_value_declaration ((int depth) (int external))
+    (block
+      (let int start (here))
+      (let int node 0)
+      (if external
+        (set node (open-node "external" start))
+        (set node (open-node "val" start)))
+      (need node)
+      (expr (call jy_advance))
+      (attach node (call jy_named JY_NAME (string "name") (string "expected value name")))
+      (take JY_COLON (string "expected ':' after value name"))
+      (attach node (call jy_type depth))
+      (if external
+        (block
+          (take JY_EQ (string "expected '=' before external module"))
+          (attach node (call jy_named JY_STRING (string "string")
+                                      (string "expected external module string")))
+          (if (at JY_STRING) (attach node (leaf "string")))))
+      (return (finish node))))
+
+  (fn int jy_import ()
+    (block
+      (let int node (open-node "import" (here)))
+      (need node)
+      (expr (call jy_advance))
+      (attach node (call jy_named JY_STRING (string "string") (string "expected import path string")))
+      (if (at JY_AS)
+        (block
+          (expr (call jy_advance))
+          (attach node (call jy_named JY_CONSTRUCTOR (string "constructor")
+                                      (string "expected import alias")))))
+      (return (finish node))))
+
+  (fn int jy_open ()
+    (block
+      (let int node (open-node "open" (here)))
+      (need node)
+      (expr (call jy_advance))
+      (attach node (call jy_path 1))
+      (return (finish node))))
+
+  (fn int jy_module_body ((int depth) (int signature))
+    (block
+      (nest depth)
+      (let int node 0)
+      (if signature
+        (block
+          (if (! (at JY_SIG)) (return (call jy_path 1)))
+          (set node (open-node "signature" (here))))
+        (block
+          (if (! (at JY_STRUCT)) (return (call jy_path 1)))
+          (set node (open-node "structure" (here)))))
+      (need node)
+      (expr (call jy_advance))
+      (need (call jy_declarations node JY_END (+ depth 1) signature))
+      (take JY_END (string "expected 'end' after module body"))
+      (return (finish node))))
+
+  (fn int jy_module ((int depth) (int signature))
+    (block
+      (let int start (here))
+      (expr (call jy_advance))
+      (if (at JY_TYPE)
+        (block
+          (expr (call jy_advance))
+          (let int node (open-node "module_type" start))
+          (attach node (call jy_named JY_CONSTRUCTOR (string "constructor")
+                                      (string "expected signature name")))
+          (take JY_EQ (string "expected '=' after signature name"))
+          (attach node (call jy_module_body depth 1))
+          (return (finish node))))
+      (let int node (open-node "module" start))
+      (attach node (call jy_named JY_CONSTRUCTOR (string "constructor")
+                                  (string "expected module name")))
+      (if (|| signature (at JY_COLON))
+        (block
+          (let int constraint (open-node "module_constraint" (here)))
+          (need constraint)
+          (take JY_COLON (string "expected ':' before module signature"))
+          (attach constraint (call jy_module_body depth 1))
+          (attach node (finish constraint))))
+      (if (! signature)
+        (block
+          (take JY_EQ (string "expected '=' in module declaration"))
+          (attach node (call jy_module_body depth 0))))
+      (return (finish node))))
+
+  (fn int jy_declaration ((int depth) (int signature))
+    (block
+      (nest depth)
+      (if (at JY_TYPE) (return (call jy_type_declaration depth signature)))
+      (if (at JY_MODULE) (return (call jy_module depth signature)))
+      (if signature
+        (block
+          (if (at JY_VAL) (return (call jy_value_declaration depth 0)))
+          (return (error (string "expected signature declaration or 'end'")))))
+      (if (at JY_LET) (return (call jy_let depth JYP_SEQUENCE)))
+      (if (at JY_IMPORT) (return (call jy_import)))
+      (if (at JY_OPEN) (return (call jy_open)))
+      (if (at JY_EXTERNAL) (return (call jy_value_declaration depth 1)))
+      (return (error (string "expected declaration")))))
+
+  (fn int jy_declarations ((int node) (int close) (int depth) (int signature))
+    (block
+      (while (! (at close))
+        (block
+          (if (at JY_EOF) (return (error (string "expected 'end' after module body"))))
+          (attach node (call jy_declaration depth signature))
+          (if (at JY_SEP) (expr (call jy_advance)))))
+      (return node)))
 
   (fn int jy_program ()
     (block
-      (while (== (call jy_peek) JY_LET)
-        (block
-          (need (eat JY_LET))
-          (need (call jy_take JY_NAME JY_BIND))
-          (need (eat JY_EQ))
-          (need (call jy_sum 0))
-          (need (call jy_emit JY_DEF))
-          (if (== (call jy_peek) JY_SEP) (need (eat JY_SEP)))))
-      (return (== (call jy_peek) JY_END)))))
+      (let int program (open-node "program" 0))
+      (need program)
+      (need (call jy_declarations program JY_EOF 0 0))
+      (return (call jy_finish program (here))))))

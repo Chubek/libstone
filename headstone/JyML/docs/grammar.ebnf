@@ -1,0 +1,119 @@
+(* JyML 1.0 surface grammar. Quoted terminals are case-sensitive.
+   Brackets enclose optional syntax; braces enclose repetitions.
+   See language.md for lexical modes, source locations and staging. *)
+
+source          = declarations, EOF ;
+declarations    = { declaration, [ ";;" ] } ;
+declaration     = "let", binding-group
+                | "type", type-definition, { "and", type-definition }
+                | "module", constructor, [ ":", signature ], "=", module-expr
+                | "module", "type", constructor, "=", signature
+                | "import", string, [ "as", constructor ]
+                | "open", module-path
+                | "external", name, ":", type, "=", string, [ string ] ;
+module-expr     = "struct", declarations, "end" | module-path ;
+module-path     = constructor, { ".", constructor } ;
+signature       = "sig", { spec, [ ";;" ] }, "end" | module-path ;
+spec            = "val", name, ":", type
+                | "type", type-spec, { "and", type-spec }
+                | "module", constructor, ":", signature
+                | "module", "type", constructor, "=", signature ;
+binding-group   = [ "rec" ], binding, { "and", binding } ;
+binding         = ( name, { atomic-pattern } | alias-pattern ), [ ":", type ],
+                  "=", expression ;
+type-definition = type-parameters, name, "=", type-body ;
+type-spec       = type-parameters, name, [ "=", type-body ] ;
+type-parameters = [ typevar | "(", typevar, { ",", typevar }, ")" ] ;
+type-body       = [ "|" ], variant, { "|", variant } | type ;
+variant         = constructor, [ "of", type ] ;
+type-field      = name, ":", type ;
+type            = product-type, [ "->", type ] ;
+product-type    = applied-type, { "*", applied-type } ;
+applied-type    = type-atom, { qualified-name }
+                | "(", type, ",", type, { ",", type }, ")", qualified-name,
+                  { qualified-name } ;
+type-atom       = typevar | qualified-name | "(", type, ")"
+                | "{", [ type-field, { ";", type-field }, [ ";" ] ], "}" ;
+
+expression      = sequence ;
+control         = "let", binding-group, "in", expression
+                | "fun", atomic-pattern, { atomic-pattern }, "->", expression
+                | "if", expression, "then", expression, "else", assignment
+                | "match", expression, "with", [ "|" ], case, { "|", case } ;
+case            = pattern, [ "when", expression ], "->", expression ;
+sequence        = assignment, [ ";", expression ] ;
+assignment      = disjunction, [ ":=", assignment ] ;
+disjunction     = conjunction, { "||", conjunction } ;
+conjunction     = comparison, { "&&", comparison } ;
+comparison      = append, [ ( "=" | "<>" | "<" | "<=" | ">" | ">=" ), append ] ;
+append          = cons, [ ( "@" | "^" ), append ] ;
+cons            = sum, [ "::", cons ] ;
+sum             = product, { ( "+" | "-" ), product } ;
+product         = prefix, { ( "*" | "/" | "mod" ), prefix } ;
+prefix          = ( "-" | "+" ), prefix | control | application ;
+application     = argument, { argument } ;
+argument        = "!", argument | atom, { ".", name } ;
+atom            = literal | qualified-name | embedded
+                | "(", [ expression, [ ":", type | ",", expression,
+                  { ",", expression } ] ], ")"
+                | "[", elements, "]" | "[|", elements, "|]"
+                | "{", [ field, { ";", field }, [ ";" ] ], "}" ;
+elements        = [ item, { ";", item }, [ ";" ] ] ;
+field           = name, [ "=", item ] ;
+item            = expression ;  (* unparenthesized sequence disabled in item context *)
+qualified-name  = name | module-path, [ ".", name ] ;
+
+pattern         = alias-pattern, { "|", alias-pattern } ;
+alias-pattern   = cons-pattern, [ "as", name ] ;
+cons-pattern    = constructor-pattern, [ "::", cons-pattern ] ;
+constructor-pattern = module-path, [ atomic-pattern ] | atomic-pattern ;
+atomic-pattern  = "_" | literal | name | module-path | "-", (integer | float)
+                | "(", [ pattern, [ ":", type | ",", pattern,
+                  { ",", pattern } ] ], ")"
+                | "[", patterns, "]" | "[|", patterns, "|]"
+                | "{", [ pattern-field, { ";", pattern-field }, [ ";" ] ], "}" ;
+patterns        = [ pattern, { ";", pattern }, [ ";" ] ] ;
+pattern-field   = name, [ "=", pattern ] ;
+
+literal         = integer | float | string | character | bytes | "true" | "false" ;
+embedded        = ( "html" | "dom" | "css" | "xpath" ), "{",
+                  { embedded-text | "${", expression, "}" }, "}" ;
+
+(* Lexical productions. These operate on adjacent characters; the lexer
+   handles whitespace and comments outside literal tokens. *)
+integer         = decimal | ("0x" | "0X"), hex-digits
+                | ("0o" | "0O"), octal-digits | ("0b" | "0B"), binary-digits ;
+float           = decimal, (".", decimal, [ exponent ] | exponent) ;
+exponent        = ("e" | "E"), [ "+" | "-" ], decimal ;
+decimal         = digit, { [ "_" ], digit } ;
+hex-digits      = hex, { [ "_" ], hex } ;
+octal-digits    = octal, { [ "_" ], octal } ;
+binary-digits   = binary, { [ "_" ], binary } ;
+string          = '"', { string-character | escape }, '"' ;
+character       = "'", ( character-scalar | escape ), "'" ;
+bytes           = 'b"', { byte-character | byte-escape }, '"' ;
+escape          = byte-escape | "\u{", hex, { hex }, "}" ;
+byte-escape     = "\\"
+                | '\"' | "\'" | "\n" | "\r" | "\t" | "\0" | "\x", hex, hex ;
+name            = name-start, { name-start | digit | "'" } ;
+constructor     = upper, { name-start | digit | "'" } ;
+typevar         = "'", name-start, { name-start | digit } ;
+name-start      = ascii-letter | "_" | non-ascii-scalar ;
+digit           = ? ASCII 0 through 9 ? ;
+hex             = digit | ? ASCII A through F or a through f ? ;
+octal           = ? ASCII 0 through 7 ? ;
+binary          = "0" | "1" ;
+upper           = ? ASCII A through Z ? ;
+ascii-letter    = upper | ? ASCII a through z ? ;
+non-ascii-scalar = ? Unicode scalar U+0080 or higher ? ;
+string-character = ? scalar other than double quote, backslash, U+0000–U+001F or DEL ? ;
+character-scalar = ? scalar other than apostrophe, backslash, U+0000–U+001F or DEL ? ;
+byte-character   = ? ASCII scalar allowed by string-character ? ;
+embedded-text    = ? nonempty raw chunk in the current embedded lexer mode ? ;
+EOF              = ? end of input ? ;
+
+(* Name/constructor classification and reserved words use the rules in
+   language.md. Context determines which semicolons are list/record
+   separators. A bare constructor at the start of a type body is a variant
+   unless followed by qualification, type application, product, or arrow
+   syntax; parenthesize a bare constructor used as a type alias. *)
