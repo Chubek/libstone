@@ -121,6 +121,7 @@ by the selected kernels. Host C compiler probes exercise the kernels;
 From the Millstone extension directory, generate the default SDK profile with
 
 ```sh
+python3 -m pip install -r requirements.txt
 python3 profile.py runtime_containers --out build --explain
 ```
 
@@ -143,8 +144,27 @@ The first directive checks membership including dependencies. The others
 assert that the selected profile exports the named adapter and recognizes
 the managed type. They do not change the profile or synthesize ownership.
 
-For a new managed container, add bindings/NAME.toml and include NAME in a
-binding profile. Use bindings/queue.toml as a minimal example. Descriptors
+### Automatic descriptor generation
+
+Add a managed container to a profile with `bindings = true` or pass
+`--runtime`. Each root gets a descriptor in `build/bindings/NAME.toml`.
+The adapter generator reads those same files. No descriptor is required
+in the source tree. Use `--cpp /path/to/cc` to select the declaration
+preprocessor. This is separate from the optional Cephyr projection.
+
+The preprocessor expands kernel includes with minimal standard typedefs.
+pycparser reads public prototypes and the fields of `mulib_NAME_t`.
+The host compiler supplies actual layouts. Discovery recognizes init/free
+or create/destroy, length or size, byte-stride push/pop pairs, indexed
+access and integer operations with up to two int64_t inputs. Map values
+and arena cells have explicit ownership policies checked against the
+declarations. Unsupported callbacks and arbitrary pointer arguments are
+skipped. A missing lifecycle or no supported operations stops generation.
+
+For a custom policy, copy a generated file such as `build/bindings/queue.toml`
+to a separate directory and pass that directory via `--bindings`. A matching
+file replaces inference for that kernel only. Keep overrides outside the
+output directory. Descriptors
 are trusted build inputs containing C++20 snippets. The generator supplies
 New, Destroy and Size and an instance named self with the specified type.
 The pointer flag selects pointer storage. Optional state declares additional

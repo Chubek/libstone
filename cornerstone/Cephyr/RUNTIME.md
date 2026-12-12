@@ -1,9 +1,10 @@
 # Cephyr runtime SDK v1
 
 Language hosts can link Cephyr::Runtime and include `<cephyr/CephyrRuntime.h>`.
-The standalone build needs C11 and C++20 compilers, Python 3.11+ and PyYAML. From the repository root run
+The standalone build needs C11 and C++20 compilers, Python 3.11+, PyYAML and pycparser. From the repository root run
 
 ```sh
+python3 -m pip install -r cornerstone/Cephyr/extension/millstone/requirements.txt
 cmake -S cornerstone/Cephyr/runtime -B build/runtime
 cmake --build build/runtime
 cmake --install build/runtime --prefix "$PWD/local"
@@ -40,7 +41,10 @@ kernels = ["queue", "set"]
 bindings = true
 ```
 
-CEPHYR_RUNTIME_BINDINGS selects the descriptor directory. The generator
+The generator reads the selected C headers with pycparser and writes TOML
+to `generated/PROFILE/MODE/bindings` in the runtime build directory.
+CEPHYR_RUNTIME_BINDINGS selects an optional directory of per-kernel
+overrides. Missing files use automatic generation. The generator
 installs profile metadata and the CCAMR extension under share/cephyr/profiles.
 Set CEPHYR_RUNTIME_DRIVER to an existing Cephyr executable to additionally
 project the C declarations and validate the binding pragmas during generation.
@@ -86,12 +90,12 @@ signed 64-bit integers. Indices start at zero.
 
 | Suffix | Operations after the handle |
 | --- | --- |
-| vec | Push(value), Pop(), Get(index), Set(index, value) |
+| vec | Push(value), Pop(), Get(index), Set(index, value), Clear() |
 | stack | Push(value), Pop() in LIFO order |
 | queue | Push(value), Pop() in FIFO order |
 | deque | PushFront(value), PushBack(value), PopFront(), PopBack() |
 | set | Add(value), Contains(value), Remove(value) |
-| map, avl | Set(key, value), Get(key), Remove(key) |
+| map, avl | Set(key, value), Get(key), Remove(key). AVL also provides Validate() returning 0 or 1. |
 | arena | Alloc(value), Get(index), Set(index, value), Reset() |
 
 Pop and Get return values. Empty pops, missing reads and invalid indices fail.

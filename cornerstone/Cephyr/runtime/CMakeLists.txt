@@ -6,7 +6,7 @@ find_package(Python3 3.11 REQUIRED COMPONENTS Interpreter)
 set(ext "${CMAKE_CURRENT_SOURCE_DIR}/../extension/millstone")
 set(CEPHYR_RUNTIME_PROFILE runtime_containers CACHE STRING "Millstone binding profile")
 set(CEPHYR_RUNTIME_CONFIG "${ext}/Millstone.toml" CACHE FILEPATH "Profile configuration")
-set(CEPHYR_RUNTIME_BINDINGS "${ext}/bindings" CACHE PATH "Trusted binding descriptors")
+set(CEPHYR_RUNTIME_BINDINGS "${ext}/bindings" CACHE PATH "Optional trusted descriptor overrides")
 set(CEPHYR_RUNTIME_MODE shared CACHE STRING "static, shared or runtime")
 set_property(CACHE CEPHYR_RUNTIME_MODE PROPERTY STRINGS static shared runtime)
 set(profile "${CEPHYR_RUNTIME_PROFILE}")
@@ -38,15 +38,12 @@ elseif(CEPHYR_RUNTIME_MODE STREQUAL "runtime")
 elseif(NOT CEPHYR_RUNTIME_MODE STREQUAL "shared")
   message(FATAL_ERROR "Unknown CEPHYR_RUNTIME_MODE")
 endif()
-set(profile_headers)
-if(CEPHYR_RUNTIME_DRIVER OR CEPHYR_RUNTIME_MODE STREQUAL "runtime")
-  file(GLOB_RECURSE profile_headers CONFIGURE_DEPENDS "${repo}/millstone/kernels/*.h" "${repo}/millstone/kernels/*.inc")
-endif()
+file(GLOB_RECURSE profile_headers CONFIGURE_DEPENDS "${repo}/millstone/kernels/*.h" "${repo}/millstone/kernels/*.inc")
 list(APPEND outputs "${gen}/${profile}_bindings.c")
 add_custom_command(OUTPUT ${outputs}
   COMMAND "${Python3_EXECUTABLE}" -B "${ext}/profile.py" "${profile}" --runtime
-    --config "${CEPHYR_RUNTIME_CONFIG}" --bindings "${CEPHYR_RUNTIME_BINDINGS}" --out "${gen}" ${extra}
-  DEPENDS "${ext}/profile.py" "${ext}/adapters.py" "${ext}/profile.ccamr.in"
+    --cpp "${CMAKE_C_COMPILER}" --config "${CEPHYR_RUNTIME_CONFIG}" --bindings "${CEPHYR_RUNTIME_BINDINGS}" --out "${gen}" ${extra}
+  DEPENDS "${ext}/discover.py" "${ext}/profile.py" "${ext}/adapters.py" "${ext}/profile.ccamr.in"
     "${repo}/millstone/MANIFEST.yaml" "${CEPHYR_RUNTIME_CONFIG}" ${descriptors} ${profile_headers} ${CEPHYR_RUNTIME_DRIVER}
   VERBATIM)
 add_custom_target(cephyr_runtime_profile DEPENDS ${outputs})

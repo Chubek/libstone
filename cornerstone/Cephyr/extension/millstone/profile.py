@@ -36,7 +36,7 @@ def resolve(roots, catalog):
     return ordered, paths
 
 
-def generate(config, profile, out, *, binding_dir=None, runtime=False):
+def generate(config, profile, out, *, binding_dir=None, runtime=False, cpp="cc"):
     if not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", profile):
         raise ValueError("profile name must be a C identifier")
     settings = tomllib.loads(config.read_text())["profiles"][profile]
@@ -50,7 +50,21 @@ def generate(config, profile, out, *, binding_dir=None, runtime=False):
     if runtime or settings.get("bindings"):
         if not roots or len(set(roots)) != len(roots):
             raise ValueError("runtime profile requires unique, nonempty kernels")
-        bindings = [read_binding(binding_dir or HERE / "bindings", name) for name in roots]
+        from discover import emit, infer
+        from adapters import identifier
+        generated = out / "bindings"
+        for name in roots:
+            identifier(name)
+            if binding_dir and (binding_dir / f"{name}.toml").is_file():
+                binding = read_binding(binding_dir, name)
+                kernel, operations = binding["kernel"], binding["operations"]
+            else:
+                try:
+                    kernel, operations = infer(name, MILLSTONE / modules[name]["header"], cpp)
+                except ValueError as error:
+                    raise ValueError(f"{error}. Provide --bindings DIR with {name}.toml") from error
+            emit(generated, name, kernel, operations)
+            bindings.append(read_binding(generated, name))
     headers = [Path(m["header"]).relative_to("kernels") for m in modules.values()]
     macros = dict.fromkeys(m["macro"] for m in modules.values() if m.get("macro"))
     guard = f"MILLSTONE_PROFILE_{profile}_H"
@@ -84,11 +98,12 @@ def main():
     parser.add_argument("--cc", default="cephyr")
     parser.add_argument("--cflag", action="append", default=[])
     parser.add_argument("--project", help="Cephyr executable for C interface projection")
-    parser.add_argument("--bindings", type=Path)
+    parser.add_argument("--cpp", default="cc", help="C compiler for declaration preprocessing")
+    parser.add_argument("--bindings", type=Path, help="optional directory of per-kernel overrides")
     parser.add_argument("--runtime", action="store_true", help="require a binding for each root")
     parser.add_argument("--embed", action="store_true", help="embed preprocessed C for lazy loading")
     args = parser.parse_args()
-    paths = generate(args.config, args.profile, args.out, binding_dir=args.bindings,
+    paths = generate(args.config, args.profile, args.out, binding_dir=args.bindings, cpp=args.cpp,
                      runtime=args.runtime or args.embed or args.project)
     if args.project:
         root = args.out.resolve()
