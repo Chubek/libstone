@@ -91,6 +91,7 @@ automatically change the generated language or enable optimization passes.
 | [`std.assembler`](assembler.md) | Assemble instruction text with the Sandstone embedding API. |
 | [`std.isa`](isa.md) | Inspect instruction-set descriptions with Sandstone ArchML. |
 | [`std.flowgraph`](flowgraph.md) | Analyze control-flow graphs with Wetstone data-flow facilities. |
+| [`std.Solver`](../stdlib/Solver.llsynth) | Run SMT-LIB 2 scripts in specification blocks or generated tools using Headstone, Z3, or cvc5. |
 | [`std.Sleigh`](sleigh.md) | Parse, validate, and assemble Ghidra SLEIGH `.slaspec`/`.sinc` sources into a normalized JSON model. |
 | [`std.SleighSelect`](sleigh-select.md) | Derive, expand, and BURS-select instruction sequences from SLEIGH constructor p-code. |
 
@@ -113,6 +114,62 @@ does not use a shared bridge. For C tools,
 link the shared libraries for the imported bridges and make those libraries
 available to the platform loader at runtime. See
 [native C interoperability](interop.md#c11-tools-and-split-embedding).
+
+#### Solving SAT/SMT problems
+
+Import `.import "std.Solver" as S`. `S:run(script)` starts a fresh Headstone
+SMTLIB2 session. `S:runWithBackend(script, backend)` accepts `"headstone"`,
+`"z3"`, or `"cvc5"`; external backends require a POSIX host and the selected
+executable on `PATH`. External scripts use standard SMT-LIB 2.6 commands
+and cannot set file output channels or solver-specific options. The input
+is a complete SMT-LIB 2 script, including the logic and any
+`check-sat`, `get-model`, or other query commands. The return value is the
+backend's reply text, which may be empty for scripts without queries. A
+solver reply of `unknown` is returned as text. Invocation and script errors
+raise `!S->Solver`.
+
+```text
+.import "std.Solver" as S
+
+.function contradiction() -> String
+return S:run("(set-logic QF_UF)\n(assert false)\n(check-sat)\n");
+.end
+```
+
+Calling `contradiction()` from a generated tool returns `"unsat\n"`. For
+queries over values from the generated language, construct a script in the
+action and pass it to the same API. The built-in solver supports bounded
+Boolean, bit-vector, and integer fragments; see the
+[Headstone SMTLIB2 reference](../../../headstone/SMTLIB2/README.md) for
+theory and command coverage.
+
+To solve during specification checking or generation, use `.solve` after a
+direct import of `std.Solver`. The block defines a zero-argument `String`
+function in the importing specification using the reply computed at generation
+time. Add `using z3` or `using cvc5` after the function name to select an
+external backend.
+
+```text
+.solve checkedAnswer
+(set-logic QF_UF)
+(assert false)
+(check-sat)
+.end
+```
+
+To build only the Solver bridge and generation-time CLI:
+
+```sh
+cmake -S cornerstone/LLSynth/stdlib/solver -B build/llsynth-solver
+cmake --build build/llsynth-solver
+```
+
+Put the directory containing `llsynth-solver` on `PATH` when using `.solve`.
+For generated Python tools that call `S:run` or `S:runWithBackend`, put the
+directory containing `libllsynth_solver.so` on `LLSYNTH_LIBRARY_PATH`. Link
+generated C99 or C11 tools that import `std.Solver` with `-lllsynth_solver`
+and make the library available to the loader. These are the targets that
+support LLSynth's native imports.
 
 #### Running an analysis pass
 

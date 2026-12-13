@@ -10,10 +10,10 @@ if(NOT DEFINED CMAKE_RUNTIME_OUTPUT_DIRECTORY)
   set(CMAKE_RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin")
 endif()
 
-set(llsynth_modules ipc shell egraph assembler isa flowgraph Sleigh SleighSelect)
+set(llsynth_modules ipc shell egraph assembler isa flowgraph Sleigh SleighSelect solver)
 foreach(module IN LISTS llsynth_modules)
   string(TOUPPER "${module}" key)
-  option(LLSYNTH_BUILD_${key} "Build the std.${module} native bridge" ON)
+  option(LLSYNTH_BUILD_${key} "Build the ${module} native bridge" ON)
 endforeach()
 
 # Optional SynthML translator.  It needs an Aurocks executable/target and an

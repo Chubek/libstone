@@ -1,0 +1,26 @@
+.library "std.Solver"
+.summary "Run SMT-LIB 2 scripts with Headstone, Z3, or cvc5"
+.export run, runWithBackend, !Solver
+.extern "solver/Solver.pm"
+
+.extern c solverRun(script: String, backend: String) -> String from "libllsynth_solver.so" symbol "llsynth_solver_run"
+.extern c solverError() -> String from "libllsynth_solver.so" symbol "llsynth_solver_error"
+
+.exception !Solver(message: String) "SMT solver: {message}"
+
+# Each call starts a fresh session. The script selects the logic and requests
+# checks, models, and other replies using SMT-LIB 2 commands.
+.function run(script: String) -> String
+return runWithBackend(script, "headstone");
+.end
+
+# Backend names are "headstone", "z3", and "cvc5". The return value contains
+# the solver's SMT-LIB replies (including "unknown") and may be empty.
+.function runWithBackend(script: String, backend: String) -> String
+let responses = solverRun(script, backend);
+if responses == "" {
+    let message = solverError();
+    require message == "" else Throw(!Solver, message);
+}
+return responses;
+.end
