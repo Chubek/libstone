@@ -1,0 +1,14 @@
+#!/usr/bin/env on1xyaml -f
+---
+$schema: "On1xScript.schema.json@v1"
+type: script 
+version: 1405/2026
+author: C. Bidpaa
+license: MITT
+entrypoint: prelude.cnst:Main
+environ: prelude.extern:Environ
+cli: prelude.cnst:CLIParser
+commands:
+   - check: prelude.extern:Shell(on1x-lint, -WL1, --stop-on-errors, %file)
+   - interpret: prelude.extern:Shell(on1x-interp, %file)
+---
