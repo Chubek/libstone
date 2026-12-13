@@ -40,6 +40,11 @@ Both files are parsed with jsoncpp in strict mode (`failIfExtra`,
 `rejectDupKeys`, no comments), so a malformed document is an error, never a
 silent pass.
 
+Valijson's numeric minimum and maximum comparisons use double precision.
+Bounds on large integers can therefore round near 64-bit limits; schema
+validation alone must not be used to enforce exact 64-bit integer ranges.
+Dynamo's host parsers perform their own exact range checks.
+
 ## Schema-strictness audit
 
 Valijson honours `additionalProperties: false`, but only if the schema author
@@ -95,10 +100,10 @@ contract is an error.
 
 ## Relationship to the rest of Dynamo
 
-- `dynamo check` (planned by the driver, docs/03) invokes
+- `dynamo check` validates the manifest with this executable and invokes
   `dynamo-validate --project <dir>` as its data-plane step.
 - The validation-gate script [../gates/dynamo-gates.sh](../gates/dynamo-gates.sh)
-  extends coverage to YAML and CSV contracts (canonical JSON view + jsonschema)
+  extends coverage to YAML and CSV contracts (canonical JSON view + Valijson)
   and the other §8 checks.
 - Non-JSON contracts stay governed by their schemas; nothing bypasses
   validation, it just enters through a conversion step (docs/04 §4.1, §4.7).

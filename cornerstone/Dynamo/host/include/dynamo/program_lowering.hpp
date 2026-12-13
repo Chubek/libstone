@@ -968,7 +968,6 @@ inline MachineState make_machine(const Budget &budget,
                                  const std::map<std::uint64_t, std::uint64_t> &memory) {
     MachineState st;
     st.max_steps = std::min<std::size_t>(budget.max_steps, 1000000);
-    if (st.max_steps == 0) st.max_steps = 1;
     st.max_call_depth = std::min<std::size_t>(budget.max_depth, 64);
     if (st.max_call_depth == 0) st.max_call_depth = 1;
     st.memory = memory;

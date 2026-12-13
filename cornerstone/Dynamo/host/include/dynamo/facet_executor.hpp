@@ -241,7 +241,7 @@ inline bool protocol_is(std::string_view proto, std::string_view stem,
 // `key = [ ... ]` (possibly multiline), dotted keys, `#` comments. Inline
 // tables, dates, floats, `[[array-of-tables]]` and multi-line strings are
 // reported as unsupported issues; a required key that cannot be read fails
-// discovery closed. This is a SUBSET of `dynamo check` (no jsonschema bridge,
+// discovery closed. This is a SUBSET of `dynamo check` (no schema bridge,
 // no valijson data-plane validation): see W09-interface.md section 2.
 struct DiscoveryIssue {
     std::string severity; // "error" | "warning" | "note"

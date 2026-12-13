@@ -4,7 +4,8 @@
 {!dynamo_trust#checked:()}
 -- Purpose: import a measured session as an opt-in cost contract.
 
-local adapter = {
+local adapter
+adapter = {
     pebble   = "moonstone/mahak",
     facet    = "control_plane",
     contract = "dynamo.cost.v1",

@@ -47,7 +47,7 @@ std::size_t read_index(const Json::Value &value, std::string_view json, const st
 
 std::vector<std::size_t> read_indices(const Json::Value &value, std::string_view json,
                                       const std::string &where) {
-    if (!value.isArray() || value.size() > detail::input_limit::arity)
+    if (!value.isArray() || value.size() > 2)
         detail::reject_input(detail::input_code::malformed_arity,
                              where + ": expected an array of at most two indices");
     std::vector<std::size_t> indices;

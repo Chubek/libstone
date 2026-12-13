@@ -467,10 +467,8 @@ private:
 
 // ==========================================================================
 // 5. JSON-level strict validation (extension).
-//    SemanticModel::from_json silently DROPS duplicate operation names
-//    (add_operation's false result is ignored), so duplicate-name tampering is
-//    undetectable at the SemanticModel level. This overload inspects the raw
-//    .sem.json text first, then delegates to validate_strict(model).
+//    Inspect the raw .sem.json for duplicate names before loading, then
+//    delegate to validate_strict(model). The model reader also rejects them.
 // ==========================================================================
 inline ValidationReport validate_strict_json(std::string_view text) {
     ValidationReport rep;
@@ -489,8 +487,7 @@ inline ValidationReport validate_strict_json(std::string_view text) {
             std::string n = j.str("name");
             if (!seen.insert(n).second)
                 rep.issues.push_back({"$.operations[" + n + "]",
-                                     "duplicate operation name in JSON (from_json "
-                                     "would silently drop it)", true});
+                                     "duplicate operation name in JSON", true});
         }
     }
     try {

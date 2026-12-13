@@ -436,6 +436,14 @@ int main(int argc, char **argv) {
         StackHopOutcome tr_stack = lower_linear_to_stack(tr, mirth, stackvm, lc,
                                                          budget);
         ck(tr_stack.ok, "hop B lowers 'trap' (0 operands, 0 results, MayTrap)");
+        Budget zero_steps = budget;
+        zero_steps.max_steps = 0;
+        auto zero_program = execute_program(tr, mirth, ProgramInputs{}, zero_steps);
+        auto zero_stack = execute_stack(tr_stack.program, stackvm, ProgramInputs{}, zero_steps);
+        ck(!zero_program.ok && zero_program.budget_exhausted && !zero_program.trapped,
+           "program execution respects a zero-step budget before evaluating trap");
+        ck(!zero_stack.ok && zero_stack.budget_exhausted && !zero_stack.trapped,
+           "stack execution respects a zero-step budget before evaluating trap");
 
         {
             json::J se = json::parse(stack_effects_json);

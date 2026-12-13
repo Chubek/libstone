@@ -41,6 +41,7 @@
 #include <dynamo/semantic.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <cstddef>
 #include <cstdint>
 #include <map>
@@ -108,8 +109,11 @@ inline std::vector<std::string> split_tokens(const std::string &s) {
     // Split on whitespace, commas and '&'. Keep parenthesised arguments intact.
     std::vector<std::string> out;
     std::string cur;
+    unsigned depth = 0;
     for (char c : s) {
-        if (c == ',' || c == '&' || c == ' ' || c == '\t' || c == '\n' || c == '\r') {
+        if (c == '(') ++depth;
+        if (c == ')' && depth) --depth;
+        if (depth == 0 && (c == ',' || c == '&' || c == ' ' || c == '\t' || c == '\n' || c == '\r')) {
             if (!cur.empty()) { out.push_back(cur); cur.clear(); }
         } else {
             cur += c;
@@ -269,12 +273,30 @@ inline bool eval_guard(const std::string &guard, const Bindings &b, std::string 
         auto lp = tok.find('(');
         std::string fn = lp == std::string::npos ? "" : pred(std::string_view(tok).substr(0, lp));
         if (fn.empty()) { why = "unknown guard atom: '" + tok + "'"; return false; }
+        if (tok.back() != ')' || tok.find(')', lp) != tok.size() - 1 ||
+            tok.find('(', lp + 1) != std::string::npos) {
+            why = "malformed guard atom: '" + tok + "'"; return false;
+        }
         std::string body = inner_arg(tok);
         auto comma = body.find(',');
         std::string var = comma == std::string::npos ? body : body.substr(0, comma);
         long long param = 0;
-        if (comma != std::string::npos)
-            std::sscanf(body.c_str() + comma + 1, " %lld", &param);
+        const bool needs_param = fn == "eq" || fn == "fits_signed";
+        if (needs_param != (comma != std::string::npos)) {
+            why = "wrong guard arity: '" + tok + "'"; return false;
+        }
+        if (needs_param) {
+            std::string_view arg(body.data() + comma + 1, body.size() - comma - 1);
+            while (!arg.empty() && (arg.front() == ' ' || arg.front() == '\t')) arg.remove_prefix(1);
+            while (!arg.empty() && (arg.back() == ' ' || arg.back() == '\t')) arg.remove_suffix(1);
+            auto parsed = std::from_chars(arg.data(), arg.data() + arg.size(), param);
+            if (parsed.ec != std::errc{} || parsed.ptr != arg.data() + arg.size()) {
+                why = "invalid guard parameter: '" + tok + "'"; return false;
+            }
+        }
+        while (!var.empty() && (var.back() == ' ' || var.back() == '\t')) var.pop_back();
+        auto first = var.find_first_not_of(" \t");
+        var = first == std::string::npos ? "" : var.substr(first);
         auto it = b.find(var);
         if (it == b.end()) { why = "guard references unbound '" + var + "'"; return false; }
         const SemExpr &v = it->second;
@@ -664,7 +686,8 @@ inline FixpointResult rewrite_fixpoint(const SemanticModel &model, const SemExpr
         for (const auto &rule : rules) {
             if (res.rewrites >= budget.max_steps) break;
             RewriteOutcome o = apply(model, res.expr, rule, budget);
-            if (o.status == RewriteStatus::Applied) {
+            if (o.status == RewriteStatus::Applied &&
+                expr_to_sexp(o.after) != expr_to_sexp(res.expr)) {
                 res.expr = o.after;
                 ++res.rewrites;
                 changed = true;

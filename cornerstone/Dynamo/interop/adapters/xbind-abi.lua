@@ -4,7 +4,8 @@
 {!dynamo_trust#checked:()}
 -- Purpose: generate bindings from the C11 ABI header.
 
-local adapter = {
+local adapter
+adapter = {
     pebble   = "tourchstone/xbind",
     facet    = "control_plane",
     contract = "dynamo.abi.v1",

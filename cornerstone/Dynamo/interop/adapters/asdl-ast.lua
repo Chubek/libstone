@@ -4,7 +4,8 @@
 {!dynamo_trust#checked:()}
 -- Purpose: generate C11 ASTs and visitors for tree-shaped IRs.
 
-local adapter = {
+local adapter
+adapter = {
     pebble   = "cornerstone/ASDL",
     facet    = "control_plane",
     contract = "dynamo.ast.v1",

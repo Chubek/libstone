@@ -4,7 +4,8 @@
 {!dynamo_trust#checked:()}
 -- Purpose: hand a generated IR to a C11 compiler driver as a consumer.
 
-local adapter = {
+local adapter
+adapter = {
     pebble   = "cornerstone/Cephyr",
     facet    = "control_plane",
     contract = "dynamo.mir.v1",

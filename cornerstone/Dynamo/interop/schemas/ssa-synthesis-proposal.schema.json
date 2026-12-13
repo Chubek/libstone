@@ -38,6 +38,22 @@
         {
           "if": {"properties": {"op": {"const": "const"}}},
           "then": {"properties": {"args": {"items": {"$ref": "#/definitions/literal"}}}}
+        },
+        {
+          "if": {"properties": {"type": {"const": "i1"}}},
+          "then": {"properties": {"args": {"items": {"anyOf": [{"$ref": "#/definitions/id"}, {"type": "integer", "minimum": 0, "maximum": 1}]}}}}
+        },
+        {
+          "if": {"properties": {"type": {"const": "i8"}}},
+          "then": {"properties": {"args": {"items": {"anyOf": [{"$ref": "#/definitions/id"}, {"type": "integer", "minimum": -128, "maximum": 127}]}}}}
+        },
+        {
+          "if": {"properties": {"type": {"const": "i16"}}},
+          "then": {"properties": {"args": {"items": {"anyOf": [{"$ref": "#/definitions/id"}, {"type": "integer", "minimum": -32768, "maximum": 32767}]}}}}
+        },
+        {
+          "if": {"properties": {"type": {"const": "i32"}}},
+          "then": {"properties": {"args": {"items": {"anyOf": [{"$ref": "#/definitions/id"}, {"type": "integer", "minimum": -2147483648, "maximum": 2147483647}]}}}}
         }
       ]
     }

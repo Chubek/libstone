@@ -1,10 +1,11 @@
 # Dynamo — a multi-level, dynamic IR toolkit
 
-Dynamo is a Cornerstone generator for synthesising and generating intermediate
-languages and intermediate representations. It takes a specification written in
-CCAMR Lua and a set of data contracts, and it produces an IR together with the
-analyses, rewrites, proof obligations and synthesis searches that follow from
-that specification. It is designed to consume the rest of libstone rather than
+Dynamo is a Cornerstone toolkit for defining intermediate representations and
+running analyses, rewrites, proof obligations and synthesis searches over
+supported subsets. Projects use CCAMR Lua declarations and data contracts;
+canonical semantic models can also be supplied as JSON. Not every declaration
+automatically gains executable semantics or a proof. Dynamo consumes other parts
+of libstone rather than
 to reimplement it: Firestone supplies IRs and rewriting engines, Wetstone and
 Weighstone supply analyses, Novostone and SMTLIB2 supply proofs, and Mahak
 supplies measurements.
@@ -53,7 +54,7 @@ survive that serialisation, and because `typing.NewTerm` carries semantic type
 hints that are recorded without being judged. The serialised AST is the ground
 zero from which Dynamo recovers the semantics of a facet.
 
-## Canonical semantic model and facets (this revision)
+## Canonical semantic model and facets (historical integration)
 
 Alongside the driver described above, this revision adds a **canonical semantic
 model** layer. The two layers are additive and the existing verbs are unchanged
@@ -110,7 +111,7 @@ driven by public declarations — see [examples/README.md](examples/README.md)).
 existing public header signatures and every driver verb are preserved (ADR-005).
 Benchmarking remains opt-in ([Benchmarking](#benchmarking)).
 
-## Corrective round: demonstrated, documented, open
+## Corrective round: historical evidence and remaining limits
 
 A corrective round (workers W01–W12, all merged) hardened the canonical
 semantics and the verification gates instead of expanding the feature
@@ -220,16 +221,18 @@ counts recorded.
   witness-hash binding, D2 occurrence-width binding, D3 `freeze` of a void
   statement) were fixed and are now guarded.
 
-**DOCUMENTED only** — scope, design or binding statements with no executable
-evidence in this tree.
+The following bullets describe the corrective round; later additions are noted
+inline. A historical absence is not necessarily a current limitation.
 
-- **No general native lifting or object decoding.** Archon, Sandstone, yellowstone,
+- **No general native lifting or object decoding.** A restricted register-VM to
+  x86-64 ELF path was added later; see [binary lifting](docs/11-binary-lifting.md).
+  Archon, Sandstone, yellowstone,
   limestone and flintstone are documented Pebble bindings
   ([docs/16-binary-lifting-and-lowering-scope.md](docs/16-binary-lifting-and-lowering-scope.md)).
   The DRVM v1 / DSVM v1 readers are toy wire formats, not native decoders.
-- **Facet Lua files and data-plane contracts are declarative companions.**
-  They are schema-validated documents, not executed scripts; `pipeline.json` is
-  executed by C++ tests, the Lua profiles are not.
+- **Facet Lua files and data-plane contracts in the Forge examples are
+  declarative companions.** Separately, explicitly declared typed callbacks
+  support a bounded expression subset; see [facet callbacks](docs/24-facet-callbacks.md).
 - **Pebble trust levels** are recorded in
   [interop/PEBBLE_BINDINGS.yaml](interop/PEBBLE_BINDINGS.yaml); only the
   adapters exercised by the tests are compiled integrations.
@@ -321,17 +324,41 @@ IR construction and facet execution. It is used **only when a user asks for
 measurements**; nothing in Dynamo enables it by default. See
 [docs/07-benchmarking.md](docs/07-benchmarking.md).
 
-## Building
+## Getting started
 
-Build and test the standalone host as described in the
-[driver README](driver/README.md). With `build_dir` pointing at that build
-directory, run this from `cornerstone/Dynamo/`:
+From `cornerstone/Dynamo/`, configure an out-of-tree build with tests and tools:
 
 ```sh
+build_dir=/tmp/opencode/dynamo-build
+cmake -S host -B "$build_dir" -DDYNAMO_BUILD_TESTS=ON -DDYNAMO_BUILD_TOOLS=ON
+cmake --build "$build_dir" -j2
+ctest --test-dir "$build_dir" --output-on-failure
+"$build_dir/dynamo" --help
+```
+
+The build needs CMake 3.20+, C11 and C++20 compilers, pkg-config, JsonCpp
+development files, and the repository dependencies listed in
+[prerequisites](docs/STATUS.md#prerequisites-and-what-degrades-without-them).
+Project checking also needs Python 3.11+ and the built Valijson-backed
+`dynamo-validate` executable; some tests need a
+solver and the native test can skip on unsupported platforms. Check test output
+for skips; a passing test does not always mean a solver ran.
+
+Try the linear example from the same directory:
+
+```sh
+"$build_dir/dynamo" check examples/01-linear-3ac
 "$build_dir/dynamo" build --output-dir "$build_dir/generated" examples/01-linear-3ac
 "$build_dir/dynamo" facet analysis examples/01-linear-3ac
 "$build_dir/dynamo" doc --output-dir "$build_dir/generated" examples/01-linear-3ac
+"$build_dir/dynamo" semantic examples/09-wave-dialect/dialect.sem.json
 ```
+
+`check` validates project files and contracts; `facet analysis` lists descriptors
+unless invoked with execution options. Neither command proves a project correct.
+For CLI options and an executed facet workflow see the
+[driver README](driver/README.md); see [SSA programs](docs/08-ssa-programs.md)
+and [strict schedules](docs/21-strict-project-schedules.md) for verification.
 
 ### Strict publication
 

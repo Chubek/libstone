@@ -139,6 +139,13 @@ if(BUILD_TESTING)
         else()
           add_test(NAME dynamo.agent.${_stem} COMMAND ${_stem})
         endif()
+        # These standalone tests locate the Wave fixture relative to Dynamo's
+        # source root, not relative to an arbitrary out-of-tree build directory.
+        if(_stem STREQUAL "abstract_analysis_test" OR _stem STREQUAL "effect_interp_test"
+           OR _stem STREQUAL "ir_gen_test" OR _stem STREQUAL "lowering_test")
+          set_tests_properties(dynamo.agent.${_stem} PROPERTIES
+            WORKING_DIRECTORY "${DYNAMO_AGENT_TESTS_DIR}/..")
+        endif()
       endif()
     endif()
   endforeach()

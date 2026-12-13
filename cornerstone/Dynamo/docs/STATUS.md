@@ -20,6 +20,18 @@ General effectful and interprocedural transformations, wider ABI and native
 code coverage, external proposal transport, native profitability measurements,
 and release packaging remain open.
 
+**Standalone build caveat:** a fresh configure succeeded during a documentation
+audit, but `cmake --build ... --target dynamo` failed in
+`native_x86_64.cpp`: `yellowstone/common/qdsl.hpp` could not find `DSLtk.hpp`.
+The checkout contains the header, but the standalone target did not provide its
+include path. The historical passing suite counts below do not verify this build.
+
+The sections headed historical below record results and limitations at their
+named revisions, not a fresh run or a current feature inventory. In particular,
+later work added bounded typed callbacks, strict analysis/synthesis/lowering
+adapters, and restricted native ELF support. See the relevant guides and the
+completion table for their bounds.
+
 ## Verified baseline (historical)
 
 Revision `4928da1ecca1a380e35afebb341e1c63a3ca69e4`, 2026-12-05, in a sparse
@@ -100,8 +112,8 @@ obligations are [18-execution-contract.md](18-execution-contract.md). Full
 evidence is in [FINAL_REPORT.md](FINAL_REPORT.md) §10 and per-facet status in
 [IMPLEMENTATION_MATRIX.md](IMPLEMENTATION_MATRIX.md).
 
-**Measured in this tree** (fresh `cmake` configure + build, then `ctest` at
-revision `4928da1e`; commands and results in [Verified at this revision](#verified-at-this-revision)):
+**Measured at revision `4928da1e`** (fresh `cmake` configure + build, then
+`ctest`; commands and results in [Verified baseline](#verified-baseline-historical)):
 **75 CTest targets, 75 pass, 0 fail**. `dynamo.bench-cli` validates the Mahak
 profile without measuring, and only when
 `moonstone/mahak/suites/dynamo-ir.json` is present. The separate opt-in
@@ -231,7 +243,7 @@ is no skip path. Reproduced in a scratch tree with the driver copied four levels
 below its root: `FileNotFoundError: ... /moonstone/mahak/suites/dynamo-ir.json`,
 `exit=1`.
 
-## Canonical semantic model and facets (integration revision)
+## Canonical semantic model and facets (historical integration revision)
 
 This revision adds a **second, additive path** on top of the driver described
 above. It is exposed through the header-only C++ library, a standalone CTest
@@ -310,13 +322,13 @@ below remains accurate for the legacy layer. The new layer does not alter
 | Rewrite facet | Blackstone kernels over a single-block SSA lift | `host/src/adapters/rewrite.cpp`, `dynamo.e2e` |
 | Proof facet | `verify --contract` discharges an explicit schema-validated JSON obligation on `headstone/SMTLIB2`. Only `proved` exits successfully. This verdict concerns the supplied obligation, not the whole IR. | `host/src/adapters/proof.cpp`, `dynamo.proof`, `dynamo.verify-cli` |
 | Typed SSA programs | `verify --program` checks concrete integer SSA programs with Firestone: terminators, branch targets, single assignment, dominance, types and phi edges. | [SSA format and verifier](08-ssa-programs.md), `dynamo.ssa`, `dynamo.ssa-cli` |
-| Project-defined SSA invariants | `verify --program ... --invariants ...` evaluates eight structural predicates from a schema-validated `dynamo.invariants.v1` contract. `--allow-lua-invariants` explicitly enables a bounded pure `return EXPR` subset parsed by CCAMR over immutable verified SSA views; full Lua and facet callbacks remain unsupported. Profile names map to the baseline SSA verifier or explicit contract labels. Unsupported source, errors and exhaustion are `unknown` and fail. | [Project invariants](12-project-invariants.md), `dynamo.invariants`, `dynamo.invariants-cli`, `dynamo.lua-invariants`, `dynamo.lua-invariants-cli` |
+| Project-defined SSA invariants | `verify --program ... --invariants ...` evaluates eight structural predicates from a schema-validated `dynamo.invariants.v1` contract. `--allow-lua-invariants` explicitly enables a bounded pure `return EXPR` subset parsed by CCAMR over immutable verified SSA views; full Lua is unsupported. Typed facet callbacks are a separate bounded API. Profile names map to the baseline SSA verifier or explicit contract labels. Unsupported source, errors and exhaustion are `unknown` and fail. | [Project invariants](12-project-invariants.md), [facet callbacks](24-facet-callbacks.md), `dynamo.invariants`, `dynamo.lua-invariants` |
 | SSA translation validation | `verify --program ... --against ...` checks integer return-value equivalence on bounded acyclic CFGs, including branches and phis. | [Checking a rewrite candidate](08-ssa-programs.md#checking-a-rewrite-candidate), `dynamo.ssa-compare`, `dynamo.ssa-compare-cli` |
 | Verified SSA rewrite | `verify --program ... --rewrite PASS[,PASS...]` applies the selected passes in order over the fixed integer SSA subset. For SMT-validated passes it verifies the final program and proves return-value equivalence with the source before emitting a changed candidate; per-pass change counts are reported. The exclusive loop rule is listed separately below. | [Generating a verified rewrite](08-ssa-programs.md#generating-a-verified-rewrite), `dynamo.ssa-rewrite`, `dynamo.ssa-compare-cli` |
 | SMT-validated rewrite catalogue | `rooted-dce`, `const-fold` and `copy-prop`, plus `const-prop` for same-block constant operand substitution, `algebraic` for the specified typed modular identities, and `cse` for exact pure expressions within one block. The pipeline and report fields remain stable; final structural verification and a `proved` source comparison gate every changed candidate from these passes. Tests cover no-op and partial pipelines, types, dominance, block boundaries and final `unknown` proof rejection. | [Pass table](08-ssa-programs.md#generating-a-verified-rewrite), [combined fixture](../examples/02-graphical-ssa/contracts/ssa.catalogue.json), `dynamo.ssa-rewrite`, `dynamo.ssa-compare-cli` |
 | Loop-aware SSA rewrite | Exclusive `loop-algebraic` replaces the specified identities in reachable cyclic blocks. Firestone SCCs select blocks; an independent structural checker requires identical CFG, phis, signature and instruction positions. Releases use `certified` and a `loop-algebraic.v1` certificate, with no SMT verdict. Nested, irreducible and nonterminating loops are supported within the SSA verifier's bounds; mixed pipelines and disconnected CFGs are refused. | [Structural rule and proof conditions](08-ssa-programs.md#a-checked-structural-rule-for-loops), [loop fixture](../examples/02-graphical-ssa/contracts/ssa.loop-algebraic.json), `dynamo.ssa-loop-rewrite`, `dynamo.ssa-compare-cli` |
 | Concrete SSA evaluation | The C++ API evaluates verified integer SSA at one input. Loops are supported under an explicit step budget. | [Evaluating one input](08-ssa-programs.md#evaluating-one-input), `dynamo.ssa-evaluate` |
-| Bounded binary lifting | `verify --register-program ... --lift` lifts decoded acyclic i64 register programs with live-register phis and multiple returns. Every emitted program passes SSA verification and a concrete VM/SSA return comparison at the empty input; this is not an SMT proof. Loops, trapping executions and inconsistent live register kinds are refused. | [Binary lifting](11-binary-lifting.md), `dynamo.register-vm-lift`, `dynamo.register-lift-cli` |
+| Bounded binary lifting | `verify --register-program ... --lift` lifts supported decoded i64 register programs, including bounded terminating loops and private initialized cells, with live-register phis and multiple returns. Every emitted program passes SSA verification and a concrete VM/SSA return comparison at the empty input; this is not an SMT proof. Calls, trapping executions, nonreturning loops and inconsistent live register kinds are refused. | [Binary lifting](11-binary-lifting.md), `dynamo.register-vm-lift`, `dynamo.register-lift-cli` |
 | Toy bytecode ingestion | `verify --register-bytecode` decodes canonical DRVM v1 bytes (at most 4096 records / 98,320 bytes), resolves explicit project semantic bindings and feeds the same checker and optional lifter. Malformed bytes and missing/ambiguous bindings fail. No object or native decoding is claimed. | [Wire format and limits](13-register-bytecode.md), `dynamo.register-bytecode`, `dynamo.register-bytecode-cli` |
 | Toy stack bytecode ingestion | `verify --stack-bytecode` decodes canonical DSVM v1 bytes (at most 4096 records / 49,168 bytes) for the scalar and control opcodes, resolves explicit project semantic bindings and feeds the same stack checker. Malformed bytes, noncanonical fields and missing/ambiguous bindings fail. Cells, functions, lifting, objects and native instructions are outside this wire format. | [Wire format and limits](14-stack-bytecode.md), `dynamo.stack-bytecode`, `dynamo.stack-bytecode-cli` |
 | Synthesis facet | Bounded enumeration and candidate equivalence checking on `headstone/SMTLIB2` | `host/src/adapters/synthesis.cpp`, `dynamo.synthesis` |
@@ -337,9 +349,9 @@ changes what a green suite means.
 | `headstone/CCAMR` and `blackstone` source trees | configure (`add_subdirectory`) and link | the sibling directories exist next to the checkout | **observed**: configure exits 1 with `add_subdirectory given source "../../../blackstone" which is not an existing directory`. |
 | `wetstone`, `firestone`, `headstone/SMTLIB2/include`, `third_party/lua` | the include paths of `ldynamo` | the same directories exist | compilation of the adapters fails on a missing include. Source-inspected (`host/CMakeLists.txt` target include directories). |
 | `yellowstone/qbfd` and `yellowstone/common` | ELF ingestion in the native backend | include both directories in a sparse checkout | the native backend and linked `ldynamo` consumers need the qBFD headers. The link-and-run test additionally needs a native Linux x86-64 GNU-compatible toolchain. |
-| `third_party/valijson` | `dynamo-validate` | directory exists | that one tool fails to compile; the library and driver are unaffected. Source-inspected. |
+| `third_party/valijson` | `dynamo-validate` | directory exists | the validator cannot compile, and manifest and contract validation cannot run. |
 | Python 3.11+ for the driver | `dynamo check` (the `tomllib` import) | `python3 -c 'import tomllib'` | `dynamo check` reports `python3 tomllib is unavailable; cannot parse Dynamo.toml` and fails. Source-inspected; the other verbs do not import `tomllib`. |
-| Python `jsonschema` package | `dynamo check` schema validation | `python3 -c 'import jsonschema'` | **observed**: `python3 -S driver/dynamo check examples/01-linear-3ac` prints `error: python3 jsonschema is unavailable; schema validation skipped (documented limitation of the TOML->JSON bridge)` and exits 1. `dynamo init` does not need it. |
+| `dynamo-validate` executable | `dynamo check` manifest and contract validation | build the standalone host, or set `DYNAMO_CONTRACT_VALIDATOR` | manifest validation fails closed if the executable is unavailable; no Python `jsonschema` package is needed. |
 | the built host tools next to the driver (`dynamo-host`, `dynamo-init`, `dynamo-semantic`, `dynamo-execute-project`) | the driver is a dispatcher: `build`/`doc`/`facet`/`verify` exec `dynamo-host`, `init` execs `dynamo-init`, and so on | run `dynamo <verb>` from a directory whose `dynamo` is the CMake symlink, or set `DYNAMO_HOST_BINARY` / `DYNAMO_SEMANTIC_BINARY` / `DYNAMO_EXECUTE_BINARY` | **observed**: running a *copy* of `driver/dynamo` from a scratch tree prints `dynamo build: error: host binary not found; build the standalone Dynamo host and run its dynamo entry point` and exits 1. |
 | Python 3 at configure time | any `BUILD_TESTING=ON` configure | `find_package(Python3 REQUIRED COMPONENTS Interpreter)` | configure fails. Source-inspected. |
 | `z3` (or `cvc5`) on `PATH` | real solver discharge in `dynamo.agent.proof_backend_test`, `dynamo.agent.certificate_replay_test`, `dynamo.agent.oracle_crosscheck_test` | `command -v z3` | **observed and uneven**: `proof_backend_test` **fails** (exit 1, `121/141`, `RESULT: FAIL (20 failing)`); `certificate_replay_test` still passes (`61/61`) and prints `SKIP: Z3 not found; wide solver integration checks`; `oracle_crosscheck_test` still passes and prints `[SKIPPED] neither z3 nor cvc5 is on PATH; no SMT obligation was discharged. This is NOT evidence of correctness.` with `smt problems: 0`. A green oracle or certificate target therefore does **not** imply a solver discharge when z3 is absent. |
@@ -357,7 +369,7 @@ run.
 | 2 | Project schema, `init`, `check`, contract validator | `dynamo check` is exercised on the example projects used by the CLI CTest targets (`dynamo.verify-cli`, `dynamo.workflow-cli`, `dynamo.ssa-cli`, `dynamo.vm-cli`, `dynamo.e2e`). The Phase 2 driver regression in `driver/tests/run.sh` is **not** registered with CTest; there is no single "conformance suite" target, and no claim is made about all 13 example directories. |
 | 3 | CCAMR ingestion, descriptor dispatch, C11 emission | `dynamo.integration` builds a generated header and compiles a C11 consumer. |
 | 4 | Four Pebble adapters | Each facet runs against a real Pebble, covered by `dynamo.e2e`. |
-| 5 | Builders, verifiers, documentation and executed examples | Worked examples cover linear builders, typed SSA verification, an acyclic rewrite pipeline, certified `loop-algebraic`, structural invariants and bounded Lua predicates, VM execution with register and stack cells and internal calls, DRVM v1 and DSVM v1 byte ingestion and scalar lifting, and explicit SMT-LIB2 obligations. Native/object ingestion, broader loop transformations and arbitrary Lua callbacks remain open. |
+| 5 | Builders, verifiers, documentation and executed examples | Worked examples cover linear builders, typed SSA verification, an acyclic rewrite pipeline, certified `loop-algebraic`, structural invariants and bounded Lua predicates, VM execution with register and stack cells and internal calls, DRVM v1 and DSVM v1 byte ingestion and scalar lifting, and explicit SMT-LIB2 obligations. General native/object ingestion, broader loop transformations and arbitrary Lua callbacks remain open. |
 
 ## Open decisions
 
@@ -365,7 +377,9 @@ run.
    [Defining an IR](03-defining-an-ir.md) include the optional
    `[data_plane] homoiconic` path used by example 03.
 2. **Facet ABI.** Dynamo reads returned tables statically and indexes
-   descriptors by kind and name. The backend callback ABI remains open.
+   descriptors by kind and name. A bounded typed callback ABI is available;
+   arbitrary Lua and general backend callbacks remain outside that ABI. See
+   [facet callbacks](24-facet-callbacks.md).
 3. **Contract schema URIs.** Whether `$id` values are URNs, repository-relative
    paths or URLs, and where versioned schemas are stored.
 4. **Normalised control-plane model.** The linear model preserves operation

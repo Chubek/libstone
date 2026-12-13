@@ -19,7 +19,9 @@ dynamo=$(cd "$validator_dir/../.." && pwd)     # cornerstone/Dynamo
 
 bin=${1:-}
 if [ -z "$bin" ]; then
-    bin=/mnt/warble/tempdir/opencode/dynamo-build/dynamo-validate
+    scratch=$(mktemp -d "${TMPDIR:-/tmp}/dynamo-validator-tests.XXXXXXXX") || exit 1
+    trap 'rm -rf "$scratch"' EXIT HUP INT TERM
+    bin=$scratch/dynamo-validate
     sh "$validator_dir/build.sh" "$bin" || exit 1
 fi
 
@@ -120,6 +122,17 @@ expect_output "project-skips-non-json" "skipped" \
 # 9. Project mode: a contract without a governing schema is an error (exit 2).
 expect "project-unpaired-contract" 2 \
     V --project "$here/projects/unpaired"
+
+expect "project-option-after-directory" 0 \
+    V --project "$project" --no-strict-schema
+expect "project-rejects-trailing-arguments" 2 \
+    V --project "$project" unexpected
+expect "project-rejects-leading-arguments" 2 \
+    V unexpected --project "$project"
+expect "project-rejects-unknown-option" 2 \
+    V --project "$project" --unknown
+expect "project-schema-is-not-contract" 2 \
+    V --project "$here/projects/schemas-only"
 
 echo
 echo "passed: $pass  failed: $fail"

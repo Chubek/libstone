@@ -4,7 +4,8 @@
 {!dynamo_trust#verified:()}
 -- Purpose: query exact integer, interval and dependence facts.
 
-local adapter = {
+local adapter
+adapter = {
     pebble   = "weighstone",
     facet    = "analysis",
     contract = "dynamo.facts.v1",

@@ -4,10 +4,10 @@
 Standalone helper used by driver/tests/run.sh to check that a bare
 `dynamo init` project is schema-valid before any referenced files exist
 (`dynamo check` also verifies referenced files, which a skeleton has not
-created yet). Uses the same documented Python bridge (tomllib + jsonschema).
+created yet). Uses the driver's Valijson-backed validation.
 """
-import json
 import os
+import runpy
 import sys
 
 try:
@@ -15,13 +15,8 @@ try:
 except ModuleNotFoundError:  # pragma: no cover
     sys.exit("tomllib unavailable")
 
-try:
-    import jsonschema
-except ModuleNotFoundError:  # pragma: no cover
-    sys.exit("jsonschema unavailable")
-
 DRIVER_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-SCHEMA = os.path.join(DRIVER_DIR, "schema", "dynamo-ir-v1.schema.json")
+driver = runpy.run_path(os.path.join(DRIVER_DIR, "dynamo"))
 
 
 def main(argv):
@@ -29,16 +24,11 @@ def main(argv):
         sys.exit("usage: schema-validate.py Dynamo.toml")
     with open(argv[0], "rb") as f:
         doc = tomllib.load(f)
-    with open(SCHEMA, "r", encoding="utf-8") as f:
-        schema = json.load(f)
-    errors = sorted(
-        jsonschema.Draft202012Validator(schema).iter_errors(doc),
-        key=lambda e: list(e.path),
-    )
-    for e in errors:
-        where = "/".join(str(p) for p in e.path) or "<root>"
-        print("schema error: %s: %s" % (where, e.message), file=sys.stderr)
-    sys.exit(1 if errors else 0)
+    diagnostics = []
+    ok = driver["validate_schema"](doc, diagnostics)
+    for diagnostic in diagnostics:
+        print(diagnostic.message, file=sys.stderr)
+    sys.exit(0 if ok else 1)
 
 
 if __name__ == "__main__":

@@ -48,7 +48,7 @@ scheduler or a register allocator that already exists in the Pebble.
 | `cornerstone/Aurocks` | `control_plane` | Scannerless parsers and grammar frontends for facet DSLs | `interop/adapters/aurocks-parser.lua` · `dynamo.grammar.v1` |
 | `cornerstone/Cephyr` | `control_plane`, measurement | A C11 compiler built on Archon MIR; a worked consumer of generated IR | `interop/adapters/cephyr-mir.lua` · `dynamo.mir.v1` |
 | `cornerstone/Amalgam8` | `control_plane` | Staged DSL emission of header-only C11 APIs | `interop/adapters/amalgam8-emit.lua` · `dynamo.abi.v1` |
-| `cornerstone/MetaVect` | `control_plane` | A verified intermediate representation with two backends | `interop/adapters/metavect-ir.lua` · `dynamo.ir.v1` |
+| `quoinstone/MetaVect` | `control_plane` | A verified intermediate representation with two backends | `interop/adapters/metavect-ir.lua` · `dynamo.ir.v1` |
 | `cornerstone/ArchVirt` | `analysis` | Machine profiles and virtual hardware for binary and ISA-level analysis | `interop/adapters/archvirt-machine.lua` · `dynamo.isa.v1` |
 | `third_party/valijson` | `control_plane` | JSON Schema validation of all contracts | `interop/adapters/valijson-schema.lua` · `dynamo.schema.v1` |
 | `third_party/openaipp` | `synthesis` | LLM-proposed contracts, always validated before adoption | `interop/adapters/openaipp-contract.lua` · `dynamo.contract.v1` |

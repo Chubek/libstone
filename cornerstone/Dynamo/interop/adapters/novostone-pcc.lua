@@ -4,7 +4,8 @@
 {!dynamo_trust#verified:()}
 -- Purpose: package a rewrite artifact as a replayable proof-carrying certificate.
 
-local adapter = {
+local adapter
+adapter = {
     pebble   = "novostone",
     facet    = "proof",
     contract = "dynamo.certificate.v1",

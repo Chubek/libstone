@@ -6,6 +6,7 @@ if(CMAKE_CURRENT_SOURCE_DIR STREQUAL CMAKE_CURRENT_BINARY_DIR)
 endif()
 
 include(../../../cmake/LibstoneBuild.cmake)
+include(../../../yellowstone/cmake/QobjDSL.cmake)
 option(DYNAMO_BUILD_TESTS "Build Dynamo tests" "${LIBSTONE_BUILD_TESTS}")
 option(DYNAMO_BUILD_TOOLS "Build Dynamo command-line tools" "${LIBSTONE_BUILD_TOOLS}")
 find_package(PkgConfig REQUIRED)
@@ -75,7 +76,7 @@ target_include_directories(ldynamo PRIVATE
   ../../../third_party/lua
   ../../../yellowstone/qbfd
 )
-target_link_libraries(ldynamo PRIVATE Headstone::CCAMR PkgConfig::JsonCpp blackstone)
+target_link_libraries(ldynamo PRIVATE Headstone::CCAMR PkgConfig::JsonCpp blackstone qobjfile::qdsl)
 
 if(DYNAMO_BUILD_TOOLS OR DYNAMO_BUILD_TESTS)
   add_executable(dynamo-host src/main.cpp)
@@ -127,6 +128,11 @@ if(DYNAMO_BUILD_TESTS)
   set(register_example "${CMAKE_CURRENT_SOURCE_DIR}/../examples/04-register-vm-lifting")
   set(tree_example "${CMAKE_CURRENT_SOURCE_DIR}/../examples/05-tree-dialect-interop")
   set(dynamo_driver "$<TARGET_FILE_DIR:dynamo-host>/dynamo")
+  add_test(NAME dynamo.manifest-valijson
+    COMMAND "${Python3_EXECUTABLE}" -S
+            "${CMAKE_CURRENT_SOURCE_DIR}/../driver/tests/manifest-valijson.py"
+            "${dynamo_driver}" "$<TARGET_FILE:dynamo-validate>"
+            "${linear_example}/Dynamo.toml")
 
   add_executable(dynamo-e2e-test tests/e2e_test.cpp)
   target_link_libraries(dynamo-e2e-test PRIVATE ldynamo PkgConfig::JsonCpp)
@@ -294,7 +300,7 @@ if(DYNAMO_BUILD_TESTS)
   )
   add_executable(dynamo-native-x86-64-test tests/native_x86_64_test.cpp)
   target_include_directories(dynamo-native-x86-64-test PRIVATE ../../../yellowstone/qbfd)
-  target_link_libraries(dynamo-native-x86-64-test PRIVATE ldynamo)
+  target_link_libraries(dynamo-native-x86-64-test PRIVATE ldynamo qobjfile::qdsl)
   add_test(NAME dynamo.native-x86-64
     COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_x86_64_test.py"
             "$<TARGET_FILE:dynamo-native-x86-64-test>"

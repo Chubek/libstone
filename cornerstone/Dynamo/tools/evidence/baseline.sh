@@ -60,6 +60,7 @@ JOBS=${2:-6}
 case "$JOBS" in
     ''|*[!0-9]*) die "JOBS must be a positive integer, got '$JOBS'" ;;
 esac
+[ "$JOBS" -gt 0 ] || die "JOBS must be a positive integer, got '$JOBS'"
 
 # --- locate the source tree -------------------------------------------------
 # Accept either a worktree root (<root>/cornerstone/Dynamo/host) or the
@@ -84,6 +85,10 @@ mkdir -p "$EVID"
 CONFIGURE_LOG=$EVID/configure.log
 BUILD_LOG=$EVID/build.log
 CTEST_LOG=$EVID/ctest.log
+# Do not report counts from a previous run if this run stops before testing.
+: > "$CONFIGURE_LOG"
+: > "$BUILD_LOG"
+: > "$CTEST_LOG"
 
 say() { printf '# %s\n' "$*" >&2; }
 first_line() { "$@" 2>/dev/null | head -1 || true; }

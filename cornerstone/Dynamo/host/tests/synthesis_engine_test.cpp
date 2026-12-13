@@ -165,6 +165,20 @@ int main() {
               "Verifier: identity reason is reflexivity");
     }
 
+    // Candidate-only variables still need concrete bindings for sampling.
+    {
+        a07::BudgetLedger ledger(Budget{10000, 10000, 10000, 8});
+        a07::EquivalenceVerifier ver(e_const(0, 32), ledger, nullptr);
+        const auto y = e_var("y", 32);
+        std::string why;
+        check(ver.check(e_bin(Op::Sub, y, y), why) ==
+                  a07::EquivalenceVerifier::Check::Inconclusive,
+              "Verifier: y-y versus zero is not falsely refuted by an unbound y");
+        check(ver.check(e_bin(Op::Add, y, e_const(1, 32)), why) ==
+                  a07::EquivalenceVerifier::Check::Disproved,
+              "Verifier: candidate-only variable has a concrete refuting input");
+    }
+
     // The triangular production loop avoids materializing the mirror at all.
     {
         const auto target = e_bin(Op::Sub, e_var("x", 32), e_var("y", 32));

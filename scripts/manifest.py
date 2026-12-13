@@ -37,11 +37,8 @@ from pathlib import Path
 
 try:
     import yaml
-except ImportError:  # pragma: no cover - dependency hint at runtime
-    sys.stderr.write(
-        "error: PyYAML is required (pip install pyyaml)\n"
-    )
-    raise SystemExit(2)
+except ImportError:  # JSON manifests can be read without PyYAML.
+    yaml = None
 
 SCHEMA = "libstone.manifest/v1"
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -58,16 +55,17 @@ class ManifestError(Exception):
     """Raised when the manifest cannot be read or queried."""
 
 
-class ManifestLoader(yaml.SafeLoader):
-    """Load mappings without silently overwriting duplicate keys."""
+if yaml is not None:
+    class ManifestLoader(yaml.SafeLoader):
+        """Load mappings without silently overwriting duplicate keys."""
 
-    def construct_mapping(self, node, deep=False):
-        mapping = super().construct_mapping(node, deep=deep)
-        if len(mapping) != len(node.value):
-            raise yaml.constructor.ConstructorError(
-                None, None, "duplicate mapping key", node.start_mark
-            )
-        return mapping
+        def construct_mapping(self, node, deep=False):
+            mapping = super().construct_mapping(node, deep=deep)
+            if len(mapping) != len(node.value):
+                raise yaml.constructor.ConstructorError(
+                    None, None, "duplicate mapping key", node.start_mark
+                )
+            return mapping
 
 
 # ---------------------------------------------------------------------------
@@ -81,10 +79,25 @@ def load(path=None) -> dict:
         text = p.read_text(encoding="utf-8")
     except (OSError, UnicodeError) as exc:
         raise ManifestError(f"cannot read {p}: {exc}") from exc
-    try:
-        doc = yaml.load(text, Loader=ManifestLoader)
-    except yaml.YAMLError as exc:
-        raise ManifestError(f"{p} is not valid YAML: {exc}") from exc
+    if p.suffix.lower() == ".json":
+        def unique_object(pairs):
+            obj = {}
+            for key, value in pairs:
+                if key in obj:
+                    raise ValueError(f"duplicate mapping key: {key}")
+                obj[key] = value
+            return obj
+        try:
+            doc = json.loads(text, object_pairs_hook=unique_object)
+        except ValueError as exc:
+            raise ManifestError(f"{p} is not valid JSON: {exc}") from exc
+    else:
+        if yaml is None:
+            raise ManifestError("PyYAML is required to read YAML manifests")
+        try:
+            doc = yaml.load(text, Loader=ManifestLoader)
+        except yaml.YAMLError as exc:
+            raise ManifestError(f"{p} is not valid YAML: {exc}") from exc
     if not isinstance(doc, dict):
         raise ManifestError(f"{p}: top level must be a mapping")
     return doc
@@ -418,6 +431,8 @@ def cmd_list(args) -> int:
     if args.format == "json":
         print(json.dumps(projected, indent=2))
     elif args.format == "yaml":
+        if yaml is None:
+            raise ManifestError("PyYAML is required to emit YAML")
         print(yaml.safe_dump(projected, sort_keys=False,
                              default_flow_style=False, allow_unicode=True))
     elif args.format == "table":
@@ -439,6 +454,8 @@ def cmd_show(args) -> int:
             if args.json:
                 print(json.dumps(rec, indent=2))
             else:
+                if yaml is None:
+                    raise ManifestError("PyYAML is required to emit YAML")
                 print(yaml.safe_dump(rec, sort_keys=False,
                                      default_flow_style=False, allow_unicode=True))
             return 0

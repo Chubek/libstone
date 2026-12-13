@@ -333,6 +333,33 @@ void version_strictness() {
 // ---------------------------------------------------------------------------
 void model_reader() {
     std::cout << "\n===== 5. SemanticModel::from_json =====\n";
+    using dynamo::sem::SemanticModel;
+    const std::string op = R"json({"name":"x","semantics":"(Const 8 0)"})json";
+    expect_refusal("duplicate operation names are not silently dropped",
+                   [&] { (void)SemanticModel::from_json(doc("", "[" + op + "," + op + "]")); },
+                   {"duplicate operation name"});
+    expect_refusal("empty operation names are not silently dropped",
+                   [&] { (void)SemanticModel::from_json(doc("", R"([{"name":""}])")); },
+                   {"operation name"});
+    expect_refusal("unknown effects are not silently dropped",
+                   [&] { (void)SemanticModel::from_json(doc("", R"([{"name":"x","effects":["MayTrapp"]}])")); },
+                   {"unknown operation effect", "MayTrapp"});
+    expect_refusal("non-string effects are not silently dropped",
+                   [&] { (void)SemanticModel::from_json(doc("", R"([{"name":"x","effects":[1]}])")); },
+                   {"effect must be a string"});
+    expect_refusal("unknown traits are not silently dropped",
+                   [&] { (void)SemanticModel::from_json(doc("", R"([{"name":"x","traits":["Purre"]}])")); },
+                   {"unknown operation trait"});
+    expect_refusal("non-array effects are not silently dropped",
+                   [&] { (void)SemanticModel::from_json(doc("", R"([{"name":"x","effects":"MayTrap"}])")); },
+                   {"effects must be an array"});
+    expect_refusal("non-array operations are not silently dropped",
+                   [&] { (void)SemanticModel::from_json(doc("", "{}")); },
+                   {"operations must be an array"});
+    check(!dynamo::sem::EffectSet(dynamo::sem::Effect::Observable).pure(),
+          "observable effects are not pure");
+    check(!dynamo::sem::EffectSet(dynamo::sem::Effect::StateRead).pure(),
+          "state reads are not pure");
     expect_refusal(
         "from_json refuses the duplicate-key model",
         [&] {
@@ -362,6 +389,59 @@ void model_reader() {
     } catch (const std::exception &ex) {
         check(false, std::string("a valid model must load: ") + ex.what());
     }
+}
+
+void numeric_type_and_constraint_inputs() {
+    using namespace dynamo::sem;
+    for (const char *s : {"int:", "int:-1", "int:+1", "int:32junk",
+                          "int:4294967296", "float: 32", "bits:999999999999999999999",
+                          "vec::int", "vec:4x:int", "vec:-1:int", "bool:1"}) {
+        expect_refusal(std::string("malformed type ") + s,
+                       [=] { (void)type_from_string(s); }, {});
+    }
+    for (const char *s : {"int:0", "int:32", "float:64", "bits:0008",
+                          "vec:4", "vec:4:int", "bool", "ptr:ram"}) {
+        try {
+            (void)type_from_string(s);
+            check(true, std::string("valid type accepted: ") + s);
+        } catch (const std::exception &ex) {
+            check(false, std::string("valid type rejected: ") + s + ": " + ex.what());
+        }
+    }
+    const auto max_unsigned = std::to_string(std::numeric_limits<unsigned>::max());
+    check(type_from_string("int:" + max_unsigned).width == std::numeric_limits<unsigned>::max(),
+          "maximum unsigned type parameter is parsed exactly");
+    auto model_with_constraint = [](const std::string &constraint) {
+        return doc("", "[{\"name\":\"x\",\"constraints\":[" +
+                           dynamo::sem::json::write(dynamo::sem::json::J::S(constraint)) +
+                           "],\"semantics\":\"(Const 8 0)\"}]");
+    };
+    for (const char *s : {"Equal(-1)", "Equal(+1)", "Equal(1x)", "Equal(4294967296)",
+                          "Equal(0,,1)", "Equal(,1)", "Equal(1,)", "Equal(0)junk",
+                          "Equal(0", "Equal0)", "Typo(0)", "Equal( 1)"}) {
+        expect_refusal(std::string("malformed constraint ") + s,
+                       [&] { (void)SemanticModel::from_json(model_with_constraint(s)); }, {});
+    }
+    for (const char *s : {"Equal()", "Equal(0,1)", "SameWidth(00,1)",
+                          "Integer(0)", "WidthIn(0,32)", "Distinct(0,1)"}) {
+        try {
+            auto m = SemanticModel::from_json(model_with_constraint(s));
+            check(m.operations()[0].constraints.size() == 1,
+                  std::string("valid constraint accepted: ") + s);
+        } catch (const std::exception &ex) {
+            check(false, std::string("valid constraint rejected: ") + s + ": " + ex.what());
+        }
+    }
+    auto max_model = SemanticModel::from_json(model_with_constraint("Equal(" + max_unsigned + ")"));
+    check(max_model.operations()[0].constraints[0].indices[0] ==
+              std::numeric_limits<unsigned>::max(),
+          "maximum unsigned constraint index is parsed exactly");
+    expect_refusal("non-string operand type is not defaulted",
+                   [&] { (void)SemanticModel::from_json(doc("", R"([{"name":"x","operands":[{"type":32}]}])")); },
+                   {"operand type must be a string"});
+    expect_refusal("non-string constraint is not dropped",
+                   [&] { (void)SemanticModel::from_json(doc("", R"([{"name":"x","constraints":[42]}])")); },
+                   {"constraint must be a string"});
 }
 
 // ---------------------------------------------------------------------------
@@ -422,6 +502,7 @@ int main(int argc, char **argv) {
     integer_range();
     version_strictness();
     model_reader();
+    numeric_type_and_constraint_inputs();
     expect_refusal("JSON nesting exceeds the parser budget", [] {
         (void)dynamo::sem::json::parse(std::string(512, '[') + "0" + std::string(512, ']'));
     }, {"JSON nesting exceeds 64 containers"});

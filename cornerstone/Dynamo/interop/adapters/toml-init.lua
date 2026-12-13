@@ -4,7 +4,8 @@
 {!dynamo_trust#checked:()}
 -- Purpose: parse Dynamo.toml and hand the project record to the driver.
 
-local adapter = {
+local adapter
+adapter = {
     pebble   = "third_party/tomlc99",
     facet    = "control_plane",
     contract = "dynamo.project.v1",

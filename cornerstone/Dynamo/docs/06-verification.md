@@ -1,9 +1,10 @@
 # 6. Verification and IR program synthesis
 
-SMT-based superoptimization is the central interaction between Dynamo's
-synthesis, proof, analysis and rewrite facets. This chapter describes the
-contract between them. It is a specification: no Dynamo driver performs this
-loop yet.
+SMT-based superoptimization connects Dynamo's synthesis, proof, analysis and
+rewrite facets. The diagram below describes the broader design, not a claim
+that every combination is implemented. For the bounded SSA implementation see
+[SSA synthesis](ssa-synthesis.md); for project-level execution and replay see
+[strict schedules](21-strict-project-schedules.md).
 
 ## 6.1 The superoptimization loop
 
@@ -71,6 +72,29 @@ A timeout, an exhausted budget or an unavailable solver yields `unknown`. An
 as such: it is a declared input to a proof, not a discharged obligation. This
 is the same discipline as `novostone/PCC`, which explicitly does not claim an
 artifact is proved merely because code was emitted.
+
+The canonical C++ proof engine emits variable names as SMT simple symbols with
+a `v_` prefix. ASCII letters and digits are preserved; every other UTF-8 byte
+is escaped as an underscore followed by two uppercase hex digits. In particular,
+a literal underscore is `_5F`: `x_2D` becomes `v_x_5F2D`, distinct from
+`x-`, which becomes `v_x_2D`. Assumptions supplied as raw SMT Boolean terms
+are inserted as written, so callers referring to generated symbols must use
+this encoding. Older assumptions using unescaped literal underscores must be
+updated; otherwise they can refer to an undeclared or different symbol.
+This convention concerns generated canonical proof-engine symbols, not
+hand-authored complete SMT scripts.
+
+### Extended synthesis trust boundary
+
+`a07::synthesize_ext` can adopt a non-reflexive candidate only if its
+caller-supplied verifier returns `Proved` or `Certified`; an absent verifier
+allows only the reflexive fast path. The verifier is a trusted external proof
+authority. `verify_synthesis_ext_certificate` checks the outcome, verdict,
+endpoint hashes and certificate metadata, but does **not** independently
+re-prove non-reflexive equivalence. Consumers requiring independent
+authorization should use a replay path appropriate to the obligation, such as
+the strict schedule's executor-side replay; a synthesis certificate check by
+itself is not that replay.
 
 ### 6.2.1 Replay schemes, their budgets, and refusal classes
 

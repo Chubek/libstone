@@ -4,7 +4,8 @@
 {!dynamo_trust#checked:()}
 -- Purpose: serialise a facet script's AST and recover its directives and type terms.
 
-local adapter = {
+local adapter
+adapter = {
     pebble   = "headstone/CCAMR",
     facet    = "control_plane",
     contract = "dynamo.ast.v1",

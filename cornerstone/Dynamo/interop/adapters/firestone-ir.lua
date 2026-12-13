@@ -4,7 +4,8 @@
 {!dynamo_trust#verified:()}
 -- Purpose: map a normalised control plane onto a Firestone graph representation.
 
-local adapter = {
+local adapter
+adapter = {
     pebble   = "firestone",
     facet    = "control_plane",
     contract = "dynamo.ir.v1",

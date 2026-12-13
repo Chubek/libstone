@@ -170,6 +170,34 @@ static void test_smtlib2() {
     check(ss.find("(assert (= ") != std::string::npos &&
               ss.find("(assert (not (= ") == std::string::npos,
           "expect:sat asserts goal directly for witness search");
+
+    // Escaped punctuation must not alias a literal escape-looking name.
+    Obligation collision;
+    collision.name = "distinct-names";
+    collision.lhs = e_var("x-", 8);
+    collision.rhs = e_var("x_2D", 8);
+    const auto distinct = obligation_to_smtlib2(collision);
+    check(distinct.find("(declare-const v_x_2D (_ BitVec 8))") != std::string::npos &&
+              distinct.find("(declare-const v_x_5F2D (_ BitVec 8))") != std::string::npos &&
+              distinct.find("(not (= v_x_2D v_x_5F2D))") != std::string::npos,
+          "punctuation and literal escape names remain distinct in SMT");
+    collision.lhs = e_bin(Op::UDiv, collision.lhs, e_const(1, 8));
+    const auto conditional = obligation_to_smtlib2_conditional(collision).script;
+    check(conditional.find("(declare-const v_x_2D (_ BitVec 8))") != std::string::npos &&
+              conditional.find("(declare-const v_x_5F2D (_ BitVec 8))") != std::string::npos,
+          "conditional obligations preserve distinct escaped variable names");
+    check(detail::smt_symbol(std::string(1, '\xFF')) == "v__FF" &&
+              detail::smt_symbol("_FF") == "v__5FFF",
+          "non-ASCII bytes are escaped without colliding with ASCII names");
+    collision.name = "name\n(assert false)\r(check-sat)";
+    const auto normal_named = obligation_to_smtlib2(
+        Obligation{collision.name, e_var("x", 8), e_var("y", 8), {}, "unsat"});
+    const auto conditional_named = obligation_to_smtlib2_conditional(collision).script;
+    const auto agreement_named = definedness_agreement_to_smtlib2(collision);
+    for (const auto &named : {normal_named, conditional_named, agreement_named})
+        check(named.find("\n(assert false)") == std::string::npos &&
+                  named.find('\r') == std::string::npos,
+              "obligation name cannot inject SMT commands through a comment");
 }
 
 static void test_prove_equivalence() {

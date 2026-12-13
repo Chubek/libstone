@@ -5,18 +5,17 @@
 #
 #   1. python3 -m json.tool over every JSON contract and schema under
 #      cornerstone/Dynamo (the two intentionally malformed fixtures of the
-#      validator test suite are excluded — they exist to produce errors);
+#      validator test suite and the host's invalid-input corpus are excluded);
 #   2. parse the local binding registry and validate the root MANIFEST.yaml;
 #   3. YAML and CSV contracts validated against their *.schema.json from
-#      their canonical JSON views (docs/04 §4.1, §4.7), via python jsonschema;
+#      their canonical JSON views (docs/04 §4.1, §4.7), via Valijson;
 #   4. every Pebble path named in interop/PEBBLE_BINDINGS.yaml exists in the
 #      checkout;
 #   5. a relative-link check over the markdown files introduced with the
 #      validator and gates, plus docs/04-contracts.md;
 #   6. validate each example's project contracts or standalone pipeline
 #      document; the validator is built first if it is not present;
-#   7. mahak validate on the opt-in Mahak profile, when a mahak binary is on
-#      PATH (skipped with a notice otherwise; never a benchmark run).
+#   7. mahak validate on the opt-in Mahak profile (never a benchmark run).
 #
 # usage: tools/gates/dynamo-gates.sh
 # exit: 0 all gates pass, 1 at least one gate failed.
@@ -28,6 +27,8 @@ repo=$(cd "$dynamo/../.." && pwd)             # libstone root
 
 fail=0
 count_ok=0
+build_dir=$(mktemp -d "${TMPDIR:-/tmp}/dynamo-gates.XXXXXXXX") || exit 1
+trap 'rm -rf "$build_dir"' EXIT HUP INT TERM
 
 report() {
     # report <status> <detail...>
@@ -42,10 +43,24 @@ report() {
     fi
 }
 
+fy_tool=${DYNAMO_FY_TOOL:-}
+if [ -z "$fy_tool" ]; then
+    if cmake -S "$repo/third_party/libfyaml" -B "$build_dir/fyaml" \
+        -DBUILD_TESTING=OFF -DENABLE_NETWORK=OFF -DENABLE_PYTHON_BINDINGS=OFF \
+        -DENABLE_REFLECTION=OFF >"$build_dir/fyaml-build.log" 2>&1 &&
+       cmake --build "$build_dir/fyaml" --target fy-tool -j "${DYNAMO_GATE_JOBS:-2}" \
+        >>"$build_dir/fyaml-build.log" 2>&1; then
+        fy_tool=$build_dir/fyaml/fy-tool
+    else
+        report fail "could not build third_party/libfyaml fy-tool" "$(cat "$build_dir/fyaml-build.log")"
+    fi
+fi
+
 echo "== gate 1: JSON parse (python3 -m json.tool) over contracts and schemas"
 json_files=$(find "$dynamo" -type f -name '*.json' \
     ! -path '*/tools/validator/tests/cases/malformed.json' \
-    ! -path '*/tools/validator/tests/cases/malformed-schema.json' | sort)
+    ! -path '*/tools/validator/tests/cases/malformed-schema.json' \
+    ! -path '*/host/tests/input_hardening_corpus/*' | sort)
 n_json=0
 n_json_bad=0
 for f in $json_files; do
@@ -62,29 +77,42 @@ else
 fi
 
 echo "== gate 2: local binding registry and repository manifest"
-if python3 -c 'import sys, yaml; yaml.safe_load(open(sys.argv[1]))' \
-    "$dynamo/interop/PEBBLE_BINDINGS.yaml"; then
+if [ -n "$fy_tool" ] && "$fy_tool" --no-streaming --null-output \
+    "$dynamo/interop/PEBBLE_BINDINGS.yaml" &&
+    "$fy_tool" --generic --schema yaml1.1-pyyaml --mode json \
+    "$dynamo/interop/PEBBLE_BINDINGS.yaml" >"$build_dir/bindings.json" &&
+    python3 -m json.tool "$build_dir/bindings.json" >/dev/null; then
     report ok "gate 2: PEBBLE_BINDINGS.yaml parses"
 else
     report fail "gate 2: PEBBLE_BINDINGS.yaml does not parse"
 fi
-if python3 "$repo/scripts/manifest.py" validate; then
+if [ -n "$fy_tool" ] && "$fy_tool" --no-streaming --null-output "$repo/MANIFEST.yaml" &&
+    "$fy_tool" --generic --schema yaml1.1-pyyaml --mode json \
+    "$repo/MANIFEST.yaml" >"$build_dir/manifest.json" &&
+    python3 "$repo/scripts/manifest.py" validate --manifest "$build_dir/manifest.json"; then
     report ok "gate 2: MANIFEST.yaml validates"
 else
     report fail "gate 2: MANIFEST.yaml does not validate"
 fi
 
+bin=$build_dir/dynamo-validate
+if ! sh "$dynamo/tools/validator/build.sh" "$bin" >/dev/null; then
+    report fail "could not build dynamo-validate"
+    bin=""
+fi
+
 echo "== gate 3: YAML/CSV contracts validated from canonical JSON views"
-python3 - "$dynamo" <<'PY'
+python3 - "$dynamo" "$bin" "$fy_tool" <<'PY'
 import csv
 import json
 import pathlib
+import subprocess
 import sys
-
-import jsonschema
-import yaml
+import tempfile
 
 dynamo = pathlib.Path(sys.argv[1])
+validator = sys.argv[2]
+fy_tool = sys.argv[3]
 problems = []
 checked = 0
 
@@ -98,14 +126,20 @@ def coerce(cell):
     except ValueError:
         return cell
 
-def check_document(doc, schema, label):
+def check_document(doc, schema_path, label):
     global checked
     checked += 1
-    errors = list(jsonschema.Draft7Validator(schema).iter_errors(doc))
-    for e in errors:
-        where = "/".join(str(p) for p in e.absolute_path) or "<root>"
-        problems.append(f"{label}: {where}: {e.message}")
-    if not errors:
+    if not validator:
+        problems.append(f"{label}: Valijson validator unavailable")
+        return
+    with tempfile.TemporaryDirectory(prefix="dynamo-gate-") as directory:
+        path = pathlib.Path(directory) / "document.json"
+        path.write_text(json.dumps(doc, allow_nan=False), encoding="utf-8")
+        result = subprocess.run([validator, str(path), str(schema_path)],
+                                capture_output=True, text=True)
+    if result.returncode:
+        problems.append(f"{label}: {result.stdout}{result.stderr}".strip())
+    else:
         print(f"valid    {label}")
 
 for contracts in sorted(dynamo.glob("examples/*/contracts")):
@@ -117,13 +151,33 @@ for contracts in sorted(dynamo.glob("examples/*/contracts")):
             problems.append(f"{doc_path}: no governing {schema_path.name}")
             continue
         schema = json.loads(schema_path.read_text())
-        doc = yaml.safe_load(doc_path.read_text())
+        if not fy_tool:
+            problems.append(f"{doc_path}: libfyaml unavailable")
+            continue
+        parsed = subprocess.run([fy_tool, "--no-streaming", "--null-output", str(doc_path)],
+                                capture_output=True, text=True)
+        if parsed.returncode:
+            problems.append(f"{doc_path}: libfyaml: {parsed.stderr.strip()}")
+            continue
+        parsed = subprocess.run([fy_tool, "--generic", "--schema", "yaml1.1-pyyaml",
+                                 "--mode", "json", str(doc_path)],
+                                capture_output=True, text=True)
+        if parsed.returncode:
+            problems.append(f"{doc_path}: libfyaml conversion: {parsed.stderr.strip()}")
+            continue
+        try:
+            doc = json.loads(parsed.stdout)
+            if not isinstance(doc, dict):
+                raise ValueError("expected a mapping")
+        except ValueError as exc:
+            problems.append(f"{doc_path}: invalid JSON view: {exc}")
+            continue
         declared = doc.pop("schema", None)
         if declared is not None and schema.get("$id") and declared != schema["$id"]:
             problems.append(
                 f"{doc_path}: schema header '{declared}' does not match "
                 f"schema $id '{schema['$id']}'")
-        check_document(doc, schema, str(doc_path.relative_to(dynamo)))
+        check_document(doc, schema_path, str(doc_path.relative_to(dynamo)))
 
     # CSV contracts: canonical JSON view = {<array-key>: [typed rows]}, where
     # <array-key> is the top-level array property of the governing schema.
@@ -144,7 +198,7 @@ for contracts in sorted(dynamo.glob("examples/*/contracts")):
             {k: coerce(v) for k, v in row.items()}
             for row in csv.DictReader(doc_path.open())
         ]
-        check_document({array_keys[0]: rows}, schema,
+        check_document({array_keys[0]: rows}, schema_path,
                        str(doc_path.relative_to(dynamo)))
 
 if problems:
@@ -161,13 +215,13 @@ else
 fi
 
 echo "== gate 4: every Pebble path in PEBBLE_BINDINGS.yaml exists in the checkout"
-python3 - "$repo" <<'PY'
+python3 - "$repo" "$build_dir/bindings.json" <<'PY'
+import json
 import pathlib
 import sys
-import yaml
 
 repo = pathlib.Path(sys.argv[1])
-registry = yaml.safe_load((repo / "cornerstone/Dynamo/interop/PEBBLE_BINDINGS.yaml").read_text())
+registry = json.loads(pathlib.Path(sys.argv[2]).read_text())
 missing = []
 for binding in registry.get("bindings", []):
     pebble = binding.get("pebble", "")
@@ -233,13 +287,6 @@ else
 fi
 
 echo "== gate 6: validate example contracts and the standalone strict pipeline"
-bin=/mnt/warble/tempdir/opencode/dynamo-build/dynamo-validate
-if [ ! -x "$bin" ]; then
-    sh "$dynamo/tools/validator/build.sh" "$bin" >/dev/null || {
-        report fail "gate 6: could not build dynamo-validate"
-        bin=""
-    }
-fi
 if [ -n "$bin" ] && [ -x "$bin" ]; then
     for d in "$dynamo"/examples/*/; do
         example=$(basename "$d")
@@ -259,16 +306,25 @@ if [ -n "$bin" ] && [ -x "$bin" ]; then
     done
 fi
 
-echo "== gate 7: mahak validate on the opt-in Mahak profile (skipped unless mahak is on PATH)"
-if command -v mahak >/dev/null 2>&1; then
-    (cd "$repo" && mahak validate moonstone/mahak/suites/dynamo-ir.json >/dev/null 2>&1)
+echo "== gate 7: mahak validate on the opt-in Mahak profile"
+mahak=${DYNAMO_MAHAK:-}
+if [ -z "$mahak" ]; then
+    if cmake -S "$repo/moonstone" -B "$build_dir/moonstone" \
+        -DMOONSTONE_BUILD_TOOLS=ON -DMOONSTONE_BUILD_TESTS=OFF >"$build_dir/mahak-build.log" 2>&1 &&
+       cmake --build "$build_dir/moonstone" --target mahak -j "${DYNAMO_GATE_JOBS:-2}" \
+        >>"$build_dir/mahak-build.log" 2>&1; then
+        mahak=$build_dir/moonstone/mahak/mahak
+    else
+        report fail "could not build moonstone/mahak" "$(cat "$build_dir/mahak-build.log")"
+    fi
+fi
+if [ -n "$mahak" ]; then
+    (cd "$repo" && "$mahak" validate moonstone/mahak/suites/dynamo-ir.json >/dev/null 2>&1)
     if [ $? -eq 0 ]; then
         report ok "gate 7: mahak validate moonstone/mahak/suites/dynamo-ir.json"
     else
         report fail "gate 7: mahak validate failed"
     fi
-else
-    printf 'skip     gate 7: no mahak binary on PATH; profile check not run (measurement remains opt-in)\n'
 fi
 
 echo

@@ -4,7 +4,8 @@
 {!dynamo_trust#checked:()}
 -- Purpose: exchange machine IR and trace records with the late-stage framework.
 
-local adapter = {
+local adapter
+adapter = {
     pebble   = "limestone",
     facet    = "rewrite",
     contract = "dynamo.mir.v1",

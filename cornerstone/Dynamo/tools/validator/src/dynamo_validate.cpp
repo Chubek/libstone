@@ -266,13 +266,15 @@ int runProjectMode(const std::filesystem::path &project, bool strictAudit,
             continue;
         }
         const std::string name = entry.path().filename().string();
-        allStems.push_back(stemOf(name));
         if (name.size() > 5 && name.compare(name.size() - 5, 5, ".json") == 0) {
             if (isSchemaFilename(name)) {
                 schemas.push_back(entry.path());
             } else {
                 docs.push_back(entry.path());
+                allStems.push_back(stemOf(name));
             }
+        } else {
+            allStems.push_back(stemOf(name));
         }
     }
     std::sort(docs.begin(), docs.end());
@@ -351,9 +353,6 @@ int runProjectMode(const std::filesystem::path &project, bool strictAudit,
                 0, stemOf(s.filename().string()).size() - 7);
         bool used = false;
         for (const std::string &stem : allStems) {
-            if (stem == sStem + ".schema") {
-                continue; // the schema's own stem
-            }
             if (stem == sStem || dottedPrefix(sStem, stem)) {
                 used = true;
                 break;
@@ -410,6 +409,8 @@ int main(int argc, char **argv)
 {
     bool strictAudit = true;
     std::vector<std::string> positional;
+    std::string project;
+    bool projectMode = false;
     for (int i = 1; i < argc; ++i) {
         const std::string arg = argv[i];
         if (arg == "--no-strict-schema") {
@@ -418,18 +419,12 @@ int main(int argc, char **argv)
             printUsage(std::cout);
             return kExitValid;
         } else if (arg == "--project") {
-            if (i + 1 >= argc) {
+            if (projectMode || i + 1 >= argc || argv[i + 1][0] == '-') {
                 std::cerr << "error: --project requires a directory argument\n";
                 return kExitError;
             }
-            const std::filesystem::path project = argv[++i];
-            bool anyInvalid = false;
-            const int status =
-                runProjectMode(project, strictAudit, anyInvalid);
-            if (status != kExitValid) {
-                return status;
-            }
-            return anyInvalid ? kExitInvalid : kExitValid;
+            project = argv[++i];
+            projectMode = true;
         } else if (!arg.empty() && arg[0] == '-') {
             std::cerr << "error: unknown option '" << arg << "'\n";
             printUsage(std::cerr);
@@ -437,6 +432,17 @@ int main(int argc, char **argv)
         } else {
             positional.push_back(arg);
         }
+    }
+
+    if (projectMode) {
+        if (!positional.empty()) {
+            std::cerr << "error: --project cannot be combined with document arguments\n";
+            return kExitError;
+        }
+        bool anyInvalid = false;
+        const int status = runProjectMode(project, strictAudit, anyInvalid);
+        return status != kExitValid ? status
+                                    : (anyInvalid ? kExitInvalid : kExitValid);
     }
 
     if (positional.size() != 2) {

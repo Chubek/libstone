@@ -230,7 +230,7 @@ bindings:
     usage: "Staged DSL emission of header-only C11 APIs"
     example: examples/01-linear-3ac
 
-  - pebble: cornerstone/MetaVect
+  - pebble: quoinstone/MetaVect
     facet: control_plane
     adapter: interop/adapters/metavect-ir.lua
     contract: dynamo.ir.v1

@@ -174,8 +174,8 @@ upgrades `unknown` into a fact.
 | Contract kind | Validation path | State |
 | --- | --- | --- |
 | JSON documents and schemas | `dynamo-validate` (valijson, draft-07, strict-audited schemas) | Implemented; run over every example in Phase 2. |
-| YAML documents | Canonical JSON view (`yaml.safe_load`, `schema` header removed) + `jsonschema` against the same `*.schema.json` | Implemented in `tools/gates/dynamo-gates.sh`. |
-| CSV documents | Canonical JSON view (typed rows) + `jsonschema`, row-wise | Implemented in `tools/gates/dynamo-gates.sh`. |
+| YAML documents | Canonical JSON view (libfyaml YAML 1.1/PyYAML-compatible scalar resolution, `schema` header removed) + Valijson against the same `*.schema.json` | Implemented in `tools/gates/dynamo-gates.sh`. |
+| CSV documents | Canonical JSON view (typed rows) + Valijson | Implemented in `tools/gates/dynamo-gates.sh`. |
 | S-expression / Scheme documents | Canonical JSON view produced by the facet layer (`third_party/sfsexp`, `third_party/S7`), then the same JSON Schema path | Planned (Phase 3 facet dispatch); the documents are labelled illustrative. |
 | SMT-LIB2 scripts | Consumed by `headstone/SMTLIB2`; their results enter the data plane only as validated contracts | Planned; the scripts are labelled illustrative and have not been solved. |
 

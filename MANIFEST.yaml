@@ -784,19 +784,19 @@ subsystems:
     principle: stable-boundaries
     kind: toolchain
     domain: [runtime, parsing, interoperability]
-  entrypoint: mortarstone/tilly/README.md
+  entrypoint: mortarstone/Tilly/README.md
   completion:
     assessment: Tilly has a standalone Make build and an opt-in aggregate CMake target.
     evidence:
-    - mortarstone/tilly/CMakeLists.txt
-    - mortarstone/tilly/tests/
+    - mortarstone/Tilly/CMakeLists.txt
+    - mortarstone/Tilly/tests/
   usages:
   - name: Build Tilly
     description: Build the Tilly command-line tool from the repository root.
-    example: make -C mortarstone/tilly
+    example: make -C mortarstone/Tilly
   docs:
-  - mortarstone/tilly/README.md
-  - mortarstone/tilly/Marble.md
+  - mortarstone/Tilly/README.md
+  - mortarstone/Tilly/Marble.md
   components:
   - tilly
 - id: sandstone

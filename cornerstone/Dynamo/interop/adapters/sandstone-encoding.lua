@@ -4,7 +4,8 @@
 {!dynamo_trust#checked:()}
 -- Purpose: bind instruction encodings and decoder data to a control plane.
 
-local adapter = {
+local adapter
+adapter = {
     pebble   = "sandstone",
     facet    = "analysis",
     contract = "dynamo.encoding.v1",

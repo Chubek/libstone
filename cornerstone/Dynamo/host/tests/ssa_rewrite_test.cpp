@@ -360,6 +360,33 @@ void test_folding_wraps(const Model &model) {
           "i8 addition wraps and is stored as a signed literal");
 }
 
+void test_folding_through_copies(const Model &model) {
+    const SsaProgram program{
+        "gssa", "entry", {{"x", "i8"}},
+        {{"entry", {
+            {"const", "base", "i8", {immediate(127, "i8")}, {}, {}},
+            {"copy", "first", "i8", {value("base")}, {}, {}},
+            {"copy", "second", "i8", {value("first")}, {}, {}},
+            {"copy", "one", "i8", {immediate(1, "i8")}, {}, {}},
+            {"add", "wrapped", "i8", {value("second"), value("one")}, {}, {}},
+            {"copy", "again", "i8", {value("wrapped")}, {}, {}},
+            {"eq", "same", "i1", {value("again"), immediate(-128, "i8")}, {}, {}},
+            {"copy", "unknown", "i8", {value("x")}, {}, {}},
+            {"add", "dynamic", "i8", {value("unknown"), value("one")}, {}, {}},
+            {"ret", {}, {}, {value("same")}, {}, {}}}}},
+    };
+    const auto result = apply(model, program, {"const-fold"});
+    const auto &instructions = proved(model, result).blocks[0].instructions;
+    check(result.steps == std::vector<SsaRewriteStep>{{"const-fold", 2}},
+          "fold arithmetic and equality through copies without counting the copies");
+    check(instructions[4].op == "const" &&
+              std::get<std::int64_t>(instructions[4].args[0].value) == -128 &&
+              instructions[6].op == "const" &&
+              std::get<std::int64_t>(instructions[6].args[0].value) == 1 &&
+              instructions[8].op == "add",
+          "copy chains preserve wrapped constants while unknown copies stay dynamic");
+}
+
 void test_copy_across_phi(const Model &model) {
     const SsaProgram program{
         "gssa", "entry", {{"condition", "i1"}},
@@ -433,6 +460,7 @@ void run(const fs::path &example) {
     test_optimize_fixture(model, contracts);
     test_dead_code_fixture(model, contracts);
     test_folding_wraps(model);
+    test_folding_through_copies(model);
     test_copy_across_phi(model);
     test_unchanged_and_unknown(model);
 }

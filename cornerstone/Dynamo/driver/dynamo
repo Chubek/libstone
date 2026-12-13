@@ -16,11 +16,6 @@ try:
 except ModuleNotFoundError:  # pragma: no cover
     tomllib = None
 
-try:
-    import jsonschema
-except ModuleNotFoundError:  # pragma: no cover
-    jsonschema = None
-
 BIN_DIR = os.path.dirname(os.path.abspath(__file__))
 DRIVER_DIR = os.path.dirname(os.path.realpath(__file__))
 DYNAMO_ROOT = os.path.dirname(DRIVER_DIR)
@@ -157,25 +152,29 @@ def load_project(project_dir):
 
 
 def validate_schema(doc, diags):
-    """Validate the parsed TOML (as JSON) against the pinned schema."""
-    if jsonschema is None:
-        diags.append(Diagnostic("error",
-                    "python3 jsonschema is unavailable; schema validation "
-                    "skipped (documented limitation of the TOML->JSON bridge)"))
+    """Validate the parsed TOML's JSON view with the Valijson validator."""
+    validator = find_contract_validator()
+    if validator is None:
+        diags.append(Diagnostic("error", "Valijson validator not found; "
+                                "build the standalone Dynamo host"))
         return False
     try:
-        with open(SCHEMA_PATH, "r", encoding="utf-8") as f:
-            schema = json.load(f)
-    except (OSError, json.JSONDecodeError) as exc:
-        diags.append(Diagnostic("error", "cannot load pinned schema: %s" % exc))
+        with tempfile.TemporaryDirectory(prefix="dynamo-manifest-") as directory:
+            path = os.path.join(directory, "manifest.json")
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(doc, f, allow_nan=False)
+            proc = subprocess.run([validator, path, SCHEMA_PATH],
+                                  capture_output=True, text=True)
+    except (OSError, TypeError, ValueError) as exc:
+        diags.append(Diagnostic("error", "cannot validate manifest: %s" % exc))
         return False
-    validator = jsonschema.Draft202012Validator(schema)
-    failed = False
-    for error in sorted(validator.iter_errors(doc), key=lambda e: list(e.path)):
-        where = "/".join(str(p) for p in error.path) or "<root>"
-        diags.append(Diagnostic("error", "schema: %s: %s" % (where, error.message)))
-        failed = True
-    return not failed
+    if proc.returncode:
+        for line in (proc.stdout + proc.stderr).splitlines():
+            diags.append(Diagnostic("error", "schema: " + line))
+        diags.append(Diagnostic("error", "manifest schema validation failed "
+                                "(validator exit %d)" % proc.returncode))
+        return False
+    return True
 
 
 def project_path_exists(project_dir, rel):

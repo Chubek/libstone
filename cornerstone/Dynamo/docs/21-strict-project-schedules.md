@@ -89,6 +89,10 @@ declared semantic model and the project's declared contracts.
 `certify.equivalence-claim` proves nothing. Its `verdict` field is a producer
 claim; `a10::strict::auth::replay` re-executes the witness and never reads it.
 The only discharge is `authorize.replay`'s executor-side replay.
+The extended synthesis engine's non-reflexive adoption depends on its trusted
+verifier; checking its synthesis certificate metadata does not independently
+prove equivalence. In a strict schedule the proposal remains quarantined until
+the separate authorization replay succeeds.
 
 The driver validates exact typed adapter edges before dispatch. Only the claim
 and authorization adapters can consume a `proposal`; this also applies to the

@@ -4,7 +4,8 @@
 {!dynamo_trust#checked:()}
 -- Purpose: emit a header-only C11 API from a staged specification.
 
-local adapter = {
+local adapter
+adapter = {
     pebble   = "cornerstone/Amalgam8",
     facet    = "control_plane",
     contract = "dynamo.abi.v1",

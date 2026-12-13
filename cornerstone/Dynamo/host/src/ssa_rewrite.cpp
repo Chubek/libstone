@@ -85,9 +85,9 @@ PassResult fold_constants(const SsaProgram &program) {
         for (auto &inst : block.instructions) {
             if (!inst.result || !inst.type)
                 continue;
-            if (inst.op == "const") {
+            if (inst.op == "const" || inst.op == "copy") {
                 if (inst.args.size() == 1)
-                    if (auto value = literal(inst.args.front()))
+                    if (auto value = resolve(inst.args.front(), known))
                         known.insert_or_assign(*inst.result, *value);
                 continue;
             }

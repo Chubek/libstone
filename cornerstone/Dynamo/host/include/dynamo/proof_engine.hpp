@@ -195,7 +195,11 @@ inline std::string smt_symbol(std::string_view name) {
     static const char *kHex = "0123456789ABCDEF";
     std::string r = "v_";
     for (unsigned char c : name) {
-        if (std::isalnum(c) || c == '_') {
+        // Escape '_' as well: otherwise an escaped byte such as '-' (_2D)
+        // collides with the literal name "_2D". Use ASCII explicitly so the
+        // generated simple symbol is valid and stable regardless of locale.
+        if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9')) {
             r += static_cast<char>(c);
         } else {
             r += '_';
@@ -204,6 +208,15 @@ inline std::string smt_symbol(std::string_view name) {
         }
     }
     return r;
+}
+
+// Obligation names are diagnostic text, not SMT-LIB commands. Keep arbitrary
+// control bytes from terminating a comment and injecting solver assertions.
+inline std::string smt_comment(std::string_view text) {
+    std::string result;
+    for (unsigned char c : text)
+        result += (c < 0x20 || c == 0x7f) ? ' ' : static_cast<char>(c);
+    return result;
 }
 
 inline void require_bv_width(unsigned w) {
@@ -738,7 +751,7 @@ inline ConditionalScript obligation_to_smtlib2_conditional(const Obligation &o) 
     }
 
     std::ostringstream s;
-    s << "; Dynamo A06 translation-validation obligation: " << o.name << "\n";
+    s << "; Dynamo A06 translation-validation obligation: " << detail::smt_comment(o.name) << "\n";
     s << "; expect:" << expect
       << " (negated-goal convention: unsat discharges validity)\n";
     s << "; conditional: the goal is asserted only where BOTH sides are defined"
@@ -775,7 +788,7 @@ inline std::string definedness_agreement_to_smtlib2(const Obligation &o) {
     const EncodedTerm lt = encode_term(o.lhs);
     const EncodedTerm rt = encode_term(o.rhs);
     std::ostringstream s;
-    s << "; Dynamo A06 definedness-agreement obligation: " << o.name << "\n";
+    s << "; Dynamo A06 definedness-agreement obligation: " << detail::smt_comment(o.name) << "\n";
     s << "; expect:unsat (unsat == the two sides trap / are undefined under"
          " exactly the same inputs)\n";
     s << "(set-logic " << detail::logic_for(o.lhs, o.rhs) << ")\n";
@@ -802,7 +815,7 @@ inline std::string obligation_to_smtlib2(const Obligation &o) {
         (o.expect == "sat") ? "sat" : "unsat";
 
     std::ostringstream s;
-    s << "; Dynamo A06 translation-validation obligation: " << o.name << "\n";
+    s << "; Dynamo A06 translation-validation obligation: " << detail::smt_comment(o.name) << "\n";
     s << "; expect:" << expect
       << " (negated-goal convention: unsat discharges validity)\n";
 

@@ -176,6 +176,21 @@ int main() {
         check(false, "mul_pow2_to_shl_32 rule present");
     }
 
+    // Parameterized predicates keep their internal comma and reject malformed
+    // numbers/arity rather than interpreting them as zero.
+    RewriteRule guarded = add_zero_rule;
+    guarded.pattern = e_bin(Op::Add, e_var("$x", 32), e_var("$k", 32));
+    guarded.guard = "is_const($k) & eq($k, 0) & fits_signed($k, 8)";
+    check(apply(model, add_zero_prog, guarded, budget).status == RewriteStatus::Applied,
+          "parameterized guards accept valid arguments");
+    for (const char *guard : {"eq($k)", "eq($k,nope)", "eq($k,0junk)",
+                              "eq($k,0)junk", "is_const($k,0)",
+                              "fits_signed($k,)", "eq($k,0,1)"}) {
+        guarded.guard = guard;
+        check(apply(model, add_zero_prog, guarded, budget).status == RewriteStatus::Rejected,
+              std::string("malformed guard rejected: ") + guard);
+    }
+
     // ---- 6. A TRAIT-derived commutativity rule is adoptable ---------------
     const RewriteRule *comm = find_rule(rules, "wadd_commute");
     if (comm) {
@@ -199,6 +214,14 @@ int main() {
     FixpointResult fp = rewrite_fixpoint(model, add_zero_prog, {add_zero_rule}, tiny);
     check(fp.rewrites <= tiny.max_steps,
           "rewrite_fixpoint respects max_steps cap");
+    RewriteRule identity{"identity", e_var("$x", 32), e_var("$x", 32), "true"};
+    FixpointResult stable = rewrite_fixpoint(model, e_var("x", 32), {identity}, budget);
+    check(stable.rewrites == 0, "identity rule does not count as a fixpoint rewrite");
+    FixpointResult with_identity = rewrite_fixpoint(model, add_zero_prog,
+                                                     {identity, add_zero_rule}, budget);
+    check(with_identity.rewrites == 1 &&
+          expr_to_sexp(with_identity.expr) == expr_to_sexp(e_var("x", 32)),
+          "identity rule does not consume the fixpoint rewrite budget");
 
     // ---- 8. Strongly typed verdicts (no stringly truth) -------------------
     check(to_string(Verdict::Certified) == std::string_view("certified") &&

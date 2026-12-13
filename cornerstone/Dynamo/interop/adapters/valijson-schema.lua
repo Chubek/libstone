@@ -4,7 +4,8 @@
 {!dynamo_trust#verified:()}
 -- Purpose: validate every contract against its JSON Schema.
 
-local adapter = {
+local adapter
+adapter = {
     pebble   = "third_party/valijson",
     facet    = "control_plane",
     contract = "dynamo.schema.v1",

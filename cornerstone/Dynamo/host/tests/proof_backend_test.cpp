@@ -29,6 +29,7 @@
 #include <vector>
 
 #include <unistd.h> // getpid() for unique temporary scripts
+#include <sys/wait.h>
 
 using dynamo::sem::Budget;
 using dynamo::sem::Certificate;
@@ -669,14 +670,25 @@ static void test_backend_gating() {
 // ---------------------------------------------------------------------------
 // REAL backend: discharge through an actual z3/cvc5 process, honestly
 // ---------------------------------------------------------------------------
-static std::string run_process(const std::string &cmd) {
-    std::string out;
+struct ProcessResult {
+    std::string output;
+    bool success = false;
+};
+
+static ProcessResult run_process(const std::string &cmd) {
+    ProcessResult result;
     FILE *p = ::popen(cmd.c_str(), "r");
-    if (!p) return out;
+    if (!p) return result;
     char buf[512];
-    while (std::fgets(buf, sizeof buf, p)) out += buf;
-    (void)::pclose(p);
-    return out;
+    while (std::fgets(buf, sizeof buf, p)) result.output += buf;
+    const int status = ::pclose(p);
+    result.success = status != -1 && WIFEXITED(status) && WEXITSTATUS(status) == 0;
+    return result;
+}
+
+static bool is_solver_version(const ProcessResult &result) {
+    return result.success && (has(result.output, "Z3") || has(result.output, "z3") ||
+                              has(result.output, "cvc5") || has(result.output, "CVC5"));
 }
 
 // Extract the first line that is exactly a check-sat answer.
@@ -695,6 +707,10 @@ static std::string first_solver_token(const std::string &text) {
     return "error";
 }
 
+static std::string process_solver_token(const ProcessResult &result) {
+    return result.success ? first_solver_token(result.output) : "error";
+}
+
 static BackendFn make_process_backend(const std::string &exe,
                                       bool *last_ok = nullptr) {
     return [exe, last_ok](const std::string &script) -> BackendReply {
@@ -709,12 +725,13 @@ static BackendFn make_process_backend(const std::string &exe,
             std::ofstream out(file, std::ios::binary | std::ios::trunc);
             out << script;
         }
-        const std::string cmd = exe + " -smt2 '" + file.string() + "' 2>&1";
-        const std::string text = run_process(cmd);
+        const std::string cmd = exe + (exe == "cvc5" ? " --lang smt2 '" : " -smt2 '") +
+                                file.string() + "' 2>&1";
+        const ProcessResult process = run_process(cmd);
         fs::remove(file, ec);
         BackendReply r;
-        r.token = first_solver_token(text);
-        r.note = text;
+        r.token = process_solver_token(process);
+        r.note = process.output;
         if (last_ok) *last_ok = (r.token != "error");
         // A real solver can also print a model; we only rely on the token.
         return r;
@@ -724,14 +741,21 @@ static BackendFn make_process_backend(const std::string &exe,
 static void test_real_backend() {
     std::cout << "== real backend (z3/cvc5 if installed) ==\n";
 
+    const ProcessResult missing = run_process(
+        "printf 'z3: command not found\\n'; exit 127");
+    check(!is_solver_version(missing),
+          "a failed version command mentioning z3 is not a solver");
+    const ProcessResult failed_answer = run_process("printf 'unsat\\n'; exit 1");
+    check(process_solver_token(failed_answer) == "error",
+          "a failed solver process cannot supply an unsat discharge");
+
     std::string exe;
     std::string version;
     for (const std::string cand : {"z3", "cvc5"}) {
-        const std::string v = run_process(cand + " --version 2>&1");
-        if (!v.empty() && (has(v, "Z3") || has(v, "z3") || has(v, "cvc5") ||
-                           has(v, "CVC5"))) {
+        const ProcessResult v = run_process(cand + " --version 2>&1");
+        if (is_solver_version(v)) {
             exe = cand;
-            version = v;
+            version = v.output;
             break;
         }
     }

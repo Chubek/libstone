@@ -4,7 +4,8 @@
 {!dynamo_trust#checked:()}
 -- Purpose: synthesise language tooling from a facet specification.
 
-local adapter = {
+local adapter
+adapter = {
     pebble   = "cornerstone/LLSynth",
     facet    = "synthesis",
     contract = "dynamo.tool.v1",

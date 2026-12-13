@@ -17,6 +17,7 @@ cornerstone/Dynamo/tools/evidence/baseline.sh /path/to/build-dynamo [JOBS]
 * `BUILD_DIR` (required) — scratch CMake build tree; created if absent. Logs go
   to `BUILD_DIR/evidence/{configure,build,ctest}.log`.
 * `JOBS` (optional, default `6`) — value passed to `cmake --build --parallel`.
+  It must be a positive integer.
 
 It is POSIX `sh`, needs only `cmake`, `ctest`, `git`, `pkg-config` and a C/C++
 toolchain, and performs no network access: the configure step passes
@@ -30,6 +31,9 @@ so redirection works:
 cornerstone/Dynamo/tools/evidence/baseline.sh /tmp/b > summary.env
 grep -q '^result=PASS$' summary.env
 ```
+
+Run the build-directory reuse regression test with
+`sh cornerstone/Dynamo/tools/evidence/tests/run-tests.sh`.
 
 ### Output keys
 

@@ -4,7 +4,8 @@
 {!dynamo_trust#external:()}
 -- Purpose: accept a proposed contract as untrusted data with llm provenance.
 
-local adapter = {
+local adapter
+adapter = {
     pebble   = "third_party/openaipp",
     facet    = "synthesis",
     contract = "dynamo.contract.v1",

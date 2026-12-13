@@ -4,7 +4,8 @@
 {!dynamo_trust#checked:()}
 -- Purpose: load a named kernel with its requires/preserves contract.
 
-local adapter = {
+local adapter
+adapter = {
     pebble   = "blackstone",
     facet    = "rewrite",
     contract = "dynamo.kernel.v1",

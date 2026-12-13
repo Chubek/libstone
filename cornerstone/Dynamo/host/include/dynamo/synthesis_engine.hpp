@@ -551,6 +551,11 @@ private:
         const unsigned w = std::max(a.value.width, b.value.width);
         return (a.value.bits & mask_of(w)) == (b.value.bits & mask_of(w));
     }
+    static void complete_env(const SemExpr &e, Env &env) {
+        if (e.op == Op::Var)
+            env.try_emplace(e.name, Value{0, e.width});
+        for (const auto &arg : e.args) complete_env(arg, env);
+    }
     // Evaluate one sampled environment pair and CHARGE the work performed to the
     // single global ledger. `kMaxEval` bounds one pair; the ledger bounds the sum.
     EvalMatch matches(const SemExpr &candidate, const Env &env, std::string &why) {
@@ -560,16 +565,21 @@ private:
             why = "global budget exhausted before concrete evaluation";
             return EvalMatch::BudgetOut;
         }
+        // A public verifier may receive candidates with variables absent from
+        // the target. Missing bindings make eval undefined, not a concrete
+        // counterexample; assign those variables a valid zero-valued input.
+        Env complete = env;
+        complete_env(candidate, complete);
         MachineState st;
         st.max_steps = afford;
-        const EvalResult t = eval(target_, env, st, model_, 0);
+        const EvalResult t = eval(target_, complete, st, model_, 0);
         if (!ledger_.spend_eval(st.steps) || st.budget_exhausted || ledger_.steps == 0) {
             why = "global or per-evaluation budget exhausted on target";
             return EvalMatch::BudgetOut;
         }
         MachineState st2;
         st2.max_steps = std::min<std::size_t>(ledger_.steps, kMaxEval);
-        const EvalResult c = eval(candidate, env, st2, model_, 0);
+        const EvalResult c = eval(candidate, complete, st2, model_, 0);
         if (!ledger_.spend_eval(st2.steps) || st2.budget_exhausted) {
             why = "global budget exhausted during concrete evaluation";
             return EvalMatch::BudgetOut;

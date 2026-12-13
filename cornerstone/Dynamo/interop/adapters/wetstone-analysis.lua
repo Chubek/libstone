@@ -4,7 +4,8 @@
 {!dynamo_trust#checked:()}
 -- Purpose: run a declared analysis and write back facts with a completeness condition.
 
-local adapter = {
+local adapter
+adapter = {
     pebble   = "wetstone",
     facet    = "analysis",
     contract = "dynamo.facts.v1",

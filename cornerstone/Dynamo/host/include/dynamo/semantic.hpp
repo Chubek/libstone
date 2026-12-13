@@ -170,7 +170,8 @@ struct EffectSet {
     constexpr bool pure() const {
         return !has(Effect::ReadsMemory) && !has(Effect::WritesMemory) &&
                !has(Effect::MayTrap) && !has(Effect::MayDiverge) &&
-               !has(Effect::External) && !has(Effect::StateWrite) &&
+               !has(Effect::Observable) && !has(Effect::External) &&
+               !has(Effect::StateRead) && !has(Effect::StateWrite) &&
                !has(Effect::Control);
     }
     std::string to_string() const; // defined after helpers
@@ -243,10 +244,14 @@ inline Type type_from_string(std::string_view s) {
                            ? std::string{}
                            : std::string(s.substr(colon + 1));
     auto num = [&](std::string_view v) -> unsigned {
-        unsigned x = 0; std::sscanf(std::string(v).c_str(), "%u", &x); return x;
+        unsigned x = 0;
+        const auto [end, error] = std::from_chars(v.data(), v.data() + v.size(), x);
+        if (v.empty() || error != std::errc{} || end != v.data() + v.size())
+            throw std::runtime_error("invalid numeric type parameter: " + std::string(s));
+        return x;
     };
     if (head == "int") return t_int(num(rest));
-    if (head == "bool") return t_bool();
+    if (head == "bool" && colon == std::string_view::npos) return t_bool();
     if (head == "float") return t_float(num(rest));
     if (head == "bits") return t_bits(num(rest));
     if (head == "ptr") return t_pointer(rest);
@@ -1129,8 +1134,15 @@ public:
         if (proto != kProtocol)
             throw std::runtime_error("not a dynamo.semantic-model/v1 document");
         SemanticModel m(root.str("name"), Version::parse(root.str("version", "1.0.0")));
+        if (root.get("operations") && !root.array("operations"))
+            throw std::runtime_error("operations must be an array");
         if (const auto *arr = root.array("operations")) {
-            for (const auto &j : *arr) m.add_operation(operation_from_json(j));
+            for (const auto &j : *arr) {
+                auto op = operation_from_json(j);
+                const std::string name = op.name;
+                if (!m.add_operation(std::move(op)))
+                    throw std::runtime_error("empty or duplicate operation name: " + name);
+            }
         }
         return m;
     }
@@ -1161,6 +1173,10 @@ private:
         return j;
     }
     static Operand operand_from_json(const json::J &j) {
+        if (j.k != json::J::K::Obj)
+            throw std::runtime_error("operand must be an object");
+        if (const auto *type = j.get("type"); type && type->k != json::J::K::Str)
+            throw std::runtime_error("operand type must be a string");
         return Operand{j.str("name"), type_from_string(j.str("type", "int:32"))};
     }
     static json::J operation_json(const OperationDecl &o) {
@@ -1188,6 +1204,11 @@ private:
         return j;
     }
     static OperationDecl operation_from_json(const json::J &j) {
+        if (j.k != json::J::K::Obj)
+            throw std::runtime_error("operation must be an object");
+        for (const char *field : {"operands", "results", "traits", "effects", "constraints"})
+            if (j.get(field) && !j.array(field))
+                throw std::runtime_error(std::string("operation ") + field + " must be an array");
         OperationDecl o;
         o.name = j.str("name");
         o.introduced = Version::parse(j.str("introduced", "1.0.0"));
@@ -1197,34 +1218,51 @@ private:
         if (const auto *a = j.array("results"))
             for (const auto &x : *a) o.results.push_back(operand_from_json(x));
         if (const auto *a = j.array("traits"))
-            for (const auto &x : *a)
-                if (x.k == json::J::K::Str)
-                    if (auto t = trait_from_name(x.s)) o.traits.push_back(*t);
+            for (const auto &x : *a) {
+                if (x.k != json::J::K::Str)
+                    throw std::runtime_error("operation trait must be a string");
+                auto t = trait_from_name(x.s);
+                if (!t) throw std::runtime_error("unknown operation trait: " + x.s);
+                o.traits.push_back(*t);
+            }
         if (const auto *a = j.array("effects"))
-            for (const auto &x : *a)
-                if (x.k == json::J::K::Str)
-                    if (auto e = effect_from_name(x.s)) o.effects.add(*e);
+            for (const auto &x : *a) {
+                if (x.k != json::J::K::Str)
+                    throw std::runtime_error("operation effect must be a string");
+                auto e = effect_from_name(x.s);
+                if (!e) throw std::runtime_error("unknown operation effect: " + x.s);
+                o.effects.add(*e);
+            }
         if (const auto *a = j.array("constraints"))
-            for (const auto &x : *a)
-                if (x.k == json::J::K::Str) o.constraints.push_back(parse_constraint(x.s));
+            for (const auto &x : *a) {
+                if (x.k != json::J::K::Str)
+                    throw std::runtime_error("operation constraint must be a string");
+                o.constraints.push_back(parse_constraint(x.s));
+            }
         o.semantics = sexp_to_expr(j.str("semantics", "(Undef 0)"));
         return o;
     }
     static TypeConstraint parse_constraint(std::string_view s) {
         auto p = s.find('(');
+        if (p == std::string_view::npos || s.empty() || s.back() != ')')
+            throw std::runtime_error("invalid constraint: " + std::string(s));
         std::string k = std::string(s.substr(0, p));
         std::vector<unsigned> ix;
-        if (p != std::string_view::npos) {
-            auto inner = s.substr(p + 1);
-            auto e = inner.find(')');
-            std::string body = std::string(inner.substr(0, e));
+        {
+            auto body = s.substr(p + 1, s.size() - p - 2);
             std::size_t st = 0;
             while (st < body.size()) {
                 auto c = body.find(',', st);
-                std::string tok = body.substr(st, c == std::string::npos ? c : c - st);
-                if (!tok.empty()) { unsigned v = 0; std::sscanf(tok.c_str(), "%u", &v); ix.push_back(v); }
-                if (c == std::string::npos) break;
+                auto tok = body.substr(st, c == std::string_view::npos ? c : c - st);
+                unsigned v = 0;
+                const auto [end, error] = std::from_chars(tok.data(), tok.data() + tok.size(), v);
+                if (tok.empty() || error != std::errc{} || end != tok.data() + tok.size())
+                    throw std::runtime_error("invalid constraint index: " + std::string(s));
+                ix.push_back(v);
+                if (c == std::string_view::npos) break;
                 st = c + 1;
+                if (st == body.size())
+                    throw std::runtime_error("invalid constraint index: " + std::string(s));
             }
         }
         TypeConstraint c;
@@ -1232,7 +1270,8 @@ private:
         else if (k == "Integer") c.kind = TypeConstraint::Kind::Integer;
         else if (k == "WidthIn") c.kind = TypeConstraint::Kind::WidthIn;
         else if (k == "Distinct") c.kind = TypeConstraint::Kind::Distinct;
-        else c.kind = TypeConstraint::Kind::Equal;
+        else if (k == "Equal") c.kind = TypeConstraint::Kind::Equal;
+        else throw std::runtime_error("unknown constraint: " + k);
         c.indices = std::move(ix);
         return c;
     }

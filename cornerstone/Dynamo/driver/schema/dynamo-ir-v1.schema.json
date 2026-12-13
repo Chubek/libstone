@@ -1,5 +1,5 @@
 {
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$schema": "http://json-schema.org/draft-07/schema#",
   "$id": "dynamo-ir-v1.schema.json",
   "title": "Dynamo.toml project file (dynamo.ir/v1)",
   "description": "Pinned schema for the dynamo.ir/v1 key set of a Dynamo IR project file. The TOML document is converted to JSON and validated with this schema by 'dynamo check'. Key names are a contract with examples and the interop registry; see docs/03-defining-an-ir.md section 3.2.",
@@ -12,11 +12,11 @@
       "description": "Schema version pin. Only dynamo.ir/v1 is defined."
     },
     "name": {
-      "$ref": "#/$defs/identifier",
+      "$ref": "#/definitions/identifier",
       "description": "Short name of the IR, used in facet script names (<facet>.<ir>.lua)."
     },
     "version": {
-      "$ref": "#/$defs/semver",
+      "$ref": "#/definitions/semver",
       "description": "Project version (semantic version string)."
     },
     "description": {
@@ -29,10 +29,10 @@
       "additionalProperties": false,
       "properties": {
         "kind": {
-          "$ref": "#/$defs/irKind"
+          "$ref": "#/definitions/irKind"
         },
         "profile": {
-          "$ref": "#/$defs/path",
+          "$ref": "#/definitions/path",
           "description": "Control-plane CCAMR Lua profile for the IR."
         }
       }
@@ -43,7 +43,7 @@
       "additionalProperties": false,
       "properties": {
         "header": {
-          "$ref": "#/$defs/path",
+          "$ref": "#/definitions/path",
           "description": "C11 ABI declaration header, named after the IR by convention; a different name must be recorded here."
         },
         "binding": {
@@ -59,7 +59,7 @@
       "additionalProperties": false,
       "properties": {
         "entry": {
-          "$ref": "#/$defs/path",
+          "$ref": "#/definitions/path",
           "description": "Entry CCAMR Lua script of the control plane."
         },
         "serialisation": {
@@ -89,7 +89,7 @@
           "description": "Glob for data-plane contract documents governed by the schemas."
         },
         "homoiconic": {
-          "$ref": "#/$defs/path",
+          "$ref": "#/definitions/path",
           "description": "Optional homoiconic contract (data that is also a program), interpreted by third_party/S7."
         }
       }
@@ -99,10 +99,10 @@
       "required": ["analysis", "rewrite", "proof", "synthesis"],
       "additionalProperties": false,
       "properties": {
-        "analysis": { "$ref": "#/$defs/pathList" },
-        "rewrite": { "$ref": "#/$defs/pathList" },
-        "proof": { "$ref": "#/$defs/pathList" },
-        "synthesis": { "$ref": "#/$defs/pathList" }
+        "analysis": { "$ref": "#/definitions/pathList" },
+        "rewrite": { "$ref": "#/definitions/pathList" },
+        "proof": { "$ref": "#/definitions/pathList" },
+        "synthesis": { "$ref": "#/definitions/pathList" }
       }
     },
     "benchmark": {
@@ -122,7 +122,7 @@
       }
     }
   },
-  "$defs": {
+  "definitions": {
     "identifier": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9_-]*$",
@@ -153,7 +153,7 @@
       "type": "array",
       "uniqueItems": true,
       "items": {
-        "$ref": "#/$defs/path"
+        "$ref": "#/definitions/path"
       }
     }
   }

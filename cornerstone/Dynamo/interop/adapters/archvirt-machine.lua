@@ -4,7 +4,8 @@
 {!dynamo_trust#external:()}
 -- Purpose: read machine profiles for ISA-level analysis.
 
-local adapter = {
+local adapter
+adapter = {
     pebble   = "cornerstone/ArchVirt",
     facet    = "analysis",
     contract = "dynamo.isa.v1",

@@ -112,6 +112,21 @@ void run(const fs::path &example) {
         }
     }
 
+    // Both index arrays have a VM-specific maximum of two, including in
+    // function bodies. Check the structured rejection, not just verification.
+    for (const auto json : {
+             R"({"protocol":"dynamo.register-program.v1","ir":"regvm","instructions":[{"op":"add","args":[0,1,2]}]})",
+             R"({"protocol":"dynamo.register-program.v1","ir":"regvm","instructions":[{"op":"branch","targets":[0,1,2]}]})",
+             R"({"protocol":"dynamo.register-program.v1","ir":"regvm","instructions":[],"functions":[{"name":"f","instructions":[{"op":"add","args":[0,1,2]}]}]})"}) {
+        bool rejected = false;
+        try {
+            dynamo::parse_register_vm_program(json);
+        } catch (const dynamo::InputRejected &error) {
+            rejected = error.code() == "malformed-arity";
+        }
+        check(rejected, "oversized register VM index array was not rejected as malformed-arity");
+    }
+
     reject(fixture, "register = Reg,", "extra = 'x', register = Reg,", "unknown field 'extra'");
     reject(fixture, "register = Reg,", "", "missing required field 'register'");
     reject(fixture, "register = Reg,", "register = compute_type(),", "invalid type for 'register'");

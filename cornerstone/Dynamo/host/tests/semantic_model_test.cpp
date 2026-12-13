@@ -242,9 +242,7 @@ int main() {
     check(!rw.ok(), "tamper: inner node width 100 -> !ok");
     check(has_fatal(rw, "exceeds 64 bits"), "tamper: caught as width > 64 (whole-tree scan)");
 
-    // (e) duplicate op: ONLY detectable at the JSON level. from_json silently
-    //     drops duplicates, so demonstrate that and that validate_strict_json
-    //     catches it on the raw text BEFORE load.
+    // (e) duplicate op: both the reader and raw JSON validator reject it.
     ds::json::J droot = ds::json::parse(text);
     for (auto& p : droot.obj) {
         if (p.first == "operations") {
@@ -255,19 +253,17 @@ int main() {
         }
     }
     std::string dup = ds::json::write(droot);
-    ds::SemanticModel dropped = ds::SemanticModel::from_json(dup);
-    check(dropped.size() == 11,
-          "from_json SILENTLY DROPS the duplicate op (model stays 11)");
-    check(a01::validate_strict(dropped).ok(),
-          "model-level validate_strict cannot see a dropped duplicate (as expected)");
+    bool duplicate_rejected = false;
+    try { (void)ds::SemanticModel::from_json(dup); }
+    catch (const std::exception&) { duplicate_rejected = true; }
+    check(duplicate_rejected, "from_json rejects duplicate operations");
     ds::ValidationReport rdup = a01::validate_strict_json(dup);
     check(!rdup.ok(), "tamper: duplicate op -> validate_strict_json !ok");
     check(has_fatal(rdup, "duplicate operation name in JSON"),
           "tamper: caught as raw-JSON duplicate operation name");
     check(a01::validate_strict_json(text).ok(),
           "validate_strict_json(clean text) still ok (no false positive)");
-    evidence("duplicate tamper: model.size()=" + std::to_string(dropped.size()) +
-             " raw-json-fatal=" + std::to_string(fatal_count(rdup)));
+    evidence("duplicate tamper: raw-json-fatal=" + std::to_string(fatal_count(rdup)));
 
     // ---- 4. ModelRegistry -------------------------------------------------
     ds::SemanticModel v102 = with_version(m, "wave-1.0.2", ds::Version(1, 0, 2));

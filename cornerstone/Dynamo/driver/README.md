@@ -5,8 +5,8 @@ This directory holds the `dynamo` script, the `dynamo-init.c` wrapper for
 Dynamo directory, build and test the standalone host and driver with:
 
 ```sh
-build_dir=$(mktemp -d)
-cmake -S host -B "$build_dir"
+build_dir=/tmp/opencode/dynamo-build
+cmake -S host -B "$build_dir" -DDYNAMO_BUILD_TESTS=ON -DDYNAMO_BUILD_TOOLS=ON
 cmake --build "$build_dir"
 ctest --test-dir "$build_dir" --output-on-failure
 "$build_dir/dynamo" --help
@@ -14,7 +14,7 @@ ctest --test-dir "$build_dir" --output-on-failure
 
 The standalone build uses CMake, a C11/C++20 toolchain, pkg-config and
 JsonCpp development files. The driver requires Python 3.11 or newer and
-its `jsonschema` package. CCAMR and valijson come from the checkout.
+the built `dynamo-validate` executable. CCAMR and Valijson come from the checkout.
 For the original `init`/`check` workflow, `sh driver/build.sh` still
 builds `driver/dynamo-init` with `cc`, and `sh driver/tests/run.sh`
 runs the Phase 2 regression tests.
@@ -34,7 +34,7 @@ runs the Phase 2 regression tests.
 | `dynamo verify --stack-program PATH [--steps COUNT] [PROJECT_DIR]` | Implemented | Checks a stack-VM program, including branch targets, reachable join heights, fixed cells and internal calls. With `--steps`, runs it under an explicit instruction budget. |
 | `dynamo verify --stack-bytecode PATH [--steps COUNT] [PROJECT_DIR]` | Implemented | Decodes bounded DSVM v1 toy bytes, then uses the existing stack checker and execution. |
 | `dynamo verify --register-program PATH [--steps COUNT] [PROJECT_DIR]` | Implemented | Checks register-VM control flow and definite assignment. With `--steps`, runs the program under an explicit instruction budget. |
-| `dynamo verify --register-program PATH --lift [--steps COUNT] [PROJECT_DIR]` | Implemented | Emits verified SSA for bounded acyclic decoded register programs after a concrete VM/SSA return check. Optional execution reports go to stderr. |
+| `dynamo verify --register-program PATH --lift [--steps COUNT] [PROJECT_DIR]` | Implemented | Emits structurally verified SSA for supported bounded decoded register programs, including some terminating loops and private cells, after a concrete VM/SSA return check. Calls are refused; optional execution reports go to stderr. |
 | `dynamo verify --register-bytecode PATH [--lift] [--steps COUNT] [PROJECT_DIR]` | Implemented | Decodes bounded DRVM v1 toy bytes, then uses the existing register checker, execution and optional SSA lift. |
 | `dynamo doc [--output-dir DIR] [PROJECT_DIR]` | Implemented | Emits a Markdown reference generated from the normalized IR. |
 | `dynamo execute [--strict] [--certificate FILE] [DIR] [--aux DIR]... [--primary NAME]` | Implemented | Runs the project's analysis, rewrite, proof, synthesis and lowering stages through the real engines and prints a `dynamo.facet-execution/v1` report. |
@@ -113,9 +113,9 @@ For every project directory, in order:
    error fails the project.
 2. **Schema validation.** The parsed document (TOML → JSON) is validated
    against the pinned schema `driver/schema/dynamo-ir-v1.schema.json`
-   (JSON Schema 2020-12, `additionalProperties: false` everywhere).
-    The driver uses Python `tomllib` and `jsonschema` for the manifest.
-    The data-plane validator uses `third_party/valijson`.
+   (JSON Schema draft 7, `additionalProperties: false` everywhere).
+   The driver uses Python `tomllib` and the `third_party/valijson`-based
+   `dynamo-validate` executable for both manifest and data-plane schemas.
 3. **Referenced files.** `ir.profile`, `abi.header`, `control_plane.entry`,
    every `facets.*` entry and `data_plane.homoiconic` must exist; the
    `data_plane.schemas` glob must match at least one `*.schema.json` file,
@@ -127,8 +127,7 @@ For every project directory, in order:
     the invoked driver, `tools/contract-validate`,
     `tools/validator/dynamo-validate`, and
     `tools/validator/build.sh`'s default output path. If none is executable,
-    `dynamo check` prints a note and skips data-plane validation — the
-    schema and referenced-file checks still run.
+    manifest validation fails closed, so `dynamo check` cannot succeed.
 
 If `benchmark.enabled` is true a note reminds that measurement is opt-in
 only (docs/07-benchmarking.md); it is not an error.

@@ -4,19 +4,22 @@ Dynamo is a composition layer. It binds to the existing libstone Pebbles; it
 does not reimplement their algorithms. This directory is the contract for those
 bindings.
 
-> **Status:** registry and adapter sketches only. No adapter is compiled, linked
-> or executed by a Dynamo driver in this revision.
+> **Status:** the Lua adapters in this directory are illustrative sketches, not
+> executable bindings. The registry also lists host adapters and documented-only
+> precedents; see each row and the host documentation for its actual status.
 
 ## Files
 
 | Path | Role |
 | --- | --- |
-| `PEBBLE_BINDINGS.yaml` | Machine-readable registry: one row per Pebble, with the facet, adapter, contract schema and trust level. |
+| `PEBBLE_BINDINGS.yaml` | Machine-readable registry of Pebble bindings and documented precedents. |
 | `adapters/` | Thin illustrative bridge sketches, one per named adapter in the registry. |
+| `schemas/` | JSON Schemas for the offline SSA synthesis proposal and cost protocols. |
+| `tests/` | Isolated sketch and schema smoke tests; these do not test a live integration. |
 
 ## The binding contract
 
-Every row has five fields:
+Rows have at least these fields (some contain additional metadata):
 
 ```yaml
 - pebble: wetstone/dataflow-analysis
@@ -31,9 +34,9 @@ Every row has five fields:
 | Field | Meaning |
 | --- | --- |
 | `pebble` | Root-relative path that exists in this checkout. |
-| `facet` | `control_plane`, `analysis`, `rewrite`, `proof` or `synthesis`. |
-| `adapter` | Path of the thin translation sketch under `interop/adapters/`. |
-| `contract` | Schema `$id` that governs the exchanged data. |
+| `facet` | The consuming facet, such as `control_plane`, `analysis`, `rewrite`, `proof` or `synthesis`. |
+| `adapter` | Dynamo-relative path of the host implementation or illustrative sketch. |
+| `contract` | Contract or protocol name for the exchanged data. |
 | `trust` | `verified`, `checked` or `external`. An `external` adapter cannot make an affected proof report `proved`. |
 | `usage` | One line describing what Dynamo takes from the Pebble. |
 | `example` | The example project that demonstrates the binding. |
@@ -60,6 +63,20 @@ contract. It may normalise names and shapes. It may not implement an analysis,
 a solver, a scheduler, a register allocator or a rewrite engine that already
 exists in the Pebble, and it may not silently upgrade `unknown` to a fact or a
 verdict.
+
+## Smoke tests
+
+From `cornerstone/Dynamo`, run:
+
+```sh
+lua interop/tests/adapters.lua interop/adapters/*.lua
+python3 interop/tests/schemas.py
+```
+
+The Lua test strips CCAMR directives before loading the sketches; it checks
+only their placeholder behavior. The schema test requires Python's
+`fastjsonschema` package. Schema validation is not a replacement for the host
+parser's byte and nesting limits, SSA verification, or proof checks.
 
 ## Trust and truth
 

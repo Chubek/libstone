@@ -60,7 +60,7 @@ def main(argv):
     env = os.environ.copy()
     env["DYNAMO_EXECUTE_BINARY"] = str(Path(binary).resolve())
     env.pop("DYNAMO_HOST_BINARY", None)
-    env.pop("DYNAMO_CONTRACT_VALIDATOR", None)
+    env["DYNAMO_CONTRACT_VALIDATOR"] = str(Path(binary).resolve().with_name("dynamo-validate"))
     scratch = scratch_root()
 
     def run(*args, cwd=None):

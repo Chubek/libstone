@@ -4,7 +4,8 @@
 {!dynamo_trust#checked:()}
 -- Purpose: emit an obligation script and import a verdict with its checker.
 
-local adapter = {
+local adapter
+adapter = {
     pebble   = "headstone/SMTLIB2",
     facet    = "proof",
     contract = "dynamo.obligation.v1",

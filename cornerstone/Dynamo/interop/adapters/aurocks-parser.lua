@@ -4,7 +4,8 @@
 {!dynamo_trust#checked:()}
 -- Purpose: generate a scannerless parser for a facet DSL.
 
-local adapter = {
+local adapter
+adapter = {
     pebble   = "cornerstone/Aurocks",
     facet    = "control_plane",
     contract = "dynamo.grammar.v1",

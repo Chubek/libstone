@@ -26,14 +26,13 @@ and what remains planned.
 | 17 | [17-bitvector-semantics.md](17-bitvector-semantics.md) | **Normative** bit-vector and execution semantics, with exhaustive tables. |
 | 18 | [18-execution-contract.md](18-execution-contract.md) | The execution contract: Parallel, undefinedness, traps, budget. |
 | 19 | [19-corrective-round.md](19-corrective-round.md) | What this corrective round fixed, and the evidence for it. |
-| — | [Dynamo embedding C ABI v1](20-embedding-c-abi.md) | How can a C host build and inspect a model and verify SSA structure? |
+| — | [Dynamo embedding C ABI v1 and v2](20-embedding-c-abi.md) | How can a C host inspect models, verify SSA, execute scalar operations and replay bundles? |
 | — | [Mahak benchmark evidence](20-benchmark-evidence.md) | What did the opt-in stack-VM measurement exercise? |
 | 21 | [21-strict-project-schedules.md](21-strict-project-schedules.md) | How does a user-authored strict schedule run through the public driver, and what does replay re-check? |
 | 22 | [22-certificate-bundles.md](22-certificate-bundles.md) | How is a multi-artifact certificate bundle exported, replayed offline, invalidated and classified? |
 | 23 | [23-randomized-testing.md](23-randomized-testing.md) | How is the evaluator cross-checked by seeded randomized differentials, and what is sampled versus exhaustive? |
 | 24 | [24-facet-callbacks.md](24-facet-callbacks.md) | How do projects declare and invoke bounded, typed CCAMR facet callbacks? |
 | — | [SSA synthesis](ssa-synthesis.md) | How are candidate replacements discovered, verified, and reinserted into typed SSA? |
-| 24 | [24-facet-callbacks.md](24-facet-callbacks.md) | How do hosts discover and invoke a bounded typed CCAMR facet callback? |
 | — | [BASELINE_EVIDENCE.md](BASELINE_EVIDENCE.md) | What is the measured baseline suite, on which toolchain, with which skips? |
 | — | [RELEASE_EVIDENCE.md](RELEASE_EVIDENCE.md) | What was proved, sampled or deferred at a given revision and platform? |
 | — | [DECISION_LOG.md](DECISION_LOG.md) | Which architectural decisions were accepted, when, and why? |

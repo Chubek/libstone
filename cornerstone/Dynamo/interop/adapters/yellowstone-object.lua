@@ -4,7 +4,8 @@
 {!dynamo_trust#checked:()}
 -- Purpose: read object sections, symbols and relocations as contracts.
 
-local adapter = {
+local adapter
+adapter = {
     pebble   = "yellowstone",
     facet    = "analysis",
     contract = "dynamo.object.v1",

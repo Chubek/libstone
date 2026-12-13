@@ -388,8 +388,8 @@ static std::string sym(const std::string &name) {
     static const char *hex = "0123456789ABCDEF";
     std::string r = "v_";
     for (unsigned char c : name) {
-        if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
-            c == '_')
+        if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') ||
+            (c >= 'a' && c <= 'z'))
             r += (char)c;
         else {
             r += '_';

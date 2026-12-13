@@ -4,7 +4,8 @@
 {!dynamo_trust#checked:()}
 -- Purpose: import an ASIR database and its capability matrix.
 
-local adapter = {
+local adapter
+adapter = {
     pebble   = "cornerstone/Archon",
     facet    = "control_plane",
     contract = "dynamo.isa.v1",

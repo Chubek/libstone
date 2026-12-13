@@ -115,7 +115,7 @@ int main(void)
     manifest = project / "Dynamo.toml"
     original_manifest = manifest.read_text(encoding="utf-8")
     manifest.write_text(original_manifest + "\nunknown_key = true\n", encoding="utf-8")
-    run("build", "--output-dir", output, error="Additional properties are not allowed")
+    run("build", "--output-dir", output, error="unknown_key")
     assert explicit.read_bytes() == updated
     manifest.write_text(original_manifest, encoding="utf-8")
 

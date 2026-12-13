@@ -4,7 +4,8 @@
 {!dynamo_trust#external:()}
 -- Purpose: evaluate homoiconic contract data in a bounded context.
 
-local adapter = {
+local adapter
+adapter = {
     pebble   = "third_party/S7",
     facet    = "control_plane",
     contract = "dynamo.sexp.v1",

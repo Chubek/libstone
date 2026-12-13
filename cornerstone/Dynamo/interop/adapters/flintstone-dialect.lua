@@ -4,7 +4,8 @@
 {!dynamo_trust#verified:()}
 -- Purpose: bind an IR kind to a parametric dialect and its verified lowering.
 
-local adapter = {
+local adapter
+adapter = {
     pebble   = "flintstone",
     facet    = "control_plane",
     contract = "dynamo.dialect.v1",
