@@ -8,7 +8,7 @@ dependent compatibility headers form one group in a shared stratum.
 All dependencies outside a group must be in a lower stratum.
 These are integration layers, not standards-conformance or security ratings.
 
-Inventory: 2309 headers, 2818 direct dependency edges.
+Inventory: 2311 headers, 2824 direct dependency edges.
 
 Headers without a manifest manual entry are shown without links; inclusion here
 does not register a header for release or for foreign-language bindings.
@@ -643,7 +643,7 @@ Compatibility group: `parsec`, `peg`.
 | [zoneindex](mulib-zoneindex.md) | none |
 | [zorder](mulib-zorder.md) | none |
 
-## Stratum 1 (564 modules)
+## Stratum 1 (565 modules)
 
 | Module | Direct dependencies |
 | --- | --- |
@@ -746,6 +746,7 @@ Compatibility group: `parsec`, `peg`.
 | [dbus](mulib-dbus.md) | `buffer`, `endian`, `strbuf`, `utf8` |
 | [dce](mulib-dce.md) | `defuse` |
 | [deflate](mulib-deflate.md) | `buffer` |
+| [devfs](mulib-devfs.md) | `vfs` |
 | [dexcc](mulib-dexcc.md) | `adler32`, `authcrypto`, `buffer` |
 | [diagram](mulib-diagram.md) | `typecore` |
 | [dnscache](mulib-dnscache.md) | `dns` |
@@ -1212,7 +1213,7 @@ Compatibility group: `parsec`, `peg`.
 | [xlib](mulib-xlib.md) | `dynload` |
 | [xml](mulib-xml.md) | `strbuf`, `utf8` |
 
-## Stratum 2 (419 modules)
+## Stratum 2 (420 modules)
 
 | Module | Direct dependencies |
 | --- | --- |
@@ -1293,6 +1294,7 @@ Compatibility group: `parsec`, `peg`.
 | [elvi-script-ipc](mulib-elvi-script-ipc.md) | `ipc-framed`, `utf8` |
 | [ethtool-netlink](mulib-ethtool-netlink.md) | `netlink-genl` |
 | [etl-transform](mulib-etl-transform.md) | `record` |
+| [evdev](mulib-evdev.md) | `devfs`, `input`, `sysfs` |
 | [evtstream](mulib-evtstream.md) | `ast` |
 | [field-boundary](engineering-kernels.md) | `graph-core`, `num-core`, `storage-core` |
 | [field-current](engineering-kernels.md) | `geom2-core` |
@@ -1889,7 +1891,7 @@ Compatibility group: `parsec`, `peg`.
 | [timing-critical](engineering-kernels.md) | `formal-counterexample`, `graph-core`, `storage-core` |
 | [timing-propagate](engineering-kernels.md) | `graph-core`, `num-core`, `storage-core`, `timing-graph` |
 | [typecheck](mulib-typecheck.md) | `parser-pratt`, `symboltable`, `typesystem` |
-| [udev](mulib-udev.md) | `parsec` |
+| [udev](mulib-udev.md) | `devfs`, `parsec`, `sysfs` |
 | [ustack-tuntap](mulib-ustack-tuntap.md) | `ustack` |
 | [vectgfx](mulib-vectgfx.md) | `glx`, `parsec`, `vec` |
 | [virtio-guest](mulib-virtio-guest.md) | `virtio` |

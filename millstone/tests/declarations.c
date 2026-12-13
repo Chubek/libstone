@@ -208,6 +208,8 @@
 #include "mulib-termscript-terminal.h"
 #include "mulib-termscript.h"
 #include "mulib-udev.h"
+#include "mulib-devfs.h"
+#include "mulib-evdev.h"
 #include "mulib-vdev.h"
 #include "mulib-wayland.h"
 #include "mulib-wlroots.h"

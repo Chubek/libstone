@@ -1167,6 +1167,8 @@
 #define MULIB_IMPL_TERMSCRIPT_TERMINAL
 #define MULIB_IMPL_TERMSCRIPT
 #define MULIB_IMPL_UDEV
+#define MULIB_IMPL_DEVFS
+#define MULIB_IMPL_EVDEV
 #define MULIB_IMPL_VDEV
 #define MULIB_IMPL_WAYLAND
 #define MULIB_IMPL_WLROOTS
@@ -1496,6 +1498,8 @@
 #include "mulib-termscript-terminal.h"
 #include "mulib-termscript.h"
 #include "mulib-udev.h"
+#include "mulib-devfs.h"
+#include "mulib-evdev.h"
 #include "mulib-vdev.h"
 #include "mulib-wayland.h"
 #include "mulib-wlroots.h"

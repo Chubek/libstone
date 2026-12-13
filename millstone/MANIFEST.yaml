@@ -7,8 +7,8 @@ inspiration:
 - ctl (user-supplied)
 - klib (user-supplied)
 license: MIT
-module_count: 2310
-implemented_module_count: 1566
+module_count: 2312
+implemented_module_count: 1568
 bounded_module_count: 744
 modules:
 - name: browser-runtime
@@ -1432,6 +1432,24 @@ modules:
   purpose: Shared input events and nonblocking Linux evdev reading.
   dependencies: []
   status: implemented
+- name: devfs
+  header: kernels/mulib-devfs.h
+  manual: manual/mulib-devfs.md
+  macro: MULIB_IMPL_DEVFS
+  purpose: Native Linux device-node discovery, inode and device identity checks, and read-only opening.
+  dependencies: [vfs]
+  status: implemented
+  example: examples/modules/devfs.c
+  test: tests/test-devfs.c
+- name: evdev
+  header: kernels/mulib-evdev.h
+  manual: manual/mulib-evdev.md
+  macro: MULIB_IMPL_EVDEV
+  purpose: Linux evdev event batches, device queries, multitouch state, and optional grabs.
+  dependencies: [devfs, input, sysfs]
+  status: implemented
+  example: examples/modules/evdev.c
+  test: tests/test-evdev.c
 - name: keyremap
   header: kernels/mulib-keyremap.h
   manual: manual/mulib-keyremap.md
@@ -1464,9 +1482,10 @@ modules:
   header: kernels/mulib-udev.h
   manual: manual/mulib-udev.md
   macro: MULIB_IMPL_UDEV
-  purpose: Parser-backed kernel uevent views and Linux netlink monitoring.
-  dependencies: [parsec]
+  purpose: Kernel uevents, monitored hotplug, sysfs class enumeration, and device lookup.
+  dependencies: [devfs, parsec, sysfs]
   status: implemented
+  test: tests/test-udev.c
 - name: vdev
   header: kernels/mulib-vdev.h
   manual: manual/mulib-vdev.md
@@ -1886,9 +1905,10 @@ modules:
   header: kernels/mulib-sysfs.h
   manual: manual/mulib-sysfs.md
   macro: MULIB_IMPL_SYSFS
-  purpose: Bounded sysfs-style attribute access and typed conversion.
+  purpose: Sysfs directory enumeration, bounded attributes, and typed device metadata.
   dependencies: [vfs]
   status: implemented
+  test: tests/test-sysfs.c
 - name: taskdag
   header: kernels/mulib-taskdag.h
   manual: manual/mulib-taskdag.md
@@ -19705,8 +19725,12 @@ project_files:
   purpose: Caller-clocked input playback example.
 - file: examples/modules/termutils.c
   purpose: Nonintrusive terminal-state lifetime example.
+- file: examples/modules/devfs.c
+  purpose: Native device-node identity and sysfs path example.
+- file: examples/modules/evdev.c
+  purpose: Opt-in native evdev information and event read example.
 - file: examples/modules/udev.c
-  purpose: Borrowed kernel uevent decoding example.
+  purpose: Borrowed kernel uevent decoding and device path example.
 - file: examples/modules/vdev.c
   purpose: Opt-in virtual-input device lifetime example.
 - file: examples/modules/wayland.c

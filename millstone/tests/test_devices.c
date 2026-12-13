@@ -6,6 +6,10 @@
 #define MULIB_IMPL_VEC
 #define MULIB_IMPL_MARIONETTE
 #define MULIB_IMPL_PARSEC
+#define MULIB_IMPL_VFS
+#define MULIB_IMPL_DEVFS
+#define MULIB_IMPL_SYSFS
+#define MULIB_IMPL_EVDEV
 #define MULIB_IMPL_UDEV
 #define MULIB_IMPL_TERMUTILS
 #define MULIB_IMPL_VDEV
@@ -14,6 +18,7 @@
 #define MULIB_IMPL_WAYLAND
 #define MULIB_IMPL_WLROOTS
 #define MULIB_IMPL_XLIB
+#include "mulib-evdev.h"
 #include "mulib-keyremap.h"
 #include "mulib-marionette.h"
 #include "mulib-udev.h"
@@ -93,6 +98,138 @@ static void uevents(void) {
         assert(mulib_udev_parse(many,n,&e) == MULIB_UDEV_LIMIT);
     }
 }
+static void uevent_device_lookup(void)
+{
+    const char packet[] = "add@/devices/example\0SUBSYSTEM=mem\0DEVNAME=null\0MAJOR=1\0MINOR=3\0";
+    const char wrong[] = "add@/devices/example\0DEVNAME=null\0MAJOR=1\0MINOR=4294967299\0";
+    const char unsafe_name[] = "add@/devices/example\0DEVNAME=../null\0";
+    const char unsafe_path[] = "add@/devices/../example\0DEVNAME=null\0";
+    mulib_udev_event_t e;
+    mulib_devfs dev;
+    mulib_sysfs sys;
+    mulib_vfs vfs;
+    mulib_vfs_mem mem;
+    mulib_vfs_ops ops = mulib_vfs_mem_ops();
+    mulib_devfs_device identity = {0, 0, MULIB_DEVFS_ANY};
+    char path[64];
+    size_t length;
+    int fd = -1;
+
+    assert(mulib_devfs_init(&dev, NULL) == MULIB_VFS_OK);
+    assert(mulib_vfs_init(&vfs, 1) == MULIB_VFS_OK);
+    assert(mulib_vfs_mem_init(&mem, 4, 64) == MULIB_VFS_OK);
+    assert(mulib_vfs_mem_mkdir(&mem, "/devices") == MULIB_VFS_OK);
+    assert(mulib_vfs_mem_mkdir(&mem, "/devices/example") == MULIB_VFS_OK);
+    assert(mulib_vfs_mem_put(&mem, "/devices/example/dev", "1:3\n", 4) == MULIB_VFS_OK);
+    assert(mulib_vfs_mount(&vfs, "/sys", &ops, &mem) == MULIB_VFS_OK);
+    assert(mulib_sysfs_init(&sys, &vfs, "/sys", 64) == MULIB_VFS_OK);
+
+    assert(mulib_udev_parse(packet, sizeof(packet), &e) == MULIB_UDEV_OK);
+    assert(mulib_udev_sysfs_path(&e, &sys, path, sizeof(path)) == MULIB_VFS_OK);
+    assert(!strcmp(path, "/sys/devices/example"));
+    assert(mulib_udev_devnode_path(&e, &dev, path, sizeof(path)) == MULIB_VFS_OK);
+    assert(!strcmp(path, "/dev/null"));
+    assert(mulib_udev_read_attr(&e, &sys, "dev", path, sizeof(path), &length) == MULIB_VFS_OK);
+    assert(length == 4 && !strcmp(path, "1:3\n"));
+    assert(mulib_udev_read_attr(&e, &sys, "../dev", path, sizeof(path), &length) == MULIB_VFS_EINVAL);
+    assert(!length && !path[0]);
+#ifdef __linux__
+    assert(mulib_udev_device_info(&e, &sys, &dev, &identity) == MULIB_VFS_OK);
+    assert(identity.kind == MULIB_DEVFS_CHAR && identity.major_id == 1 && identity.minor_id == 3);
+    assert(mulib_udev_open_device(&e, &sys, &dev, &fd) == MULIB_VFS_OK);
+    {
+        int flags = fcntl(fd, F_GETFD);
+        assert(flags >= 0 && (flags & FD_CLOEXEC) != 0 && close(fd) == 0);
+    }
+    fd = -1;
+    assert(mulib_udev_parse(wrong, sizeof(wrong), &e) == MULIB_UDEV_OK);
+    assert(mulib_udev_open_device(&e, &sys, &dev, &fd) == MULIB_VFS_EFORMAT && fd == -1);
+#else
+    (void)wrong;
+    assert(mulib_udev_device_info(&e, &sys, &dev, &identity) == MULIB_VFS_ENOTSUP);
+    assert(mulib_udev_open_device(&e, &sys, &dev, &fd) == MULIB_VFS_ENOTSUP && fd == -1);
+#endif
+    assert(mulib_udev_parse(unsafe_name, sizeof(unsafe_name), &e) == MULIB_UDEV_OK);
+    assert(mulib_udev_devnode_path(&e, &dev, path, sizeof(path)) == MULIB_VFS_EINVAL);
+    assert(mulib_udev_parse(unsafe_path, sizeof(unsafe_path), &e) == MULIB_UDEV_OK);
+    assert(mulib_udev_sysfs_path(&e, &sys, path, sizeof(path)) == MULIB_VFS_EINVAL);
+    assert(mulib_udev_read_attr(&e, &sys, "dev", path, sizeof(path), &length) == MULIB_VFS_EINVAL);
+    assert(!length && !path[0]);
+    mulib_vfs_free(&vfs);
+    mulib_vfs_mem_free(&mem);
+}
+#ifdef __linux__
+static int visit_null(void *user, const char *name, const mulib_devfs_device *device)
+{
+    unsigned *found = user;
+    if (strcmp(name, "null"))
+        return 0;
+    assert(device->kind == MULIB_DEVFS_CHAR && device->major_id == 1 && device->minor_id == 3);
+    ++*found;
+    return 1;
+}
+#endif
+static void device_nodes(void)
+{
+    mulib_devfs dev;
+    mulib_devfs_device device = {UINT32_MAX, UINT32_MAX, MULIB_DEVFS_BLOCK};
+    const char *invalid[] = {"/null", "./null", "x/../null", "x//null", "null/", "x\\null"};
+    char path[64] = "unchanged";
+
+    assert(mulib_devfs_init(&dev, "/dev/./") == MULIB_VFS_OK);
+    for (size_t i = 0; i < sizeof(invalid) / sizeof(*invalid); ++i) {
+        assert(mulib_devfs_resolve(&dev, invalid[i], path, sizeof(path)) == MULIB_VFS_EINVAL);
+        assert(!strcmp(path, "unchanged"));
+    }
+    assert(mulib_devfs_resolve(&dev, "null", path, 9) == MULIB_VFS_ELIMIT);
+    assert(mulib_devfs_sysfs_path(&device, path, sizeof(path)) == MULIB_VFS_OK);
+    assert(!strcmp(path, "dev/block/4294967295:4294967295"));
+#ifdef __linux__
+    {
+        unsigned seen = 0;
+        int fd = -1;
+        assert(mulib_devfs_list(&dev, NULL, MULIB_DEVFS_CHAR, visit_null, &seen) == MULIB_VFS_ECANCELED);
+        assert(seen == 1);
+        assert(mulib_devfs_open(&dev, "null", MULIB_DEVFS_BLOCK, &fd) == MULIB_VFS_EFORMAT && fd == -1);
+        assert(mulib_devfs_open(&dev, "null", MULIB_DEVFS_CHAR, &fd) == MULIB_VFS_OK);
+        assert((fcntl(fd, F_GETFL) & (O_ACCMODE | O_NONBLOCK)) == (O_RDONLY | O_NONBLOCK));
+        assert(mulib_devfs_fstat(fd, &device) == MULIB_VFS_OK);
+        assert(device.kind == MULIB_DEVFS_CHAR && device.major_id == 1 && device.minor_id == 3);
+        assert(close(fd) == 0);
+        ++device.minor_id;
+        fd = -1;
+        assert(mulib_devfs_open_device(&dev, "null", &device, &fd) == MULIB_VFS_EFORMAT && fd == -1);
+        assert(mulib_evdev_open(&dev, "null", &fd) == MULIB_VFS_ENOTSUP && fd == -1);
+    }
+    {
+        int fds[2];
+        size_t count;
+        struct input_event native[2] = {0};
+        mulib_input_event_t out[2];
+        assert(pipe(fds) == 0);
+        assert(fcntl(fds[0], F_SETFL, O_NONBLOCK) == 0);
+        native[0].input_event_sec = 2;
+        native[0].type = EV_REL;
+        native[0].code = REL_X;
+        native[0].value = -19;
+        native[1].type = EV_SYN;
+        native[1].code = SYN_DROPPED;
+        assert(mulib_evdev_read(fds[0], out, 2, &count) == MULIB_VFS_OK && count == 0);
+        assert(write(fds[1], native, sizeof(native)) == (ssize_t)sizeof(native));
+        assert(mulib_evdev_read(fds[0], out, 2, &count) == MULIB_VFS_OK && count == 2);
+        assert(out[0].time_us == 2000000 && out[0].type == EV_REL && out[0].value == -19);
+        assert(out[1].type == EV_SYN && out[1].code == SYN_DROPPED);
+        assert(write(fds[1], "x", 1) == 1);
+        assert(mulib_evdev_read(fds[0], out, 2, &count) == MULIB_VFS_EFORMAT && count == 0);
+        assert(out[0].time_us == 2000000 && out[1].code == SYN_DROPPED);
+        assert(close(fds[1]) == 0);
+        assert(mulib_evdev_read(fds[0], out, 2, &count) == MULIB_VFS_ENOENT && count == 0);
+        assert(close(fds[0]) == 0);
+    }
+#else
+    assert(mulib_devfs_stat(&dev, "null", &device) == MULIB_VFS_ENOTSUP);
+#endif
+}
 static void frames(void) {
     unsigned char payload[4] = {1,2,3,4}, *wire = NULL; size_t n, used;
     mulib_wayland_frame_t f = {7,42,payload,4}, parsed = {0};
@@ -168,4 +305,4 @@ static void native_errors(void) {
     }
 #endif
 }
-int main(void) { remap(); playback(); uevents(); frames(); geometry(); native_errors(); return 0; }
+int main(void) { remap(); playback(); uevents(); uevent_device_lookup(); device_nodes(); frames(); geometry(); native_errors(); return 0; }

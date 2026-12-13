@@ -24,13 +24,43 @@ Include the header in application code; dependency types come from its includes.
 
 ```c
 /** @file mulib-ocicontainer.h
- * @brief Compatibility entry point for the archived OCI lifecycle model.
- * Retained because public container adapters still depend on this API.
- * Define MULIB_IMPL_OCICONTAINER once; see manual/mulib-ocicontainer.md.
+ * @brief OCI-style container identity/lifecycle core, not an isolation engine.
+ * Define MULIB_IMPL_OCICONTAINER once. OS actions belong to a runtime backend.
  */
-#ifndef MULIB_OCICONTAINER_COMPAT_H
-#define MULIB_OCICONTAINER_COMPAT_H
-#include "../.deprecated/mulib-ocicontainer.h"
+#ifndef MULIB_OCICONTAINER_H
+#define MULIB_OCICONTAINER_H
+#ifdef __cplusplus
+extern "C"
+{
+#endif
+  enum
+  {
+    MULIB_OCICONTAINER_CREATED = 1,
+    MULIB_OCICONTAINER_RUNNING = 2,
+    MULIB_OCICONTAINER_STOPPED = 3,
+    MULIB_OCICONTAINER_DELETED = 4
+  };
+  typedef struct mulib_ocicontainer
+  {
+    char id[65];
+    int state, exit_code;
+  } mulib_ocicontainer_t;
+  /** @brief Initialize with 1..64 ASCII alnum/underscore/hyphen/dot ID,
+   * excluding dot and dot-dot. 1 success. IDs never interpreted as native
+   * filesystem paths. */
+  int mulib_ocicontainer_create (mulib_ocicontainer_t *c, const char *id);
+  /** @brief Validate a transition without mutation; allowed
+   * created->running/deleted, running->stopped, stopped->deleted. Deleted is
+   * terminal. */
+  int mulib_ocicontainer_can_transition (const mulib_ocicontainer_t *c,
+                                         int next);
+  /** @brief Apply allowed transition; exit_code used only for STOPPED, range
+   * 0..255. 1 success, 0 invalid transition/code, state unchanged. */
+  int mulib_ocicontainer_transition (mulib_ocicontainer_t *c, int next,
+                                     int exit_code);
+#ifdef __cplusplus
+}
+#endif
 #endif
 ```
 
@@ -46,7 +76,7 @@ Include the header in application code; dependency types come from its includes.
 | --- | --- |
 | Header | [`kernels/mulib-ocicontainer.h`](../kernels/mulib-ocicontainer.h) |
 | Implementation switch | `MULIB_IMPL_OCICONTAINER` |
-| Repository-local includes | [`.deprecated/mulib-ocicontainer.h`](../.deprecated/mulib-ocicontainer.h) |
+| Repository-local includes | None |
 | Complete example | [`examples/modules/ocicontainer.c`](../examples/modules/ocicontainer.c) |
 
 The include list includes conditional and implementation-only includes;

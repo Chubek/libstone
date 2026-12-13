@@ -265,10 +265,14 @@ static void attributes(void) {
     mulib_sysfs sys;
     size_t n, i;
     char text[128]; int64_t signed_value = 7; uint64_t unsigned_value = 7; int boolean = 7;
+    uint32_t major_id = 0, minor_id = 0;
     const char *bad[] = {"", "/abs", "../x", "a/../x", ".", "a/./x", "a//x", "a/", "a\\x", "a\nx"};
     assert(mulib_vfs_init(&vfs, 1) == 0 && mulib_vfs_mem_init(&mem, 8, 256) == 0);
     assert(mulib_vfs_mount(&vfs, "/sys", &ops, &mem) == 0);
     assert(mulib_sysfs_init(&sys, &vfs, "/sys/.", 64) == 0);
+    strcpy(text, "value");
+    assert(mulib_sysfs_resolve(&sys, text, text, sizeof(text)) == 0 && !strcmp(text, "/sys/value"));
+    assert(mulib_sysfs_resolve(&sys, "value", text, 10) == MULIB_VFS_ELIMIT && !strcmp(text, "/sys/value"));
     for (i = 0; i < sizeof(bad) / sizeof(*bad); ++i) {
         assert(mulib_sysfs_validate(bad[i]) == MULIB_VFS_EINVAL);
         assert(mulib_sysfs_read(&sys, bad[i], text, sizeof(text), &n) == MULIB_VFS_EINVAL && !n && !text[0]);
@@ -285,6 +289,17 @@ static void attributes(void) {
     assert(mulib_vfs_mem_put(&mem, "/value", "18446744073709551615\n", 21) == 0);
     assert(mulib_sysfs_read_u64(&sys, "value", &unsigned_value) == 0 && unsigned_value == UINT64_MAX);
     assert(mulib_sysfs_read_i64(&sys, "value", &signed_value) == MULIB_VFS_ELIMIT && signed_value == INT64_MIN);
+    assert(mulib_vfs_mem_put(&mem, "/value", " 0xFFFFFFFFFFFFFFFF\n", 20) == 0);
+    assert(mulib_sysfs_read_hex_u64(&sys, "value", &unsigned_value) == 0 && unsigned_value == UINT64_MAX);
+    assert(mulib_vfs_mem_put(&mem, "/value", "10000000000000000\n", 18) == 0);
+    assert(mulib_sysfs_read_hex_u64(&sys, "value", &unsigned_value) == MULIB_VFS_ELIMIT);
+    assert(unsigned_value == UINT64_MAX);
+    assert(mulib_vfs_mem_put(&mem, "/value", "13:4294967295\n", 14) == 0);
+    assert(mulib_sysfs_read_devnum(&sys, "value", &major_id, &minor_id) == 0);
+    assert(major_id == 13 && minor_id == UINT32_MAX);
+    assert(mulib_vfs_mem_put(&mem, "/value", "14:4294967296\n", 14) == 0);
+    assert(mulib_sysfs_read_devnum(&sys, "value", &major_id, &minor_id) == MULIB_VFS_ELIMIT);
+    assert(major_id == 13 && minor_id == UINT32_MAX);
     assert(mulib_vfs_mem_put(&mem, "/value", "18446744073709551616", 20) == 0);
     assert(mulib_sysfs_read_u64(&sys, "value", &unsigned_value) == MULIB_VFS_ELIMIT);
     assert(mulib_vfs_mem_put(&mem, "/value", "1x", 2) == 0);

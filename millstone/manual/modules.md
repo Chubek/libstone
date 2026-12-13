@@ -35,7 +35,7 @@ consult each manual's exact supported syntax, errors, and limits.
 | Native foreign interfaces | [runtime-typed SysV calls and closures](mulib-dynbox.md), [shared libraries and typed symbols](mulib-dynload.md); platform/type profiles are explicit |
 | Protocols | [uri](mulib-uri.md), [http](mulib-http.md), [rpc](mulib-rpc.md), [dbus](mulib-dbus.md) |
 | IP addresses | [IPv4](mulib-inet4.md), [IPv6](mulib-inet6.md), [historical inte6 header](mulib-inte6.md), [address lookup](mulib-getaddr.md) |
-| Input and devices | [input](mulib-input.md), [keyremap](mulib-keyremap.md), [marionette](mulib-marionette.md), [udev](mulib-udev.md), [vdev](mulib-vdev.md), [kvm](mulib-kvm.md) |
+| Input and devices | [input](mulib-input.md), [evdev](mulib-evdev.md), [keyremap](mulib-keyremap.md), [marionette](mulib-marionette.md), [udev](mulib-udev.md), [vdev](mulib-vdev.md), [kvm](mulib-kvm.md) |
 | Desktop integration | [wayland](mulib-wayland.md), [wlroots geometry](mulib-wlroots.md), [xlib](mulib-xlib.md) |
 | Linux notebook desktop | [Bounded notebook, scene, window policy, X11 and Wayland overlay](notebook-desktop.md) |
 | Runtime utilities | [minivm](mulib-minivm.md), [minish](mulib-minish.md), [Python bindings generator](mulib-pybind.md), [Ruby bindings generator](mulib-rubybind.md) |
@@ -51,7 +51,7 @@ consult each manual's exact supported syntax, errors, and limits.
 | Mail and file transfer | [FTP client](mulib-ftpclient.md), [FTP server](mulib-ftpserver.md), [SMTP client](mulib-smtpclient.md), [SMTP server](mulib-smtpserver.md), [IMAP server](mulib-imapserver.md), [IMAP client (impaclient)](mulib-impaclient.md) |
 | Events and native OS | [asyncio](mulib-asyncio.md), [epoll](mulib-epoll.md), [select](mulib-select.md), [eventfd](mulib-eventfd.md), [timerfd](mulib-timerfd.md), [perf](mulib-perf.md), [signal](mulib-signal.md), [syscall](mulib-syscall.md), [fswatch](mulib-fswatch.md) |
 | Tasks and services | [taskpool](mulib-taskpool.md), [taskdag](mulib-taskdag.md), [parallel](mulib-parallel.md), [pipeline](mulib-pipeline.md), [process](mulib-process.md), [cron](mulib-cron.md), [initsys](mulib-initsys.md) |
-| Filesystem abstractions | [VFS](mulib-vfs.md), [FUSE adapter](mulib-fuse.md), [procfs](mulib-procfs.md), [sysfs](mulib-sysfs.md), [pathdb](mulib-pathdb.md) |
+| Filesystem abstractions | [VFS](mulib-vfs.md), [FUSE adapter](mulib-fuse.md), [procfs](mulib-procfs.md), [sysfs](mulib-sysfs.md), [devfs](mulib-devfs.md), [pathdb](mulib-pathdb.md) |
 | C/C++ preprocessing | [MetaPP](mulib-metapp.md), with configurable includes and MuLIB-linked native plugins |
 | Compiler transformations | [MIR](mulib-mir.md), [C machine](mulib-cmachine.md), [VM weaving](mulib-vmweave.md), [C weaving](mulib-ccweave.md), [tree selection](mulib-muburg.md), [instruction scheduling](mulib-isched.md), [egraph](mulib-egraph.md), [rewrite](mulib-rewrite.md) |
 | Native compiler pipeline | [MicroCC](mulib-microcc.md), [Sea of Nodes](mulib-clickir.md), [A-normal form](mulib-anfir.md), [gated memory SSA](mulib-gssair.md), [dependency IR](mulib-depir.md), [superblocks](mulib-superblocks.md), [machine targets](mulib-machine.md), [low-level optimization](mulib-lowopt.md) |
