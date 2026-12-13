@@ -1,0 +1,93 @@
+name: Docs CI
+
+run-name: >-
+  ${{ github.event_name == 'pull_request'      && format('Docs CI · PR #{0}', github.event.pull_request.number) ||
+      github.event_name == 'workflow_dispatch' && 'Docs CI · manual' ||
+      format('Docs CI · {0} · {1}', github.ref_name, github.event.head_commit.message) }}
+
+on:
+  push:
+    branches: [ master, stable, devel ]
+  pull_request:
+    branches: [ master, stable, devel ]
+  workflow_dispatch:
+
+env:
+  FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true   # run JS actions on Node 24
+
+jobs:
+  docs:
+    name: ubuntu-latest
+    runs-on: ubuntu-latest
+
+    steps:
+    - name: Checkout
+      uses: actions/checkout@v5
+
+    - name: Setup python
+      uses: actions/setup-python@v6
+      with:
+        python-version: "3.11"
+
+    - name: Install CMake/Ninja
+      uses: lukka/get-cmake@latest
+
+    - name: Install dependencies
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install --no-install-recommends -y \
+          gcc g++ \
+          pkg-config \
+          libyaml-dev \
+          libltdl-dev \
+          libblocksruntime-dev \
+          libclang-dev \
+          llvm-dev \
+          latexmk \
+          tex-gyre \
+          texlive-fonts-recommended \
+          texlive-latex-base \
+          texlive-latex-recommended \
+          texlive-latex-extra
+
+    - name: Install python packages
+      run: |
+        python -m pip install --upgrade pip
+        pip install sphinx sphinx_rtd_theme sphinx-markdown-builder linuxdoc
+
+    - name: Configure
+      run: |
+        cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+
+    - name: Build doc-man
+      run: |
+        cmake --build build --target doc-man
+
+    - name: Build doc-html
+      run: |
+        cmake --build build --target doc-html
+
+    - name: Build doc-latexpdf
+      run: |
+        cmake --build build --target doc-latexpdf
+
+    - name: Build doc-text
+      run: |
+        cmake --build build --target doc-text
+
+    - name: Package doc artifacts
+      run: |
+        mkdir -p artifacts
+        tar -C build/doc/_build/man -czf artifacts/libfyaml-manpages.tar.gz .
+        tar -C build/doc/_build/html -czf artifacts/libfyaml-html.tar.gz .
+        tar -C build/doc/_build/text -czf artifacts/libfyaml-text.tar.gz .
+
+    - name: Upload doc artifacts
+      uses: actions/upload-artifact@v6
+      with:
+        name: libfyaml-docs-${{ github.run_id }}
+        path: |
+          artifacts/libfyaml-manpages.tar.gz
+          artifacts/libfyaml-html.tar.gz
+          artifacts/libfyaml-text.tar.gz
+          build/doc/_build/latex/libfyaml.pdf
