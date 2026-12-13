@@ -4,9 +4,10 @@
 
 Linux **kernel uevents**, parsed into borrowed views, with optional netlink
 monitoring and device lookup through sysfs and devfs. The module handles
-kernel multicast group 1. Its optional in-memory database and structured rules
-are a small standalone subset, not the system udev database or a replacement
-for libudev/systemd-udevd. There is no userspace group-2 transport.
+kernel multicast group 1. Its optional in-memory database, structured rules
+and bounded rules-file parser are a small standalone subset, not the system
+udev database or a replacement for libudev/systemd-udevd. There is no
+userspace group-2 transport.
 
 ## Integration and packet grammar
 
@@ -100,22 +101,98 @@ spans borrow the buffer. This is systemd-udevd implementation data, not a
 stable libudev API; records may change or disappear during hotplug.
 
 Rules are opt-in: they run only when explicitly supplied to `db_apply`, never
-automatically by monitoring or enumeration. Each structured `mulib_udev_rule` ANDs optional action, subsystem, sysname and
-property patterns, then assigns one literal property. Patterns support only
-`*` and `?` (byte matching, case-sensitive); all other bytes are literal.
-`property_not` negates a present property's match; missing properties never
-match. The property key and pattern must be supplied together. Later rules see
-earlier assignments, including changes to SUBSYSTEM. No interpolation occurs.
-All rules are validated even on remove or when a predicate does not match.
-There is no rules-file parser, automatic discovery, sysfs attribute/parent
-matching, tags, device-node operations, execution, persistence, synchronization
-with udevd, permission changes, program execution, or systemd rule compatibility.
+automatically by monitoring or enumeration. Each structured `mulib_udev_rule`
+ANDs optional action, subsystem, sysname and property patterns, then assigns
+one literal property. Patterns support only `*` and `?` (byte matching,
+case-sensitive); all other bytes are literal. `property_not` negates a present
+property's match; missing properties never match. The property key and pattern
+must be supplied together. Later rules see earlier assignments, including
+changes to SUBSYSTEM. No interpolation occurs. All rules are validated even on
+remove or when a predicate does not match.
 
-Limits: 32 records, 32 properties per record, 63-byte keys, 255-byte values
-and paths, 32 rules per call, and 255-byte patterns. Keys use `[A-Z0-9_]+`.
-LIMIT or INVALID leaves the database unchanged. A stream can lose events;
-applications must rebuild/reconcile the database from their own authoritative
-source after loss and arrange their own initial population.
+### Rules-file subset
+
+`mulib_udev_rules_parse(text, length, &rules, &error)` parses a bounded,
+allocation-free subset of systemd udev rules into caller-owned storage.
+Blank lines and lines whose first non-space byte is `#` are ignored; `#` in a
+value is literal. A backslash immediately before LF or CRLF continues the
+logical line. Clauses are comma-separated and have the form
+`KEY[{argument}] OPERATOR VALUE`. Comments, quotes, escapes and clause
+positions are not remembered as file metadata.
+
+Supported keys and operators:
+
+| Keys | Operators |
+| --- | --- |
+| `KERNEL`, `SUBSYSTEM`, `DRIVER`, `ACTION`, `ATTR{file}`, `ATTRS{file}`, `TEST{file}` | `==`, `!=` |
+| `ENV{key}` | `==`, `!=`, `=`, `+=`, `-=`, `:=` |
+| `TAG` | `==`, `!=`, `+=`, `-=` |
+| `SYMLINK` | `=`, `+=`, `-=`, `:=` |
+| `NAME` | `=`, `:=` |
+| `RUN`, `RUN{...}` | `=`, `+=` (parsed only) |
+| `IMPORT{...}` | `=` (parsed only) |
+| `OWNER`, `GROUP`, `MODE`, `WAIT_FOR` | `=` (parsed only) |
+
+Values may be double-quoted; unquoted values end at an unescaped comma.
+Backslash escapes `\\`, `\"`, `\'`, `\n`, `\r`, `\t`, `\s`, a literal space,
+`\,`, `\#`, `\/` and `\xHH` are decoded. `\x00` and unknown escapes are
+rejected. Empty quoted values are allowed. `TEST{file}==""` tests for the
+file's presence. Matching is byte-wise and case-sensitive and supports only
+`*` and `?`; there is no interpolation of `$env{}`, `$kernel`, `%k` or any
+other substitution.
+
+`mulib_udev_rules_context` supplies `sysname`, `subsystem`, `driver`, `action`,
+optional seed `ENV` pairs, and an optional attribute callback. The callback
+receives `parent == 1` for `ATTRS` and `0` for `ATTR`/`TEST`, fills a
+NUL-terminated value, returns positive on a hit, zero on a miss and negative
+on error. Trailing whitespace in attribute values is removed before matching.
+`mulib_udev_rules_eval` returns a bounded result containing an `ENV` table,
+tag and symlink lists, and one `NAME`.
+
+For each rule line all `==`/`!=` clauses are evaluated first; assignments run
+only if every match clause succeeds. Later lines see earlier assignments.
+Duplicate clauses are preserved. Later `=`/`+=`/`-=` assignments normally win
+in order; `:=` freezes an `ENV`, `NAME` or `SYMLINK` value for the rest of the
+evaluation. Missing context values satisfy neither `==` nor `!=`, except a
+value-less `TEST`, which is an existence test.
+
+Applied assignments are `ENV{key}=...` into the result's `ENV` table,
+`TAG+=`/`TAG-=` into its tag list, `SYMLINK=...` into its symlink list, and
+`NAME=...` into its name. `mulib_udev_rules_store` copies those values into a
+`mulib_udev_db_record`: `ENV` entries become properties, `NAME` becomes
+`NAME`, and tags and symlinks become space-separated `TAG` and `SYMLINK`
+properties; each joined value must fit the database's 255-byte value limit.
+The record's path is not changed. Nothing else is applied.
+
+`RUN`, `RUN{...}`, `IMPORT{...}`, `OWNER`, `GROUP`, `MODE` and `WAIT_FOR`
+are parsed, validated and counted in `result.inert`, but they are deliberately
+inert: no process is started, no import is performed, no ownership, mode,
+node, symlink or permission is changed, and no file is waited for. Parse
+errors report a 1-based logical line, a byte column and a code; the rules
+output is unchanged on INVALID or LIMIT, evaluation output is unchanged on
+INVALID, LIMIT or EIO, and store output is unchanged on INVALID or LIMIT.
+
+Limits are 32 logical rule lines, 8 clauses per line, a 63-byte argument, a
+255-byte value, 65,536 source bytes and a 4,095-byte logical line. Evaluation
+holds at most 32 `ENV` properties, 8 tags of 63 bytes and 8 symlinks of 255
+bytes. The surrounding database still has 32 records, 32 properties per
+record, 63-byte keys and 255-byte values/paths.
+
+This is not systemd-udevd compatibility. There is no automatic discovery or
+ordering across rule files, no `PROGRAM`/`RESULT` execution, no builtins, no
+imports, no permission/node operations, no symlink creation, no `$`/`%`
+substitution, no glob beyond `*` and `?`, no full escaping parity, and no
+daemon integration or persistence. Within a line, all matches run before
+assignments, which differs from systemd when match and assignment clauses are
+interleaved. `ATTRS` does not walk parent devices itself; the caller's
+callback decides which attribute is visible.
+
+Limits for the database and structured rules: 32 records, 32 properties per
+record, 63-byte keys, 255-byte values and paths, 32 structured rules per call,
+and 255-byte patterns. Keys use `[A-Z0-9_]+`. LIMIT or INVALID leaves the
+database unchanged. A stream can lose events; applications must rebuild or
+reconcile the database from their own authoritative source after loss and
+arrange their own initial population.
 
 ## Monitoring
 

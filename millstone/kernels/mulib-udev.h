@@ -174,11 +174,12 @@ extern "C"
    * text into caller-owned storage. Backslash immediately before LF/CRLF
    * continues a logical line; blank lines and lines whose first non-space byte
    * is '#' are ignored. Commas separate clauses. Values may be quoted with
-   * double quotes; backslash escapes \\ \" \' \n \r \t \s \, \# \/ and \xHH
-   * are decoded. Unquoted values end at an unescaped comma. An empty logical
-   * line is ignored; a trailing comma or an unknown key/operator combination
-   * is invalid. Source text is limited to MULIB_UDEV_RULES_TEXT_MAX bytes and
-   * one logical line to MULIB_UDEV_RULES_LINE_MAX bytes (including NUL). */
+   * double quotes; backslash escapes \\ \" \' \n \r \t \s \ (space) \, \# \/
+   * and \xHH are decoded. Unquoted values end at an unescaped comma. An empty
+   * logical line is ignored; a trailing comma or an unknown key/operator
+   * combination is invalid. Source text is limited to
+   * MULIB_UDEV_RULES_TEXT_MAX bytes and one logical line to
+   * MULIB_UDEV_RULES_LINE_MAX bytes (including NUL). */
   enum
   {
     MULIB_UDEV_RULES_LINES_MAX = 32,
@@ -192,7 +193,7 @@ extern "C"
     MULIB_UDEV_RULES_TEXT_MAX = 65536,
     MULIB_UDEV_RULES_LINE_MAX = 4096
   };
-  /** Supported keys. None is never produced by the parser. */
+  /** Supported keys. NONE is never produced by the parser. */
   typedef enum mulib_udev_rules_key
   {
     MULIB_UDEV_RULES_KEY_NONE = 0,
@@ -235,7 +236,8 @@ extern "C"
     MULIB_UDEV_RULES_ERROR_LIMIT
   } mulib_udev_rules_error_code;
   /** @brief One parsed key/operator/value clause. argument is used by ENV,
-   * ATTR, ATTRS, TEST, RUN and IMPORT and is empty otherwise. */
+   * ATTR, ATTRS, TEST and IMPORT, and by optional RUN{...} braces; it is empty
+   * otherwise. RUN without braces stores its program in value. */
   typedef struct mulib_udev_rules_clause
   {
     mulib_udev_rules_key key;
@@ -255,7 +257,8 @@ extern "C"
     size_t count;
     mulib_udev_rules_line lines[MULIB_UDEV_RULES_LINES_MAX];
   } mulib_udev_rules;
-  /** @brief 1-based physical line and byte column of a parse failure. Column
+  /** @brief 1-based logical-line number and byte column of a parse failure.
+   * The line is the physical line where the logical line starts; the column
    * counts logical-line bytes after continuation removal. */
   typedef struct mulib_udev_rules_error
   {
@@ -781,6 +784,7 @@ extern "C"
       case 'r': *out = '\r'; break;
       case 't': *out = '\t'; break;
       case 's': *out = ' '; break;
+      case ' ': *out = ' '; break;
       case ',': *out = ','; break;
       case '#': *out = '#'; break;
       case '/': *out = '/'; break;
@@ -1203,6 +1207,8 @@ extern "C"
     size_t n = strlen (tag);
     if (i < state->result.tag_count)
       return MULIB_UDEV_OK;
+    if (!n)
+      return MULIB_UDEV_INVALID;
     if (n >= MULIB_UDEV_RULES_TAG_CAP
         || state->result.tag_count == MULIB_UDEV_RULES_TAG_MAX)
       return MULIB_UDEV_LIMIT;
@@ -1240,6 +1246,8 @@ extern "C"
     size_t n = strlen (target);
     if (i < state->result.symlink_count)
       return MULIB_UDEV_OK;
+    if (!n)
+      return MULIB_UDEV_INVALID;
     if (n >= sizeof (state->result.symlinks[0])
         || state->result.symlink_count == MULIB_UDEV_RULES_SYMLINK_MAX)
       return MULIB_UDEV_LIMIT;

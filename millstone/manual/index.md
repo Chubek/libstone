@@ -616,7 +616,7 @@ canonical entry points and compatibility behavior.
 | [ethtool-stats](mulib-ethtool-stats.md) | Read interface receive byte statistics from sysfs (not complete driver ethtool counters) | [header](../kernels/mulib-ethtool-stats.h) · [example](../examples/modules/ethtool-stats.c) |
 | [etl-transform](mulib-etl-transform.md) | Composable pull-based ETL record filtering and transformation callbacks | [header](../kernels/mulib-etl-transform.h) · [example](../examples/modules/etl-transform.c) |
 | [euclidean_distance](mulib-euclidean_distance.md) | Euclidean distance with hypot accumulation. | [header](../kernels/mulib-euclidean_distance.h) · [example](../examples/modules/euclidean_distance.c) |
-| [evdev](mulib-evdev.md) | Linux evdev event batches, device queries, multitouch state, and optional grabs. | [header](../kernels/mulib-evdev.h) · [example](../examples/modules/evdev.c) |
+| [evdev](mulib-evdev.md) | Linux evdev event batches, device queries, multitouch state, optional grabs, and opt-in dropped-event recovery. | [header](../kernels/mulib-evdev.h) · [example](../examples/modules/evdev.c) |
 | [eventfd](mulib-eventfd.md) | Linux eventfd counters with explicit descriptor ownership. | [header](../kernels/mulib-eventfd.h) · [example](../examples/modules/eventfd.c) |
 | [evtlistener](mulib-evtlistener.md) | Callback listeners for event streams and parser-produced events. | [header](../kernels/mulib-evtlistener.h) · [example](../examples/modules/evtlistener.c) |
 | [evtloop](mulib-evtloop.md) | Cooperative caller-clocked one-shot task and timer queue. | [header](../kernels/mulib-evtloop.h) · [example](../examples/modules/evtloop.c) |
@@ -2131,7 +2131,7 @@ canonical entry points and compatibility behavior.
 
 | Library | Purpose | Source and example |
 | --- | --- | --- |
-| [udev](mulib-udev.md) | Kernel uevents, monitored hotplug, sysfs class enumeration, and device lookup. | [header](../kernels/mulib-udev.h) · [example](../examples/modules/udev.c) |
+| [udev](mulib-udev.md) | Kernel uevents, monitored hotplug, sysfs class enumeration, device lookup, runtime database reads, and bounded rules-file evaluation. | [header](../kernels/mulib-udev.h) · [example](../examples/modules/udev.c) |
 | [uefi](mulib-uefi.md) | UEFI native service bindings, status values and boot-services lifecycle. | [header](../kernels/mulib-uefi.h) · [example](../examples/modules/uefi.c) |
 | [uefiutils](mulib-uefiutils.md) | UEFI device paths, load options, Boot#### names and Shell parameters. | [header](../kernels/mulib-uefiutils.h) · [example](../examples/modules/uefiutils.c) |
 | [uip-arp](mulib-uip-arp.md) | Encode/decode Ethernet IPv4 ARP request and reply packets | [header](../kernels/mulib-uip-arp.h) · [example](../examples/modules/uip-arp.c) |

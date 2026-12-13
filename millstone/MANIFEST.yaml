@@ -1445,7 +1445,7 @@ modules:
   header: kernels/mulib-evdev.h
   manual: manual/mulib-evdev.md
   macro: MULIB_IMPL_EVDEV
-  purpose: Linux evdev event batches, device queries, multitouch state, and optional grabs.
+  purpose: Linux evdev event batches, device queries, multitouch state, optional grabs, and opt-in dropped-event recovery.
   dependencies: [devfs, input, sysfs]
   status: implemented
   example: examples/modules/evdev.c
@@ -1482,7 +1482,7 @@ modules:
   header: kernels/mulib-udev.h
   manual: manual/mulib-udev.md
   macro: MULIB_IMPL_UDEV
-  purpose: Kernel uevents, monitored hotplug, sysfs class enumeration, and device lookup.
+  purpose: Kernel uevents, monitored hotplug, sysfs class enumeration, device lookup, runtime database reads, and bounded rules-file evaluation.
   dependencies: [devfs, parsec, sysfs]
   status: implemented
   test: tests/test-udev.c

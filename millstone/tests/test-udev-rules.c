@@ -147,9 +147,11 @@ evaluation(void)
     assert(!strcmp(mulib_udev_db_get(&record, "SYMLINK"), "disk/by-label/data"));
     assert(!strcmp(mulib_udev_db_get(&record, "NAME"), "finalname"));
 
+    saved_result = result;
     fixture.calls = 0;
     fixture.fail = 1;
     assert(mulib_udev_rules_eval(&rules, &context, &result) == MULIB_UDEV_EIO);
+    assert(!memcmp(&result, &saved_result, sizeof(result)));
 }
 
 static void
@@ -230,7 +232,7 @@ malformed(void)
         { "KERNEL{x}==\"x\"\n", 1, MULIB_UDEV_RULES_ERROR_KEY },
         { "ENV{}==\"x\"\n", 1, MULIB_UDEV_RULES_ERROR_KEY },
         { "KERNEL==\"x\" junk\n", 1, MULIB_UDEV_RULES_ERROR_VALUE },
-        { "KERNEL==\"sda\", \\\nSUBSYSTEM??\"block\"\n", 2, MULIB_UDEV_RULES_ERROR_OPERATOR }
+        { "KERNEL==\"sda\", \\\nSUBSYSTEM??\"block\"\n", 1, MULIB_UDEV_RULES_ERROR_OPERATOR }
     };
     mulib_udev_rules_error error;
     const char valid[] = "KERNEL==\"sda\"\n";
@@ -330,8 +332,8 @@ limits(void)
     for (unsigned i = 0; i < MULIB_UDEV_RULES_TAG_MAX; ++i)
         n += (size_t)snprintf(text + n, sizeof(text) - n, "%sTAG+=\"t%u\"",
                               i ? ", " : "", i);
-    memcpy(text + n, ", TAG+=\"overflow\"\n", sizeof(", TAG+=\"overflow\"\n"));
-    n += sizeof(", TAG+=\"overflow\"\n") - 1;
+    memcpy(text + n, "\nTAG+=\"overflow\"\n", sizeof("\nTAG+=\"overflow\"\n"));
+    n += sizeof("\nTAG+=\"overflow\"\n") - 1;
     assert(mulib_udev_rules_parse(text, n, &rules, NULL) == MULIB_UDEV_OK);
     assert(mulib_udev_rules_eval(&rules, &context, &result) == MULIB_UDEV_LIMIT);
     assert(!memcmp(&result, &saved_result, sizeof(result)));
@@ -340,8 +342,8 @@ limits(void)
     for (unsigned i = 0; i < MULIB_UDEV_RULES_SYMLINK_MAX; ++i)
         n += (size_t)snprintf(text + n, sizeof(text) - n, "%sSYMLINK+=\"s%u\"",
                               i ? ", " : "", i);
-    memcpy(text + n, ", SYMLINK+=\"overflow\"\n", sizeof(", SYMLINK+=\"overflow\"\n"));
-    n += sizeof(", SYMLINK+=\"overflow\"\n") - 1;
+    memcpy(text + n, "\nSYMLINK+=\"overflow\"\n", sizeof("\nSYMLINK+=\"overflow\"\n"));
+    n += sizeof("\nSYMLINK+=\"overflow\"\n") - 1;
     assert(mulib_udev_rules_parse(text, n, &rules, NULL) == MULIB_UDEV_OK);
     assert(mulib_udev_rules_eval(&rules, &context, &result) == MULIB_UDEV_LIMIT);
     assert(!memcmp(&result, &saved_result, sizeof(result)));
