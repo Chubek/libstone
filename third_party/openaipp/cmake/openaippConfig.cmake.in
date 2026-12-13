@@ -1,0 +1,8 @@
+@PACKAGE_INIT@
+
+if(@OPENAIPP_WITH_OPENSSL@)
+  include(CMakeFindDependencyMacro)
+  find_dependency(OpenSSL)
+endif()
+include("${CMAKE_CURRENT_LIST_DIR}/openaippTargets.cmake")
+check_required_components(openaipp)

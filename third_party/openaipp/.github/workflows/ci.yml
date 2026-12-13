@@ -1,0 +1,34 @@
+name: CI
+on: [push, pull_request]
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            compiler: g++
+            flags: ''
+          - os: ubuntu-latest
+            compiler: clang++
+            flags: -DOPENAIPP_SANITIZE=ON -DOPENAIPP_ENABLE_DSL=OFF -DOPENAIPP_ENABLE_OPENSSL=OFF
+          - os: windows-latest
+            compiler: cl
+            flags: -DOPENAIPP_ENABLE_OPENSSL=OFF
+    runs-on: ${{ matrix.os }}
+    env:
+      CXX: ${{ matrix.compiler }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.x'
+      - run: python tools/generate_endpoints.py --check
+      - run: cmake -S . -B build -DOPENAIPP_BUILD_EXAMPLES=ON ${{ matrix.flags }}
+      - run: cmake --build build --config Debug --parallel 2
+      - run: ctest --test-dir build -C Debug --output-on-failure
+      - run: cmake --install build --config Debug --prefix "${{ github.workspace }}/install"
+      - run: cmake -S cmake/consumer -B consumer-build -DCMAKE_PREFIX_PATH="${{ github.workspace }}/install"
+      - run: cmake --build consumer-build --config Debug
+      - run: ctest --test-dir consumer-build -C Debug --output-on-failure
