@@ -1,0 +1,1661 @@
+<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN"
+    "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd">
+<html xmlns="http://www.w3.org/1999/xhtml">
+<head>
+ <link rel="stylesheet" type="text/css" href="pascal.css" />
+
+ <link rel="prev" href="12interpreter.html" />
+ <link rel="start" href="pascalimplementation.html" />
+ <link rel="contents" href="pascalimplementation.html" />
+<title>Appendices</title>
+</head>
+<body bgcolor="#ffffff">
+<p class="ident"><a href="pascalimplementation.html">Pascal Implementation</a> by Steven Pemberton and Martin Daniels</p>
+
+<h1 class="Chapter">Appendix 1: Routines</h1>
+
+<h2>
+Routine Headings and Classification</h2>
+
+<p> The following is a list of all routine headings in the
+compiler, showing what line they occur on, their nesting, and which
+chapter deals with them.</p>
+
+<table>
+
+<tr class="line"><th>Chapter</th><th class="number"> Line</th><th class="nesting"> Name and nesting</th></tr>
+
+<tr class="line"><td>-</td><td class="number"><a class="lines" href="pcom.html#p300"> 300</a></td><td class="nesting"> procedure mark(var p: marktype); begin end;</td></tr>
+
+<tr class="line"><td>-</td><td class="number"><a class="lines" href="pcom.html#p301"> 301</a></td><td class="nesting"> procedure release(p: marktype); begin end;</td></tr>
+
+<tr class="line"><td><a href="1lexical.html#endofline">Lexical</a></td><td class="number"><a class="lines" href="pcom.html#p303"> 303</a></td><td class="nesting"> procedure endofline;</td></tr>
+
+<tr class="line"><td><a href="1lexical.html#error">Lexical</a></td><td class="number"><a class="lines" href="pcom.html#p338"> 338</a></td><td class="nesting"> procedure error(ferrnr: integer);</td></tr>
+
+<tr class="line"><td><a href="1lexical.html#insymbol">Lexical</a></td><td class="number"><a class="lines" href="pcom.html#p349"> 349</a></td><td class="nesting"> procedure insymbol;</td></tr>
+
+<tr class="line"><td><a href="1lexical.html#nextch">Lexical</a></td><td class="number"><a class="lines" href="pcom.html#p358"> 358</a></td><td class="nesting1"> procedure nextch;</td></tr>
+
+<tr class="line"><td><a href="1lexical.html#options">Lexical</a></td><td class="number"><a class="lines" href="pcom.html#p373"> 373</a></td><td class="nesting1"> procedure options;</td></tr>
+
+<tr class="line"><td><a href="3semantic.html#enterid">Semantic</a></td><td class="number"><a class="lines" href="pcom.html#p551"> 551</a></td><td class="nesting"> procedure enterid(fcp: ctp);</td></tr>
+
+<tr class="line"><td><a href="3semantic.html#searchsection">Semantic</a></td><td class="number"><a class="lines" href="pcom.html#p575"> 575</a></td><td class="nesting"> procedure searchsection(fcp: ctp; var fcp1: ctp);</td></tr>
+
+<tr class="line"><td><a href="3semantic.html#searchid">Semantic</a></td><td class="number"><a class="lines" href="pcom.html#p588"> 588</a></td><td class="nesting"> procedure searchid(fidcls: setofids; var fcp: ctp);</td></tr>
+
+<tr class="line"><td><a href="3semantic.html#getbounds">Semantic</a></td><td class="number"><a class="lines" href="pcom.html#p628"> 628</a></td><td class="nesting"> procedure getbounds(fsp: stp; var fmin,fmax: integer);</td></tr>
+
+<tr class="line"><td><a href="4codegen.html#alignquot">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p646"> 646</a></td><td class="nesting"> function alignquot(fsp: stp): integer;</td></tr>
+
+<tr class="line"><td><a href="4codegen.html#align">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p668"> 668</a></td><td class="nesting"> procedure align(fsp: stp; var flc: addrrange);</td></tr>
+
+<tr class="line"><td>-</td><td class="number"><a class="lines" href="pcom.html#p676"> 676</a></td><td class="nesting"> procedure printtables(fb: boolean);</td></tr>
+
+<tr class="line"><td>-</td><td class="number"><a class="lines" href="pcom.html#p680"> 680</a></td><td class="nesting1"> procedure marker;</td></tr>
+
+<tr class="line"><td>-</td><td class="number"><a class="lines" href="pcom.html#p684"> 684</a></td><td class="nesting2"> procedure markctp(fp: ctp); forward;</td></tr>
+
+<tr class="line"><td>-</td><td class="number"><a class="lines" href="pcom.html#p686"> 686</a></td><td class="nesting2"> procedure markstp(fp: stp);</td></tr>
+
+<tr class="line"><td>-</td><td class="number"><a class="lines" href="pcom.html#p707"> 707</a></td><td class="nesting2"> procedure markctp;</td></tr>
+
+<tr class="line"><td>-</td><td class="number"><a class="lines" href="pcom.html#p721"> 721</a></td><td class="nesting1"> procedure followctp(fp: ctp); forward;</td></tr>
+
+<tr class="line"><td>-</td><td class="number"><a class="lines" href="pcom.html#p723"> 723</a></td><td class="nesting1"> procedure followstp(fp: stp);</td></tr>
+
+<tr class="line"><td>-</td><td class="number"><a class="lines" href="pcom.html#p775"> 775</a></td><td class="nesting1"> procedure followctp;</td></tr>
+
+<tr class="line"><td><a href="4codegen.html#genlabel">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p847"> 847</a></td><td class="nesting"> procedure genlabel(var nxtlab: integer);</td></tr>
+
+<tr class="line"><td><a href="9program.html#block">Program</a></td><td class="number"><a class="lines" href="pcom.html#p852"> 852</a></td><td class="nesting"> procedure block(fsys: setofsys; fsy: symbol; fprocp: ctp);</td></tr>
+
+<tr class="line"><td><a href="2syntax.html#skip">Syntax</a></td><td class="number"><a class="lines" href="pcom.html#p855"> 855</a></td><td class="nesting1"> procedure skip(fsys: setofsys);</td></tr>
+
+<tr class="line"><td><a href="5expressions.html#constant">Expressions</a></td><td class="number"><a class="lines" href="pcom.html#p864"> 864</a></td><td class="nesting1"> procedure constant(fsys: setofsys; var fsp: stp; var fvalu: valu);</td></tr>
+
+<tr class="line"><td><a href="3semantic.html#equalbounds">Semantic</a></td><td class="number"><a class="lines" href="pcom.html#p934"> 934</a></td><td class="nesting1"> function equalbounds(fsp1,fsp2: stp): boolean;</td></tr>
+
+<tr class="line"><td><a href="3semantic.html#comptypes">Semantic</a></td><td class="number"><a class="lines" href="pcom.html#p946"> 946</a></td><td class="nesting1"> function comptypes(fsp1,fsp2: stp) : boolean;</td></tr>
+
+<tr class="line"><td><a href="3semantic.html#string">Semantic</a></td><td class="number"><a class="lines" href="pcom.html#p1018"> 1018</a></td><td class="nesting1"> function string(fsp: stp) : boolean;</td></tr>
+
+<tr class="line"><td><a href="8declarations.html#typ">Declarations</a></td><td class="number"><a class="lines" href="pcom.html#p1025"> 1025</a></td><td class="nesting1"> procedure typ(fsys: setofsys; var fsp: stp; var fsize: addrrange);</td></tr>
+
+<tr class="line"><td><a href="8declarations.html#simpletype">Declarations</a></td><td class="number"><a class="lines" href="pcom.html#p1029"> 1029</a></td><td class="nesting2"> procedure simpletype(fsys:setofsys; var fsp:stp; var fsize:addrrange);</td></tr>
+
+<tr class="line"><td><a href="8declarations.html#fieldlist">Declarations</a></td><td class="number"><a class="lines" href="pcom.html#p1114"> 1114</a></td><td class="nesting2"> procedure fieldlist(fsys: setofsys; var frecvar: stp);</td></tr>
+
+<tr class="line"><td><a href="8declarations.html#labeldeclaration">Declarations</a></td><td class="number"><a class="lines" href="pcom.html#p1387"> 1387</a></td><td class="nesting1"> procedure labeldeclaration;</td></tr>
+
+<tr class="line"><td><a href="8declarations.html#constdeclaration">Declarations</a></td><td class="number"><a class="lines" href="pcom.html#p1417"> 1417</a></td><td class="nesting1"> procedure constdeclaration;</td></tr>
+
+<tr class="line"><td><a href="8declarations.html#typedeclaration">Declarations</a></td><td class="number"><a class="lines" href="pcom.html#p1440"> 1440</a></td><td class="nesting1"> procedure typedeclaration;</td></tr>
+
+<tr class="line"><td><a href="8declarations.html#vardeclaration">Declarations</a></td><td class="number"><a class="lines" href="pcom.html#p1483"> 1483</a></td><td class="nesting1"> procedure vardeclaration;</td></tr>
+
+<tr class="line"><td><a href="8declarations.html#procdeclaration">Declarations</a></td><td class="number"><a class="lines" href="pcom.html#p1528"> 1528</a></td><td class="nesting1"> procedure procdeclaration(fsy: symbol);</td></tr>
+
+<tr class="line"><td><a href="8declarations.html#parameterlist">Declarations</a></td><td class="number"><a class="lines" href="pcom.html#p1533"> 1533</a></td><td class="nesting2"> procedure parameterlist(fsy: setofsys; var fpar: ctp);</td></tr>
+
+<tr class="line"><td><a href="9program.html#body">Program</a></td><td class="number"><a class="lines" href="pcom.html#p1808"> 1808</a></td><td class="nesting1"> procedure body(fsys: setofsys);</td></tr>
+
+<tr class="line"><td><a href="4codegen.html#mes">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p1825"> 1825</a></td><td class="nesting2"> procedure mes(i: integer);</td></tr>
+
+<tr class="line"><td><a href="4codegen.html#putic">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p1830"> 1830</a></td><td class="nesting2"> procedure putic;</td></tr>
+
+<tr class="line"><td><a href="4codegen.html#gen0">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p1833"> 1833</a></td><td class="nesting2"> procedure gen0(fop: oprange);</td></tr>
+
+<tr class="line"><td><a href="4codegen.html#gen1">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p1839"> 1839</a></td><td class="nesting2"> procedure gen1(fop: oprange; fp2: integer);</td></tr>
+
+<tr class="line"><td><a href="4codegen.html#gen2">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p1868"> 1868</a></td><td class="nesting2"> procedure gen2(fop: oprange; fp1,fp2: integer);</td></tr>
+
+<tr class="line"><td><a href="4codegen.html#gentypindicator">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p1904"> 1904</a></td><td class="nesting2"> procedure gentypindicator(fsp: stp);</td></tr>
+
+<tr class="line"><td><a href="4codegen.html#gen0t">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p1925"> 1925</a></td><td class="nesting2"> procedure gen0t(fop: oprange; fsp: stp);</td></tr>
+
+<tr class="line"><td><a href="4codegen.html#gen1t">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p1936"> 1936</a></td><td class="nesting2"> procedure gen1t(fop: oprange; fp2: integer; fsp: stp);</td></tr>
+
+<tr class="line"><td><a href="4codegen.html#gen2t">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p1947"> 1947</a></td><td class="nesting2"> procedure gen2t(fop: oprange; fp1,fp2: integer; fsp: stp);</td></tr>
+
+<tr class="line"><td><a href="4codegen.html#load">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p1958"> 1958</a></td><td class="nesting2"> procedure load;</td></tr>
+
+<tr class="line"><td><a href="4codegen.html#store">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p1995"> 1995</a></td><td class="nesting2"> procedure store(var fattr: attr);</td></tr>
+
+<tr class="line"><td><a href="4codegen.html#loadaddress">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p2008"> 2008</a></td><td class="nesting2"> procedure loadaddress;</td></tr>
+
+<tr class="line"><td><a href="4codegen.html#genfjp">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p2036"> 2036</a></td><td class="nesting2"> procedure genfjp(faddr: integer);</td></tr>
+
+<tr class="line"><td><a href="4codegen.html#genujpxjp">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p2044"> 2044</a></td><td class="nesting2"> procedure genujpxjp(fop: oprange; fp2: integer);</td></tr>
+
+<tr class="line"><td><a href="4codegen.html#gencupent">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p2052"> 2052</a></td><td class="nesting2"> procedure gencupent(fop: oprange; fp1,fp2: integer);</td></tr>
+
+<tr class="line"><td><a href="4codegen.html#checkbnds">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p2062"> 2062</a></td><td class="nesting2"> procedure checkbnds(fsp: stp);</td></tr>
+
+<tr class="line"><td><a href="4codegen.html#putlabel">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p2076"> 2076</a></td><td class="nesting2"> procedure putlabel(labname: integer);</td></tr>
+
+<tr class="line"><td><a href="7statements.html#statement">Statements</a></td><td class="number"><a class="lines" href="pcom.html#p2080"> 2080</a></td><td class="nesting2"> procedure statement(fsys: setofsys);</td></tr>
+
+<tr class="line"><td><a href="5expressions.html#expression">Expressions</a></td><td class="number"><a class="lines" href="pcom.html#p2084"> 2084</a></td><td class="nesting3"> procedure expression(fsys: setofsys); forward;</td></tr>
+
+<tr class="line"><td><a href="5expressions.html#selector">Expressions</a></td><td class="number"><a class="lines" href="pcom.html#p2086"> 2086</a></td><td class="nesting3"> procedure selector(fsys: setofsys; fcp: ctp);</td></tr>
+
+<tr class="line"><td><a href="6procfunc.html#call">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2227"> 2227</a></td><td class="nesting3"> procedure call(fsys: setofsys; fcp: ctp);</td></tr>
+
+<tr class="line"><td><a href="6procfunc.html#variable">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2230"> 2230</a></td><td class="nesting4"> procedure variable(fsys: setofsys);</td></tr>
+
+<tr class="line"><td><a href="6procfunc.html#getputresetrewrite">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2239"> 2239</a></td><td class="nesting4"> procedure getputresetrewrite;</td></tr>
+
+<tr class="line"><td><a href="6procfunc.html#read">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2247"> 2247</a></td><td class="nesting4"> procedure read;</td></tr>
+
+<tr class="line"><td><a href="6procfunc.html#write">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2304"> 2304</a></td><td class="nesting4"> procedure write;</td></tr>
+
+<tr class="line"><td><a href="6procfunc.html#pack">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2398"> 2398</a></td><td class="nesting4"> procedure pack;</td></tr>
+
+<tr class="line"><td><a href="6procfunc.html#unpack">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2426"> 2426</a></td><td class="nesting4"> procedure unpack;</td></tr>
+
+<tr class="line"><td><a href="6procfunc.html#new">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2454"> 2454</a></td><td class="nesting4"> procedure new;</td></tr>
+
+<tr class="line"><td><a href="6procfunc.html#mark">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2499"> 2499</a></td><td class="nesting4"> procedure mark;</td></tr>
+
+<tr class="line"><td><a href="6procfunc.html#release">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2507"> 2507</a></td><td class="nesting4"> procedure release;</td></tr>
+
+<tr class="line"><td><a href="6procfunc.html#abs">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2517"> 2517</a></td><td class="nesting4"> procedure abs;</td></tr>
+
+<tr class="line"><td><a href="6procfunc.html#sqr">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2526"> 2526</a></td><td class="nesting4"> procedure sqr;</td></tr>
+
+<tr class="line"><td><a href="6procfunc.html#trunc">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2535"> 2535</a></td><td class="nesting4"> procedure trunc;</td></tr>
+
+<tr class="line"><td><a href="6procfunc.html#odd">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2543"> 2543</a></td><td class="nesting4"> procedure odd;</td></tr>
+
+<tr class="line"><td><a href="6procfunc.html#ord">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2551"> 2551</a></td><td class="nesting4"> procedure ord;</td></tr>
+
+<tr class="line"><td><a href="6procfunc.html#chr">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2559"> 2559</a></td><td class="nesting4"> procedure chr;</td></tr>
+
+<tr class="line"><td><a href="6procfunc.html#predsucc">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2567"> 2567</a></td><td class="nesting4"> procedure predsucc;</td></tr>
+
+<tr class="line"><td><a href="6procfunc.html#eof">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2575"> 2575</a></td><td class="nesting4"> procedure eof;</td></tr>
+
+<tr class="line"><td><a href="6procfunc.html#callnonstandard">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2595"> 2595</a></td><td class="nesting4"> procedure callnonstandard;</td></tr>
+
+<tr class="line"><td><a href="5expressions.html#expression">Expressions</a></td><td class="number"><a class="lines" href="pcom.html#p2739"> 2739</a></td><td class="nesting3"> procedure expression;</td></tr>
+
+<tr class="line"><td><a href="5expressions.html#simpleexpression">Expressions</a></td><td class="number"><a class="lines" href="pcom.html#p2742"> 2742</a></td><td class="nesting4"> procedure simpleexpression(fsys: setofsys);</td></tr>
+
+<tr class="line"><td><a href="5expressions.html#term">Expressions</a></td><td class="number"><a class="lines" href="pcom.html#p2745"> 2745</a></td><td class="nesting5"> procedure term(fsys: setofsys);</td></tr>
+
+<tr class="line"><td><a href="5expressions.html#factor">Expressions</a></td><td class="number"><a class="lines" href="pcom.html#p2748"> 2748</a></td><td class="nesting6"> procedure factor(fsys: setofsys);</td></tr>
+
+<tr class="line"><td><a href="7statements.html#assignment">Statements</a></td><td class="number"><a class="lines" href="pcom.html#p3104"> 3104</a></td><td class="nesting3"> procedure assignment(fcp: ctp);</td></tr>
+
+<tr class="line"><td><a href="7statements.html#gotostatement">Statements</a></td><td class="number"><a class="lines" href="pcom.html#p3146"> 3146</a></td><td class="nesting3"> procedure gotostatement;</td></tr>
+
+<tr class="line"><td><a href="7statements.html#compoundstatement">Statements</a></td><td class="number"><a class="lines" href="pcom.html#p3174"> 3174</a></td><td class="nesting3"> procedure compoundstatement;</td></tr>
+
+<tr class="line"><td><a href="7statements.html#ifstatement">Statements</a></td><td class="number"><a class="lines" href="pcom.html#p3185"> 3185</a></td><td class="nesting3"> procedure ifstatement;</td></tr>
+
+<tr class="line"><td><a href="7statements.html#casestatement">Statements</a></td><td class="number"><a class="lines" href="pcom.html#p3200"> 3200</a></td><td class="nesting3"> procedure casestatement;</td></tr>
+
+<tr class="line"><td><a href="7statements.html#repeatstatement">Statements</a></td><td class="number"><a class="lines" href="pcom.html#p3291"> 3291</a></td><td class="nesting3"> procedure repeatstatement;</td></tr>
+
+<tr class="line"><td><a href="7statements.html#whilestatement">Statements</a></td><td class="number"><a class="lines" href="pcom.html#p3309"> 3309</a></td><td class="nesting3"> procedure whilestatement;</td></tr>
+
+<tr class="line"><td><a href="7statements.html#forstatement">Statements</a></td><td class="number"><a class="lines" href="pcom.html#p3317"> 3317</a></td><td class="nesting3"> procedure forstatement;</td></tr>
+
+<tr class="line"><td><a href="7statements.html#withstatement">Statements</a></td><td class="number"><a class="lines" href="pcom.html#p3390"> 3390</a></td><td class="nesting3"> procedure withstatement;</td></tr>
+
+<tr class="line"><td><a href="9program.html#programme">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3590"> 3590</a></td><td class="nesting"> procedure programme(fsys:setofsys);</td></tr>
+
+<tr class="line"><td><a href="9program.html#stdnames">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3624"> 3624</a></td><td class="nesting"> procedure stdnames;</td></tr>
+
+<tr class="line"><td><a href="9program.html#enterstdtypes">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3641"> 3641</a></td><td class="nesting"> procedure enterstdtypes;</td></tr>
+
+<tr class="line"><td><a href="9program.html#entstdnames">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3669"> 3669</a></td><td class="nesting"> procedure entstdnames;</td></tr>
+
+<tr class="line"><td><a href="9program.html#enterundecl">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3764"> 3764</a></td><td class="nesting"> procedure enterundecl;</td></tr>
+
+<tr class="line"><td><a href="9program.html#initscalars">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3798"> 3798</a></td><td class="nesting"> procedure initscalars;</td></tr>
+
+<tr class="line"><td><a href="9program.html#initsets">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3811"> 3811</a></td><td class="nesting"> procedure initsets;</td></tr>
+
+<tr class="line"><td><a href="9program.html#inittables">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3823"> 3823</a></td><td class="nesting"> procedure inittables;</td></tr>
+
+<tr class="line"><td><a href="9program.html#reswords">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3824"> 3824</a></td><td class="nesting1"> procedure reswords;</td></tr>
+
+<tr class="line"><td><a href="9program.html#symbols">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3843"> 3843</a></td><td class="nesting1"> procedure symbols;</td></tr>
+
+<tr class="line"><td><a href="9program.html#rators">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3867"> 3867</a></td><td class="nesting1"> procedure rators;</td></tr>
+
+<tr class="line"><td><a href="9program.html#procmnemonics">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3878"> 3878</a></td><td class="nesting1"> procedure procmnemonics;</td></tr>
+
+<tr class="line"><td><a href="9program.html#instrmnemonics">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3888"> 3888</a></td><td class="nesting1"> procedure instrmnemonics;</td></tr>
+
+<tr class="line"><td><a href="9program.html#chartypes">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3908"> 3908</a></td><td class="nesting1"> procedure chartypes;</td></tr>
+
+<tr class="line"><td><a href="9program.html#initdx">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3946"> 3946</a></td><td class="nesting1"> procedure initdx;</td></tr>
+
+</table>
+<h2>
+Alphabetic Index of Routines</h2>
+
+<table>
+<tr><th>Chapter</th><th class="number"> Line</th><th> Name</th></tr>
+
+<tr><td><a href="6procfunc.html#abs">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2517"> 2517</a></td><td> abs</td></tr>
+
+<tr><td><a href="4codegen.html#align">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p668"> 668</a></td><td> align</td></tr>
+<tr><td><a href="4codegen.html#alignquot">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p646"> 646</a></td><td> alignquot</td></tr>
+
+<tr><td><a href="7statements.html#assignment">Statements</a></td><td class="number"><a class="lines" href="pcom.html#p3104"> 3104</a></td><td> assignment</td></tr>
+
+<tr><td><a href="9program.html#block">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p852"> 852</a></td><td> block</td></tr>
+
+<tr><td><a href="9program.html#body">Program</a></td><td class="number"><a class="lines" href="pcom.html#p1808"> 1808</a></td><td> body</td></tr>
+
+<tr><td><a href="6procfunc.html#call">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2227"> 2227</a></td><td> call</td></tr>
+
+<tr><td><a href="6procfunc.html#callnonstandard">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2595"> 2595</a></td><td> callnonstandard</td></tr>
+
+<tr><td><a href="7statements.html#casestatement">Statements</a></td><td class="number"><a class="lines" href="pcom.html#p3200"> 3200</a></td><td> casestatement</td></tr>
+
+<tr><td><a href="9program.html#chartypes">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3908"> 3908</a></td><td> chartypes</td></tr>
+
+<tr><td><a href="4codegen.html#checkbnds">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p2062"> 2062</a></td><td> checkbnds</td></tr>
+
+<tr><td><a href="6procfunc.html#chr">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2559"> 2559</a></td><td> chr</td></tr>
+
+<tr><td><a href="7statements.html#compoundstatement">Statements</a></td><td class="number"><a class="lines" href="pcom.html#p3174"> 3174</a></td><td> compoundstatement</td></tr>
+
+<tr><td><a href="3semantic.html#comptypes">Semantic</a></td><td class="number"><a class="lines" href="pcom.html#p946"> 946</a></td><td> comptypes</td></tr>
+
+<tr><td><a href="5expressions.html#constant">Expressions</a></td><td class="number"><a class="lines" href="pcom.html#p864"> 864</a></td><td> constant</td></tr>
+
+<tr><td><a href="8declarations.html#constdeclaration">Declarations</a></td><td class="number"><a class="lines" href="pcom.html#p1417"> 1417</a></td><td> constdeclaration</td></tr>
+
+<tr><td><a href="1lexical.html#endofline">Lexical</a></td><td class="number"><a class="lines" href="pcom.html#p303"> 303</a></td><td> endofline</td></tr>
+
+<tr><td><a href="3semantic.html#enterid">Semantic</a></td><td class="number"><a class="lines" href="pcom.html#p551"> 551</a></td><td> enterid</td></tr>
+
+<tr><td><a href="9program.html#enterstdtypes">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3641"> 3641</a></td><td> enterstdtypes</td></tr>
+
+<tr><td><a href="9program.html#enterundecl">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3764"> 3764</a></td><td> enterundecl</td></tr>
+
+<tr><td><a href="9program.html#entstdnames">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3669"> 3669</a></td><td> entstdnames</td></tr>
+
+<tr><td><a href="6procfunc.html#eof">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2575"> 2575</a></td><td> eof</td></tr>
+
+<tr><td><a href="3semantic.html#equalbounds">Semantic</a></td><td class="number"><a class="lines" href="pcom.html#p934"> 934</a></td><td> equalbounds</td></tr>
+
+<tr><td><a href="1lexical.html#error">Lexical</a></td><td class="number"><a class="lines" href="pcom.html#p338"> 338</a></td><td> error</td></tr>
+
+<tr><td><a href="5expressions.html#expression">Expressions</a></td><td class="number"><a class="lines" href="pcom.html#p2739"> 2739</a></td><td> expression</td></tr>
+
+<tr><td><a href="5expressions.html#factor">Expressions</a></td><td class="number"><a class="lines" href="pcom.html#p2748"> 2748</a></td><td> factor</td></tr>
+
+<tr><td><a href="8declarations.html#fieldlist">Declarations</a></td><td class="number"><a class="lines" href="pcom.html#p1114"> 1114</a></td><td> fieldlist</td></tr>
+
+<tr><td>-</td><td class="number"><a class="lines" href="pcom.html#p721"> 721</a></td><td> followctp</td></tr>
+
+<tr><td>-</td><td class="number"><a class="lines" href="pcom.html#p775"> 775</a></td><td> followctp</td></tr>
+
+<tr><td>-</td><td class="number"><a class="lines" href="pcom.html#p723"> 723</a></td><td> followstp</td></tr>
+
+<tr><td><a href="7statements.html#forstatement">Statements</a></td><td class="number"><a class="lines" href="pcom.html#p3317"> 3317</a></td><td> forstatement</td></tr>
+
+<tr><td><a href="4codegen.html#gen0">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p1833"> 1833</a></td><td> gen0</td></tr>
+
+<tr><td><a href="4codegen.html#gen0t">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p1925"> 1925</a></td><td> gen0t</td></tr>
+
+<tr><td><a href="4codegen.html#gen1">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p1839"> 1839</a></td><td> gen1</td></tr>
+
+<tr><td><a href="4codegen.html#gen1t">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p1936"> 1936</a></td><td> gen1t</td></tr>
+
+<tr><td><a href="4codegen.html#gen2">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p1868"> 1868</a></td><td> gen2</td></tr>
+
+<tr><td><a href="4codegen.html#gen2t">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p1947"> 1947</a></td><td> gen2t</td></tr>
+
+<tr><td><a href="4codegen.html#gencupent">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p2052"> 2052</a></td><td> gencupent</td></tr>
+
+<tr><td><a href="4codegen.html#genfjp">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p2036"> 2036</a></td><td> genfjp</td></tr>
+
+<tr><td><a href="4codegen.html#genlabel">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p847"> 847</a></td><td> genlabel</td></tr>
+
+<tr><td><a href="4codegen.html#gentypindicator">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p1904"> 1904</a></td><td> gentypindicator</td></tr>
+
+<tr><td><a href="4codegen.html#genujpxjp">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p2044"> 2044</a></td><td> genujpxjp</td></tr>
+
+<tr><td><a href="3semantic.html#getbounds">Semantic</a></td><td class="number"><a class="lines" href="pcom.html#p628"> 628</a></td><td> getbounds</td></tr>
+
+<tr><td><a href="6procfunc.html#getputresetrewrite">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2239"> 2239</a></td><td> getputresetrewrite</td></tr>
+
+<tr><td><a href="7statements.html#gotostatement">Statements</a></td><td class="number"><a class="lines" href="pcom.html#p3146"> 3146</a></td><td> gotostatement</td></tr>
+
+<tr><td><a href="7statements.html#ifstatement">Statements</a></td><td class="number"><a class="lines" href="pcom.html#p3185"> 3185</a></td><td> ifstatement</td></tr>
+
+<tr><td><a href="9program.html#initdx">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3946"> 3946</a></td><td> initdx</td></tr>
+
+<tr><td><a href="9program.html#initscalars">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3798"> 3798</a></td><td> initscalars</td></tr>
+
+<tr><td><a href="9program.html#initsets">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3811"> 3811</a></td><td> initsets</td></tr>
+
+<tr><td><a href="9program.html#inittables">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3823"> 3823</a></td><td> inittables</td></tr>
+
+<tr><td><a href="9program.html#instrmnemonics">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3888"> 3888</a></td><td> instrmnemonics</td></tr>
+
+<tr><td><a href="1lexical.html#insymbol">Lexical</a></td><td class="number"><a class="lines" href="pcom.html#p349"> 349</a></td><td> insymbol</td></tr>
+
+<tr><td><a href="8declarations.html#labeldeclaration">Declarations</a></td><td class="number"><a class="lines" href="pcom.html#p1387"> 1387</a></td><td> labeldeclaration</td></tr>
+
+<tr><td><a href="4codegen.html#load">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p1958"> 1958</a></td><td> load</td></tr>
+
+<tr><td><a href="4codegen.html#loadaddress">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p2008"> 2008</a></td><td> loadaddress</td></tr>
+
+<tr><td><a href="6procfunc.html#mark">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p300"> 300</a></td><td> mark</td></tr>
+
+<tr><td><a href="6procfunc.html#mark">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2499"> 2499</a></td><td> mark</td></tr>
+
+<tr><td>-</td><td class="number"><a class="lines" href="pcom.html#p684"> 684</a></td><td> markctp</td></tr>
+
+<tr><td>-</td><td class="number"><a class="lines" href="pcom.html#p707"> 707</a></td><td> markctp</td></tr>
+
+<tr><td>-</td><td class="number"><a class="lines" href="pcom.html#p680"> 680</a></td><td> marker</td></tr>
+
+<tr><td>-</td><td class="number"><a class="lines" href="pcom.html#p686"> 686</a></td><td> markstp</td></tr>
+
+<tr><td><a href="4codegen.html#mes">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p1825"> 1825</a></td><td> mes</td></tr>
+
+<tr><td><a href="6procfunc.html#new">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2454"> 2454</a></td><td> new</td></tr>
+
+<tr><td><a href="1lexical.html#nextch">Lexical</a></td><td class="number"><a class="lines" href="pcom.html#p358"> 358</a></td><td> nextch</td></tr>
+
+<tr><td><a href="6procfunc.html#odd">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2543"> 2543</a></td><td> odd</td></tr>
+
+<tr><td><a href="1lexical.html#options">Lexical</a></td><td class="number"><a class="lines" href="pcom.html#p373"> 373</a></td><td> options</td></tr>
+
+<tr><td><a href="6procfunc.html#ord">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2551"> 2551</a></td><td> ord</td></tr>
+
+<tr><td><a href="6procfunc.html#pack">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2398"> 2398</a></td><td> pack</td></tr>
+
+<tr><td><a href="8declarations.html#parameterlist">Declarations</a></td><td class="number"><a class="lines" href="pcom.html#p1533"> 1533</a></td><td> parameterlist</td></tr>
+
+<tr><td><a href="6procfunc.html#predsucc">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2567"> 2567</a></td><td> predsucc</td></tr>
+
+<tr><td>-</td><td class="number"><a class="lines" href="pcom.html#p676"> 676</a></td><td> printtables</td></tr>
+
+<tr><td><a href="8declarations.html#procdeclaration">Declarations</a></td><td class="number"><a class="lines" href="pcom.html#p1528"> 1528</a></td><td> procdeclaration</td></tr>
+
+<tr><td><a href="9program.html#procmnemonics">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3878"> 3878</a></td><td> procmnemonics</td></tr>
+
+<tr><td><a href="9program.html#programme">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3590"> 3590</a></td><td> programme</td></tr>
+
+<tr><td><a href="4codegen.html#putic">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p1830"> 1830</a></td><td> putic</td></tr>
+
+<tr><td><a href="4codegen.html#putlabel">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p2076"> 2076</a></td><td> putlabel</td></tr>
+
+<tr><td><a href="9program.html#rators">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3867"> 3867</a></td><td> rators</td></tr>
+
+<tr><td><a href="6procfunc.html#read">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2247"> 2247</a></td><td> read</td></tr>
+
+<tr><td><a href="6procfunc.html#release">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p301"> 301</a></td><td> release</td></tr>
+
+<tr><td><a href="6procfunc.html#release">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2507"> 2507</a></td><td> release</td></tr>
+
+<tr><td><a href="7statements.html#repeatstatement">Statements</a></td><td class="number"><a class="lines" href="pcom.html#p3291"> 3291</a></td><td> repeatstatement</td></tr>
+
+<tr><td><a href="9program.html#reswords">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3824"> 3824</a></td><td> reswords</td></tr>
+
+<tr><td><a href="3semantic.html#searchid">Semantic</a></td><td class="number"><a class="lines" href="pcom.html#p588"> 588</a></td><td> searchid</td></tr>
+
+<tr><td><a href="3semantic.html#searchsection">Semantic</a></td><td class="number"><a class="lines" href="pcom.html#p575"> 575</a></td><td> searchsection</td></tr>
+
+<tr><td><a href="5expressions.html#selector">Expressions</a></td><td class="number"><a class="lines" href="pcom.html#p2086"> 2086</a></td><td> selector</td></tr>
+
+<tr><td><a href="5expressions.html#simpleexpression">Expressions</a></td><td class="number"><a class="lines" href="pcom.html#p2742"> 2742</a></td><td> simpleexpression</td></tr>
+
+<tr><td><a href="8declarations.html#simpletype">Declarations</a></td><td class="number"><a class="lines" href="pcom.html#p1029"> 1029</a></td><td> simpletype</td></tr>
+
+<tr><td><a href="2syntax.html#skip">Syntax</a></td><td class="number"><a class="lines" href="pcom.html#p855"> 855</a></td><td> skip</td></tr>
+
+<tr><td><a href="6procfunc.html#sqr">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2526"> 2526</a></td><td> sqr</td></tr>
+
+<tr><td><a href="7statements.html#statement">Statements</a></td><td class="number"><a class="lines" href="pcom.html#p2080"> 2080</a></td><td> statement</td></tr>
+
+<tr><td><a href="9program.html#stdnames">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3624"> 3624</a></td><td> stdnames</td></tr>
+
+<tr><td><a href="4codegen.html#store">Code generation</a></td><td class="number"><a class="lines" href="pcom.html#p1995"> 1995</a></td><td> store</td></tr>
+
+<tr><td><a href="3semantic.html#string">Semantic</a></td><td class="number"><a class="lines" href="pcom.html#p1018"> 1018</a></td><td> string</td></tr>
+
+<tr><td><a href="9program.html#symbols">Program</a></td><td class="number"><a class="lines" href="pcom.html#p3843"> 3843</a></td><td> symbols</td></tr>
+
+<tr><td><a href="5expressions.html#term">Expressions</a></td><td class="number"><a class="lines" href="pcom.html#p2745"> 2745</a></td><td> term</td></tr>
+
+<tr><td><a href="6procfunc.html#trunc">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2535"> 2535</a></td><td> trunc</td></tr>
+
+<tr><td><a href="8declarations.html#typ">Declarations</a></td><td class="number"><a class="lines" href="pcom.html#p1025"> 1025</a></td><td> typ</td></tr>
+
+<tr><td><a href="8declarations.html#typedeclaration">Declarations</a></td><td class="number"><a class="lines" href="pcom.html#p1440"> 1440</a></td><td> typedeclaration</td></tr>
+
+<tr><td><a href="6procfunc.html#unpack">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2426"> 2426</a></td><td> unpack</td></tr>
+
+<tr><td><a href="8declarations.html#vardeclaration">Declarations</a></td><td class="number"><a class="lines" href="pcom.html#p1483"> 1483</a></td><td> vardeclaration</td></tr>
+
+<tr><td><a href="6procfunc.html#variable">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2230"> 2230</a></td><td> variable</td></tr>
+
+<tr><td><a href="7statements.html#whilestatement">Statements</a></td><td class="number"><a class="lines" href="pcom.html#p3309"> 3309</a></td><td> whilestatement</td></tr>
+
+<tr><td><a href="7statements.html#withstatement">Statements</a></td><td class="number"><a class="lines" href="pcom.html#p3390"> 3390</a></td><td> withstatement</td></tr>
+
+<tr><td><a href="6procfunc.html#write">Procedures</a></td><td class="number"><a class="lines" href="pcom.html#p2304"> 2304</a></td><td> write</td></tr>
+
+</table>
+<h1 class="Chapter">
+Appendix 2: Errors</h1>
+
+<h2>
+Error Numbers Generated by the Compiler</h2>
+
+<p> These
+are the meanings of the error numbers as reported in the Pascal
+User Manual, and the lines that they occur on. Some errors are used differently in the P4 compiler &ndash; the
+text indicates where. A few are not used, and a few are additional,
+as indicated below with a '+'.</p>
+
+<p class="Error"> 1:
+error in simple type 
+<br /><a class="lines" href="pcom.html#p1034">1034</a></p>
+
+<p class="Error"> 2:
+identifier expected
+<br /><a class="lines" href="pcom.html#p1057">1057</a>, <a class="lines" href="pcom.html#p1133">1133</a>, <a class="lines" href="pcom.html#p1190">1190</a>, <a class="lines" href="pcom.html#p1192">1192</a>, <a class="lines" href="pcom.html#p1277">1277</a>, <a class="lines" href="pcom.html#p1421">1421</a>, <a class="lines" href="pcom.html#p1444">1444</a>, <a class="lines" href="pcom.html#p1498">1498</a>, <a class="lines" href="pcom.html#p1562">1562</a>, <a class="lines" href="pcom.html#p1606">1606</a>, <a class="lines" href="pcom.html#p1663">1663</a>, 
+<a class="lines" href="pcom.html#p1745">1745</a>, <a class="lines" href="pcom.html#p1778">1778</a>, <a class="lines" href="pcom.html#p2202">2202</a>, <a class="lines" href="pcom.html#p2235">2235</a>, <a class="lines" href="pcom.html#p2621">2621</a>, <a class="lines" href="pcom.html#p3343">3343</a>, <a class="lines" href="pcom.html#p3396">3396</a>, <a class="lines" href="pcom.html#p3594">3594</a>, <a class="lines" href="pcom.html#p3607">3607</a></p>
+
+<p class="Error"> 3:
+'program' expected</p>
+
+<p class="Error"> 4:
+')' expected
+<br /><a class="lines" href="pcom.html#p1062">1062</a>, <a class="lines" href="pcom.html#p1232">1232</a>, <a class="lines" href="pcom.html#p1681">1681</a>, <a class="lines" href="pcom.html#p2295">2295</a>, <a class="lines" href="pcom.html#p2389">2389</a>, <a class="lines" href="pcom.html#p2579">2579</a>, <a class="lines" href="pcom.html#p2681">2681</a>, <a class="lines" href="pcom.html#p2713">2713</a>, <a class="lines" href="pcom.html#p2733">2733</a>, <a class="lines" href="pcom.html#p2820">2820</a>, <a class="lines" href="pcom.html#p3609">3609</a></p>
+
+<p class="Error"> 5:
+':' expected
+<br /><a class="lines" href="pcom.html#p1077">1077</a>, <a class="lines" href="pcom.html#p1094">1094</a>, <a class="lines" href="pcom.html#p1140">1140</a>, <a class="lines" href="pcom.html#p1173">1173</a>, <a class="lines" href="pcom.html#p1218">1218</a>, <a class="lines" href="pcom.html#p1504">1504</a>, <a class="lines" href="pcom.html#p1610">1610</a>, <a class="lines" href="pcom.html#p1667">1667</a>, <a class="lines" href="pcom.html#p3249">3249</a>, <a class="lines" href="pcom.html#p3444">3444</a></p>
+
+<p class="Error"> 6:
+illegal symbol
+<br /><a class="lines" href="pcom.html#p929">929</a>, <a class="lines" href="pcom.html#p1059">1059</a>, <a class="lines" href="pcom.html#p1109">1109</a>, <a class="lines" href="pcom.html#p1135">1135</a>, <a class="lines" href="pcom.html#p1230">1230</a>, <a class="lines" href="pcom.html#p1381">1381</a>, <a class="lines" href="pcom.html#p1410">1410</a>, <a class="lines" href="pcom.html#p1434">1434</a>, <a class="lines" href="pcom.html#p1470">1470</a>, <a class="lines" href="pcom.html#p1500">1500</a>, <a class="lines" href="pcom.html#p1515">1515</a>, 
+<a class="lines" href="pcom.html#p1679">1679</a>, <a class="lines" href="pcom.html#p1791">1791</a>, <a class="lines" href="pcom.html#p1799">1799</a>, <a class="lines" href="pcom.html#p2223">2223</a>, <a class="lines" href="pcom.html#p2632">2632</a>, <a class="lines" href="pcom.html#p2894">2894</a>, <a class="lines" href="pcom.html#p3447">3447</a>, <a class="lines" href="pcom.html#p3465">3465</a>, <a class="lines" href="pcom.html#p3586">3586</a></p>
+
+<p class="Error"> 7:
+error in parameter list
+<br /><a class="lines" href="pcom.html#p1538">1538</a>, <a class="lines" href="pcom.html#p1543">1543</a>, <a class="lines" href="pcom.html#p1564">1564</a>, <a class="lines" href="pcom.html#p1587">1587</a>, <a class="lines" href="pcom.html#p1608">1608</a>, <a class="lines" href="pcom.html#p1631">1631</a>, <a class="lines" href="pcom.html#p1665">1665</a>, <a class="lines" href="pcom.html#p1673">1673</a></p>
+
+<p class="Error"> 8:
+'of' expected
+<br /><a class="lines" href="pcom.html#p1194">1194</a>, <a class="lines" href="pcom.html#p1313">1313</a>, <a class="lines" href="pcom.html#p1354">1354</a>, <a class="lines" href="pcom.html#p3218">3218</a></p>
+
+<p class="Error"> 9:
+'(' expected
+<br /><a class="lines" href="pcom.html#p1219">1219</a>, <a class="lines" href="pcom.html#p2700">2700</a>, <a class="lines" href="pcom.html#p2719">2719</a></p>
+
+<p class="Error"> 10:
+error in type
+<br /><a class="lines" href="pcom.html#p1248">1248</a>, <a class="lines" href="pcom.html#p1285">1285</a></p>
+
+<p class="Error"> 11:
+'[' expected
+<br /><a class="lines" href="pcom.html#p1290">1290</a></p>
+
+<p class="Error"> 12:
+']' expected
+<br /><a class="lines" href="pcom.html#p1312">1312</a>, <a class="lines" href="pcom.html#p2173">2173</a>, <a class="lines" href="pcom.html#p2870">2870</a></p>
+
+<p class="Error"> 13:
+'end' expected
+<br /><a class="lines" href="pcom.html#p1349">1349</a>, <a class="lines" href="pcom.html#p3182">3182</a>, <a class="lines" href="pcom.html#p3288">3288</a>, <a class="lines" href="pcom.html#p3505">3505</a></p>
+
+<p class="Error"> 14:
+';' expected
+<br /><a class="lines" href="pcom.html#p1414">1414</a>, <a class="lines" href="pcom.html#p1436">1436</a>, <a class="lines" href="pcom.html#p1472">1472</a>, <a class="lines" href="pcom.html#p1517">1517</a>, <a class="lines" href="pcom.html#p1783">1783</a>, <a class="lines" href="pcom.html#p1789">1789</a>, <a class="lines" href="pcom.html#p1801">1801</a>, <a class="lines" href="pcom.html#p3295">3295</a>, <a class="lines" href="pcom.html#p3300">3300</a>, <a class="lines" href="pcom.html#p3595">3595</a>, <a class="lines" href="pcom.html#p3612">3612</a></p>
+
+<p class="Error"> 15:
+integer expected
+<br /><a class="lines" href="pcom.html#p1408">1408</a>, <a class="lines" href="pcom.html#p3171">3171</a></p>
+
+<p class="Error"> 16:
+'=' expected
+<br /><a class="lines" href="pcom.html#p1427">1427</a>, <a class="lines" href="pcom.html#p1450">1450</a></p>
+
+<p class="Error"> 17:
+'begin' expected
+<br /><a class="lines" href="pcom.html#p3583">3583</a></p>
+
+<p class="Error"> 18:
+error in declaration part
+<br /><a class="lines" href="pcom.html#p3580">3580</a></p>
+
+<p class="Error"> 19:
+error in field-list
+<br /><a class="lines" href="pcom.html#p1119">1119</a>, <a class="lines" href="pcom.html#p1152">1152</a></p>
+
+<p class="Error"> 20:
+',' expected
+<br /><a class="lines" href="pcom.html#p2407">2407</a>, <a class="lines" href="pcom.html#p2413">2413</a>, <a class="lines" href="pcom.html#p2435">2435</a>, <a class="lines" href="pcom.html#p2446">2446</a>, <a class="lines" href="pcom.html#p3605">3605</a></p>
+
+<p class="Error"> 21:
+'*' expected
+<br /><a class="lines" href="pcom.html#p3616">3616</a></p>
+
+<p class="Error"></p>
+
+<p class="Error"> 50:
+error in constant
+<br /><a class="lines" href="pcom.html#p869">869</a></p>
+
+<p class="Error"> 51:
+':=' expected
+<br /><a class="lines" href="pcom.html#p3143">3143</a>, <a class="lines" href="pcom.html#p3354">3354</a></p>
+
+<p class="Error"> 52:
+'then' expected
+<br /><a class="lines" href="pcom.html#p3189">3189</a></p>
+
+<p class="Error"> 53:
+'until' expected
+<br /><a class="lines" href="pcom.html#p3306">3306</a></p>
+
+<p class="Error"> 54:
+'do' expected
+<br /><a class="lines" href="pcom.html#p3313">3313</a>, <a class="lines" href="pcom.html#p3380">3380</a>, <a class="lines" href="pcom.html#p3426">3426</a></p>
+
+<p class="Error"> 55:
+'to'/'downto' expected
+<br /><a class="lines" href="pcom.html#p3378">3378</a></p>
+
+<p class="Error"> 56:
+'if' expected</p>
+
+<p class="Error"> 57:
+'file' expected</p>
+
+<p class="Error"> 58:
+error in factor
+<br /><a class="lines" href="pcom.html#p2753">2753</a></p>
+
+<p class="Error"> 59:
+error in variable
+<br /><a class="lines" href="pcom.html#p2128">2128</a></p>
+
+<p class="Error"> 101:
+identifier declared twice
+<br /><a class="lines" href="pcom.html#p564">564</a></p>
+
+<p class="Error"> 102:
+low bound exceeds highbound
+<br /><a class="lines" href="pcom.html#p1105">1105</a></p>
+
+<p class="Error"> 103:
+identifier is not of appropriate class
+<br /><a class="lines" href="pcom.html#p598">598</a></p>
+
+<p class="Error"> 104:
+identifier not declared
+<br /><a class="lines" href="pcom.html#p610">610</a></p>
+
+<p class="Error"> 105:
+sign not allowed
+<br /><a class="lines" href="pcom.html#p912">912</a></p>
+
+<p class="Error"> 106:
+number expected
+<br /><a class="lines" href="pcom.html#p926">926</a></p>
+
+<p class="Error"> 107:
+incompatible subrange types
+<br /><a class="lines" href="pcom.html#p1080">1080</a>, <a class="lines" href="pcom.html#p1097">1097</a></p>
+
+<p class="Error"> 108:
+file not allowed here
+<br /><a class="lines" href="pcom.html#p1272">1272</a></p>
+
+<p class="Error"> 109:
+type must not be real
+<br /><a class="lines" href="pcom.html#p1182">1182</a>, <a class="lines" href="pcom.html#p1302">1302</a></p>
+
+<p class="Error"> 110:
+tagfield type must be scalar or subrange
+<br /><a class="lines" href="pcom.html#p1186">1186</a></p>
+
+<p class="Error"> 111:
+incompatible with tagfield type
+<br /><a class="lines" href="pcom.html#p1201">1201</a></p>
+
+<p class="Error"> 112:
+index type must not be real</p>
+
+<p class="Error"> 113:
+index type must be scalar or subrange
+<br /><a class="lines" href="pcom.html#p1308">1308</a>, <a class="lines" href="pcom.html#p2142">2142</a></p>
+
+<p class="Error"> 114:
+base type must not be real
+<br /><a class="lines" href="pcom.html#p1361">1361</a></p>
+
+<p class="Error"> 115:
+base type must be scalar or subrange
+<br /><a class="lines" href="pcom.html#p1358">1358</a></p>
+
+<p class="Error"> 116:
+error in type of standard procedure parameter
+<br /><a class="lines" href="pcom.html#p2242">2242</a>, <a class="lines" href="pcom.html#p2264">2264</a>, <a class="lines" href="pcom.html#p2269">2269</a>, <a class="lines" href="pcom.html#p2289">2289</a>, <a class="lines" href="pcom.html#p2297">2297</a>, <a class="lines" href="pcom.html#p2321">2321</a>, <a class="lines" href="pcom.html#p2326">2326</a>, <a class="lines" href="pcom.html#p2340">2340</a>, <a class="lines" href="pcom.html#p2347">2347</a>, <a class="lines" href="pcom.html#p2382">2382</a>, <a class="lines" href="pcom.html#p2391">2391</a>, 
+<a class="lines" href="pcom.html#p2406">2406</a>, <a class="lines" href="pcom.html#p2410">2410</a>, <a class="lines" href="pcom.html#p2412">2412</a>, <a class="lines" href="pcom.html#p2421">2421</a>, <a class="lines" href="pcom.html#p2423">2423</a>, <a class="lines" href="pcom.html#p2434">2434</a>, <a class="lines" href="pcom.html#p2443">2443</a>, <a class="lines" href="pcom.html#p2445">2445</a>, <a class="lines" href="pcom.html#p2449">2449</a>, <a class="lines" href="pcom.html#p2451">2451</a>, <a class="lines" href="pcom.html#p2469">2469</a>, 
+<a class="lines" href="pcom.html#p2493">2493</a>, <a class="lines" href="pcom.html#p2504">2504</a>, <a class="lines" href="pcom.html#p2512">2512</a></p>
+
+<p class="Error"> 117:
+unsatisfied forward reference
+<br /><a class="lines" href="pcom.html#p1475">1475</a>, <a class="lines" href="pcom.html#p1520">1520</a></p>
+
+<p class="Error"> 118:
+forward reference type identifier in variable declaration</p>
+
+<p class="Error"> 119:
+forward declared; repetition of parameter list not allowed
+<br /><a class="lines" href="pcom.html#p1540">1540</a></p>
+
+<p class="Error"> 120:
+function result type must be scalar, subrange or pointer
+<br /><a class="lines" href="pcom.html#p1597">1597</a>, <a class="lines" href="pcom.html#p1775">1775</a></p>
+
+<p class="Error"> 121:
+file value parameter not allowed
+<br /><a class="lines" href="pcom.html#p1645">1645</a></p>
+
+<p class="Error"> 122:
+forward declared function repetition of result type not allowed
+<br /><a class="lines" href="pcom.html#p1769">1769</a></p>
+
+<p class="Error"> 123:
+missing result type in function declaration
+<br /><a class="lines" href="pcom.html#p1781">1781</a></p>
+
+<p class="Error"> 124:
+F-format for real only
+<br /><a class="lines" href="pcom.html#p2348">2348</a></p>
+
+<p class="Error"> 125:
+error in type of standard function parameter
+<br /><a class="lines" href="pcom.html#p2523">2523</a>, <a class="lines" href="pcom.html#p2532">2532</a>, <a class="lines" href="pcom.html#p2538">2538</a>, <a class="lines" href="pcom.html#p2546">2546</a>, <a class="lines" href="pcom.html#p2554">2554</a>, <a class="lines" href="pcom.html#p2562">2562</a>, <a class="lines" href="pcom.html#p2570">2570</a>, <a class="lines" href="pcom.html#p2588">2588</a></p>
+
+<p class="Error"> 126:
+number of parameters does not agree with declaration
+<br /><a class="lines" href="pcom.html#p2608">2608</a>, <a class="lines" href="pcom.html#p2684">2684</a></p>
+
+<p class="Error"> 127:
+illegal parameter substitution</p>
+
+<p class="Error"> 128:
+result type of parameter function does not agree 
+<br /><a class="lines" href="pcom.html#p2628">2628</a></p>
+
+<p class="Error"> 129:
+type conflict of operands
+<br /><a class="lines" href="pcom.html#p3042">3042</a>, <a class="lines" href="pcom.html#p3098">3098</a>, <a class="lines" href="pcom.html#p3140">3140</a></p>
+
+<p class="Error"> 130:
+expression is not of set type
+<br /><a class="lines" href="pcom.html#p3043">3043</a></p>
+
+<p class="Error"> 131:
+tests on equality allowed only
+<br /><a class="lines" href="pcom.html#p3068">3068</a></p>
+
+<p class="Error"> 132:
+strict inclusion not allowed
+<br /><a class="lines" href="pcom.html#p3072">3072</a></p>
+
+<p class="Error"> 133:
+file comparison not allowed
+<br /><a class="lines" href="pcom.html#p3087">3087</a></p>
+
+<p class="Error"> 134:
+illegal type of operand(s)
+<br /><a class="lines" href="pcom.html#p2924">2924</a>, <a class="lines" href="pcom.html#p2937">2937</a>, <a class="lines" href="pcom.html#p2941">2941</a>, <a class="lines" href="pcom.html#p2944">2944</a>, <a class="lines" href="pcom.html#p2947">2947</a>, <a class="lines" href="pcom.html#p2963">2963</a>, <a class="lines" href="pcom.html#p2989">2989</a>, <a class="lines" href="pcom.html#p3011">3011</a>, <a class="lines" href="pcom.html#p3016">3016</a>, <a class="lines" href="pcom.html#p3078">3078</a>, <a class="lines" href="pcom.html#p3083">3083</a></p>
+
+<p class="Error"> 135:
+type of operand must be boolean
+<br /><a class="lines" href="pcom.html#p2827">2827</a></p>
+
+<p class="Error"> 136:
+set element type must be scalar or subrange
+<br /><a class="lines" href="pcom.html#p2845">2845</a></p>
+
+<p class="Error"> 137:
+set element types not compatible
+<br /><a class="lines" href="pcom.html#p2866">2866</a></p>
+
+<p class="Error"> 138:
+type of variable is not array
+<br /><a class="lines" href="pcom.html#p2137">2137</a></p>
+
+<p class="Error"> 139:
+index type is not compatible with declaration
+<br /><a class="lines" href="pcom.html#p2160">2160</a></p>
+
+<p class="Error"> 140:
+type of variable is not record
+<br /><a class="lines" href="pcom.html#p2182">2182</a>, <a class="lines" href="pcom.html#p3422">3422</a></p>
+
+<p class="Error"> 141:
+type of variable must be file or pointer
+<br /><a class="lines" href="pcom.html#p2219">2219</a></p>
+
+<p class="Error"> 142:
+illegal parameter substitution
+<br /><a class="lines" href="pcom.html#p2670">2670</a></p>
+
+<p class="Error"> 143:
+illegal type of loop control variable
+<br /><a class="lines" href="pcom.html#p3339">3339</a></p>
+
+<p class="Error"> 144:
+illegal type of expression
+<br /><a class="lines" href="pcom.html#p2039">2039</a>, <a class="lines" href="pcom.html#p3215">3215</a>, <a class="lines" href="pcom.html#p3347">3347</a>, <a class="lines" href="pcom.html#p3358">3358</a></p>
+
+<p class="Error"> 145:
+type conflict
+<br /><a class="lines" href="pcom.html#p3351">3351</a>, <a class="lines" href="pcom.html#p3376">3376</a></p>
+
+<p class="Error"> 146:
+assignment of files not allowed
+<br /><a class="lines" href="pcom.html#p3138">3138</a></p>
+
+<p class="Error"> 147:
+label type incompatible with selecting expression
+<br /><a class="lines" href="pcom.html#p3245">3245</a></p>
+
+<p class="Error"> 148:
+subrange bounds must be scalar
+<br /><a class="lines" href="pcom.html#p1074">1074</a>, <a class="lines" href="pcom.html#p1091">1091</a></p>
+
+<p class="Error"> 149:
+index type must not be integer
+<br /><a class="lines" href="pcom.html#p1305">1305</a></p>
+
+<p class="Error"> 150:
+assignment to standard function is not allowed
+<br /><a class="lines" href="pcom.html#p2115">2115</a></p>
+
+<p class="Error"> 151:
+assignment to formal function is not allowed
+<br /><a class="lines" href="pcom.html#p2118">2118</a></p>
+
+<p class="Error"> 152:
+no such field in this record
+<br /><a class="lines" href="pcom.html#p2189">2189</a></p>
+
+<p class="Error"> 153:
+type error in read</p>
+
+<p class="Error"> 154:
+actual parameter must be a variable
+<br /><a class="lines" href="pcom.html#p2668">2668</a></p>
+
+<p class="Error"> 155:
+control variable must neither be formal nor non local
+<br /><a class="lines" href="pcom.html#p3334">3334</a></p>
+
+<p class="Error"> 156:
+multidefined case label
+<br /><a class="lines" href="pcom.html#p3232">3232</a></p>
+
+<p class="Error"> 157:
+too many cases in case statement
+<br /><a class="lines" href="pcom.html#p3286">3286</a></p>
+
+<p class="Error"> 158:
+missing corresponding variant declaration
+<br /><a class="lines" href="pcom.html#p2474">2474</a></p>
+
+<p class="Error"> 159:
+real or string tagfields not allowed
+<br /><a class="lines" href="pcom.html#p2479">2479</a></p>
+
+<p class="Error"> 160:
+previous declaration was not forward
+<br /><a class="lines" href="pcom.html#p1714">1714</a></p>
+
+<p class="Error"> 161:
+again forward declared
+<br /><a class="lines" href="pcom.html#p1786">1786</a></p>
+
+<p class="Error"> 162:
+parameter size must be constant
+<br /><a class="lines" href="pcom.html#p2476">2476</a></p>
+
+<p class="Error"> 163:
+missing variant in declaration</p>
+
+<p class="Error"> 164:
+substitution of standard proc/func not allowed
+</p>
+
+<p class="Error"> 165:
+multidefined label
+<br /><a class="lines" href="pcom.html#p3437">3437</a></p>
+
+<p class="Error"> 166:
+multideclared label
+<br /><a class="lines" href="pcom.html#p1397">1397</a></p>
+
+<p class="Error"> 167:
+undeclared label
+<br /><a class="lines" href="pcom.html#p3168">3168</a>, <a class="lines" href="pcom.html#p3442">3442</a></p>
+
+<p class="Error"> 168:
+undefined label
+<br /><a class="lines" href="pcom.html#p3511">3511</a></p>
+
+<p class="Error"> 169:
+error in base set
+<br /><a class="lines" href="pcom.html#p1363">1363</a>, <a class="lines" href="pcom.html#p1367">1367</a></p>
+
+<p class="Error">
+170: value parameter expected</p>
+
+<p class="Error">
+171: standard file was redeclared</p>
+
+<p class="Error">
+172: undeclared external file</p>
+
+<p class="Error">
+173: Fortran procedure or function expected</p>
+
+<p class="Error">
+174: Pascal procedure or function expected</p>
+
+<p class="Error">
+175: missing file "input" in program heading</p>
+
+<p class="Error">
+176: missing file "output" in program heading</p>
+
+<p class="Error"> + 177:
+You may only assign to the identifier of a function in the body of that function
+occurs on lines:
+<br /><a class="lines" href="pcom.html#p2120">2120</a></p>
+
+<p class="Error"> + 178:
+Duplicated variant part in record declaration
+<br /><a class="lines" href="pcom.html#p1211">1211</a></p>
+
+<p class="Error"></p>
+
+<p class="Error"> 201:
+error in real constant: digit expected
+<br /><a class="lines" href="pcom.html#p435">435</a>, <a class="lines" href="pcom.html#p448">448</a></p>
+
+<p class="Error"> 202:
+string constant must not exceed source line
+<br /><a class="lines" href="pcom.html#p487">487</a></p>
+
+<p class="Error"> 203:
+integer constant exceeds range
+<br /><a class="lines" href="pcom.html#p459">459</a>, <a class="lines" href="pcom.html#p467">467</a>, <a class="lines" href="pcom.html#p475">475</a></p>
+
+<p class="Error"> 204:
+8 or 9 in octal number</p>
+
+<p class="Error"> + 205:
+zero length string
+<br /><a class="lines" href="pcom.html#p490">490</a></p>
+
+<p class="Error"></p>
+
+<p class="Error"> 250:
+too many nested scopes of identifiers
+<br /><a class="lines" href="pcom.html#p1340">1340</a>, <a class="lines" href="pcom.html#p1758">1758</a>, <a class="lines" href="pcom.html#p3421">3421</a></p>
+
+<p class="Error"> 251:
+too many nested procedures and/or functions
+<br /><a class="lines" href="pcom.html#p1747">1747</a></p>
+
+<p class="Error"> 252:
+too many forward references of procedure entries</p>
+
+<p class="Error"> 253:
+procedure too long</p>
+
+<p class="Error"> 254:
+too many long constants in this procedure
+<br /><a class="lines" href="pcom.html#p1973">1973</a>, <a class="lines" href="pcom.html#p2015">2015</a>, <a class="lines" href="pcom.html#p2877">2877</a></p>
+
+<p class="Error"> 255:
+too many errors on this source line</p>
+
+<p class="Error"> 256:
+too many external references</p>
+
+<p class="Error"> 257:
+too many externals</p>
+
+<p class="Error"> 258:
+too many local files</p>
+
+<p class="Error"> 259:
+expression too complicated</p>
+
+<p class="Error">
+300: division by zero</p>
+
+<p class="Error">
+301: no case provided for this value</p>
+
+<p class="Error">
+302: index expression out of bounds</p>
+
+<p class="Error">
+303: value to be assigned is out of bounds</p>
+
+<p class="Error"> 304:
+element expression out of range
+<br /><a class="lines" href="pcom.html#p2852">2852</a></p>
+
+<p class="Error">
+398: implementation restriction</p>
+
+<p class="Error"> 399:
+variable dimension arrays not implemented
+<br /><a class="lines" href="pcom.html#p404">404</a>, <a class="lines" href="pcom.html#p495">495</a>, <a class="lines" href="pcom.html#p1103">1103</a>, <a class="lines" href="pcom.html#p1183">1183</a>, <a class="lines" href="pcom.html#p1376">1376</a>, <a class="lines" href="pcom.html#p1547">1547</a>, <a class="lines" href="pcom.html#p1570">1570</a>, <a class="lines" href="pcom.html#p2244">2244</a>, <a class="lines" href="pcom.html#p2262">2262</a>, <a class="lines" href="pcom.html#p2288">2288</a>, <a class="lines" href="pcom.html#p2319">2319</a>, <a class="lines" href="pcom.html#p2349">2349</a>, <a class="lines" href="pcom.html#p2372">2372</a>, <a class="lines" href="pcom.html#p2400">2400</a>, <a class="lines" href="pcom.html#p2428">2428</a>, <a class="lines" href="pcom.html#p2610">2610</a>, <a class="lines" href="pcom.html#p2619">2619</a>, <a class="lines" href="pcom.html#p3163">3163</a></p>
+
+<p class="Error"> + 400:
+internal compiler error
+<br /><a class="lines" href="pcom.html#p1987">1987</a>, <a class="lines" href="pcom.html#p2002">2002</a>, <a class="lines" href="pcom.html#p2004">2004</a>, <a class="lines" href="pcom.html#p2021">2021</a>, <a class="lines" href="pcom.html#p2027">2027</a>, <a class="lines" href="pcom.html#p2029">2029</a>, <a class="lines" href="pcom.html#p2196">2196</a></p>
+
+<p class="Error"> + 500:
+internal compiler error
+<br /><a class="lines" href="pcom.html#p1921">1921</a></p>
+
+<p class="Error"> + 501:
+internal compiler error
+<br /><a class="lines" href="pcom.html#p664">664</a></p>
+
+<h1 class="Chapter">
+Appendix 3: Code Generation</h1>
+
+<h2>
+Code Generation Calls</h2>
+
+<p> The
+following is a list of all the calls to the code generator
+indicating what line they occurred on. The instruction-generation
+calls are sorted alphabetically by instruction.</p>
+
+<p class="Listing">
+<strong>Line Call</strong></p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2520">2520</a> gen0(0(*abi*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2522">2522</a> gen0(1(*abr*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2972">2972</a> gen0(2(*adi*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2985">2985</a> gen0(3(*adr*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2946">2946</a> gen0(4(*and*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2071">2071</a> gen2t(45(*chk*),lmin,lmax,fsp)</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2153">2153</a> gen2t(45(*chk*),lmin,lmax,intptr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2211">2211</a> gen2t(45(*chk*),1,maxaddr,nilptr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3132">3132</a> gen2t(45(*chk*),0,maxaddr,nilptr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3270">3270</a> gen2t(45(*chk*),lmin,lmax,intptr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2563">2563</a> gen0(59(*chr*));</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2243">2243</a> gen1(30(*csp*),lkey(*get,put*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2281">2281</a> gen1(30(*csp*),3(*rdi*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2284">2284</a> gen1(30(*csp*),4(*rdr*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2287">2287</a> gen1(30(*csp*),5(*rdc*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2300">2300</a> gen1(30(*csp*),21(*rln*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2355">2355</a> gen1(30(*csp*),6(*wri*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2361">2361</a> gen1(30(*csp*),8(*wrr*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2367">2367</a> gen1(30(*csp*),9(*wrc*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2380">2380</a> gen1(30(*csp*),10(*wrs*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2394">2394</a> gen1(30(*csp*),22(*wln*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2496">2496</a> gen1(30(*csp*),12(*new*));</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2503">2503</a> gen1(30(*csp*),23(*sav*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2511">2511</a> gen1(30(*csp*),13(*rst*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2589">2589</a> gen1(30(*csp*),14(*eln*));</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2687">2687</a> gen1(30(*csp*),pfname)</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2688">2688</a> gencupent(46(*cup*),locpar,pfname);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3538">3538</a> gencupent(46(*cup*),0,entname);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2154">2154</a> gen1t(31(*dec*),lmin,intptr)</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2571">2571</a> gen1t(31(*dec*),1,gattr.typtr)</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3384">3384</a> gen1t(31(*dec*),1,gattr.typtr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3010">3010</a> gen0(5(*dif*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2940">2940</a> gen0(6(*dvi*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2936">2936</a> gen0(7(*dvr*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3474">3474</a> gencupent(32(*ent1*),1,segsize);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3474">3474</a> gencupent(32(*ent2*),2,stacktop);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2589">2589</a> gen0(8(*eof*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3095">3095</a> gen2(47(*equ*),ord(typind),lsize)</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3188">3188</a> genfjp(lcix1);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3304">3304</a> genfjp(laddr)</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3312">3312</a> genfjp(lcix);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3379">3379</a> genujpxjp(33(*fjp*),lcix);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2910">2910</a> gen0(9(*flo*));</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2932">2932</a> gen0(9(*flo*));</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2976">2976</a> gen0(9(*flo*));</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2997">2997</a> gen0(9(*flo*));</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3048">3048</a> gen0(9(*flo*));</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2650">2650</a> gen0(10(*flt*));</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2915">2915</a> gen0(10(*flt*));</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2928">2928</a> gen0(10(*flt*));</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2981">2981</a> gen0(10(*flt*));</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3002">3002</a> gen0(10(*flt*));</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3053">3053</a> gen0(10(*flt*));</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3120">3120</a> gen0(10(*flt*));</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3093">3093</a> gen2(48(*geq*),ord(typind),lsize);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3374">3374</a> gen2(48(*geq*),ord('i'),1);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3092">3092</a> gen2(49(*grt*),ord(typind),lsize);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2026">2026</a> gen1t(34(*inc*),idplmt,nilptr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2156">2156</a> gen1t(34(*inc*),-lmin,intptr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2572">2572</a> gen1t(34(*inc*),1,gattr.typtr)</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3383">3383</a> gen1t(34(*inc*),1,gattr.typtr)</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p1986">1986</a> gen1t(35(*ind*),idplmt,typtr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3041">3041</a> gen0(11(*inn*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2923">2923</a> gen0(12(*int*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3015">3015</a> gen0(13(*ior*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2169">2169</a> gen1(36(*ixa*),lsize)</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2023">2023</a> gen1(37(*lao*),dplmt)</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2019">2019</a> gen1(38(*lca*),cstptrix)</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2024">2024</a> gen2(50(*lda*),level-vlevel,dplmt);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2277">2277</a> gen2(50(*lda*),level-llev,laddr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2299">2299</a> gen2(50(*lda*),level-llev,laddr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2354">2354</a> gen2(50(*lda*),level-llev,laddr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2360">2360</a> gen2(50(*lda*),level-llev,laddr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2366">2366</a> gen2(50(*lda*),level-llev,laddr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2379">2379</a> gen2(50(*lda*),level-llev,laddr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2393">2393</a> gen2(50(*lda*),level-llev,laddr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3488">3488</a> gen2(50(*lda*),0,vaddr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p1965">1965</a> gen2(51(*ldc*),3,cval.ival)</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p1968">1968</a> gen2(51(*ldc*),6,cval.ival)</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p1969">1969</a> gen2(51(*ldc*),1,cval.ival)</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p1971">1971</a> gen2(51(*ldc*),4,0)</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p1978">1978</a> gen2(51(*ldc*),2,cstptrix)</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p1980">1980</a> gen2(51(*ldc*),5,cstptrix)</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2353">2353</a> gen2(51(*ldc*),1,10);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2359">2359</a> gen2(51(*ldc*),1,20);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2365">2365</a> gen2(51(*ldc*),1,1);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2377">2377</a> gen2(51(*ldc*),1,len);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2378">2378</a> gen2(51(*ldc*),1,len);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2495">2495</a> gen2(51(*ldc*),1,lsize);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2881">2881</a> gen2(51(*ldc*),5,cstptrix);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3271">3271</a> gen2(51(*ldc*),1,lmin);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p1984">1984</a> gen1t(39(*ldo*),dplmt,typtr)</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2109">2109</a> gen1t(39(*ldo*),vdspl,nilptr)</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3091">3091</a> gen2(52(*leq*),ord(typind),lsize);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3373">3373</a> gen2(52(*leq*),ord('i'),1)</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3090">3090</a> gen2(53(*les*),ord(typind),lsize);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p1985">1985</a> gen2t(54(*lod*),level-vlevel,dplmt,typtr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2098">2098</a> gen2t(54(*lod*),level-vlev,vaddr,nilptr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2110">2110</a> gen2t(54(*lod*),0,vdspl,nilptr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3370">3370</a> gen2t(54(*lod*),0,lc,intptr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3489">3489</a> gen2t(54(*lod*),0,llc1,nilptr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2943">2943</a> gen0(14(*mod*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3137">3137</a> gen1(40(*mov*),lattr.typtr^.size);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3490">3490</a> gen1(40(*mov*),idtype^.size);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2906">2906</a> gen0(15(*mpi*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2919">2919</a> gen0(16(*mpr*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2601">2601</a> gen1(41(*mst*),level-pflev)</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3538">3538</a> gen1(41(*mst*),0);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3094">3094</a> gen2(55(*neq*),ord(typind),lsize);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2960">2960</a> gen0(17(*ngi*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2962">2962</a> gen0(18(*ngr*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2824">2824</a> gen0(19(*not*));</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2547">2547</a> gen0(20(*odd*));</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2144">2144</a> gen0t(58(*ord*),gattr.typtr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2555">2555</a> gen0t(58(*ord*),gattr.typtr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2858">2858</a> gen0t(58(*ord*),gattr.typtr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3032">3032</a> gen0t(58(*ord*),gattr.typtr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3216">3216</a> gen0t(58(*ord*),lsp);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3363">3363</a> gen0t(58(*ord*),gattr.typtr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3369">3369</a> gen0t(58(*ord*),gattr.typtr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3519">3519</a> gen1(42(*ret*),ord('p'))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3520">3520</a> gen0t(42(*ret*),fprocp^.idtype);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3528">3528</a> gen1(42(*ret*),ord('p'));</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3271">3271</a> gen0(21(*sbi*));</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2993">2993</a> gen0(21(*sbi*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3006">3006</a> gen0(22(*sbr*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2859">2859</a> gen0(23(*sgs*));</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2529">2529</a> gen0(24(*sqi*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2531">2531</a> gen0(25(*sqr*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2000">2000</a> gen1t(43(*sro*),dplmt,typtr)</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2003">2003</a> gen0t(26(*sto*),typtr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3538">3538</a> gen0(29(*stp*));</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2001">2001</a> gen2t(56(*str*),level-vlevel,dplmt,typtr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3365">3365</a> gen2t(56(*str*),0,lc,intptr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3414">3414</a> gen2t(56(*str*),0,lc,nilptr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2539">2539</a> gen0(27(*trc*));</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3277">3277</a> gen0(60(*ujc error*));</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3162">3162</a> genujpxjp(57(*ujp*),labname)</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3192">3192</a> genujpxjp(57(*ujp*),lcix2);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3217">3217</a> genujpxjp(57(*ujp*),lcix);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3254">3254</a> genujpxjp(57(*ujp*),laddr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3280">3280</a> genujpxjp(57(*ujp*),csstart);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3314">3314</a> genujpxjp(57(*ujp*),laddr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3385">3385</a> genujpxjp(57(*ujp*),laddr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2860">2860</a> gen0(28(*uni*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2882">2882</a> gen0(28(*uni*));</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p2988">2988</a> gen0(28(*uni*))</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3272">3272</a> genujpxjp(44(*xjp*),lcix);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3471">3471</a> genlabel(entname);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3219">3219</a> genlabel(laddr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3311">3311</a> genlabel(laddr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3366">3366</a> genlabel(laddr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3293">3293</a> genlabel(laddr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p1401">1401</a> genlabel(lbname);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p1722">1722</a> genlabel(lbname);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3211">3211</a> genlabel(lcix);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3271">3271</a> genlabel(lcix);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3312">3312</a> genlabel(lcix);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3379">3379</a> genlabel(lcix);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3188">3188</a> genlabel(lcix1);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3221">3221</a> genlabel(lcix1);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3192">3192</a> genlabel(lcix2);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3787">3787</a> genlabel(pfname);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3793">3793</a> genlabel(pfname);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3473">3473</a> genlabel(segsize);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3473">3473</a> genlabel(stacktop);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p1930">1930</a> gentypindicator(fsp);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p1941">1941</a> gentypindicator(fsp);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p1952">1952</a> gentypindicator(fsp);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p1917">1917</a> gentypindicator(rangetype);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3473">3473</a> putlabel(entname);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3438">3438</a> putlabel(labname);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3284">3284</a> putlabel(laddr)</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3293">3293</a> putlabel(laddr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3311">3311</a> putlabel(laddr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3366">3366</a> putlabel(laddr);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3314">3314</a> putlabel(lcix)</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3259">3259</a> putlabel(lcix);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3272">3272</a> putlabel(lcix);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3385">3385</a> putlabel(lcix);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3197">3197</a> putlabel(lcix1)</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3193">3193</a> putlabel(lcix1);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3250">3250</a> putlabel(lcix1);</p>
+
+<p class="Listing">
+<a class="lines" href="pcom.html#p3195">3195</a> putlabel(lcix2)</p>
+
+<h2>
+An Example of Code Produced by the Compiler</h2>
+
+<pre>
+     1        9 (*$c+*) 
+     2        9 program example(input, output); 
+     3        9 var a, b: integer; 
+     4       11   
+     5       11 procedure divideby(r: integer); 
+     6        6 var q: integer; 
+     7        7 begin
+     8        3      q:=0; 
+     9        7      while r>=b do 
+    10       11      begin 
+    11       11           r:=r-b; 
+    12       15           q:=q+1 
+    13       16      end; 
+    14       20      writeln('Quotient ', q:4, ' remander ', r:4); 
+    15       40 end; 
+    16       41     
+    17       41 begin 
+    18       41      read(a, b); 
+    19       49      if (a>0) and (b>0) then divideby(a) 
+    20       59 end. 
+</pre>
+<pre class="Pcode">
+l   3
+ ent   1   l   4
+ ent   2   l   5
+ ldci            0
+ stri  0       6
+l   6
+ lodi  0       5
+ ldoi          9
+ geqi
+i   10
+ fjp       l   7
+ lodi  0       5
+ ldoi          9
+ sbi
+ stri  0       5
+ lodi  0       6
+ ldci            1
+ adi
+ stri  0       6
+ ujp       l   6
+l   7
+i   20
+ lca'Quotient        '
+ ldci            9
+ ldci            9
+ lda   1       6
+ csp         wrs
+ lodi  0       6
+ ldci            4
+ lda   1       6
+ csp         wri
+ lca' remander       '
+i   30
+ ldci           10
+ ldci           10
+ lda   1       6
+ csp         wrs
+ lodi  0       5
+ ldci            4
+ lda   1       6
+ csp         wri
+ lda   1       6
+ csp         wln
+i   40
+ retp
+l   4=           7
+l   5=           9
+l   8
+ ent   1   l   9
+ ent   2   l  10
+ lao          10
+ lda   0       5
+ csp         rdi
+ lao           9
+ lda   0       5
+ csp         rdi
+ ldoi         10
+i   50
+ ldci            0
+ grti
+ ldoi          9
+ ldci            0
+ grti
+ and
+ fjp       l  11
+ mst           0
+ ldoi         10
+ cup   1   l   3
+l  11
+i   60
+ retp
+l   9=          11
+l  10=           8
+q
+i    0
+ mst           0
+ cup   0   l   8
+ stp
+q
+
+</pre>
+<p class="ident"><a href="pascalimplementation.html">Pascal Implementation</a> by Steven Pemberton and Martin Daniels</p>
+
+</body>
+</html>
+
