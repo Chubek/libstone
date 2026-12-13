@@ -79,7 +79,11 @@ verify (const Candidate &candidate, BuildQuery build_query,
                                 meter.trace (), Evidence::None,
                                 "caller could not decode raw model");
   const auto replay_status = replay (candidate, *witness);
-  if (replay_status != Verification::Refuted)
+  if (replay_status != Verification::Accepted
+      && replay_status != Verification::Refuted)
+    return make_check<Witness> (replay_status, std::nullopt, meter.trace (),
+                                Evidence::None, "witness replay inconclusive");
+  if (replay_status == Verification::Accepted)
     return make_check<Witness> (
         Verification::Undecided, std::nullopt, meter.trace (), Evidence::None,
         "model witness did not replay as a refutation");

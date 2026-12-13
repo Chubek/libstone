@@ -1,21 +1,57 @@
 # Firestone LibSynth
 
-LibSynth is a set of small, independent C++20 headers for building a synthesis
-tool for a **caller-defined target language**. It supplies bounded orchestration,
-status/evidence envelopes, and optional wire-format helpers. It is not a synthesis
-framework, an expression language, a solver, a source-code emitter, or a
-default-output pipeline.
+LibSynth provides independent C++20 headers for bounded program synthesis
+over a caller-defined language. An optional adapter connects to Headstone SMTLIB2.
 
-There is **no umbrella header** and no `LibSynth.hpp`, uppercase `Common.hpp`, or
-`NaturalSynthesis.hpp`. There is no fixed expression language, no fixed sorts or
-operators, no built-in evaluator, no default source-language renderer, and no
-default target/output language. There is no default C++ emitter and no
-`emit_cpp`, `term_text`, or `synthesize_natural`. There is no default solver,
-logic, transport, deadline, cost, hash, equality, parser, model decoder, or
-proof checker; a caller may inject its own `Clock` rather than rely on a hidden
-global. No header starts a process, emits source code, chooses a default
-solver/logic/clock for an algorithm, or fixes an SMT/SyGuS object-language
-encoding.
+## Generate a NAND expression
+
+Build from the repository root and request XOR.
+
+```sh
+g++ -std=c++20 -Ifirestone/libsynth firestone/libsynth/examples/nand.cpp -o /tmp/libstone-nand
+/tmp/libstone-nand 6
+```
+
+The decimal argument encodes outputs for 00, 01, 10 and 11 starting at the
+least significant bit. The grammar is `B ::= x | y | nand(B, B)`. Equal truth
+tables are interchangeable under NAND. Keeping one expression per table bounds
+the search at two terminals and 256 ordered input pairs.
+
+## Typed synthesis
+
+Call `grammar::synthesize(g, root, accept, cost, budget, hash, equal, max_depth)`.
+The optional final argument bounds derivation depth. Terminals have depth zero.
+Search indexes reachable productions and processes one depth at a time.
+Each tuple is assigned to its first operand from the newest layer, so repeated
+holes and mutually recursive rules need no duplicate tuple visits. Hash and
+equality operate per hole. Equivalent terms must be interchangeable for
+construction and acceptance. The first accepted root has minimum depth under
+these assumptions. Cost limits individual constructions and does not rank them.
+
+Each build uses a step and charges its candidate cost, including duplicate
+outputs. Work covers indexing, scanning rules, tuple bounds and argument copies.
+A pending construction beyond the depth bound or a budget cutoff yields
+`Limit`. A layer with no new values yields `Exhausted` for the supplied
+identity relation. An invalid root or wrong builder output type yields `Error`.
+Builders supply the construction semantics. Use `derives` separately to check
+a term against the splitters.
+
+## Search accounting
+
+- Enumeration charges distinct candidates on insertion. Goal search charges
+  generated steps once on selection. Its initial goal consumes one step only.
+  Both frontiers preserve insertion order among equal priorities.
+- Tree induction charges work per leaf comparison and predicate row. Identical
+  branches may be reused. CEGIS charges batch work and queries each identity once.
+- Inductive validation keeps looking for a definitive refutation after an
+  undecided or unsupported row. A refutation resolves that candidate.
+- Interrupted repair can return the best accepted candidate so far. Inspect
+  the status before using it. Unresolved alternatives prevent a minimum claim.
+- Finite products and version-space joins use iterative prefix traversal.
+  Zero domains yield one empty tuple. An empty domain yields no tuples.
+  A cutoff can leave partial output with status `Limit`.
+
+## Including the headers
 
 Every `firestone/libsynth/*.hpp` file is independently includable and includes
 only `common.hpp` from this directory (plus standard-library headers and, where
@@ -37,14 +73,14 @@ output language is supplied.
 | Header | Namespace (under `synth`) | Library responsibility | Caller obligation |
 | --- | --- | --- | --- |
 | `common.hpp` | root | Statuses (`SearchStatus`, `Verification`, `SmtStatus`, `SynthesisReply`), `Evidence`, explicit `Budget`, `Meter<Clock>`, `Trace`, `Outcome`, `Check`, `CandidateSet`, `Provenance`, raw `SmtResponse`/`SmtBinding`, `Certificate`, status/evidence names and non-lossy combinators. | Interpret payloads; supply identity, clock, costs, and evidence. `Budget` has no default constructor; zero means no work. `Meter::consume(Tick, amount)` is the only accounting primitive, and `Tick::Candidate` uses the caller's cost. |
-| `HoleTypes.hpp` | `grammar` | Tiny typed production registry and `derives` membership check using caller-supplied `TypeOf`, `TypeEqual`, `split`, and `build`. | Define types, productions, child extraction and node construction. `Accepted` means grammar membership under the supplied splitters, nothing more. |
+| `HoleTypes.hpp` | `grammar` | Typed production registry, `synthesize` and `derives` membership check using caller-supplied `TypeOf`, `TypeEqual`, `split`, and `build`. | Define types, productions, child extraction and node construction. `Accepted` means grammar membership under the supplied splitters, nothing more. |
 | `ProofExtraction.hpp` | `proof` | Replay caller-owned derivation steps and wrap a successful replay in a `Certificate`. | Supply `apply`, `serialize`, format/checker/claim, and semantic scope. Replay checks that replay only; it is not semantic equivalence or totality. |
 | `AttributeGrammar.hpp` | `attributes` | Bounded evaluation of inherited/synthesized attributes from caller callbacks. | Own tree shape, child order, inherited/synthesized equations, cycles, joins and attribute meaning. |
 | `BottomUpEnumeration.hpp` | `enumeration` | Cost-ordered bounded frontier search with explicit `cost`, `expand`, `accept`, `hash`, `equal`, and `Budget`; `first` and `collect` use `CandidateSet`. | Define finite seeds, expansions, candidate identity, cost and acceptance. There is no grammar type or evaluator in this header. |
 | `TypeDirectedSynthesis.hpp` | `goal` | Bounded expansion of caller-defined goals and completed `Step` results; deduplicates goals and candidates with explicit policies. | Define `Goal`, `Candidate`, expansion, acceptance, both identity relations, and the cost on each `Step`. The library does not invent a cost. |
 | `DecisionTree.hpp` | `tree` | Bounded recursive induction from caller rows, predicates, leaves, hold/agree/branch callbacks, cost, and identity. | Own predicates, labels, candidate construction and costs. A learned tree is not a semantic proof. |
 | `VersionSpaceAlgebra.hpp` | `vsa` | Materialized finite spaces with insert, set operations, filtering, and bounded `join`. | Supply identity and `build`. A `Limit` result may carry a partial space; document that bound. |
-| `InductiveSynth.hpp` | `induction` | Bounded example validation (`validate`) and finite-candidate search (`find`). `agrees` returns `Verification`; `Undecided` remains `Unknown`, and a `Refuted` row supplies the first witness. | Own examples, candidate semantics and validation scope. Success is bounded validation over supplied rows, not universal correctness. |
+| `InductiveSynth.hpp` | `induction` | Bounded example validation (`validate`) and finite-candidate search (`find`). `agrees` returns `Verification`; A refuted `validate` call returns the candidate as its witness. | Own examples, candidate semantics and validation scope. Success is bounded validation over supplied rows, not universal correctness. |
 | `CEGIS.hpp` | `cegis` | Counterexample-guided loop over an explicit generator/oracle with caller-supplied candidate and counterexample identity. | Generate candidates, classify them in `OracleAnswer`, and provide real witnesses on `Refuted`. Only `Accepted` with a candidate is `Found`. |
 | `RefinementCalc.hpp` | `refine` | Verify one candidate over supplied finite states; construct bounded Cartesian-product rows. | Supply `check`, domains and `make_row`. Empty products are reported honestly; a row cap is `Limit`/`Unknown`, never `Accepted`; validity never extends beyond supplied states. |
 | `ProgramRepair.hpp` | `repair` | Choose the lowest-cost accepted patched candidate from explicit patches without mutating the original. | Define sites/patches as supplied candidates, `apply`, `validate`, cost and identity. All tests and semantics are caller-owned. |
@@ -57,8 +93,7 @@ output language is supplied.
 
 Use `Budget::bounded(steps, candidates, max_cost, work, solver_calls)` or
 `Budget::until(deadline, steps, candidates, max_cost, work, solver_calls)`;
-there is no implicit budget, and zero is a real budget. Inject a `Clock` where
-time matters; `Meter<Clock>::consume(Tick, amount)` records `Limit` when a
+there is no implicit budget, and zero is a real budget. Algorithms use a steady clock. Direct meter users can inject a clock. `Meter<Clock>::consume(Tick, amount)` records `Limit` when a
 cap/deadline is exceeded. `max_cost` is in caller-defined units. Every
 deduplicating algorithm requires explicit hash and equality callables. A
 `Found` result requires an actual candidate plus `Meter::mark_found()` or the
@@ -167,7 +202,6 @@ choices; no header makes them.
 Build the example outside the repository with the individual headers:
 
 ```sh
-cd /mnt/nvme/libstone
 g++ -std=c++20 -Wall -Wextra -Wpedantic -Werror \
   -Ifirestone/libsynth \
   firestone/libsynth/examples/custom_dialect.cpp -o /tmp/libstone-custom-dialect
@@ -178,7 +212,6 @@ To check that every header stands alone, including the optional SMTLIB2
 transport's include path:
 
 ```sh
-cd /mnt/nvme/libstone
 for h in firestone/libsynth/*.hpp; do
   printf '#include "%s"\nint main(){}\n' "$(basename "$h")" \
     > /tmp/libstone-header-probe.cpp
@@ -192,7 +225,6 @@ Focused CMake tests and the generated standalone-header/contract checks use a
 build directory outside the repository:
 
 ```sh
-cd /mnt/nvme/libstone
 cmake -S . -B /tmp/libstone/libsynth-build \
   -DLIBSTONE_BUILD_COMPONENTS=OFF -DLIBSTONE_BUILD_FIRESTONE=ON \
   -DLIBSTONE_BUILD_TESTS=OFF -DLIBSTONE_BUILD_TOOLS=OFF \
@@ -208,11 +240,7 @@ individual headers. The CMake contract check rejects local includes other than
 `NaturalSynthesis.hpp`. There are no external-solver or benchmark CMake options,
 and no external solver is required for the focused tests.
 
-## Verified references
-
-The following accessible, verified sources informed these boundaries. This is a
-short citation list, not an exhaustive literature survey; failed, `403`, and
-timed-out endpoints are deliberately excluded.
+## Further reading
 
 1. **The SyGuS Language Standard Version 2.1** — <https://sygus-org.github.io/assets/pdf/SyGuS-IF_2.1.pdf>
 2. **The SMT-LIB Standard, Version 2.6** — compiled reference: <https://raw.githubusercontent.com/SMT-LIB/SMT-LIB-2/main/smt-lib-reference.pdf>; operational-semantics source: <https://raw.githubusercontent.com/SMT-LIB/SMT-LIB-2/main/Reference/operational-semantics.tex>

@@ -6,7 +6,7 @@
 
 #include "common.hpp"
 
-#include <algorithm>
+#include <map>
 #include <cstddef>
 #include <optional>
 #include <span>
@@ -16,18 +16,6 @@
 namespace libstone::firestone::synth::enumeration
 {
 
-namespace detail
-{
-template <class Candidate, class Cost>
-void
-order (std::vector<Candidate> &frontier, Cost &cost)
-{
-  std::stable_sort (frontier.begin (), frontier.end (),
-                    [&] (const Candidate &a, const Candidate &b)
-                      { return cost (a) < cost (b); });
-}
-} // namespace detail
-
 template <class Candidate, class Cost, class Expand, class Accept, class Hash,
           class Equal>
 Outcome<Candidate>
@@ -36,25 +24,26 @@ first (std::span<const Candidate> seeds, Cost cost, Expand expand,
 {
   auto meter = make_meter (budget);
   CandidateSet<Candidate, Hash, Equal> seen (hash, equal);
-  std::vector<Candidate> frontier;
+  std::multimap<std::size_t, Candidate> frontier;
 
   for (const auto &seed : seeds)
     {
-      if (!meter.consume (Tick::Candidate, cost (seed)))
+      if (!seen.insert (seed))
+        continue;
+      const std::size_t priority = cost (seed);
+      if (!meter.consume (Tick::Candidate, priority))
         return make_empty_outcome<Candidate> (meter, Evidence::None,
                                               "seed candidate budget reached");
-      if (seen.insert (seed))
-        frontier.push_back (seed);
+      frontier.emplace (priority, seed);
     }
-  detail::order (frontier, cost);
 
   while (!frontier.empty ())
     {
       if (!meter.consume (Tick::Step, 1))
         return make_empty_outcome<Candidate> (
             meter, Evidence::None, "enumeration step budget reached");
-      Candidate current = std::move (frontier.front ());
-      frontier.erase (frontier.begin ());
+      auto node = frontier.extract (frontier.begin ());
+      Candidate current = std::move (node.mapped ());
       if (accept (current))
         {
           meter.mark_found ();
@@ -68,13 +57,14 @@ first (std::span<const Candidate> seeds, Cost cost, Expand expand,
             meter, Evidence::None, "enumeration work budget reached");
       for (auto &successor : successors)
         {
-          if (!meter.consume (Tick::Candidate, cost (successor)))
+          if (!seen.insert (successor))
+            continue;
+          const std::size_t priority = cost (successor);
+          if (!meter.consume (Tick::Candidate, priority))
             return make_empty_outcome<Candidate> (meter, Evidence::None,
                                                   "candidate budget reached");
-          if (seen.insert (successor))
-            frontier.push_back (std::move (successor));
+          frontier.emplace (priority, std::move (successor));
         }
-      detail::order (frontier, cost);
     }
   return make_empty_outcome<Candidate> (meter, Evidence::None,
                                         "finite frontier exhausted");
@@ -87,21 +77,22 @@ collect (std::span<const Candidate> seeds, Cost cost, Expand expand,
 {
   auto meter = make_meter (budget);
   CandidateSet<Candidate, Hash, Equal> seen (hash, equal);
-  std::vector<Candidate> frontier;
+  std::multimap<std::size_t, Candidate> frontier;
   std::vector<Candidate> collected;
 
   for (const auto &seed : seeds)
     {
-      if (!meter.consume (Tick::Candidate, cost (seed)))
+      if (!seen.insert (seed))
+        continue;
+      const std::size_t priority = cost (seed);
+      if (!meter.consume (Tick::Candidate, priority))
         return Outcome<std::vector<Candidate>>{
           meter.status (),
           std::optional<std::vector<Candidate>>{ std::move (collected) },
           meter.trace (), Evidence::Bounded, "seed candidate budget reached"
         };
-      if (seen.insert (seed))
-        frontier.push_back (seed);
+      frontier.emplace (priority, seed);
     }
-  detail::order (frontier, cost);
 
   while (!frontier.empty ())
     {
@@ -111,8 +102,8 @@ collect (std::span<const Candidate> seeds, Cost cost, Expand expand,
           std::optional<std::vector<Candidate>>{ std::move (collected) },
           meter.trace (), Evidence::Bounded, "enumeration step budget reached"
         };
-      Candidate current = std::move (frontier.front ());
-      frontier.erase (frontier.begin ());
+      auto node = frontier.extract (frontier.begin ());
+      Candidate current = std::move (node.mapped ());
       collected.push_back (current);
       auto successors = expand (current);
       if (!meter.consume (Tick::Work, successors.size ()))
@@ -123,16 +114,17 @@ collect (std::span<const Candidate> seeds, Cost cost, Expand expand,
         };
       for (auto &successor : successors)
         {
-          if (!meter.consume (Tick::Candidate, cost (successor)))
+          if (!seen.insert (successor))
+            continue;
+          const std::size_t priority = cost (successor);
+          if (!meter.consume (Tick::Candidate, priority))
             return Outcome<std::vector<Candidate>>{
               meter.status (),
               std::optional<std::vector<Candidate>>{ std::move (collected) },
               meter.trace (), Evidence::Bounded, "candidate budget reached"
             };
-          if (seen.insert (successor))
-            frontier.push_back (std::move (successor));
+          frontier.emplace (priority, std::move (successor));
         }
-      detail::order (frontier, cost);
     }
   return Outcome<std::vector<Candidate>>{
     meter.status (),

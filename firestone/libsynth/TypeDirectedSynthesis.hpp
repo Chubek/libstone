@@ -6,7 +6,7 @@
 
 #include "common.hpp"
 
-#include <algorithm>
+#include <map>
 #include <cstddef>
 #include <optional>
 #include <utility>
@@ -34,21 +34,18 @@ solve (Goal initial, Expand expand, Accept accept, Budget budget,
   CandidateSet<Goal, GoalHash, GoalEqual> seen_goals (goal_hash, goal_equal);
   CandidateSet<Candidate, CandidateHash, CandidateEqual> seen_candidates (
       candidate_hash, candidate_equal);
-  std::vector<Step<Goal, Candidate>> frontier;
-  frontier.push_back (
+  std::multimap<std::size_t, Step<Goal, Candidate>> frontier;
+  frontier.emplace (0,
       Step<Goal, Candidate>{ std::move (initial), std::nullopt, 0 });
 
   while (!frontier.empty ())
     {
-      std::stable_sort (frontier.begin (), frontier.end (),
-                        [] (const auto &a, const auto &b)
-                          { return a.cost < b.cost; });
       if (!meter.consume (Tick::Step, 1))
         return make_empty_outcome<Candidate> (meter, Evidence::None,
                                               "goal step budget reached");
-      Step<Goal, Candidate> step = std::move (frontier.front ());
-      frontier.erase (frontier.begin ());
-      if (!meter.consume (Tick::Candidate, step.cost))
+      auto node = frontier.extract (frontier.begin ());
+      auto &step = node.mapped ();
+      if (meter.trace ().steps > 1 && !meter.consume (Tick::Candidate, step.cost))
         return make_empty_outcome<Candidate> (meter, Evidence::None,
                                               "goal cost budget reached");
       if (step.result && seen_candidates.insert (*step.result)
@@ -66,12 +63,7 @@ solve (Goal initial, Expand expand, Accept accept, Budget budget,
         return make_empty_outcome<Candidate> (meter, Evidence::None,
                                               "goal work budget reached");
       for (auto &successor : successors)
-        {
-          if (!meter.consume (Tick::Candidate, successor.cost))
-            return make_empty_outcome<Candidate> (meter, Evidence::None,
-                                                  "goal cost budget reached");
-          frontier.push_back (std::move (successor));
-        }
+        frontier.emplace (successor.cost, std::move (successor));
     }
   return make_empty_outcome<Candidate> (meter, Evidence::None,
                                         "finite goal space exhausted");

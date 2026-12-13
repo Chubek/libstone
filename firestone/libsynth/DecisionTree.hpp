@@ -36,14 +36,22 @@ induce (std::span<const Example> rows, std::span<const Predicate> predicates,
         {
           bool consistent = true;
           for (const auto index : active)
-            consistent = consistent && agrees (leaf, rows[index]);
+            {
+              if (!meter.consume (Tick::Work))
+                return std::nullopt;
+              if (!agrees (leaf, rows[index]))
+                {
+                  consistent = false;
+                  break;
+                }
+            }
           if (!consistent)
             continue;
           Candidate candidate = leaf_candidate (leaf);
           if (!meter.consume (Tick::Candidate, cost (candidate)))
             return std::nullopt;
           // Leaves are structural ingredients and may be reused in different
-          // branches; identity is applied to complete induced trees instead.
+          // branches; equal branches can also be reused.
           return candidate;
         }
       for (std::size_t p = 0; p < predicates.size (); ++p)
@@ -73,8 +81,7 @@ induce (std::span<const Example> rows, std::span<const Predicate> predicates,
           Candidate candidate = branch (predicates[p], *left, *right);
           if (!meter.consume (Tick::Candidate, cost (candidate)))
             return std::nullopt;
-          if (seen.insert (candidate))
-            return candidate;
+          return seen.intern (candidate);
         }
       return std::nullopt;
     };

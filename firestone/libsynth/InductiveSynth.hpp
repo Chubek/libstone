@@ -20,6 +20,7 @@ validate (const Candidate &candidate, std::span<const Example> examples,
 {
   auto meter = make_meter (budget);
   bool undecided = false;
+  bool unsupported = false;
   for (const auto &example : examples)
     {
       if (!meter.consume (Tick::Step, 1))
@@ -40,9 +41,8 @@ validate (const Candidate &candidate, std::span<const Example> examples,
           undecided = true;
           continue;
         case Verification::Unsupported:
-          return make_check<Candidate> (
-              Verification::Unsupported, std::nullopt, meter.trace (),
-              Evidence::None, "observation unsupported");
+          unsupported = true;
+          continue;
         case Verification::Limit:
           return make_check<Candidate> (Verification::Limit, std::nullopt,
                                         meter.trace (), Evidence::None,
@@ -57,6 +57,10 @@ validate (const Candidate &candidate, std::span<const Example> examples,
                                         "validator reported cancellation");
         }
     }
+  if (unsupported)
+    return make_check<Candidate> (Verification::Unsupported, std::nullopt,
+                                  meter.trace (), Evidence::None,
+                                  "observation unsupported");
   if (undecided)
     return make_check<Candidate> (Verification::Undecided, std::nullopt,
                                   meter.trace (), Evidence::None,
@@ -79,7 +83,9 @@ find (std::span<const Candidate> candidates, std::span<const Example> examples,
       if (!meter.consume (Tick::Candidate, 1))
         return make_empty_outcome<Candidate> (meter, Evidence::None,
                                               "candidate budget reached");
-      bool accepted = true;
+      bool refuted = false;
+      bool uncertain = false;
+      bool unhandled = false;
       for (const auto &example : examples)
         {
           if (!meter.consume (Tick::Step, 1))
@@ -88,17 +94,17 @@ find (std::span<const Candidate> candidates, std::span<const Example> examples,
           const auto verdict = agrees (candidate, example);
           if (verdict == Verification::Accepted)
             continue;
-          accepted = false;
           switch (verdict)
             {
             case Verification::Refuted:
+              refuted = true;
               break;
             case Verification::Undecided:
-              undecided = true;
-              break;
+              uncertain = true;
+              continue;
             case Verification::Unsupported:
-              unsupported = true;
-              break;
+              unhandled = true;
+              continue;
             case Verification::Limit:
               meter.mark (SearchStatus::Limit);
               break;
@@ -118,7 +124,11 @@ find (std::span<const Candidate> candidates, std::span<const Example> examples,
                                                   "validator stopped search");
           break;
         }
-      if (accepted)
+      if (refuted)
+        continue;
+      unsupported |= unhandled;
+      undecided |= uncertain;
+      if (!unhandled && !uncertain)
         {
           meter.mark_found ();
           return make_outcome (meter, std::optional<Candidate>{ candidate },

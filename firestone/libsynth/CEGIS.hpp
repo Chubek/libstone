@@ -49,32 +49,36 @@ solve (Generate generate, Oracle oracle, Budget budget, Hash hash, Equal equal,
       bool refined = false;
       for (auto &candidate : candidates)
         {
+          if (seen_candidates.contains (candidate))
+            continue;
           if (!meter.consume (Tick::Candidate, 1))
             {
               stop = true;
               break;
             }
-          if (!seen_candidates.insert (candidate))
-            continue;
+          seen_candidates.insert (candidate);
           if (!meter.consume (Tick::SolverCall, 1))
             {
               stop = true;
               break;
             }
           const auto answer = oracle (candidate);
+          if (!meter.consume (Tick::Work, 0))
+            break;
           switch (answer.status)
             {
             case Verification::Accepted:
               meter.mark_found ();
               return make_outcome (
                   meter, std::optional<Candidate>{ std::move (candidate) },
-                  Evidence::Bounded, "oracle accepted candidate");
+                  Evidence::Bounded, answer.diagnostic.empty ()
+                      ? "oracle accepted candidate" : answer.diagnostic);
             case Verification::Refuted:
               if (!answer.witness)
                 {
                   meter.mark (SearchStatus::Error);
-                  stop = true;
-                  break;
+                  return make_empty_outcome<Candidate> (
+                      meter, Evidence::None, "oracle refuted without witness");
                 }
               if (seen_counterexamples.insert (*answer.witness))
                 {
@@ -102,7 +106,9 @@ solve (Generate generate, Oracle oracle, Budget budget, Hash hash, Equal equal,
               break;
             }
           if (stop)
-            break;
+            return make_empty_outcome<Candidate> (
+                meter, Evidence::None, answer.diagnostic.empty ()
+                    ? "oracle stopped search" : answer.diagnostic);
           if (refined)
             break;
         }
@@ -120,7 +126,7 @@ solve (Generate generate, Oracle oracle, Budget budget, Hash hash, Equal equal,
   return make_empty_outcome<Candidate> (
       meter, Evidence::None,
       meter.status () == SearchStatus::Exhausted
-          ? "finite CEGIS space exhausted"
+          ? "generator batch exhausted without refinement"
           : "CEGIS stopped without an accepted candidate");
 }
 

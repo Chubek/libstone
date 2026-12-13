@@ -119,6 +119,129 @@ public:
   }
 };
 
+// Build terms in layers. Each tuple belongs to the first operand from
+// the newest layer. This partitions repeated operands without duplicates.
+template <class Candidate, class Type, class TypeOf, class TypeEqual,
+          class Accept, class Cost, class Hash, class Equal>
+Outcome<Candidate>
+synthesize (const Grammar<Candidate, Type, TypeOf, TypeEqual> &grammar,
+            HoleId root, Accept accept, Cost cost, Budget budget,
+            Hash hash, Equal equal,
+            std::optional<std::size_t> max_depth = std::nullopt)
+{
+  auto meter = make_meter (budget);
+  const auto count = grammar.hole_count ();
+  auto fail = [&] (SearchStatus status, const char *why)
+    {
+      meter.mark (status);
+      return make_empty_outcome<Candidate> (meter, Evidence::None, why);
+    };
+  auto limited = [&] ()
+    { return fail (SearchStatus::Limit, "grammar search budget reached"); };
+  if (root >= count)
+    return fail (SearchStatus::Error, "invalid root hole");
+
+  std::vector<HoleId> reachable{root};
+  std::vector<bool> visited (count);
+  visited[root] = true;
+  for (std::size_t i = 0; i < reachable.size (); ++i)
+    for (const auto &rule : grammar.productions (reachable[i]))
+      {
+        if (!meter.consume (Tick::Work)
+            || !meter.consume (Tick::Work, rule.operands.size ()))
+          return limited ();
+        for (auto child : rule.operands)
+          if (!visited[child])
+            {
+              visited[child] = true;
+              reachable.push_back (child);
+            }
+      }
+
+  std::vector<CandidateSet<Candidate, Hash, Equal>> seen;
+  for (HoleId h = 0; h < count; ++h)
+    seen.emplace_back (hash, equal);
+  std::vector<std::vector<Candidate>> values (count);
+  std::vector<std::size_t> old (count), available (count);
+  for (std::size_t depth = 0; ; ++depth)
+    {
+      bool changed = false;
+      for (auto h : reachable)
+        for (const auto &rule : grammar.productions (h))
+          {
+            if (!meter.consume (Tick::Work))
+              return limited ();
+            const auto &ids = rule.operands;
+            if (ids.empty () != (depth == 0))
+              continue;
+            const auto n = ids.size ();
+            for (std::size_t pivot = 0; pivot < (n ? n : 1); ++pivot)
+              {
+                if (!meter.consume (Tick::Work, n))
+                  return limited ();
+                std::vector<std::size_t> lo (n), hi (n);
+                bool empty = false;
+                for (std::size_t k = 0; k < n; ++k)
+                  {
+                    const auto id = ids[k];
+                    lo[k] = k == pivot ? old[id] : 0;
+                    hi[k] = k < pivot ? old[id] : available[id];
+                    empty |= lo[k] == hi[k];
+                  }
+                if (empty)
+                  continue;
+                if (max_depth && depth > *max_depth)
+                  return fail (SearchStatus::Limit, "grammar depth reached");
+                auto index = lo;
+                std::vector<Candidate> args;
+                args.reserve (n);
+                for (;;)
+                  {
+                    if (meter.trace ().candidates >= budget.max_candidates
+                        || !meter.consume (Tick::Step)
+                        || !meter.consume (Tick::Work, n))
+                      return limited ();
+                    args.clear ();
+                    for (std::size_t k = 0; k < n; ++k)
+                      args.push_back (values[ids[k]][index[k]]);
+                    auto term = rule.build (args);
+                    if (!meter.consume (Tick::Candidate, cost (term)))
+                      return limited ();
+                    if (!grammar.matches_type (term, h))
+                      return fail (SearchStatus::Error, "wrong production type");
+                    if (seen[h].insert (term))
+                      {
+                        const bool found = h == root && accept (term);
+                        if (!meter.consume (Tick::Work, 0))
+                          return limited ();
+                        if (found)
+                          return make_outcome (meter, std::optional<Candidate>{
+                              std::move (term) }, Evidence::Bounded,
+                              "accepted grammar construction");
+                        values[h].push_back (std::move (term));
+                        changed = true;
+                      }
+                    std::size_t k = 0;
+                    while (k < n && ++index[k] == hi[k])
+                      {
+                        index[k] = lo[k];
+                        ++k;
+                      }
+                    if (k == n)
+                      break;
+                  }
+              }
+          }
+      if (!changed)
+        return fail (SearchStatus::Exhausted, "reachable grammar fixed point");
+      for (auto h : reachable)
+        {
+          old[h] = available[h];
+          available[h] = values[h].size ();
+        }
+    }
+}
+
 namespace detail
 {
 template <class Candidate, class Type, class TypeOf, class TypeEqual>

@@ -79,10 +79,15 @@ first (const Candidate &original, std::span<const Patch> patches, Apply apply,
 
   if (best)
     {
+      if (meter.status () != SearchStatus::Exhausted)
+        return make_outcome (meter, std::move (best), Evidence::Bounded,
+                             "interrupted, best accepted patch so far");
       meter.mark_found ();
       return make_outcome (meter,
                            std::optional<Candidate>{ std::move (*best) },
-                           Evidence::Bounded, "lowest-cost accepted patch");
+                           Evidence::Bounded, undecided || unsupported
+                               ? "accepted patch with unresolved alternatives"
+                               : "lowest-cost accepted patch");
     }
   if (meter.status () == SearchStatus::Exhausted)
     {

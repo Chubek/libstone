@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cstddef>
 #include <optional>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -99,7 +100,7 @@ using ClockPoint = std::chrono::steady_clock::time_point;
 
 // Budgets are always explicit. Zero is a real budget (no work), not a request
 // for an implicit library default. max_cost is measured in caller-defined
-// units; LibSynth never decides what a candidate costs.
+// units; some algorithms charge unit cost.
 struct Budget
 {
   std::size_t max_steps;
@@ -261,6 +262,49 @@ make_meter (Budget budget)
   return Meter<SteadyClock> (budget, SteadyClock{});
 }
 
+namespace detail
+{
+// Iterative prefix traversal preserves the step counts of a recursive
+// traversal, including one visit for the empty tuple of zero domains.
+template <class Value, class Clock, class Domain, class Emit>
+bool
+product (Meter<Clock> &meter, std::size_t arity, Domain domain, Emit emit)
+{
+  std::vector<std::size_t> next;
+  std::vector<Value> chosen;
+  for (;;)
+    {
+      if (!meter.consume (Tick::Step))
+        return false;
+      if (chosen.size () == arity)
+        {
+          if (!meter.consume (Tick::Work)
+              || !emit (std::span<const Value> (chosen)))
+            return false;
+          if (!chosen.empty ())
+            chosen.pop_back ();
+        }
+      else
+        next.push_back (0);
+
+      while (!next.empty ())
+        {
+          const auto &items = domain (next.size () - 1);
+          if (next.back () < items.size ())
+            {
+              chosen.push_back (items[next.back ()++]);
+              break;
+            }
+          next.pop_back ();
+          if (!chosen.empty ())
+            chosen.pop_back ();
+        }
+      if (next.empty ())
+        return true;
+    }
+}
+} // namespace detail
+
 template <class T> struct Outcome
 {
   SearchStatus status = SearchStatus::Unknown;
@@ -389,6 +433,11 @@ public:
   insert (const T &value)
   {
     return values_.insert (value).second;
+  }
+  const T &
+  intern (const T &value)
+  {
+    return *values_.insert (value).first;
   }
   bool
   contains (const T &value) const

@@ -78,36 +78,16 @@ cartesian (std::span<const std::vector<Value>> domains, MakeRow make_row,
 {
   auto meter = make_meter (budget);
   std::vector<Row> rows;
-  std::vector<Value> chosen;
-
-  auto product = [&] (auto &&self, std::size_t index) -> bool
-    {
-      if (!meter.consume (Tick::Step, 1))
-        return false;
-      if (index == domains.size ())
-        {
-          if (!meter.consume (Tick::Work, 1))
-            return false;
-          if (!meter.consume (Tick::Candidate, 1))
-            return false;
-          rows.push_back (make_row (
-              std::span<const Value> (chosen.data (), chosen.size ())));
-          return true;
-        }
-      if (domains[index].empty ())
+  const bool complete = detail::product<Value> (
+      meter, domains.size (),
+      [&] (std::size_t i) -> const auto & { return domains[i]; },
+      [&] (std::span<const Value> args)
+      {
+        if (!meter.consume (Tick::Candidate))
+          return false;
+        rows.push_back (make_row (args));
         return true;
-      for (const auto &value : domains[index])
-        {
-          chosen.push_back (value);
-          const bool ok = self (self, index + 1);
-          chosen.pop_back ();
-          if (!ok)
-            return false;
-        }
-      return true;
-    };
-
-  const bool complete = product (product, 0);
+      });
   return Outcome<std::vector<Row>>{
     meter.status (), std::optional<std::vector<Row>>{ std::move (rows) },
     meter.trace (), Evidence::Bounded,

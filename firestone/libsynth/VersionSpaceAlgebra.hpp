@@ -101,40 +101,20 @@ join (std::span<const Space<Candidate, Hash, Equal>> operands, Build build,
 {
   auto meter = make_meter (budget);
   Space<Candidate, Hash, Equal> result (hash, equal);
-  std::vector<Candidate> chosen;
-
-  auto product = [&] (auto &&self, std::size_t index) -> bool
-    {
-      if (!meter.consume (Tick::Step, 1))
-        return false;
-      if (index == operands.size ())
-        {
-          if (!meter.consume (Tick::Work, 1))
-            return false;
-          auto candidate = build (
-              std::span<const Candidate> (chosen.data (), chosen.size ()));
-          if (candidate)
-            {
-              if (!meter.consume (Tick::Candidate, 1))
-                return false;
-              result.insert (*candidate);
-            }
-          return true;
-        }
-      if (operands[index].size () == 0)
+  const bool complete = detail::product<Candidate> (
+      meter, operands.size (),
+      [&] (std::size_t i) -> const auto & { return operands[i].elements (); },
+      [&] (std::span<const Candidate> args)
+      {
+        auto candidate = build (args);
+        if (candidate)
+          {
+            if (!meter.consume (Tick::Candidate))
+              return false;
+            result.insert (*candidate);
+          }
         return true;
-      for (const auto &element : operands[index].elements ())
-        {
-          chosen.push_back (element);
-          const bool ok = self (self, index + 1);
-          chosen.pop_back ();
-          if (!ok)
-            return false;
-        }
-      return true;
-    };
-
-  const bool complete = product (product, 0);
+      });
   return Outcome<Space<Candidate, Hash, Equal>>{
     meter.status (),
     std::optional<Space<Candidate, Hash, Equal>>{ std::move (result) },
