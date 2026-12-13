@@ -83,14 +83,14 @@ escape is accepted. Integer division truncates toward zero and division by zero
 throws RangeError. Pattern matching supports one constructor level per expression.
 Lower nested patterns to nested matches.
 
-Direct self-calls in tail position become loop iterations. Tail positions include
-the bodies of lexical bindings, selected conditional and match arms, and the
-right operand of a short-circuit operator. A chain of applications can restart
-a curried recursive function if all its leading parameters are represented by
-consecutive lambdas and the application is saturated. The generated function
-remains curried; a partial application still returns a closure. Each new
-iteration evaluates its arguments once, in order, and introduces fresh lexical
-bindings so previously captured values remain intact. Calls through aliases,
-mutual recursion and non-tail calls continue to use the JS stack. Curried forms
-with computation between parameter bindings also retain ordinary calls, since
-those computations may trap or affect evaluation of later arguments.
+Direct self-calls in tail position can become loop iterations. Tail positions
+include the bodies of lexical bindings, selected conditional and match arms,
+and the right operand of a short-circuit operator. A chain of consecutive
+lambdas restarts directly. Other curried self calls can continue with a
+registered step from a lexical lambda, even when a higher-order function
+passes that closure through. The real curried prefix still executes before
+the final argument, so its effects and exceptions keep their order. A partial
+application still returns a closure, and previous captures remain intact.
+Calls with an unrecognized self binding, mutual recursion, non-tail calls,
+and calls through unregistered continuations (such as fresh foreign wrappers
+around a lexical lambda) can still use the JS stack.

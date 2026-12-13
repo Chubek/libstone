@@ -104,6 +104,75 @@ class Functional(unittest.TestCase):
                     throw Error("the loop changed a captured binding");
             '''], cwd=root, check=True)
 
+    @unittest.skipUnless(shutil.which('node'), 'requires Node')
+    def test_curried_tail_calls_with_prefix_effects(self):
+        count = ['var', 'count']
+        acc = ['var', 'acc']
+
+        def integer(n):
+            return ['int', str(n)]
+
+        def at(n):
+            return ['binary', '===', count, integer(n)]
+
+        next_count = ['if', at(100001), integer(-1),
+                      ['if', at(100002), integer(-2), ['binary', '-', count, integer(1)]]]
+        again = ['let*', [
+            ['partial', ['apply', ['var', 'again'], next_count]],
+            ['last', ['apply', ['var', 'later'], acc]],
+        ], ['apply', ['var', 'partial'], ['var', 'last']]]
+        body = ['if', at(0), acc, again]
+        fn = ['int', 'int']
+        self.unit['imports'] = [
+            [name, './host.mjs', name, fn]
+            for name in ('prefix', 'later', 'fallback')
+        ]
+        self.unit['imports'].append(['choose', './host.mjs', 'choose', ['bool', [fn, [fn, fn]]]])
+        choose = ['apply', ['apply', ['apply', ['var', 'choose'], at(-2)], ['var', 'fallback']],
+                  ['lambda', 'acc', 'int', body]]
+        self.unit['bindings'] = [['run', ['rec', 'again', fn, 'count', 'int',
+            ['let', 'checked', ['apply', ['var', 'prefix'], count], choose]]]]
+        self.unit['exports'] = ['run']
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            (root / 'out.mjs').write_text(sdk.adapt(self.unit, self.target))
+            (root / 'host.mjs').write_text('''
+                export const log = [];
+                export const choose = test => yes => no => test ? yes : no;
+                export const prefix = n => {
+                    if (n <= 1n) log.push(`prefix ${n}`);
+                    if (n === -1n) throw RangeError("prefix trap");
+                    return n;
+                };
+                export const later = n => {
+                    if (n === 7n) log.push("last argument");
+                    return n + 1n;
+                };
+                export function fallback(n) {
+                    if (this !== undefined) throw Error("changed call receiver");
+                    return n * 2n;
+                }
+            ''')
+            subprocess.run(['node', '--input-type=module', '-e', '''
+                import assert from "node:assert/strict";
+                import {run} from "./out.mjs";
+                import {log} from "./host.mjs";
+                assert.equal(run(100000n)(0n), 100000n);
+                log.length = 0;
+                const partial = run(1n);
+                assert.deepEqual(log, ["prefix 1"]);
+                assert.equal(partial(7n), 8n);
+                assert.deepEqual(log, ["prefix 1", "prefix 0", "last argument"]);
+                log.length = 0;
+                assert.throws(() => run(100001n)(7n), /prefix trap/);
+                assert.deepEqual(log, ["prefix -1"]);
+                log.length = 0;
+                assert.equal(run(-2n)(7n), 14n);
+                log.length = 0;
+                assert.equal(run(100002n)(7n), 16n);
+                assert.deepEqual(log, ["prefix -2", "last argument"]);
+            '''], cwd=root, check=True, timeout=30)
+
     def test_coalesced_imports(self):
         self.unit['imports'] = [['one', 'first', 'x', 'int'], ['two', 'second', 'y', 'int'],
                                 ['three', 'first', 'x', 'int']]
