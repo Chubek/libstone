@@ -1,0 +1,5 @@
+let identity x = x;;
+let rec down (Some n) =
+  identity (fun acc ->
+    if n = 0 then acc else down (Some (n - 1)) (acc + 1));;
+let answer = down (Some 100_000) 0;;

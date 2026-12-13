@@ -6,14 +6,18 @@
   (import "Markup.am8")
   (import "Css.am8")
   (import "XPath.am8")
+  (import "EventCatalog.am8")
   (export JyType JYT_VAR JYT_UNIT JYT_BOOL JYT_INT JYT_FLOAT JYT_CHAR
     JYT_STRING JYT_BYTES JYT_ARROW JYT_DATA JyDataKind JYD_TUPLE JYD_RECORD
     JYD_LIST JYD_ARRAY JYD_REF JYD_VARIANT JYD_NODE JYD_ELEMENT JYD_FRAGMENT
     JYD_TEMPLATE JYD_DOM JYD_HANDLE JYD_HTML_TAG JYD_SELECTOR JYD_XPATH JYD_ATTRIBUTE
+    JYD_EVENT JYD_LISTENER JYD_PROMISE JYD_ABSTRACT
     jy_infer jy_type_of jy_binding_of jy_type_root jy_type_tag jy_type_left
     jy_type_right jy_quantifies jy_polymorphic jy_data_kind jy_data_id
     jy_data_size jy_data_at jy_data_field jy_data_open jy_ctor_of
-    jy_ctor_has_payload jy_ctor_name)
+    jy_ctor_has_payload jy_ctor_name jy_ctor_runtime jy_project_constructor jy_browser_binding
+    jy_abstract_representation jy_abstract_parameter
+    jy_track_signature_annotation jy_signature_uses_var)
 
   ; Zero represents a missing type. Name resolution uses positive source node
   ; IDs and negative builtin IDs; zero means that the node is not a resolved use.
@@ -21,7 +25,7 @@
     JYT_STRING JYT_BYTES JYT_ARROW JYT_DATA))
   (enum JyDataKind ((JYD_TUPLE 1) JYD_RECORD JYD_LIST JYD_ARRAY JYD_REF JYD_VARIANT
     JYD_NODE JYD_ELEMENT JYD_FRAGMENT JYD_TEMPLATE JYD_DOM JYD_HANDLE JYD_HTML_TAG
-    JYD_SELECTOR JYD_XPATH JYD_ATTRIBUTE))
+    JYD_SELECTOR JYD_XPATH JYD_ATTRIBUTE JYD_EVENT JYD_LISTENER JYD_PROMISE JYD_ABSTRACT))
   (enum JyBuiltin ((JYB_FLOAT_OF_INT -1) (JYB_INT_OF_FLOAT -2) (JYB_FLOAT_ADD -3)
     (JYB_FLOAT_SUB -4) (JYB_FLOAT_MUL -5) (JYB_FLOAT_DIV -6)
     (JYB_REF -7) (JYB_LIST_MAP -8) (JYB_LIST_FOLD_LEFT -9) (JYB_LIST_LENGTH -10)
@@ -33,17 +37,27 @@
     (JYB_DOM_DOCUMENT -26) (JYB_DOM_INSTANTIATE -27) (JYB_DOM_MOUNT -28)
     (JYB_DOM_REPLACE -29) (JYB_DOM_REMOVE -30) (JYB_DOM_SELECT -31)
     (JYB_DOM_SELECT_ALL -32) (JYB_DOM_EVALUATE -33) (JYB_ATTR_NAME -34)
-    (JYB_ATTR_LOCAL_NAME -35) (JYB_ATTR_NAMESPACE_URI -36) (JYB_ATTR_VALUE -37)))
+    (JYB_ATTR_LOCAL_NAME -35) (JYB_ATTR_NAMESPACE_URI -36) (JYB_ATTR_VALUE -37)
+    (JYB_STRING_EQUAL -38)
+    (JYB_NODE_TEXT -39) (JYB_DOM_DISPOSE -40) (JYB_EVENT_PREVENT_DEFAULT -41)
+    (JYB_EVENT_KEY -42) (JYB_EVENT_INPUT_VALUE -43) (JYB_EVENT_REMOVE -44)
+    (JYB_INPUT_VALUE -45) (JYB_INPUT_SET_VALUE -46) (JYB_BUTTON_DISABLED -47)
+    (JYB_BUTTON_SET_DISABLED -48) (JYB_FORM_RESET -49) (JYB_FORM_REQUEST_SUBMIT -50)
+    (JYB_CANVAS_WIDTH -51) (JYB_CANVAS_HEIGHT -52) (JYB_CANVAS_FILL_RECT -53)
+    (JYB_PROMISE_RESOLVE -54) (JYB_PROMISE_REJECT -55) (JYB_PROMISE_THEN -56)
+    (JYB_PROMISE_CATCH -57) (JYB_PROMISE_OBSERVE -58) (JYB_EVENT_BASE -58)))
   (enum JyTypeField (JYI_TAG JYI_LINK JYI_LEFT JYI_RIGHT JYI_LEVEL
     JYI_VISITED JYI_COPY JYI_COPY_LEVEL JYI_DATA_ID JYI_PARTS JYI_SIZE JYI_OPEN
     JYI_TAG_ONLY JYI_TYPE_WIDTH))
+  (enum JyTagConstraint ((JYI_ANY_TAG 1) (JYI_EVENT_TAG 2)))
   ; An open record carries required fields and a level for the rest of the
   ; row. A scheme can quantify its row independently of field types.
   ; List cells hold a declaration node or quantified type variable. Annotation
   ; cells extend that layout with a type ID.
   (enum JyCellField (JYI_ITEM JYI_NEXT JYI_ANNOTATION_TYPE))
   (enum JyMetaField (JYI_TYPE JYI_BINDING JYI_SCHEME JYI_CTOR JYI_CTOR_PAYLOAD
-    JYI_ALIAS_ACTIVE (JYI_PRELUDE 19)))
+    JYI_ALIAS_ACTIVE (JYI_PRELUDE 19) (JYI_SIGNATURE_VARS 27)
+    JYI_CTOR_SOURCE JYI_CTOR_RUNTIME))
   (var int jyi_types 0)
   (var int jyi_ctors 0)
   (var int jyi_checks 0)
@@ -195,6 +209,12 @@
   (fn int jy_quantifies ((int bindingNameNode) (int canonicalTypeVar))
     (return (call jyi_member (call jy_meta bindingNameNode JYI_SCHEME) canonicalTypeVar)))
 
+  (fn int jy_track_signature_annotation ((int type))
+    (return (call jy_set_meta type JYI_SIGNATURE_VARS -1)))
+
+  (fn int jy_signature_uses_var ((int signature) (int var))
+    (return (call jyi_member (call jy_meta signature JYI_SIGNATURE_VARS) (call jy_type_of var))))
+
   (fn int jy_polymorphic ((int bindingNameNode))
     (return (!= (call jy_meta bindingNameNode JYI_SCHEME) 0)))
 
@@ -285,15 +305,20 @@
       (put left JYI_LINK right)
       (return 1)))
 
-  (fn int jyi_require_html_tag ((int type) (int node))
+  (fn int jyi_require_tag ((int type) (int node) (int constraint))
     (block
       (set type (call jy_type_root type))
       (if (== (get type JYI_TAG) JYT_VAR)
         (block
-          (put type JYI_TAG_ONLY 1)
+          (put type JYI_TAG_ONLY (| (get type JYI_TAG_ONLY) constraint))
           (return 1)))
-      (if (== (call jy_data_kind type) JYD_HTML_TAG) (return 1))
-      (fail node "expected an HTML tag type, such as tag_div")))
+      (let int tagged (== (call jy_data_kind type) JYD_HTML_TAG))
+      (if (& constraint JYI_EVENT_TAG)
+        (block
+          (if (! (&& tagged (call jy_event_id (call jy_text (call jy_data_id type)))))
+            (fail node "expected an event tag type, such as tag_click")))
+        (if (! tagged) (fail node "expected an HTML tag type, such as tag_div")))
+      (return 1)))
 
   (fn int jyi_unify ((int left) (int right) (int node) ((ptr (const char)) message))
     (block
@@ -311,7 +336,8 @@
               (let int other left)
                (set left right)
                (set right other)))
-           (if (get left JYI_TAG_ONLY) (need (call jyi_require_html_tag right node)))
+           (let int constraint (get left JYI_TAG_ONLY))
+           (if constraint (need (call jyi_require_tag right node constraint)))
            (if (! (call jyi_restrict right left (get left JYI_LEVEL) (allocate 1)))
             (fail node "infinite type (occurs check)"))
            (put left JYI_LINK right)
@@ -447,6 +473,7 @@
       (if (spells text "string_get") (return JYB_STRING_GET))
       (if (spells text "string_concat") (return JYB_STRING_CONCAT))
       (if (spells text "string_slice") (return JYB_STRING_SLICE))
+      (if (spells text "string_equal") (return JYB_STRING_EQUAL))
       (if (spells text "#node_of_element") (return JYB_NODE_OF_ELEMENT))
       (if (spells text "#node_of_fragment") (return JYB_NODE_OF_FRAGMENT))
       (if (spells text "#node_template") (return JYB_NODE_TEMPLATE))
@@ -465,6 +492,34 @@
       (if (spells text "#attribute_local_name") (return JYB_ATTR_LOCAL_NAME))
       (if (spells text "#attribute_namespace_uri") (return JYB_ATTR_NAMESPACE_URI))
       (if (spells text "#attribute_value") (return JYB_ATTR_VALUE))
+      (if (spells text "#dom_text") (return JYB_NODE_TEXT))
+      (if (spells text "#dom_dispose") (return JYB_DOM_DISPOSE))
+      (if (spells text "#event_prevent_default") (return JYB_EVENT_PREVENT_DEFAULT))
+      (if (spells text "#event_key") (return JYB_EVENT_KEY))
+      (if (spells text "#event_input_value") (return JYB_EVENT_INPUT_VALUE))
+      (if (spells text "#event_remove") (return JYB_EVENT_REMOVE))
+      (if (spells text "#input_value") (return JYB_INPUT_VALUE))
+      (if (spells text "#input_set_value") (return JYB_INPUT_SET_VALUE))
+      (if (spells text "#button_disabled") (return JYB_BUTTON_DISABLED))
+      (if (spells text "#button_set_disabled") (return JYB_BUTTON_SET_DISABLED))
+      (if (spells text "#form_reset") (return JYB_FORM_RESET))
+      (if (spells text "#form_request_submit") (return JYB_FORM_REQUEST_SUBMIT))
+      (if (spells text "#canvas_width") (return JYB_CANVAS_WIDTH))
+      (if (spells text "#canvas_height") (return JYB_CANVAS_HEIGHT))
+      (if (spells text "#canvas_fill_rect") (return JYB_CANVAS_FILL_RECT))
+      (if (spells text "#promise_resolve") (return JYB_PROMISE_RESOLVE))
+      (if (spells text "#promise_reject") (return JYB_PROMISE_REJECT))
+      (if (spells text "#promise_then") (return JYB_PROMISE_THEN))
+      (if (spells text "#promise_catch") (return JYB_PROMISE_CATCH))
+      (if (spells text "#promise_observe") (return JYB_PROMISE_OBSERVE))
+      (if (== (index text 0) 35)
+        (block
+          (let int event 1)
+          (while (<= event (call jy_event_count))
+            (block
+              (if (call jy_same (+ text 1) (call jy_event_runtime event))
+                (return (- JYB_EVENT_BASE event)))
+              (set event (+ event 1))))))
       (return 0)))
 
   (fn int jyi_option_of ((int payload))
@@ -472,6 +527,9 @@
       (let int type (call jyi_data JYD_VARIANT -1 1 0 0))
       (expr (call jyi_set_part type 0 0 payload))
       (return type)))
+
+  (fn int jy_browser_binding ((int builtin))
+    (return (<= builtin JYB_NODE_TEXT)))
 
   (fn int jyi_query_builtin ((int builtin) (int level))
     (block
@@ -486,7 +544,7 @@
           (let int result (fresh level))
           (return (arrow dom (arrow (call jyi_container JYD_XPATH result) result)))))
       (let int tag (fresh level))
-      (put tag JYI_TAG_ONLY 1)
+      (put tag JYI_TAG_ONLY JYI_ANY_TAG)
       (let int handle (call jyi_container JYD_HANDLE tag))
       (let int result 0)
       (if (== builtin JYB_DOM_SELECT)
@@ -500,7 +558,7 @@
       (let int dom (call jyi_data JYD_DOM 0 0 0 0))
       (let int templateType (call jyi_data JYD_TEMPLATE 0 0 0 0))
       (let int tag (fresh level))
-      (put tag JYI_TAG_ONLY 1)
+      (put tag JYI_TAG_ONLY JYI_ANY_TAG)
       (let int element (call jyi_container JYD_ELEMENT tag))
       (let int handle (call jyi_container JYD_HANDLE tag))
       (if (== builtin JYB_NODE_OF_ELEMENT) (return (arrow element node)))
@@ -514,8 +572,11 @@
       (if (== builtin JYB_DOM_REMOVE) (return (arrow dom (base JYT_UNIT))))
       (return (arrow dom (arrow dom (base JYT_UNIT))))))
 
-  (fn int jyi_builtin_type ((int builtin) (int level))
+  (fn int jyi_builtin_type ((int builtin) (int level) (int node))
     (block
+      (if (== builtin JYB_STRING_EQUAL)
+        (return (arrow (base JYT_STRING) (arrow (base JYT_STRING) (base JYT_BOOL)))))
+      (if (call jy_browser_binding builtin) (return (call jyi_browser_builtin builtin level node)))
       (if (<= builtin JYB_DOM_SELECT) (return (call jyi_query_builtin builtin level)))
       (if (<= builtin JYB_NODE_OF_ELEMENT) (return (call jyi_markup_builtin builtin level)))
       (let int integer (base JYT_INT))
@@ -558,7 +619,7 @@
       (if (! decl)
         (return (call jy_error (call jy_node_start node) (call jy_join "unbound name " text))))
       (expr (call jy_set_meta node JYI_BINDING decl))
-      (if (< decl 0) (return (call jyi_builtin_type decl level)))
+      (if (< decl 0) (return (call jyi_builtin_type decl level node)))
       (let int type (call jy_type_of decl))
       (let int vars (call jy_meta decl JYI_SCHEME))
       (if vars (return (call jyi_instantiate type level vars)))
@@ -616,6 +677,9 @@
       (if (spells text "Selector") (return JYD_SELECTOR))
       (if (spells text "XPath") (return JYD_XPATH))
       (if (spells text "Attribute") (return JYD_ATTRIBUTE))
+      (if (spells text "Event") (return JYD_EVENT))
+      (if (spells text "Listener") (return JYD_LISTENER))
+      (if (spells text "Promise") (return JYD_PROMISE))
       (return 0)))
 
   (fn int jyi_is_html_tag (((ptr (const char)) text))
@@ -631,16 +695,80 @@
           (set jyi_html_tags (call jyi_cons name jyi_html_tags))))
       (return (call jyi_data JYD_HTML_TAG name 0 0 0))))
 
+  (fn int jyi_event_type ((int node) ((ptr (const char)) name))
+    (return (call jyi_container JYD_EVENT (call jyi_html_tag node name))))
+
+  (syntax (browser-handle $tag)
+    (call jyi_container JYD_HANDLE (call jyi_html_tag node $tag)))
+
+  (fn int jyi_promise_builtin ((int builtin) (int level))
+    (block
+      (let int item (fresh level))
+      (let int promise (call jyi_container JYD_PROMISE item))
+      (let int text (base JYT_STRING))
+      (let int unit_type (base JYT_UNIT))
+      (if (== builtin JYB_PROMISE_RESOLVE) (return (arrow item promise)))
+      (if (== builtin JYB_PROMISE_REJECT) (return (arrow text promise)))
+      (if (== builtin JYB_PROMISE_THEN)
+        (block
+          (let int result (fresh level))
+          (return (arrow (arrow item result) (arrow promise (call jyi_container JYD_PROMISE result))))))
+      (if (== builtin JYB_PROMISE_CATCH)
+        (return (arrow (arrow text item) (arrow promise promise))))
+      (return (arrow (arrow item unit_type) (arrow (arrow text unit_type) (arrow promise unit_type))))))
+
+  (fn int jyi_browser_builtin ((int builtin) (int level) (int node))
+    (block
+      (let int unit_type (base JYT_UNIT))
+      (let int text (base JYT_STRING))
+      (let int dom (call jyi_data JYD_DOM 0 0 0 0))
+      (let int listener (call jyi_data JYD_LISTENER 0 0 0 0))
+      (if (< builtin JYB_EVENT_BASE)
+        (block
+          (let int event (call jyi_event_type node (call jy_event_name (- JYB_EVENT_BASE builtin))))
+          (return (arrow dom (arrow (arrow event unit_type) listener)))))
+      (if (<= builtin JYB_PROMISE_RESOLVE) (return (call jyi_promise_builtin builtin level)))
+      (if (== builtin JYB_NODE_TEXT) (return (arrow text (call jyi_data JYD_NODE 0 0 0 0))))
+      (if (== builtin JYB_DOM_DISPOSE) (return (arrow dom unit_type)))
+      (if (== builtin JYB_EVENT_REMOVE) (return (arrow listener unit_type)))
+      (if (== builtin JYB_EVENT_KEY) (return (arrow (call jyi_event_type node "keydown") text)))
+      (if (== builtin JYB_EVENT_INPUT_VALUE) (return (arrow (call jyi_event_type node "input") text)))
+      (if (== builtin JYB_EVENT_PREVENT_DEFAULT)
+        (block
+          (let int tag (fresh level))
+          (put tag JYI_TAG_ONLY JYI_EVENT_TAG)
+          (return (arrow (call jyi_container JYD_EVENT tag) unit_type))))
+      (if (== builtin JYB_INPUT_VALUE) (return (arrow (browser-handle "input") text)))
+      (if (== builtin JYB_INPUT_SET_VALUE)
+        (return (arrow (browser-handle "input") (arrow text unit_type))))
+      (if (== builtin JYB_BUTTON_DISABLED)
+        (return (arrow (browser-handle "button") (base JYT_BOOL))))
+      (if (== builtin JYB_BUTTON_SET_DISABLED)
+        (return (arrow (browser-handle "button") (arrow (base JYT_BOOL) unit_type))))
+      (if (|| (== builtin JYB_FORM_RESET) (== builtin JYB_FORM_REQUEST_SUBMIT))
+        (return (arrow (browser-handle "form") unit_type)))
+      (let int canvas (browser-handle "canvas"))
+      (if (== builtin JYB_CANVAS_FILL_RECT)
+        (block
+          (let int floating (base JYT_FLOAT))
+          (return (arrow canvas (arrow floating (arrow floating (arrow floating (arrow floating unit_type))))))))
+      (return (arrow canvas (base JYT_INT)))))
+
   (fn int jyi_markup_named_type ((int node) (int kind) (int args) (int size) (int names) (int level))
     (block
-      (let int tagged (|| (== kind JYD_SELECTOR) (|| (== kind JYD_ELEMENT) (== kind JYD_HANDLE))))
-      (if (!= size (|| tagged (== kind JYD_XPATH)))
-        (fail node "wrong number of DOM type arguments"))
+      (let int constraint 0)
+      (if (|| (== kind JYD_SELECTOR) (|| (== kind JYD_ELEMENT) (== kind JYD_HANDLE)))
+        (set constraint JYI_ANY_TAG))
+      (if (== kind JYD_EVENT) (set constraint JYI_EVENT_TAG))
+      (if (!= size (|| constraint (|| (== kind JYD_XPATH) (== kind JYD_PROMISE))))
+        (block
+          (if (>= kind JYD_EVENT) (fail node "wrong number of browser type arguments"))
+          (fail node "wrong number of DOM type arguments")))
       (if (! size) (return (call jyi_data kind 0 0 0 0)))
       (if (kind args "type_args") (set args (child args 0)))
       (let int item (call jyi_annotation args names level))
       (need item)
-      (if tagged (need (call jyi_require_html_tag item args)))
+      (if constraint (need (call jyi_require_tag item args constraint)))
       (return (call jyi_container kind item))))
 
   (fn int jyi_named_type ((int node) (int args) (int names) (int level))
@@ -674,6 +802,7 @@
                   (let int declaration (call jyi_lookup jyi_types 0 text))
                   (if (! declaration) (fail node "unknown type name"))
                   (set id (call jy_binding_of declaration))
+                  (if (kind (call jyi_type_body id) "opaque_type") (set kind JYD_ABSTRACT))
                   (set arity (count (call jyi_type_params id)))))))))
       (if (!= size arity) (fail node "wrong number of type arguments"))
       (let int type (call jyi_data kind id size 0 0))
@@ -686,23 +815,34 @@
           (need part)
           (expr (call jyi_set_part type index 0 part))
           (set index (+ index 1))))
-      (if (&& (> id 0) (! (kind (call jyi_type_body id) "variants")))
+      (if (&& (> id 0) (&& (!= kind JYD_ABSTRACT) (! (kind (call jyi_type_body id) "variants"))))
         (block
           (let int alias (call jyi_alias id))
           (need alias)
-          (let int params (call jyi_type_params id))
-          (let int visit (allocate 1))
-          (set index 0)
-          (while (< index size)
-            (block
-               (let int param (call jy_type_of (child params index)))
-               (let int argument (part-type type index))
-               (if (get param JYI_TAG_ONLY) (need (call jyi_require_html_tag argument args)))
-               (put param JYI_VISITED visit)
-               (put param JYI_COPY argument)
-              (set index (+ index 1))))
-          (return (call jyi_copy_type alias visit))))
+          (return (call jyi_apply_alias alias id type args))))
       (return type)))
+
+  (fn int jyi_apply_alias ((int alias) (int decl) (int type) (int site))
+    (block
+      (let int params (call jyi_type_params decl))
+      (let int visit (allocate 1))
+      (let int index 0)
+      (while (< index (count params))
+        (block
+          (let int param (call jy_type_of (child params index)))
+          (let int argument (part-type type index))
+          (let int constraint (get param JYI_TAG_ONLY))
+          (if constraint (need (call jyi_require_tag argument site constraint)))
+          (put param JYI_VISITED visit)
+          (put param JYI_COPY argument)
+          (set index (+ index 1))))
+      (return (call jyi_copy_type alias visit))))
+
+  (fn int jy_abstract_representation ((int type))
+    (return (call jy_type_of (call jyi_type_body (call jy_data_id type)))))
+
+  (fn int jy_abstract_parameter ((int type) (int index))
+    (return (call jy_type_of (child (call jyi_type_params (call jy_data_id type)) index))))
 
   (fn int jyi_field_node ((int field) (int pun))
     (block
@@ -821,6 +961,17 @@
   (fn int jy_ctor_of ((int node))
     (return (call jy_meta node JYI_CTOR)))
 
+  (fn int jy_project_constructor ((int label) (int source))
+    (return (call jy_set_meta label JYI_CTOR_SOURCE source)))
+
+  (fn int jy_ctor_runtime ((int id))
+    (block
+      (if (> id 0)
+        (block
+          (let int source (call jy_meta id JYI_CTOR_RUNTIME))
+          (if source (return source))))
+      (return id)))
+
   (fn int jy_ctor_has_payload ((int id))
     (block
       (if (< id 0) (return (< id -1)))
@@ -891,6 +1042,12 @@
           (expr (call jy_set_meta variant JYI_CTOR name))
           (expr (call jy_set_meta name JYI_CTOR name))
           (expr (call jy_set_meta name JYI_CTOR_PAYLOAD (!= payload 0)))
+          (let int source (call jy_meta name JYI_CTOR_SOURCE))
+          (if source
+            (block
+              (let int original (call jyi_lookup jyi_ctors 0 (call jy_text source)))
+              (if (! original) (fail name "missing implementation constructor"))
+              (expr (call jy_set_meta name JYI_CTOR_RUNTIME (call jy_ctor_runtime original)))))
           (expr (call jy_set_meta name JYI_SCHEME
             (call jyi_generalize signature 0 0 (allocate 1))))
           (set jyi_ctors (call jyi_cons name jyi_ctors))
@@ -921,10 +1078,33 @@
       (while (< index size)
         (block
           (let int decl (call jyi_group_item node group index))
-          (if (kind (call jyi_type_body decl) "variants")
-            (need (call jyi_variants decl))
-            (need (call jyi_alias decl)))
+          (let int body (call jyi_type_body decl))
+          (if (kind body "variants") (need (call jyi_variants decl))
+            (if (kind body "opaque_type") (need (call jyi_opaque_type decl body))
+              (need (call jyi_alias decl))))
           (set index (+ index 1))))
+      (return 1)))
+
+  (fn int jyi_opaque_type ((int decl) (int body))
+    (block
+      (let int names (call jyi_decl_params decl))
+      (need names)
+      (let int representation (call jyi_annotation (child body 0) names 1))
+      (need representation)
+      (let int params (call jyi_type_params decl))
+      (let int type (call jyi_data JYD_ABSTRACT decl (count params) 0 0))
+      (let int index 0)
+      (while (< index (count params))
+        (block
+          (let int param (child params index))
+          (let int argument (call jy_type_of param))
+          (if (get argument JYI_TAG_ONLY)
+            (fail param "abstract signature type parameter has a restricted representation"))
+          (expr (call jyi_set_part type index 0 argument))
+          (set index (+ index 1))))
+      (typed decl type)
+      (typed (call jyi_type_name decl) type)
+      (typed body representation)
       (return 1)))
 
   (fn int jyi_bind_pattern ((int node) (int type) (int bindings))
@@ -1238,7 +1418,7 @@
       (if (|| (== tag JYT_STRING) (|| (== tag JYT_INT) (== tag JYT_FLOAT))) (return 1))
       (fail site "invalid markup attribute type: expected string, number or option")))
 
-  (fn int jyi_markup_spread ((int site) ((ptr (const char)) element) (int type))
+  (fn int jyi_markup_spread ((int site) ((ptr (const char)) element) (int type) (int context))
     (block
       (if (|| (!= (call jy_data_kind type) JYD_RECORD) (call jy_data_open type))
         (fail site "markup attribute spread requires a closed record type"))
@@ -1246,6 +1426,7 @@
       (while (< index (call jy_data_size type))
         (block
           (let (ptr (const char)) name (call jy_data_field type index))
+          (need (call jym_attribute_in_context name context (call jy_node_start site)))
           (let int category (call jym_attribute element name))
           (if (! category) (return (call jyi_field_error site "unsafe or unsupported spread attribute: " name)))
           (need (call jyi_markup_attr_type site category (call jy_data_at type index)))
@@ -1272,7 +1453,10 @@
           (let int index 0)
           (while (< index (count node))
             (block
-              (need (call jyi_markup_part (child node index) scope level tag nested))
+              (let int part (child node index))
+              (let int part_context nested)
+              (if (kind part "markup_spread") (set part_context context))
+              (need (call jyi_markup_part part scope level tag part_context))
               (set index (+ index 1))))
           (return (call jyi_container JYD_ELEMENT (call jyi_html_tag node tag)))))
       (if (kind node "hole")
@@ -1288,7 +1472,18 @@
           (let int expr (child hole 0))
           (let int type (call jyi_expression expr scope level))
           (need type)
-          (need (call jyi_markup_spread expr parent type))
+           (need (call jyi_markup_spread expr parent type context))
+          (typed hole type)
+          (return type)))
+      (if (kind node "markup_event")
+        (block
+          (let int hole (child node 0))
+          (let int expr (child hole 0))
+          (let int type (call jyi_expression expr scope level))
+          (need type)
+          (let int event (call jyi_event_type node (call jy_text node)))
+          (need (call jyi_unify type (arrow event (base JYT_UNIT)) expr
+            "markup event handler must take the matching Event type and return unit"))
           (typed hole type)
           (return type)))
       (if (kind node "markup_attr")
@@ -1458,6 +1653,7 @@
       (if (|| (call jyi_primitive (call jy_kind node))
               (|| (kind node "name") (|| (kind node "lambda") (kind node "constructor"))))
         (return 1))
+      (if (kind node "signature_view") (return 1))
       (if (|| (kind node "css") (kind node "xpath")) (return 1))
       (if (kind node "apply")
         (return (&& (call jy_ctor_of (call jyi_peel (child node 0)))
@@ -1475,15 +1671,42 @@
           (set index (+ index 1))))
       (return 1)))
 
+  (fn int jyi_signature_view ((int view) (int annotation) (int scope) (int level))
+    (block
+      (let int names (allocate 2))
+      (let int signature (child annotation 0))
+      (let int exposed (call jyi_annotation signature names level))
+      (need exposed)
+      (expr (call jy_set_meta signature JYI_SIGNATURE_VARS
+        (call jyi_generalize exposed 0 0 (allocate 1))))
+      (let int implementation (call jyi_annotation (child view 1) names level))
+      (need implementation)
+      (let int value (call jyi_expression (child view 0) scope level))
+      (need value)
+      (need (call jyi_unify value implementation (child view 1) (string "annotation mismatch")))
+      (typed annotation exposed)
+      (typed view exposed)
+      (return exposed)))
+
   (fn int jyi_rhs ((int binding) (int scope) (int level))
     (block
       (if (kind binding "let_function") (return (call jyi_function binding 1 scope level)))
-      (let int type (call jyi_expression (child binding (- (count binding) 1)) scope level))
-      (need type)
+      (let int rhs (child binding (- (count binding) 1)))
       (let int annotation (child binding (- (count binding) 2)))
+      (if (kind rhs "signature_view")
+        (return (call jyi_signature_view rhs annotation scope level)))
+      (let int type (call jyi_expression rhs scope level))
+      (need type)
       (if (kind annotation "annotation")
         (block
-          (let int expected (call jyi_annotation (child annotation 0) (allocate 2) level))
+          (let int signature (child annotation 0))
+          (let int expected (call jyi_annotation signature (allocate 2) level))
+          (need expected)
+          ; Record variables surviving alias expansion before unification has
+          ; a chance to link them to an implementation's concrete types.
+          (if (== (call jy_meta signature JYI_SIGNATURE_VARS) -1)
+            (expr (call jy_set_meta signature JYI_SIGNATURE_VARS
+              (call jyi_generalize expected 0 0 (allocate 1)))))
           (need (call jyi_unify type expected annotation (string "annotation mismatch")))
           (typed annotation expected)))
       (return type)))

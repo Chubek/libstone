@@ -61,7 +61,8 @@ atom            = literal | qualified-name | embedded
 elements        = [ item, { ";", item }, [ ";" ] ] ;
 field           = name, [ "=", item ] ;
 item            = expression ;  (* unparenthesized sequence disabled in item context *)
-qualified-name  = name | module-path, [ ".", name ] ;
+qualified-name  = name | module-path, [ ".", member-name ] ;
+member-name     = name | "then" ;  (* contextual keyword after a module path *)
 
 pattern         = alias-pattern, { "|", alias-pattern } ;
 alias-pattern   = cons-pattern, [ "as", name ] ;
@@ -89,7 +90,10 @@ markup          = { markup-text | comment | markup-element | hole } ;
 markup-element  = "<", tag-name, { markup-space, markup-attribute }, [ markup-space ],
                   ( ">", markup, "</", tag-name, [ markup-space ], ">" | ">" | "/>" ) ;
 markup-attribute = attribute-name, [ [ markup-space ], "=", [ markup-space ], attribute-value ]
+                 | "on:", event-name, [ markup-space ], "=", [ markup-space ], event-value
                  | [ "..." ], hole ;
+event-name      = "click" | "input" | "keydown" | "submit" ;
+event-value     = hole | '"', hole, '"' | "'", hole, "'" ;
 attribute-value = quoted-text | unquoted-text | hole | '"', hole, '"' | "'", hole, "'" ;
 tag-name        = ascii-letter, { ascii-letter | digit | "_" | "-" } ;
 attribute-name  = tag-name ;

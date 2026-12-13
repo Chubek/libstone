@@ -117,10 +117,10 @@ and identify redundant cases; they do not generate complete nested witnesses.
 | Stage 2 and 3 execution and diagnostic fixtures with `-O2` | Both suites passed, including SDK replay and the wide literal regression. |
 | Invoke `build/jymlc -O2` from `/tmp/opencode` | Checking, ANF, JavaScript AST, AMIR, and JavaScript emission passed. Node verified the resulting module and located the trap at the same source column. |
 
-Direct saturated self-tail calls are stack-safe when the curried prefix only
-binds parameters. Calls with checks between arguments and calls to recursive
-peers use the JavaScript stack. Local foreign JavaScript files must accompany
-the generated module in the same relative layout.
+At Stage 4, direct saturated self-tail calls were stack-safe when the curried
+prefix only bound parameters. See Stage 8 for expanded tail-call handling.
+Local foreign JavaScript files must accompany the generated module in the same
+relative layout.
 
 ## Stage 5 — Node literals and DOM construction: Gate passed
 
@@ -179,3 +179,64 @@ Query literals support the browser-oriented subsets described in
 [`docs/language.md`](docs/language.md#css-selectors-and-xpath). CSS
 pseudo-elements and namespaces, and the XPath namespace axis, variables,
 and extension functions, are outside those subsets.
+
+## Stage 7 — Events, async and browser applications: Gate passed
+
+- `scripts/generate_events.py`, `src/Markup.am8`, `src/Parser.am8`,
+  `src/Infer.am8`, `src/Linker.am8`, `src/Lower.am8`, `src/host.cpp`: add
+  the generated event catalog and typed event, listener, control, and Promise
+  operations. The checker validates handler types and event targets.
+- `runtime/core.mjs`: manage listeners by native node identity, reactivate
+  retained listeners once on remount, and invalidate disposed nodes and their
+  aliases. Add native control operations and Promise fulfillment, mapping,
+  recovery, observation, and JavaScript interop.
+- `scripts/jymlc.py`, `examples/{counter,form,search}.jyml`: emit standalone
+  HTML and provide three applications written using the shipped prelude.
+- `tests/check_apps.py`, `tests/events/`, `tests/offline_browser.mjs`,
+  `Makefile`, `README.md`, and `docs/`: add the cumulative browser gate and
+  document the event and Promise APIs.
+
+| Command or run | Result |
+|---|---|
+| `make check-6` and a clean cumulative build before changes | Last recorded gate and bootstrap passed. |
+| `make clean && make -j2 check CXXFLAGS='-Wall -Wextra -Wpedantic'` | Warning-free build; Gates 1–7 passed from clean sources. |
+| `make -j2 check-7` | Gates 1–7 passed. Firefox checked listener removal, remounting without duplicate callbacks, invalidated aliases, typed control and canvas operations, native Promise fulfillment and rejection, and nested Promise payloads. Both optimization modes replayed byte-for-byte through the SDK. |
+| Offline Firefox gate | Opened counter, form, search, and escaping fixtures as `file:` pages with HTTP(S) blocked. Verified button clicks, native keyboard typing, filtering, submit cancellation, and async success and failure. |
+| Gate 7 diagnostics | Rejected raw handlers, incompatible handlers and targets, wrong element operations, incompatible Promise recovery types, and external modules in `--html` output without replacing a prior file. |
+| Invoke `build/jymlc` from `/tmp/opencode` | Inferred the search app's event types, emitted optimized standalone HTML for an entry module importing the counter, and verified the result offline in Firefox. |
+| `python3 -m unittest discover -s tests` in `cornerstone/Amalgam8/SDK` | All 43 tests passed. |
+
+Standalone HTML embeds compiler-generated modules and the JyML runtime.
+Programs importing foreign JavaScript can use ES module output.
+
+## Stage 8 — JyML 1.0 verification: Gate passed
+
+- `scripts/jymlc.py`, `scripts/repl.mjs`, `scripts/package.py`, and `Makefile`:
+  add CLI help and version, persistent REPL evaluation, install/uninstall,
+  reproducible source and runtime archives, and isolated release verification.
+- `examples/release/` and `tests/check_release_app.py`: build and exercise a
+  multi-module trail finder in both browser engines. The app combines
+  recursive variants, polymorphic code, typed dynamic attributes, CSS, XPath,
+  DOM events, and Promise fulfillment and rejection.
+- `src/`, `runtime/core.mjs`, and the Amalgam8 SDK: fix stack growth for
+  curried-pattern tail calls and passed-through lexical continuations,
+  incorrect signature checks on phantom parameters, import I/O failures,
+  DOM replacement failures that moved nodes, Promise rejection coercion,
+  and CSS/markup validation.
+- `src/Linker.am8`, `src/Infer.am8`, and `src/Lower.am8`: check constrained
+  modules against their implementation types and expose fresh abstract
+  identities. Lower projected values using their checked representations.
+- `addons/`, `docs/reference.md`, `docs/migration.md`, and `docs/release.md`:
+  provide editor syntax packs, a prelude/CLI reference, migration guidance,
+  pinned offline test tools, and the feature-to-test matrix.
+
+| Command or run | Result |
+|---|---|
+| `make check-7` before changes | Last recorded gate passed. |
+| `make -j2 check` | The cumulative suite, Stage 8 compiler regressions, CLI and installation tests, and the offline release app passed. |
+| `make check-release`: clean source-bundle build and runnable tests | Gates 1–7, the multi-module app, CLI and REPL, installation, and targeted regressions passed. Stages 4–8 ran browser cases in both Firefox and Chromium. |
+| SDK and tool checks | All 44 SDK tests passed. Neovim detected and highlighted JyML; bat built and used the shipped syntax. Missing Chromium failed preflight. |
+| Repeat builds and installation | Normalized IR, AST, JavaScript and HTML, generated catalogs, and both archives matched byte for byte. The installed and archive compilers ran from `/tmp/opencode`; uninstall preserved unrelated files. |
+| Debug audit | UBSan reported no errors on 500 seeded malformed sources. Regression tests cover curried-pattern tail calls and trap ordering, phantom signature parameters, malformed imports, DOM replacement, Promise handling, and attribute validation. `higher-order-tail.jyml` now returns `100000n` with and without `-O2`. |
+| Final language assertions in `make check-release` | [`opaque-alias.jyml`](tests/release/opaque-alias.jyml) compiles and returns `42n`. [`opaque-escape.jyml`](tests/release/opaque-escape.jyml) is rejected at the attempt to use the implementation type. The higher-order tail assertion passes. |
+| Module signature regressions | Node verified parameterized seals, higher-order representations, nested signatures, and projected recursive variants in default and `-O2` builds. The REPL checked opacity and recovered after a rejected phrase from `/tmp/opencode`. |

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -176,6 +177,9 @@ struct TypeGraph {
         case JYD_SELECTOR: json_string("Selector"); break;
         case JYD_XPATH: json_string("XPath"); break;
         case JYD_ATTRIBUTE: json_string("Attribute"); break;
+        case JYD_EVENT: json_string("Event"); break;
+        case JYD_LISTENER: json_string("Listener"); break;
+        case JYD_PROMISE: json_string("Promise"); break;
         case JYD_HTML_TAG:
             json_string("html_tag");
             std::cout << ",\"name\":";
@@ -183,6 +187,12 @@ struct TypeGraph {
             break;
         case JYD_VARIANT:
             json_string("variant");
+            std::cout << ",\"name\":";
+            json_string(variant_name(type));
+            std::cout << ",\"identity\":" << jy_data_id(type);
+            break;
+        case JYD_ABSTRACT:
+            json_string("abstract");
             std::cout << ",\"name\":";
             json_string(variant_name(type));
             std::cout << ",\"identity\":" << jy_data_id(type);
@@ -568,7 +578,7 @@ bool add_source(std::filesystem::path path, std::string display, std::string byt
     return true;
 }
 
-int read_source(bool only_tokens = false) {
+int read_source(bool only_tokens = false, bool repl = false) {
     auto& source = sources[active_source];
     cursor = static_cast<int>(tokens.size());
     lexing = true;
@@ -576,7 +586,7 @@ int read_source(bool only_tokens = false) {
     lexing = false;
     if (!lexed) return 0;
     if (only_tokens) return 1;
-    int root = jy_program();
+    int root = repl ? jy_repl_program() : jy_program();
     if (!root) return 0;
     nodes[root - 1].start = source.start;
 
@@ -605,9 +615,17 @@ int jy_import_source(int site, const char* name) {
     }
     auto existing = source_paths.find(path.string());
     if (existing != source_paths.end()) return sources[existing->second].root;
+    if (!std::filesystem::is_regular_file(path, error)) {
+        return jy_error(jy_node_start(site), jy_join("import is not a regular file: ", name));
+    }
     std::ifstream input(path, std::ios::binary);
     if (!input) return jy_error(jy_node_start(site), jy_join("cannot read import ", name));
-    std::string bytes(std::istreambuf_iterator<char>(input), {});
+    std::string bytes;
+    try {
+        bytes.assign(std::istreambuf_iterator<char>(input), {});
+    } catch (const std::ios_base::failure&) {
+        return jy_error(jy_node_start(site), jy_join("cannot read import ", name));
+    }
     if (!add_source(path, path.string(), std::move(bytes), jy_node_start(site))) return 0;
     return read_source();
 }
@@ -615,6 +633,16 @@ int jy_import_source(int site, const char* name) {
 int main(int argc, char** argv) {
     std::string_view mode = argc >= 2 ? argv[1] : "--ast";
     std::string display = argc >= 3 ? argv[2] : "";
+    bool repl = mode == "--repl";
+    int repl_slots = 0;
+    if (repl) {
+        std::string_view slots = argc >= 4 ? argv[3] : "";
+        auto [end, status] = std::from_chars(slots.data(), slots.data() + slots.size(), repl_slots);
+        if (status != std::errc{} || end != slots.data() + slots.size() || repl_slots < 0) {
+            std::cerr << "invalid REPL slot count\n";
+            return 2;
+        }
+    }
     std::error_code error;
     auto physical = std::filesystem::canonical(display, error);
     if (error && !display.empty()) physical = std::filesystem::absolute(display).lexically_normal();
@@ -623,8 +651,9 @@ int main(int argc, char** argv) {
         std::cerr << display << ":1:1: " << error_message << '\n';
         return 1;
     }
-    int root = read_source(mode == "--tokens");
+    int root = read_source(mode == "--tokens", repl);
     if (!root) return fail();
+    int parsed_root = root;
     if (mode == "--tokens") {
         json_tokens();
         return 0;
@@ -632,7 +661,7 @@ int main(int argc, char** argv) {
     if (mode == "--ast") {
         json_node(root);
     } else {
-        root = jy_link(root);
+        root = repl ? jy_link_repl(root) : jy_link(root);
         if (!root || !jy_infer(root) || !jy_check_signatures()) return fail();
         if (mode == "--typed") {
             TypeGraph types;
@@ -644,7 +673,7 @@ int main(int argc, char** argv) {
             json_sources();
             std::cout << '}';
         } else {
-            int unit = jy_lower(root);
+            int unit = repl ? jy_lower_repl(root, repl_slots) : jy_lower(root);
             if (!unit) return fail();
             bool optimize = argc >= 4 && std::string_view(argv[3]) == "-O2";
             unit = jy_normalize(unit, optimize);
@@ -654,6 +683,21 @@ int main(int argc, char** argv) {
             json_write(jy_lower_aliases());
             std::cout << ",\"sources\":";
             json_sources();
+            if (repl) {
+                TypeGraph types;
+                std::cout << ",\"slots\":" << jy_lower_repl_slots() << ",\"results\":";
+                json_write(jy_lower_repl_results());
+                std::cout << ",\"tree\":";
+                json_node(root, &types);
+                std::cout << ",\"types\":";
+                types.write();
+                std::cout << ",\"phrases\":[";
+                for (int i = 0; i < jy_count(parsed_root); ++i) {
+                    if (i) std::cout << ',';
+                    std::cout << jy_node_start(jy_at(parsed_root, i));
+                }
+                std::cout << ']';
+            }
             std::cout << '}';
         }
     }

@@ -1,0 +1,13 @@
+type 'a tree = Leaf of 'a | Branch of 'a tree * 'a tree;;
+
+let rec map fn tree =
+  match tree with
+  | Leaf value -> Leaf (fn value)
+  | Branch (left, right) -> Branch (map fn left, map fn right);;
+
+let leaves tree =
+  let rec collect branch rest =
+    match branch with
+    | Leaf value -> value :: rest
+    | Branch (left, right) -> collect left (collect right rest) in
+  collect tree [];;

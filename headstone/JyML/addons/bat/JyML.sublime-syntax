@@ -1,0 +1,156 @@
+%YAML 1.2
+---
+name: JyML
+file_extensions: [jyml]
+scope: source.jyml
+contexts:
+  main:
+    - match: '\(\*'
+      push: ml-comment
+    - match: '\b(?:html|dom)\b(?=\s*(?:\{|$))'
+      scope: keyword.other.embedded.jyml
+      push:
+        - match: '\{'
+          scope: punctuation.section.embedded.begin.jyml
+          set: markup
+        - match: '(?=\S)'
+          pop: true
+    - match: '\bcss\b(?=\s*(?:\{|$))'
+      scope: keyword.other.embedded.jyml
+      push:
+        - match: '\{'
+          scope: punctuation.section.embedded.begin.jyml
+          set: css
+        - match: '(?=\S)'
+          pop: true
+    - match: '\bxpath\b(?=\s*(?:\{|$))'
+      scope: keyword.other.embedded.jyml
+      push:
+        - match: '\{'
+          scope: punctuation.section.embedded.begin.jyml
+          set: xpath
+        - match: '(?=\S)'
+          pop: true
+    - match: '(?:\bb)?"'
+      scope: punctuation.definition.string.begin.jyml
+      push: ml-string
+    - match: '''(?:[^''\\]|\\(?:[nrt0"''\\]|x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\}))'''
+      scope: string.quoted.single.jyml
+    - match: '''[[:alpha:]_][[:alnum:]_]*'
+      scope: storage.type.variable.jyml
+    - match: '\b(?:let|rec|and|in|fun|if|then|else|match|with|when|type|of|module|struct|sig|end|val|open|as|external|import)\b'
+      scope: keyword.control.jyml
+    - match: '\b(?:true|false)\b'
+      scope: constant.language.jyml
+    - match: '\b(?:int|float|bool|char|string|bytes|unit|list|array|ref|option|result|Node|Element|Fragment|Template|DOM|Handle|Selector|XPath|Attribute|Event|Listener|Promise)\b'
+      scope: support.type.jyml
+    - match: '\b[A-Z][[:alnum:]_'']*'
+      scope: entity.name.type.jyml
+    - match: '\b(?:0[xX][0-9a-fA-F_]+|0[oO][0-7_]+|0[bB][01_]+|\d[0-9_]*(?:\.[0-9_]+)?(?:[eE][+-]?[0-9_]+)?)\b'
+      scope: constant.numeric.jyml
+    - match: '\bmod\b|[+*/<>=!&|^~@:-]+'
+      scope: keyword.operator.jyml
+    - match: '\{'
+      push: ml-braces
+  ml-comment:
+    - meta_scope: comment.block.jyml
+    - match: '\(\*'
+      push: ml-comment
+    - match: '\*\)'
+      pop: true
+    - match: '\b(?:TODO|FIXME|XXX|NOTE)\b'
+      scope: keyword.other.annotation.jyml
+  ml-string:
+    - meta_scope: string.quoted.double.jyml
+    - match: '\\(?:[nrt0"''\\]|x[0-9a-fA-F]{2}|u\{[0-9a-fA-F]{1,6}\})'
+      scope: constant.character.escape.jyml
+    - match: '\\.'
+      scope: invalid.illegal.escape.jyml
+    - match: '"'
+      pop: true
+  ml-braces:
+    - match: '\}'
+      scope: punctuation.section.group.end.jyml
+      pop: true
+    - include: main
+  interpolation:
+    - match: '\\.'
+      scope: constant.character.escape.jyml
+    - match: '\$\{'
+      scope: punctuation.section.interpolation.begin.jyml
+      push: ml-braces
+    - match: '&(?:[a-zA-Z0-9]+|#[0-9]+|#[xX][0-9a-fA-F]+);'
+      scope: constant.character.entity.jyml
+  markup:
+    - include: interpolation
+    - match: '<!--'
+      push:
+        - meta_scope: comment.block.html.jyml
+        - match: '-->'
+          pop: true
+    - match: '</?[a-zA-Z][a-zA-Z0-9-]*'
+      scope: entity.name.tag.jyml
+      push: tag
+    - match: '\{'
+      push: markup
+    - match: '\}'
+      scope: punctuation.section.embedded.end.jyml
+      pop: true
+  tag:
+    - include: interpolation
+    - match: '\bon:(?:click|input|keydown|submit)\b'
+      scope: support.function.event.jyml
+    - match: '[a-zA-Z][a-zA-Z0-9_-]*'
+      scope: entity.other.attribute-name.jyml
+    - match: '"'
+      push:
+        - meta_scope: string.quoted.double.html.jyml
+        - include: interpolation
+        - match: '"'
+          pop: true
+    - match: "'"
+      push:
+        - meta_scope: string.quoted.single.html.jyml
+        - include: interpolation
+        - match: "'"
+          pop: true
+    - match: '/?>'
+      scope: punctuation.definition.tag.end.jyml
+      pop: true
+  css:
+    - match: '/\*'
+      push:
+        - meta_scope: comment.block.css.jyml
+        - match: '\*/'
+          pop: true
+    - match: '(["''])'
+      push:
+        - meta_scope: string.quoted.css.jyml
+        - match: '\\.'
+          scope: constant.character.escape.jyml
+        - match: '\1'
+          pop: true
+    - match: '\\(?:[0-9a-fA-F]{1,6}\s?|.)'
+      scope: constant.character.escape.jyml
+    - match: '[.#:][[:alnum:]_-]+'
+      scope: entity.other.attribute-name.css.jyml
+    - match: '[>+~|=*]'
+      scope: keyword.operator.css.jyml
+    - match: '\}'
+      scope: punctuation.section.embedded.end.jyml
+      pop: true
+  xpath:
+    - match: '(["''])'
+      push:
+        - meta_scope: string.quoted.xpath.jyml
+        - match: '\1'
+          pop: true
+    - match: '@[[:alnum:]_:-]+'
+      scope: entity.other.attribute-name.xpath.jyml
+    - match: '[[:alpha:]_][[:alnum:]_-]*(?=\s*\()'
+      scope: support.function.xpath.jyml
+    - match: '\b(?:div|mod|and|or)\b|[/+*|=<>-]'
+      scope: keyword.operator.xpath.jyml
+    - match: '\}'
+      scope: punctuation.section.embedded.end.jyml
+      pop: true

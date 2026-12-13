@@ -300,9 +300,36 @@ export const dom_attr_spread = attrs => record => {
     return items.length ? Object.freeze({items: Object.freeze(items), previous: attrs}) : attrs;
 };
 
-function elementAttributes(tag, attrs) {
+const eventNames = wordSet("click input keydown submit");
+const inputEventTags = wordSet("input select textarea");
+
+function checkEventTarget(tag, name) {
+    if (!eventNames.has(name) ||
+        (name === "input" && !inputEventTags.has(tag)) ||
+        (name === "submit" && tag !== "form")) {
+        throw new TypeError(`JyML DOM: unsupported ${name} handler on <${tag}>`);
+    }
+}
+
+export const dom_attr_event = attrs => name => callback => {
+    if (typeof callback !== "function") throw new TypeError("JyML DOM: expected an event callback");
+    const item = Object.freeze([name, callback]);
+    return Object.freeze({items: Object.freeze([item]), previous: attrs});
+};
+
+function frozenEntries(values) {
+    return Object.freeze(Array.from(values, entry => Object.freeze(entry)));
+}
+
+function elementBindings(tag, attrs) {
     const values = new Map();
+    const events = new Map();
     for (const [name, value] of flattenDOMEntries(attrs)) {
+        if (typeof value === "function") {
+            checkEventTarget(tag, name);
+            events.set(name, value);
+            continue;
+        }
         const kind = domAttributeKind(tag, name);
         if (value === null || (kind === "bool" && value === false)) {
             values.delete(name);
@@ -316,7 +343,7 @@ function elementAttributes(tag, attrs) {
             throw new TypeError(`JyML DOM: invalid value for ${kind} attribute ${name} on <${tag}>`);
         }
     }
-    return Object.freeze(Array.from(values, entry => Object.freeze(entry)));
+    return {attributes: frozenEntries(values), events: frozenEntries(events)};
 }
 
 const phrasingParents = wordSet(
@@ -349,20 +376,31 @@ const interactive = 1;
 const label = 2;
 const form = 4;
 const nonPhrasing = 8;
+const headerFooter = 16;
+const sectionHeading = 32;
+const table = 64;
+const tabIndexAttribute = 128;
+const sectionHeadingTags = wordSet("article aside h1 h2 h3 h4 h5 h6 nav section");
 
 function tagFlags(tag) {
     let flags = phrasingTags.has(tag) ? 0 : nonPhrasing;
     if (interactiveTags.has(tag)) flags |= interactive;
     if (tag === "label") flags |= label;
     if (tag === "form") flags |= form;
+    if (tag === "footer" || tag === "header") flags |= headerFooter;
+    if (sectionHeadingTags.has(tag)) flags |= sectionHeading;
+    if (tag === "table") flags |= table;
     return flags;
 }
 
 function forbiddenDescendants(tag) {
     let flags = phrasingParents.has(tag) ? nonPhrasing : 0;
-    if (tag === "a" || tag === "button") flags |= interactive;
+    if (tag === "a" || tag === "button") flags |= interactive | tabIndexAttribute;
     if (tag === "label") flags |= label;
     if (tag === "form") flags |= form;
+    if (tag === "dt" || tag === "th") flags |= headerFooter | sectionHeading;
+    if (tag === "footer" || tag === "header") flags |= headerFooter;
+    if (tag === "caption") flags |= table;
     return flags;
 }
 
@@ -387,16 +425,17 @@ export const dom_element = tag => attrs => children => {
     if (!phrasingTags.has(tag) && !flowTags.has(tag)) {
         throw new TypeError(`JyML DOM: unsafe tag ${tag}`);
     }
-    const attributes = elementAttributes(tag, attrs);
+    const {attributes, events} = elementBindings(tag, attrs);
     const roots = flattenDOMEntries(children);
     let flags = tagFlags(tag);
+    if (attributes.some(([name]) => name === "tabindex")) flags |= tabIndexAttribute;
     for (const child of roots) {
         if (!validDOMChild(tag, child.kind, child.tag, child.flags, child.text)) {
             throw invalidDOMChild(tag, child.kind, child.tag);
         }
         flags |= child.flags ?? 0;
     }
-    return description({kind: "element", tag, attributes, children: roots, flags});
+    return description({kind: "element", tag, attributes, events, children: roots, flags});
 };
 
 export const dom_fragment = children =>
@@ -416,6 +455,7 @@ function makeDOMNode(doc, value) {
     if (value.kind === "comment") return doc.createComment(value.text);
     const element = doc.createElement(value.tag);
     for (const [name, text] of value.attributes) element.setAttribute(name, text);
+    for (const [name, callback] of value.events) addEventBinding(element, name, callback);
     return element;
 }
 
@@ -426,7 +466,7 @@ function instantiateDOM(doc, value) {
         const [parent, item] = pending.pop();
         for (const child of item.children ?? emptyDOMArray) {
             const node = makeDOMNode(doc, child);
-            parent.appendChild(node);
+            Node.prototype.appendChild.call(parent, node);
             if (child.kind === "element") pending.push([node, child]);
         }
     }
@@ -434,8 +474,10 @@ function instantiateDOM(doc, value) {
 }
 
 const handleRoots = new WeakMap();
+const disposedNodes = new WeakSet();
 
 function liveHandle(nodes, emptyPosition) {
+    for (const node of nodes) checkLiveNode(node);
     Object.freeze(nodes);
     const handle = Object.freeze({nodes});
     handleRoots.set(handle, nodes.length ? nodes : [emptyPosition]);
@@ -452,66 +494,126 @@ export const dom_create = value => {
 };
 
 export const dom_nodes = handle => {
-    if (!handleRoots.has(handle)) throw new TypeError("JyML DOM: expected a live instance");
+    liveRoots(handle);
     return handle.nodes;
 };
+
+function checkLiveNode(node) {
+    if (disposedNodes.has(node)) throw new TypeError("JyML DOM: instance has been disposed");
+}
 
 function liveRoots(handle) {
     const roots = handleRoots.get(handle);
     if (!roots) throw new TypeError("JyML DOM: expected a live instance");
+    for (const node of roots) checkLiveNode(node);
     return roots;
 }
 
 function mountTarget(target) {
-    const roots = handleRoots.get(target);
-    if (roots && roots.length !== 1) throw new TypeError("JyML DOM: expected one parent element");
-    if (roots) target = roots[0];
-    if (target?.nodeType === 9) target = target.body;
-    if (target?.nodeType !== 1 && target?.nodeType !== 11) {
+    if (handleRoots.has(target)) {
+        const roots = liveRoots(target);
+        if (roots.length !== 1) throw new TypeError("JyML DOM: expected one parent element");
+        target = roots[0];
+    }
+    if (target && nativeNodeType(target) === 9) target = target.body;
+    checkLiveNode(target);
+    const type = target ? nativeNodeType(target) : 0;
+    if (type !== 1 && type !== 11) {
         throw new TypeError("JyML DOM: expected a parent element or document fragment");
     }
     return target;
 }
 
 function liveNodeFlags(root) {
-    let flags = tagFlags(root.localName);
-    for (const child of root.querySelectorAll("*")) flags |= tagFlags(child.localName);
+    let flags = tagFlags(nativeElementProperty(root, "localName"));
+    if (Element.prototype.hasAttribute.call(root, "tabindex")) flags |= tabIndexAttribute;
+    for (const child of Element.prototype.querySelectorAll.call(root, "*")) {
+        flags |= tagFlags(nativeElementProperty(child, "localName"));
+        if (Element.prototype.hasAttribute.call(child, "tabindex")) flags |= tabIndexAttribute;
+    }
     return flags;
+}
+
+function visitSubtree(roots, visit) {
+    const pending = roots.slice();
+    while (pending.length) {
+        const node = pending.pop();
+        visit(node);
+        for (const child of nativeNodeProperty(node, "childNodes")) pending.push(child);
+    }
+}
+
+function syncMountedBindings(node) {
+    if (nodeBindings.has(node)) syncEventBindings(node, nativeNodeProperty(node, "isConnected"));
 }
 
 function insertDOM(parent, handle, before = null) {
     const roots = liveRoots(handle);
     for (const root of roots) {
-        if (root.contains(parent)) throw new TypeError("JyML DOM: cannot mount under a descendant");
+        if (Node.prototype.contains.call(root, parent)) {
+            throw new TypeError("JyML DOM: cannot mount under a descendant");
+        }
     }
-    if (parent.nodeType === 1) {
-        if (parent.localName === "script" || parent.localName === "style") {
-            throw new TypeError(`JyML DOM: unsafe mount target <${parent.localName}>`);
+    if (nativeNodeType(parent) === 1) {
+        const tag = nativeElementProperty(parent, "localName");
+        if (tag === "script" || tag === "style") {
+            throw new TypeError(`JyML DOM: unsafe mount target <${tag}>`);
         }
         let forbidden = 0;
-        for (let ancestor = parent.parentElement; ancestor; ancestor = ancestor.parentElement) {
-            forbidden |= forbiddenDescendants(ancestor.localName);
+        for (let ancestor = nativeNodeProperty(parent, "parentElement"); ancestor;
+            ancestor = nativeNodeProperty(ancestor, "parentElement")) {
+            forbidden |= forbiddenDescendants(nativeElementProperty(ancestor, "localName"));
         }
         for (const root of handle.nodes) {
-            const kind = root.nodeType === 1 ? "element" : root.nodeType === 3 ? "text" : "comment";
+            const type = nativeNodeType(root);
+            const kind = type === 1 ? "element" : type === 3 ? "text" : "comment";
+            const childTag = kind === "element" ? nativeElementProperty(root, "localName") : undefined;
             const flags = kind === "element" ? liveNodeFlags(root) : 0;
             if ((flags & forbidden) ||
-                !validDOMChild(parent.localName, kind, root.localName, flags, root.nodeValue)) {
-                throw invalidDOMChild(parent.localName, kind, root.localName);
+                !validDOMChild(tag, kind, childTag, flags, nativeNodeProperty(root, "nodeValue"))) {
+                throw invalidDOMChild(tag, kind, childTag);
             }
         }
     }
-    const batch = parent.ownerDocument.createDocumentFragment();
+    const doc = nativeNodeType(parent) === 9 ? parent : nativeNodeProperty(parent, "ownerDocument");
+    const batch = doc.createDocumentFragment();
     for (const root of roots) batch.appendChild(root);
-    parent.insertBefore(batch, before);
+    Node.prototype.insertBefore.call(parent, batch, before);
+    visitSubtree(roots, syncMountedBindings);
 }
 
 export const dom_mount = target => handle => {
     insertDOM(mountTarget(target), handle);
 };
 
+function detachableRoots(handle) {
+    const roots = liveRoots(handle);
+    if (roots.some(root => nativeNodeType(root) === 9)) {
+        throw new TypeError("JyML DOM: cannot detach a document");
+    }
+    return roots;
+}
+
+function detachRoots(roots) {
+    for (const root of roots) {
+        const parent = nativeNodeProperty(root, "parentNode");
+        if (parent) Node.prototype.removeChild.call(parent, root);
+    }
+}
+
 export const dom_remove = handle => {
-    for (const root of liveRoots(handle)) root.remove();
+    const roots = detachableRoots(handle);
+    visitSubtree(roots, node => syncEventBindings(node, false));
+    detachRoots(roots);
+};
+
+export const dom_dispose = handle => {
+    const roots = detachableRoots(handle);
+    visitSubtree(roots, node => {
+        for (const binding of nodeBindings.get(node) ?? emptyDOMArray) removeEventBinding(binding);
+        disposedNodes.add(node);
+    });
+    detachRoots(roots);
 };
 
 export const dom_replace = old => replacement => {
@@ -524,12 +626,185 @@ export const dom_replace = old => replacement => {
     if (replacementRoots.some(root => oldRoots.has(root))) {
         throw new TypeError("JyML DOM: cannot replace an instance with overlapping roots");
     }
-    const parent = roots[0].parentNode;
-    if (!parent || roots.some(root => root.parentNode !== parent)) {
+    const parent = nativeNodeProperty(roots[0], "parentNode");
+    if (!parent || roots.some(root => nativeNodeProperty(root, "parentNode") !== parent)) {
         throw new TypeError("JyML DOM: cannot replace an unmounted or split instance");
+    }
+    if (nativeNodeType(parent) === 9) {
+        // A document enforces child count and order. Let the native operation
+        // validate the replacement before it detaches either live subtree.
+        if (roots.length !== 1 || replacementRoots.length !== 1) {
+            throw new TypeError("JyML DOM: document child replacement needs single-root instances");
+        }
+        Node.prototype.replaceChild.call(parent, replacementRoots[0], roots[0]);
+        visitSubtree(replacementRoots, syncMountedBindings);
+        visitSubtree(roots, node => syncEventBindings(node, false));
+        return;
     }
     insertDOM(parent, replacement, roots[0]);
     dom_remove(old);
+};
+
+// Registrations belong to native nodes. A selector handle that aliases an
+// existing node participates in its lifecycle without reinstalling its handlers.
+const nodeBindings = new WeakMap();
+const listenerBindings = new WeakMap();
+const eventValues = new WeakMap();
+
+function wrapEvent(event, name, node) {
+    const value = Object.freeze({});
+    eventValues.set(value, {
+        event,
+        name,
+        key: name === "keydown" ? event.key ?? "" : undefined,
+        inputValue: name === "input" ? node.value : undefined,
+    });
+    return value;
+}
+
+function eventValue(value, name) {
+    const data = eventValues.get(value);
+    if (!data || (name && data.name !== name)) {
+        throw new TypeError(`JyML DOM: expected ${name ?? "an"} event`);
+    }
+    return data;
+}
+
+export const event_prevent_default = value => {
+    eventValue(value).event.preventDefault();
+};
+export const event_key = value => eventValue(value, "keydown").key;
+export const event_input_value = value => eventValue(value, "input").inputValue;
+
+function setEventBindingActive(binding, active) {
+    if (binding.active === active) return;
+    const {node, name, invoke} = binding;
+    if (active) EventTarget.prototype.addEventListener.call(node, name, invoke);
+    else EventTarget.prototype.removeEventListener.call(node, name, invoke);
+    binding.active = active;
+}
+
+function syncEventBindings(node, active) {
+    for (const binding of nodeBindings.get(node) ?? emptyDOMArray) {
+        setEventBindingActive(binding, active);
+    }
+}
+
+function addEventBinding(node, name, callback, token) {
+    let bindings = nodeBindings.get(node);
+    if (!bindings) {
+        bindings = new Set();
+        nodeBindings.set(node, bindings);
+    }
+    const invoke = event => {
+        if (nativeNodeProperty(node, "isConnected")) callback(wrapEvent(event, name, node));
+    };
+    const binding = {node, name, invoke, token, active: false};
+    setEventBindingActive(binding, nativeNodeProperty(node, "isConnected"));
+    bindings.add(binding);
+    if (token) listenerBindings.set(token, binding);
+}
+
+function removeEventBinding(binding) {
+    setEventBindingActive(binding, false);
+    const bindings = nodeBindings.get(binding.node);
+    bindings.delete(binding);
+    if (bindings.size === 0) nodeBindings.delete(binding.node);
+    if (binding.token) listenerBindings.delete(binding.token);
+}
+
+function liveHTMLElement(handle, tag) {
+    const roots = liveRoots(handle);
+    const node = roots[0];
+    if (roots.length !== 1 || nativeNodeType(node) !== 1 ||
+        nativeElementProperty(node, "namespaceURI") !== "http://www.w3.org/1999/xhtml" ||
+        (tag && nativeElementProperty(node, "localName") !== tag)) {
+        throw new TypeError(`JyML DOM: expected a single ${tag ? `<${tag}>` : "HTML"} element`);
+    }
+    return node;
+}
+
+function nativeElementProperty(element, name) {
+    return Object.getOwnPropertyDescriptor(Element.prototype, name).get.call(element);
+}
+
+function eventSubscription(name) {
+    return handle => callback => {
+        const node = liveHTMLElement(handle);
+        checkEventTarget(nativeElementProperty(node, "localName"), name);
+        if (typeof callback !== "function") throw new TypeError("JyML DOM: expected an event callback");
+        const token = Object.freeze({});
+        addEventBinding(node, name, callback, token);
+        return token;
+    };
+}
+
+export const event_on_click = eventSubscription("click");
+export const event_on_input = eventSubscription("input");
+export const event_on_keydown = eventSubscription("keydown");
+export const event_on_submit = eventSubscription("submit");
+export const event_remove = token => {
+    const binding = listenerBindings.get(token);
+    if (!binding) throw new TypeError("JyML DOM: expected a live listener");
+    removeEventBinding(binding);
+};
+
+export const input_value = handle => liveHTMLElement(handle, "input").value;
+export const input_set_value = handle => value => {
+    liveHTMLElement(handle, "input").value = value;
+};
+export const button_disabled = handle => liveHTMLElement(handle, "button").disabled;
+export const button_set_disabled = handle => disabled => {
+    liveHTMLElement(handle, "button").disabled = disabled;
+};
+export const form_reset = handle => {
+    HTMLFormElement.prototype.reset.call(liveHTMLElement(handle, "form"));
+};
+export const form_request_submit = handle => {
+    HTMLFormElement.prototype.requestSubmit.call(liveHTMLElement(handle, "form"));
+};
+export const canvas_width = handle => BigInt(liveHTMLElement(handle, "canvas").width);
+export const canvas_height = handle => BigInt(liveHTMLElement(handle, "canvas").height);
+export const canvas_fill_rect = handle => x => y => width => height => {
+    const context = liveHTMLElement(handle, "canvas").getContext("2d");
+    if (!context) throw new TypeError("JyML DOM: a 2D canvas context is required");
+    context.fillRect(x, y, width, height);
+};
+
+// JyML maps promises without flattening the payload type. Protect promises and
+// records with a callable `then` from native adoption; all other payloads cross
+// the JS boundary directly.
+const promisePayloads = new WeakMap();
+
+function packPromiseValue(value) {
+    if (typeof value?.then !== "function") return value;
+    const capsule = Object.freeze(Object.create(null));
+    promisePayloads.set(capsule, value);
+    return capsule;
+}
+
+function unpackPromiseValue(value) {
+    return promisePayloads.get(value) ?? value;
+}
+
+function rejectionText(reason) {
+    try {
+        const message = reason?.message;
+        return typeof message === "string" ? message : String(reason);
+    } catch {
+        return "Promise rejected";
+    }
+}
+
+export const promise_resolve = value => Promise.resolve(packPromiseValue(value));
+export const promise_reject = reason => Promise.reject(reason);
+export const promise_then = callback => promise =>
+    Promise.resolve(promise).then(value => packPromiseValue(callback(unpackPromiseValue(value))));
+export const promise_catch = callback => promise =>
+    Promise.resolve(promise).catch(reason => packPromiseValue(callback(rejectionText(reason))));
+export const promise_observe = success => failure => promise => {
+    Promise.resolve(promise).then(value => success(unpackPromiseValue(value)),
+        reason => failure(rejectionText(reason)));
 };
 
 // Query descriptors are immutable and can be passed independently of their
@@ -550,14 +825,22 @@ export const dom_xpath = kind => source => {
     return xpath;
 };
 
-function nativeNodeType(node) {
+function nativeNodeProperty(node, name) {
     if (!globalThis.Node) throw new TypeError("JyML DOM: browser nodes are required");
     // A native getter checks the WebIDL brand and also accepts other realms.
-    return Object.getOwnPropertyDescriptor(Node.prototype, "nodeType").get.call(node);
+    return Object.getOwnPropertyDescriptor(Node.prototype, name).get.call(node);
+}
+
+function nativeNodeType(node) {
+    return nativeNodeProperty(node, "nodeType");
 }
 
 function queryContext(value) {
-    if (!handleRoots.has(value)) return value;
+    if (!handleRoots.has(value)) {
+        checkLiveNode(value);
+        return value;
+    }
+    liveRoots(value);
     const {nodes} = value;
     if (nodes.length !== 1) throw new TypeError("JyML DOM: a query needs exactly one context root");
     return nodes[0];
@@ -604,7 +887,7 @@ function xpathDocument(node) {
     case 9: return node;
     // Element, attribute, text, CDATA, processing instruction, and comment.
     case 1: case 2: case 3: case 4: case 7: case 8:
-        return Object.getOwnPropertyDescriptor(Node.prototype, "ownerDocument").get.call(node);
+        return nativeNodeProperty(node, "ownerDocument");
     default: throw new TypeError("JyML DOM: unsupported XPath context node");
     }
 }

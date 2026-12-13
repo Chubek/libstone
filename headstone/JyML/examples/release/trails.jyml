@@ -1,0 +1,19 @@
+import "./tree.jyml";;
+
+let catalog =
+  Tree.Branch (
+    Tree.Leaf ("ridge", "Café Ridge", true),
+    Tree.Branch (
+      Tree.Leaf ("fen", "Fern Fen", false),
+      Tree.Leaf ("creek", "Creek Loop", true)));;
+
+let open_count =
+  let weights = Tree.map (fun (_, _, available) -> if available then 1 else 0) catalog in
+  List.fold_left (fun total count -> total + count) 0 (Tree.leaves weights);;
+
+let rows (filter : string) =
+  let render (code, name, available) =
+    if String.equal filter "" || String.equal code filter then
+      Some html {<li data-code="${code}" data-open="${if available then "yes" else "no"}"><span>${name}</span><small hidden="${available}">Closed</small></li>}
+    else None in
+  Tree.leaves (Tree.map render catalog);;

@@ -1,0 +1,16 @@
+let count = ref 0;;
+
+let increment (event : tag_click Event) =
+  count := !count + 1;
+  match DOM.select (DOM.document ()) css { p#count } with
+  | None -> ()
+  | Some old ->
+      let next = dom {<p id="count">${!count}</p>} in
+      DOM.replace (DOM.of_handle old) (DOM.of_handle next);;
+
+let page = dom {<main>
+  <h1>Counter</h1>
+  <button id="increment" type="button" on:click="${increment}">Add one</button>
+  <p id="count">0</p>
+</main>};;
+let () = DOM.mount (DOM.document ()) (DOM.of_handle page);;

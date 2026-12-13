@@ -5,7 +5,7 @@
   (import "Markup.am8")
   (import "Css.am8")
   (import "XPath.am8")
-  (export jy_program)
+  (export jy_program jy_repl_program)
   (extern int jy_peek ((int lookahead)))
   (extern int jy_advance ())
   (extern int jy_cursor ())
@@ -86,7 +86,7 @@
       (while (at JY_DOT)
         (block
           (expr (call jy_advance))
-          (if (&& (! modules) (at JY_NAME))
+          (if (&& (! modules) (|| (at JY_NAME) (at JY_THEN)))
             (block
               (attach path (leaf "name"))
               (return (finish path))))
@@ -785,4 +785,41 @@
       (let int program (open-node "program" 0))
       (need program)
       (need (call jy_declarations program JY_EOF 0 0))
+      (return (call jy_finish program (here)))))
+
+  (fn int jy_repl_expression ((int start) (int expression))
+    (block
+      (need expression)
+      (let int binding (open-node "let" start))
+      ; This zero-width name cannot collide with user identifiers.
+      (attach binding (call jy_text_node "name" start start (call jy_label "#repl" start)))
+      (attach binding expression)
+      (return (finish binding))))
+
+  (fn int jy_repl_phrase ()
+    (block
+      (let int start (here))
+      (if (at JY_LET)
+        (block
+          (let int declaration (call jy_let 0 JYP_SEQUENCE))
+          (need declaration)
+          (if (! (at JY_IN)) (return declaration))
+          (let int local (open-node "let_in" start))
+          (attach local declaration)
+          (expr (call jy_advance))
+          (attach local (full 0 JYP_SEQUENCE))
+          (return (call jy_repl_expression start (finish local)))))
+      (if (|| (|| (at JY_TYPE) (at JY_MODULE))
+              (|| (at JY_IMPORT) (|| (at JY_OPEN) (at JY_EXTERNAL))))
+        (return (call jy_declaration 0 0)))
+      (return (call jy_repl_expression start (full 0 JYP_SEQUENCE)))))
+
+  (fn int jy_repl_program ()
+    (block
+      (let int program (open-node "program" 0))
+      (need program)
+      (while (! (at JY_EOF))
+        (block
+          (if (! (at JY_SEP)) (attach program (call jy_repl_phrase)))
+          (if (! (at JY_EOF)) (take JY_SEP (string "expected ';;' after REPL phrase")))))
       (return (call jy_finish program (here))))))

@@ -261,13 +261,8 @@
       (if (!= (index unit 1) 45) (return -1))
       (if (! (index unit 2)) (return 1))
       (let int at 2)
-      (let int64_t magnitude 0)
-      (while (call jycss_digit (index unit at))
-        (block
-          (set magnitude (+ (* magnitude 10) (- (index unit at) 48)))
-          ; Browsers require a signed 32-bit value for the compact -B token.
-          (if (> magnitude 2147483648) (return -1))
-          (set at (+ at 1))))
+       ; Keep the integer's spelling; the native engine interprets its range.
+       (while (call jycss_digit (index unit at)) (set at (+ at 1)))
       (if (index unit at) (return -1))
       (return 2)))
 

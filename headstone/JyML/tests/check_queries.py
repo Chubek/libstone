@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import tempfile
 
-from browser import run_firefox
+from browser import engine_names, run_browsers
 from check_backend import BUILD, COMPILER, compile_in, compile_program
 from check_dom import walk
 
@@ -97,12 +97,12 @@ def main():
         compile_program(directory, 'plain')
         compile_program(directory, 'optimized', '-O2')
         (directory / 'program.jyml').unlink()
-        run_firefox(directory, '''
+        run_browsers(directory, '''
             const {verify} = await import("./verify.mjs");
             verify(await import("./plain.mjs"));
             verify(await import("./optimized.mjs"));
         ''')
-    print('JyML stage 6 query tests passed (Firefox differential checks)')
+    print(f'JyML stage 6 query tests passed ({engine_names()} differential checks)')
 
 
 if __name__ == '__main__':

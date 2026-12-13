@@ -1,0 +1,11 @@
+module Hidden : sig
+  type t;;
+  val make : int -> t;;
+  val read : t -> int;;
+end = struct
+  type t = int;;
+  let make n = n;;
+  let read (n : int) = n;;
+end;;
+
+let answer = Hidden.read (Hidden.make 42);;

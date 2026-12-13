@@ -63,7 +63,7 @@ The tree uses source child order. The main node layouts are:
 | `module`, `module_type`, `import`, `open`, `external`, `val` | Name or path first; any type, alias, signature, or module/external definition in source order |
 | `html`, `dom` | Ordered markup children, including whitespace |
 | `markup_element` | Attributes and spreads first, then ordered contents |
-| `markup_attr`, `markup_spread` | Static value or hole for `markup_attr` (no child for presence), a hole for `markup_spread` |
+| `markup_attr`, `markup_spread`, `markup_event` | Static value or hole for `markup_attr` (no child for presence), a hole for a spread or event |
 | `css`, `xpath` | Located query ASTs; the literal's `text` retains its verbatim body |
 | `hole` | One ML expression |
 
@@ -71,7 +71,7 @@ Literal, identifier, and constructor nodes are leaves. In pattern position
 there are also wildcard, constructor application, cons, alias, and
 alternative nodes. Type positions use variables, qualified names, record
 types, products, applications and arrows. Markup has `markup_text` and
-`markup_comment` leaves. Event handlers are scheduled for Stage 7.
+`markup_comment` leaves.
 
 ## Binding, modules and evaluation
 
@@ -207,13 +207,19 @@ element. `List.length`, `List.reverse`, and `List.append` operate on lists;
 `@` appends lists as well. `Array.length`, `Array.get`, and `Array.set` use
 zero-based integer indices. `String.length`, `String.get`, `String.concat`,
 and `String.slice` use Unicode scalars, with an exclusive slice end.
+`String.equal` compares string contents.
 An out-of-bounds index traps. The corresponding flat names, such as
 `list_map` and `array_get`, are available as ordinary prelude bindings.
 
 `module M : S = struct … end` checks and exposes the members declared in
 `S`. A signature can narrow a value's type and hide other members. Abstract
-type specifications can hide constructors of a nominal variant. A manifest
-type specification checks the stated equation or variant shape.
+specifications such as `type t` give `M.t` a fresh type identity, whether the
+implementation uses an alias or a variant. Its representation and constructors
+are private. Independently constrained modules have distinct abstract types;
+an unconstrained alias `module Alias = M` preserves `M`'s type identities.
+A manifest equation such as `type u = t list` exposes that equality using the
+signature's types. An explicit variant specification exposes the declared
+constructors with their public payload types.
 `external f : int -> int = "./bridge.mjs" "transform"` declares a trusted
 monomorphic JavaScript export; when the final string is absent, the export
 name is `f`. Relative foreign specifiers are resolved from the declaring JyML
@@ -246,11 +252,13 @@ without moving evaluation across a closure, branch, or argument boundary.
 To replay AMIR containing relative imports, write the SDK's JavaScript output
 to the directory the imports were prepared for.
 
-The backend converts direct, saturated self-tail calls to loops where the
-curried function performs no work between arguments. Each iteration binds
-fresh parameter values for closures to capture. Calls through another function
-or a recursive peer, and calls through curried prefixes that perform pattern
-checks between arguments, use ordinary JavaScript calls.
+The backend converts direct, saturated self-tail calls to loops. Each
+iteration binds fresh parameter values for closures to capture. The backend
+also handles curried functions whose continuation comes from a lexical
+lambda, including when a higher-order function passes the closure through.
+Pattern checks and other prefix operations still run before later arguments.
+Calls with an unrecognized self binding, mutual recursion, and continuations
+created by an opaque foreign wrapper can still use the JavaScript stack.
 `-O2` additionally folds supported constant expressions and discards unused
 pure local bindings. Effects and operations that may trap still run in order.
 
@@ -283,7 +291,8 @@ let show () =
 - Tags and attributes are ASCII case-insensitive. Non-void elements need a
   matching closing tag. Void elements (`br`, `col`, `hr`, `img`, `input`,
   and `wbr`) use `>` or `/>` without content or a closing tag. JyML checks
-  nesting and does not apply the browser's parser error recovery.
+  nesting and does not apply the browser's parser error recovery. Descendants
+  of links and buttons cannot carry `tabindex`.
 - A child hole accepts strings, `int`, `float`, descriptions, and recursively
   lists and options of those types. Lists insert in order and `None` inserts
   nothing. Strings always become text, even when they contain `<` or `&`.
@@ -298,8 +307,9 @@ let show () =
   attributes. Attributes and child holes evaluate once in source order when
   the description is created.
 - The supported elements and attributes are an HTML subset. Attribute
-  names, value types, and element contexts are checked. Inline handlers,
-  styles, executable tags, and raw markup interpolation are unavailable.
+  names, value types, and element contexts are checked. Script text in
+  attributes, styles, executable tags, and raw markup interpolation are
+  unavailable.
   URLs allow relative paths and `http`/`https`, plus `mailto`/`tel` for
   links. The compiler checks literal URL text and the runtime checks
   dynamically supplied URLs.
@@ -390,6 +400,71 @@ one root; XPath requires a context node supported by the native evaluator.
 | `DOM.evaluate` | `DOM -> 'a XPath -> 'a` |
 | `Attribute.name`, `Attribute.localName`, `Attribute.value` | `Attribute -> string` |
 | `Attribute.namespaceURI` | `Attribute -> string option` |
+
+## Events and browser applications
+
+The generated event catalog defines `on:click`, `on:input`, `on:keydown`, and
+`on:submit`. An event attribute is a single JyML hole with type
+`tag_click Event -> unit`, `tag_input Event -> unit`, `tag_keydown Event -> unit`,
+or `tag_submit Event -> unit`. The compiler checks the target: `input`
+events attach to input, textarea, or select elements, and `submit` attaches
+to forms. Click and keydown may attach to any supported element.
+
+```jyml
+let clicked (event : tag_click Event) = Event.preventDefault event;;
+let button = dom {<button on:click="${clicked}">Try it</button>};;
+let () = DOM.mount (DOM.document ()) (DOM.of_handle button);;
+```
+
+`Event.preventDefault` cancels a cancelable event when called during its
+dispatch. `Event.key` reads the key of a keydown event; `Event.inputValue`
+reads the bound control's value for an input event. `Event.onClick`,
+`Event.onInput`, `Event.onKeydown`, and `Event.onSubmit` register the same
+typed callbacks on a compatible single-element `DOM` instance and return
+a `Listener`. `Event.remove listener` unregisters it permanently.
+
+Listeners are associated with the live native nodes. `DOM.remove` and
+`DOM.replace` detach listeners from the unmounted subtree; mounting a retained
+instance reactivates its remaining listeners once. `DOM.dispose` removes the
+subtree and its listener registrations permanently. A disposed handle,
+including an alias created by a query, cannot be mounted or used again.
+
+| Operation | Type |
+|---|---|
+| `Node.text` | `string -> Node` |
+| `Input.value`, `Input.setValue` | `tag_input Handle -> string`, `tag_input Handle -> string -> unit` |
+| `Button.disabled`, `Button.setDisabled` | `tag_button Handle -> bool`, `tag_button Handle -> bool -> unit` |
+| `Form.reset`, `Form.requestSubmit` | `tag_form Handle -> unit` |
+| `Canvas.width`, `Canvas.height` | `tag_canvas Handle -> int` |
+| `Canvas.fillRect` | `tag_canvas Handle -> float -> float -> float -> float -> unit` |
+
+`Selector.select` and `Selector.selectAll` are also available for CSS,
+and `XPath.evaluate` for XPath. Their types match the corresponding `DOM`
+operations.
+
+Promises use the postfix type `'a Promise`. Continuations run on the native
+promise queue. `then` maps the payload; a promise returned as a payload is
+preserved as a nested promise. Native JavaScript externals can take and
+return promises of ordinary values using the same primitive representations
+as JyML. JyML boxes nested promises and other callable-`then` payloads
+internally to prevent JavaScript from flattening them. JavaScript rejection
+reasons reach JyML rejection callbacks as strings (an error's message when
+available).
+
+| Operation | Type |
+|---|---|
+| `Promise.resolve` | `'a -> 'a Promise` |
+| `Promise.reject` | `string -> 'a Promise` |
+| `Promise.then` | `('a -> 'b) -> 'a Promise -> 'b Promise` |
+| `Promise.catch` | `(string -> 'a) -> 'a Promise -> 'a Promise` |
+| `Promise.observe` | `('a -> unit) -> (string -> unit) -> 'a Promise -> unit` |
+
+`jymlc --html app.jyml -o app.html` embeds the generated ES module and the
+JyML runtime in one page. It can be opened from disk without a server.
+The loader encodes the module as base64 so program text cannot end the
+script element. Programs with external JavaScript module imports use
+ordinary `.mjs` output instead. The examples `counter.jyml`, `form.jyml`,
+and `search.jyml` use only JyML and the shipped prelude.
 
 ## Embedded language boundaries
 

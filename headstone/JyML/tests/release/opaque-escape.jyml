@@ -1,0 +1,6 @@
+module Original = struct
+  type t = Box of int;;
+  let make n = Box n;;
+end;;
+module Hidden : sig type t;; val make : int -> t end = Original;;
+let leaked : Original.t = Hidden.make 42;;

@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-from browser import run_firefox
+from browser import engine_names, run_browsers
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -114,7 +114,7 @@ def check_node(directory):
 
 
 def check_browser(directory):
-    run_firefox(directory, '''
+    run_browsers(directory, '''
         const {verify} = await import("./verify.mjs");
         const plain = verify(await import("./plain.mjs"));
         const optimized = verify(await import("./optimized.mjs"));
@@ -143,7 +143,7 @@ def main():
         shutil.rmtree(source)
         check_node(relocated)
         check_browser(relocated)
-    print('JyML stage 4 ECMAScript backend tests passed (Node and Firefox)')
+    print(f'JyML stage 4 ECMAScript backend tests passed (Node and {engine_names()})')
 
 
 if __name__ == '__main__':

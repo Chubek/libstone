@@ -3,12 +3,15 @@
 (module JyMLMarkup
   (import "Lexer.am8")
   (import "MarkupEntities.am8")
+  (import "EventCatalog.am8")
   (import "Storage.am8")
-  (export jym_parse jym_attribute jym_context jym_child_allowed jym_text_allowed)
+  (export jym_parse jym_attribute jym_context jym_child_allowed jym_text_allowed
+    jym_attribute_in_context)
 
   (enum JyMarkupState (JYM_ARENA))
   (enum JyMarkupField (JYM_AT JYM_END JYM_HOLES JYM_NEXT JYM_WIDTH))
-  (enum JyMarkupContext ((JYM_PHRASING 1) (JYM_ANCHOR 2) (JYM_BUTTON 4) (JYM_FORM 8) (JYM_LABEL 16)))
+  (enum JyMarkupContext ((JYM_PHRASING 1) (JYM_ANCHOR 2) (JYM_BUTTON 4) (JYM_FORM 8)
+    (JYM_LABEL 16) (JYM_HEADER_FOOTER 32) (JYM_SECTION_HEADING 64) (JYM_TABLE 128)))
   (syntax (state $field) (call jy_get JYM_ARENA parser $field))
   (syntax (store $field $value) (expr (call jy_set JYM_ARENA parser $field $value)))
   (syntax (move $at) (store JYM_AT $at))
@@ -411,18 +414,48 @@
       (if quote (move (+ (here) 1)))
       (return value)))
 
-  (fn int jym_duplicate_attribute ((int element) ((ptr (const char)) name))
+  (fn int jym_duplicate_attribute ((int element) ((ptr (const char)) name) ((ptr (const char)) kind))
     (block
       (let int index 0)
       (while (< index (call jy_count element))
         (block
           (let int attribute (call jy_at element index))
-          (if (same (call jy_kind attribute) "markup_attr")
+          (if (call jy_same (call jy_kind attribute) kind)
             (if (call jy_same (call jy_text attribute) name) (return 1)))
           (set index (+ index 1))))
       (return 0)))
 
-  (fn int jym_attribute_node ((int parser) (int element) ((ptr (const char)) tag))
+  (fn int jym_event_node ((int parser) (int element) ((ptr (const char)) tag) (int start))
+    (block
+      (move (+ (here) 1))
+      (let (ptr (const char)) name (call jym_name parser))
+      (let int event (call jy_event_id name))
+      (if (! event) (error start (call jy_join "unsupported markup event: " name)))
+      (let (ptr (const char)) tags (call jy_event_tags event))
+      (if (&& (! (same tags "*")) (! (call jym_one_of tag tags)))
+        (error start (call jy_join "markup event is not allowed on this element: " name)))
+      (if (call jym_duplicate_attribute element name "markup_event")
+        (error start (call jy_join "duplicate markup event: " name)))
+      (expr (call jym_skip_space parser))
+      (if (! (starts "="))
+        (error start "markup event requires a whole handler interpolation"))
+      (move (+ (here) 1))
+      (expr (call jym_skip_space parser))
+      (let int value (call jym_attribute_value parser))
+      (need value)
+      (if (! (same (call jy_kind value) "hole"))
+        (error (call jy_node_start value) "markup event requires a whole handler interpolation"))
+      (let int attribute (call jy_text_node "markup_event" start (here) name))
+      (attach attribute value)
+      (return attribute)))
+
+  (fn int jym_attribute_in_context (((ptr (const char)) name) (int context) (int position))
+    (block
+      (if (&& (& context (| JYM_ANCHOR JYM_BUTTON)) (same name "tabindex"))
+        (error position "tabindex is not allowed on a descendant of <a> or <button>"))
+      (return 1)))
+
+  (fn int jym_attribute_node ((int parser) (int element) ((ptr (const char)) tag) (int context))
     (block
       (let int start (here))
       (if (|| (starts "...") (call jym_hole parser))
@@ -435,10 +468,13 @@
           (return spread)))
       (if (! (call jym_letter (current))) (error start "expected markup attribute name"))
       (let (ptr (const char)) name (call jym_name parser))
+      (need (call jym_attribute_in_context name context start))
+      (if (&& (same name "on") (starts ":"))
+        (return (call jym_event_node parser element tag start)))
       (let int end (here))
       (let int kind (call jym_attribute tag name))
       (if (! kind) (error start (call jy_join "unsafe or unsupported markup attribute: " name)))
-      (if (call jym_duplicate_attribute element name)
+      (if (call jym_duplicate_attribute element name "markup_attr")
         (error start (call jy_join "duplicate markup attribute: " name)))
       (expr (call jym_skip_space parser))
       (if (! (starts "="))
@@ -464,7 +500,7 @@
       (if value (attach attr value))
       (return attr)))
 
-  (fn int jym_open_end ((int parser) (int element) ((ptr (const char)) tag))
+  (fn int jym_open_end ((int parser) (int element) ((ptr (const char)) tag) (int context))
     (block
       (while 1
         (block
@@ -479,7 +515,7 @@
           (if (== (current) -1) (error (here) "unterminated markup opening tag"))
           (if (! separated)
             (error (here) "expected space or end of markup opening tag"))
-          (attach element (call jym_attribute_node parser element tag))))
+          (attach element (call jym_attribute_node parser element tag context))))
       (return 0)))
 
   (fn int jym_context (((ptr (const char)) tag) (int context))
@@ -490,6 +526,9 @@
       (if (same tag "button") (set context (| context JYM_BUTTON)))
       (if (same tag "form") (set context (| context JYM_FORM)))
       (if (same tag "label") (set context (| context JYM_LABEL)))
+      (if (one-of tag "dt footer header th") (set context (| context JYM_HEADER_FOOTER)))
+      (if (one-of tag "dt th") (set context (| context JYM_SECTION_HEADING)))
+      (if (same tag "caption") (set context (| context JYM_TABLE)))
       (return context)))
 
   (fn int jym_child_allowed (((ptr (const char)) parent) ((ptr (const char)) child) (int context))
@@ -498,6 +537,10 @@
       (if (&& (& context (| JYM_ANCHOR JYM_BUTTON)) (one-of child "a button input label select textarea")) (return 0))
       (if (&& (& context JYM_FORM) (same child "form")) (return 0))
       (if (&& (& context JYM_LABEL) (same child "label")) (return 0))
+      (if (&& (& context JYM_HEADER_FOOTER) (one-of child "footer header")) (return 0))
+      (if (&& (& context JYM_SECTION_HEADING) (one-of child "article aside h1 h2 h3 h4 h5 h6 nav section"))
+        (return 0))
+      (if (&& (& context JYM_TABLE) (same child "table")) (return 0))
       (if (one-of parent "option textarea") (return 0))
       (if (one-of parent "ul ol") (return (same child "li")))
       (if (same parent "dl") (return (one-of child "dt dd")))
@@ -550,7 +593,7 @@
       (if (! (call jym_child_allowed parent tag context))
         (error start (call jy_join "invalid markup nesting for <" (call jy_join tag ">"))))
       (let int node (call jy_text_node "markup_element" start (here) tag))
-      (need (call jym_open_end parser node tag))
+      (need (call jym_open_end parser node tag context))
       (if (! (call jym_void tag))
         (need (call jym_children parser node tag (call jym_context tag context) (+ depth 1))))
       (return (call jy_finish node (here)))))

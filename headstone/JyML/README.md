@@ -2,8 +2,11 @@
 
 An ML-to-ECMAScript compiler under development. Read [AGENTS.md](AGENTS.md)
 for the eight-stage implementation contract. Start from the libstone checkout
-with a C++20 compiler, POSIX shell, make, Python 3.9+, Node with ES modules,
-and Firefox for the headless browser gate.
+with a C++20 compiler, POSIX shell, make, Python 3.9+, Node 22 or newer,
+and Firefox for the headless browser gates.
+
+[Reference](docs/reference.md) · [Install and release verification](docs/release.md)
+· [Migration notes](docs/migration.md)
 
 ```sh
 cd headstone/JyML
@@ -49,11 +52,23 @@ Stage 6 adds [typed CSS selectors and XPath](docs/language.md#css-selectors-and-
 Use `DOM.select`, `DOM.selectAll`, and `DOM.evaluate` to run a checked query
 against a live browser context.
 
+Stage 7 adds [typed events, promises, and standalone HTML](docs/language.md#events-and-browser-applications).
+Compile the counter, greeting form, or searchable list and open the resulting
+page directly in Firefox:
+
+```sh
+build/jymlc --html examples/counter.jyml -o build/counter.html
+build/jymlc --html examples/form.jyml -o build/form.html
+build/jymlc --html examples/search.jyml -o build/search.html
+```
+
 Amalgam8 builds the lexer, parser, linker, type checker, and specialization
 passes from `src/Compiler.am8`. `src/host.cpp` provides source I/O, storage, and
 JSON transport.
 `scripts/jymlc.py` passes `functional-v1` output to the checked SDK. With no
 `-o` the CLI writes to stdout. Generated project files live in `build/`.
-`make check-6` runs the cumulative frontend and execution gates in Node and
-Firefox. Set `JYML_FIREFOX` to select a Firefox executable. See
-[STATUS.md](STATUS.md) for verification details.
+`build/jymlc --repl` starts a persistent Node session. `make check` runs
+the cumulative gates, including the multi-module example in Firefox and
+Chromium. `make check-release` rebuilds from the source distribution and
+verifies both browsers, repeat builds, syntax packs, and installation.
+See [STATUS.md](STATUS.md) for verification details.

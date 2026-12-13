@@ -6,7 +6,7 @@ import shutil
 import subprocess
 import tempfile
 
-from browser import run_firefox
+from browser import engine_names, run_browsers
 from check_backend import BUILD, COMPILER, compile_in, compile_program
 
 
@@ -80,12 +80,12 @@ def main():
                 throw Error("descriptions must be immutable");
             }
         '''], cwd=directory, check=True, timeout=30)
-        run_firefox(directory, '''
+        run_browsers(directory, '''
             const {verify} = await import("./verify.mjs");
             verify(await import("./plain.mjs"));
             verify(await import("./optimized.mjs"));
         ''')
-    print('JyML stage 5 DOM tests passed (Node and Firefox)')
+    print(f'JyML stage 5 DOM tests passed (Node and {engine_names()})')
 
 
 if __name__ == '__main__':

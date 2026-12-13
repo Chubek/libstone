@@ -1,0 +1,46 @@
+let names = ["Ada"; "Grace"; "Linus"; "Margaret"];;
+let row (name : string) = html {<li>${name}</li>};;
+
+let contains text query =
+  let length = String.length text in
+  let width = String.length query in
+  let rec at start =
+    let stop = start + width in
+    if stop > length then false
+    else String.equal (String.slice text start stop) query || at (start + 1) in
+  at 0;;
+
+let rec matching query items =
+  match items with
+  | [] -> []
+  | name :: rest ->
+      if contains name query then name :: matching query rest
+      else matching query rest;;
+
+let display query =
+  match DOM.select (DOM.document ()) css { ul#results } with
+  | None -> ()
+  | Some old ->
+      let rows = List.map row (matching query names) in
+      let next = dom {<ul id="results">${rows}</ul>} in
+      DOM.replace (DOM.of_handle old) (DOM.of_handle next);;
+
+let changed (event : tag_input Event) = display (Event.inputValue event);;
+let keydown (event : tag_keydown Event) =
+  if String.equal (Event.key event) "Escape" then
+    match DOM.select (DOM.document ()) css { input#filter } with
+    | None -> ()
+    | Some field ->
+        Event.preventDefault event;
+        Input.setValue field "";
+        display ""
+  else ();;
+
+let initial_rows = List.map row names;;
+let page = dom {<main>
+  <h1>Searchable list</h1>
+  <label for="filter">Search names</label>
+  <input id="filter" type="search" on:input="${changed}" on:keydown="${keydown}">
+  <ul id="results">${initial_rows}</ul>
+</main>};;
+let () = DOM.mount (DOM.document ()) (DOM.of_handle page);;

@@ -1,0 +1,53 @@
+external host_result : bool -> int Promise = "./host.mjs" "result";;
+external host_increment : int Promise -> int Promise = "./host.mjs" "increment";;
+
+let clicks = ref 0;;
+let extra_clicks = ref 0;;
+let submissions = ref 0;;
+let clicked (event : tag_click Event) = clicks := !clicks + 1;;
+let extra (event : tag_click Event) = extra_clicks := !extra_clicks + 1;;
+let submitted (event : tag_submit Event) =
+  Event.preventDefault event;
+  submissions := !submissions + 1;;
+
+let tree () = DOM.of_handle (dom {<section>
+  <button id="child" type="button" on:click="${clicked}">Click</button>
+  <form id="form" on:submit="${submitted}">
+    <input id="field" value="seed">
+    <button type="submit">Submit</button>
+  </form>
+  <canvas width="4" height="3"></canvas>
+</section>});;
+
+let mount tree = DOM.mount (DOM.document ()) tree;;
+let unmount tree = DOM.remove tree;;
+let dispose tree = DOM.dispose tree;;
+let button tree = Selector.select tree css { button#child };;
+let button_count tree = XPath.evaluate tree xpath { count(.//button) };;
+let field tree = DOM.select tree css { input#field };;
+let form tree = DOM.select tree css { form#form };;
+let canvas tree = DOM.select tree css { canvas };;
+let add (target : tag_button Handle) = Event.onClick (DOM.of_handle target) extra;;
+let remove token = Event.remove token;;
+let set_button target disabled = Button.setDisabled target disabled;;
+let read_button target = Button.disabled target;;
+let input_value target = Input.value target;;
+let input_set target value = Input.setValue target value;;
+let reset target = Form.reset target;;
+let submit target = Form.requestSubmit target;;
+let draw target = Canvas.fillRect target 0.0 0.0 1.0 1.0;;
+let dimensions target = (Canvas.width target, Canvas.height target);;
+let counts () = (!clicks, !extra_clicks, !submissions);;
+
+let incoming good =
+  let advanced = Promise.then (fun n -> n + 1) (host_result good) in
+  Promise.catch (fun reason -> match reason with | "host refusal" -> 9 | _ -> 0) advanced;;
+let outgoing () = host_increment (Promise.resolve 41);;
+
+let nested () =
+  let result = ref 0 in
+  let failure _ = result := -1 in
+  let outer = Promise.resolve (Promise.resolve 41) in
+  Promise.observe (fun inner -> Promise.observe (fun n -> result := n + 1) failure inner)
+    failure outer;
+  fun () -> !result;;

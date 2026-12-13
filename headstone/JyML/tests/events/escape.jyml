@@ -1,0 +1,2 @@
+let marker = "</script><script>window.jymlInjected = true</script><!--🙂";;
+let () = DOM.mount (DOM.document ()) (DOM.of_handle (dom {<p id="escaped">${Node.text marker}</p>}));;

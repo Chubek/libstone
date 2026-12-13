@@ -1,0 +1,30 @@
+let display (message : string) =
+  match DOM.select (DOM.document ()) css { p#status } with
+  | None -> ()
+  | Some old ->
+      let next = dom {<p id="status" role="status">${message}</p>} in
+      DOM.replace (DOM.of_handle old) (DOM.of_handle next);;
+
+let submit (event : tag_submit Event) =
+  Event.preventDefault event;
+  match DOM.select (DOM.document ()) css { input#name } with
+  | None -> ()
+  | Some field ->
+      let name = Input.value field in
+      let validation =
+        if String.length name = 0 then Promise.reject "Enter a name"
+        else Promise.resolve name in
+      display "Checking…";
+      let greeting = Promise.then (fun text -> "Hello, " ^ text) validation in
+      Promise.observe display (fun reason -> display ("Error: " ^ reason)) greeting;;
+
+let page = dom {<main>
+  <h1>Greeting form</h1>
+  <form id="greeting" on:submit="${submit}">
+    <label for="name">Name</label>
+    <input id="name" name="name" type="text">
+    <button type="submit">Greet</button>
+  </form>
+  <p id="status" role="status">Ready</p>
+</main>};;
+let () = DOM.mount (DOM.document ()) (DOM.of_handle page);;

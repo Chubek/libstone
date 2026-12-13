@@ -1,0 +1,45 @@
+import "./trails.jyml";;
+
+let trail_list filter = html {<ul id="trails">${Trails.rows filter}</ul>};;
+
+let changed (event : tag_input Event) =
+  match DOM.select (DOM.document ()) css { ul#trails } with
+  | None -> ()
+  | Some old ->
+      let next = DOM.create_element (trail_list (Event.inputValue event)) in
+      DOM.replace (DOM.of_handle old) (DOM.of_handle next);;
+
+let status (message : string) =
+  match DOM.select (DOM.document ()) css { p#trail-status } with
+  | None -> ()
+  | Some old ->
+      let next = dom {<p id="trail-status" role="status">${message}</p>} in
+      DOM.replace (DOM.of_handle old) (DOM.of_handle next);;
+
+let submit (event : tag_submit Event) =
+  Event.preventDefault event;
+  match DOM.select (DOM.document ()) css { main > ul#trails } with
+  | None -> ()
+  | Some list ->
+      let scope = DOM.of_handle list in
+      let has_open = DOM.evaluate scope xpath { boolean(./li[@data-open = 'yes']) } in
+      let first = DOM.evaluate scope xpath { string(./li[@data-open = 'yes'][1]/span) } in
+      let report =
+        if has_open then Promise.resolve first
+        else Promise.reject "No open trails in these results" in
+      status "Checking…";
+      let recommendation = Promise.then (fun name -> "Try " ^ name) report in
+      Promise.observe status (fun reason -> status ("Sorry: " ^ reason)) recommendation;;
+
+let page = dom {<main>
+  <h1>Trail finder</h1>
+  <p id="trail-count">${Trails.open_count} open trails in the catalog</p>
+  <form id="trail-search" on:submit="${submit}">
+    <label for="trail-code">Trail code (ridge, fen, or creek)</label>
+    <input id="trail-code" type="search" on:input="${changed}">
+    <button type="submit">Recommend an open trail</button>
+  </form>
+  ${trail_list ""}
+  <p id="trail-status" role="status">Ready</p>
+</main>};;
+let () = DOM.mount (DOM.document ()) (DOM.of_handle page);;
