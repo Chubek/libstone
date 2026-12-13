@@ -1,0 +1,8 @@
+program cat_stdin
+source stdin
+rule Output : Bytes = stdin()
+rule Output : Bytes = newline(Output)
+synthesize Output
+case "" => ""
+case "a\0b" => "a\0b"
+case "line\n" => "line\n"

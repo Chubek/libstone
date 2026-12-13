@@ -1,0 +1,15 @@
+# A newline counter in the style of wc -l.
+program wc_lines
+source stdin
+rule Input : Bytes = stdin()
+rule N : Count = size(Input)
+rule N : Count = words(Input)
+rule N : Count = lines(Input)
+rule Text : Bytes = decimal(N)
+rule Output : Bytes = newline(Text)
+synthesize Output
+depth 3
+case "" => "0\n"
+case "unfinished" => "0\n"
+case "a b\nc d\nlast" => "2\n"
+case "\0\n\n" => "2\n"

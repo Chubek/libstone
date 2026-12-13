@@ -1,0 +1,16 @@
+# List the current directory or one path. -a includes hidden entries.
+program ls_names
+source directory
+rule Raw : Names = entries()
+rule Flag : Flag = all()
+rule Selected : Names = visible(Raw, Flag)
+rule Selected : Names = reverse(Raw)
+rule Ordered : Names = sort(Selected)
+rule Ordered : Names = reverse(Selected)
+rule Output : Bytes = listing(Ordered)
+rule Output : Bytes = listing(Selected)
+synthesize Output
+depth 3
+case false ["z", ".git", "a"] => "a\nz\n"
+case true ["z", ".git", "a"] => ".\n..\n.git\na\nz\n"
+case false [] => ""
