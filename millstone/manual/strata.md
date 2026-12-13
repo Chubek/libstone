@@ -1010,12 +1010,32 @@ Compatibility group: `parsec`, `peg`.
 | [pcb-stackup](engineering-kernels.md) | `storage-core` |
 | [pdf](mulib-pdf.md) | `buffer`, `strbuf` |
 | [pdfannot](mulib-pdfannot.md) | `typecore` |
+| [pdfasciihex](mulib-pdfasciihex.md) | `typecore` |
+| [pdfattach](mulib-pdfattach.md) | `typecore` |
+| [pdfbox](mulib-pdfbox.md) | `typecore` |
 | [pdfcanvas](mulib-pdfcanvas.md) | `typecore` |
+| [pdfcolor](mulib-pdfcolor.md) | `typecore` |
+| [pdfdate](mulib-pdfdate.md) | `typecore` |
+| [pdfdest](mulib-pdfdest.md) | `typecore` |
 | [pdffont](mulib-pdffont.md) | `typecore` |
+| [pdfform](mulib-pdfform.md) | `typecore` |
 | [pdfimage](mulib-pdfimage.md) | `typecore` |
+| [pdfimagefit](mulib-pdfimagefit.md) | `typecore` |
+| [pdflabels](mulib-pdflabels.md) | `typecore` |
+| [pdflink](mulib-pdflink.md) | `typecore` |
+| [pdfmatrix](mulib-pdfmatrix.md) | `typecore` |
 | [pdfmetadata](mulib-pdfmetadata.md) | `typecore` |
+| [pdfname](mulib-pdfname.md) | `typecore` |
+| [pdfoptimize](mulib-pdfoptimize.md) | `typecore` |
 | [pdfoutline](mulib-pdfoutline.md) | `typecore` |
+| [pdfpage](mulib-pdfpage.md) | `typecore` |
+| [pdfsecurity](mulib-pdfsecurity.md) | `typecore` |
+| [pdfsignature](mulib-pdfsignature.md) | `typecore` |
+| [pdfstring](mulib-pdfstring.md) | `typecore` |
 | [pdfstructure](mulib-pdfstructure.md) | `typecore` |
+| [pdftextlayout](mulib-pdftextlayout.md) | `typecore` |
+| [pdfvalidate](mulib-pdfvalidate.md) | `typecore` |
+| [pdfxref](mulib-pdfxref.md) | `typecore` |
 | [perlpod](mulib-perlpod.md) | `strbuf`, `utf8` |
 | [phrasequery](mulib-phrasequery.md) | `positions` |
 | [physical-def](engineering-kernels.md) | `storage-core` |

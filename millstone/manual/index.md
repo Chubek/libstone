@@ -1556,12 +1556,32 @@ canonical entry points and compatibility behavior.
 | [pci](mulib-pci.md) | Backend-neutral conventional PCI discovery and ECAM offsets. | [header](../kernels/mulib-pci.h) · [example](../examples/modules/pci.c) |
 | [pdf](mulib-pdf.md) | Deterministic PDF 1.4 generation: pages, Helvetica text and vector paths. | [header](../kernels/mulib-pdf.h) · [example](../examples/modules/pdf.c) |
 | [pdfannot](mulib-pdfannot.md) | Owned bounded registry of annotations and destinations; replace, lookup and remove by name. | [header](../kernels/mulib-pdfannot.h) · [example](../examples/mulib-pdfannot.c) |
+| [pdfasciihex](mulib-pdfasciihex.md) | PDF ASCIIHex filter encoding and decoding. | [header](../kernels/mulib-pdfasciihex.h) · [example](../examples/mulib-pdfasciihex.c) |
+| [pdfattach](mulib-pdfattach.md) | Embedded-file streams and file specification dictionaries. | [header](../kernels/mulib-pdfattach.h) · [example](../examples/mulib-pdfattach.c) |
+| [pdfbox](mulib-pdfbox.md) | PDF page box geometry and validation. | [header](../kernels/mulib-pdfbox.h) · [example](../examples/mulib-pdfbox.c) |
 | [pdfcanvas](mulib-pdfcanvas.md) | Single-page PDF 1.4 document writer with Helvetica ASCII text. | [header](../kernels/mulib-pdfcanvas.h) · [example](../examples/mulib-pdfcanvas.c) |
+| [pdfcolor](mulib-pdfcolor.md) | PDF device color content operators. | [header](../kernels/mulib-pdfcolor.h) · [example](../examples/mulib-pdfcolor.c) |
+| [pdfdate](mulib-pdfdate.md) | PDF date parsing and formatting. | [header](../kernels/mulib-pdfdate.h) · [example](../examples/mulib-pdfdate.c) |
+| [pdfdest](mulib-pdfdest.md) | Explicit PDF destination serialization. | [header](../kernels/mulib-pdfdest.h) · [example](../examples/mulib-pdfdest.c) |
 | [pdffont](mulib-pdffont.md) | Bounds-checked output pdffont structures binary inspection and record access. | [header](../kernels/mulib-pdffont.h) · [example](../examples/mulib-pdffont.c) |
+| [pdfform](mulib-pdfform.md) | AcroForm text field dictionary emission. | [header](../kernels/mulib-pdfform.h) · [example](../examples/mulib-pdfform.c) |
 | [pdfimage](mulib-pdfimage.md) | Bounds-checked output pdfimage structures binary inspection and record access. | [header](../kernels/mulib-pdfimage.h) · [example](../examples/mulib-pdfimage.c) |
+| [pdfimagefit](mulib-pdfimagefit.md) | Page-fitting geometry for image placement and raster export. | [header](../kernels/mulib-pdfimagefit.h) · [example](../examples/mulib-pdfimagefit.c) |
+| [pdflabels](mulib-pdflabels.md) | PDF-style page label formatting from caller-provided ranges. | [header](../kernels/mulib-pdflabels.h) · [example](../examples/mulib-pdflabels.c) |
+| [pdflink](mulib-pdflink.md) | PDF link annotation emission. | [header](../kernels/mulib-pdflink.h) · [example](../examples/mulib-pdflink.c) |
+| [pdfmatrix](mulib-pdfmatrix.md) | PDF affine transformation operations. | [header](../kernels/mulib-pdfmatrix.h) · [example](../examples/mulib-pdfmatrix.c) |
 | [pdfmetadata](mulib-pdfmetadata.md) | Owned bounded registry of PDF metadata entries; replace, lookup and remove by name. | [header](../kernels/mulib-pdfmetadata.h) · [example](../examples/mulib-pdfmetadata.c) |
+| [pdfname](mulib-pdfname.md) | PDF name object encoding and decoding. | [header](../kernels/mulib-pdfname.h) · [example](../examples/mulib-pdfname.c) |
+| [pdfoptimize](mulib-pdfoptimize.md) | Object reachability, relocation and byte accounting for PDF pruning. | [header](../kernels/mulib-pdfoptimize.h) · [example](../examples/mulib-pdfoptimize.c) |
 | [pdfoutline](mulib-pdfoutline.md) | Owned bounded registry of bookmark titles and destinations; replace, lookup and remove by name. | [header](../kernels/mulib-pdfoutline.h) · [example](../examples/mulib-pdfoutline.c) |
+| [pdfpage](mulib-pdfpage.md) | Page selection, split ranges and merge destinations for PDF assembly. | [header](../kernels/mulib-pdfpage.h) · [example](../examples/mulib-pdfpage.c) |
+| [pdfsecurity](mulib-pdfsecurity.md) | Standard security handler dictionary and permission policy emission. | [header](../kernels/mulib-pdfsecurity.h) · [example](../examples/mulib-pdfsecurity.c) |
+| [pdfsignature](mulib-pdfsignature.md) | Unsigned signature fields, signature dictionaries and byte ranges. | [header](../kernels/mulib-pdfsignature.h) · [example](../examples/mulib-pdfsignature.c) |
+| [pdfstring](mulib-pdfstring.md) | PDF string object encoding and decoding. | [header](../kernels/mulib-pdfstring.h) · [example](../examples/mulib-pdfstring.c) |
 | [pdfstructure](mulib-pdfstructure.md) | Owned bounded registry of structural role tags; replace, lookup and remove by name. | [header](../kernels/mulib-pdfstructure.h) · [example](../examples/mulib-pdfstructure.c) |
+| [pdftextlayout](mulib-pdftextlayout.md) | Monospace reconstruction of positioned PDF text spans. | [header](../kernels/mulib-pdftextlayout.h) · [example](../examples/mulib-pdftextlayout.c) |
+| [pdfvalidate](mulib-pdfvalidate.md) | Bounded structural preflight for PDF files. | [header](../kernels/mulib-pdfvalidate.h) · [example](../examples/mulib-pdfvalidate.c) |
+| [pdfxref](mulib-pdfxref.md) | Classic PDF cross-reference table serialization. | [header](../kernels/mulib-pdfxref.h) · [example](../examples/mulib-pdfxref.c) |
 | [pe](mulib-pe.md) | Checked PE32/PE32+ headers, sections, directories and RVA mapping. | [header](../kernels/mulib-pe.h) · [example](../examples/modules/pe.c) |
 | [pe-objdump](mulib-pe-objdump.md) | PE header, section, directory and COFF-symbol dumps over shared objdump. | [header](../kernels/mulib-pe-objdump.h) · [example](../examples/modules/pe-objdump.c) |
 | [pearson_similarity](mulib-pearson_similarity.md) | Pearson correlation using scaled centered coordinates. | [header](../kernels/mulib-pearson_similarity.h) · [example](../examples/modules/pearson_similarity.c) |

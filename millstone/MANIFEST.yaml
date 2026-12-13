@@ -7,8 +7,8 @@ inspiration:
 - ctl (user-supplied)
 - klib (user-supplied)
 license: MIT
-module_count: 2312
-implemented_module_count: 1568
+module_count: 2332
+implemented_module_count: 1588
 bounded_module_count: 744
 modules:
 - name: browser-runtime
@@ -7283,6 +7283,166 @@ modules:
   dependencies: [typecore]
   status: implemented
   example: examples/mulib-pdfmetadata.c
+- name: pdfimagefit
+  header: kernels/mulib-pdfimagefit.h
+  manual: manual/mulib-pdfimagefit.md
+  macro: MULIB_IMPL_PDFIMAGEFIT
+  purpose: Image placement geometry and raster dimensions for PDF pages.
+  dependencies: [typecore]
+  status: implemented
+  example: examples/mulib-pdfimagefit.c
+- name: pdfoptimize
+  header: kernels/mulib-pdfoptimize.h
+  manual: manual/mulib-pdfoptimize.md
+  macro: MULIB_IMPL_PDFOPTIMIZE
+  purpose: Object reachability, relocation and byte accounting for PDF pruning.
+  dependencies: [typecore]
+  status: implemented
+  example: examples/mulib-pdfoptimize.c
+- name: pdfpage
+  header: kernels/mulib-pdfpage.h
+  manual: manual/mulib-pdfpage.md
+  macro: MULIB_IMPL_PDFPAGE
+  purpose: Page selection, split ranges and merge destinations.
+  dependencies: [typecore]
+  status: implemented
+  example: examples/mulib-pdfpage.c
+- name: pdfsecurity
+  header: kernels/mulib-pdfsecurity.h
+  manual: manual/mulib-pdfsecurity.md
+  macro: MULIB_IMPL_PDFSECURITY
+  purpose: Standard security handler dictionary and permission policy emission.
+  dependencies: [typecore]
+  status: implemented
+  example: examples/mulib-pdfsecurity.c
+- name: pdfsignature
+  header: kernels/mulib-pdfsignature.h
+  manual: manual/mulib-pdfsignature.md
+  macro: MULIB_IMPL_PDFSIGNATURE
+  purpose: Unsigned signature fields, signature dictionaries and byte ranges.
+  dependencies: [typecore]
+  status: implemented
+  example: examples/mulib-pdfsignature.c
+- name: pdftextlayout
+  header: kernels/mulib-pdftextlayout.h
+  manual: manual/mulib-pdftextlayout.md
+  macro: MULIB_IMPL_PDFTEXTLAYOUT
+  purpose: Monospace reconstruction of positioned PDF text spans.
+  dependencies: [typecore]
+  status: implemented
+  example: examples/mulib-pdftextlayout.c
+- name: pdfvalidate
+  header: kernels/mulib-pdfvalidate.h
+  manual: manual/mulib-pdfvalidate.md
+  macro: MULIB_IMPL_PDFVALIDATE
+  purpose: Bounded structural preflight for PDF files.
+  dependencies: [typecore]
+  status: implemented
+  example: examples/mulib-pdfvalidate.c
+- name: pdfattach
+  header: kernels/mulib-pdfattach.h
+  manual: manual/mulib-pdfattach.md
+  macro: MULIB_IMPL_PDFATTACH
+  purpose: Embedded-file streams and file specification dictionaries.
+  dependencies: [typecore]
+  status: implemented
+  example: examples/mulib-pdfattach.c
+- name: pdfcolor
+  header: kernels/mulib-pdfcolor.h
+  manual: manual/mulib-pdfcolor.md
+  macro: MULIB_IMPL_PDFCOLOR
+  purpose: PDF device color content operators.
+  dependencies: [typecore]
+  status: implemented
+  example: examples/mulib-pdfcolor.c
+- name: pdfdate
+  header: kernels/mulib-pdfdate.h
+  manual: manual/mulib-pdfdate.md
+  macro: MULIB_IMPL_PDFDATE
+  purpose: PDF date parsing and formatting.
+  dependencies: [typecore]
+  status: implemented
+  example: examples/mulib-pdfdate.c
+- name: pdfform
+  header: kernels/mulib-pdfform.h
+  manual: manual/mulib-pdfform.md
+  macro: MULIB_IMPL_PDFFORM
+  purpose: AcroForm text field dictionary emission.
+  dependencies: [typecore]
+  status: implemented
+  example: examples/mulib-pdfform.c
+- name: pdflabels
+  header: kernels/mulib-pdflabels.h
+  manual: manual/mulib-pdflabels.md
+  macro: MULIB_IMPL_PDFLABELS
+  purpose: PDF-style page label formatting from caller-provided ranges.
+  dependencies: [typecore]
+  status: implemented
+  example: examples/mulib-pdflabels.c
+- name: pdfasciihex
+  header: kernels/mulib-pdfasciihex.h
+  manual: manual/mulib-pdfasciihex.md
+  macro: MULIB_IMPL_PDFASCIIHEX
+  purpose: PDF ASCIIHex filter encoding and decoding.
+  dependencies: [typecore]
+  status: implemented
+  example: examples/mulib-pdfasciihex.c
+- name: pdfbox
+  header: kernels/mulib-pdfbox.h
+  manual: manual/mulib-pdfbox.md
+  macro: MULIB_IMPL_PDFBOX
+  purpose: PDF page box geometry and validation.
+  dependencies: [typecore]
+  status: implemented
+  example: examples/mulib-pdfbox.c
+- name: pdfdest
+  header: kernels/mulib-pdfdest.h
+  manual: manual/mulib-pdfdest.md
+  macro: MULIB_IMPL_PDFDEST
+  purpose: Explicit PDF destination serialization.
+  dependencies: [typecore]
+  status: implemented
+  example: examples/mulib-pdfdest.c
+- name: pdflink
+  header: kernels/mulib-pdflink.h
+  manual: manual/mulib-pdflink.md
+  macro: MULIB_IMPL_PDFLINK
+  purpose: PDF link annotation emission.
+  dependencies: [typecore]
+  status: implemented
+  example: examples/mulib-pdflink.c
+- name: pdfmatrix
+  header: kernels/mulib-pdfmatrix.h
+  manual: manual/mulib-pdfmatrix.md
+  macro: MULIB_IMPL_PDFMATRIX
+  purpose: PDF affine transformation operations.
+  dependencies: [typecore]
+  status: implemented
+  example: examples/mulib-pdfmatrix.c
+- name: pdfname
+  header: kernels/mulib-pdfname.h
+  manual: manual/mulib-pdfname.md
+  macro: MULIB_IMPL_PDFNAME
+  purpose: PDF name object encoding and decoding.
+  dependencies: [typecore]
+  status: implemented
+  example: examples/mulib-pdfname.c
+- name: pdfstring
+  header: kernels/mulib-pdfstring.h
+  manual: manual/mulib-pdfstring.md
+  macro: MULIB_IMPL_PDFSTRING
+  purpose: PDF string object encoding and decoding.
+  dependencies: [typecore]
+  status: implemented
+  example: examples/mulib-pdfstring.c
+- name: pdfxref
+  header: kernels/mulib-pdfxref.h
+  manual: manual/mulib-pdfxref.md
+  macro: MULIB_IMPL_PDFXREF
+  purpose: Classic PDF cross-reference table serialization.
+  dependencies: [typecore]
+  status: implemented
+  example: examples/mulib-pdfxref.c
 - name: htmlwriter
   header: kernels/mulib-htmlwriter.h
   manual: manual/mulib-htmlwriter.md
@@ -21727,6 +21887,32 @@ project_files:
   purpose: "Standalone checked usage example for mulib-pagewidow."
 - file: examples/mulib-palmdb.c
   purpose: "Standalone checked usage example for mulib-palmdb."
+- file: examples/mulib-pdfattach.c
+  purpose: "Standalone checked usage example for mulib-pdfattach."
+- file: examples/mulib-pdfcolor.c
+  purpose: "Standalone checked usage example for mulib-pdfcolor."
+- file: examples/mulib-pdfdate.c
+  purpose: "Standalone checked usage example for mulib-pdfdate."
+- file: examples/mulib-pdfform.c
+  purpose: "Standalone checked usage example for mulib-pdfform."
+- file: examples/mulib-pdflabels.c
+  purpose: "Standalone checked usage example for mulib-pdflabels."
+- file: examples/mulib-pdfasciihex.c
+  purpose: "Standalone checked usage example for mulib-pdfasciihex."
+- file: examples/mulib-pdfbox.c
+  purpose: "Standalone checked usage example for mulib-pdfbox."
+- file: examples/mulib-pdfdest.c
+  purpose: "Standalone checked usage example for mulib-pdfdest."
+- file: examples/mulib-pdflink.c
+  purpose: "Standalone checked usage example for mulib-pdflink."
+- file: examples/mulib-pdfmatrix.c
+  purpose: "Standalone checked usage example for mulib-pdfmatrix."
+- file: examples/mulib-pdfname.c
+  purpose: "Standalone checked usage example for mulib-pdfname."
+- file: examples/mulib-pdfstring.c
+  purpose: "Standalone checked usage example for mulib-pdfstring."
+- file: examples/mulib-pdfxref.c
+  purpose: "Standalone checked usage example for mulib-pdfxref."
 - file: examples/mulib-pdfannot.c
   purpose: "Standalone checked usage example for mulib-pdfannot."
 - file: examples/mulib-pdfcanvas.c
@@ -21735,12 +21921,26 @@ project_files:
   purpose: "Standalone checked usage example for mulib-pdffont."
 - file: examples/mulib-pdfimage.c
   purpose: "Standalone checked usage example for mulib-pdfimage."
+- file: examples/mulib-pdfimagefit.c
+  purpose: "Standalone checked usage example for mulib-pdfimagefit."
 - file: examples/mulib-pdfmetadata.c
   purpose: "Standalone checked usage example for mulib-pdfmetadata."
+- file: examples/mulib-pdfoptimize.c
+  purpose: "Standalone checked usage example for mulib-pdfoptimize."
 - file: examples/mulib-pdfoutline.c
   purpose: "Standalone checked usage example for mulib-pdfoutline."
+- file: examples/mulib-pdfpage.c
+  purpose: "Standalone checked usage example for mulib-pdfpage."
+- file: examples/mulib-pdfsecurity.c
+  purpose: "Standalone checked usage example for mulib-pdfsecurity."
+- file: examples/mulib-pdfsignature.c
+  purpose: "Standalone checked usage example for mulib-pdfsignature."
 - file: examples/mulib-pdfstructure.c
   purpose: "Standalone checked usage example for mulib-pdfstructure."
+- file: examples/mulib-pdftextlayout.c
+  purpose: "Standalone checked usage example for mulib-pdftextlayout."
+- file: examples/mulib-pdfvalidate.c
+  purpose: "Standalone checked usage example for mulib-pdfvalidate."
 - file: examples/mulib-plot2d.c
   purpose: "Standalone checked usage example for mulib-plot2d."
 - file: examples/mulib-sfnt.c
@@ -22061,6 +22261,32 @@ project_files:
   purpose: "Focused regression suite for test-pagewidow."
 - file: tests/test-palmdb.c
   purpose: "Focused regression suite for test-palmdb."
+- file: tests/test-pdfattach.c
+  purpose: "Focused regression suite for test-pdfattach."
+- file: tests/test-pdfcolor.c
+  purpose: "Focused regression suite for test-pdfcolor."
+- file: tests/test-pdfdate.c
+  purpose: "Focused regression suite for test-pdfdate."
+- file: tests/test-pdfform.c
+  purpose: "Focused regression suite for test-pdfform."
+- file: tests/test-pdflabels.c
+  purpose: "Focused regression suite for test-pdflabels."
+- file: tests/test-pdfasciihex.c
+  purpose: "Focused regression suite for test-pdfasciihex."
+- file: tests/test-pdfbox.c
+  purpose: "Focused regression suite for test-pdfbox."
+- file: tests/test-pdfdest.c
+  purpose: "Focused regression suite for test-pdfdest."
+- file: tests/test-pdflink.c
+  purpose: "Focused regression suite for test-pdflink."
+- file: tests/test-pdfmatrix.c
+  purpose: "Focused regression suite for test-pdfmatrix."
+- file: tests/test-pdfname.c
+  purpose: "Focused regression suite for test-pdfname."
+- file: tests/test-pdfstring.c
+  purpose: "Focused regression suite for test-pdfstring."
+- file: tests/test-pdfxref.c
+  purpose: "Focused regression suite for test-pdfxref."
 - file: tests/test-pdfannot.c
   purpose: "Focused regression suite for test-pdfannot."
 - file: tests/test-pdfcanvas.c
@@ -22069,12 +22295,26 @@ project_files:
   purpose: "Focused regression suite for test-pdffont."
 - file: tests/test-pdfimage.c
   purpose: "Focused regression suite for test-pdfimage."
+- file: tests/test-pdfimagefit.c
+  purpose: "Focused regression suite for test-pdfimagefit."
 - file: tests/test-pdfmetadata.c
   purpose: "Focused regression suite for test-pdfmetadata."
+- file: tests/test-pdfoptimize.c
+  purpose: "Focused regression suite for test-pdfoptimize."
 - file: tests/test-pdfoutline.c
   purpose: "Focused regression suite for test-pdfoutline."
+- file: tests/test-pdfpage.c
+  purpose: "Focused regression suite for test-pdfpage."
+- file: tests/test-pdfsecurity.c
+  purpose: "Focused regression suite for test-pdfsecurity."
+- file: tests/test-pdfsignature.c
+  purpose: "Focused regression suite for test-pdfsignature."
 - file: tests/test-pdfstructure.c
   purpose: "Focused regression suite for test-pdfstructure."
+- file: tests/test-pdftextlayout.c
+  purpose: "Focused regression suite for test-pdftextlayout."
+- file: tests/test-pdfvalidate.c
+  purpose: "Focused regression suite for test-pdfvalidate."
 - file: tests/test-plot2d.c
   purpose: "Focused regression suite for test-plot2d."
 - file: tests/test-sfnt.c
