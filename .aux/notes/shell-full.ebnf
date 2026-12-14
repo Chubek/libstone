@@ -1,0 +1,104 @@
+(* ================ SHELL SYNTAX ================ *)
+complete-command   = list separator | list
+list               = and-or-list [ ( ';' | NEWLINE | '&' ) and-or-list ]*
+and-or-list        = pipeline [ ( "&&" | "||" ) pipeline ]*
+pipeline           = [ '!' ] command [ '|' command ]*
+command            = simple-command | compound-command | function-definition
+simple-command     = ( assignment | io-redirect )* [ word ( argument | io-redirect )* ]
+
+compound-command   = brace-group | subshell | control-structure
+brace-group        = '{' list '}'
+subshell           = '(' list ')'
+control-structure  = if-clause | while-clause | until-clause | for-clause | case-clause
+
+if-clause          = "if" list "then" list 
+[ "elif" list "then" list ]* 
+[ "else" list ] "fi"
+while-clause       = "while" list "do" list "done"
+until-clause       = "until" list "do" list "done"
+for-clause         = "for" WORD [ "in" WORD* ]? ';'? "do" list "done"
+case-clause        = "case" WORD "in" case-item* "esac"
+case-item          = pattern ')' list [ ";;" | ";&" | ";;&" ]
+
+function-definition = WORD '(' ')' [ NEWLINE ] function-body
+function-body      = compound-command
+
+(* ================ LEXICAL STRUCTURE ================ *)
+token              = WORD | OPERATOR | IO_NUMBER | NEWLINE | ASSIGNMENT_WORD
+WORD               = ( quoted-part | unquoted-char )+
+ASSIGNMENT_WORD    = [a-zA-Z_][a-zA-Z0-9_]* '=' ( [^ \t\n] | quoted-part )*
+OPERATOR           = '&&' | '||' | ';;' | ';&' | ';;&' | '|' | '&' | ';' | '(' | ')' | 
+'<' | '>' | '<<' | '>>' | '<>' | '<<-' | '>|' | '<&' | '>&' | '<&>'
+IO_NUMBER          = [0-9]+
+NEWLINE            = '\n'
+
+(* Quoting mechanisms *)
+quoted-part        = single-quoted | double-quoted | escaped-char | backquote
+single-quoted      = "'" [^']* "'"
+double-quoted      = '"' ( [^"$`\\] | escaped-char | parameter-expansion | 
+                         command-substitution | arithmetic-expansion )* '"'
+escaped-char       = '\' [^\n]
+backquote          = '`' [^`]* '`'
+
+unquoted-char      = [^ \t\n|&;<>()'"`\\] | escaped-char | '\\' NEWLINE
+
+(* ================ EXPANSIONS ================ *)
+expansion          = tilde-expansion | parameter-expansion | command-substitution |
+arithmetic-expansion | pathname-expansion | quote-removal
+
+(* Expansion ordering: 
+1. Tilde, parameter, command substitution, arithmetic
+2. Field splitting (only on unquoted expansions)
+3. Pathname expansion 
+4. Quote removal *)
+
+tilde-expansion    = '~' [ :/ ]? [^ \t\n:]* 
+parameter-expansion = '$' ( NAME | '{' [ # ! : = ? - + ]? NAME [ [ :? ] WORD ]? '}' )
+command-substitution = ( '`' compound-list '`' | '$(' compound-list ')' )
+arithmetic-expansion = '$(' arithmetic-expr ')'
+pathname-expansion = ( '?' | '*' | '[' bracket-expr ']' ) 
+quote-removal      = ('"' | "'")  (* Removal of quote characters *)
+
+(* Arithmetic expressions *)
+arithmetic-expr    = expr ( ( '==' | '!=' | '<=' | '>=' | '<' | '>' ) expr )?
+expr               = term ( ( '+' | '-' ) term )*
+term               = factor ( ( '*' | '/' | '%' ) factor )*
+factor             = NUMBER | '$' NAME | '(' arithmetic-expr ')' | ( '-' | '+' | '!' ) factor
+
+(* ================ PATTERN MATCHING ================ *)
+pattern            = pattern-unit ( '|' pattern-unit )*
+pattern-unit       = ( normal-char | quoted-char | wildcard | bracket-expr )+
+wildcard           = '?' | '*' | bracket-expr
+bracket-expr       = '[' [ '^' | '!' ] ( char-class | range | char-set )+ ']'
+char-class         = '[:' ( 'alnum' | 'alpha' | 'blank' | 'cntrl' | 'digit' | 'graph' | 
+'lower' | 'print' | 'punct' | 'space' | 'upper' | 'xdigit' ) ':]'
+range              = CHAR '-' CHAR
+char-set           = CHAR
+normal-char        = [^|*?[]\\] | escaped-char
+quoted-char        = '\' CHAR   (* In patterns, backslash quotes special chars *)
+CHAR               = #x00 - #x7F   (* ASCII character *)
+
+(* ================ FIELD SPLITTING ================ *)
+field-splitting    = unquoted-word ( IFS unquoted-word )*
+IFS                = [ \t\n]+   (* Internal Field Separator *)
+unquoted-word      = [^ \t\n]+
+
+(* ================ REDIRECTIONS ================ *)
+io-redirect        = [ IO_NUMBER ] ( 
+                      '>'  [ file | target-fd ] |
+                      '<'  [ file | source-fd ] |
+                      '>>' file |
+                      '<<' here-doc |
+                      '<>' file |
+                      '>&' target-fd |
+                      '<&' source-fd |
+                      '>|' file 
+                    )
+here-doc           = '-'? WORD  (* Actual content follows lexically *)
+file               = WORD   (* After expansion *)
+target-fd          = WORD   (* Must evaluate to integer *)
+source-fd          = WORD   (* Must evaluate to integer *)
+
+(* ================ LEXICAL CATEGORIES ================ *)
+NAME               = [a-zA-Z_][a-zA-Z0-9_]*
+NUMBER             = [0-9]+

@@ -1,0 +1,217 @@
+\documentclass[12pt]{article}
+\usepackage{tikz}
+\usetikzlibrary{positioning, shapes, calc}
+\usepackage{amsmath, amssymb, amsthm}
+\usepackage{geometry}
+\geometry{a4paper, margin=1in}
+
+\title{Lattice Theory: A Visual Introduction}
+\author{}
+\date{}
+
+\newcommand{\powerset}{\mathcal{P}}
+\newtheorem{definition}{Definition}
+\newtheorem{theorem}{Theorem}
+
+\begin{document}
+
+\maketitle
+
+\section{Basic Concepts}
+
+\begin{definition}
+A \textbf{lattice} is a partially ordered set (poset) $(L, \leq)$ where every pair of elements $a, b \in L$ has:
+\begin{itemize}
+    \item A \textbf{least upper bound} (join): $a \vee b$
+    \item A \textbf{greatest lower bound} (meet): $a \wedge b$
+\end{itemize}
+\end{definition}
+
+\begin{center}
+\begin{tikzpicture}[scale=0.8, node distance=1.5cm]
+    % Example lattice diagram
+    \node (top) at (0,3) {$\top$};
+    \node (a) at (-1.5,1.5) {$a$};
+    \node (b) at (1.5,1.5) {$b$};
+    \node (bot) at (0,0) {$\bot$};
+    
+    \draw (bot) -- (a) -- (top);
+    \draw (bot) -- (b) -- (top);
+    
+    \node[below] at (0,-0.5) {\text{Generic lattice structure}};
+\end{tikzpicture}
+\end{center}
+
+\section{Key Examples}
+
+\subsection{Power Set Lattice}
+
+The power set $\powerset(S)$ of any set $S$ forms a lattice under inclusion:
+
+\begin{center}
+\begin{tikzpicture}[scale=0.9]
+    % Power set lattice for S = {1,2,3}
+    \node (top) at (0,4) {$\{1,2,3\}$};
+    
+    \node (a) at (-2,2.5) {$\{1,2\}$};
+    \node (b) at (0,2.5) {$\{1,3\}$};
+    \node (c) at (2,2.5) {$\{2,3\}$};
+    
+    \node (d) at (-2,1) {$\{1\}$};
+    \node (e) at (0,1) {$\{2\}$};
+    \node (f) at (2,1) {$\{3\}$};
+    
+    \node (bot) at (0,0) {$\emptyset$};
+    
+    \draw (bot) -- (d) -- (a) -- (top);
+    \draw (bot) -- (e) -- (a);
+    \draw (d) -- (b);
+    \draw (e) -- (b) -- (top);
+    \draw (e) -- (c);
+    \draw (f) -- (c) -- (top);
+    \draw (bot) -- (f);
+    
+    \node[below] at (0,-0.5) {$\powerset(\{1,2,3\})$ with $\subseteq$ order};
+\end{tikzpicture}
+\end{center}
+
+\subsection{Divisor Lattice}
+
+The divisors of $n$ form a lattice under divisibility:
+
+\begin{center}
+\begin{tikzpicture}[scale=0.9]
+    % Divisor lattice for n=30
+    \node (top) at (0,4) {$30$};
+    
+    \node (a) at (-2,2.5) {$6$};
+    \node (b) at (0,2.5) {$10$};
+    \node (c) at (2,2.5) {$15$};
+    
+    \node (d) at (-2,1) {$2$};
+    \node (e) at (0,1) {$3$};
+    \node (f) at (2,1) {$5$};
+    
+    \node (bot) at (0,0) {$1$};
+    
+    \draw (bot) -- (d) -- (a) -- (top);
+    \draw (bot) -- (e) -- (a);
+    \draw (d) -- (b);
+    \draw (e) -- (b) -- (top);
+    \draw (e) -- (c);
+    \draw (f) -- (c) -- (top);
+    \draw (bot) -- (f);
+    
+    \node[below] at (0,-0.5) {Divisors of 30 with $|$ relation};
+\end{tikzpicture}
+\end{center}
+
+\section{Lattice Properties}
+
+\subsection{Distributive Lattices}
+
+A lattice is \textbf{distributive} if these identities hold for all $a,b,c$:
+\[ a \wedge (b \vee c) = (a \wedge b) \vee (a \wedge c) \]
+\[ a \vee (b \wedge c) = (a \vee b) \wedge (a \vee c) \]
+
+\begin{center}
+\begin{tikzpicture}[scale=0.8]
+    % Distributive lattice example
+    \node (top) at (0,3) {$\top$};
+    \node (a) at (-1.5,1.5) {$a$};
+    \node (b) at (0,1.5) {$b$};
+    \node (c) at (1.5,1.5) {$c$};
+    \node (bot) at (0,0) {$\bot$};
+    
+    \draw (bot) -- (a) -- (top);
+    \draw (bot) -- (b) -- (top);
+    \draw (bot) -- (c) -- (top);
+    
+    \node[below] at (0,-0.5) {Distributive lattice};
+\end{tikzpicture}
+\hspace{2cm}
+\begin{tikzpicture}[scale=0.8]
+    % Non-distributive lattice (diamond)
+    \node (top) at (0,3) {$\top$};
+    \node (a) at (-1,1.5) {$a$};
+    \node (b) at (1,1.5) {$b$};
+    \node (c) at (0,1.5) {$c$};
+    \node (bot) at (0,0) {$\bot$};
+    
+    \draw (bot) -- (a) -- (top);
+    \draw (bot) -- (b) -- (top);
+    \draw (bot) -- (c) -- (top);
+    \draw (a) -- (c) -- (b);
+    
+    \node[below] at (0,-0.5) {Non-distributive ($M_3$)};
+\end{tikzpicture}
+\end{center}
+
+\subsection{Complemented Lattices}
+
+An element $b$ is a \textbf{complement} of $a$ if:
+\[ a \wedge b = \bot \quad \text{and} \quad a \vee b = \top \]
+
+\begin{center}
+\begin{tikzpicture}[scale=0.8]
+    % Complemented lattice
+    \node (top) at (0,4) {$\top$};
+    \node (a) at (-2,2) {$a$};
+    \node (b) at (2,2) {$b$};
+    \node (c) at (0,2) {$c$};
+    \node (bot) at (0,0) {$\bot$};
+    
+    \draw (bot) -- (a) -- (top);
+    \draw (bot) -- (b) -- (top);
+    \draw (bot) -- (c) -- (top);
+    \draw (a) -- (c) -- (b);
+    
+    \draw[red, dashed] (a) -- (b);
+    
+    \node[below] at (0,-0.5) {$a$ and $b$ are complements};
+\end{tikzpicture}
+\hspace{1.5cm}
+\begin{tikzpicture}[scale=0.8]
+    % Non-complemented lattice
+    \node (top) at (0,3) {$\top$};
+    \node (a) at (-1,1.5) {$a$};
+    \node (b) at (1,1.5) {$b$};
+    \node (bot) at (0,0) {$\bot$};
+    
+    \draw (bot) -- (a) -- (top);
+    \draw (bot) -- (b) -- (top);
+    
+    \node[below] at (0,-0.5) {No complement for $a$ or $b$};
+\end{tikzpicture}
+\end{center}
+
+\section{Important Theorems}
+
+\begin{theorem}[Fundamental Theorem of Finite Distributive Lattices]
+Every finite distributive lattice is isomorphic to the lattice of lower sets of some poset.
+\end{theorem}
+
+\begin{theorem}[Birkhoff's Representation Theorem]
+Every finite distributive lattice is isomorphic to the lattice of order ideals of some poset.
+\end{theorem}
+
+\section{Lattice Connections}
+
+Lattices connect to various mathematical areas:
+
+\begin{center}
+\begin{tikzpicture}[node distance=2.5cm]
+    \node (lat) {Lattice Theory};
+    \node (alg) [right=of lat] {Abstract Algebra};
+    \node (set) [above=of lat] {Set Theory};
+    \node (top) [below=of lat] {Topology};
+    \node (cs) [left=of lat] {Computer Science};
+    
+    \draw[<->] (lat) -- (alg) node[midway, above] {Congruence relations};
+    \draw[<->] (lat) -- (set) node[midway, left] {Power sets};
+    \draw[<->] (lat) -- (top) node[midway, right] {Spectral spaces};
+    \draw[<->] (lat) -- (cs) node[midway, above] {Formal concept analysis};
+\end{tikzpicture}
+\end{center}
+
+\end{document}

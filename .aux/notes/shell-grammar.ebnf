@@ -1,0 +1,55 @@
+(* Top-level structures *)
+complete-command   = list separator | list
+list               = and-or-list [ ( ';' | NEWLINE | '&' ) and-or-list ]*
+and-or-list        = pipeline [ ( "&&" | "||" ) pipeline ]*
+
+(* Command units *)
+pipeline           = [ '!' ] command [ '|' command ]*
+command            = simple-command | compound-command | function-definition
+simple-command     = ( assignment | io-redirect )* [ word ( argument | io-redirect )* ]
+
+(* Compound commands *)
+compound-command   = brace-group | subshell | control-structure
+brace-group        = '{' list '}'
+subshell           = '(' list ')'
+control-structure  = if-clause | while-clause | until-clause | for-clause | case-clause
+
+(* Control structures *)
+if-clause          = "if" list "then" list 
+[ "elif" list "then" list ]* 
+[ "else" list ] "fi"
+while-clause       = "while" list "do" list "done"
+until-clause       = "until" list "do" list "done"
+for-clause         = "for" word [ "in" word* ]? ';'? "do" list "done"
+case-clause        = "case" word "in" case-item* "esac"
+case-item          = pattern ')' list [ ";;" | ";&" | ";;&" ]
+pattern            = word [ '|' word ]*
+
+(* Function definition *)
+function-definition = word '(' ')' [ NEWLINE ] function-body
+function-body      = compound-command  (* Usually brace-group *)
+
+(* Redirections *)
+io-redirect        = [ IO_NUMBER ] ( 
+'>'  [ file | target-fd ] |
+'<'  [ file | source-fd ] |
+'>>' file |
+'<<' here-doc |
+'<>' file |
+'>&' target-fd |
+'<&' source-fd |
+'>|' file 
+)
+here-doc           = '-'? WORD  (* Actual content follows lexically *)
+
+(* Core lexical categories *)
+word              = WORD             (* Unquoted/expanded token *)
+argument          = WORD             (* Command argument *)
+assignment        = ASSIGNMENT_WORD  (* e.g., VAR=value *)
+pattern           = WORD             (* case pattern *)
+
+(* Terminal tokens (lexical) *)
+NEWLINE           = '\n'
+IO_NUMBER         = [0-9]+
+WORD              = (* Any non-reserved token, including variables/paths *)
+ASSIGNMENT_WORD   = [a-zA-Z_][a-zA-Z0-9_]*='...'

@@ -1,0 +1,61 @@
+% vim_hjkl_finger_positions.tex
+\documentclass[12pt]{article}
+\usepackage[utf8]{inputenc}
+\usepackage{tikz}
+\usepackage{geometry}
+\geometry{margin=1in}
+
+\title{Ergonomic Finger Positioning for `hjkl` Navigation}
+\author{}
+\date{}
+
+\begin{document}
+\maketitle
+
+\section*{Introduction}
+Navigating with `hjkl` instead of the arrow keys is a hallmark of efficient Vim usage.  To minimize finger travel, reduce typos, and maintain fluid typing, it is essential to adopt an ergonomic hand posture and smooth transitions between typing and navigation modes.
+
+\section*{Home Position}
+Place your hands on the home row:
+\begin{itemize}
+\item Left hand fingers on \texttt{A}, \texttt{S}, \texttt{D}, \texttt{F} (little, ring, middle, index).
+\item Right hand fingers on \texttt{J}, \texttt{K}, \texttt{L}, \texttt{;} (index, middle, ring, little).
+\end{itemize}
+The bumps on \texttt{F} and \texttt{J} guide your index fingers.
+
+\begin{center}
+\begin{tikzpicture}[scale=1]
+% Draw hjkl keys
+\foreach \x/\key in {0/H, 1/J, 2/K, 3/L} {
+\node[draw, minimum size=1cm] at (\x,0) {\texttt{\key}};
+}
+% Label fingers
+\node at (0,-1) {Right Index (H)};
+\node at (1,-1) {Right Index (J)};
+\node at (2,-1) {Right Middle (K)};
+\node at (3,-1) {Right Ring (L)};
+\end{tikzpicture}
+\end{center}
+
+\section*{Transitioning}
+When switching from insert mode to normal mode:
+\begin{enumerate}
+\item Press \texttt{Esc} (or \texttt{jj}/\texttt{jk}).
+\item Let your right index finger return to \texttt{H} (for \texttt{h} move) or rest on \texttt{J} (for \texttt{j} move).
+\end{enumerate}
+Keep your left hand anchored for potential operators like \texttt{d}, \texttt{c}, or numbers.
+
+\section*{Fluid Movement Patterns}
+To move:
+\begin{itemize}
+\item \texttt{h}: gently curl right index to the left.
+\item \texttt{j}: press down with right index.
+\item \texttt{k}: press up with right middle.
+\item \texttt{l}: extend and press right ring.
+\end{itemize}
+Practice combining movements, e.g., \texttt{10j}, keeping left-hand digits on home row keys.
+
+\section*{Conclusion}
+With practice, these positions become second nature, enabling fast, accurate code navigation without leaving the home row for arrow keys.
+
+\end{document}

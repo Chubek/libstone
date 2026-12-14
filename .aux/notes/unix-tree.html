@@ -1,0 +1,495 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>UNIX System Family Tree Evolution</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+
+        body {
+            font-family: 'Arial', sans-serif;
+            background: linear-gradient(135deg, #0f0f23 0%, #1a1a3a 50%, #2d1b69 100%);
+            color: #ffffff;
+            min-height: 100vh;
+            padding: 20px;
+        }
+
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+            background: rgba(255, 255, 255, 0.05);
+            backdrop-filter: blur(10px);
+            border-radius: 20px;
+            padding: 30px;
+            box-shadow: 0 20px 40px rgba(0, 0, 0, 0.3);
+        }
+
+        .header {
+            text-align: center;
+            margin-bottom: 40px;
+        }
+
+        .title {
+            font-size: 2.5rem;
+            font-weight: bold;
+            background: linear-gradient(45deg, #ff6b6b, #4ecdc4, #45b7d1);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            background-clip: text;
+            margin-bottom: 10px;
+        }
+
+        .subtitle {
+            font-size: 1.2rem;
+            color: #b0b0b0;
+            margin-bottom: 20px;
+        }
+
+        .legend {
+            display: flex;
+            justify-content: center;
+            gap: 30px;
+            flex-wrap: wrap;
+            margin-bottom: 30px;
+        }
+
+        .legend-item {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            padding: 8px 16px;
+            background: rgba(255, 255, 255, 0.1);
+            border-radius: 20px;
+        }
+
+        .legend-dot {
+            width: 12px;
+            height: 12px;
+            border-radius: 50%;
+        }
+
+        .timeline {
+            position: relative;
+            padding: 40px 0;
+        }
+
+        .timeline-line {
+            position: absolute;
+            left: 50%;
+            top: 0;
+            bottom: 0;
+            width: 3px;
+            background: linear-gradient(to bottom, #ff6b6b, #4ecdc4, #45b7d1, #96ceb4);
+            transform: translateX(-50%);
+        }
+
+        .year-section {
+            position: relative;
+            margin: 60px 0;
+        }
+
+        .year-marker {
+            position: absolute;
+            left: 50%;
+            transform: translateX(-50%);
+            background: #ff6b6b;
+            color: white;
+            padding: 8px 16px;
+            border-radius: 20px;
+            font-weight: bold;
+            font-size: 1.1rem;
+            box-shadow: 0 4px 15px rgba(255, 107, 107, 0.3);
+            z-index: 10;
+        }
+
+        .systems-row {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-start;
+            margin-top: 50px;
+            gap: 20px;
+        }
+
+        .system-group {
+            flex: 1;
+            display: flex;
+            flex-direction: column;
+            gap: 15px;
+        }
+
+        .system-group.left {
+            align-items: flex-end;
+            text-align: right;
+        }
+
+        .system-group.right {
+            align-items: flex-start;
+            text-align: left;
+        }
+
+        .system-card {
+            background: rgba(255, 255, 255, 0.1);
+            border: 2px solid transparent;
+            border-radius: 15px;
+            padding: 15px 20px;
+            backdrop-filter: blur(5px);
+            transition: all 0.3s ease;
+            cursor: pointer;
+            max-width: 300px;
+            position: relative;
+        }
+
+        .system-card:hover {
+            transform: translateY(-5px);
+            box-shadow: 0 10px 30px rgba(0, 0, 0, 0.3);
+            border-color: #4ecdc4;
+        }
+
+        .system-card.bell-labs {
+            border-color: #ff6b6b;
+            background: linear-gradient(135deg, rgba(255, 107, 107, 0.2), rgba(255, 107, 107, 0.1));
+        }
+
+        .system-card.commercial {
+            border-color: #4ecdc4;
+            background: linear-gradient(135deg, rgba(78, 205, 196, 0.2), rgba(78, 205, 196, 0.1));
+        }
+
+        .system-card.academic {
+            border-color: #45b7d1;
+            background: linear-gradient(135deg, rgba(69, 183, 209, 0.2), rgba(69, 183, 209, 0.1));
+        }
+
+        .system-card.open-source {
+            border-color: #96ceb4;
+            background: linear-gradient(135deg, rgba(150, 206, 180, 0.2), rgba(150, 206, 180, 0.1));
+        }
+
+        .system-name {
+            font-size: 1.1rem;
+            font-weight: bold;
+            margin-bottom: 5px;
+        }
+
+        .system-details {
+            font-size: 0.9rem;
+            color: #b0b0b0;
+            line-height: 1.4;
+        }
+
+        .connection-line {
+            position: absolute;
+            background: rgba(255, 255, 255, 0.3);
+            height: 2px;
+            z-index: 1;
+        }
+
+        .milestone {
+            background: rgba(255, 215, 0, 0.2);
+            border: 2px solid #ffd700;
+        }
+
+        .milestone .system-name {
+            color: #ffd700;
+        }
+
+        @media (max-width: 768px) {
+            .title {
+                font-size: 2rem;
+            }
+            
+            .legend {
+                gap: 15px;
+            }
+            
+            .systems-row {
+                flex-direction: column;
+                gap: 10px;
+            }
+            
+            .system-group {
+                align-items: center !important;
+                text-align: center !important;
+            }
+            
+            .system-card {
+                max-width: 100%;
+            }
+        }
+
+        .era-label {
+            position: absolute;
+            right: 20px;
+            top: 50%;
+            transform: translateY(-50%);
+            background: rgba(0, 0, 0, 0.7);
+            padding: 10px 20px;
+            border-radius: 10px;
+            font-style: italic;
+            color: #ffd700;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header">
+            <h1 class="title">UNIX System Family Tree</h1>
+            <p class="subtitle">Evolution of UNIX-like Operating Systems (1969-1996)</p>
+            
+            <div class="legend">
+                <div class="legend-item">
+                    <div class="legend-dot" style="background: #ff6b6b;"></div>
+                    <span>Bell Labs Original</span>
+                </div>
+                <div class="legend-item">
+                    <div class="legend-dot" style="background: #4ecdc4;"></div>
+                    <span>Commercial Systems</span>
+                </div>
+                <div class="legend-item">
+                    <div class="legend-dot" style="background: #45b7d1;"></div>
+                    <span>Academic/Research</span>
+                </div>
+                <div class="legend-item">
+                    <div class="legend-dot" style="background: #96ceb4;"></div>
+                    <span>Open Source</span>
+                </div>
+            </div>
+        </div>
+
+        <div class="timeline">
+            <div class="timeline-line"></div>
+
+            <!-- 1969 -->
+            <div class="year-section">
+                <div class="year-marker">1969</div>
+                <div class="era-label">Birth of UNIX</div>
+                <div class="systems-row">
+                    <div class="system-group left">
+                        <div class="system-card bell-labs milestone">
+                            <div class="system-name">USC/USUDT/IS DSC/USO/USL</div>
+                            <div class="system-details">Original UNIX development at Bell Labs</div>
+                        </div>
+                    </div>
+                    <div class="system-group right">
+                        <div class="system-card bell-labs">
+                            <div class="system-name">Bell Laboratories Research</div>
+                            <div class="system-details">First Edition</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 1973 -->
+            <div class="year-section">
+                <div class="year-marker">1973</div>
+                <div class="systems-row">
+                    <div class="system-group left"></div>
+                    <div class="system-group right">
+                        <div class="system-card bell-labs">
+                            <div class="system-name">Fifth Edition</div>
+                            <div class="system-details">Major rewrite in C language</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 1976-1978 -->
+            <div class="year-section">
+                <div class="year-marker">1976-1978</div>
+                <div class="era-label">Academic Adoption</div>
+                <div class="systems-row">
+                    <div class="system-group left">
+                        <div class="system-card academic">
+                            <div class="system-name">PWB</div>
+                            <div class="system-details">Programmer's Workbench (1977)</div>
+                        </div>
+                        <div class="system-card academic">
+                            <div class="system-name">UNIX RT</div>
+                            <div class="system-details">Real-time variant (1978)</div>
+                        </div>
+                    </div>
+                    <div class="system-group right">
+                        <div class="system-card bell-labs">
+                            <div class="system-name">Sixth Edition</div>
+                            <div class="system-details">Widely distributed version (1976)</div>
+                        </div>
+                        <div class="system-card bell-labs">
+                            <div class="system-name">Seventh Edition</div>
+                            <div class="system-details">Influential release (1978)</div>
+                        </div>
+                        <div class="system-card academic">
+                            <div class="system-name">CB UNIX</div>
+                            <div class="system-details">Columbus Bell variant</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 1979-1982 -->
+            <div class="year-section">
+                <div class="year-marker">1979-1982</div>
+                <div class="era-label">BSD Era Begins</div>
+                <div class="systems-row">
+                    <div class="system-group left">
+                        <div class="system-card academic">
+                            <div class="system-name">3.0 BSD</div>
+                            <div class="system-details">Berkeley Software Distribution (1979)</div>
+                        </div>
+                        <div class="system-card academic">
+                            <div class="system-name">4.0 BSD</div>
+                            <div class="system-details">Major Berkeley release (1980)</div>
+                        </div>
+                        <div class="system-card academic">
+                            <div class="system-name">4.1 BSD</div>
+                            <div class="system-details">Performance improvements (1981)</div>
+                        </div>
+                        <div class="system-card commercial">
+                            <div class="system-name">System III</div>
+                            <div class="system-details">AT&T commercial release (1982)</div>
+                        </div>
+                    </div>
+                    <div class="system-group right">
+                        <div class="system-card commercial">
+                            <div class="system-name">32V</div>
+                            <div class="system-details">32-bit VAX port</div>
+                        </div>
+                        <div class="system-card commercial">
+                            <div class="system-name">1BSD, 2BSD</div>
+                            <div class="system-details">Early BSD releases</div>
+                        </div>
+                        <div class="system-card commercial">
+                            <div class="system-name">3BSD, 4.0BSD</div>
+                            <div class="system-details">TCP/IP networking integration</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 1983-1985 -->
+            <div class="year-section">
+                <div class="year-marker">1983-1985</div>
+                <div class="era-label">System V & BSD Wars</div>
+                <div class="systems-row">
+                    <div class="system-group left">
+                        <div class="system-card commercial">
+                            <div class="system-name">System V</div>
+                            <div class="system-details">AT&T System V Release 1 (1983)</div>
+                        </div>
+                        <div class="system-card commercial">
+                            <div class="system-name">System V Release 2</div>
+                            <div class="system-details">Enhanced commercial version (1984)</div>
+                        </div>
+                        <div class="system-card academic">
+                            <div class="system-name">4.2BSD</div>
+                            <div class="system-details">Berkeley with TCP/IP (1983)</div>
+                        </div>
+                    </div>
+                    <div class="system-group right">
+                        <div class="system-card commercial">
+                            <div class="system-name">XENIX</div>
+                            <div class="system-details">Microsoft's UNIX (1980-1985)</div>
+                        </div>
+                        <div class="system-card commercial">
+                            <div class="system-name">Eighth Edition</div>
+                            <div class="system-details">Bell Labs internal (1985)</div>
+                        </div>
+                        <div class="system-card academic">
+                            <div class="system-name">4.1cBSD, 4.2BSD</div>
+                            <div class="system-details">BSD evolution continues</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 1986-1990 -->
+            <div class="year-section">
+                <div class="year-marker">1986-1990</div>
+                <div class="era-label">Commercial Expansion</div>
+                <div class="systems-row">
+                    <div class="system-group left">
+                        <div class="system-card commercial">
+                            <div class="system-name">System V Release 3</div>
+                            <div class="system-details">Chorus integration (1987)</div>
+                        </div>
+                        <div class="system-card commercial">
+                            <div class="system-name">System V Release 4</div>
+                            <div class="system-details">Unified AT&T system (1989)</div>
+                        </div>
+                        <div class="system-card commercial">
+                            <div class="system-name">NeXT Step</div>
+                            <div class="system-details">Steve Jobs' system (1989)</div>
+                        </div>
+                    </div>
+                    <div class="system-group right">
+                        <div class="system-card commercial">
+                            <div class="system-name">MACH</div>
+                            <div class="system-details">Carnegie Mellon microkernel (1986)</div>
+                        </div>
+                        <div class="system-card commercial">
+                            <div class="system-name">SunOS</div>
+                            <div class="system-details">Sun Microsystems UNIX</div>
+                        </div>
+                        <div class="system-card commercial">
+                            <div class="system-name">4.3BSD</div>
+                            <div class="system-details">Major BSD release (1986)</div>
+                        </div>
+                        <div class="system-card commercial">
+                            <div class="system-name">Ninth & Tenth Edition</div>
+                            <div class="system-details">Bell Labs Plan 9 precursors</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- 1991-1996 -->
+            <div class="year-section">
+                <div class="year-marker">1991-1996</div>
+                <div class="era-label">Open Source Revolution</div>
+                <div class="systems-row">
+                    <div class="system-group left">
+                        <div class="system-card open-source milestone">
+                            <div class="system-name">Linux</div>
+                            <div class="system-details">Linus Torvalds' kernel (1991)</div>
+                        </div>
+                        <div class="system-card commercial">
+                            <div class="system-name">Novell UNIX Ware</div>
+                            <div class="system-details">Novell acquires UnixWare (1993)</div>
+                        </div>
+                        <div class="system-card commercial">
+                            <div class="system-name">SCO UNIX</div>
+                            <div class="system-details">Santa Cruz Operation (1995)</div>
+                        </div>
+                    </div>
+                    <div class="system-group right">
+                        <div class="system-card open-source">
+                            <div class="system-name">FreeBSD 1.0</div>
+                            <div class="system-details">Free BSD distribution (1993)</div>
+                        </div>
+                        <div class="system-card open-source">
+                            <div class="system-name">NetBSD 0.8</div>
+                            <div class="system-details">Portable BSD variant (1993)</div>
+                        </div>
+                        <div class="system-card commercial">
+                            <div class="system-name">Solaris</div>
+                            <div class="system-details">Sun's SVR4-based system (1992)</div>
+                        </div>
+                        <div class="system-card commercial">
+                            <div class="system-name">DEC UNIX</div>
+                            <div class="system-details">Digital Equipment Corp (1993)</div>
+                        </div>
+                        <div class="system-card open-source">
+                            <div class="system-name">BSD/OS 1.0</div>
+                            <div class="system-details">Berkeley Software Design (1993)</div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+</body>
+</html>

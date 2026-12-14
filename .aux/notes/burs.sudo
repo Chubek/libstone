@@ -1,0 +1,37 @@
+// Pre‑computed tables (generated from grammar)
+leaf_states[terminal] → set of (nonterminal, cost)
+unary_trans[terminal][child_state] → set of (parent_state, added_cost)
+binary_trans[terminal][left_state][right_state] → set of (parent_state, added_cost)
+
+// Labelling pass
+function label(node):
+    if node is leaf:
+        return leaf_states[node.op]
+    else if node is unary:
+        child_states = label(node.child)
+        result = empty map
+        for each (child_nt, child_cost) in child_states:
+            for each (parent_nt, add_cost) in unary_trans[node.op][child_nt]:
+                total = child_cost + add_cost
+                if total < result[parent_nt]:
+                    result[parent_nt] = total, child_nt
+        return result
+    else: // binary
+        left_states = label(node.left)
+        right_states = label(node.right)
+        result = empty map
+        for each (left_nt, left_cost) in left_states:
+            for each (right_nt, right_cost) in right_states:
+                for each (parent_nt, add_cost) in binary_trans[node.op][left_nt][right_nt]:
+                    total = left_cost + right_cost + add_cost
+                    if total < result[parent_nt]:
+                        result[parent_nt] = total, left_nt, right_nt
+        return result
+
+// Reduction pass
+function reduce(node, required_nt):
+    (cost, *children_nts) = labelling_info[node][required_nt]
+    rule = rule that achieved this cost
+    emit instruction for rule
+    for each child, child_nt in zip(node.children, children_nts):
+        reduce(child, child_nt)

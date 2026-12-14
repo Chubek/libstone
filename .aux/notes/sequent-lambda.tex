@@ -1,0 +1,71 @@
+\documentclass{article}
+\usepackage{amsmath}
+
+\begin{document}
+
+\title{Sequent Representation of \texttt{eval-expr}}
+\author{}
+\date{}
+\maketitle
+
+\section*{Introduction}
+
+This document provides the sequent-style propositional logic representation of the Scheme program \texttt{eval-expr}, which evaluates expressions based on their structure and environment.
+
+\section*{Sequents}
+
+The sequents are written in the form:
+\[
+\Gamma \vdash E : V
+\]
+Where:
+- $\Gamma$ is the environment (a mapping of variables to values).
+- $E$ is the expression being evaluated.
+- $V$ is the resulting value.
+
+\subsection*{1. Variable Lookup}
+
+If the expression $x$ is a variable (symbol), its value is retrieved from the environment $\Gamma$:
+\[
+\frac{x \in \text{dom}(\Gamma)}{\Gamma \vdash x : \Gamma(x)}
+\]
+Here, $\text{dom}(\Gamma)$ denotes the domain of the environment, i.e., the set of variables for which $\Gamma$ has bindings.
+
+\subsection*{2. Lambda Creation}
+
+If the expression is a lambda function $(\lambda (x) \, \text{body})$, it creates a new function closure. The closure maps the parameter $x$ to its argument while preserving the existing environment for other variables:
+\[
+\frac{\text{body} \, \text{is an expression}}
+{\Gamma \vdash (\lambda (x) \, \text{body}) : \text{Closure}(\Gamma, x, \text{body})}
+\]
+Where:
+- $\text{Closure}(\Gamma, x, \text{body})$ represents a function that, when applied to an argument $arg$, evaluates $\text{body}$ in the extended environment $\Gamma[x \mapsto arg]$.
+
+\subsection*{3. Function Application}
+
+If the expression is a function application $(rator \, rand)$:
+\[
+\frac{\Gamma \vdash rator : f \quad \Gamma \vdash rand : v \quad f(v) = r}
+{\Gamma \vdash (rator \, rand) : r}
+\]
+Where:
+- $f$ is the function resulting from evaluating the $rator$.
+- $v$ is the value resulting from evaluating the $rand$.
+- $r$ is the result of applying $f$ to $v$.
+
+\subsection*{Environment Extension in Lambda Application}
+
+When evaluating the body of a lambda, the environment $\Gamma$ is extended:
+\[
+\frac{\Gamma[x \mapsto arg] \vdash \text{body} : r}
+{\Gamma \vdash (\lambda (x) \, \text{body})(arg) : r}
+\]
+Where:
+- $\Gamma[x \mapsto arg]$ denotes the environment $\Gamma$ extended to map $x$ to $arg$.
+- $r$ is the result of evaluating $\text{body}$ in the extended environment.
+
+\section*{Conclusion}
+
+The above sequents describe how the \texttt{eval-expr} function operates in terms of propositional deduction. Each rule corresponds to a specific pattern in the program, capturing its semantics in a formal logical structure.
+
+\end{document}
