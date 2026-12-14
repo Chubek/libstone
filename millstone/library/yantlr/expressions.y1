@@ -1,0 +1,15 @@
+intermediary "Affine";
+set Source {
+  "name":"affine",
+  "params":["x","y"],
+  "expr":["let","scale",["add",2,3],["add",["mul","x","scale"],"y"]]
+};
+set SSA Services[IR]::Lowering!Source;
+set Image Services[Compiler]::Compile!SSA;
+set Body Services[IO]::Emit "affine.c" Image.c11;
+set Interface Services[IO]::Emit "affine.h" Image.header;
+set Instructions Services[IO]::Emit "affine.json" (Services[JSON]::Stringify!(Image.ir));
+set Imports Services[FFI]::C!{
+  "name":"math", "functions":[["hypot","f64",["f64","f64"]]]
+};
+set Bindings Services[IO]::Emit "math_ffi.h" Imports;

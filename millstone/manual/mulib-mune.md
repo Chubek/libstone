@@ -8,6 +8,10 @@ embedded standard libraries, tree/VM/JIT/C-AOT execution, and module bundles.
 Its implementation is original C11; no upstream Lua sources or Lua runtime
 library are embedded. The original numeric API remains available separately.
 
+Normal states include the [ly1 service registry](../library/yantlr/COMPILER.md)
+as a global and in package.loaded. Bare states omit it along with the other
+libraries. The YANTLR bridge is linked only by consumers that use it.
+
 Define these switches explicitly in one translation unit before including
 `mulib-mune.h`:
 

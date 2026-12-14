@@ -1,12 +1,8 @@
-// Yantlr language-generator design specimen, revision 1.
-// Host syntax follows the Yantlr intermediary/set/qualified-constructor forms.
-// Gen[Language] constructors and their rule vocabulary are proposed here.
-// Records use JSON strings. Grammar, pattern and transfer strings are declarative
-// mini-languages owned by their enclosing constructor. Never execute them as shell.
-// Read from top to bottom; the final Build declaration wires the named components.
+// Descriptive profile. Providers index these records without executing prose.
 intermediary "Lua";
 
 set Profile Gen[Language]::Profile!{
+  "specificationOnly": true,
   "name": "Lua54.Core",
   "reference": "https://lua.org/manual/5.4/manual.html",
   "configuration": "64-bit lua_Integer, binary64 lua_Number, ASCII identifiers, C locale",
@@ -17,6 +13,7 @@ set Profile Gen[Language]::Profile!{
 };
 
 set Lex Gen[Language]::Lexer!{
+  "specificationOnly": true,
   "input": "bytes", "span": "file and half-open byte range on each token",
   "policy": "Longest token; classify complete identifiers through the reserved-word table.",
   "skip": ["[ \\t\\r\\n\\f\\v]+", "--[^\\r\\n]*"],
@@ -30,6 +27,7 @@ set Lex Gen[Language]::Lexer!{
 };
 
 set Parse Gen[Language]::Parser!{
+  "specificationOnly": true,
   "entry": "chunk", "algorithm": "predictive with iterative postfix and left folds",
   "notation": "Quoted literals denote tokens; ? * and + quantify their preceding term. => constructs a spanned node. Trailing return is structural.",
   "rules": [
@@ -47,6 +45,7 @@ set Parse Gen[Language]::Parser!{
 };
 
 set Bind Gen[Language]::Semantics!{
+  "specificationOnly": true,
   "input": "Chunk", "output": "BoundChunk", "initial": "empty local map plus host environment table",
   "rules": [
     "Local(n,e): reject n == _ENV in this profile. Bind initializer in the previous map; missing initializer is Nil. Allocate fresh binding ID, then shadow n.",
@@ -59,6 +58,7 @@ set Bind Gen[Language]::Semantics!{
 };
 
 set AM Gen[Language]::Machine!{
+  "specificationOnly": true,
   "name": "LuaAM", "shape": "straight-line SSA; definition before use; exactly one terminal return",
   "types": ["V: boxed Lua value", "E: linear effect token", "K: interned immutable byte string"],
   "entry": "(env:V, e0:E)", "state": "frame of rooted values, constant pool, Lua state, source PC",
@@ -81,6 +81,7 @@ set AM Gen[Language]::Machine!{
 };
 
 set Facts Gen[Language]::Analysis!{
+  "specificationOnly": true,
   "on": "LuaAM", "scope": "one function revision", "algorithm": "single forward pass in definition order",
   "domain": "ExactInt(n) <= Integer <= Unknown; all other values are Unknown",
   "transfer": ["Lit(int n) => ExactInt(n)", "IPlus(ExactInt(a),ExactInt(b)) => ExactInt(wrap64(a+b))", "other IPlus => Integer", "all remaining value results => Unknown"],
@@ -88,6 +89,7 @@ set Facts Gen[Language]::Analysis!{
 };
 
 set Optimize Gen[Language]::Rewrite!{
+  "specificationOnly": true,
   "requires": ["Facts", "verified LuaAM"], "order": "ordered rules; revisit changed users until stable",
   "rules": [
     {"match":"(e1,r)=Plus(e0,a,b)", "when":"both facts <= Integer", "replace":"r=IPlus(a,b); substitute e0 for e1", "why":"raw integer addition cannot dispatch, allocate or throw"},
@@ -99,6 +101,7 @@ set Optimize Gen[Language]::Rewrite!{
 };
 
 set Bytecode Gen[Language]::VM!{
+  "specificationOnly": true,
   "format": "Y1LB v1, little endian. Header: magic[4], u16 version, u16 frame slots, u32 pool count, u32 code bytes. Pool tags 0=nil, 1=false, 2=true, 3=i64, 4=u32 length+bytes. Slot 0 starts with env.",
   "encoding": "u8 opcode; slots, counts and pool indexes are u16. Variadic operands are count followed by exactly that many slots. Reject oversized operands during emission.",
   "select": [
@@ -112,6 +115,7 @@ set Bytecode Gen[Language]::VM!{
 };
 
 set Native Gen[Language]::Native!{
+  "specificationOnly": true,
   "target": "x86_64-linux-gnu / System V AMD64", "result": "ELF relocatable object plus pool and span table",
   "frame": "Generated body is called from a lua_CFunction wrapper. Keep L and the frame base available across calls. Roots live in indexed Lua stack slots; never cache stack element addresses across helper calls.",
   "lir": ["imm64 def","add64 def,lhs,rhs","arg index,value","call symbol,uses,defs,clobbers","copy dst,src","ret resultCount"],
@@ -130,6 +134,7 @@ set Native Gen[Language]::Native!{
 };
 
 set Libraries Gen[Language]::Runtime!{
+  "specificationOnly": true,
   "provider": "stock liblua 5.4 built with matching integer/number configuration",
   "open": "luaL_openlibs(L) before executing a chunk",
   "modules": ["_G", "package", "coroutine", "table", "io", "os", "string", "utf8", "math", "debug"],
@@ -139,6 +144,7 @@ set Libraries Gen[Language]::Runtime!{
 };
 
 set CInterface Gen[Language]::Interop!{
+  "specificationOnly": true,
   "headers": ["lua.h", "lauxlib.h", "lualib.h"],
   "emit_header": "lua_y1.h: include lua.h; provide C++ extern-C guards; declare int luaopen_y1example(lua_State *L);",
   "embedding": "Host creates L with luaL_newstate, checks allocation, opens libraries, pushes generated chunk as a C function, calls lua_pcall(L,0,LUA_MULTRET,0), consumes results or error object, then lua_close(L).",
@@ -150,6 +156,7 @@ set CInterface Gen[Language]::Interop!{
 };
 
 set Build Gen[Language]::Pipeline!{
+  "specificationOnly": true,
   "common": ["Lex","Parse","Bind","AM.lower","verify AM","Facts","Optimize","verify AM"],
   "vm": ["Bytecode.select","Bytecode.layout","Bytecode.verify","Bytecode.interpret"],
   "native": ["Native.select","Native.analyze","Native.rewrite","Native.analyze","Native.schedule","recompute intervals","Native.allocate","Native.emit","Native.verify"],
@@ -157,6 +164,7 @@ set Build Gen[Language]::Pipeline!{
 };
 
 set Examples Gen[Language]::Cases!{
+  "specificationOnly": true,
   "trace_source": "local x = 40; local y = x + 2; return y + delta",
   "trace_am": ["a=Lit(40); b=Lit(2)","(e1,c)=Plus(e0,a,b)","(e2,d)=Get(e1,env,'delta')","(e3,r)=Plus(e2,c,d)","Ret(e3,[r])"],
   "trace_optimized": ["c=Lit(42)","(e2,d)=Get(e0,env,'delta')","(e3,r)=Plus(e2,c,d)","Ret(e3,[r])"],
