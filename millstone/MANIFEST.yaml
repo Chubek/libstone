@@ -7,10 +7,37 @@ inspiration:
 - ctl (user-supplied)
 - klib (user-supplied)
 license: MIT
-module_count: 2332
-implemented_module_count: 1588
+module_count: 2335
+implemented_module_count: 1591
 bounded_module_count: 744
 modules:
+- name: rfid
+  header: kernels/mulib-rfid.h
+  manual: manual/mulib-rfid.md
+  macro: MULIB_IMPL_RFID
+  purpose: RFID NFC frame checks UID inventory EPC SGTIN-96 and NDEF data codecs.
+  dependencies: []
+  status: implemented
+  example: examples/modules/ident-rfid.c
+  test: tests/test-ident-rfid.c
+- name: qrcode
+  header: kernels/mulib-qrcode.h
+  manual: manual/mulib-qrcode.md
+  macro: MULIB_IMPL_QRCODE
+  purpose: QR Model 2 byte encoding and normalized matrix decoding with internal Reed Solomon correction.
+  dependencies: []
+  status: implemented
+  example: examples/modules/ident-qrcode.c
+  test: tests/test-ident-qrcode.c
+- name: barcode
+  header: kernels/mulib-barcode.h
+  manual: manual/mulib-barcode.md
+  macro: MULIB_IMPL_BARCODE
+  purpose: Linear EAN UPC Code 39 and fixed-set Code 128 module codecs and raster rendering.
+  dependencies: []
+  status: implemented
+  example: examples/modules/ident-barcode.c
+  test: tests/test-ident-barcode.c
 - name: browser-runtime
   header: kernels/mulib-browser-runtime.h
   manual: manual/mulib-browser-runtime.md
