@@ -15,7 +15,8 @@ typedef struct {
     OcError err;
 } Spec;
 static int callback_error(Spec *s,Xtl_Interp *i,const char *fallback) {
-    Xtl_SetObjResult(i,Xtl_NewStringObj(s->err.text[0]?s->err.text:fallback,-1));
+    Xtl_Obj *message=Xtl_NewStringObj(s->err.text[0]?s->err.text:fallback,-1);
+    if(message) { Xtl_SetObjResult(i,message); Xtl_DecrRefCount(message); }
     return XTL_ERROR;
 }
 static int command(void *ctx,Xtl_Interp *i,int n,Xtl_Obj *const *v) {

@@ -53,7 +53,7 @@ static int transfer(OcObject *out,OcIndex *names,const OcObject *in,OcError *e) 
     rc=0;
 done: free(map); return rc;
 }
-int oc_partial(const char *output,const char *const *inputs,size_t n,OcError *e) {
+int oc_combine(OcObject *result,const char *const *inputs,size_t n,OcError *e) {
     OcObject out={0}; OcIndex names={0}; int rc=-1;
     if(!n) return oc_error(e,"partial link needs at least one object");
     for(size_t i=0;i<n;++i) {
@@ -63,6 +63,13 @@ int oc_partial(const char *output,const char *const *inputs,size_t n,OcError *e)
         oc_free(&in);
         if(fail) goto done;
     }
-    rc=oc_elf_write(output,&out,e);
+    *result=out; out=(OcObject){0}; rc=0;
 done: oc_free(&out); free(names.p); return rc;
+}
+
+int oc_partial(const char *output,const char *const *inputs,size_t n,OcError *e) {
+    OcObject out={0};
+    int rc=oc_combine(&out,inputs,n,e);
+    if(!rc) rc=oc_elf_write(output,&out,e);
+    oc_free(&out); return rc;
 }

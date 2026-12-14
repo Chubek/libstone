@@ -48,6 +48,9 @@ int oc_dump(FILE *,const OcObject *);
 int oc_sexp_write(FILE *,const OcObject *);
 int oc_sexp_read(const char *,OcObject *,OcError *);
 int oc_spec_read(const char *,OcObject *,OcError *);
+int oc_combine(OcObject *,const char *const *,size_t,OcError *);
+int oc_static(const char *,const char *,const char *const *,size_t,OcError *);
+int oc_write_mode(const char *,const void *,size_t,unsigned,OcError *);
 int oc_partial(const char *,const char *const *,size_t,OcError *);
 int oc_host_link(const char *,char *const *,OcError *);
 #endif

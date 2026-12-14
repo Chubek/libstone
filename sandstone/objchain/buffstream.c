@@ -44,7 +44,7 @@ int oc_read(const char *path,OcBytes *b,OcError *e) {
     int bad=ferror(f); fclose(f);
     return bad?oc_error(e,"%s: read failed",path):0;
 }
-int oc_write(const char *path,const void *p,size_t n,OcError *e) {
+int oc_write_mode(const char *path,const void *p,size_t n,unsigned mode,OcError *e) {
     size_t z=strlen(path);
     if(z>4096) return oc_error(e,"output path too long");
     char *tmp=malloc(z+32);
@@ -59,9 +59,14 @@ int oc_write(const char *path,const void *p,size_t n,OcError *e) {
         if(k<=0) { err=k<0?errno:EIO; break; }
         s+=k; n-=(size_t)k;
     }
+    if(mode && !err && fchmod(fd,(mode_t)mode)) err=errno;
     if(close(fd) && !err) err=errno;
     if(!err && rename(tmp,path)) err=errno;
     if(err) unlink(tmp);
     free(tmp);
     return err?oc_error(e,"%s: %s",path,strerror(err)):0;
+}
+
+int oc_write(const char *path,const void *p,size_t n,OcError *e) {
+    return oc_write_mode(path,p,n,0,e);
 }
