@@ -1,4 +1,5 @@
 #include "syntax.h"
+#include "liblr_bridge.h"
 #include "xtlmt_heap.h"
 #include <string.h>
 
@@ -186,28 +187,26 @@ static void Advance(Xtl_ParseCursor *cursor, const char *next) {
 }
 
 /* Find a matching brace without treating any Tcl substitutions as syntax. */
-static const char *CloseBrace(const char *p, const char *end) {
-    size_t depth = 1;
-    while (p < end) {
-        if (*p == '\\' && end - p > 1) {
-            p += 2;
-            continue;
-        }
-        if (*p == '{') depth++;
-        else if (*p == '}' && --depth == 0) return p;
-        p++;
-    }
+static const char *ScanBraced(const char *p, const char *end, const char **close,
+                              const char *missing) {
+    size_t offset;
+    int status = Xtl_LrCloseBrace(p, (size_t)(end - p), &offset);
+    if (status < 0) return "out of memory";
+    if (!status) return missing;
+    *close = p + offset;
     return NULL;
 }
 
 static const char *ScanBracket(const char *start, const char *end,
                                const char **after, const char **completePrefix,
-                               int depth, int *incomplete);
+                                int depth, int *incomplete, const char **errorAt);
 static const char *ScanVariable(const char *start, const char *end,
-                                Xtl_VarSpan *span, int depth, int *incomplete);
+                                 Xtl_VarSpan *span, int depth, int *incomplete,
+                                 const char **errorAt);
 
 static const char *ScanText(const char *p, const char *end, const char **after,
-                            TextContext context, int nested, int depth, int *incomplete) {
+                            TextContext context, int nested, int depth, int *incomplete,
+                            const char **errorAt) {
     while (p < end) {
         char ch = *p;
         if ((context == BARE_TEXT && (IsSpace(ch) || IsCommandEnd(ch, nested))) ||
@@ -223,11 +222,11 @@ static const char *ScanText(const char *p, const char *end, const char **after,
                 p += (end - p > 1 && p[1] != '\0') ? 2 : 1;
             }
         } else if (ch == '[') {
-            const char *err = ScanBracket(p, end, &p, NULL, depth + 1, incomplete);
+            const char *err = ScanBracket(p, end, &p, NULL, depth + 1, incomplete, errorAt);
             if (err) return err;
         } else if (ch == '$') {
             Xtl_VarSpan var;
-            const char *err = ScanVariable(p, end, &var, depth + 1, incomplete);
+            const char *err = ScanVariable(p, end, &var, depth + 1, incomplete, errorAt);
             if (err) return err;
             p = var.end;
         } else {
@@ -238,40 +237,32 @@ static const char *ScanText(const char *p, const char *end, const char **after,
     return NULL;
 }
 
-static int IsNameChar(char ch) {
-    return ('a' <= ch && ch <= 'z') || ('A' <= ch && ch <= 'Z') ||
-           ('0' <= ch && ch <= '9') || ch == '_';
-}
-
 static const char *ScanVariable(const char *start, const char *end,
-                                Xtl_VarSpan *span, int depth, int *incomplete) {
+                                 Xtl_VarSpan *span, int depth, int *incomplete,
+                                 const char **errorAt) {
+    if (errorAt) *errorAt = start;
     if (depth > MAX_PARSE_NESTING) return "too many nested substitutions";
     const char *p = start + 1;
     *span = (Xtl_VarSpan){0};
     if (p < end && *p == '{') {
+        if (errorAt) *errorAt = p;
         span->name = ++p;
-        p = CloseBrace(p, end);
-        if (!p) return "missing close-brace for variable name";
+        const char *err = ScanBraced(p, end, &p, "missing close-brace for variable name");
+        if (err) return err;
         span->nameLen = (size_t)(p - span->name);
         span->end = p + 1;
         return NULL;
     }
 
     span->name = p;
-    while (p < end) {
-        if (IsNameChar(*p)) {
-            p++;
-        } else if (end - p > 1 && p[0] == ':' && p[1] == ':') {
-            do { p++; } while (p < end && *p == ':');
-        } else {
-            break;
-        }
-    }
-    span->nameLen = (size_t)(p - span->name);
+    if (Xtl_LrVariableName(p, (size_t)(end - p), &span->nameLen) < 0) return "out of memory";
+    p += span->nameLen;
     if (p < end && *p == '(') {
+        const char *open = p;
         span->index = ++p;
-        const char *err = ScanText(p, end, &p, ARRAY_INDEX, 0, depth, incomplete);
+        const char *err = ScanText(p, end, &p, ARRAY_INDEX, 0, depth, incomplete, errorAt);
         if (err) return err;
+        if (errorAt) *errorAt = open;
         if (p == end) return "missing )";
         if (*p != ')') return "invalid character in array index";
         span->indexLen = (size_t)(p++ - span->index);
@@ -319,26 +310,33 @@ static const char *ScanCommand(Xtl_ParseCursor *cursor, Xtl_Command *cmd,
         if (*p == '{') {
             kind = WORD_BRACED;
             text = p + 1;
-            textEnd = CloseBrace(text, end);
-            if (!textEnd) return "missing close-brace";
+            const char *err = ScanBraced(text, end, &textEnd, "missing close-brace");
+            if (err) {
+                cursor->errorAt = p;
+                return err;
+            }
             p = textEnd + 1;
         } else if (*p == '"') {
             kind = WORD_QUOTED;
             text = p + 1;
             const char *err = ScanText(text, end, &textEnd, QUOTED_TEXT, nested, depth,
-                                        &cursor->incomplete);
+                                         &cursor->incomplete, &cursor->errorAt);
             if (err) return err;
-            if (textEnd == end) return "missing \"";
+            if (textEnd == end) {
+                cursor->errorAt = p;
+                return "missing \"";
+            }
             p = textEnd + 1;
         } else {
             const char *err = ScanText(text, end, &textEnd, BARE_TEXT, nested, depth,
-                                        &cursor->incomplete);
+                                         &cursor->incomplete, &cursor->errorAt);
             if (err) return err;
             p = textEnd;
         }
         cursor->commandEnd = p;
         const char *next = SkipSpaces(p, end, &cursor->incomplete);
         if (next == p && p < end && !IsCommandEnd(*p, nested)) {
+            cursor->errorAt = p;
             return kind == WORD_BRACED ? "extra characters after close-brace"
                                        : "extra characters after close-quote";
         }
@@ -367,7 +365,8 @@ static const char *ScanCommand(Xtl_ParseCursor *cursor, Xtl_Command *cmd,
 
 static const char *ScanBracket(const char *start, const char *end,
                                const char **after, const char **completePrefix,
-                               int depth, int *incomplete) {
+                                int depth, int *incomplete, const char **errorAt) {
+    if (errorAt) *errorAt = start;
     if (completePrefix) *completePrefix = start + 1;
     if (depth > MAX_PARSE_NESTING) return "too many nested substitutions";
     Xtl_ParseCursor cursor = {.next = start + 1, .end = end};
@@ -375,6 +374,7 @@ static const char *ScanBracket(const char *start, const char *end,
         const char *err = ScanCommand(&cursor, NULL, 1, depth);
         if (err) {
             if (incomplete) *incomplete = cursor.incomplete;
+            if (errorAt && cursor.errorAt) *errorAt = cursor.errorAt;
             return err;
         }
         if (cursor.next == end) return "missing close-bracket";
@@ -388,12 +388,43 @@ static const char *ScanBracket(const char *start, const char *end,
 }
 
 const char *Xtl_ScanVariable(const char *start, const char *end, Xtl_VarSpan *span) {
-    return ScanVariable(start, end, span, 0, NULL);
+    return ScanVariable(start, end, span, 0, NULL, NULL);
 }
 
 const char *Xtl_ScanBracket(const char *start, const char *end, const char **after,
                             const char **completePrefix) {
-    return ScanBracket(start, end, after, completePrefix, 0, NULL);
+    return ScanBracket(start, end, after, completePrefix, 0, NULL, NULL);
+}
+
+const char *Xtl_ScanExprWord(const char *start, const char *end, const char **after,
+                            const char **errorAt) {
+    *errorAt = start;
+    switch (*start) {
+    case '$': {
+        Xtl_VarSpan variable;
+        const char *error = ScanVariable(start, end, &variable, 0, NULL, errorAt);
+        if (!error) *after = variable.end;
+        return error;
+    }
+    case '[':
+        return ScanBracket(start, end, after, NULL, 0, NULL, errorAt);
+    case '{': {
+        const char *err = ScanBraced(start + 1, end, after, "missing close-brace");
+        if (err) return err;
+        ++*after;
+        return NULL;
+    }
+    default: {
+        const char *error = ScanText(start + 1, end, after, QUOTED_TEXT, 0, 0, NULL, errorAt);
+        if (error) return error;
+        if (*after == end) {
+            *errorAt = start;
+            return "missing \"";
+        }
+        ++*after;
+        return NULL;
+    }
+    }
 }
 
 int Xtl_ParseNext(Xtl_ParseCursor *cursor, Xtl_Command *cmd) {

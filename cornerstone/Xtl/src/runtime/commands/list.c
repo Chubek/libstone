@@ -386,6 +386,66 @@ static int cmd_lassign(void *cd, Xtl_Interp *ip, int objc, Xtl_Obj *const *objv)
     return list_result(ip, result, rc);
 }
 
+typedef struct {
+    Xtl_Obj **names, **values;
+    int nameCount, valueCount, next;
+} FilterList;
+
+static int cmd_lfilter(void *cd, Xtl_Interp *ip, int objc, Xtl_Obj *const *objv)
+{
+    (void)cd;
+    if (objc < 4 || objc % 2)
+        return Xtl_WrongArgs(ip, "lfilter varList list ?varList list ...? body");
+    int count = (objc - 2) / 2, iterations = 0;
+    FilterList *lists = dt_calloc((size_t)count, sizeof(*lists));
+    Xtl_Obj *empty = Xtl_NewStringObj("", 0), *result = Xtl_NewListObj();
+    int rc = lists && empty && result ? XTL_OK : Xtl_SetError(ip, "out of memory");
+    for (int i = 0; i < count && rc == XTL_OK; i++) {
+        FilterList *list = lists + i;
+        rc = split_list(ip, objv[1 + 2 * i], &list->names, &list->nameCount);
+        if (rc == XTL_OK && !list->nameCount)
+            rc = Xtl_SetError(ip, "lfilter varlist is empty");
+        if (rc == XTL_OK)
+            rc = split_list(ip, objv[2 + 2 * i], &list->values, &list->valueCount);
+        if (rc == XTL_OK) {
+            int needed = list->valueCount / list->nameCount +
+                         (list->valueCount % list->nameCount != 0);
+            if (needed > iterations) iterations = needed;
+        }
+    }
+    for (int i = 0; i < iterations && rc == XTL_OK; i++) {
+        Xtl_Obj *lead = lists[0].next < lists[0].valueCount
+                      ? lists[0].values[lists[0].next] : empty;
+        for (int j = 0; j < count && rc == XTL_OK; j++) {
+            FilterList *list = lists + j;
+            for (int k = 0; k < list->nameCount && rc == XTL_OK; k++) {
+                Xtl_Obj *value = list->next < list->valueCount
+                               ? list->values[list->next++] : empty;
+                rc = Xtl_SetVar2Ex(ip, Xtl_GetString(list->names[k]), NULL,
+                                   value, XTL_LEAVE_ERR_MSG);
+            }
+        }
+        if (rc != XTL_OK) break;
+        rc = Xtl_EvalObjEx(ip, objv[objc - 1], 0);
+        if (rc == XTL_BREAK) { rc = XTL_OK; break; }
+        if (rc == XTL_CONTINUE) { rc = XTL_OK; continue; }
+        if (rc == XTL_OK) {
+            int truth;
+            rc = Tcl_GetBooleanFromObj(ip, Xtl_GetObjResult(ip), &truth);
+            if (rc == XTL_OK && truth) rc = Xtl_ListAppendObj(result, lead);
+        }
+    }
+    if (lists) {
+        for (int i = 0; i < count; i++) {
+            release_items(lists[i].names, lists[i].nameCount);
+            release_items(lists[i].values, lists[i].valueCount);
+        }
+    }
+    dt_free(lists);
+    Xtl_DecrRefCount(empty);
+    return list_result(ip, result, rc);
+}
+
 static int list_edit(Xtl_Interp *ip, Xtl_Obj *list, Xtl_Obj *const *indices,
                      int depth, Xtl_Obj *value, Xtl_Obj **popped, Xtl_Obj **result)
 {
@@ -406,8 +466,12 @@ static int list_edit(Xtl_Interp *ip, Xtl_Obj *list, Xtl_Obj *const *indices,
             *popped = items[index];
             Xtl_IncrRefCount(*popped);
         } else {
-            rc = list_edit(ip, index < count ? items[index] : NULL, indices + 1,
+            Xtl_Obj *empty = index == count && depth > 1 ? Xtl_NewListObj() : NULL;
+            if (index == count && depth > 1 && !empty)
+                rc = Xtl_SetError(ip, "out of memory");
+            else rc = list_edit(ip, index < count ? items[index] : empty, indices + 1,
                            depth - 1, value, popped, &replacement);
+            Xtl_DecrRefCount(empty);
         }
     }
     if (rc == XTL_OK) {
@@ -837,7 +901,8 @@ int Xtl_ListInit(Xtl_Interp *ip)
     static int pop;
     const struct { const char *name; Xtl_CmdProc proc; void *data; } commands[] = {
         {"list", cmd_list, NULL}, {"llength", cmd_llength, NULL}, {"lindex", cmd_lindex, NULL},
-        {"lappend", cmd_lappend, NULL}, {"lassign", cmd_lassign, NULL}, {"linsert", cmd_slice, (void *)&insert},
+        {"lappend", cmd_lappend, NULL}, {"lassign", cmd_lassign, NULL}, {"lfilter", cmd_lfilter, NULL},
+        {"linsert", cmd_slice, (void *)&insert},
         {"lrange", cmd_slice, (void *)&range}, {"lreplace", cmd_slice, (void *)&replace},
         {"lreverse", cmd_slice, (void *)&reverse}, {"lremove", cmd_slice, (void *)&remove},
         {"ledit", cmd_slice, (void *)&edit},

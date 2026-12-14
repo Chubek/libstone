@@ -1,4 +1,4 @@
-#include "tcl.h"
+#include "event_internal.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -7,6 +7,21 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <poll.h>
+#endif
+
+#ifndef _WIN32
+struct FileHandler {
+    struct FileHandler *next;
+    Tcl_FileProc *proc;
+    void *data;
+    void *owner;
+    int fd;
+    int mask;
+    int active;
+    unsigned long generation;
+};
 #endif
 
 struct TimerCall {
@@ -39,7 +54,113 @@ static _Thread_local struct {
     struct IdleCall *idle_tail;
     uintptr_t timer_id;
     uintptr_t idle_id;
+#ifndef _WIN32
+    struct FileHandler *files;
+    unsigned long file_generation;
+#endif
 } event_loop;
+
+#ifndef _WIN32
+void Xtl_SetFileWatch(int fd, void *owner, int mask, Tcl_FileProc *proc, void *clientData) {
+    struct FileHandler **slot = &event_loop.files;
+    while (*slot && ((*slot)->fd != fd || (*slot)->owner != owner)) slot = &(*slot)->next;
+    if (!*slot) {
+        *slot = Tcl_Alloc(sizeof(**slot));
+        **slot = (struct FileHandler){.fd = fd, .owner = owner};
+    }
+    (*slot)->proc = proc;
+    (*slot)->data = clientData;
+    (*slot)->mask = mask & (TCL_READABLE | TCL_WRITABLE | TCL_EXCEPTION);
+    (*slot)->generation = ++event_loop.file_generation;
+    (*slot)->active = 0;
+}
+
+void Xtl_ClearFileWatch(int fd, void *owner) {
+    struct FileHandler **slot = &event_loop.files;
+    while (*slot && ((*slot)->fd != fd || (*slot)->owner != owner)) slot = &(*slot)->next;
+    if (*slot) {
+        struct FileHandler *old = *slot;
+        *slot = old->next;
+        Tcl_Free(old);
+    }
+}
+
+void Tcl_CreateFileHandler(int fd, int mask, Tcl_FileProc *proc, void *clientData) {
+    Xtl_SetFileWatch(fd, NULL, mask, proc, clientData);
+}
+
+void Tcl_DeleteFileHandler(int fd) {
+    Xtl_ClearFileWatch(fd, NULL);
+}
+
+/* Poll takes an independent snapshot: callbacks can replace or delete any
+ * registration and can recursively dispatch events. No handler pointer is
+ * retained after invoking user code. */
+static int service_files(int timeout) {
+    size_t count = 0;
+    for (struct FileHandler *file = event_loop.files; file; file = file->next)
+        if (file->mask && file->proc && !file->active) ++count;
+    if (!count) return -1;
+    if (count > SIZE_MAX / sizeof(struct pollfd) || count > SIZE_MAX / sizeof(void *)) return 0;
+    struct pollfd *fds = Tcl_AttemptAlloc(count * sizeof(*fds));
+    if (!fds) return 0;
+    void **owners = Tcl_AttemptAlloc(count * sizeof(*owners));
+    if (!owners) { Tcl_Free(fds); return 0; }
+    size_t i = 0;
+    for (struct FileHandler *file = event_loop.files; file; file = file->next) {
+        if (!file->mask || !file->proc || file->active) continue;
+        short mask = 0;
+        if (file->mask & TCL_READABLE) mask |= POLLIN;
+        if (file->mask & TCL_WRITABLE) mask |= POLLOUT;
+        if (file->mask & TCL_EXCEPTION) mask |= POLLPRI;
+        owners[i] = file->owner;
+        fds[i++] = (struct pollfd){.fd = file->fd, .events = mask};
+    }
+    int ready;
+    do { ready = poll(fds, count, timeout); } while (ready < 0 && errno == EINTR);
+    int dispatched = 0;
+    for (i = 0; ready > 0 && i < count; ++i) {
+        if (!fds[i].revents) continue;
+        struct FileHandler *file = event_loop.files;
+        while (file && (file->fd != fds[i].fd || file->owner != owners[i])) file = file->next;
+        if (!file || file->active || !file->proc) continue;
+        int mask = 0;
+        if (fds[i].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) mask |= TCL_READABLE;
+        if (fds[i].revents & (POLLOUT | POLLERR | POLLNVAL)) mask |= TCL_WRITABLE;
+        if (fds[i].revents & POLLPRI) mask |= TCL_EXCEPTION;
+        mask &= file->mask;
+        if (!mask) continue;
+        int fd = file->fd;
+        void *owner = file->owner;
+        Tcl_FileProc *proc = file->proc;
+        void *data = file->data;
+        unsigned long generation = file->generation;
+        file->active = 1;
+        proc(data, mask);
+        struct FileHandler **slot = &event_loop.files;
+        while (*slot && ((*slot)->fd != fd || (*slot)->owner != owner))
+            slot = &(*slot)->next;
+        file = *slot;
+        if (file && file->generation == generation) {
+            file->active = 0;
+            /* Round-robin ready descriptors, including distinct subscribers
+             * for one fd, so a persistent watch cannot starve the others. */
+            if (file->next) {
+                *slot = file->next;
+                struct FileHandler **tail = &event_loop.files;
+                while (*tail) tail = &(*tail)->next;
+                file->next = NULL;
+                *tail = file;
+            }
+        }
+        dispatched = 1;
+        break;
+    }
+    Tcl_Free(fds);
+    Tcl_Free(owners);
+    return dispatched;
+}
+#endif
 
 void Tcl_GetTime(Tcl_Time *timePtr) {
     struct timespec now;
@@ -274,7 +395,28 @@ int Tcl_DoOneEvent(int flags) {
     if (Tcl_ServiceEvent(flags)) return 1;
     if ((flags & TCL_TIMER_EVENTS) && event_loop.timers &&
         service_timers(Tcl_GetMonotonicTime())) return 1;
+#ifndef _WIN32
+    if ((flags & TCL_FILE_EVENTS) && service_files(0) == 1) return 1;
+#endif
     if ((flags & TCL_IDLE_EVENTS) && service_idle()) return 1;
+#ifndef _WIN32
+    if ((flags & TCL_FILE_EVENTS) && !(flags & TCL_DONT_WAIT) && event_loop.files) {
+        int timeout = -1;
+        if ((flags & TCL_TIMER_EVENTS) && event_loop.timers) {
+            long long remaining = event_loop.timers->due - Tcl_GetMonotonicTime();
+            if (remaining <= 0) timeout = 0;
+            else if (remaining / 1000 >= INT_MAX) timeout = INT_MAX;
+            else timeout = (int)((remaining + 999) / 1000);
+        }
+        int fileStatus = service_files(timeout);
+        if (fileStatus == 1) return 1;
+        if (fileStatus == 0) {
+            if ((flags & TCL_TIMER_EVENTS) && event_loop.timers)
+                return service_timers(Tcl_GetMonotonicTime());
+            return 0;
+        }
+    }
+#endif
     if ((flags & TCL_DONT_WAIT) || !(flags & TCL_TIMER_EVENTS) || !event_loop.timers)
         return 0;
 

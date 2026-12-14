@@ -400,6 +400,7 @@ int Xtl_InvokeObjv(Xtl_Interp *ip, int objc, Xtl_Obj *const *objv) {
     Xtl_ProfileRecord(ip, Xtl_GetString(argv[0]));
     ResetCompletion(ip);
     int rc = Invoke(ip, &argv, (size_t)objc, &cap);
+    if (Tcl_AsyncReady()) rc = Tcl_AsyncInvoke(ip, rc);
     if (rc == XTL_ERROR) {
         Xtl_Obj *display = Xtl_ListFromObjs(objc, argv);
         Xtl_LogError(ip, display ? Xtl_GetString(display) : NULL,
@@ -459,6 +460,7 @@ static int EvalCommand(Xtl_Interp *ip, const Xtl_Command *cmd,
          * does not supply the return options for the command about to run. */
         ResetCompletion(ip);
         rc = Invoke(ip, &argv, argc, &cap);
+        if (Tcl_AsyncReady()) rc = Tcl_AsyncInvoke(ip, rc);
     }
     if (rc == XTL_ERROR) {
         Xtl_Obj *display = NULL;

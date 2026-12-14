@@ -37,6 +37,16 @@ can use the optional isocline editor instead.
   from an empty editor. `@clear` clears output and `@quit` exits.
 
 Tabs and panes live in the current `xtlsh` process. History is session-local.
+The terminal and `--serve` modes provide these additional built-in directives:
+
+- `@follow` returns to the end of the current pane’s output, like **F7**.
+- `@history ?count?` returns up to `count` editor submissions as a Tcl list,
+  oldest first, preserving multiline entries. The default count is 10.
+  A directive submitted from the editor is itself recorded; IPC requests
+  do not enter editor history.
+- `@panel ?show|hide|toggle?` controls the current pane’s side panel.
+  With no argument, it toggles the panel like **F1**.
+
 Evaluation is synchronous: a long-running script or callback may delay
 editing and IPC. Xtl's event queue is shared by the shell thread; idle
 callbacks run even while the prompt is idle. Their stdout/stderr goes to

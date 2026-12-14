@@ -190,7 +190,9 @@ complete:
     if (rc == XTL_OK) {
         int result = unit->resultTemp >= 0 ? unit->resultTemp : last;
         if (temp_ok(unit, result, tmps)) Xtl_SetObjResult(ip, tmps[result]);
-    } else if (rc == XTL_ERROR && directExpr) {
+    }
+    if (directExpr && Tcl_AsyncReady()) rc = Tcl_AsyncInvoke(ip, rc);
+    if (rc == XTL_ERROR && directExpr) {
         Xtl_LogError(ip, unit->source, strlen(unit->source), unit->insns[0].line);
     }
     if (tmps) {

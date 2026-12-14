@@ -4,6 +4,64 @@ add_test(NAME basic COMMAND test_basic)
 
 add_test(NAME list_string_dict COMMAND xtlsh
     ${CMAKE_CURRENT_SOURCE_DIR}/commands/list_string_dict.tcl)
+add_test(NAME info_proc COMMAND xtlsh
+    ${CMAKE_CURRENT_SOURCE_DIR}/commands/info_proc.tcl)
+add_test(NAME binary_commands COMMAND xtlsh
+    ${CMAKE_CURRENT_SOURCE_DIR}/commands/binary.tcl)
+add_test(NAME regexp_commands COMMAND xtlsh
+    ${CMAKE_CURRENT_SOURCE_DIR}/commands/regexp.tcl)
+add_test(NAME dict_extended COMMAND xtlsh
+    ${CMAKE_CURRENT_SOURCE_DIR}/commands/dict_extended.tcl)
+add_test(NAME list_extended COMMAND xtlsh
+    ${CMAKE_CURRENT_SOURCE_DIR}/commands/list_extended.tcl)
+add_test(NAME string_extended COMMAND xtlsh
+    ${CMAKE_CURRENT_SOURCE_DIR}/commands/string_extended.tcl)
+add_test(NAME format_scan COMMAND xtlsh
+    ${CMAKE_CURRENT_SOURCE_DIR}/commands/format_scan.tcl)
+
+add_executable(test_async_api test_async_api.c)
+target_link_libraries(test_async_api PRIVATE xtl)
+add_test(NAME async_api COMMAND test_async_api)
+
+add_executable(test_zlib_api test_zlib_api.c)
+target_link_libraries(test_zlib_api PRIVATE xtl)
+add_test(NAME zlib_api COMMAND test_zlib_api)
+
+add_executable(test_parse_api test_parse_api.c)
+target_link_libraries(test_parse_api PRIVATE xtl)
+add_test(NAME parse_api COMMAND test_parse_api)
+
+if(UNIX)
+  add_executable(test_unicode_api test_unicode_api.c)
+  target_link_libraries(test_unicode_api PRIVATE xtl)
+  add_test(NAME unicode_api COMMAND test_unicode_api)
+  add_executable(test_encoding_api test_encoding_api.c)
+  target_link_libraries(test_encoding_api PRIVATE xtl)
+  add_test(NAME encoding_api COMMAND test_encoding_api)
+  add_test(NAME filesystem_commands COMMAND xtlsh
+      ${CMAKE_CURRENT_SOURCE_DIR}/commands/filesystem.tcl)
+  add_test(NAME channel_commands COMMAND sh ${CMAKE_CURRENT_SOURCE_DIR}/run_channels.sh
+      $<TARGET_FILE:xtlsh> ${CMAKE_CURRENT_SOURCE_DIR}/commands/channels.tcl)
+  add_executable(test_thread_api test_thread_api.c)
+  target_link_libraries(test_thread_api PRIVATE xtl Threads::Threads)
+  add_test(NAME thread_api COMMAND test_thread_api)
+  add_executable(test_filehandler test_filehandler.c)
+  target_link_libraries(test_filehandler PRIVATE xtl)
+  add_test(NAME filehandler COMMAND test_filehandler)
+  add_executable(test_environment_api test_environment_api.c)
+  target_link_libraries(test_environment_api PRIVATE xtl)
+  add_test(NAME environment_api COMMAND test_environment_api)
+  add_executable(test_channels_api test_channels_api.c)
+  target_link_libraries(test_channels_api PRIVATE xtl)
+  add_test(NAME channels_api COMMAND test_channels_api)
+add_executable(test_channel_interop test_channel_interop.c)
+  target_link_libraries(test_channel_interop PRIVATE xtl)
+  add_test(NAME channel_interop COMMAND test_channel_interop)
+  add_executable(test_channel_ir test_channel_ir.c)
+  target_include_directories(test_channel_ir PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../src)
+  target_link_libraries(test_channel_ir PRIVATE xtl)
+  add_test(NAME channel_ir COMMAND test_channel_ir)
+endif()
 
 if(XTL_USE_TTYPACK)
   find_package(Python3 QUIET COMPONENTS Interpreter)
@@ -65,6 +123,11 @@ add_executable(test_ffi test_ffi.c)
 target_link_libraries(test_ffi PRIVATE xtl)
 add_dependencies(test_ffi testffi)
 add_test(NAME ffi COMMAND test_ffi $<TARGET_FILE:testffi>)
+
+add_library(test_ffi_loader_fixture SHARED ffi_loader_fixture.c)
+add_executable(test_ffi_loader test_ffi_loader.cpp)
+target_link_libraries(test_ffi_loader PRIVATE xtl)
+add_test(NAME ffi_loader COMMAND test_ffi_loader $<TARGET_FILE:test_ffi_loader_fixture>)
 
 add_library(compatsample SHARED compat_sample.c)
 target_include_directories(compatsample PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)

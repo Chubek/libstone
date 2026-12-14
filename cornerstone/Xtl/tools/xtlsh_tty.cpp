@@ -16,6 +16,7 @@
 #include <set>
 
 extern "C" int xtlsh_set_startup_vars(Xtl_Interp*, const char*, int, char* const*, int);
+extern "C" void xtlsh_flush_standard_output();
 
 namespace xtlsh {
 namespace ui = ttyutils::ui;
@@ -42,7 +43,10 @@ const char help_text[] =
     "@tab name        open or switch to a tab\n"
     "@split          open a second interpreter pane\n"
     "@next           switch to the next pane\n"
-    "@find literal   search output\n"
+    "@find literal    search output\n"
+    "@follow          return to the end of output\n"
+    "@history ?count? list recent input (default 10)\n"
+    "@panel ?mode?    show, hide, or toggle the side panel\n"
     "@clear          clear output\n"
     "@quit           quit xtlsh\n";
 
@@ -85,8 +89,7 @@ fs::path config_directory() {
 class Capture {
 public:
     Capture() : file_(std::tmpfile()) {
-        std::fflush(stdout);
-        std::fflush(stderr);
+        xtlsh_flush_standard_output();
         if (!file_) throw std::runtime_error("cannot open an output capture file");
         const int fd = fileno(file_.get());
         if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0 ||
@@ -130,8 +133,7 @@ private:
 
     void restore() noexcept {
         if (out_ < 0 && err_ < 0) return;
-        std::fflush(stdout);
-        std::fflush(stderr);
+        xtlsh_flush_standard_output();
         if (out_ >= 0) {
             (void)replace(out_, STDOUT_FILENO);
             close(std::exchange(out_, -1));
@@ -404,6 +406,39 @@ private:
             output_.follow(false);
             return result(ip, {});
         });
+        bind("@follow", [this](auto* ip, int count, auto) {
+            if (count != 1) return result(ip, "usage: @follow", XTL_ERROR);
+            follow();
+            return result(ip, {});
+        });
+        bind("@history", [this](auto* ip, int count, auto args) {
+            long limit = 10;
+            if (count > 2 || (count == 2 &&
+                (Xtl_GetIntFromObj(ip, args[1], &limit) != XTL_OK || limit < 0)))
+                return result(ip, "usage: @history ?nonnegativeCount?", XTL_ERROR);
+
+            auto* entries = Xtl_NewStringObj("", 0);
+            if (!entries) return XTL_ERROR;
+            const auto length = std::min(history_.size(), static_cast<std::size_t>(limit));
+            int status = XTL_OK;
+            for (std::size_t i = history_.size() - length; i < history_.size(); ++i) {
+                const auto& script = history_[i];
+                auto* entry = Xtl_NewStringObj(script.data(), static_cast<int>(script.size()));
+                status = entry ? Xtl_ListObjAppendElement(ip, entries, entry) : XTL_ERROR;
+                if (entry) Xtl_DecrRefCount(entry);
+                if (status != XTL_OK) break;
+            }
+            if (status == XTL_OK) Xtl_SetObjResult(ip, entries);
+            Xtl_DecrRefCount(entries);
+            return status;
+        });
+        bind("@panel", [this](auto* ip, int count, auto args) {
+            const auto mode = count == 2 ? text(args[1]) : Text{"toggle"};
+            if (count > 2 || (mode != "show" && mode != "hide" && mode != "toggle"))
+                return result(ip, "usage: @panel ?show|hide|toggle?", XTL_ERROR);
+            panel_visible = mode == "toggle" ? !panel_visible : mode == "show";
+            return result(ip, {});
+        });
         bind("@tab", [this](auto* ip, int count, auto args) {
             if (count != 2 || !valid_name(text(args[1]))) return result(ip, "usage: @tab name", XTL_ERROR);
             return queue(ip, Action::tab, std::string(text(args[1])));
@@ -462,7 +497,10 @@ private:
             Tcl_ListObjGetElements(ip, args[2], &length, &elements) != TCL_OK || length < 1)
             return result(ip, "usage: ::xtlsh::directive name commandPrefix", XTL_ERROR);
         const auto name = "@" + std::string(text(args[1]));
-        static constexpr Text reserved[] = {"@help", "@clear", "@find", "@tab", "@split", "@next", "@quit"};
+        static constexpr Text reserved[] = {
+            "@help", "@clear", "@find", "@follow", "@history", "@panel",
+            "@tab", "@split", "@next", "@quit"
+        };
         if (std::find(std::begin(reserved), std::end(reserved), name) != std::end(reserved))
             return result(ip, "cannot replace a built-in shell directive", XTL_ERROR);
         Words prefix;

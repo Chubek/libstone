@@ -1,4 +1,5 @@
 #include "expr.h"
+#include "../frontend/liblr_bridge.h"
 #include "../il/il.h"
 #include "../runtime/internal.h"
 
@@ -31,8 +32,10 @@ typedef struct ExprNode {
     ExprOp op;
     ExprSpan text;
     ExprSpan index;
+    const char *sourceStart, *sourceEnd;
+    const char *outerStart, *outerEnd;
     struct ExprNode *left, *right, *other;
-    struct ExprNode *nextArg, *allocation;
+    struct ExprNode *nextArg, *allocation, *parent;
 } ExprNode;
 
 typedef struct {
@@ -40,27 +43,20 @@ typedef struct {
     const char *source, *cursor, *end;
     ExprNode *allocations;
     int status;
+    const Xtl_ExprTokenSink *sink;
+    const char *tokenCursor;
+    const char **wordTerm;
 } ExprParser;
 
 typedef struct {
-    const char *token;
     ExprOp op;
     int priority;
 } BinaryOperator;
 
 static const BinaryOperator binaryOperators[] = {
-    { "||", EX_OR, 1 }, { "&&", EX_AND, 2 },
-    { "|", EX_BIT_OR, 3 }, { "^", EX_BIT_XOR, 4 }, { "&", EX_BIT_AND, 5 },
-    { "==", EX_EQ, 6 }, { "!=", EX_NE, 6 },
-    { "eq", EX_STR_EQ, 6 }, { "ne", EX_STR_NE, 6 },
-    { "in", EX_IN, 6 }, { "ni", EX_NI, 6 },
-    { "<<", EX_LSHIFT, 8 }, { ">>", EX_RSHIFT, 8 },
-    { "<=", EX_LE, 7 }, { ">=", EX_GE, 7 }, { "<", EX_LT, 7 }, { ">", EX_GT, 7 },
-    { "lt", EX_STR_LT, 7 }, { "le", EX_STR_LE, 7 },
-    { "gt", EX_STR_GT, 7 }, { "ge", EX_STR_GE, 7 },
-    { "+", EX_ADD, 9 }, { "-", EX_SUB, 9 },
-    { "**", EX_POWER, 11 },
-    { "*", EX_MUL, 10 }, { "/", EX_DIV, 10 }, { "%", EX_MOD, 10 }
+#define XTL_EXPR_OPERATOR(spelling, operation, precedence) { operation, precedence },
+#include "expr_operators.inc"
+#undef XTL_EXPR_OPERATOR
 };
 
 enum { EXPR_DEPTH_LIMIT = 512 };
@@ -73,17 +69,37 @@ static int word_char(unsigned char c) {
     return isalnum(c) || c == '_' || c >= 0x80;
 }
 
+static const char *skip_whitespace(const char *p, const char *end) {
+    while (p < end) {
+        const char *next = Xtl_LineContinuationEnd(p, end);
+        if (next) p = next;
+        else if (isspace((unsigned char)*p)) ++p;
+        else break;
+    }
+    return p;
+}
+
+static const char *skip_comment(const char *p, const char *end) {
+    while (p < end && *p != '\n') ++p;
+    return p;
+}
+
 static void skip_space(ExprParser *parser) {
     while (parser->cursor < parser->end) {
-        if (*parser->cursor == '#') {
-            while (parser->cursor < parser->end && *parser->cursor != '\n')
-                parser->cursor++;
-        } else if (isspace((unsigned char)*parser->cursor)) {
-            parser->cursor++;
-        } else {
-            break;
-        }
+        const char *p = parser->cursor;
+        if (*p == '#') parser->cursor = skip_comment(p, parser->end);
+        else if (isspace((unsigned char)*p)) ++parser->cursor;
+        else if (parser->sink && (p = Xtl_LineContinuationEnd(p, parser->end)))
+            parser->cursor = p;
+        else break;
     }
+}
+
+static void parse_error(ExprParser *parser, Xtl_ExprError kind, const char *message,
+                        const char *start, const char *end) {
+    if (parser->status != XTL_OK) return;
+    parser->status = XTL_ERROR;
+    parser->sink->error(parser->sink->data, kind, message, start, end);
 }
 
 static void set_error_code(Xtl_Interp *ip, const char *code) {
@@ -94,6 +110,10 @@ static void set_error_code(Xtl_Interp *ip, const char *code) {
 
 static void syntax_error(ExprParser *parser, const char *message) {
     if (parser->status != XTL_OK) return;
+    if (parser->sink) {
+        parse_error(parser, XTL_EXPR_MISSING, message, parser->cursor, parser->cursor);
+        return;
+    }
     parser->status = Xtl_SetError(parser->ip, "%s in expression \"%.*s\"",
                                   message, (int)(parser->end - parser->source),
                                   parser->source);
@@ -102,13 +122,26 @@ static void syntax_error(ExprParser *parser, const char *message) {
 static ExprNode *new_node(ExprParser *parser, ExprOp op, ExprSpan text) {
     ExprNode *node = dt_calloc(1, sizeof(*node));
     if (!node) {
-        parser->status = Xtl_SetError(parser->ip, "out of memory");
+        if (parser->sink)
+            parse_error(parser, XTL_EXPR_LIMIT, "out of memory", parser->cursor, parser->cursor);
+        else
+            parser->status = Xtl_SetError(parser->ip, "out of memory");
         return NULL;
     }
     node->op = op;
     node->text = text;
+    node->sourceStart = node->outerStart = text.text;
+    node->sourceEnd = node->outerEnd = text.text + text.length;
     node->allocation = parser->allocations;
     parser->allocations = node;
+    return node;
+}
+
+static ExprNode *source_span(ExprNode *node, const char *start, const char *end) {
+    if (node) {
+        node->sourceStart = node->outerStart = start;
+        node->sourceEnd = node->outerEnd = end;
+    }
     return node;
 }
 
@@ -138,13 +171,10 @@ static int boolean_literal(ExprSpan text, int *out) {
 }
 
 static const char *scan_braces(ExprParser *parser, const char *p) {
-    size_t depth = 1;
-    while (++p < parser->end) {
-        if (*p == '\\' && p + 1 < parser->end) ++p;
-        else if (*p == '{') ++depth;
-        else if (*p == '}' && --depth == 0) return p + 1;
-    }
-    syntax_error(parser, "missing close-brace");
+    const char *after, *errorAt;
+    const char *error = Xtl_ScanExprWord(p, parser->end, &after, &errorAt);
+    if (!error) return after;
+    syntax_error(parser, error);
     return NULL;
 }
 
@@ -203,7 +233,7 @@ static NumberKind radix_prefix(const char *p, const char *end, int *radix) {
 }
 
 /* Decimal leading zeroes are ordinary digits in Tcl 9. */
-static const char *scan_number(const char *p, const char *end, NumberKind *kind) {
+static const char *scan_number(const char *p, const char *end, NumberKind *kind, int prefixOnly) {
     const char *start = p;
     int radix;
     *kind = NUMBER_NONE;
@@ -215,8 +245,9 @@ static const char *scan_number(const char *p, const char *end, NumberKind *kind)
     }
     p = scan_digits(p, end, 10);
     if (p != start) *kind = NUMBER_INT;
-    if (p < end && *p == '.') {
+    if (p < end && *p == '.' && (!prefixOnly || end - p < 2 || p[1] != '_')) {
         const char *digits = scan_digits(p + 1, end, 10);
+        if (prefixOnly && digits > p + 1 && digits < end && *digits == '_') --digits;
         if (p != start || digits != p + 1) {
             p = digits;
             *kind = NUMBER_DOUBLE;
@@ -226,6 +257,7 @@ static const char *scan_number(const char *p, const char *end, NumberKind *kind)
         const char *exponent = p + 1, *digits;
         if (exponent < end && (*exponent == '-' || *exponent == '+')) ++exponent;
         digits = scan_digits(exponent, end, 10);
+        if (prefixOnly && digits > exponent && digits < end && *digits == '_') --digits;
         if (digits != exponent) {
             p = digits;
             *kind = NUMBER_DOUBLE;
@@ -243,26 +275,175 @@ static const char *scan_nan_payload(const char *p, const char *end) {
 }
 
 static ExprNode *parse_expression(ExprParser *, int, int);
+static void check_unexpected_colon(ExprParser *, int);
+static const BinaryOperator *peek_binary(ExprParser *, const char *, size_t *);
+
+static int bareword_char(ExprParser *parser, unsigned char c) {
+    return parser->sink ? (isalnum(c) || c == '_') : word_char(c);
+}
+
+static const char *scan_special_number(const char *start, const char *end) {
+    if (end - start < 3) return start;
+    if (end - start >= 8 && equal_nocase(span(start, start + 8), "infinity")) return start + 8;
+    const char *p = start + 3;
+    if (equal_nocase(span(start, p), "inf")) return p;
+    if (!equal_nocase(span(start, p), "nan")) return start;
+    if (p == end || *p != '(') return p;
+    int digits = 0;
+    for (const char *q = p + 1; q < end; ++q) {
+        if (isspace((unsigned char)*q)) continue;
+        if (*q == ')' && digits) return q + 1;
+        if (!radix_digit((unsigned char)*q, 16) || ++digits > 13) break;
+    }
+    return p;
+}
+
+static const char *scan_literal_number(ExprParser *parser, const char *start,
+                                       const char **nameEnd) {
+    const char *end = parser->end;
+    const char *name = start;
+    if (!parser->sink || (start < end && isalnum((unsigned char)*start))) {
+        while (name < end && bareword_char(parser, (unsigned char)*name)) ++name;
+    }
+    *nameEnd = name;
+    NumberKind kind;
+    const char *p = scan_number(start, end, &kind, parser->sink != NULL);
+    if (!parser->sink)
+        return kind != NUMBER_NONE && (p == end || !word_char((unsigned char)*p)) ? p : start;
+    if (kind == NUMBER_NONE) p = scan_special_number(start, end);
+    if (p == start) return start;
+    size_t operatorLength;
+    return p >= name || peek_binary(parser, p, &operatorLength) ? p : start;
+}
+
+static const char *scan_function_open(ExprParser *parser, const char *p) {
+    if (parser->sink) {
+        ExprParser lookahead = {.cursor = p, .end = parser->end, .sink = parser->sink};
+        skip_space(&lookahead);
+        return lookahead.cursor;
+    }
+    parser->cursor = p;
+    skip_space(parser);
+    return parser->cursor;
+}
+
+static ExprSpan token_span(ExprParser *parser, const char *start, const char *end) {
+    if (!parser->sink) return span(start, end);
+    /* Tcl's token positions for regular lexemes consume comments in source
+     * order even though comments do not contribute a node to the tree.
+     * Unlike ordinary lexemes, a substituted word uses its actual span
+     * and resumes the token stream at the end of that word. */
+    const char *p = skip_whitespace(parser->tokenCursor, parser->end);
+    const char *next = p;
+    if (p == start) {
+        next = end;
+    } else if (p < parser->end) {
+        size_t length;
+        const char *wordEnd;
+        if (*p == '#')
+            next = skip_comment(p, parser->end);
+        else if (peek_binary(parser, p, &length))
+            next = p + length;
+        else {
+            next = scan_literal_number(parser, p, &wordEnd);
+            if (next == p) next = wordEnd > p ? wordEnd : p + 1;
+        }
+    }
+    parser->tokenCursor = next;
+    return span(p, next);
+}
+
+static int bad_radix(ExprSpan name, char prefix, int radix) {
+    if (name.length < 2 || name.text[0] != '0' || name.text[1] != prefix) return 0;
+    const char *end = name.text + name.length;
+    const char *digits = name.text + 2;
+    const char *p = scan_digits(digits, end, radix);
+    return p == digits || (p < end && (*p == '_' || isdigit((unsigned char)*p)));
+}
+
+static void bad_bareword(ExprParser *parser, ExprSpan name) {
+    Xtl_ExprError kind = XTL_EXPR_BAREWORD;
+    if (bad_radix(name, 'b', 2)) kind = XTL_EXPR_BAD_BINARY;
+    if (bad_radix(name, 'o', 8)) kind = XTL_EXPR_BAD_OCTAL;
+    parse_error(parser, kind, NULL, name.text, name.text + name.length);
+}
+
+static void bad_char(ExprParser *parser, const char *at) {
+    /* A diagnostic identifies the entire UTF-8 character. */
+    const char *end = at + 1;
+    unsigned char lead = (unsigned char)*at;
+    int max = lead >= 0xf0 ? 4 : lead >= 0xe0 ? 3 : lead >= 0xc0 ? 2 : 1;
+    while (end < parser->end && end - at < max && ((unsigned char)*end & 0xc0) == 0x80)
+        ++end;
+    parse_error(parser, XTL_EXPR_BADCHAR, NULL, at, end);
+}
+
+static void missing_operator(ExprParser *parser) {
+    const char *p = parser->cursor, *nameEnd;
+    if (p == parser->end) return;
+    if (strchr("({\"[$!~", *p) && *p) {
+        syntax_error(parser, "missing operator");
+    } else if (*p == '=') {
+        parse_error(parser, XTL_EXPR_PARTOP, "incomplete operator \"=\"", p, p + 1);
+    } else if (scan_literal_number(parser, p, &nameEnd) != p) {
+        syntax_error(parser, "missing operator");
+    } else if (nameEnd != p) {
+        const char *open = scan_function_open(parser, nameEnd);
+        ExprSpan name = span(p, nameEnd);
+        int boolean;
+        if ((open < parser->end && *open == '(') || boolean_literal(name, &boolean) ||
+            equal_nocase(name, "inf") || equal_nocase(name, "infinity") ||
+            equal_nocase(name, "nan"))
+            syntax_error(parser, "missing operator");
+        else
+            bad_bareword(parser, name);
+    } else {
+        bad_char(parser, p);
+    }
+}
 
 static int take(ExprParser *parser, char token) {
     skip_space(parser);
     if (parser->cursor == parser->end || *parser->cursor != token) return 0;
-    ++parser->cursor;
+    const char *p = parser->cursor++;
+    token_span(parser, p, parser->cursor);
     return 1;
 }
 
 static ExprNode *parse_function(ExprParser *parser, ExprSpan name, int depth) {
     ExprNode *call = new_node(parser, EX_FUNCTION, name);
     ExprNode **arg;
-    if (!call || take(parser, ')')) return call;
+    if (!call) return NULL;
+    if (take(parser, ')'))
+        return source_span(call, name.text, parser->sink ? parser->tokenCursor : parser->cursor);
     arg = &call->left;
     do {
+        if (parser->sink) {
+            skip_space(parser);
+            const char *p = parser->cursor;
+            if (arg == &call->left && (p == parser->end || *p == ',')) {
+                parse_error(parser, p == parser->end ? XTL_EXPR_OPEN : XTL_EXPR_FIRST_ARG,
+                            p == parser->end ? "unbalanced open paren" :
+                            "missing function argument", p, p);
+                return NULL;
+            }
+            if (p == parser->end || *p == ')') {
+                syntax_error(parser, "missing function argument");
+                return NULL;
+            }
+        }
         *arg = parse_expression(parser, 0, depth + 1);
         if (!*arg) return NULL;
         arg = &(*arg)->nextArg;
     } while (take(parser, ','));
-    if (take(parser, ')')) return call;
-    syntax_error(parser, "missing close-parenthesis after function arguments");
+    if (take(parser, ')'))
+        return source_span(call, name.text, parser->sink ? parser->tokenCursor : parser->cursor);
+    if (parser->sink && parser->cursor == parser->end)
+        parse_error(parser, XTL_EXPR_OPEN, "unbalanced open paren", parser->end, parser->end);
+    else if (parser->sink)
+        check_unexpected_colon(parser, depth);
+    else if (!parser->sink)
+        syntax_error(parser, "missing close-parenthesis after function arguments");
     return NULL;
 }
 
@@ -270,32 +451,82 @@ static ExprNode *parse_primary(ExprParser *parser, int depth) {
     const char *start, *p;
     ExprNode *node;
     ExprOp op;
-    NumberKind kind;
     int boolean;
     skip_space(parser);
     start = parser->cursor;
     if (depth >= EXPR_DEPTH_LIMIT) {
-        syntax_error(parser, "expression nested too deeply");
+        if (parser->sink)
+            parse_error(parser, XTL_EXPR_LIMIT, "expression nested too deeply", start, start);
+        else
+            syntax_error(parser, "expression nested too deeply");
         return NULL;
     }
     if (start == parser->end) {
         syntax_error(parser, "missing operand");
         return NULL;
     }
+    if (parser->sink && strchr("$[{\"", *start) && *start) {
+        const char *at;
+        const char *error = Xtl_ScanExprWord(start, parser->end, &p, &at);
+        if (error) {
+            parse_error(parser, XTL_EXPR_SUBSTITUTION, error, at, at);
+            return NULL;
+        }
+        if (*start == '$' && p == start + 1) {
+            bad_char(parser, start);
+            return NULL;
+        }
+        op = *start == '$' ? EX_VARIABLE : *start == '[' ? EX_COMMAND :
+             *start == '{' ? EX_BRACED : EX_QUOTED;
+        parser->cursor = p;
+        if (op == EX_QUOTED || (op == EX_VARIABLE && p[-1] == ')'))
+            *parser->wordTerm = p - 1;
+        node = new_node(parser, op, span(start, p));
+        if (node) node->outerStart = skip_whitespace(parser->tokenCursor, parser->end);
+        parser->tokenCursor = p;
+        return node;
+    }
     switch (*start) {
         case '(':
-            parser->cursor++;
+            ++parser->cursor;
+            ExprSpan openToken = token_span(parser, start, parser->cursor);
+            if (parser->sink) {
+                skip_space(parser);
+                const char *p = parser->cursor;
+                if (p == parser->end || *p == ')') {
+                    parse_error(parser, p == parser->end ? XTL_EXPR_OPEN : XTL_EXPR_EMPTY_GROUP,
+                                p == parser->end ? "unbalanced open paren" : "empty subexpression", p, p);
+                    return NULL;
+                }
+            }
             node = parse_expression(parser, 0, depth + 1);
-            if (node && take(parser, ')')) return node;
-            syntax_error(parser, "missing close-parenthesis");
+            if (node && take(parser, ')')) {
+                node->outerStart = openToken.text;
+                node->outerEnd = parser->sink ? parser->tokenCursor : parser->cursor;
+                return node;
+            }
+            if (node && parser->sink) {
+                const char *p = parser->cursor;
+                if (p == parser->end)
+                    parse_error(parser, XTL_EXPR_OPEN, "unbalanced open paren", p, p);
+                else if (*p == ',')
+                    parse_error(parser, XTL_EXPR_COMMA, "unexpected \",\" outside function argument list", p, p);
+                else
+                    check_unexpected_colon(parser, depth);
+            } else if (!parser->sink)
+                syntax_error(parser, "missing close-parenthesis");
             return NULL;
         case '+': case '-': case '!': case '~':
+            if (parser->sink && *start == '!' && parser->end - start > 1 && start[1] == '=') {
+                syntax_error(parser, "missing operand");
+                return NULL;
+            }
             op = *start == '+' ? EX_POSITIVE : *start == '-' ? EX_NEGATE :
                  *start == '!' ? EX_NOT : EX_COMPLEMENT;
             parser->cursor++;
-            node = new_node(parser, op, span(start, start + 1));
+            node = new_node(parser, op, token_span(parser, start, start + 1));
             if (node) node->left = parse_primary(parser, depth + 1);
-            return node && node->left ? node : NULL;
+            return node && node->left ? source_span(node, node->text.text, node->left->outerEnd) : NULL;
         case '$': {
             Xtl_VarSpan variable = {0};
             const char *error = Xtl_ScanVariable(start, parser->end, &variable);
@@ -306,7 +537,7 @@ static ExprNode *parse_primary(ExprParser *parser, int depth) {
             parser->cursor = variable.end;
             node = new_node(parser, EX_VARIABLE, (ExprSpan){variable.name, variable.nameLen});
             if (node) node->index = (ExprSpan){variable.index, variable.indexLen};
-            return node;
+            return source_span(node, start, parser->cursor);
         }
         case '{': case '"': case '[':
             op = *start == '{' ? EX_BRACED : *start == '"' ? EX_QUOTED : EX_COMMAND;
@@ -321,31 +552,55 @@ static ExprNode *parse_primary(ExprParser *parser, int depth) {
             }
             if (!p) return NULL;
             parser->cursor = p;
-            return new_node(parser, op, span(start + 1, p - 1));
+            return source_span(new_node(parser, op, span(start + 1, p - 1)), start, p);
         default:
             break;
     }
-    p = scan_number(start, parser->end, &kind);
-    if (kind != NUMBER_NONE && (p == parser->end || !word_char((unsigned char)*p))) {
+    const char *nameEnd;
+    p = scan_literal_number(parser, start, &nameEnd);
+    if (p != start) {
         parser->cursor = p;
-        return new_node(parser, EX_LITERAL, span(start, p));
+        return new_node(parser, EX_LITERAL, token_span(parser, start, p));
     }
-    p = start;
-    while (p < parser->end && word_char((unsigned char)*p)) ++p;
+    if (parser->sink) {
+        size_t length;
+        if (peek_binary(parser, start, &length) || (*start && strchr("?:,)", *start))) {
+            syntax_error(parser, "missing operand");
+            return NULL;
+        }
+        if (*start == '=') {
+            parse_error(parser, XTL_EXPR_PARTOP, "incomplete operator \"=\"", start, start + 1);
+            return NULL;
+        }
+    }
+    p = nameEnd;
     if (p == start) {
-        syntax_error(parser, "missing operand");
+        if (parser->sink) bad_char(parser, start);
+        else syntax_error(parser, "missing operand");
         return NULL;
     }
     ExprSpan name = span(start, p);
     parser->cursor = p;
-    if (equal_nocase(name, "nan")) {
+    if (!parser->sink && equal_nocase(name, "nan")) {
         parser->cursor = scan_nan_payload(p, parser->end);
-        return new_node(parser, EX_LITERAL, span(start, parser->cursor));
+        return new_node(parser, EX_LITERAL, token_span(parser, start, parser->cursor));
     }
     if (equal_nocase(name, "inf") || equal_nocase(name, "infinity"))
-        return new_node(parser, EX_LITERAL, name);
-    if (take(parser, '(')) return parse_function(parser, name, depth);
-    if (boolean_literal(name, &boolean)) return new_node(parser, EX_LITERAL, name);
+        return new_node(parser, EX_LITERAL, token_span(parser, start, p));
+    const char *open = scan_function_open(parser, p);
+    int isBoolean = boolean_literal(name, &boolean);
+    if (open < parser->end && *open == '(' &&
+        (!parser->sink || !isBoolean || open == skip_whitespace(p, parser->end))) {
+        ExprSpan functionName = token_span(parser, start, p);
+        parser->cursor = open + 1;
+        token_span(parser, open, parser->cursor);
+        return parse_function(parser, functionName, depth);
+    }
+    if (isBoolean) return new_node(parser, EX_LITERAL, token_span(parser, start, p));
+    if (parser->sink) {
+        bad_bareword(parser, name);
+        return NULL;
+    }
     set_error_code(parser->ip, "TCL PARSE EXPR BAREWORD");
     parser->status = Xtl_SetError(parser->ip,
         "invalid bareword \"%.*s\"\nin expression \"%.*s\";\n"
@@ -355,18 +610,19 @@ static ExprNode *parse_primary(ExprParser *parser, int depth) {
     return NULL;
 }
 
-static const BinaryOperator *peek_binary(ExprParser *parser, size_t *length) {
-    const char *p = parser->cursor;
-    for (size_t i = 0; i < sizeof(binaryOperators) / sizeof(*binaryOperators); ++i) {
-        const BinaryOperator *entry = &binaryOperators[i];
-        size_t n = strlen(entry->token);
-        if ((size_t)(parser->end - p) < n || memcmp(p, entry->token, n)) continue;
-        if (isalpha((unsigned char)*p) && p + n < parser->end &&
-            word_char((unsigned char)p[n])) continue;
-        *length = n;
-        return entry;
+static const BinaryOperator *peek_binary(ExprParser *parser, const char *p, size_t *length) {
+    size_t token, n;
+    int status = Xtl_LrExprOperator(p, (size_t)(parser->end - p), &token, &n);
+    if (status < 0) {
+        if (parser->sink) parse_error(parser, XTL_EXPR_LIMIT, "out of memory", p, p);
+        else parser->status = Xtl_SetError(parser->ip, "out of memory");
+        return NULL;
     }
-    return NULL;
+    if (!status || (isalpha((unsigned char)*p) && p + n < parser->end &&
+        (parser->sink ? isalpha((unsigned char)p[n]) : word_char((unsigned char)p[n]))))
+        return NULL;
+    *length = n;
+    return &binaryOperators[token];
 }
 
 static ExprNode *parse_expression(ExprParser *parser, int minimum, int depth) {
@@ -376,30 +632,47 @@ static ExprNode *parse_expression(ExprParser *parser, int minimum, int depth) {
         size_t length;
         ExprNode *node;
         skip_space(parser);
-        entry = peek_binary(parser, &length);
+        entry = peek_binary(parser, parser->cursor, &length);
         if (!entry || entry->priority < minimum) break;
-        node = new_node(parser, entry->op, span(parser->cursor, parser->cursor + length));
+        node = new_node(parser, entry->op, token_span(parser, parser->cursor, parser->cursor + length));
         if (!node) return NULL;
         parser->cursor += length;
         node->left = lhs;
         node->right = parse_expression(parser, entry->priority + (entry->op != EX_POWER),
                                        depth + 1);
-        if (!node->right) return NULL;
-        lhs = node;
+        if (!node->right || parser->status != XTL_OK) return NULL;
+        lhs = source_span(node, lhs->outerStart, node->right->outerEnd);
     }
-    if (lhs && minimum == 0 && take(parser, '?')) {
-        ExprNode *node = new_node(parser, EX_CONDITIONAL, (ExprSpan){0});
+    if (lhs && minimum == 0 && parser->cursor < parser->end && *parser->cursor == '?') {
+        const char *question = parser->cursor++;
+        ExprNode *node = new_node(parser, EX_CONDITIONAL, token_span(parser, question, parser->cursor));
         if (!node) return NULL;
         node->left = lhs;
         node->right = parse_expression(parser, 0, depth + 1);
-        if (!node->right || !take(parser, ':')) {
-            syntax_error(parser, "missing colon for ternary operator");
+        if (!node->right || parser->status != XTL_OK || !take(parser, ':')) {
+            syntax_error(parser, parser->sink ? "missing operator \":\"" : "missing colon for ternary operator");
             return NULL;
         }
         node->other = parse_expression(parser, 0, depth + 1);
-        return node->other ? node : NULL;
+        return node->other ? source_span(node, lhs->outerStart, node->other->outerEnd) : NULL;
     }
+    if (lhs && parser->sink && parser->cursor < parser->end &&
+        *parser->cursor && !strchr("?:,)", *parser->cursor) &&
+        !peek_binary(parser, parser->cursor, &(size_t){0}))
+        missing_operator(parser);
+    else if (lhs && parser->sink && parser->cursor < parser->end && !*parser->cursor)
+        bad_char(parser, parser->cursor);
     return lhs;
+}
+
+static void check_unexpected_colon(ExprParser *parser, int depth) {
+    const char *at = parser->cursor;
+    if (*at != ':') return;
+    ++parser->cursor;
+    if (parse_expression(parser, 0, depth + 1) &&
+        parser->status == XTL_OK)
+        parse_error(parser, XTL_EXPR_COLON, "unexpected operator \":\" without preceding \"?\"",
+                    parser->cursor, parser->cursor);
 }
 
 static void free_expression(ExprParser *parser) {
@@ -408,6 +681,72 @@ static void free_expression(ExprParser *parser) {
         dt_free(parser->allocations);
         parser->allocations = next;
     }
+}
+
+static int emit_expression(ExprNode *node, const Xtl_ExprTokenSink *sink) {
+    /* A long chain of left-associative operators need not use the C stack.
+     * The tree belongs to this parse; thread sibling and parent links for
+     * the walk, leaving the separate allocation list intact. */
+    while (node) {
+        int rc = sink->emit(sink->data, XTL_EXPR_ENTER, node->sourceStart, node->sourceEnd);
+        if (rc != XTL_OK) return rc;
+        if (node->op == EX_LITERAL) {
+            rc = sink->emit(sink->data, XTL_EXPR_LITERAL, node->sourceStart, node->sourceEnd);
+        } else if (node->op <= EX_COMMAND) {
+            rc = sink->emit(sink->data, XTL_EXPR_WORD, node->sourceStart, node->sourceEnd);
+        } else {
+            rc = sink->emit(sink->data, XTL_EXPR_OPERATOR, node->text.text,
+                            node->text.text + node->text.length);
+        }
+        if (rc != XTL_OK) return rc;
+        if (node->left) {
+            if (node->right) {
+                node->left->nextArg = node->right;
+                node->right->nextArg = node->other;
+            }
+            node->left->parent = node;
+            node = node->left;
+            continue;
+        }
+        for (;;) {
+            rc = sink->emit(sink->data, XTL_EXPR_LEAVE, NULL, NULL);
+            if (rc != XTL_OK) return rc;
+            if (node->nextArg) {
+                node->nextArg->parent = node->parent;
+                node = node->nextArg;
+                break;
+            }
+            node = node->parent;
+            if (!node) return XTL_OK;
+        }
+    }
+    return XTL_OK;
+}
+
+int Xtl_ParseExprTokens(const char *text, size_t length, const Xtl_ExprTokenSink *sink,
+                        const char **wordTerm) {
+    ExprParser parser = {.source = text, .cursor = text, .end = text + length, .sink = sink,
+                         .tokenCursor = text, .wordTerm = wordTerm};
+    skip_space(&parser);
+    ExprNode *node = NULL;
+    if (parser.cursor == parser.end)
+        parse_error(&parser, XTL_EXPR_EMPTY, "empty expression", parser.end, parser.end);
+    else if (*parser.cursor == ')')
+        parse_error(&parser, XTL_EXPR_CLOSE, "unbalanced close paren", parser.cursor, parser.cursor);
+    else
+        node = parse_expression(&parser, 0, 0);
+    if (node && parser.status == XTL_OK && parser.cursor < parser.end) {
+        const char *p = parser.cursor;
+        if (*p == ')')
+            parse_error(&parser, XTL_EXPR_CLOSE, "unbalanced close paren", p, p);
+        else if (*p == ',')
+            parse_error(&parser, XTL_EXPR_COMMA, "unexpected \",\" outside function argument list", p, p);
+        else
+            check_unexpected_colon(&parser, 0);
+    }
+    int rc = node && parser.status == XTL_OK ? emit_expression(node, sink) : XTL_ERROR;
+    free_expression(&parser);
+    return rc;
 }
 
 static int lowerable_binary(ExprOp op) {
@@ -496,7 +835,7 @@ static int read_number(Xtl_Interp *ip, Xtl_Obj *value, Number *out) {
         out->kind = NUMBER_DOUBLE;
         return XTL_OK;
     }
-    if (scan_number(p, end, &kind) != end || kind == NUMBER_NONE) return XTL_OK;
+    if (scan_number(p, end, &kind, 0) != end || kind == NUMBER_NONE) return XTL_OK;
     digits = radix_prefix(p, end, &radix) == NUMBER_INT ? p + 2 : p;
     size_t size = (size_t)(end - digits) + 2;
     buffer = size <= sizeof(small) ? small : dt_malloc(size);

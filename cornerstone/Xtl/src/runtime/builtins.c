@@ -199,9 +199,60 @@ static int cmd_append(void *cd, Xtl_Interp *ip, int objc, Xtl_Obj *const *objv) 
     return status;
 }
 
+#ifndef _WIN32
+static int cmd_unicode(void *data, Xtl_Interp *ip, int objc, Xtl_Obj *const *objv) {
+    (void)data;
+    static const char *const subcommands[] = {"tonfc", "tonfd", "tonfkc", "tonfkd", NULL};
+    static const Tcl_UnicodeNormalizationForm forms[] = {TCL_NFC, TCL_NFD, TCL_NFKC, TCL_NFKD};
+    static const char *const options[] = {"-profile", NULL};
+    if (objc < 2) {
+        Tcl_WrongNumArgs(ip, 1, objv, "subcommand ?arg ...?");
+        return XTL_ERROR;
+    }
+
+    int index;
+    if (Tcl_GetIndexFromObj(ip, objv[1], subcommands, "subcommand", 0, &index) != TCL_OK) {
+        const char *name = Tcl_GetString(objv[1]);
+        Tcl_SetErrorCode(ip, "TCL", "LOOKUP", "SUBCOMMAND", name, NULL);
+        return Xtl_SetError(ip, "unknown or ambiguous subcommand \"%s\": must be tonfc, tonfd, tonfkc, or tonfkd", name);
+    }
+    if (objc != 3 && objc != 5) {
+        Tcl_WrongNumArgs(ip, 2, objv, "?-profile PROFILE? STRING");
+        return XTL_ERROR;
+    }
+
+    int profile = TCL_ENCODING_PROFILE_STRICT;
+    if (objc == 5) {
+        int option;
+        if (Tcl_GetIndexFromObj(ip, objv[2], options, "option", 0, &option) != TCL_OK)
+            return XTL_ERROR;
+        const char *name = Tcl_GetString(objv[3]);
+        if (strcmp(name, "replace") == 0) profile = TCL_ENCODING_PROFILE_REPLACE;
+        else if (strcmp(name, "strict") != 0)
+            return Xtl_SetError(ip, "Invalid value \"%s\" supplied for option \"-profile\". Must be \"strict\" or \"replace\".", name);
+    }
+
+    Tcl_Size length;
+    const char *bytes = Tcl_GetStringFromObj(objv[objc - 1], &length);
+    Tcl_DString result;
+    int code = Tcl_UtfToNormalizedDString(ip, bytes, length, forms[index], profile, &result);
+    if (code == TCL_OK) Tcl_DStringResult(ip, &result);
+    else Tcl_DStringFree(&result);
+    return code;
+}
+#endif
+
 int Xtl_StringInit(Xtl_Interp *ip);
 int Xtl_ListInit(Xtl_Interp *ip);
 int Xtl_DictInit(Xtl_Interp *ip);
+int Xtl_BinaryCmdInit(Xtl_Interp *ip);
+int Xtl_RegexpCmdInit(Xtl_Interp *ip);
+int Xtl_FormatScanCmdInit(Xtl_Interp *ip);
+#ifndef _WIN32
+int Xtl_FilesystemCmdInit(Xtl_Interp *ip);
+int Xtl_ChannelsCmdInit(Xtl_Interp *ip);
+int Xtl_EncodingObjCmd(void *data, Xtl_Interp *ip, int objc, Xtl_Obj *const *objv);
+#endif
 void Xtl_RegisterBuiltins(Xtl_Interp *ip){
     Xtl_CreateObjCommand(ip,"set",cmd_set,NULL,NULL);
     Xtl_CreateObjCommand(ip,"puts",cmd_puts,NULL,NULL);
@@ -211,7 +262,6 @@ void Xtl_RegisterBuiltins(Xtl_Interp *ip){
     Xtl_CreateObjCommand(ip,"source",cmd_source,NULL,NULL);
     Xtl_CreateObjCommand(ip,"incr",cmd_incr,NULL,NULL);
     Xtl_CreateObjCommand(ip,"append",cmd_append,NULL,NULL);
-    Xtl_CreateObjCommand(ip,"subst",Xtl_SubstCmd,NULL,NULL);
     Xtl_ControlInit(ip);
     Xtl_VarCmdInit(ip);
     Xtl_ProcCmdInit(ip);
@@ -222,5 +272,14 @@ void Xtl_RegisterBuiltins(Xtl_Interp *ip){
     Xtl_StringInit(ip);
     Xtl_ListInit(ip);
     Xtl_DictInit(ip);
+    Xtl_BinaryCmdInit(ip);
+    Xtl_RegexpCmdInit(ip);
+    Xtl_FormatScanCmdInit(ip);
+#ifndef _WIN32
+    Xtl_FilesystemCmdInit(ip);
+    Xtl_ChannelsCmdInit(ip);
+    Xtl_CreateObjCommand(ip,"unicode",cmd_unicode,NULL,NULL);
+    Xtl_CreateObjCommand(ip,"encoding",Xtl_EncodingObjCmd,NULL,NULL);
+#endif
     Xtl_RegisterMathFunctions(ip);
 }

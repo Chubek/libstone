@@ -410,6 +410,16 @@ int Tcl_SetReturnOptions(Tcl_Interp *interp, Tcl_Obj *options);
 void Tcl_GetVersion(int *major, int *minor, int *patchLevel, int *type);
 
 #include "xtl_tcl_util.h"
+#include "xtl_tcl_async.h"
+#include "xtl_tcl_zlib.h"
+#include "xtl_tcl_parse.h"
+#ifndef _WIN32
+#include "xtl_tcl_unicode.h"
+#include "xtl_tcl_encoding.h"
+#include "xtl_tcl_thread.h"
+#include "xtl_tcl_environment.h"
+#include "xtl_tcl_channels.h"
+#endif
 
 #ifdef __cplusplus
 }

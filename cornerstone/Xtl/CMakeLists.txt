@@ -9,8 +9,11 @@ set(CMAKE_C_EXTENSIONS OFF)
 include(GNUInstallDirs)
 include(CTest)
 include(CMakePackageConfigHelpers)
+find_package(Threads REQUIRED)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(XTL_TOMMATH REQUIRED IMPORTED_TARGET libtommath>=1.2)
+pkg_check_modules(XTL_PCRE2 REQUIRED IMPORTED_TARGET libpcre2-8)
+find_package(ZLIB REQUIRED)
 
 option(XTL_USE_MEMTKX "Use MemTKX for memory management and GC" ON)
 option(XTL_USE_TTYPACK "Use TTyPack for the interactive POSIX shell and local IPC" ${UNIX})
@@ -22,7 +25,6 @@ add_compile_definitions(_GNU_SOURCE _DEFAULT_SOURCE _POSIX_C_SOURCE=200809L)
 
 set(XTL_THIRD_PARTY "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party")
 set(XTL_DYNCALL_DIR "${XTL_THIRD_PARTY}/termlib/third_party/dyncall/dyncall")
-set(XTL_DYNALO_INCLUDE "${XTL_THIRD_PARTY}/libglr/libglr/third_party/dynalo/include")
 add_library(xtl_dyncall OBJECT
     ${XTL_DYNCALL_DIR}/dyncall_call.S
     ${XTL_DYNCALL_DIR}/dyncall_vector.c
@@ -39,6 +41,7 @@ add_library(xtl STATIC
     $<TARGET_OBJECTS:xtl_dyncall>
     src/api/xtl.c
     src/api/il_api.c
+    src/frontend/liblr_bridge.cpp
     src/frontend/parser.c
     src/runtime/value.c
     src/runtime/interp.c
@@ -51,10 +54,13 @@ add_library(xtl STATIC
     src/runtime/builtins.c
     src/runtime/jit_support.c
     src/runtime/commands/control.c
+    src/runtime/commands/binary.c
     src/runtime/commands/string.c
     src/runtime/commands/list.c
+    src/runtime/commands/regexp.c
     src/runtime/commands/dict.c
     src/runtime/commands/event.c
+    src/runtime/commands/format_scan.c
     src/runtime/commands/trace.c
     src/compiler/lower.c
     src/compiler/compile_expr.c
@@ -78,12 +84,16 @@ add_library(xtl STATIC
     src/vm/trace_jit.cpp
     src/interop/ffi.c
     src/interop/dynalo_loader.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/../../tourchstone/dynload/dynload.cpp
     src/interop/tcl_compat.c
+    src/interop/tcl_async.c
     src/interop/tcl_format.c
     src/interop/tcl_event.c
     src/interop/tcl_hash.c
     src/interop/tcl_package.c
+    src/interop/tcl_parse.c
     src/interop/tcl_util.c
+    src/interop/tcl_zlib.c
 )
 add_library(Xtl::xtl ALIAS xtl)
 set_target_properties(xtl PROPERTIES POSITION_INDEPENDENT_CODE ON)
@@ -106,8 +116,12 @@ target_include_directories(xtl PUBLIC
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 target_include_directories(xtl PRIVATE src src/frontend src/il src/runtime src/vm)
-target_include_directories(xtl SYSTEM PRIVATE "${XTL_DYNCALL_DIR}" "${XTL_DYNALO_INCLUDE}")
-target_link_libraries(xtl PRIVATE ${CMAKE_DL_LIBS} PkgConfig::XTL_TOMMATH)
+target_include_directories(xtl SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../firestone")
+target_include_directories(xtl SYSTEM PRIVATE "${XTL_DYNCALL_DIR}"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../tourchstone"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../../yellowstone/qbfd"
+    "${XTL_THIRD_PARTY}/metatk/DSLtk")
+target_link_libraries(xtl PRIVATE ${CMAKE_DL_LIBS} PkgConfig::XTL_TOMMATH PkgConfig::XTL_PCRE2 ZLIB::ZLIB)
 set(XTL_PC_PRIVATE_LIBS "")
 if(UNIX)
     target_link_libraries(xtl PRIVATE m)
@@ -140,8 +154,17 @@ if(XTL_USE_JIT AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
         "${XTL_SANDSTONE_DIR}/sandslab" "${XTL_SANDSTONE_DIR}/isa"
         "${XTL_THIRD_PARTY}/metatk/DSLtk")
 endif()
-if(XTL_USE_MEMTKX OR XTL_NATIVE_JIT)
-    find_package(Threads REQUIRED)
+set(XTL_PC_UTF8PROC_REQUIREMENT "")
+if(UNIX)
+    pkg_check_modules(XTL_UTF8PROC REQUIRED IMPORTED_TARGET libutf8proc>=2.12)
+    target_link_libraries(xtl PRIVATE PkgConfig::XTL_UTF8PROC)
+    set(XTL_PC_UTF8PROC_REQUIREMENT ", libutf8proc >= 2.12")
+    target_sources(xtl PRIVATE src/interop/tcl_thread.c src/interop/tcl_environment.c
+        src/interop/tcl_channels.c src/runtime/commands/filesystem.c
+        src/runtime/commands/channels.c src/interop/tcl_unicode.c
+        src/interop/tcl_encoding.c src/ir/channel.c src/ir/transform.c)
+endif()
+if(UNIX OR XTL_USE_MEMTKX OR XTL_NATIVE_JIT)
     target_link_libraries(xtl PRIVATE Threads::Threads)
     string(APPEND XTL_PC_PRIVATE_LIBS " ${CMAKE_THREAD_LIBS_INIT}")
 endif()
@@ -208,6 +231,10 @@ install(TARGETS xtl xtlsh ildump tcl2c EXPORT XtlTargets
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )
 install(FILES include/xtl.h include/tcl.h include/tclTomMath.h include/xtl_tcl_util.h
+    include/xtl_tcl_async.h include/xtl_tcl_unicode.h include/xtl_tcl_encoding.h
+    include/xtl_tcl_thread.h
+    include/xtl_tcl_environment.h include/xtl_tcl_channels.h include/xtl_tcl_zlib.h
+    include/xtl_tcl_parse.h
     DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/xtl.pc DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
 install(EXPORT XtlTargets FILE XtlTargets.cmake NAMESPACE Xtl:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Xtl)

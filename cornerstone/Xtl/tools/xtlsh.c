@@ -51,6 +51,17 @@ int xtlsh_set_startup_vars(Xtl_Interp *ip, const char *argv0, int argc,
     return XTL_OK;
 }
 
+void xtlsh_flush_standard_output(void) {
+    fflush(stdout);
+    fflush(stderr);
+#ifndef _WIN32
+    Tcl_Channel output = Tcl_GetStdChannel(TCL_STDOUT);
+    Tcl_Channel errors = Tcl_GetStdChannel(TCL_STDERR);
+    if (output) Tcl_Flush(output);
+    if (errors) Tcl_Flush(errors);
+#endif
+}
+
 static void printError(Xtl_Interp *ip, int rc) {
     switch (rc) {
     case XTL_ERROR:
@@ -70,6 +81,7 @@ static void printError(Xtl_Interp *ip, int rc) {
 
 static int runFile(Xtl_Interp *ip, const char *path) {
     int rc = Tcl_EvalFile(ip, path);
+    xtlsh_flush_standard_output();
     if (rc == TCL_OK) return 0;
     printError(ip, rc);
     return 1;
@@ -77,6 +89,7 @@ static int runFile(Xtl_Interp *ip, const char *path) {
 
 static void evalLine(Xtl_Interp *ip, const char *line, int interactive) {
     int rc = Xtl_Eval(ip, line);
+    if (interactive) xtlsh_flush_standard_output();
     if (rc != XTL_OK) {
         printError(ip, rc);
     } else if (interactive) {
@@ -147,6 +160,9 @@ static void usage(const char *prog, FILE *out) {
 }
 
 int main(int argc, char **argv) {
+#ifndef _WIN32
+    Tcl_FindExecutable(argv[0]);
+#endif
     int basic = 0;
     int first = 1;
 #ifdef XTL_HAS_TTYPACK
@@ -225,6 +241,7 @@ int main(int argc, char **argv) {
         rc = runBasicRepl(ip, interactive);
     }
     (void)basic;
+    xtlsh_flush_standard_output();
     Xtl_DeleteInterp(ip);
     return rc;
 }

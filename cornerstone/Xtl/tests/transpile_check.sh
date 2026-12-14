@@ -14,7 +14,7 @@ grep -q "xtl.h" "$work/prog.c" || { echo "missing xtl.h include"; exit 1; }
 if grep -q "#include <tcl.h>" "$work/prog.c"; then echo "unexpected tcl.h include"; exit 1; fi
 # shellcheck disable=SC2086
 cc "$@" -I"$INC" "$work/prog.c" "$LIBXTL" -o "$work/prog" \
-    -ldl -lpthread -ltommath -lm -lstdc++ || exit 1
+    -ldl -lpthread -ltommath -lpcre2-8 -lz -lutf8proc -lm -lstdc++ || exit 1
 out=$("$work/prog") || exit 1
 [ "$out" = "42" ] || { echo "wrong output: $out"; exit 1; }
 

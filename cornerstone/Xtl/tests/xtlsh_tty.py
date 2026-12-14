@@ -52,6 +52,14 @@ def check_ipc(env, directory):
             assert first.returncode == 0, first.stderr
             assert first.stdout == b"hello Tcl world\nlogged\nextension config\n", first.stdout
             assert send("set tcl_interactive").stdout == b"0\n"
+            help_output = send("@help").stdout
+            for name in ("follow", "history", "panel"):
+                assert ("@" + name).encode() in help_output
+                assert send(f"::xtlsh::directive {name} list").returncode == 1
+            assert send("llength [@history]").stdout == b"0\n"
+            assert send("@history -1").returncode == 1
+            assert send("@panel invalid").returncode == 1
+            assert send("@follow extra").returncode == 1
             assert send("set {literal} {a; b [c]}").stdout == b"a; b [c]\n"
             assert send("set literal").stdout == b"a; b [c]\n"
             assert send("set p [list puts fixed]; ::xtlsh::directive p $p; @p").stdout == b"fixed\n"
@@ -147,6 +155,13 @@ def check_terminal(env, directory):
         terminal.expect(b"\x1b[7m ")
         terminal.send(b"puts [expr {8*9}]\r}\r")
         terminal.expect(b"72")
+
+        history = run(env, "--send", str(endpoint),
+                      'set entries [@history 1]; set lines [split [lindex $entries 0] "\\n"]; '
+                      'list [llength $entries] [llength $lines] [string trim [lindex $lines 1]]')
+        assert history.stdout == b"1 3 {puts [expr {8*9}]}\n", history
+        panel = run(env, "--send", str(endpoint), "@panel hide; @panel show; @follow")
+        assert panel.returncode == 0, panel.stderr
 
         terminal.send(b"set first_pane value\r")
         terminal.expect(b"value")

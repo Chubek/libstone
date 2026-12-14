@@ -229,15 +229,16 @@ int Xtl_MatchStrings(Xtl_Obj *pattern, Xtl_Obj *string, int nocase)
 
 static int string_compare(Xtl_Interp *ip, int objc, Xtl_Obj *const *objv, int equal)
 {
-    const char *usage = equal ? "string equal ?-nocase? ?-length length? string1 string2"
-                              : "string compare ?-nocase? ?-length length? string1 string2";
+    const char *usage = equal ? "string equal ?-nocase? ?-length int? string1 string2"
+                              : "string compare ?-nocase? ?-length int? string1 string2";
     if (objc < 4) return Xtl_WrongArgs(ip, usage);
     int nocase = 0;
     Tcl_Size length = -1;
     for (int i = 2; i < objc - 2; i++) {
         const char *opt = objv[i]->bytes;
-        if (*opt && !strncmp("-nocase", opt, (size_t)objv[i]->length)) nocase = 1;
-        else if (*opt && !strncmp("-length", opt, (size_t)objv[i]->length) && i + 1 < objc - 2) {
+        if (objv[i]->length > 1 && !strncmp("-nocase", opt, (size_t)objv[i]->length)) nocase = 1;
+        else if (objv[i]->length > 1 && !strncmp("-length", opt, (size_t)objv[i]->length)) {
+            if (i + 1 >= objc - 2) return Xtl_WrongArgs(ip, usage);
             if (Tcl_GetSizeIntFromObj(ip, objv[++i], &length) != XTL_OK) return XTL_ERROR;
         } else return Xtl_SetError(ip, "bad option \"%s\": must be -nocase or -length", opt);
     }
@@ -345,8 +346,11 @@ static int string_case(Xtl_Interp *ip, int objc, Xtl_Obj *const *objv, enum Stri
 
 static int string_map(Xtl_Interp *ip, int objc, Xtl_Obj *const *objv)
 {
-    int nocase = objc == 5 && !strcmp(objv[2]->bytes, "-nocase");
-    if (objc != 4 && !nocase) return Xtl_WrongArgs(ip, "string map ?-nocase? mapping string");
+    if (objc != 4 && objc != 5) return Xtl_WrongArgs(ip, "string map ?-nocase? mapping string");
+    int nocase = objc == 5;
+    if (nocase && (objv[2]->length <= 1 ||
+                   strncmp("-nocase", objv[2]->bytes, (size_t)objv[2]->length)))
+        return Xtl_SetError(ip, "bad option \"%s\": must be -nocase", objv[2]->bytes);
     Xtl_Obj *mapping = objv[objc - 2], *input = objv[objc - 1];
     Xtl_Obj **items;
     int count;
@@ -491,9 +495,14 @@ static int string_is(Xtl_Interp *ip, int objc, Xtl_Obj *const *objv)
     int strict = 0, valid = 1, fail = 0;
     for (int i = 3; i < objc - 1; i++) {
         const char *opt = objv[i]->bytes;
-        if (*opt && !strncmp("-strict", opt, (size_t)objv[i]->length)) strict = 1;
-        else if (*opt && !strncmp("-failindex", opt, (size_t)objv[i]->length) && i + 1 < objc - 1)
+        if (objv[i]->length == 1 && *opt == '-')
+            return Xtl_SetError(ip, "ambiguous option \"-\": must be -strict or -failindex");
+        if (objv[i]->length > 1 && !strncmp("-strict", opt, (size_t)objv[i]->length)) strict = 1;
+        else if (objv[i]->length > 1 && !strncmp("-failindex", opt, (size_t)objv[i]->length)) {
+            if (i + 1 >= objc - 1)
+                return Xtl_SetError(ip, "wrong # args: should be \"string is %s ?-strict? ?-failindex var? str\"", objv[2]->bytes);
             failVar = objv[++i]->bytes;
+        }
         else return Xtl_SetError(ip, "bad option \"%s\": must be -strict or -failindex", opt);
     }
     Xtl_Obj *arg = objv[objc - 1];
@@ -635,8 +644,11 @@ static int cmd_string(void *cd, Xtl_Interp *ip, int objc, Xtl_Obj *const *objv)
         return buffer_result(ip, &buffer, rc);
     }
     case MATCH: {
-        int nocase = objc == 5 && !strcmp(objv[2]->bytes, "-nocase");
-        if (objc != 4 && !nocase) return Xtl_WrongArgs(ip, usages[op]);
+        if (objc != 4 && objc != 5) return Xtl_WrongArgs(ip, usages[op]);
+        int nocase = objc == 5;
+        if (nocase && (objv[2]->length <= 1 ||
+                       strncmp("-nocase", objv[2]->bytes, (size_t)objv[2]->length)))
+            return Xtl_SetError(ip, "bad option \"%s\": must be -nocase", objv[2]->bytes);
         return result_obj(ip, Xtl_NewIntObj(Xtl_MatchStrings(objv[objc - 2], objv[objc - 1], nocase)));
     }
     case INDEX: case INSERT: case RANGE: case REPLACE:

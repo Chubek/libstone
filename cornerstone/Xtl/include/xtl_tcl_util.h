@@ -197,4 +197,11 @@ void Tcl_DeleteEvents(Tcl_EventDeleteProc *proc, void *clientData);
 int Tcl_ServiceEvent(int flags);
 int Tcl_DoOneEvent(int flags);
 
+#ifndef _WIN32
+#define TCL_EXCEPTION (1 << 3)
+typedef void (Tcl_FileProc)(void *clientData, int mask);
+void Tcl_CreateFileHandler(int fd, int mask, Tcl_FileProc *proc, void *clientData);
+void Tcl_DeleteFileHandler(int fd);
+#endif
+
 #endif /* XTL_TCL_UTIL_H */

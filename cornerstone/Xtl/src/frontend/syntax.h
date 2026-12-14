@@ -15,6 +15,7 @@ typedef struct {
     Xtl_Loc loc;
     const char *commandStart;
     const char *commandEnd;
+    const char *errorAt;
     const char *error;
     int incomplete;
 } Xtl_ParseCursor;
@@ -37,6 +38,8 @@ int Xtl_ScriptComplete(const char *src, size_t len);
 const char *Xtl_ScanVariable(const char *start, const char *end, Xtl_VarSpan *span);
 const char *Xtl_ScanBracket(const char *start, const char *end, const char **after,
                             const char **completePrefix);
+const char *Xtl_ScanExprWord(const char *start, const char *end, const char **after,
+                            const char **errorAt);
 const char *Xtl_LineContinuationEnd(const char *start, const char *end);
 /* Decode an escape into up to four bytes; return the first unconsumed byte. */
 const char *Xtl_DecodeBackslash(const char *start, const char *end,

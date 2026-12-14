@@ -31,6 +31,8 @@ static const char *g_cases[] = {
     "expr 1+2*3",
     "expr {(20+2)*2}",
     "expr {2**3**2 + (1 << 10) + 0b11 + 0o10 + 0x10}",
+    "namespace eval lexer {variable item 8}; set a_1 z; "
+        "list \"$lexer:::item:\" \"$a_1:\" \"$\" [expr {2**3 > 4 && {a{b\\}c}d} eq {a{b\\}c}d}}]",
     "expr {2**100 + 1}",
     "list [expr {-57 / 10}] [expr {-57 % 10}] [expr {57 % -10}] [expr {-7 >> 2}]",
     "expr {4*[expr {1 + [expr {5 / 2.0}]}] + 0.125}",
@@ -72,6 +74,25 @@ static const char *g_cases[] = {
     "set a key; set t($a) val; unset -nocomplain absent; set t(key)",
     "proc rewrite {name key op} {upvar 1 $name value; set value traced}; trace add variable x write rewrite; set x initial",
     "eval {   } {expr {6 * 7}}",
+    "regexp -expanded -inline {***=a #.[]} {before a #.[] after}",
+    "regexp -line -start 2 -inline {^b} \"a\\nb\"",
+    "regexp -indices -inline -start 8 {$} abc",
+    "regexp {\\u3a9\\U1f600\\x21} {Ω😀!}",
+    "list [regsub -all {} abc X] [regsub -all {()} abc X]",
+    "regexp -inline -indices {a|aa} baa",
+    "regexp -start 1 -all -indices -inline {[A-C0-9]+|z} {éz😀BC07}",
+    "regsub -all {[ab]+|x} {λabxλa} {<&\\1>}",
+    "llength [regexp -all -inline {a|a+b} [string repeat a 100]]",
+    "regexp -inline -indices {(a|aa)(a*)} aa",
+    "regexp -inline -indices {(a+?)(a+)|x} aaaa",
+    "list [regexp -inline {a+?a*} aaaa] [regexp -inline {a+a*?} aaaa]",
+    "list [regexp -inline {a{1,1}?a+} aaaa] [regexp -inline {a{1}?a+} aaaa]",
+    "regexp -inline {(a|aa)\\1} aaaa",
+    "regsub -all {(a|aa)} baacaa {<&:\\1>}",
+#ifndef _WIN32
+    "list [unicode tonfc \"e\\u0301\"] [unicode tonfd é] [unicode tonfkc ﬁ] [unicode tonfkd \"\\u212B\"]",
+    "list [unicode tonfkc -pro replace ①] [catch {unicode tonfc -profile tcl8 a} msg] $msg",
+#endif
     NULL,
 };
 

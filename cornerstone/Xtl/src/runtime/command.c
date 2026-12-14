@@ -150,18 +150,97 @@ static int InfoExists(Xtl_Interp *ip, const char *name) {
     return Xtl_IntResult(ip, exists);
 }
 
+static int InfoProcedure(Xtl_Interp *ip, int option, int objc, Xtl_Obj *const *objv) {
+    /* option: 0=args, 1=body, 2=default */
+    if (objc != (option == 2 ? 5 : 3))
+        return Xtl_WrongArgs(ip, option == 0 ? "info args procname" :
+                                option == 1 ? "info body procname" :
+                                              "info default procname arg varname");
+    const char *name = Xtl_GetString(objv[2]);
+    ProcDef *proc = Xtl_FindProc(ip, name);
+    if (!proc) return Xtl_SetError(ip, "\"%s\" isn't a procedure", name);
+    if (option == 1) {
+        Xtl_SetResultStr(ip, proc->body);
+        return XTL_OK;
+    }
+    Xtl_Obj **formals = NULL;
+    int count = 0;
+    if (Xtl_SplitList(ip, proc->args, -1, &formals, &count) != XTL_OK)
+        return XTL_ERROR;
+    Xtl_Obj *result = option == 0 ? Xtl_NewListObj() : NULL;
+    int rc = option == 0 && !result ? XTL_ERROR : XTL_OK;
+    int found = 0, hasDefault = 0;
+    Xtl_Obj *value = NULL;
+    for (int i = 0; i < count && rc == XTL_OK; ++i) {
+        Xtl_Obj **parts = NULL;
+        int n = 0;
+        rc = Xtl_SplitList(ip, formals[i]->bytes, formals[i]->length, &parts, &n);
+        if (rc == XTL_OK && n) {
+            if (option == 0) rc = Xtl_ListAppendObj(result, parts[0]);
+            else if (!strcmp(parts[0]->bytes, objv[3]->bytes)) {
+                found = 1;
+                hasDefault = n == 2;
+                value = hasDefault ? Xtl_DuplicateObj(parts[1]) : Xtl_NewStringObj("", 0);
+                if (!value) rc = XTL_ERROR;
+            }
+        }
+        Xtl_ReleaseWords(parts, n);
+        if (found) break;
+    }
+    Xtl_ReleaseWords(formals, count);
+    if (rc == XTL_OK && option == 0) Xtl_SetObjResult(ip, result);
+    if (rc == XTL_OK && option == 2) {
+        if (!found)
+            rc = Xtl_SetError(ip, "procedure \"%s\" doesn't have an argument \"%s\"",
+                              name, objv[3]->bytes);
+        else if (Xtl_SetVar2Ex(ip, objv[4]->bytes, NULL, value, XTL_LEAVE_ERR_MSG) != XTL_OK)
+            rc = XTL_ERROR;
+        else rc = Xtl_IntResult(ip, hasDefault);
+    }
+    Xtl_DecrRefCount(value);
+    Xtl_DecrRefCount(result);
+    return rc;
+}
+
+static int InfoLevel(Xtl_Interp *ip, int objc, Xtl_Obj *const *objv) {
+    if (objc > 3) return Xtl_WrongArgs(ip, "info level ?number?");
+    int current = ip->frame ? ip->frame->level : 0;
+    if (objc == 2) return Xtl_IntResult(ip, current);
+    int number;
+    if (Tcl_GetIntFromObj(ip, objv[2], &number) != TCL_OK) return XTL_ERROR;
+    long target = number > 0 ? number : (long)current + number;
+    CallFrame *frame = ip->frame;
+    while (frame && frame->level > target) frame = frame->prev;
+    if (target <= 0 || !frame || frame->level != target || !frame->invocation)
+        return Xtl_SetError(ip, "bad level \"%s\"", objv[2]->bytes);
+    Xtl_SetResultStr(ip, frame->invocation);
+    return XTL_OK;
+}
+
 static int cmd_info(void *cd, Xtl_Interp *ip, int objc, Xtl_Obj *const *objv) {
     (void)cd;
     static const char *const options[] = {
         "cmdcount", "commands", "complete", "exists", "globals", "locals",
-        "patchlevel", "procs", "script", "tclversion", "vars", NULL
+        "patchlevel", "procs", "script", "tclversion", "vars",
+#ifndef _WIN32
+        "nameofexecutable",
+#endif
+        "args", "body", "default", "level",
+        NULL
     };
     enum { CMDCOUNT, COMMANDS, COMPLETE, EXISTS, GLOBALS, LOCALS,
-           PATCHLEVEL, PROCS, SCRIPT, TCLVERSION, VARS };
+           PATCHLEVEL, PROCS, SCRIPT, TCLVERSION, VARS,
+#ifndef _WIN32
+           NAMEOFEXECUTABLE,
+#endif
+           ARGS, BODY, DEFAULT, LEVEL };
     if (objc < 2) return Xtl_WrongArgs(ip, "info subcommand ?arg ...?");
     int option;
     if (Tcl_GetIndexFromObj(ip, objv[1], options, "subcommand", 0, &option) != TCL_OK)
         return XTL_ERROR;
+    if (option == ARGS || option == BODY || option == DEFAULT)
+        return InfoProcedure(ip, option == ARGS ? 0 : option == BODY ? 1 : 2, objc, objv);
+    if (option == LEVEL) return InfoLevel(ip, objc, objv);
     if (option == COMMANDS || option == PROCS || option == GLOBALS ||
         option == LOCALS || option == VARS) {
         if (objc > 3)
@@ -192,6 +271,13 @@ static int cmd_info(void *cd, Xtl_Interp *ip, int objc, Xtl_Obj *const *objv) {
     if (objc != 2)
         return Xtl_SetError(ip, "wrong # args: should be \"info %s\"", options[option]);
     if (option == CMDCOUNT) return Xtl_IntResult(ip, ip->cmdCount);
+#ifndef _WIN32
+    if (option == NAMEOFEXECUTABLE) {
+        const char *path = Tcl_GetNameOfExecutable();
+        Xtl_SetResultStr(ip, path ? path : "");
+        return XTL_OK;
+    }
+#endif
     Xtl_SetResultStr(ip, option == PATCHLEVEL ? TCL_PATCH_LEVEL : TCL_VERSION);
     return XTL_OK;
 }

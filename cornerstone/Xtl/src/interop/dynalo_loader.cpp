@@ -1,21 +1,31 @@
-#include <dynalo/dynalo.hpp>
+#include <dynload/dynload.h>
 
 #include <cstdio>
-#include <exception>
-#include <string>
+
+namespace {
+void copyError(char *err, unsigned long errsz, tdyn_status_t status) {
+    const char *message = tdyn_last_error();
+    if (!message || !*message) message = tdyn_status_string(status);
+    if (err && errsz) std::snprintf(err, errsz, "%s", message ? message : "dynamic loader error");
+}
+}
 
 extern "C" {
 
 void *Xtl_DynaloOpen(const char *path, char *err, unsigned long errsz) {
-    try {
-        return new dynalo::library(std::string(path ? path : ""));
-    } catch (const std::exception &e) {
-        if (err && errsz) std::snprintf(err, errsz, "%s", e.what());
-        return nullptr;
-    } catch (...) {
-        if (err && errsz) std::snprintf(err, errsz, "%s", "unknown dynamic loader error");
+    tdyn_library_t *lib = nullptr;
+    // Dynalo used lazy binding on POSIX; Windows does not support that flag.
+#ifdef _WIN32
+    const unsigned flags = TDYN_OPEN_NOW | TDYN_OPEN_LOCAL;
+#else
+    const unsigned flags = TDYN_OPEN_LAZY | TDYN_OPEN_LOCAL;
+#endif
+    tdyn_status_t status = tdyn_library_open(path ? path : "", flags, &lib);
+    if (status != TDYN_OK) {
+        copyError(err, errsz, status);
         return nullptr;
     }
+    return lib;
 }
 
 void *Xtl_DynaloSymbol(void *handle, const char *name, char *err, unsigned long errsz) {
@@ -23,21 +33,17 @@ void *Xtl_DynaloSymbol(void *handle, const char *name, char *err, unsigned long 
         if (err && errsz) std::snprintf(err, errsz, "%s", "invalid library handle or symbol name");
         return nullptr;
     }
-    try {
-        auto *lib = static_cast<dynalo::library *>(handle);
-        auto fn = lib->get_function<void()>(std::string(name));
-        return reinterpret_cast<void *>(fn);
-    } catch (const std::exception &e) {
-        if (err && errsz) std::snprintf(err, errsz, "%s", e.what());
-        return nullptr;
-    } catch (...) {
-        if (err && errsz) std::snprintf(err, errsz, "%s", "unknown symbol lookup error");
+    void *symbol = nullptr;
+    tdyn_status_t status = tdyn_library_symbol(static_cast<tdyn_library_t *>(handle), name, &symbol);
+    if (status != TDYN_OK) {
+        copyError(err, errsz, status);
         return nullptr;
     }
+    return symbol;
 }
 
 void Xtl_DynaloClose(void *handle) {
-    delete static_cast<dynalo::library *>(handle);
+    tdyn_library_close(static_cast<tdyn_library_t *>(handle));
 }
 
 }

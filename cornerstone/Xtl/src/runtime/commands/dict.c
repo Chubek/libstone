@@ -35,8 +35,12 @@ static int dict_get_path(Xtl_Interp *ip, Xtl_Obj *dict, int depth, Xtl_Obj *cons
     for (int i = 0; i < depth; i++) {
         if (Tcl_DictObjGet(ip, dict, keys[i], &dict) != XTL_OK) return XTL_ERROR;
         if (!dict) {
-            if (required)
-                return Xtl_SetError(ip, "key \"%s\" not known in dictionary", Xtl_GetString(keys[i]));
+            if (required) {
+                const char *key = Xtl_GetString(keys[i]);
+                Xtl_SetError(ip, "key \"%s\" not known in dictionary", key);
+                Tcl_SetErrorCode(ip, "TCL", "LOOKUP", "DICT", key, NULL);
+                return XTL_ERROR;
+            }
             break;
         }
     }
@@ -160,7 +164,9 @@ static int dict_modify(Xtl_Interp *ip, enum DictOp op, int objc, Xtl_Obj *const 
     if (op == SET) {
         rc = Tcl_DictObjPutKeyList(ip, dict, objc - 4, objv + 3, objv[objc - 1]);
     } else if (op == UNSET) {
-        rc = Tcl_DictObjRemoveKeyList(ip, dict, objc - 3, objv + 3);
+        Xtl_Obj *parent = NULL;
+        rc = dict_get_path(ip, dict, objc - 4, objv + 3, 1, &parent);
+        if (rc == XTL_OK) rc = Tcl_DictObjRemoveKeyList(ip, dict, objc - 3, objv + 3);
     } else {
         Xtl_Obj *value = NULL;
         rc = Tcl_DictObjGet(ip, dict, objv[3], &value);
@@ -198,7 +204,13 @@ static int dict_iterate(Xtl_Interp *ip, enum DictOp op, int objc, Xtl_Obj *const
     if (op == FILTER) {
         if (objc < 4) return Xtl_WrongArgs(ip, "dict filter dictionaryValue filterType ?arg ...?");
         filter = filter_mode(objv[3]);
-        if (filter < 0) return Xtl_SetError(ip, "bad filter type \"%s\": must be key, script, or value", objv[3]->bytes);
+        if (filter < 0) {
+            const char *type = Xtl_GetString(objv[3]);
+            Xtl_SetError(ip, "%s filterType \"%s\": must be key, script, or value",
+                         *type ? "bad" : "ambiguous", type);
+            Tcl_SetErrorCode(ip, "TCL", "LOOKUP", "INDEX", "filterType", type, NULL);
+            return XTL_ERROR;
+        }
         if (filter == FOR && objc != 6)
             return Xtl_WrongArgs(ip, "dict filter dictionaryValue script {keyVar valueVar} script");
     } else if ((op == FOR || op == MAP) && objc != 5) {
@@ -394,9 +406,11 @@ static int cmd_dict(void *cd, Xtl_Interp *ip, int objc, Xtl_Obj *const *objv)
                                          : Xtl_ObjPrintf("%td entries in ordered dictionary", size), XTL_OK);
     }
     }
-    return Xtl_SetError(ip, "%s option \"%s\": must be append, create, exists, filter, for, get, getdef, "
-                       "getwithdefault, incr, info, keys, lappend, map, merge, remove, replace, set, size, "
-                       "unset, update, values, or with", op == -2 ? "ambiguous" : "bad", name);
+    Xtl_SetError(ip, "unknown or ambiguous subcommand \"%s\": must be append, create, exists, filter, for, get, getdef, "
+                        "getwithdefault, incr, info, keys, lappend, map, merge, remove, replace, set, size, "
+                        "unset, update, values, or with", name);
+    Tcl_SetErrorCode(ip, "TCL", "LOOKUP", "SUBCOMMAND", name, NULL);
+    return XTL_ERROR;
 }
 
 int Xtl_DictInit(Xtl_Interp *ip)
