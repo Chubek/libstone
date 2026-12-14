@@ -217,3 +217,105 @@ Except SSA, these use `std.ir`. They return fresh expression structures as neede
 - `std.testing.fixtures`: `Node(type,tag,fields?)`, `Run(cases)` with `{name,run}` records → counts and failure records.
 - `std.testing.property`: `RNG(seed)` returns deterministic inclusive integer generator; `Generate(gen,seed,size?)`, `Integer(lo,hi)`, `Array(gen)`, `Shrink(value,shrink,fails,limit?)`, `ForAll(gen,property,opts?)` returns true or false and counterexample report. Predicate must return truthy on success. Options: runs, seed, size, shrink. Shrinker returns array of candidates; greedily accepts failing reductions within budget.
 - `std.testing.snapshot.Snapshot(key,value,read,write?,update?)` compares values using Lua equality (use serialized strings for trees), optionally updates via callback; no implicit filesystem writes.
+
+## Frontend
+
+From the ASDL directory, run the bundled example with a built native host.
+
+```sh
+asdl-run --stdlib stdlib examples/Frontend.asdl examples/frontend.lua 'let inc x = x + 1 in inc(41)'
+```
+
+The logistics rule replaces a Source node with a Compiled node containing JSON.
+The compiler is opt-in. Existing schemas retain their own logistics.
+The output is a first-order program in std.cfg format, ready for CFG analyses
+and SSA construction. Instruction selection and machine code emission are separate.
+
+```lua
+local F = asdl.lib.require("std.frontend")
+local I = asdl.lib.require("std.ir")
+local H = asdl.lib.require("std.types.hm")
+local program, stages = F.Compile("@inc(41)", {
+    expected=H.Named("int"),
+    macros={inc={param="x",body=I.Prim("+",{I.Var("x"),I.Const(1)})}}
+})
+local instructions = program.entry.blocks[program.entry.entry].instrs
+```
+
+### Language and representation boundaries
+
+The default grammar accepts decimal integers, booleans, identifiers, parentheses,
+left-associative binary operators (comparison, addition/subtraction, multiplication/division
+in increasing precedence), conditional expressions, nonrecursive let bindings,
+fn expressions with one or more space-separated parameters and calls with one or
+more comma-separated arguments. Function bindings use the same parameter syntax
+as fn. Calls and parameters curry from left to right. Primitive semantics belong
+to the consumer of the emitted codes, including integer width and division behavior.
+
+Pass `surface=true` to start with a Lua expression tree. For a native schema,
+use asdl.tag and asdl.destruct in its logistics rule to construct that tree.
+A stage override in `options.stages[name]` receives the previous result and
+options. Preserve the next stage's input contract. Compile returns the program,
+a table of intermediate results indexed by stage name, and scheduling statistics.
+It emits an error at the optional native `node` and raises on failure.
+
+| Stage | Library and behavior |
+|---|---|
+| preprocess | std.frontend_syntax.Preprocess(source, defines) handles nested #if NAME, #else and #end. Disabled lines become blank. |
+| lex, layout, parse | Lex retains preprocessed source and byte positions. Layout inserts an implicit in before each subsequent column-one expression outside parentheses. Indent continuations. Parse retains tokens, groups and expression token ranges. |
+| abstract, disambiguate | Abstract removes groups and token ranges. Disambiguate(tree, select) resolves adapter-supplied choice nodes by calling select(args) for a one-based alternative index. |
+| desugar, expand | Desugar handles call(fn,args), fn(params,body) and let(name,params,value,body) records plus std.ir. An intrinsics map reserves direct call names for primitive codes. Expand(tree, macros) substitutes unary closed core templates at @name(expr) with capture avoidance. A repeated parameter duplicates evaluation. |
+| resolve, infer | std.ir.Alpha establishes unique local names in closed terms. std.frontend_types.Infer(root, options) records types, binding links, schemes, solved equality constraints and chosen operators. Standalone Infer accepts an Env as env. |
+| specialize, typed | Specialize duplicates polymorphic let-bound lambdas at their uses and freshens binders. Infer checks the resulting tree again. This may grow the tree. Other bindings remain monomorphic. |
+| elaborate | Elaborate(info, layouts) attaches typeName and concrete primitive codes. Reify produces a tuple of name and optional size and alignment from layouts[name]={size=4,align=4}. The typeOf primitive evaluates its argument once and requires a resolved type. |
+| analysis, canonical | std.frontend_analysis.Analyze returns captures, effects, loans and moved names. Canonicalize moves a literal after a variable for int.add and int.mul only. |
+| anf, closures | std.transform.anf and std.transform.closureconv preserve evaluation order and lift closures. |
+| firstOrder, lower | std.frontend_lower.Defunctionalize maps lifted functions to numbered cases. Lower creates entry and cases CFGs. Verify checks block structure, terminators, instruction shapes and capture arity. |
+
+CheckKind(type, kinds) checks first-order constructor arities. Extend the default
+types with `kinds={Handle=0}`. ResolveOverload(op, args, options) accepts exactly
+one compatible signature at the point of inference. It rejects ambiguous calls
+without backtracking. The following configuration declares an intrinsic and its
+ownership policy. The operation reads the original value and consumes ownership.
+A later use of the same binding fails.
+
+```lua
+local options = {
+    intrinsics={consume="consume"},
+    overloads={consume={{args={"int"},result="unit",code="sink"}}},
+    operations={sink={modes={"move"},effects={io=true}}},
+    allowed={io=true}
+}
+```
+
+Modes apply to elaborated codes. A move or write requires a variable with
+no active loan. A unary operation marked borrow=true must initialize a let
+from an owner variable. Only read arguments can use the resulting reference.
+Loans end at lexical scope exit. Branches join moves by union. Captured loans
+and moves from reusable captures fail. These rules cover direct variable
+operations. They do not track aliases through aggregate storage or arbitrary
+function boundaries. The effect set includes latent lambda bodies and marks
+indirect calls and unspecified custom operations unknown. Supply an allowed
+set to enforce the policy. For languages with patterns, call
+std.semantics.patterns.CheckCoverage in the adapter before lowering matches.
+
+In the resulting CFG, pack stores a variant and ordered capture values.
+Dispatch evaluates a packed value and argument, selects cases[variant] and
+binds captures followed by the argument to that CFG's params. Return yields
+one value. Branch targets are ordered true then false. Copies from both arms
+define a shared result at the join. Registers are local to each CFG.
+
+### Pass manager extensions
+
+Use std.frontend.New(options) with std.passes.Run to retain a manager across
+compilations. Set cache=true only for pure stages and change revision whenever
+source or configuration changes. Invalidate(manager, name) clears that pass and
+all transitive dependents. Treat all exposed intermediates as immutable.
+
+A pass with a positive integer limit receives a fourth argument holding its
+previous output (initially nil). Return value, changed to request another
+iteration while changed is true. Reaching the limit while changing raises.
+Stats include iterations (zero on cache hits). A pass verify(value, context)
+and a run-wide verify(name, value, context) must return truthy on success,
+including cache hits. Pass diagnostics=asdl.lib.require("std.diagnostics")
+to Run to abort on new errors before publishing staged cache entries.

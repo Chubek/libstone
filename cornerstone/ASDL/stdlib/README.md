@@ -1,6 +1,6 @@
 # Extended ASDL — Lua standard library
 
-**63 implemented modules** for libstone Extended ASDL, targeting Lua 5.4. The source tree is `cornerstone/ASDL/stdlib`. All standard-library implementation code is Lua; the Python in `tests/` is only a portable test launcher. No external Lua packages are required.
+**68 implemented modules** for libstone Extended ASDL, targeting Lua 5.4. The source tree is `cornerstone/ASDL/stdlib`. All standard-library implementation code is Lua; the Python in `tests/` is only a portable test launcher. No external Lua packages are required.
 
 This is a source distribution, not a patch to the existing C11-generating `asdl.pl`. The native reflection API, logistics dispatcher, import parser, and production library loader must be supplied by Extended ASDL. A standalone test host is included so the library can be exercised now. See `API.md` for precise data representations, preconditions, and every module's interface.
 
@@ -52,7 +52,8 @@ A `.lua` file in a path root can also be loaded by its filename, and derive acce
 | Match | 3 | Structural matching, first-order unification, pattern matrix and decision DAG |
 | Format | 4 | Pretty printer, DOT, Mermaid, HTML |
 | Testing | 4 | Assertions, fixtures, deterministic property tests/shrinking, snapshots |
-| **Total** | **63** | |
+| [Frontend](API.md#frontend) | 5 | Source processing, inference, analysis, first-order lowering and orchestration |
+| **Total** | **68** | |
 
 `examples/` also contains the earlier MiniRuby schema and its two user libraries (not counted as standard-library modules).
 

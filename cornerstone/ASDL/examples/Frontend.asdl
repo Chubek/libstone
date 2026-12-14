@@ -1,0 +1,15 @@
+.language "Frontend";
+.unit :program;
+.modular #false;
+
+.import Compile from std.frontend;
+.import JSON from std.serialize;
+
+program ::= Source(string text) | Compiled(string output);
+
+.logistics for :program ::= lua(node)
+    if asdl.tag(node) == "Compiled" then return node end
+    local source = asdl.destruct(node)
+    local cfg = Compile(source, {node=node, intrinsics={typeOf="typeOf"}})
+    return asdl.make("program", "Compiled", {output=JSON(cfg)}, node)
+.end
