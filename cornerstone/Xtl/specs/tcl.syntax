@@ -1,0 +1,190 @@
+# Tcl syntax highlighting rules
+# Format: keyword <style> <pattern1> <pattern2> ...
+#         rule <style> <pattern>
+#         comment <style> <pattern>
+
+# Keywords - control structures
+keyword keyword if
+keyword keyword else
+keyword keyword elseif
+keyword keyword while
+keyword keyword for
+keyword keyword foreach
+keyword keyword switch
+keyword keyword case
+keyword keyword default
+keyword keyword break
+keyword keyword continue
+keyword keyword return
+keyword keyword catch
+keyword keyword try
+keyword keyword finally
+keyword keyword throw
+keyword keyword proc
+keyword keyword lambda
+keyword keyword apply
+keyword keyword uplevel
+keyword keyword upvar
+keyword keyword namespace
+keyword keyword variable
+keyword keyword global
+keyword keyword upvar
+
+# Keywords - variable/command manipulation
+keyword keyword set
+keyword keyword unset
+keyword keyword incr
+keyword keyword append
+keyword keyword lappend
+keyword keyword dict
+keyword keyword array
+
+# Keywords - lists
+keyword keyword list
+keyword keyword lindex
+keyword keyword llength
+keyword keyword lrange
+keyword keyword linsert
+keyword keyword lreplace
+keyword keyword lsearch
+keyword keyword lsort
+keyword keyword lreverse
+keyword keyword lrepeat
+keyword keyword lset
+keyword keyword concat
+keyword keyword join
+keyword keyword split
+
+# Keywords - strings
+keyword keyword string
+keyword keyword format
+keyword keyword scan
+keyword keyword regexp
+keyword keyword regsub
+keyword keyword subst
+
+# Keywords - file I/O
+keyword keyword open
+keyword keyword close
+keyword keyword gets
+keyword keyword puts
+keyword keyword read
+keyword keyword write
+keyword keyword seek
+keyword keyword tell
+keyword keyword eof
+keyword keyword flush
+keyword keyword fconfigure
+keyword keyword fcopy
+keyword keyword socket
+keyword keyword file
+keyword keyword glob
+keyword keyword switch
+
+# Keywords - info/introspection
+keyword keyword info
+keyword keyword interp
+keyword keyword rename
+keyword keyword unknown
+keyword keyword auto_load
+keyword keyword auto_execok
+keyword keyword auto_mkindex
+keyword keyword auto_qualify
+
+# Keywords - math/expression
+keyword keyword expr
+keyword keyword mathfunc
+keyword keyword mathop
+
+# Keywords - time/event
+keyword keyword after
+keyword keyword update
+keyword keyword vwait
+keyword keyword timerate
+
+# Keywords - package/module
+keyword keyword package
+keyword keyword namespace
+keyword keyword source
+keyword keyword load
+keyword keyword unload
+
+# Keywords - error handling
+keyword keyword error
+keyword keyword errorCode
+keyword keyword errorInfo
+
+# Keywords - environment
+keyword keyword env
+keyword keyword argv
+keyword keyword argv0
+keyword keyword argc
+keyword keyword tcl_version
+keyword keyword tcl_platform
+keyword keyword tcl_patchLevel
+keyword keyword tcl_library
+keyword keyword auto_path
+keyword keyword auto_index
+keyword keyword auto_oldpath
+keyword keyword auto_noload
+keyword keyword auto_noexec
+keyword keyword tcl_interactive
+keyword keyword tcl_traceCompile
+keyword keyword tcl_traceExec
+keyword keyword tcl_wordchars
+keyword keyword tcl_nonwordchars
+
+# Keywords - standard commands
+keyword keyword cd
+keyword keyword pwd
+keyword keyword exec
+keyword keyword exit
+keyword keyword pid
+keyword keyword clock
+
+# Comments
+comment comment "#"
+
+# Braced strings
+rule string "{"
+
+# Quoted strings
+rule string "\""
+
+# Variable substitution
+rule variable "$"
+
+# Command substitution
+rule operator "["
+
+# Numbers
+rule number "[0-9]+"
+
+# Operators
+rule operator "+"
+rule operator "-"
+rule operator "*"
+rule operator "/"
+rule operator "%"
+rule operator "**"
+rule operator "=="
+rule operator "!="
+rule operator "<"
+rule operator ">"
+rule operator "<="
+rule operator ">="
+rule operator "&&"
+rule operator "||"
+rule operator "!"
+rule operator "~"
+rule operator "&"
+rule operator "|"
+rule operator "^"
+rule operator "<<"
+rule operator ">>"
+rule operator "="
+rule operator "+="
+rule operator "-="
+rule operator "*="
+rule operator "/="
+rule operator "%="

@@ -1,0 +1,84 @@
+# IL
+
+The IL representation and passes live in `src/il/`, lowering in
+`src/compiler/lower.c`, and execution in `src/vm/`. The public compile,
+execute, and dump APIs are declared in `include/xtl.h`.
+
+## Instruction set
+
+Three-address code over Tcl values with single-static-definition temps
+(`t0..`, enforced by the verifier). Operand ownership is the runtime's:
+temps own one refcount each; the store shares.
+
+| Op | Form | Meaning |
+|---|---|---|
+| `const` | `tD = const literal` | fresh string value (no substitution) |
+| `loadvar` | `tD = loadvar name` | variable read (error when missing) |
+| `storevar` | `storevar name, tS` | variable write; result value is `tS` |
+| `add/sub/mul` | `tD = op tA, tB` | integer arithmetic (`expr` core) |
+| `call` | `[tD =] call "head", "w1", ... [vN]` | runtime dispatch with guard |
+| `jump/jump_if_false` | `jump target`, `jump_if_false tS, target` | unconditional or conditional transfer |
+| `ret` | `ret tS` | procedure/script return (code RETURN) |
+| `done` | `done` | unit end |
+
+`call` replays the parsed command through the same per-command evaluator
+as the tree-walk (`Xtl_EvalOneCommand`), so substitution, dynamic
+dispatch, completion codes, and `errorInfo` handling are identical by
+construction. It records the command version seen at lower time (`[vN]`,
+empty head = dynamic dispatch, no guard).
+
+## Lowering
+
+`Xtl_LowerScript` specializes an isolated, braced `expr` with supported
+integer literals, variable references, and `+`, `-`, `*`. Other commands use
+captured calls. Inlined expressions still use the standard arithmetic and
+variable operations whenever they leave the native trace.
+
+## Verification, printing, rewriting
+
+`Xtl_ILVerify` checks opcode and branch targets, temp definitions and uses,
+required operands, and the `done` terminator. `Xtl_ILPrint` dumps one
+instruction per line with source locations (`ildump`, `Xtl_DumpUnit`).
+`Xtl_ILFoldConsts` folds operations with known integer operands when the
+result fits; unused constants from straight-line units can then be removed.
+
+## Execution and guards
+
+`Xtl_ExecUnit` verifies, checks staleness, and runs the VM.
+`Xtl_EvalIL` is the one-shot parse→lower→verify→execute path,
+equivalent to `Xtl_Eval` (see `tests/test_il.c` equivalence battery and
+`tests/test_differential.c` against Tcl 9). `Xtl_CompileProc` +
+`Xtl_ExecProcUnit` compile and run a proc body with frame discipline —
+the hook a metatracing JIT specializes.
+
+Every unit records the global guard epoch, the variable epoch, and per-call
+command versions (see below). `Xtl_UnitIsStale` reports drift; stale
+units fail closed (recompile), never silently wrong.
+
+## Sandstone tracing JIT
+
+`XTL_USE_JIT=ON` (default) enables the native trace tier on Linux x86-64.
+The VM counts visits within retained IL units and compiles hot runs of integer
+operations and observed branch paths using Sandstone's SandSLAB and x86 ISA.
+Native code keeps intermediate integers in a private buffer. On overflow,
+unsupported values, or a different branch outcome, execution resumes in the
+VM at the appropriate instruction. Variable accesses and Tcl calls remain VM
+operations. Unit ownership also controls the lifetime of the executable
+mappings. `-DXTL_USE_JIT=OFF` uses the portable VM throughout.
+
+## Guard epochs and command profiling (`src/runtime/jit_support.c`)
+
+- `Xtl_GuardEpoch`: bumped on every command (re)definition, deletion,
+  and rename. `Xtl_CommandVersion(name)`: per-command version (1 at
+  first definition, 0 when unknown).
+- `Xtl_VarEpoch`: bumped on writes landing in the global namespace
+  (conservative: `errorInfo`/`errorCode` writes move it too).
+- `Xtl_ProfileEnable/Reset/Count`: per-command execution counts, enabled
+  without semantic effects. `Xtl_ProfileHotCallback`: fires once when a
+  count reaches the threshold (must not evaluate reentrantly).
+- `Xtl_TraceVarC/UntraceVarC`: C callbacks on variable write/unset
+  (`"wu"` ops; `"read"` is rejected — read tracing is not implemented).
+- The `trace` command supports `read`, `write`, `unset`, and `array` variable
+  operations: `trace add/remove variable name ops proc`,
+  `trace info variable name`. `rename old new` re-links a command in its
+  namespace (empty new deletes), moving versions and the epoch.

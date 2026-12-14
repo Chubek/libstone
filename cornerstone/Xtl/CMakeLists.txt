@@ -1,0 +1,214 @@
+cmake_minimum_required(VERSION 3.20)
+project(Xtl VERSION 0.1.0 LANGUAGES C CXX)
+enable_language(ASM)
+
+set(CMAKE_C_STANDARD 17)
+set(CMAKE_C_STANDARD_REQUIRED ON)
+set(CMAKE_C_EXTENSIONS OFF)
+
+include(GNUInstallDirs)
+include(CTest)
+include(CMakePackageConfigHelpers)
+find_package(PkgConfig REQUIRED)
+pkg_check_modules(XTL_TOMMATH REQUIRED IMPORTED_TARGET libtommath>=1.2)
+
+option(XTL_USE_MEMTKX "Use MemTKX for memory management and GC" ON)
+option(XTL_USE_TTYPACK "Use TTyPack for the interactive POSIX shell and local IPC" ${UNIX})
+option(XTL_USE_ISOCLINE "Use isocline for interactive editing when TTyPack is disabled" ON)
+option(XTL_USE_JIT "Compile hot IL traces with Sandstone on Linux x86-64" ON)
+
+add_compile_options(-Wall -Wextra -Wpedantic -Wno-unused-parameter)
+add_compile_definitions(_GNU_SOURCE _DEFAULT_SOURCE _POSIX_C_SOURCE=200809L)
+
+set(XTL_THIRD_PARTY "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party")
+set(XTL_DYNCALL_DIR "${XTL_THIRD_PARTY}/termlib/third_party/dyncall/dyncall")
+set(XTL_DYNALO_INCLUDE "${XTL_THIRD_PARTY}/libglr/libglr/third_party/dynalo/include")
+add_library(xtl_dyncall OBJECT
+    ${XTL_DYNCALL_DIR}/dyncall_call.S
+    ${XTL_DYNCALL_DIR}/dyncall_vector.c
+    ${XTL_DYNCALL_DIR}/dyncall_struct.c
+    ${XTL_DYNCALL_DIR}/dyncall_api.c
+    ${XTL_DYNCALL_DIR}/dyncall_callvm.c
+    ${XTL_DYNCALL_DIR}/dyncall_callvm_base.c
+    ${XTL_DYNCALL_DIR}/dyncall_callf.c
+)
+set_target_properties(xtl_dyncall PROPERTIES POSITION_INDEPENDENT_CODE ON)
+set_source_files_properties(${XTL_DYNCALL_DIR}/dyncall_call.S PROPERTIES LANGUAGE ASM)
+
+add_library(xtl STATIC
+    $<TARGET_OBJECTS:xtl_dyncall>
+    src/api/xtl.c
+    src/api/il_api.c
+    src/frontend/parser.c
+    src/runtime/value.c
+    src/runtime/interp.c
+    src/runtime/result.c
+    src/runtime/command.c
+    src/runtime/variable.c
+    src/runtime/frame.c
+    src/runtime/namespace.c
+    src/runtime/eval.c
+    src/runtime/builtins.c
+    src/runtime/jit_support.c
+    src/runtime/commands/control.c
+    src/runtime/commands/string.c
+    src/runtime/commands/list.c
+    src/runtime/commands/dict.c
+    src/runtime/commands/event.c
+    src/runtime/commands/trace.c
+    src/compiler/lower.c
+    src/compiler/compile_expr.c
+    src/il/binder.c
+    src/il/callgraph.c
+    src/il/canonicalize.c
+    src/il/capturecheck.c
+    src/il/desugar.c
+    src/il/elaborate.c
+    src/il/emitter.c
+    src/il/escapecheck.c
+    src/il/importgraph.c
+    src/il/minimizer.c
+    src/il/optimizer.c
+    src/il/peephole.c
+    src/il/print.c
+    src/il/resolver.c
+    src/il/typecheck.c
+    src/il/typeinfer.c
+    src/vm/execute.c
+    src/vm/trace_jit.cpp
+    src/interop/ffi.c
+    src/interop/dynalo_loader.cpp
+    src/interop/tcl_compat.c
+    src/interop/tcl_format.c
+    src/interop/tcl_event.c
+    src/interop/tcl_hash.c
+    src/interop/tcl_package.c
+    src/interop/tcl_util.c
+)
+add_library(Xtl::xtl ALIAS xtl)
+set_target_properties(xtl PROPERTIES POSITION_INDEPENDENT_CODE ON)
+if(WIN32)
+    target_sources(xtl PRIVATE
+        src/platform/windows/init.c
+        src/platform/windows/file.c
+        src/platform/windows/socket.c
+    )
+else()
+    target_sources(xtl PRIVATE
+        src/platform/unix/init.c
+        src/platform/unix/file.c
+        src/platform/unix/socket.c
+    )
+endif()
+set_source_files_properties(src/runtime/builtins.c PROPERTIES COMPILE_DEFINITIONS Xtl_RegisterBuiltins=Xtl_RegisterBuiltins_Base)
+target_include_directories(xtl PUBLIC
+    $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+    $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
+)
+target_include_directories(xtl PRIVATE src src/frontend src/il src/runtime src/vm)
+target_include_directories(xtl SYSTEM PRIVATE "${XTL_DYNCALL_DIR}" "${XTL_DYNALO_INCLUDE}")
+target_link_libraries(xtl PRIVATE ${CMAKE_DL_LIBS} PkgConfig::XTL_TOMMATH)
+set(XTL_PC_PRIVATE_LIBS "")
+if(UNIX)
+    target_link_libraries(xtl PRIVATE m)
+    string(APPEND XTL_PC_PRIVATE_LIBS " -lm")
+endif()
+foreach(library IN LISTS CMAKE_DL_LIBS)
+    string(APPEND XTL_PC_PRIVATE_LIBS " -l${library}")
+endforeach()
+# A C-only consumer of the installed archive still needs the C++ runtime
+# selected by the compiler that built Xtl.
+foreach(library IN LISTS CMAKE_CXX_IMPLICIT_LINK_LIBRARIES)
+    if(library MATCHES "^(stdc\\+\\+|c\\+\\+|c\\+\\+abi|unwind)$")
+        target_link_libraries(xtl PRIVATE "${library}")
+        string(APPEND XTL_PC_PRIVATE_LIBS " -l${library}")
+    endif()
+endforeach()
+set(XTL_NATIVE_JIT OFF)
+if(XTL_USE_JIT AND CMAKE_SYSTEM_NAME STREQUAL "Linux"
+   AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64|AMD64)$"
+   AND CMAKE_SIZEOF_VOID_P EQUAL 8)
+    set(XTL_NATIVE_JIT ON)
+    set(XTL_SANDSTONE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../sandstone")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${XTL_SANDSTONE_DIR}/isa/x86.isa")
+    file(READ "${XTL_SANDSTONE_DIR}/isa/x86.isa" XTL_TRACE_ISA_SOURCE)
+    configure_file(src/vm/xtl_trace_isa.hpp.in xtl_trace_isa.hpp @ONLY)
+    target_compile_definitions(xtl PRIVATE XTL_NATIVE_TRACE=1)
+    target_include_directories(xtl PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+    target_include_directories(xtl SYSTEM PRIVATE
+        "${XTL_SANDSTONE_DIR}/sandslab" "${XTL_SANDSTONE_DIR}/isa"
+        "${XTL_THIRD_PARTY}/metatk/DSLtk")
+endif()
+if(XTL_USE_MEMTKX OR XTL_NATIVE_JIT)
+    find_package(Threads REQUIRED)
+    target_link_libraries(xtl PRIVATE Threads::Threads)
+    string(APPEND XTL_PC_PRIVATE_LIBS " ${CMAKE_THREAD_LIBS_INIT}")
+endif()
+set_target_properties(xtl PROPERTIES CXX_STANDARD 20 CXX_STANDARD_REQUIRED ON CXX_EXTENSIONS OFF)
+if(XTL_USE_MEMTKX)
+    target_sources(xtl PRIVATE src/runtime/xtlmt_heap.cpp)
+    target_compile_definitions(xtl PRIVATE XTL_HAS_MEMTKX)
+    target_include_directories(xtl SYSTEM PRIVATE "${XTL_THIRD_PARTY}/memtkx/include")
+endif()
+
+add_executable(xtlsh tools/xtlsh.c)
+target_link_libraries(xtlsh PRIVATE xtl)
+if(XTL_USE_TTYPACK)
+    if(NOT UNIX)
+        message(FATAL_ERROR "The TTyPack shell requires a POSIX platform")
+    endif()
+    if(NOT TARGET TTyPack::TTyUtils)
+        set(TTYPACK_BUILD_TESTS OFF)
+        add_subdirectory("${XTL_THIRD_PARTY}/ttypack" ttypack EXCLUDE_FROM_ALL)
+    endif()
+    target_sources(xtlsh PRIVATE tools/xtlsh_tty.cpp)
+    target_compile_definitions(xtlsh PRIVATE XTL_HAS_TTYPACK=1)
+    target_link_libraries(xtlsh PRIVATE TTyPack::TTyUtils)
+elseif(XTL_USE_ISOCLINE)
+    if(NOT TARGET isocline)
+        set(IC_BUILD_TESTS OFF)
+        set(CMAKE_POLICY_DEFAULT_CMP0077 NEW)
+        add_subdirectory("${XTL_THIRD_PARTY}/isocline" isocline EXCLUDE_FROM_ALL)
+        unset(CMAKE_POLICY_DEFAULT_CMP0077)
+    endif()
+    target_compile_definitions(xtlsh PRIVATE XTL_HAS_ISOCLINE=1)
+    target_link_libraries(xtlsh PRIVATE isocline)
+endif()
+
+add_executable(ildump tools/ildump.c)
+target_link_libraries(ildump PRIVATE xtl)
+target_include_directories(ildump PRIVATE src)
+
+add_executable(tcl2c tools/tcl2c.c)
+
+if(BUILD_TESTING)
+    add_subdirectory(tests)
+endif()
+
+configure_package_config_file(cmake/XtlConfig.cmake.in XtlConfig.cmake
+    INSTALL_DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Xtl)
+if(IS_ABSOLUTE "${CMAKE_INSTALL_LIBDIR}")
+    set(XTL_PC_PREFIX "${CMAKE_INSTALL_PREFIX}")
+    set(XTL_PC_LIBDIR "${CMAKE_INSTALL_LIBDIR}")
+else()
+    file(RELATIVE_PATH _xtl_pc_root "/prefix/${CMAKE_INSTALL_LIBDIR}/pkgconfig" "/prefix")
+    set(XTL_PC_PREFIX "\${pcfiledir}/${_xtl_pc_root}")
+    set(XTL_PC_LIBDIR "\${prefix}/${CMAKE_INSTALL_LIBDIR}")
+endif()
+if(IS_ABSOLUTE "${CMAKE_INSTALL_INCLUDEDIR}")
+    set(XTL_PC_INCLUDEDIR "${CMAKE_INSTALL_INCLUDEDIR}")
+else()
+    set(XTL_PC_INCLUDEDIR "\${prefix}/${CMAKE_INSTALL_INCLUDEDIR}")
+endif()
+configure_file(cmake/Xtl.pc.in xtl.pc @ONLY)
+
+install(TARGETS xtl xtlsh ildump tcl2c EXPORT XtlTargets
+    ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
+    RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
+)
+install(FILES include/xtl.h include/tcl.h include/tclTomMath.h include/xtl_tcl_util.h
+    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR})
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/xtl.pc DESTINATION ${CMAKE_INSTALL_LIBDIR}/pkgconfig)
+install(EXPORT XtlTargets FILE XtlTargets.cmake NAMESPACE Xtl:: DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Xtl)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/XtlConfig.cmake DESTINATION ${CMAKE_INSTALL_LIBDIR}/cmake/Xtl)

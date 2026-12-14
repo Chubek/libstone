@@ -1,0 +1,6 @@
+#pragma once
+
+/* Embedded from Sandstone's x86.isa so JIT execution is relocatable. */
+inline constexpr char xtlTraceIsa[] = R"xtl_isa(
+@XTL_TRACE_ISA_SOURCE@
+)xtl_isa";

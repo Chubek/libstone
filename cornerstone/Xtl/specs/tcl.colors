@@ -1,0 +1,24 @@
+# Tcl color theme
+
+theme default {
+    # General
+    default         = { fg = default, bg = default }
+    cursor          = { fg = black, bg = white }
+    selection       = { fg = white, bg = blue }
+    line_number     = { fg = bright-black }
+    line_current    = { bg = bright-black }
+
+    # Syntax highlighting styles
+    keyword         = { fg = bright-blue, bold }
+    string          = { fg = bright-green }
+    comment         = { fg = bright-black, italic }
+    variable        = { fg = bright-cyan }
+    operator        = { fg = bright-magenta }
+    number          = { fg = bright-yellow }
+    function        = { fg = bright-blue }
+    builtin         = { fg = bright-cyan, bold }
+    bracket         = { fg = bright-white }
+    delimiter       = { fg = bright-white }
+    escape          = { fg = bright-red, bold }
+    error           = { fg = bright-red, bold, underline }
+}

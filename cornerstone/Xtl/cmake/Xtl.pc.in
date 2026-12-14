@@ -1,0 +1,11 @@
+prefix=@XTL_PC_PREFIX@
+libdir=@XTL_PC_LIBDIR@
+includedir=@XTL_PC_INCLUDEDIR@
+
+Name: xtl
+Description: Xtl Tcl implementation
+Version: @PROJECT_VERSION@
+Requires.private: libtommath >= 1.2
+Libs: -L${libdir} -lxtl
+Libs.private: @XTL_PC_PRIVATE_LIBS@
+Cflags: -I${includedir}
