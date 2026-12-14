@@ -1,0 +1,1123 @@
+diff --git a/cornerstone/Cephyr/extensions/ccamr/Symbol.c b/cornerstone/Cephyr/extensions/ccamr/Symbol.c
+new file mode 100644
+index 0000000..57fc04e
+--- /dev/null
++++ b/cornerstone/Cephyr/extensions/ccamr/Symbol.c
+@@ -0,0 +1,16 @@
++/* A C11 descriptor, ready to be linked by a host that supports this protocol.
++ * No custom C preprocessor pragma or dynamic loading is required. */
++#include <ccamr/pragma_symbol.h>
++
++static const ccamr_symbol_extension_v1 symbol = {
++    1u,
++    sizeof(ccamr_symbol_extension_v1),
++    CCAMR_SYMBOL_PRAGMA_NAME,
++    ccamr_symbol_lexical,
++    ccamr_symbol_parse,
++    ccamr_symbol_semantic
++};
++
++const ccamr_symbol_extension_v1 *ccamr_get_symbol_extension_v1(void) {
++    return &symbol;
++}
+diff --git a/cornerstone/Cephyr/extensions/ccamr/test_symbol.c b/cornerstone/Cephyr/extensions/ccamr/test_symbol.c
+new file mode 100644
+index 0000000..ab4372a
+--- /dev/null
++++ b/cornerstone/Cephyr/extensions/ccamr/test_symbol.c
+@@ -0,0 +1,31 @@
++#include <ccamr/pragma_symbol.h>
++#include <assert.h>
++
++typedef struct result { unsigned count; int accept; ccamr_symbol_view literal; } result;
++static int collect(void *context, ccamr_symbol_view literal) {
++    result *out = context;
++    ++out->count;
++    out->literal = literal;
++    return out->accept;
++}
++
++int main(void) {
++    const ccamr_symbol_extension_v1 *ext = ccamr_get_symbol_extension_v1();
++    ccamr_symbol_input_v1 input = {1, 1, 4, 5, 1, {"name", 4, 5, 9}, 16};
++    result out = {0, 1, {0, 0, 0, 0}};
++    assert(ext && ext->abi_version == 1 && ext->struct_size == sizeof *ext);
++    assert(strcmp(ext->name, "Symbol") == 0);
++    assert(ext->parse(&input, collect, &out) == CCAMR_SYMBOL_MATCH);
++    assert(out.count == 1 && out.literal.begin == 4 && out.literal.end == 9);
++    assert(out.literal.size == 4 && !memcmp(out.literal.bytes, "name", 4));
++    input.expression_prefix = 0;
++    assert(ext->parse(&input, collect, &out) == CCAMR_SYMBOL_PASS && out.count == 1);
++    input.expression_prefix = 1; input.following.begin++;
++    assert(ext->parse(&input, collect, &out) == CCAMR_SYMBOL_BAD_NAME && out.count == 1);
++    input.following.begin--; input.limit = 3;
++    assert(ext->parse(&input, collect, &out) == CCAMR_SYMBOL_LIMIT && out.count == 1);
++    input.limit = 16; out.accept = 0;
++    assert(ext->parse(&input, collect, &out) == CCAMR_SYMBOL_SINK_REJECTED && out.count == 2);
++    assert(ext->semantic((ccamr_symbol_view){"while", 5, 0, 5}, 16) == CCAMR_SYMBOL_BAD_NAME);
++    return 0;
++}
+diff --git a/headstone/CCAMR/AGENTS.md b/headstone/CCAMR/AGENTS.md
+index e2db469..df75a75 100644
+--- a/headstone/CCAMR/AGENTS.md
++++ b/headstone/CCAMR/AGENTS.md
+@@ -67,7 +67,7 @@ summary; both must match tested behaviour. In brief:
+   `coroutine.wrap`, function-valued replacements/comparators, `__tostring`
+   dispatch and file handle methods. Calendar operations use the clock capability.
+ - `state.hpp`/`embed.hpp`/`ccamr_c.h` provide isolated states and embedding;
+-  the C surface publishes ABI 1.0 with tagged value transport, C callbacks,
++  the C surface publishes ABI 1.1 with tagged value transport, C callbacks,
+   owned result lists and raw table accessors. `run()`/`VM::execute`/
+   `state_execute` transport nil/boolean/integer/float/string; use retained
+   execution when a C++ object result needs its heap to stay alive.
+diff --git a/headstone/CCAMR/README.md b/headstone/CCAMR/README.md
+index 28da51f..7d1ed17 100644
+--- a/headstone/CCAMR/README.md
++++ b/headstone/CCAMR/README.md
+@@ -31,6 +31,8 @@ exercises that path through the umbrella header.
+   exact spans, bounded by `Limits`. Grammar covers the statement and expression
+   set including functions, method syntax, table constructors, varargs, labels,
+   `goto`, `<const>`/`<close>` attributes, numeric and generic `for`.
++- **Opt-in symbols:** a Symbol pragma adds distinct symbol literals and table
++  keys without changing Lua colon syntax. See [Symbol pragma](docs/symbol.md).
+ - **Gradual typing:** optional annotations on locals, parameters, returns, and
+   loop variables. Enable source checking with `--check-type` or
+   `StateOptions::check_types`. See [`docs/typing.md`](docs/typing.md).
+@@ -91,7 +93,7 @@ exercises that path through the umbrella header.
+   Strings are values, not GC objects (see `docs/gc.md`).
+ - **Embedding:** isolated `State`, per-state registries and limits, protected
+   calls, an `Engine` facade, and a versioned dual-language C11 `ccamr_c.h`
+-  (ABI 1.0) with a tagged value transport, C callbacks and no exception
++  (ABI 1.1) with a tagged value transport, C callbacks and no exception
+   crossing `extern "C"`.
+ - **Limits:** source bytes, tokens, nesting, instructions, stack, locals,
+   string/comment bytes, long-bracket level, table entries/bytes, GC objects and
+diff --git a/headstone/CCAMR/docs/STATUS.md b/headstone/CCAMR/docs/STATUS.md
+index 42429bd..eee2a14 100644
+--- a/headstone/CCAMR/docs/STATUS.md
++++ b/headstone/CCAMR/docs/STATUS.md
+@@ -14,7 +14,7 @@ claim, and the runtime is not a sandbox.
+ | Gradual typing | Optional annotations survive AST serialization and PPX/meta round trips. Source checking is opt-in for the CLI and C++ states, including dynamically loaded text. See [Gradual typing](typing.md). |
+ | Libraries | `load`, `loadfile`, and `dofile` accept verified chunks. `require` supports custom package searchers; source loading honors host policy. The VM supports per-thread debug hooks, transfer values, local inspection, and a Lua-visible registry. Non-running stack inspection and temporary register layout differ from PUC Lua. See [capabilities.md](capabilities.md). `debug.debug` remains unavailable. |
+ | Extension libraries | `functools` (map/apply/folds/filter/zip/compose/partial/curry and parallel `pmap`), `csp` (Hoare CSP over cooperative fibers: channels, `poll`/select, `spawn`/`join`), `meta` (frontend, S-expression/JSON/YAML/BSON AST serialization, symbol tables, `{!...}` directives, in-place rewriting and procedural macros) and `ppx` (out-of-process preprocessor plus node helpers). `ast_sexpr.hpp` writes through string, file and memory-mapped sinks. Process spawning and `dlopen` live only in the development `tools/` adapters behind capabilities and seams. See `docs/meta.md` and `docs/stdlib.md`. |
+-| GC and embedding | Incremental and generational modes, weak tables and finalizers. Scheduling heuristics and byte accounting still differ from upstream. Retained C++ results keep their heap alive; non-retained calls return scalars. The single-threaded C ABI 1.0 includes value lists and raw table accessors. |
++| GC and embedding | Incremental and generational modes, weak tables and finalizers. Scheduling heuristics and byte accounting still differ from upstream. Retained C++ results keep their heap alive; non-retained calls return scalars. The single-threaded C ABI 1.1 includes Symbol transport, value lists and raw table accessors. |
+ | VMWeave | Generated C++17 dispatch directly over verified tape ABI 4 cells for scalar and managed frames; the opcode semantics, frames and GC are shared with the reference VM. Dynamically loaded bytecode is reported as mixed execution. |
+ | Native | Scalar machine-code emitters and relocatable ELF64 object writers for Linux x86-64, AArch64 (AAPCS64) and RV64 (LP64D). `backend_status` reports amd64 available only for an explicit `x86_64-*-linux-gnu` target on an x86-64 host; the Arm and RISC-V JITs need a matching host and are unavailable on this x86-64 machine, which can still cross-emit their objects. The AArch64/RV64 JIT and linked-object runs under QEMU user emulation were recorded at an earlier milestone and were not repeated here. Managed Lua values and full native Lua execution remain unsupported. |
+ | Test coverage | GCC 16.2.1 strict build: all 45 registered CTests passed, including the install consumer, C embedding, and all three conformance gates. See below for the upstream suite results. |
+@@ -235,7 +235,7 @@ refuses explicitly or is documented as a divergence.
+    (for example `sort` where Lua says `table.sort`), long-running
+    malformed-input campaigns are opt-in, and `<close>` on coroutine close is
+    partial.
+-6. **Threading.** The C ABI is frozen at 1.0 for single-threaded use; no
++6. **Threading.** The 1.x C ABI stays additive and single-threaded; no
+    thread-safe state handoff or locking policy is specified.
+ 7. **Library policy surface.** `io.popen`, `os.execute` and `os.exit` remain
+    policy refusals; `dofile`/`load` were unavailable then and are implemented
+diff --git a/headstone/CCAMR/docs/embedding.md b/headstone/CCAMR/docs/embedding.md
+index 706ab39..bfcf67b 100644
+--- a/headstone/CCAMR/docs/embedding.md
++++ b/headstone/CCAMR/docs/embedding.md
+@@ -305,9 +305,18 @@ its own state.
+ - Allocating, compiling and executing may allocate and may throw internally;
+   `ccamr::open` and every `ccamr_detail_*` entry point never throw.
+ 
+-## ABI stability (frozen at 1.0)
++### Symbol values (ABI 1.1)
+ 
+-`CCAMR_C_ABI_VERSION == 10000` and `ccamr_abi_version()` reports the compiled
++The new Symbol tag uses the existing byte view, with a distinct type.
++The constructor takes the spelling without a colon; a receiving API
++validates it and copies it where ownership is required. The Symbol
++accessor borrows output bytes under the string-view lifetime rules.
++The string accessor does not accept a Symbol. The existing tag
++numbers and union layout are unchanged.
++
++## ABI stability (additive 1.x)
++
++`CCAMR_C_ABI_VERSION == 10001` and `ccamr_abi_version()` reports the compiled
+ value, so a caller can compare headers and library at start-up. Frozen for the
+ whole 1.x line:
+ 
+@@ -319,7 +328,7 @@ whole 1.x line:
+   `ccamr_status_name`/`ccamr_tag_name` spellings;
+ - the layout of `ccamr_value`: `tag` is the first member, every payload lives in
+   one union at a single offset, and string bytes are `const char*` + `size_t`
+-  (adding a field or a tag is a major bump). `tests/embed_c_test.c` asserts
++  (changing the layout is a major bump; new tag values are additive). `tests/embed_c_test.c` asserts
+   this with `_Static_assert` on the real C11 compiler, plus the enumerator
+   values, both name functions and every constructor/accessor;
+ - the ownership and lifetime rules described above, including:
+diff --git a/headstone/CCAMR/docs/ir.md b/headstone/CCAMR/docs/ir.md
+index 4b45bcc..7e23d10 100644
+--- a/headstone/CCAMR/docs/ir.md
++++ b/headstone/CCAMR/docs/ir.md
+@@ -343,10 +343,16 @@ throws `ErrorCategory::internal` for an invalid module, then emits a
+ little-endian container:
+ 
+ ```
+-"CCIR" | u16 version=1 | u16 flags=0 | u32 body_size | u32 crc32(body)
++"CCIR" | u16 version=1/2/3 | u16 flags=0 | u32 body_size | u32 crc32(body)
+        | body | "CCIX"
+ ```
+ 
++Modules containing Symbol constants use binary version 3. Constant tag 5
++carries a length-prefixed Symbol spelling and uses the same instruction
++diagnostics as version 2. Modules without Symbol constants still encode
++as version 1 or 2. Text IR uses the separate symbol constant kind.
++
++
+ `deserialize(bytes[, Limits])` accepts `std::vector<std::uint8_t>`,
+ `std::string_view` or `(pointer, size)` and returns
+ `DeserializeResult{module, errors}`; it never throws for hostile bytes. It
+diff --git a/headstone/CCAMR/docs/symbol.md b/headstone/CCAMR/docs/symbol.md
+new file mode 100644
+index 0000000..5602509
+--- /dev/null
++++ b/headstone/CCAMR/docs/symbol.md
+@@ -0,0 +1,71 @@
++# The Symbol pragma
++
++`%{Pragma:Symbol}` is a chunk-local declaration. Put it at the front of a
++chunk, before statements (after comments or a shebang is fine). A newly
++loaded chunk does not inherit its caller's declaration. Unknown or repeated
++pragmas diagnose rather than silently proceeding.
++
++```lua
++%{Pragma:Symbol}
++local values = { [:x] = 12, x = 9 }
++assert(values[:x] == 12 and values.x == 9)
++assert(:x == :x and :x ~= :X and :x ~= "x")
++return values[:x]
++```
++
++A literal is a colon immediately followed by a non-keyword ASCII Lua
++identifier, at most 255 bytes and within `Limits::string_bytes`. The lexer
++still emits ordinary colon, name, and double-colon tokens. Only the parser
++entry for a simple expression attempts the Symbol production. Suffix colons,
++method declarations, labels and type annotations still use their original
++productions. Use parentheses for a literal used as a suffixed expression.
++
++## Extension boundary
++
++- `ccamr_symbol_lexical` classifies immutable token metadata; it never
++  retokenizes the source or updates caller state.
++- `ccamr_symbol_parse` matches only in an enabled expression-prefix context.
++  It emits exactly one borrowed spelling and half-open byte span through a
++  typed sink on a match attempt. The caller advances tokens only after
++  success. A rejecting sink is a distinct status and must not publish
++  partially constructed data.
++- `ccamr_symbol_semantic` validates the same spelling at the parser, IR and C
++  boundaries. Lowering creates a tagged constant, not a string or a lookup
++  of an overridable global.
++
++CCAMR uses a built-in adapter today; no dynamic loader or C++ ABI is involved.
++The optional Cephyr-side C11 descriptor exports the same three callbacks.
++It does not depend on support for a custom C pragma or change the installed
++header-only dependency set. Registration of arbitrary descriptors in a
++host-controlled registry is a separate interface.
++
++## Values and interchange
++
++Symbols are immutable, case-sensitive values with equality by spelling.
++Release 1 need not globally intern anything; the CCAMR IR already pools
++literals inside a module. A Symbol is distinct from a string of the same
++spelling. It has no numeric or concatenation coercion, and `tostring` adds
++the colon. The optional source checker calls the type `Symbol`.
++
++AST exports use `(symbol "name")`; source emission restores the pragma.
++Text IR prints a distinct symbol constant. Binary IR uses CCIR v3 when
++needed, with v1/v2 output unchanged for modules without symbols. The C ABI
++adds tag 9 and byte-view helpers in version 1.1. Lua 5.4 chunk export and
++numeric-only native backends do not support Symbol constants.
++
++This change does not implement `MultiStage`, `Constraint`, or hole binding.
++They can use Symbol keys later without colliding with ordinary Lua strings.
++
++## Checks
++
++From the repository root:
++
++```sh
++cmake -S headstone/CCAMR -B build-symbol -DCCAMR_BUILD_CLI=ON -DCCAMR_STRICT=ON
++cmake --build build-symbol --target ccamr_symbol_test ccamr_cli
++ctest --test-dir build-symbol -R '^symbol_test$' --output-on-failure
++cc -std=c11 -pedantic -Wall -Wextra -Werror -Iheadstone/CCAMR/include \
++  cornerstone/Cephyr/extensions/ccamr/Symbol.c \
++  cornerstone/Cephyr/extensions/ccamr/test_symbol.c -o build-symbol/symbol-c-test
++./build-symbol/symbol-c-test
++```
+diff --git a/headstone/CCAMR/examples/symbol.ccamr b/headstone/CCAMR/examples/symbol.ccamr
+new file mode 100644
+index 0000000..aac989b
+--- /dev/null
++++ b/headstone/CCAMR/examples/symbol.ccamr
+@@ -0,0 +1,13 @@
++%{Pragma:Symbol}
++
++local env = { [:x] = 12, x = 9 }
++function env:check()
++  assert(self[:x] ~= self.x)
++  assert(type(:x) == "symbol")
++  assert(:x ~= "x")
++  return self[:x]
++end
++
++::start::
++if false then goto start end
++return env:check()
+diff --git a/headstone/CCAMR/include/ccamr/ast.hpp b/headstone/CCAMR/include/ccamr/ast.hpp
+index 936352e..261a4a3 100644
+--- a/headstone/CCAMR/include/ccamr/ast.hpp
++++ b/headstone/CCAMR/include/ccamr/ast.hpp
+@@ -77,6 +77,8 @@ struct FloatLit {
+ struct StringLit {
+     std::string bytes;
+ };
++/// An opt-in Symbol literal, not a string or a lexical identifier use.
++struct SymbolLit { std::string name; };
+ /// A bare identifier. Globals are resolved through `_ENV` by later phases.
+ struct NameExpr {
+     std::string name;
+@@ -145,14 +147,14 @@ struct ParenExpr {
+ /// Node tags, in `Expr::node` alternative order.
+ enum class ExprKind : unsigned char {
+     nil, boolean, integer, floating, string, name, vararg,
+-    unary, binary, index, call, method_call, function, table, paren
++    unary, binary, index, call, method_call, function, table, paren, symbol
+ };
+ 
+ struct Expr {
+     Span span;
+     std::variant<NilLit, BoolLit, IntLit, FloatLit, StringLit, NameExpr, VarargExpr,
+                  UnaryExpr, BinaryExpr, IndexExpr, CallExpr, MethodCallExpr,
+-                 FunctionExpr, TableExpr, ParenExpr>
++                 FunctionExpr, TableExpr, ParenExpr, SymbolLit>
+         node;
+ 
+     /// Height within the current expression, computed by the parser.
+@@ -169,7 +171,7 @@ struct Expr {
+     }
+ };
+ 
+-static_assert(std::variant_size_v<decltype(Expr::node)> == 15,
++static_assert(std::variant_size_v<decltype(Expr::node)> == static_cast<unsigned>(ExprKind::symbol) + 1,
+               "ExprKind must stay in step with Expr::node alternatives");
+ 
+ // ---------------------------------------------------------------------------
+@@ -338,6 +340,7 @@ struct Chunk {
+     Block body;
+     Span span;
+     std::vector<Directive> directives{};
++    bool symbol_pragma = false;
+ };
+ 
+ // Chunk-level directive helpers declared in `directive.hpp`. They forward to
+@@ -499,6 +502,7 @@ inline void expr_inline(const Expr& expr, std::string& out) {
+     case ExprKind::integer: out += expr.get<IntLit>()->raw; break;
+     case ExprKind::floating: out += expr.get<FloatLit>()->raw; break;
+     case ExprKind::string: out += escape_string(expr.get<StringLit>()->bytes); break;
++    case ExprKind::symbol: out += ":" + expr.get<SymbolLit>()->name; break;
+     case ExprKind::name: out += expr.get<NameExpr>()->name; break;
+     case ExprKind::vararg: out += "..."; break;
+     case ExprKind::unary: {
+diff --git a/headstone/CCAMR/include/ccamr/ast_sexpr.hpp b/headstone/CCAMR/include/ccamr/ast_sexpr.hpp
+index 8c5d096..4ce69f5 100644
+--- a/headstone/CCAMR/include/ccamr/ast_sexpr.hpp
++++ b/headstone/CCAMR/include/ccamr/ast_sexpr.hpp
+@@ -30,6 +30,7 @@
+ /// (scopes, bindings, globals, labels, gotos, directives) from a chunk for the
+ /// `meta` library and for tooling.
+ #include "ast.hpp"
++#include "pragma_symbol.h"
+ #include "directive.hpp"
+ #include "parser.hpp"
+ #include "type_term.hpp"
+@@ -675,6 +676,10 @@ inline Node expr_doc(const Expr& expr, const Options& options, SemContext* sem)
+         node = Node::list("string");
+         push(node, Node::str(expr.get<StringLit>()->bytes));
+         break;
++    case ExprKind::symbol:
++        node = Node::list("symbol");
++        push(node, Node::str(expr.get<SymbolLit>()->name));
++        break;
+     case ExprKind::name:
+         node = name_doc(expr.get<NameExpr>()->name, expr.span, options, sem);
+         break;
+@@ -1021,6 +1026,7 @@ inline Node directives_doc(const std::vector<Directive>& directives, const Optio
+ 
+ inline Node chunk_doc(const Chunk& chunk, const Options& options) {
+     Node node = Node::list("chunk");
++    if (chunk.symbol_pragma) push(node, Node::list("pragma-symbol"));
+     push(node, directives_doc(chunk.directives, options));
+     SemContext sem;
+     push(node, block_doc(chunk.body, options, options.semantic ? &sem : nullptr));
+@@ -2059,6 +2065,7 @@ inline int node_priority(const Node& node) {
+ /// One-shot Lua source emitter over a document tree. Any failure sets `error`
+ /// and `ok = false`; the caller decides whether to raise or return a diagnostic.
+ struct SourceEmitter {
++    bool symbol_pragma = false;
+     std::string out;
+     std::string error;
+     std::size_t budget = 0;
+@@ -2308,6 +2315,17 @@ inline bool SourceEmitter::expression(const Node& node, std::string& out) {
+             out += lua_quote(parts[0]->text);
+             return true;
+         }
++        if (tag == "symbol") {
++            if (parts.size() != 1 || !parts[0]->quoted)
++                return fail("symbol needs one quoted node");
++            const auto& text = parts[0]->text;
++            if (ccamr_symbol_semantic({text.data(), text.size(), 0, text.size()},
++                                      CCAMR_SYMBOL_MAX_BYTES) != CCAMR_SYMBOL_MATCH)
++                return fail("invalid symbol spelling");
++            symbol_pragma = true;
++            out += ':'; out += text;
++            return true;
++        }
+         if (tag == "name") {
+             if (parts.size() != 1) return fail("name needs one atom");
+             if (!valid_name(parts[0]->text, "name")) return false;
+@@ -3083,7 +3101,9 @@ inline EmitResult emit_source(std::string_view text, Format format, const Limits
+         const detail::Node* block = nullptr;
+         for (const detail::Node* part : parts) {
+             const std::string part_tag = detail::list_tag(*part);
+-            if (part_tag == "directives") {
++            if (part_tag == "pragma-symbol") {
++                emitter.symbol_pragma = true;
++            } else if (part_tag == "directives") {
+                 if (!detail::emit_directives(*part, emitter)) {
+                     result.error = emitter.error;
+                     return result;
+@@ -3115,6 +3135,7 @@ inline EmitResult emit_source(std::string_view text, Format format, const Limits
+     }
+     std::string source = std::move(emitter.out);
+     if (!source.empty() && source.front() == '\n') source.erase(source.begin());
++    if (emitter.symbol_pragma) source.insert(0, "%{Pragma:Symbol}\n");
+     result.ok = true;
+     result.source = std::move(source);
+     return result;
+diff --git a/headstone/CCAMR/include/ccamr/bytecode.hpp b/headstone/CCAMR/include/ccamr/bytecode.hpp
+index ebdfcef..a83da45 100644
+--- a/headstone/CCAMR/include/ccamr/bytecode.hpp
++++ b/headstone/CCAMR/include/ccamr/bytecode.hpp
+@@ -166,6 +166,7 @@ inline Value value_from_constant(const ir::Constant& c) {
+     case ir::ConstantKind::integer: return Value(c.integer);
+     case ir::ConstantKind::floating: return Value(c.floating);
+     case ir::ConstantKind::string: return Value(c.string);
++    case ir::ConstantKind::symbol: return Value(SymbolName{c.string});
+     }
+     return Value();
+ }
+diff --git a/headstone/CCAMR/include/ccamr/ccamr_c.h b/headstone/CCAMR/include/ccamr/ccamr_c.h
+index aeaf723..cf1f11e 100644
+--- a/headstone/CCAMR/include/ccamr/ccamr_c.h
++++ b/headstone/CCAMR/include/ccamr/ccamr_c.h
+@@ -67,7 +67,7 @@
+ /* Packed ABI version: major * 10000 + minor. Frozen names, additive changes
+  * only. */
+ #define CCAMR_C_ABI_VERSION_MAJOR 1
+-#define CCAMR_C_ABI_VERSION_MINOR 0
++#define CCAMR_C_ABI_VERSION_MINOR 1
+ #define CCAMR_C_ABI_VERSION (CCAMR_C_ABI_VERSION_MAJOR * 10000 + CCAMR_C_ABI_VERSION_MINOR)
+ 
+ #ifdef __cplusplus
+@@ -109,7 +109,8 @@ typedef enum ccamr_tag
+     CCAMR_TAG_TABLE = 5,
+     CCAMR_TAG_FUNCTION = 6,
+     CCAMR_TAG_USERDATA = 7,
+-    CCAMR_TAG_THREAD = 8
++    CCAMR_TAG_THREAD = 8,
++    CCAMR_TAG_SYMBOL = 9
+ } ccamr_tag;
+ 
+ /* Tagged value transport.
+@@ -283,6 +284,20 @@ static inline ccamr_value ccamr_value_string(const char *bytes, size_t size) {
+     return value;
+ }
+ 
++/* Symbol spelling excludes ':'. Uses the existing byte view, with a distinct tag. */
++static inline ccamr_value ccamr_value_symbol(const char *bytes, size_t size) {
++    ccamr_value value = ccamr_value_string(bytes, size);
++    value.tag = CCAMR_TAG_SYMBOL;
++    return value;
++}
++
++static inline const char *ccamr_value_symbol_bytes(const ccamr_value *value, size_t *size) {
++    if (size != NULL) *size = 0;
++    if (value == NULL || value->tag != CCAMR_TAG_SYMBOL) return NULL;
++    if (size != NULL) *size = value->as.string.size;
++    return value->as.string.bytes;
++}
++
+ /* Wraps an opaque object handle (table/function/userdata/thread). */
+ static inline ccamr_value ccamr_value_handle(ccamr_tag tag, const void *handle) {
+     ccamr_value value = ccamr_value_nil();
+@@ -653,6 +668,12 @@ inline ccamr_value make_c_value(const ccamr::Value &value, std::deque<std::strin
+         out.as.object.handle = object;
+         break;
+     }
++    case 7: {
++        pool.push_back(value.as_symbol()->name);
++        const auto& name = pool.back();
++        out = ccamr_value_symbol(name.c_str(), name.size());
++        break;
++    }
+     default: break;
+     }
+     return out;
+@@ -665,6 +686,13 @@ inline bool from_c_value(const ccamr_value *value, ccamr::Value &out) {
+     case CCAMR_TAG_BOOLEAN: out = ccamr::Value(value->as.boolean != 0); return true;
+     case CCAMR_TAG_INTEGER: out = ccamr::Value(static_cast<std::int64_t>(value->as.integer)); return true;
+     case CCAMR_TAG_NUMBER: out = ccamr::Value(static_cast<double>(value->as.number)); return true;
++    case CCAMR_TAG_SYMBOL: {
++        const auto& s = value->as.string;
++        if (ccamr_symbol_semantic({s.bytes, s.size, 0, s.size}, CCAMR_SYMBOL_MAX_BYTES)
++                != CCAMR_SYMBOL_MATCH) return false;
++        out = ccamr::Value(ccamr::SymbolName{std::string(s.bytes, s.size)});
++        return true;
++    }
+     case CCAMR_TAG_STRING:
+         if (value->as.string.bytes == nullptr) return false;
+         out = ccamr::Value(std::string(value->as.string.bytes, value->as.string.size));
+@@ -873,6 +901,7 @@ const char *ccamr_detail_tag_name(ccamr_tag tag) {
+     case CCAMR_TAG_FUNCTION: return "function";
+     case CCAMR_TAG_USERDATA: return "userdata";
+     case CCAMR_TAG_THREAD: return "thread";
++    case CCAMR_TAG_SYMBOL: return "symbol";
+     }
+     return "nil";
+ }
+diff --git a/headstone/CCAMR/include/ccamr/ir.hpp b/headstone/CCAMR/include/ccamr/ir.hpp
+index 578b66e..8600748 100644
+--- a/headstone/CCAMR/include/ccamr/ir.hpp
++++ b/headstone/CCAMR/include/ccamr/ir.hpp
+@@ -27,6 +27,7 @@
+ ///
+ /// IR format version: 1 (see docs/ir.md for the compatibility policy).
+ #include "ast.hpp"
++#include "pragma_symbol.h"
+ #include "diagnostic.hpp"
+ #include "generated_opcodes.hpp"
+ #include <cstddef>
+@@ -51,7 +52,7 @@ constexpr std::uint16_t kFormatVersion = 1;
+ // Constants
+ // ---------------------------------------------------------------------------
+ 
+-enum class ConstantKind : std::uint8_t { nil, boolean, integer, floating, string };
++enum class ConstantKind : std::uint8_t { nil, boolean, integer, floating, string, symbol };
+ 
+ /// A pooled literal. Exactly one payload field is meaningful, selected by
+ /// `kind`; the others are left at their default. This keeps the pool trivially
+@@ -425,6 +426,7 @@ inline std::string format_module(const Module& module) {
+             break;
+         }
+         case ConstantKind::string: out += "string " + text_detail::quote(c.string); break;
++        case ConstantKind::symbol: out += "symbol " + text_detail::quote(c.string); break;
+         }
+         out += "\n";
+     }
+@@ -696,9 +698,9 @@ inline TextParseResult parse_module(std::string_view text) {
+                 }
+                 std::memcpy(&c.floating, &bits, sizeof bits);
+                 c.kind = ConstantKind::floating;
+-            } else if (kind == "string" && fields.size() == 4 &&
++            } else if ((kind == "string" || kind == "symbol") && fields.size() == 4 &&
+                        unquote(fields[3], c.string)) {
+-                c.kind = ConstantKind::string;
++                c.kind = kind == "symbol" ? ConstantKind::symbol : ConstantKind::string;
+             } else {
+                 return fail("malformed constant record");
+             }
+@@ -1372,6 +1374,14 @@ private:
+                     static_cast<std::int32_t>(string_constant(s)), 0, 0);
+             break;
+         }
++        case ExprKind::symbol: {
++            Constant c;
++            c.kind = ConstantKind::symbol;
++            c.string = expr.get<SymbolLit>()->name;
++            emit_op(Op::loadk, expr.span, static_cast<std::int32_t>(dst),
++                    static_cast<std::int32_t>(constant(c)), 0, 0);
++            break;
++        }
+         case ExprKind::name: {
+             const std::string& name = expr.get<NameExpr>()->name;
+             load_name(resolve(name, expr.span), name, expr.span, dst);
+diff --git a/headstone/CCAMR/include/ccamr/ir_verify.hpp b/headstone/CCAMR/include/ccamr/ir_verify.hpp
+index 597679f..e206f1c 100644
+--- a/headstone/CCAMR/include/ccamr/ir_verify.hpp
++++ b/headstone/CCAMR/include/ccamr/ir_verify.hpp
+@@ -156,9 +156,14 @@ inline VerifyReport verify(const Module& module, const Limits& limits) {
+             "constant pool exceeds Limits::tokens");
+     else {
+         for (const Constant& constant : module.constants)
+-            if (constant.kind > ConstantKind::string)
++            if (constant.kind > ConstantKind::symbol)
+                 add(report, Severity::error, VerifyRule::constant_typing, kNone, kNone, Span{},
+                     "unknown constant kind in pool");
++            else if (constant.kind == ConstantKind::symbol &&
++                     ccamr_symbol_semantic({constant.string.data(), constant.string.size(),
++                                            0, constant.string.size()}, limits.string_bytes) != CCAMR_SYMBOL_MATCH)
++                add(report, Severity::error, VerifyRule::constant_typing, kNone, kNone, Span{},
++                    "invalid symbol constant spelling");
+     }
+ 
+     auto diagnostic_bytes_left = diagnostic_detail::operand_name_budget(limits);
+@@ -801,6 +806,7 @@ inline bool same_constant(const Constant& a, const Constant& b) noexcept {
+     case ConstantKind::boolean: return a.boolean == b.boolean;
+     case ConstantKind::integer: return a.integer == b.integer;
+     case ConstantKind::floating: return bits_of_float(a.floating) == bits_of_float(b.floating);
++    case ConstantKind::symbol:
+     case ConstantKind::string: return a.string == b.string;
+     }
+     return false;
+diff --git a/headstone/CCAMR/include/ccamr/parser.hpp b/headstone/CCAMR/include/ccamr/parser.hpp
+index 90679c6..18cadd4 100644
+--- a/headstone/CCAMR/include/ccamr/parser.hpp
++++ b/headstone/CCAMR/include/ccamr/parser.hpp
+@@ -18,6 +18,7 @@
+ /// nearest statement that follows it (`Directive::statement_span`), so the
+ /// `meta` macro layer can locate the declaration a directive annotates. Hosts
+ /// can also read a leading directive without parsing the rest of the chunk.
++#include "pragma_symbol.h"
+ #include "ast.hpp"
+ #include "diagnostic.hpp"
+ #include "lexer.hpp"
+@@ -227,6 +228,20 @@ public:
+ 
+     Chunk parse() {
+         Chunk chunk;
++        while (check(TokenKind::percent) && peek(1).kind == TokenKind::lbrace) {
++            advance();
++            expect(TokenKind::lbrace);
++            const Token pragma = expect(TokenKind::name);
++            if (pragma.text != "Pragma") syntax_error(pragma, "expected Pragma declaration");
++            expect(TokenKind::colon);
++            const Token feature = expect(TokenKind::name);
++            if (feature.text != CCAMR_SYMBOL_PRAGMA_NAME)
++                syntax_error(feature, "unknown CCAMR pragma '" + feature.text + "'");
++            if (symbol_enabled_) syntax_error(feature, "duplicate Symbol pragma");
++            expect(TokenKind::rbrace);
++            symbol_enabled_ = true;
++        }
++        chunk.symbol_pragma = symbol_enabled_;
+         chunk.body = block();
+         // Lua's mainfunc ends with `checknext(ls, TK_EOS)`: a statement after a
+         // top-level `return` is reported as `'<eof>' expected near 'X'`.
+@@ -878,6 +893,29 @@ private:
+         const Token token = peek();
+         count_node(token);
+         switch (token.kind) {
++        case TokenKind::colon: {
++            if (!symbol_enabled_) return suffixed_expression();
++            const Token name = peek(1);
++            const ccamr_symbol_view view{name.text.data(), name.text.size(),
++                                         name.span.begin.offset, name.span.end.offset};
++            const ccamr_symbol_input_v1 input{true, true, token.span.begin.offset,
++                                                  token.span.end.offset,
++                                                  name.kind == TokenKind::name, view,
++                                                  limits_.string_bytes};
++            ccamr_symbol_view literal{};
++            const auto outcome = ccamr_symbol_parse(&input,
++                [](void* out, ccamr_symbol_view v) -> int {
++                    *static_cast<ccamr_symbol_view*>(out) = v;
++                    return 1;
++                }, &literal);
++            if (outcome == CCAMR_SYMBOL_LIMIT) limit_error(name, "symbol spelling exceeds its byte limit");
++            if (outcome != CCAMR_SYMBOL_MATCH)
++                syntax_error(name, "expected a Lua identifier immediately after ':'");
++            // Only commit token consumption after the hook succeeds.
++            advance(); advance();
++            return make_expression(Span{token.span.begin, name.span.end},
++                                   SymbolLit{std::string(literal.bytes, literal.size)});
++        }
+         case TokenKind::kw_nil: {
+             advance();
+             return make_expression(token.span, NilLit{});
+@@ -1152,6 +1190,7 @@ private:
+     lexer_detail::Lexer lexer_;
+     std::deque<Token> tokens_;
+     std::vector<Directive> directives_;
++    bool symbol_enabled_ = false;
+     std::size_t pos_ = 0;
+     std::size_t depth_ = 0;
+     std::size_t expression_height_ = 0;
+diff --git a/headstone/CCAMR/include/ccamr/pragma_symbol.h b/headstone/CCAMR/include/ccamr/pragma_symbol.h
+new file mode 100644
+index 0000000..51d26e5
+--- /dev/null
++++ b/headstone/CCAMR/include/ccamr/pragma_symbol.h
+@@ -0,0 +1,114 @@
++#ifndef CCAMR_PRAGMA_SYMBOL_H
++#define CCAMR_PRAGMA_SYMBOL_H
++
++/* @implstring C11 policy shared by CCAMR's Symbol pragma and a future
++ * Cephyr-side descriptor. No parser layouts, allocations or source ownership
++ * cross the boundary. The installed CCAMR adapter is compiled in. */
++#include <stddef.h>
++#include <string.h>
++
++#ifdef __cplusplus
++extern "C" {
++#endif
++
++#define CCAMR_SYMBOL_PRAGMA_NAME "Symbol"
++#define CCAMR_SYMBOL_MAX_BYTES 255u
++
++typedef enum ccamr_symbol_status {
++    CCAMR_SYMBOL_PASS,
++    CCAMR_SYMBOL_MATCH,
++    CCAMR_SYMBOL_BAD_NAME,
++    CCAMR_SYMBOL_LIMIT,
++    CCAMR_SYMBOL_SINK_REJECTED
++} ccamr_symbol_status;
++
++typedef struct ccamr_symbol_view {
++    const char *bytes;
++    size_t size;
++    size_t begin;
++    size_t end;
++} ccamr_symbol_view;
++
++static inline int ccamr_symbol_alpha(unsigned char c) {
++    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
++}
++
++/* Semantic policy: one canonical, case-sensitive ASCII Lua identifier.
++ * No global interning table or pointer identity is part of the ABI. */
++static inline ccamr_symbol_status ccamr_symbol_semantic(ccamr_symbol_view name, size_t limit) {
++    static const char *const keywords[] = {
++        "and","break","do","else","elseif","end","false","for","function","goto",
++        "if","in","local","nil","not","or","repeat","return","then","true","until","while"
++    };
++    size_t i;
++    if (name.size > limit || name.size > CCAMR_SYMBOL_MAX_BYTES) return CCAMR_SYMBOL_LIMIT;
++    if (!name.bytes || !name.size || !ccamr_symbol_alpha((unsigned char)name.bytes[0]))
++        return CCAMR_SYMBOL_BAD_NAME;
++    for (i = 1; i < name.size; ++i) {
++        const unsigned char c = (unsigned char)name.bytes[i];
++        if (!ccamr_symbol_alpha(c) && !(c >= '0' && c <= '9')) return CCAMR_SYMBOL_BAD_NAME;
++    }
++    for (i = 0; i < sizeof keywords / sizeof keywords[0]; ++i)
++        if (strlen(keywords[i]) == name.size && memcmp(keywords[i], name.bytes, name.size) == 0)
++            return CCAMR_SYMBOL_BAD_NAME;
++    return CCAMR_SYMBOL_MATCH;
++}
++
++/* Lexical policy, called only with the lexer's actual ':' and following token
++ * metadata. Never scans raw input, merges tokens or consumes on PASS.
++ * suffix colon and '::' must remain native Lua tokens. */
++static inline ccamr_symbol_status ccamr_symbol_lexical(
++    int enabled, int expression_prefix, size_t colon_end,
++    int following_is_name, ccamr_symbol_view following, size_t limit)
++{
++    if (!enabled || !expression_prefix) return CCAMR_SYMBOL_PASS;
++    if (!following_is_name || following.begin != colon_end) return CCAMR_SYMBOL_BAD_NAME;
++    return ccamr_symbol_semantic(following, limit);
++}
++
++/* Prefix input owns no tokens. The emitted view borrows the spelling only
++ * during the callback; a retaining sink must copy. */
++typedef struct ccamr_symbol_input_v1 {
++    int enabled;
++    int expression_prefix;
++    size_t colon_begin;
++    size_t colon_end;
++    int following_is_name;
++    ccamr_symbol_view following;
++    size_t limit;
++} ccamr_symbol_input_v1;
++
++typedef int (*ccamr_symbol_emit_v1)(void *context, ccamr_symbol_view literal);
++
++static inline ccamr_symbol_status ccamr_symbol_parse(
++    const ccamr_symbol_input_v1 *input, ccamr_symbol_emit_v1 emit, void *context)
++{
++    ccamr_symbol_status status;
++    ccamr_symbol_view literal;
++    if (!input) return CCAMR_SYMBOL_PASS;
++    status = ccamr_symbol_lexical(input->enabled, input->expression_prefix,
++                                  input->colon_end, input->following_is_name,
++                                  input->following, input->limit);
++    if (status != CCAMR_SYMBOL_MATCH) return status;
++    literal = input->following;
++    literal.begin = input->colon_begin;
++    return emit && emit(context, literal) ? CCAMR_SYMBOL_MATCH : CCAMR_SYMBOL_SINK_REJECTED;
++}
++
++typedef struct ccamr_symbol_extension_v1 {
++    unsigned abi_version;
++    size_t struct_size;
++    const char *name;
++    ccamr_symbol_status (*lexical)(int, int, size_t, int, ccamr_symbol_view, size_t);
++    ccamr_symbol_status (*parse)(const ccamr_symbol_input_v1 *, ccamr_symbol_emit_v1, void *);
++    ccamr_symbol_status (*semantic)(ccamr_symbol_view, size_t);
++} ccamr_symbol_extension_v1;
++
++/* Optional standalone adapter in cornerstone/Cephyr/extensions/ccamr.
++ * CCAMR's header-only build does not link or load it. */
++const ccamr_symbol_extension_v1 *ccamr_get_symbol_extension_v1(void);
++
++#ifdef __cplusplus
++}
++#endif
++#endif
+diff --git a/headstone/CCAMR/include/ccamr/serialize.hpp b/headstone/CCAMR/include/ccamr/serialize.hpp
+index 0e37e2a..c6a8550 100644
+--- a/headstone/CCAMR/include/ccamr/serialize.hpp
++++ b/headstone/CCAMR/include/ccamr/serialize.hpp
+@@ -6,7 +6,7 @@
+ /// host endianness or struct padding is observable):
+ ///
+ ///   magic     4 bytes  "CCIR"
+-///   version   u16      1 (without operand names) or 2
++///   version   u16      1 (plain), 2 (operand names), or 3 (Symbol constants)
+ ///   flags     u16      0 (reserved, must be zero)
+ ///   body_size u32      exact byte count that follows the header
+ ///   crc32     u32      IEEE CRC-32 of the body
+@@ -21,10 +21,11 @@
+ /// non-canonical payload or any verifier error is reported structurally and no
+ /// module is exposed. Version 2 extends each instruction with a presence byte
+ /// and, when set, two name-kind bytes each followed by a length-prefixed name.
+-/// The encoder still writes version 1 when no instruction has names.
++/// The encoder keeps versions 1 and 2 for modules without Symbol constants.
+ #include "diagnostic.hpp"
+ #include "ir.hpp"
+ #include "ir_verify.hpp"
++#include <algorithm>
+ #include <cstddef>
+ #include <cstdint>
+ #include <cstring>
+@@ -36,9 +37,9 @@
+ namespace ccamr {
+ namespace ir {
+ 
+-/// Latest binary container version. Version 2 keeps the semantic IR version
+-/// and adds serialized source-level diagnostic information.
+-constexpr std::uint16_t kSerializeVersion = 2;
++/// Latest binary container version. Version 3 admits the Symbol constant tag.
++/// It uses the same diagnostic operand fields as version 2.
++constexpr std::uint16_t kSerializeVersion = 3;
+ 
+ /// Hard upper bound for one encoded module (64 MiB). Callers with a smaller
+ /// budget pass tighter `Limits`; the smaller bound wins.
+@@ -183,7 +184,9 @@ inline std::vector<std::uint8_t> serialize(const Module& module, const Limits& l
+                         ErrorCategory::internal);
+         }
+     }
+-    bool has_operand_names = false;
++    const bool has_symbols = std::any_of(module.constants.begin(), module.constants.end(),
++        [](const Constant& c) { return c.kind == ConstantKind::symbol; });
++    bool has_operand_names = has_symbols;
+     for (const Proto& proto : module.protos)
+         for (const Block& block : proto.blocks)
+             for (const Instr& instr : block.instructions)
+@@ -205,6 +208,7 @@ inline std::vector<std::uint8_t> serialize(const Module& module, const Limits& l
+             body.u64(bits);
+             break;
+         }
++        case ConstantKind::symbol:
+         case ConstantKind::string: body.bytes(constant.string); break;
+         }
+     }
+@@ -263,7 +267,7 @@ inline std::vector<std::uint8_t> serialize(const Module& module, const Limits& l
+                                      body.data.size());
+     serialize_detail::Writer out;
+     out.u8('C'); out.u8('C'); out.u8('I'); out.u8('R');
+-    out.u16(has_operand_names ? kSerializeVersion : 1);
++    out.u16(has_symbols ? kSerializeVersion : has_operand_names ? 2 : 1);
+     out.u16(0);
+     out.u32(static_cast<std::uint32_t>(body.data.size()));
+     out.u32(serialize_detail::crc32(body_view));
+@@ -296,7 +300,7 @@ inline DeserializeResult deserialize(const std::uint8_t* data, std::size_t size,
+     const std::uint32_t body_size = reader.u32();
+     const std::uint32_t expected_crc = reader.u32();
+     if (!reader.ok()) return fail(8, "truncated header");
+-    if (version != 1 && version != kSerializeVersion)
++    if (version < 1 || version > kSerializeVersion)
+         return fail(4, "unsupported serialization version " + std::to_string(version));
+     if (flags != 0) return fail(6, "reserved header flags must be zero");
+     const std::size_t header = reader.position();
+@@ -317,6 +321,7 @@ inline DeserializeResult deserialize(const std::uint8_t* data, std::size_t size,
+     const std::uint32_t constant_count = in.u32();
+     if (constant_count > limits.tokens) return fail(in.position(), "constant pool exceeds Limits::tokens");
+     module.constants.reserve(constant_count);
++    bool saw_symbol = false;
+     for (std::uint32_t i = 0; i < constant_count && in.ok(); ++i) {
+         Constant constant;
+         constant.kind = static_cast<ConstantKind>(in.u8());
+@@ -330,10 +335,16 @@ inline DeserializeResult deserialize(const std::uint8_t* data, std::size_t size,
+             break;
+         }
+         case ConstantKind::string: constant.string = in.string(limits.string_bytes, "string constant"); break;
++        case ConstantKind::symbol:
++            if (version < 3) return fail(in.position(), "Symbol constant requires CCIR v3");
++            constant.string = in.string(limits.string_bytes, "symbol constant");
++            saw_symbol = true;
++            break;
+         default: return fail(in.position(), "unknown constant kind");
+         }
+         module.constants.push_back(std::move(constant));
+     }
++    if (version == 3 && !saw_symbol) return fail(in.position(), "CCIR v3 requires a Symbol constant");
+     const std::uint32_t proto_count = in.u32();
+     if (proto_count > limits.tokens) return fail(in.position(), "too many prototypes");
+     module.protos.reserve(proto_count);
+@@ -387,7 +398,7 @@ inline DeserializeResult deserialize(const std::uint8_t* data, std::size_t size,
+                 instr.c = in.i32();
+                 instr.aux = in.i32();
+                 instr.span = in.span();
+-                if (version == kSerializeVersion) {
++                if (version >= 2) {
+                     const auto present = in.u8();
+                     if (present > 1) return fail(in.position(), "invalid operand diagnostic flag");
+                     if (present == 1) {
+diff --git a/headstone/CCAMR/include/ccamr/table.hpp b/headstone/CCAMR/include/ccamr/table.hpp
+index 4848106..404e278 100644
+--- a/headstone/CCAMR/include/ccamr/table.hpp
++++ b/headstone/CCAMR/include/ccamr/table.hpp
+@@ -78,6 +78,7 @@ inline Value normalise_key(const Value& key) {
+ /// Payload estimate beyond the Value already included in slot capacity.
+ inline std::size_t payload_bytes(const Value& v) noexcept {
+     if (const std::string* s = v.as_string()) return s->capacity();
++    if (const auto* s = v.as_symbol()) return s->name.capacity();
+     return 0;
+ }
+ 
+diff --git a/headstone/CCAMR/include/ccamr/type_check.hpp b/headstone/CCAMR/include/ccamr/type_check.hpp
+index 0cd8b37..e58a177 100644
+--- a/headstone/CCAMR/include/ccamr/type_check.hpp
++++ b/headstone/CCAMR/include/ccamr/type_check.hpp
+@@ -36,6 +36,7 @@ inline const TypeTerm integer{Kind::name, "Int64", {}, {}};
+ inline const TypeTerm floating{Kind::name, "Float64", {}, {}};
+ inline const TypeTerm number{Kind::name, "Number", {}, {}};
+ inline const TypeTerm string{Kind::name, "String", {}, {}};
++inline const TypeTerm symbol{Kind::name, "Symbol", {}, {}};
+ inline const TypeTerm table{Kind::name, "Table", {}, {}};
+ inline const TypeTerm function{Kind::name, "Function", {}, {}};
+ 
+@@ -415,6 +416,7 @@ private:
+         case ExprKind::integer: return {&integer};
+         case ExprKind::floating: return {&floating};
+         case ExprKind::string: return {&string};
++        case ExprKind::symbol: return {&symbol};
+         case ExprKind::name: {
+             const auto* binding = lookup(expr.get<NameExpr>()->name, expr.span);
+             return binding ? *binding : ValueType{};
+diff --git a/headstone/CCAMR/include/ccamr/value.hpp b/headstone/CCAMR/include/ccamr/value.hpp
+index 977f45b..51b3439 100644
+--- a/headstone/CCAMR/include/ccamr/value.hpp
++++ b/headstone/CCAMR/include/ccamr/value.hpp
+@@ -71,11 +71,12 @@ inline const char* object_type_name(const Object* object) noexcept {
+ 
+ /// A non-owning identity; it neither traces nor dereferences the referent.
+ enum class LightUserdata : std::uintptr_t {};
++struct SymbolName { std::string name; };
+ 
+ class Value {
+ public:
+     using Storage =
+-        std::variant<std::monostate, bool, std::int64_t, double, std::string, Object*, LightUserdata>;
++        std::variant<std::monostate, bool, std::int64_t, double, std::string, Object*, LightUserdata, SymbolName>;
+ 
+     Value() = default;
+     Value(std::nullptr_t) : data_(std::monostate{}) {}
+@@ -103,11 +104,12 @@ public:
+     Value(const char* v) : Value(std::string(v)) {}
+     Value(Object* v) : data_(v) {}
+     explicit Value(LightUserdata v) : data_(v) {}
++    explicit Value(SymbolName v) : data_(std::move(v)) {}
+ 
+     const Storage& storage() const noexcept { return data_; }
+ 
+     /// Lua `type` name: nil, boolean, number, string, table, function,
+-    /// userdata or thread. Integer and float both report "number".
++    /// userdata or thread, plus the opt-in Symbol type. Integers and floats report "number".
+     const char* type() const noexcept {
+         switch (data_.index()) {
+             case 0: return "nil";
+@@ -115,6 +117,7 @@ public:
+             case 2: case 3: return "number";
+             case 4: return "string";
+             case 5: return object_type_name(std::get<Object*>(data_));
++            case 7: return "symbol";
+             default: return "userdata";
+         }
+     }
+@@ -142,6 +145,7 @@ public:
+     const std::int64_t* as_integer() const noexcept { return std::get_if<std::int64_t>(&data_); }
+     const double* as_float() const noexcept { return std::get_if<double>(&data_); }
+     const std::string* as_string() const noexcept { return std::get_if<std::string>(&data_); }
++    const SymbolName* as_symbol() const noexcept { return std::get_if<SymbolName>(&data_); }
+     const LightUserdata* as_light_userdata() const noexcept {
+         return std::get_if<LightUserdata>(&data_);
+     }
+@@ -295,6 +299,10 @@ inline bool raw_equal(const Value& a, const Value& b) noexcept {
+     if (a.is_float() && b.is_integer())
+         return compare_int_float(*b.as_integer(), *a.as_float()) == 0;
+     if (a.is_string() && b.is_string()) return *a.as_string() == *b.as_string();
++    if (const auto* x = a.as_symbol()) {
++        const auto* y = b.as_symbol();
++        return y && x->name == y->name;
++    }
+     if (a.is_nil() && b.is_nil()) return true;
+     if (a.is_boolean() && b.is_boolean()) return *a.as_boolean() == *b.as_boolean();
+     if (a.is_object() && b.is_object()) return a.as_object() == b.as_object();
+@@ -480,7 +488,7 @@ inline Value value_concat(const Value& a, const Value& b, Span where = {}) {
+     return Value(std::move(head));
+ }
+ 
+-/// Lua `tostring` for nil, booleans, numbers and strings. Returns false for
++/// Lua `tostring` for nil, booleans, numbers, strings and Symbols. Returns false for
+ /// heap objects, which need `__tostring` or a default "type: 0x..." form.
+ inline bool value_tostring(const Value& v, std::string& out) {
+     if (v.is_nil()) { out = "nil"; return true; }
+@@ -488,6 +496,7 @@ inline bool value_tostring(const Value& v, std::string& out) {
+     if (const std::int64_t* i = v.as_integer()) { out = num2str(*i); return true; }
+     if (const double* d = v.as_float()) { out = num2str(*d); return true; }
+     if (const std::string* s = v.as_string()) { out = *s; return true; }
++    if (const auto* s = v.as_symbol()) { out = ":" + s->name; return true; }
+     return false;
+ }
+ 
+diff --git a/headstone/CCAMR/tests/embed_c_test.c b/headstone/CCAMR/tests/embed_c_test.c
+index 4dd018b..aca95de 100644
+--- a/headstone/CCAMR/tests/embed_c_test.c
++++ b/headstone/CCAMR/tests/embed_c_test.c
+@@ -330,7 +330,7 @@ _Static_assert(offsetof(ccamr_value, as.integer) == offsetof(ccamr_value, as),
+                "every union payload starts at the union offset");
+ _Static_assert(offsetof(ccamr_value, as.string) == offsetof(ccamr_value, as),
+                "string payload shares the union");
+-_Static_assert(CCAMR_C_ABI_VERSION == 10000, "ABI 1.0 packed value is frozen");
++_Static_assert(CCAMR_C_ABI_VERSION == 10001, "additive C ABI 1.1");
+ 
+ static void check_abi_contract(void) {
+     ccamr_value value;
+@@ -418,6 +418,25 @@ int main(void) {
+ 
+     check_abi_contract();
+     check_value_transport(first);
++    {
++        static const char script[] = "%{Pragma:Symbol}\nreturn :enabled";
++        ccamr_value value = ccamr_value_nil();
++        size_t size = 0;
++        CCAMR_CHECK(ccamr_execute(first, script, sizeof script - 1) == CCAMR_STATUS_OK);
++        CCAMR_CHECK(ccamr_result(first, &value) == CCAMR_STATUS_OK);
++        CCAMR_CHECK(value.tag == CCAMR_TAG_SYMBOL);
++        const char *name = ccamr_value_symbol_bytes(&value, &size);
++        CCAMR_CHECK(name && size == 7 && memcmp(name, "enabled", size) == 0);
++        CCAMR_CHECK(ccamr_value_string_bytes(&value, NULL) == NULL);
++        value = ccamr_value_symbol("from_host", 9);
++        CCAMR_CHECK(ccamr_global_set(first, "symbol_from_host", &value) == CCAMR_STATUS_OK);
++        CCAMR_CHECK(ccamr_global_get(first, "symbol_from_host", &value) == CCAMR_STATUS_OK);
++        CCAMR_CHECK(value.tag == CCAMR_TAG_SYMBOL);
++        value = ccamr_value_symbol("while", 5);
++        CCAMR_CHECK(ccamr_global_set(first, "invalid_symbol", &value) ==
++                    CCAMR_STATUS_INVALID_ARGUMENT);
++    }
++
+     check_registration(first);
+ 
+     /* States are isolated: the second one never sees the first's work. */
+diff --git a/headstone/CCAMR/tests/integration_test.cpp b/headstone/CCAMR/tests/integration_test.cpp
+index 0a9ae2d..4851b06 100644
+--- a/headstone/CCAMR/tests/integration_test.cpp
++++ b/headstone/CCAMR/tests/integration_test.cpp
+@@ -329,7 +329,7 @@ void check_host_policy_through_run() {
+ // see the frozen transport constants. The link-level fixtures are the CTest
+ // targets `embed_c` (pure C11) and `embed_two_unit` (two TUs).
+ void check_c_abi_surface() {
+-    static_assert(CCAMR_C_ABI_VERSION == 10000, "frozen C ABI version 1.0");
++    static_assert(CCAMR_C_ABI_VERSION == 10001, "additive C ABI 1.1");
+     static_assert(CCAMR_TAG_NIL == 0 && CCAMR_TAG_STRING == 4 && CCAMR_TAG_THREAD == 8,
+                   "frozen C value tags");
+     static_assert(CCAMR_STATUS_OK == 0 && CCAMR_STATUS_CLOSED == 7,
+diff --git a/headstone/CCAMR/tests/symbol_test.cpp b/headstone/CCAMR/tests/symbol_test.cpp
+new file mode 100644
+index 0000000..b74c7a2
+--- /dev/null
++++ b/headstone/CCAMR/tests/symbol_test.cpp
+@@ -0,0 +1,82 @@
++#include "ccamr/ccamr.hpp"
++#include <cstdio>
++#include <cstdlib>
++#include <string>
++
++using namespace ccamr;
++
++#define REQUIRE(test) do { if (!(test)) { std::fprintf(stderr, "line %d: %s\n", __LINE__, #test); std::abort(); } } while (false)
++
++static bool rejected(std::string_view input) {
++    try { (void)parse(input); }
++    catch (const Error&) { return true; }
++    return false;
++}
++
++int main() {
++    const std::string source = R"(
++-- pragma is opt-in and chunk-local.
++%{Pragma:Symbol}
++local t = { [:x] = 12, x = 9 }
++function t:method()
++  return self[:x] + self.x
++end
++::start::
++if false then goto start end
++assert(type(:x) == "symbol")
++assert(tostring(:x) == ":x")
++assert(:x == :x and :x ~= :X and :x ~= "x")
++assert(tonumber(:x) == nil)
++assert(not pcall(function() return :x .. "x" end))
++local x = 100
++assert(t[:x] == 12 and t.x == 9)
++assert(rawget(t, :x) == 12)
++return t:method()
++)";
++    REQUIRE(*run(source).as_integer() == 21);
++    REQUIRE(std::string(run("%{Pragma:Symbol}\nreturn :x").type()) == "symbol");
++    REQUIRE(rejected("return :x"));
++    REQUIRE(rejected("%{Pragma:Symbol}\nreturn : x"));
++    REQUIRE(rejected("%{Pragma:Symbol}\nreturn :--[[gap]]x"));
++    REQUIRE(rejected("%{Pragma:Symbol}\nreturn :while"));
++    REQUIRE(rejected("%{Pragma:Symbol}\nreturn :" + std::string(256, 'x')));
++    REQUIRE(rejected("%{Pragma:Symbol}%{Pragma:Symbol}\nreturn :x"));
++    REQUIRE(rejected("%{Pragma:NoSuchFeature}\nreturn 1"));
++    REQUIRE(rejected("local a=1; %{Pragma:Symbol}\nreturn :x"));
++    REQUIRE(*run("local t={}; function t:f() return 7 end; return t : f()").as_integer() == 7);
++    REQUIRE(*run("return 15 % 4").as_integer() == 3);
++    REQUIRE(*run("%{Pragma:Symbol}\nlocal load_inner=load('return :x'); return load_inner == nil and 1 or 0").as_integer() == 1);
++
++    const auto checked = compile_checked("%{Pragma:Symbol}\nlocal k: Symbol = :typed; return k");
++    REQUIRE(raw_equal(VM().execute(checked), Value(SymbolName{"typed"})));
++    bool bad_type = false;
++    try { (void)compile_checked("%{Pragma:Symbol}\nlocal k: String = :typed"); }
++    catch (const Error&) { bad_type = true; }
++    REQUIRE(bad_type);
++
++    const auto lit = parse("%{Pragma:Symbol}\nreturn :hello");
++    REQUIRE(lit.symbol_pragma);
++    const auto out_ast = sexpr::serialize(lit, sexpr::Format::sexpr, false, true);
++    REQUIRE(out_ast.find("(symbol \"hello\"") != std::string::npos);
++    for (auto format : {sexpr::Format::sexpr, sexpr::Format::json, sexpr::Format::yaml, sexpr::Format::bson}) {
++        const auto text = sexpr::serialize(lit, format);
++        const auto emitted = sexpr::emit_source(text, format);
++        REQUIRE(emitted.ok);
++        REQUIRE(raw_equal(run(emitted.source), Value(SymbolName{"hello"})));
++    }
++
++    auto lowered = ir::lower(lit);
++    REQUIRE(ir::verify(lowered).ok());
++    auto text_ir = ir::parse_module(ir::format_module(lowered));
++    REQUIRE(text_ir.ok());
++    REQUIRE(ir::verify(text_ir.module).ok());
++    const auto encoded = ir::serialize(text_ir.module);
++    REQUIRE(encoded.at(4) == 3);
++    auto decoded = ir::deserialize(encoded);
++    REQUIRE(decoded.ok());
++    REQUIRE(raw_equal(VM().execute(compile_module(decoded.module)), Value(SymbolName{"hello"})));
++    decoded.module.constants.front().string = "not valid";
++    REQUIRE(!ir::verify(decoded.module).ok());
++    const auto plain = ir::serialize(ir::lower(parse("return 1")));
++    REQUIRE(plain.at(4) < 3);
++}
