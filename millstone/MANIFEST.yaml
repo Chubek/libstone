@@ -7,10 +7,73 @@ inspiration:
 - ctl (user-supplied)
 - klib (user-supplied)
 license: MIT
-module_count: 2335
-implemented_module_count: 1591
+module_count: 2342
+implemented_module_count: 1598
 bounded_module_count: 744
 modules:
+- name: usb-serial
+  header: kernels/mulib-usb-serial.h
+  manual: manual/mulib-usb-serial.md
+  macro: MULIB_IMPL_USB_SERIAL
+  purpose: Native Win32 COM and POSIX termios USB serial port transport.
+  dependencies: [usb]
+  status: implemented
+  example: examples/modules/usb-serial.c
+  test: tests/test_usb_serial.c
+- name: usb-hid
+  header: kernels/mulib-usb-hid.h
+  manual: manual/mulib-usb-hid.md
+  macro: MULIB_IMPL_USB_HID
+  purpose: HID report layouts bitfield access and class control requests.
+  dependencies: [usb]
+  status: implemented
+  example: examples/modules/usb-hid.c
+  test: tests/test_usb_hid.c
+- name: usb-cdc
+  header: kernels/mulib-usb-cdc.h
+  manual: manual/mulib-usb-cdc.md
+  macro: MULIB_IMPL_USB_CDC
+  purpose: CDC ACM line coding control requests and serial state notifications.
+  dependencies: [usb]
+  status: implemented
+  example: examples/modules/usb-cdc.c
+  test: tests/test_usb_cdc.c
+- name: usb-msd
+  header: kernels/mulib-usb-msd.h
+  manual: manual/mulib-usb-msd.md
+  macro: MULIB_IMPL_USB_MSD
+  purpose: Mass storage BOT packet codecs transaction recovery and SCSI read helpers.
+  dependencies: [usb]
+  status: implemented
+  example: examples/modules/usb-msd.c
+  test: tests/test_usb_msd.c
+- name: usb
+  header: kernels/mulib-usb.h
+  manual: manual/mulib-usb.md
+  macro: MULIB_IMPL_USB
+  purpose: Portable USB setup packets descriptor validation and synchronous transport ABI.
+  dependencies: []
+  status: implemented
+  example: examples/modules/usb.c
+  test: tests/test_usb.c
+- name: usb-host
+  header: kernels/mulib-usb-host.h
+  manual: manual/mulib-usb-host.md
+  macro: MULIB_IMPL_USB_HOST
+  purpose: Native Linux usbfs and Win32 WinUSB host transfers.
+  dependencies: [usb]
+  status: implemented
+  example: examples/modules/usb-host.c
+  test: tests/test_usb_host.c
+- name: usb-discovery
+  header: kernels/mulib-usb-discovery.h
+  manual: manual/mulib-usb-discovery.md
+  macro: MULIB_IMPL_USB_DISCOVERY
+  purpose: Linux usbfs and Windows SetupAPI device path enumeration.
+  dependencies: [usb]
+  status: implemented
+  example: examples/modules/usb-discovery.c
+  test: tests/test_usb_discovery.c
 - name: rfid
   header: kernels/mulib-rfid.h
   manual: manual/mulib-rfid.md
