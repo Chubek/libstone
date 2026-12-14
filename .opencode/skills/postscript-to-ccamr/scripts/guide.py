@@ -60,7 +60,7 @@ for slug in args.slugs or sorted(pages):
         for stem, (owner, operator) in targets.items():
             if owner != slug:
                 continue
-            dst = Path("quoistone/Postscript/Commands") / (stem + ".lua")
+            dst = Path("quoinstone/Postscript/Commands") / (stem + ".lua")
             state = "missing"
             if dst.is_file():
                 stamp = f"-- Guide: {path} sha256={digest}"

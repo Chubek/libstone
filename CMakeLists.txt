@@ -69,3 +69,8 @@ option(LIBSTONE_BUILD_TILLY "Build the Tilly frontend and runner" OFF)
 if(LIBSTONE_BUILD_TILLY)
   add_subdirectory(mortarstone/Tilly)
 endif()
+
+option(LIBSTONE_BUILD_POSTSCRIPT "Build the Quoinstone PostScript stack interpreter" OFF)
+if(LIBSTONE_BUILD_POSTSCRIPT)
+  add_subdirectory(quoinstone/Postscript)
+endif()

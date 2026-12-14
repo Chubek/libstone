@@ -6,7 +6,7 @@ description: Implement, refresh or audit PostScript operators in Chubek/libstone
 # PostScript operators for CCAMR
 
 Work at the libstone root. Write one executable module per operator under
-`quoistone/Postscript/Commands/`. Read applicable AGENTS.md files, the current
+`quoinstone/Postscript/Commands/`. Read applicable AGENTS.md files, the current
 loader and its tests, and `headstone/CCAMR/docs/meta.md`. Follow existing
 interfaces when present. Set S to the directory containing this SKILL.md.
 For the repository copy use the following setup.
