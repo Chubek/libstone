@@ -4,6 +4,7 @@
 #include <synthmx/runtime.hpp>
 
 #include <functional>
+#include <optional>
 #include <span>
 #include <variant>
 
@@ -11,6 +12,26 @@ namespace smx
 {
 enum class Type { bytes, count, names, flag };
 using Value = std::variant<Bytes, Count, Names, bool>;
+
+struct Span
+{
+    std::size_t line = 1;
+    std::size_t column = 1;
+    std::size_t length = 0;
+};
+
+struct Diagnostic : std::runtime_error
+{
+    const Span span;
+
+    Diagnostic(Span location, const std::string& message)
+        : std::runtime_error(message), span(location) {}
+};
+
+[[noreturn]] inline void error_at(Span span, std::string message)
+{
+    throw Diagnostic(span, message);
+}
 
 struct Operation
 {
@@ -27,15 +48,21 @@ struct Rule
 {
     std::string hole;
     Type type;
-    const Operation* op;
+    const Operation* op = nullptr;
     std::vector<std::string> operands;
-    std::size_t line;
+    std::optional<Value> literal;
+    Span hole_span;
+    Span type_span;
+    Span rhs_span;
+    std::vector<Span> operand_spans;
 };
 
 struct Scenario
 {
     Input input;
     Bytes stdout_bytes;
+    std::string name;
+    Span span;
 };
 
 struct Spec
@@ -49,6 +76,8 @@ struct Spec
     std::size_t work = 200000;
     std::vector<Rule> rules;
     std::vector<Scenario> cases;
+    Span root_span;
+    bool structured = false;
 };
 
 Spec parse(std::istream& source);

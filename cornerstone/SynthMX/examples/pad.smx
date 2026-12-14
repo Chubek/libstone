@@ -1,0 +1,18 @@
+version 2;
+program pad {
+    source stdin;
+    grammar {
+        output: Bytes = "" | stdin() | newline(output);
+    }
+    synthesize output;
+    depth 2;
+
+    fixture empty {
+        input: "";
+        stdout: "\n\n";
+    }
+    fixture payload {
+        input: "a\0b\n";
+        stdout: "a\0b\n\n\n";
+    }
+}

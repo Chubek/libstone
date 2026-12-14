@@ -1,6 +1,8 @@
 # Implementation and extension points
 
-- `src/parser.cpp` reads declarations and records rule line numbers.
+- `src/parser.cpp` tokenizes byte-oriented specifications, records source
+  spans, and parses legacy declarations and version 2 blocks into the same
+  model.
 - `src/synthesis.cpp` resolves holes, checks types and permitted input
   operations, interns structural identities, and lowers rules into
   `grammar::Grammar`. It validates each root candidate against every fixture.
@@ -11,9 +13,9 @@
   emitted C++ can be redirected from stdout.
 
 The search owns term identities for a single invocation. Each ID depends on
-the operation and ordered child IDs. Keep this identity structural when adding
-counterexamples. An identity based on current examples can become invalid
-when a new case distinguishes two terms.
+the operation and ordered child IDs, or the typed value of a literal. Keep
+this identity structural when adding counterexamples. An identity based on
+current examples can become invalid when a new case distinguishes two terms.
 
 The prototype buffers stdin and stdout in memory. Directory traversal reads
 a single directory and does not query metadata. Fixture validation covers

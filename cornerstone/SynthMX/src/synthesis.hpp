@@ -14,6 +14,7 @@ using Term = std::shared_ptr<const Expr>;
 struct Expr
 {
     const Operation* op;
+    std::optional<Value> literal;
     std::vector<Term> args;
     std::size_t id;
     std::size_t size;

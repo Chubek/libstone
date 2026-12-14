@@ -10,7 +10,7 @@ void emit(const smx::Spec& spec, const smx::Term& term)
     std::cout << "#include <synthmx/runtime.hpp>\n\n"
               << "int main(int argc, char** argv)\n{\n"
               << "    return smx::cli(smx::Source::" << source << ", argc, argv,\n"
-              << "        [](const smx::Input& in) { return "
+              << "        []([[maybe_unused]] const smx::Input& in) { return "
               << smx::expression(term, true) << "; });\n}\n";
     std::cout.flush();
     if (!std::cout)
@@ -56,6 +56,12 @@ int main(int argc, char** argv)
             std::cout << "found (finite examples), " << result.trace.candidates
                       << " constructions\n" << smx::expression(term, false) << '\n';
         return 0;
+    }
+    catch (const smx::Diagnostic& error)
+    {
+        std::cerr << argv[2] << ':' << error.span.line << ':' << error.span.column
+                  << ": " << error.what() << '\n';
+        return 1;
     }
     catch (const std::exception& error)
     {

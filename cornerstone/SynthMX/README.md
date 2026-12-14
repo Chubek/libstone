@@ -20,6 +20,11 @@ run `./synthmx run examples/ls.smx -a .`. The shipped CLI examples cover a
 newline counter, stdin copying, and a single directory listing with `-a`.
 The listing uses bytewise name order and one name per line.
 
+For the structured syntax, try `./synthmx synth examples/pad.smx`. Its named
+fixtures distinguish two applications of `newline` from one application and
+from constant output. `make test` checks both syntax versions through the
+compiler driver, including native output from emitted C++.
+
 See [the language reference](docs/Language.md) for grammar, operations and
 budget semantics. See [the implementation guide](docs/Implementation.md)
 and [AGENTS.md](AGENTS.md) for the continuation plan.

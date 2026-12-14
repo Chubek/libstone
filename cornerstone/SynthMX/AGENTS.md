@@ -8,10 +8,10 @@ Use the C++20 Makefile and the existing independent headers in
 
 ## Remaining stages
 
-1. **Frontend and diagnostics.** Add token spans, named fixtures, typed
-   literals and a structured syntax over the current AST. Preserve existing
-   files or introduce a versioned syntax. Cover duplicate declarations,
-   mismatched operand types, malformed strings and recursive grammars.
+1. **Frontend and diagnostics (complete).** Version 2 adds token spans,
+   named fixtures, typed literals and structured syntax over the current AST.
+   The unversioned syntax remains supported. Run `make test` for frontend
+   diagnostics and interpreted/native parity.
 2. **CLI interface and scenarios.** Replace the fixed input modes with declared
    arguments and options. Add in-memory filesystem fixtures and a result type
    with stdout, stderr and exit status. Add executable parity checks for
