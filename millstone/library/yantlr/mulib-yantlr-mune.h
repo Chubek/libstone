@@ -27,7 +27,8 @@ struct mulib_ly1 {
     mulib_mune_state_t *state;
     mulib_mune_result_t *roots;
     ly1_lua_ null, array;
-    size_t count;
+    size_t count, base_count;
+    void *native_context;
     mulib_yantlr_binding_t *bindings;
     ly1_entry_ *entries;
 };
@@ -122,6 +123,8 @@ done:
     return result;
 }
 
+#include "mulib-yantlr-ly1-native.h"
+
 static int ly1_invoke_(mulib_yantlr_run_t *r, ly1_val_ *const *a, size_t n,
                        ly1_val_ **out, void *user) {
     ly1_entry_ *e=user;
@@ -131,9 +134,11 @@ static int ly1_invoke_(mulib_yantlr_run_t *r, ly1_val_ *const *a, size_t n,
     mulib_mune_error_t err={0};
     ly1_lua_ args[256];
     size_t i;
+    int activated=0;
     *out=NULL;
     if (!c.roots || n>256) goto done;
     for (i=0;i<n;++i) if (!ly1_push_(&c,a[i],args+i,0)) goto done;
+    if (!(activated=ly1_native_activate_(e->owner,&c))) goto done;
     if (mulib_mune_call(s,e->fn,args,n,&result,&err)) {
         mulib_yantlr_fail(r,MULIB_YANTLR_PROVIDER,err.message?err.message:"ly1: Lua error");
         goto done;
@@ -141,6 +146,7 @@ static int ly1_invoke_(mulib_yantlr_run_t *r, ly1_val_ *const *a, size_t n,
     if (mulib_mune_result_count(result)==1)
         *out=ly1_read_(&c,mulib_mune_result_get(result,0),0);
 done:
+    if (activated) ly1_native_deactivate_(e->owner);
     mulib_mune_result_destroy(result);
     mulib_mune_result_destroy(c.roots);
     return *out!=NULL || mulib_yantlr_fail(r,MULIB_YANTLR_PROVIDER,"ly1: expected convertible arguments and one data result");
@@ -148,6 +154,7 @@ done:
 
 void mulib_ly1_destroy(mulib_ly1_t *l) {
     if (!l) return;
+    ly1_native_detach_(l);
     mulib_mune_result_destroy(l->roots);
     free(l->bindings); free(l->entries); free(l);
 }
@@ -166,7 +173,7 @@ mulib_ly1_t *mulib_ly1_create(mulib_mune_state_t *s,const mulib_yantlr_binding_t
     if (status<0 || count>=SIZE_MAX-n) return NULL;
     l=calloc(1,sizeof *l);
     if (!l) return NULL;
-    l->state=s; l->count=count;
+    l->state=s; l->count=count; l->base_count=count;
     l->roots=mulib_mune_result_create(s);
     l->bindings=calloc(count+n+1,sizeof *l->bindings);
     l->entries=calloc(n+1,sizeof *l->entries);
@@ -189,6 +196,7 @@ mulib_ly1_t *mulib_ly1_create(mulib_mune_state_t *s,const mulib_yantlr_binding_t
         l->entries[j]=(ly1_entry_){l,fn};
         l->bindings[l->count++]=(mulib_yantlr_binding_t){name,(size_t)arity.as.integer,ly1_invoke_,NULL,l->entries+j};
     }
+    if (!ly1_native_init_(l)) goto fail;
     return l;
 fail:
     mulib_ly1_destroy(l);

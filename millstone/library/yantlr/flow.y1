@@ -1,0 +1,19 @@
+intermediary "FlowFactorial";
+set Machine {
+  "name":"factorial", "arguments":1, "registers":6, "memory":1,
+  "input":[5], "fuel":1000,
+  "code":[
+    ["arg",0,0],["const",1,1],["const",2,1],
+    ["lt",3,2,0],["br",3,5,8],["call",13],
+    ["sub",0,0,2],["jmp",3],["const",4,0],
+    ["store",4,1],["load",5,4],["return",5],
+    ["return",0],["mul",1,1,0],["ret"]
+  ]
+};
+set Valid Services[Flow]::Validate!Machine;
+set Analysis Services[Flow]::Analyze!Machine;
+set Result Services[Flow]::Run!Machine;
+set Checked Services[Diag]::Assert (Result.value `eq` 120) "factorial result";
+set Code Services[Flow]::C11!Machine;
+set Output Services[IO]::Emit "factorial.c" Code;
+set Report Services[IO]::Emit "flow.json" (Services[JSON]::Stringify!Result);

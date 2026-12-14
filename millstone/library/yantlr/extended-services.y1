@@ -1,0 +1,5 @@
+intermediary "ExtendedLua";
+set Result Services[Demo]::Run!"40";
+set Checked Services[Diag]::Assert Result.matched "parse failed";
+set CheckedFold Services[Diag]::Assert (Result.folded `eq` 1) "constant fold failed";
+set Report Services[IO]::Emit "lua.json" (Services[JSON]::Stringify!Result);

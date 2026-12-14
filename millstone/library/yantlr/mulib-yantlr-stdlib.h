@@ -106,7 +106,11 @@ extern "C" {
   X(SERVICES_COMPILER_COMPILE, "Services[Compiler]::Compile", 1) \
   X(SERVICES_LEXER_GENERATE, "Services[Lexer]::Generate", 1) \
   X(SERVICES_PARSER_GENERATE, "Services[Parser]::Generate", 1) \
-  X(SERVICES_RUNTIME_GENERATE, "Services[Runtime]::Generate", 1)
+  X(SERVICES_RUNTIME_GENERATE, "Services[Runtime]::Generate", 1) \
+  X(FLOW_VALIDATE, "Services[Flow]::Validate", 1) \
+  X(FLOW_ANALYZE, "Services[Flow]::Analyze", 1) \
+  X(FLOW_RUN, "Services[Flow]::Run", 1) \
+  X(FLOW_C11, "Services[Flow]::C11", 1)
 typedef enum mulib_yantlr_stdlib_op_ {
 #define MULIB_YANTLR_STDLIB_ENUM_(id, name, arity) MULIB_Y1S_##id##_,
   MULIB_YANTLR_STDLIB_EXPORTS_(MULIB_YANTLR_STDLIB_ENUM_)
@@ -250,6 +254,7 @@ static int mulib_yantlr_stdlib_check_json_(mulib_yantlr_run_t *r, const mulib_js
   return 1;
 }
 #include "mulib-yantlr-compiler.h"
+#include "mulib-yantlr-flow.h"
 static void mulib_yantlr_stdlib_grammar_destroy_(void *p) { mulib_peg_destroy((mulib_peg_t *)p); }
 static int mulib_yantlr_stdlib_call_(mulib_yantlr_run_t *r,
     const mulib_yantlr_value_t *const *a, size_t argc, const mulib_yantlr_value_t **out, void *user) {
@@ -264,6 +269,8 @@ static int mulib_yantlr_stdlib_call_(mulib_yantlr_run_t *r,
   mulib_strbuf_t buffer;
   (void)argc;
   *out = NULL;
+  if (op >= MULIB_Y1S_FLOW_VALIDATE_)
+    return y1f_dispatch(r, e->library->bindings[op].name, a[0], o, out);
   if (op >= MULIB_Y1S_GEN_LANGUAGE_PROFILE_)
     return y1c_dispatch_(r, e->library->bindings[op].name, a[0], o, out);
   if (op >= MULIB_Y1S_ADD_ && op <= MULIB_Y1S_MOD_) {

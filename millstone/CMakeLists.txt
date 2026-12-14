@@ -157,6 +157,11 @@ endif()
 
 if(MULIB_BUILD_TESTS)
   enable_testing()
+  if(MULIB_BUILD_TOOLS AND UNIX AND NOT CMAKE_CROSSCOMPILING)
+    add_test(NAME mulib_yantlr_extended_smoke COMMAND sh
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/yantlr-extended-smoke.sh"
+      "$<TARGET_FILE:mulib_ly1>" "${CMAKE_CURRENT_SOURCE_DIR}")
+  endif()
   if(MULIB_BUILD_HTTP3_INTEROP_TESTS)
     if(NOT UNIX OR CMAKE_CROSSCOMPILING)
       message(FATAL_ERROR "HTTP/3 interoperability requires a native POSIX build")

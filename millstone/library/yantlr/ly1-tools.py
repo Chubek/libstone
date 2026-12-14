@@ -1,0 +1,195 @@
+#!/usr/bin/env python3
+"""Explicit host-side Libstone tool adapters. No shell, no implicit tool search.
+Produces a trusted Lua service file containing a bounded snapshot of results.
+This is a staging interface, not in-process bindings or a tool sandbox.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import sys
+
+LIMIT = 512 * 1024
+SERVICES = {
+    "archml": "Libstone[ArchML]::Load",
+    "assembler": "Libstone[Assembler]::Assemble",
+    "llsynth": "Libstone[LLSynth]::Synthesize",
+    "dynamo": "Libstone[Dynamo]::Execute",
+    "dynamo-semantic": "Libstone[Dynamo]::Semantic",
+    "sandstone-compiler": "Libstone[Sandstone]::CompileSpec",
+}
+
+
+def require_str(task, key):
+    value = task.get(key)
+    if not isinstance(value, str) or not value or "\0" in value:
+        raise ValueError(f"expected nonempty string: {key}")
+    return value
+
+
+def path_of(task, key, base):
+    return str((base / require_str(task, key)).resolve(strict=True))
+
+
+def read_bounded(path):
+    with open(path, "rb") as stream:
+        result = stream.read(LIMIT + 1)
+    if len(result) > LIMIT:
+        raise ValueError(f"result exceeds {LIMIT} bytes: {path.name}")
+    return result
+
+
+def run_tool(task, base, tmp, timeout):
+    kind = require_str(task, "kind")
+    if kind not in SERVICES:
+        raise ValueError(f"unknown tool kind: {kind}")
+    tool = path_of(task, "tool", base)
+    src = path_of(task, "input", base)
+    output = tmp / "result"
+    stdout = tmp / "stdout"
+    stderr = tmp / "stderr"
+    if kind == "archml":
+        argv = [tool, "--target", "json", "-o", str(output), src]
+        fmt = "json"
+    elif kind == "assembler":
+        fmt = task.get("format", "bin")
+        if not isinstance(fmt, str) or fmt not in {"bin", "elf", "coff", "macho", "obj"}:
+            raise ValueError("unsupported assembler format")
+        argv = [tool, "-f", fmt, "-o", str(output)]
+        if "profile" in task:
+            argv += ["--archml", path_of(task, "profile", base)]
+        elif "target" in task:
+            target = require_str(task, "target")
+            if target.startswith("-"):
+                raise ValueError("invalid target")
+            argv += ["--target", target]
+        else:
+            raise ValueError("assembler requires target or profile")
+        if "syntax" in task:
+            syntax = require_str(task, "syntax")
+            if syntax.startswith("-"):
+                raise ValueError("invalid syntax")
+            argv += ["--syntax", syntax]
+        argv += [src]
+        fmt = "json" if fmt == "obj" else "hex"
+    elif kind == "llsynth":
+        target = task.get("target", "c99")
+        mode = task.get("mode", "interpret")
+        if not isinstance(target, str) or not isinstance(mode, str) or target not in {"c99", "python3"} or mode not in {"interpret", "compile", "both"}:
+            raise ValueError("unsupported LLSynth target or mode")
+        argv = [tool, "--mode=" + mode, "-T", target, "-o", str(output), src]
+        fmt = "text"
+    elif kind in {"dynamo", "dynamo-semantic"}:
+        argv = [tool, "semantic" if kind == "dynamo-semantic" else "execute"]
+        if kind == "dynamo" and task.get("strict", False) is True:
+            argv += ["--strict"]
+        argv += [src]
+        output = stdout
+        fmt = "json"
+    else:
+        argv = [tool, "--compression", "none", "--validate", "-o", str(output), src]
+        fmt = "hex"
+    with stdout.open("wb") as out, stderr.open("wb") as err:
+        completed = subprocess.run(argv, cwd=base, stdout=out, stderr=err,
+                                   timeout=timeout, check=False)
+    if completed.returncode:
+        with stderr.open("rb") as err:
+            detail = err.read(8192).decode("utf-8", "replace")
+        raise ValueError(f"{kind} failed ({completed.returncode}): {detail}")
+    data = read_bounded(output)
+    if fmt == "json":
+        value = json.loads(data)
+    elif fmt == "hex":
+        value = {"encoding": "hex", "bytes": data.hex(), "length": len(data)}
+    else:
+        value = data.decode("utf-8", "strict")
+    return value
+
+
+def portable(value):
+    """Keep integers beyond Y1 binary64's safe range as decimal strings."""
+    if isinstance(value, int) and not isinstance(value, bool) and abs(value) > (1 << 53) - 1:
+        return str(value)
+    if isinstance(value, list):
+        return [portable(v) for v in value]
+    if isinstance(value, dict):
+        if any("\0" in k for k in value):
+            raise ValueError("JSON object key contains NUL")
+        return {k: portable(v) for k, v in value.items()}
+    return value
+
+
+def quote(text):
+    # Inputs to this function are ASCII JSON or provider names/keys. JSON
+    # quoting gives Lua-compatible escapes for ASCII, quotes and backslashes.
+    if not text.isascii():
+        raise ValueError("service keys must be ASCII")
+    return json.dumps(text, ensure_ascii=True)
+
+
+def make_lua(results):
+    lines = ["-- Generated by ly1-tools.py; do not edit."]
+    for kind, entries in sorted(results.items()):
+        lines += ["do", "local data = {}"]
+        for key, value in sorted(entries.items()):
+            serialized = json.dumps(portable(value), ensure_ascii=True, separators=(",", ":"), allow_nan=False)
+            lines.append(f"data[{quote(key)}] = {quote(serialized)}")
+        lines += [f"ly1.define({quote(SERVICES[kind])}, 1, function(key)",
+                  "  local text = data[key]", "  if text == nil then error('unknown tool result') end",
+                  "  return ly1.call('Services[JSON]::Parse', text)", "end)", "end"]
+    source = "\n".join(lines) + "\n"
+    if len(source.encode("utf-8")) > LIMIT:
+        raise ValueError("generated service script exceeds size limit")
+    return source
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("manifest", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--timeout", type=int, default=120)
+    opts = parser.parse_args(argv)
+    try:
+        if not 1 <= opts.timeout <= 3600:
+            raise ValueError("timeout must be 1..3600 seconds")
+        manifest = opts.manifest.resolve(strict=True)
+        tasks = json.loads(read_bounded(manifest))
+        if not isinstance(tasks, list) or not 1 <= len(tasks) <= 64:
+            raise ValueError("manifest must be an array of 1..64 tasks")
+        results = {}
+        for task in tasks:
+            if not isinstance(task, dict):
+                raise ValueError("task must be an object")
+            kind = require_str(task, "kind")
+            key = require_str(task, "key")
+            if not key.isascii() or not all(32 <= ord(ch) < 127 for ch in key):
+                raise ValueError("key must contain printable ASCII only")
+            entries = results.setdefault(kind, {})
+            if key in entries:
+                raise ValueError("duplicate tool result key")
+            with tempfile.TemporaryDirectory(prefix="ly1-tool-") as temp:
+                entries[key] = run_tool(task, manifest.parent, Path(temp), opts.timeout)
+        source = make_lua(results)
+        # Publish only a complete file and never replace an existing path.
+        tmp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", newline="\n",
+                    dir=opts.output.absolute().parent, prefix=".ly1-", delete=False) as stream:
+                tmp_path = Path(stream.name)
+                stream.write(source)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.link(tmp_path, opts.output)
+        finally:
+            if tmp_path is not None:
+                tmp_path.unlink()
+        return 0
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        print(f"ly1-tools: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
