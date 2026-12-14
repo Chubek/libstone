@@ -3,6 +3,7 @@
 #include <stdio.h>
 
 #include "../runtime/xtlmt_heap.h"
+#include "cfg_verify.h"
 
 static int fail(char *error, size_t size, size_t index, const char *message) {
     if (error && size) snprintf(error, size, "IL instruction %zu: %s", index,
@@ -67,5 +68,12 @@ int Xtl_ILVerify(const Xtl_ILUnit *unit, char *error, size_t errorSize) {
         message = "undefined result temp";
     }
     dt_free(defined);
-    return message ? fail(error, errorSize, i, message) : 0;
+    if (message) return fail(error, errorSize, i, message);
+    if (Xtl_ILHasBranches(unit)) {
+        size_t bad = 0;
+        int status = cfg_verify_uses(unit, &bad);
+        if (status != 1) return fail(error, errorSize, bad,
+            status == 0 ? "temporary definition does not dominate use" : "CFG verification allocation failure");
+    }
+    return 0;
 }

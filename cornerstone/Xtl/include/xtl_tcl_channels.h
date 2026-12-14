@@ -64,6 +64,7 @@ Tcl_Channel Tcl_CreateChannel(const Tcl_ChannelType *, const char *, void *, int
 Tcl_Channel Tcl_OpenFileChannel(Tcl_Interp *, const char *, const char *, int);
 Tcl_Channel Tcl_OpenCommandChannel(Tcl_Interp *, Tcl_Size, const char **, int);
 Tcl_Channel Tcl_MakeFileChannel(void *, int);
+Tcl_Channel Tcl_OpenTcpClient(Tcl_Interp *, int, const char *, const char *, int, int);
 int Tcl_CreatePipe(Tcl_Interp *, Tcl_Channel *, Tcl_Channel *, int);
 Tcl_Channel Tcl_GetStdChannel(int);
 void Tcl_SetStdChannel(Tcl_Channel, int);

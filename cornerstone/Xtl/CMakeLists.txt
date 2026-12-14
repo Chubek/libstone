@@ -96,6 +96,11 @@ add_library(xtl STATIC
     src/interop/tcl_zlib.c
 )
 add_library(Xtl::xtl ALIAS xtl)
+option(XTL_USE_MILLSTONE_GRAPH "Expose the checked Millstone graph package" ON)
+if(XTL_USE_MILLSTONE_GRAPH)
+    target_sources(xtl PRIVATE src/interop/millstone_graph.c)
+    target_compile_definitions(xtl PRIVATE XTL_HAS_MILLSTONE_GRAPH=1)
+endif()
 set_target_properties(xtl PROPERTIES POSITION_INDEPENDENT_CODE ON)
 if(WIN32)
     target_sources(xtl PRIVATE
@@ -204,6 +209,9 @@ target_link_libraries(ildump PRIVATE xtl)
 target_include_directories(ildump PRIVATE src)
 
 add_executable(tcl2c tools/tcl2c.c)
+add_executable(xtl-aot tools/xtl-aot.c)
+target_include_directories(xtl-aot PRIVATE src src/il)
+target_link_libraries(xtl-aot PRIVATE xtl)
 
 if(BUILD_TESTING)
     add_subdirectory(tests)
@@ -226,7 +234,7 @@ else()
 endif()
 configure_file(cmake/Xtl.pc.in xtl.pc @ONLY)
 
-install(TARGETS xtl xtlsh ildump tcl2c EXPORT XtlTargets
+install(TARGETS xtl xtlsh ildump tcl2c xtl-aot EXPORT XtlTargets
     ARCHIVE DESTINATION ${CMAKE_INSTALL_LIBDIR}
     RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR}
 )

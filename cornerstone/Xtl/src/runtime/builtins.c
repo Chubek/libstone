@@ -5,6 +5,37 @@
 #include <errno.h>
 #include <limits.h>
 
+/* The Tcl command concatenates list fragments, not their element vectors. */
+static int cmd_concat(void *cd, Xtl_Interp *ip, int objc, Xtl_Obj *const *objv) {
+    (void)cd;
+    Tcl_Obj *result = Tcl_ConcatObj(objc - 1, objv + 1);
+    if (!result) return Xtl_SetError(ip, "out of memory");
+    Tcl_SetObjResult(ip, result);
+    return XTL_OK;
+}
+
+static int cmd_time(void *cd, Xtl_Interp *ip, int objc, Xtl_Obj *const *objv) {
+    (void)cd;
+    Tcl_WideInt count = 1;
+    if (objc < 2 || objc > 3) return Xtl_WrongArgs(ip, "time script ?count?");
+    if (objc == 3 && Tcl_GetWideIntFromObj(ip, objv[2], &count) != TCL_OK)
+        return XTL_ERROR;
+    long long start = Tcl_GetMonotonicTime();
+    for (Tcl_WideInt i = 0; i < count; ++i) {
+        int rc = Xtl_EvalObjEx(ip, objv[1], 0);
+        if (rc != XTL_OK || ip->deleted) return rc;
+    }
+    double elapsed = count > 0 ? (double)(Tcl_GetMonotonicTime() - start) / (double)count : 0.0;
+    char number[64];
+    if (count <= 0) strcpy(number, "0");
+    else Xtl_FormatDouble(number, sizeof(number), elapsed);
+    Xtl_Obj *result = Xtl_ObjPrintf("%s microseconds per iteration", number);
+    if (!result) return Xtl_SetError(ip, "out of memory");
+    Xtl_SetObjResult(ip, result);
+    Xtl_DecrRefCount(result);
+    return XTL_OK;
+}
+
 static int SetVariableResult(Xtl_Interp *ip, const char *name, Xtl_Obj *value) {
     Xtl_Obj *stored = NULL;
     int status = Xtl_SetVarResult(ip, name, NULL, value, XTL_LEAVE_ERR_MSG, &stored);
@@ -258,6 +289,8 @@ void Xtl_RegisterBuiltins(Xtl_Interp *ip){
     Xtl_CreateObjCommand(ip,"puts",cmd_puts,NULL,NULL);
     Xtl_CreateObjCommand(ip,"expr",cmd_expr,NULL,NULL);
     Xtl_CreateObjCommand(ip,"eval",cmd_eval,NULL,NULL);
+    Xtl_CreateObjCommand(ip,"concat",cmd_concat,NULL,NULL);
+    Xtl_CreateObjCommand(ip,"time",cmd_time,NULL,NULL);
     Xtl_CreateObjCommand(ip,"subst",Xtl_SubstCmd,NULL,NULL);
     Xtl_CreateObjCommand(ip,"source",cmd_source,NULL,NULL);
     Xtl_CreateObjCommand(ip,"incr",cmd_incr,NULL,NULL);

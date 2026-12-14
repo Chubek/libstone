@@ -113,7 +113,11 @@ static void SyncByteArray(Xtl_Obj *obj) {
 }
 
 Xtl_Obj *Xtl_NewObjWithBytes(const char *b, int len) {
-    if (len < 0) len = b ? (int)strlen(b) : 0;
+    if (len < 0) {
+        size_t length = b ? strlen(b) : 0;
+        if (length > INT_MAX) return NULL;
+        len = (int)length;
+    }
     Xtl_Obj *o = (Xtl_Obj *)dt_calloc(1, sizeof(*o));
     if (!o) return NULL;
     o->refCount = 1;
@@ -132,14 +136,15 @@ Xtl_Obj *Xtl_ObjPrintf(const char *fmt, ...) {
     char stack[256];
     int n = vsnprintf(stack, sizeof(stack), fmt, ap);
     va_end(ap);
-    if (n >= 0 && (size_t)n < sizeof(stack)) return Xtl_NewObjWithBytes(stack, n);
-    size_t cap = (n >= 0) ? (size_t)n + 1 : 512;
+    if (n < 0) return NULL;
+    if ((size_t)n < sizeof(stack)) return Xtl_NewObjWithBytes(stack, n);
+    size_t cap = (size_t)n + 1;
     char *heap = (char *)dt_malloc(cap);
     if (!heap) return NULL;
     va_start(ap, fmt);
     n = vsnprintf(heap, cap, fmt, ap);
     va_end(ap);
-    if (n < 0) { dt_free(heap); return NULL; }
+    if (n < 0 || (size_t)n >= cap) { dt_free(heap); return NULL; }
     Xtl_Obj *o = Xtl_NewObjWithBytes(heap, n);
     dt_free(heap);
     return o;

@@ -106,6 +106,8 @@ int Xtl_ExecProcUnit(Xtl_Interp *ip, Xtl_ILUnit *unit,
         return Xtl_SetError(ip, "missing procedure command word");
     ProcDef *pd = Xtl_FindProc(ip, procName);
     if (!pd) return Xtl_SetError(ip, "no such proc \"%s\"", procName);
+    if (!unit->source || strcmp(unit->source, pd->body) != 0)
+        return Xtl_SetError(ip, "compiled unit does not match procedure body");
     CommandEntry *entry = NULL;
     Xtl_CommandLookup(ip, procName, &entry);
     pd->ns = entry->ns;

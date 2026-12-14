@@ -2,6 +2,11 @@
 #include "../frontend/syntax.h"
 #include <stdlib.h>
 #include <string.h>
+#include <limits.h>
+
+#ifdef XTL_HAS_MILLSTONE_GRAPH
+int Xtl_MillstoneGraphInit(Xtl_Interp *);
+#endif
 
 Xtl_Interp *Xtl_CreateInterp(void){
     Xtl_Interp *ip=(Xtl_Interp*)dt_calloc(1,sizeof(*ip));
@@ -16,6 +21,9 @@ Xtl_Interp *Xtl_CreateInterp(void){
     }
     Xtl_RegisterBuiltins(ip);
     Xtl_TclPackageInit(ip);
+#ifdef XTL_HAS_MILLSTONE_GRAPH
+    if (Xtl_MillstoneGraphInit(ip) != XTL_OK) { Xtl_DeleteInterp(ip); return NULL; }
+#endif
     return ip;
 }
 static void DeleteInterpStorage(void *data) {
@@ -60,7 +68,17 @@ int Xtl_EvalEx(Xtl_Interp *ip,const char *script,int len,int flags){
     (void)flags;
     if (!ip) return XTL_ERROR;
     if (!script) { script = ""; len = 0; }
-    return Xtl_EvalText(ip, script, len < 0 ? strlen(script) : (size_t)len, 1);
+    size_t size = len < 0 ? strlen(script) : (size_t)len;
+    if (size > INT_MAX) return Xtl_SetError(ip, "script exceeds Xtl's maximum size");
+    /* EvalBegin resets the result. Commands may also replace objects backing
+     * the input buffer. Snapshot before either can invalidate borrowed bytes. */
+    char *copy = dt_malloc(size + 1);
+    if (!copy) return Xtl_SetError(ip, "out of memory");
+    memcpy(copy, script, size);
+    copy[size] = '\0';
+    int status = Xtl_EvalText(ip, copy, size, 1);
+    dt_free(copy);
+    return status;
 }
 int Xtl_EvalObjEx(Xtl_Interp *ip, Xtl_Obj *obj, int flags) {
     if (!obj) return XTL_OK;

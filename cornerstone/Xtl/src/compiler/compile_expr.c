@@ -753,8 +753,32 @@ static int lowerable_binary(ExprOp op) {
     return op == EX_ADD || op == EX_SUB || op == EX_MUL;
 }
 
+/* A root literal must already have Tcl's canonical decimal spelling.  A
+ * variable or a noncanonical numeric token needs the normal expr conversion. */
+static int canonical_unsigned_literal(const ExprNode *node) {
+    if (!node || node->op != EX_LITERAL || !node->text.length) return 0;
+    const char *p = node->text.text;
+    if (p[0] == '0' && node->text.length != 1) return 0;
+    for (size_t i = 0; i < node->text.length; ++i)
+        if (p[i] < '0' || p[i] > '9') return 0;
+    return 1;
+}
+
+static int lowerable_unary(const ExprNode *node) {
+    return (node->op == EX_NEGATE || node->op == EX_POSITIVE) &&
+           canonical_unsigned_literal(node->left);
+}
+
 static int lower_arithmetic_node(Xtl_ILUnit *unit, const ExprNode *node, int line, int depth) {
     if (depth >= EXPR_DEPTH_LIMIT) return -1;
+    if (lowerable_unary(node)) {
+        int value = lower_arithmetic_node(unit, node->left, line, depth + 1);
+        if (value < 0) return -1;
+        if (node->op == EX_POSITIVE) return value;
+        int zero = Xtl_ILAllocTemp(unit), dst = Xtl_ILAllocTemp(unit);
+        if (zero < 0 || dst < 0 || !Xtl_ILEmitConst(unit, zero, "0", line)) return -1;
+        return Xtl_ILEmitArith(unit, XTL_IL_SUB, dst, zero, value, line) ? dst : -1;
+    }
     if (lowerable_binary(node->op)) {
         int lhs = lower_arithmetic_node(unit, node->left, line, depth + 1);
         if (lhs < 0) return -1;
@@ -785,7 +809,8 @@ int Xtl_LowerArithmetic(Xtl_ILUnit *unit, const char *text, size_t length, int l
     ExprNode *node = parse_expression(&parser, 0, 0);
     int result = -1;
     skip_space(&parser);
-    if (node && lowerable_binary(node->op) && parser.status == XTL_OK &&
+    if (node && (lowerable_binary(node->op) || lowerable_unary(node) ||
+                 canonical_unsigned_literal(node)) && parser.status == XTL_OK &&
         parser.cursor == parser.end)
         result = lower_arithmetic_node(unit, node, line, 0);
     free_expression(&parser);

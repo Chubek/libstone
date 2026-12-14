@@ -2,6 +2,8 @@ add_executable(test_basic test_basic.c)
 target_link_libraries(test_basic PRIVATE xtl)
 add_test(NAME basic COMMAND test_basic)
 
+add_subdirectory(phase3)
+
 add_test(NAME list_string_dict COMMAND xtlsh
     ${CMAKE_CURRENT_SOURCE_DIR}/commands/list_string_dict.tcl)
 add_test(NAME info_proc COMMAND xtlsh

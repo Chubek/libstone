@@ -16,6 +16,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <sys/socket.h>
+#include <netdb.h>
 #include <unistd.h>
 
 extern char **environ;
@@ -170,6 +172,23 @@ static const Tcl_ChannelType filetype = {
     .getHandleProc = file_handle, .close2Proc = file_close,
     .blockModeProc = file_block_mode, .wideSeekProc = file_seek, .truncateProc = file_truncate
 };
+
+static int socket_close(void *data, Tcl_Interp *ip, int flags) {
+    (void)ip;
+    int fd = (int)(intptr_t)data;
+    if (!flags) return close(fd) == 0 ? 0 : errno;
+    if (flags != TCL_CLOSE_READ && flags != TCL_CLOSE_WRITE) return EINVAL;
+    return shutdown(fd, flags == TCL_CLOSE_READ ? SHUT_RD : SHUT_WR) == 0 ? 0 : errno;
+}
+static const Tcl_ChannelType sockettype = {
+    .typeName = "tcp", .version = TCL_CHANNEL_VERSION_5,
+    .inputProc = file_read, .outputProc = file_write,
+    .getHandleProc = file_handle, .close2Proc = socket_close,
+    .blockModeProc = file_block_mode
+};
+static int fd_driver(const Tcl_ChannelType *type) {
+    return type == &filetype || type == &sockettype;
+}
 
 typedef struct {
     Tcl_Channel channel;
@@ -471,7 +490,7 @@ static void update_channel_watch(Tcl_Channel c) {
     }
     if (mask == c->watch_mask) return;
     c->watch_mask = mask;
-    if (c->type == &filetype) {
+    if (fd_driver(c->type)) {
         int fd = (int)(intptr_t)c->data;
         if (mask) Xtl_SetFileWatch(fd, c, mask, file_ready, c);
         else Xtl_ClearFileWatch(fd, c);
@@ -570,7 +589,7 @@ static void clear_channel_events(Tcl_Channel c) {
     }
     if (c->watch_mask) {
         c->watch_mask = 0;
-        if (c->type == &filetype) Xtl_ClearFileWatch((int)(intptr_t)c->data, c);
+        if (fd_driver(c->type)) Xtl_ClearFileWatch((int)(intptr_t)c->data, c);
         else if (c->type->watchProc) c->type->watchProc(c->data, 0);
     }
 }
@@ -650,7 +669,7 @@ static Tcl_Channel new_channel(const Tcl_ChannelType *type, const char *name, vo
     ch->encoding = Tcl_GetEncoding(NULL, NULL);
     ch->buffer_size = 4096;
     ch->in_translation = TR_AUTO;
-    if (type == &filetype) {
+    if (fd_driver(type)) {
         int fd = (int)(intptr_t)data;
         int flags = fcntl(fd, F_GETFL);
         ch->nonblocking = flags >= 0 && (flags & O_NONBLOCK);
@@ -670,6 +689,54 @@ Tcl_Channel Tcl_MakeFileChannel(void *handle, int mode) {
     char name[48];
     snprintf(name, sizeof(name), "file%d", (int)(intptr_t)handle);
     return Tcl_CreateChannel(&filetype, name, handle, mode);
+}
+
+/* Blocking TCP client, including IPv6 and optional local bind. A connecting
+ * asynchronous socket needs its own SO_ERROR state machine and is not exposed. */
+Tcl_Channel Tcl_OpenTcpClient(Tcl_Interp *ip, int port, const char *host,
+                             const char *myaddr, int myport, int async) {
+    if (async || !host || port < 0 || port > 65535 || myport < 0 || myport > 65535) {
+        errno = async ? ENOTSUP : EINVAL; error_result(ip, "socket"); return NULL;
+    }
+    char service[8], local[8];
+    snprintf(service, sizeof service, "%d", port);
+    snprintf(local, sizeof local, "%d", myport);
+    struct addrinfo hints = {0}, *remote = NULL;
+    hints.ai_family = AF_UNSPEC; hints.ai_socktype = SOCK_STREAM;
+    int lookup = getaddrinfo(host, service, &hints, &remote);
+    if (lookup) {
+        if (ip) Tcl_SetObjResult(ip, Tcl_NewStringObj(gai_strerror(lookup), -1));
+        return NULL;
+    }
+    int fd = -1, saved = ECONNREFUSED;
+    for (struct addrinfo *a = remote; a; a = a->ai_next) {
+        fd = socket(a->ai_family, a->ai_socktype, a->ai_protocol);
+        if (fd < 0) { saved = errno; continue; }
+        if (fcntl(fd, F_SETFD, FD_CLOEXEC) < 0) goto next;
+        if (myaddr || myport) {
+            struct addrinfo lh = {0}, *addresses = NULL;
+            lh.ai_family = a->ai_family; lh.ai_socktype = SOCK_STREAM; lh.ai_flags = AI_PASSIVE;
+            if (getaddrinfo(myaddr, local, &lh, &addresses)) { errno = EADDRNOTAVAIL; goto next; }
+            int bound = 0;
+            for (struct addrinfo *b = addresses; b; b = b->ai_next) {
+                if (bind(fd, b->ai_addr, b->ai_addrlen) == 0) { bound = 1; break; }
+            }
+            saved = errno; freeaddrinfo(addresses);
+            if (!bound) { errno = saved; goto next; }
+        }
+        if (connect(fd, a->ai_addr, a->ai_addrlen) == 0) break;
+next:
+        saved = errno; close(fd); fd = -1;
+    }
+    freeaddrinfo(remote);
+    if (fd < 0) { errno = saved; error_result(ip, "couldn't open socket"); return NULL; }
+    char name[48]; snprintf(name, sizeof name, "sock%d", fd);
+    Tcl_Channel ch = Tcl_CreateChannel(&sockettype, name, (void *)(intptr_t)fd, TCL_READABLE | TCL_WRITABLE);
+    if (!ch) { close(fd); errno = ENOMEM; error_result(ip, "socket"); return NULL; }
+    if (Tcl_SetChannelOption(ip, ch, "-translation", "auto crlf") != TCL_OK) {
+        Tcl_Close(NULL, ch); return NULL;
+    }
+    return ch;
 }
 int Tcl_CreatePipe(Tcl_Interp *ip, Tcl_Channel *input, Tcl_Channel *output, int flags) {
     (void)flags;
@@ -2414,7 +2481,7 @@ static void copy_event(void *data) {
             wait = copy->input;
             mask = TCL_READABLE;
         }
-        if (wait && (wait->type == &filetype || wait->type->watchProc)) {
+        if (wait && (fd_driver(wait->type) || wait->type->watchProc)) {
             copy->waiting_channel = wait;
             Tcl_CreateChannelHandler(wait, mask, copy_ready, copy);
         } else {

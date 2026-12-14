@@ -1,6 +1,8 @@
 #include "internal.h"
 #include <dyncall.h>
 #include <stdint.h>
+#include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -77,11 +79,14 @@ static int ffiUnloadCmd(void *cd, Xtl_Interp *ip, int objc, Xtl_Obj *const objv[
 }
 
 static int parsePointer(const char *s, void **out) {
-    if (!s || strncmp(s, "0x", 2) != 0) return 0;
+    if (!s || strncmp(s, "0x", 2) != 0 || !s[2]) return 0;
+    for (const char *p = s + 2; *p; ++p)
+        if (!strchr("0123456789abcdefABCDEF", *p)) return 0;
     char *end = NULL;
-    uintptr_t v = (uintptr_t)strtoull(s + 2, &end, 16);
-    if (!end || *end != '\0') return 0;
-    *out = (void *)v;
+    errno = 0;
+    unsigned long long v = strtoull(s + 2, &end, 16);
+    if (errno == ERANGE || !end || *end != '\0' || v > UINTPTR_MAX) return 0;
+    *out = (void *)(uintptr_t)v;
     return 1;
 }
 
@@ -100,17 +105,18 @@ static int ffiSymbolCmd(void *cd, Xtl_Interp *ip, int objc, Xtl_Obj *const objv[
 }
 
 static int pushArg(Xtl_Interp *ip, DCCallVM *vm, char type, Xtl_Obj *obj) {
-    long i = 0;
+    int i = 0;
+    Tcl_WideInt wide = 0;
     double d = 0.0;
     void *p = NULL;
     switch (type) {
     case 'i':
-        if (Xtl_GetIntFromObj(ip, obj, &i) != XTL_OK) return XTL_ERROR;
-        dcArgInt(vm, (int)i);
+        if (Tcl_GetIntFromObj(ip, obj, &i) != XTL_OK) return XTL_ERROR;
+        dcArgInt(vm, i);
         return XTL_OK;
     case 'l':
-        if (Xtl_GetIntFromObj(ip, obj, &i) != XTL_OK) return XTL_ERROR;
-        dcArgLongLong(vm, (DClonglong)i);
+        if (Tcl_GetWideIntFromObj(ip, obj, &wide) != XTL_OK) return XTL_ERROR;
+        dcArgLongLong(vm, (DClonglong)wide);
         return XTL_OK;
     case 'd':
         if (Xtl_GetDoubleFromObj(ip, obj, &d) != XTL_OK) return XTL_ERROR;
@@ -134,11 +140,16 @@ static int ffiCallCmd(void *cd, Xtl_Interp *ip, int objc, Xtl_Obj *const objv[])
     const char *sig = objv[1]->bytes;
     const char *colon = strchr(sig, ':');
     char ret = sig[0];
+    if (!ret || !strchr("vildsp", ret) || (colon && colon != sig + 1))
+        return Xtl_SetError(ip, "invalid FFI signature");
     const char *args = colon ? colon + 1 : sig + 1;
-    int argc = (int)strlen(args);
+    size_t nargs = strlen(args);
+    /* The dyncall VM below has a fixed 4096-byte argument buffer. */
+    if (nargs > 128) return Xtl_SetError(ip, "too many FFI arguments");
+    int argc = (int)nargs;
     if (objc != argc + 3) return Xtl_SetError(ip, "wrong # args for FFI signature \"%s\"", sig);
     void *fn = NULL;
-    if (!parsePointer(objv[2]->bytes, &fn)) return Xtl_SetError(ip, "expected pointer token, got \"%s\"", objv[2]->bytes);
+    if (!parsePointer(objv[2]->bytes, &fn) || !fn) return Xtl_SetError(ip, "expected non-null pointer token");
 
     DCCallVM *vm = dcNewCallVM(4096);
     if (!vm) return Xtl_SetError(ip, "could not create dyncall VM");
@@ -161,7 +172,9 @@ static int ffiCallCmd(void *cd, Xtl_Interp *ip, int objc, Xtl_Obj *const objv[])
         { Xtl_Obj *o = Xtl_NewIntObj((long)dcCallInt(vm, fn)); Xtl_SetObjResult(ip, o); Xtl_DecrRefCount(o); }
         break;
     case 'l':
-        { Xtl_Obj *o = Xtl_NewIntObj((long)dcCallLongLong(vm, fn)); Xtl_SetObjResult(ip, o); Xtl_DecrRefCount(o); }
+        { Tcl_Obj *o = Tcl_NewWideIntObj((Tcl_WideInt)dcCallLongLong(vm, fn));
+          if (!o) { dcFree(vm); return Xtl_SetError(ip, "out of memory"); }
+          Tcl_SetObjResult(ip, o); }
         break;
     case 'd':
         { Xtl_Obj *o = Xtl_NewDoubleObj(dcCallDouble(vm, fn)); Xtl_SetObjResult(ip, o); Xtl_DecrRefCount(o); }

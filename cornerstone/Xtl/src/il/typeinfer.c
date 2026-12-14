@@ -8,6 +8,12 @@ int Xtl_ILInferInteger(const Xtl_ILInsn *insn, long *value) {
     char *end;
     long number;
     if (insn->op != XTL_IL_CONST || !insn->text) return 0;
+    /* Tcl treats leading zeroes, radix prefixes and other numeric spellings
+     * differently from decimal strtol. Leave these to the authoritative VM. */
+    const char *p = insn->text;
+    if (*p == '-') ++p;
+    if (!*p || (*p == '0' && p[1])) return 0;
+    for (; *p; ++p) if (*p < '0' || *p > '9') return 0;
     errno = 0;
     number = strtol(insn->text, &end, 10);
     if (end == insn->text || *end != '\0' || errno == ERANGE) return 0;

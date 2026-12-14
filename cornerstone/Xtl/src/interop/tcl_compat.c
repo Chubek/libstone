@@ -146,10 +146,7 @@ int Tcl_EvalEx(Tcl_Interp *interp, const char *script, Tcl_Size numBytes, int fl
     size_t size = numBytes < 0 ? strlen(script) : (size_t)numBytes;
     if (size > INT_MAX) return Xtl_SetError(interp, "script exceeds Xtl's maximum size");
     struct EvalScope scope = EnterEval(interp, flags);
-    Tcl_Obj *previous = interp->result;
-    Xtl_IncrRefCount(previous);
-    int code = Xtl_EvalText(interp, script, size, 1);
-    Xtl_DecrRefCount(previous);
+    int code = Xtl_EvalEx(interp, script, (int)size, flags);
     return LeaveEval(interp, scope, code, flags);
 }
 
@@ -167,6 +164,8 @@ int Tcl_EvalObjv(Tcl_Interp *interp, Tcl_Size objc, Tcl_Obj *const *objv, int fl
     if (!interp) return TCL_ERROR;
     if (objc < 0 || objc > INT_MAX || (objc > 0 && !objv))
         return Xtl_SetError(interp, "invalid command argument count");
+    for (Tcl_Size i = 0; i < objc; ++i)
+        if (!objv[i]) return Xtl_SetError(interp, "NULL command argument");
     struct EvalScope scope = EnterEval(interp, flags);
     Tcl_Obj *previous = interp->result;
     Xtl_IncrRefCount(previous);
@@ -699,7 +698,9 @@ int Tcl_GetCommandInfo(Tcl_Interp *interp, const char *cmdName,
 }
 
 int Tcl_SetCommandInfo(Tcl_Interp *interp, const char *cmdName, const Tcl_CmdInfo *infoPtr) {
-    return Tcl_SetCommandInfoFromToken(Tcl_FindCommand(interp, cmdName, NULL, 0), infoPtr);
+    int changed = Tcl_SetCommandInfoFromToken(Tcl_FindCommand(interp, cmdName, NULL, 0), infoPtr);
+    if (changed) ++interp->guardEpoch;
+    return changed;
 }
 
 /* ---------- expressions ---------- */

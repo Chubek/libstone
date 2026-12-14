@@ -33,6 +33,35 @@ static int check_direction(Xtl_Interp *ip, Tcl_Channel ch, int direction)
                         direction == TCL_WRITABLE ? "writing" : "reading");
 }
 
+static int socket_cmd(void *data, Xtl_Interp *ip, int objc, Xtl_Obj *const *objv)
+{
+    (void)data;
+    const char *local = NULL; int localport = 0, port = 0, i = 1;
+    while (i < objc - 2 && Xtl_GetString(objv[i])[0] == '-') {
+        const char *flag = Xtl_GetString(objv[i++]);
+        if (!strcmp(flag, "--")) break;
+        if (!strcmp(flag, "-async") || !strcmp(flag, "-server"))
+            return Xtl_SetError(ip, "socket option %s is not implemented", flag);
+        if (i >= objc - 2) return Xtl_WrongArgs(ip, "socket ?-myaddr addr? ?-myport port? host port");
+        if (!strcmp(flag, "-myaddr")) {
+            int n; local = Xtl_GetStringFromObj(objv[i++], &n);
+            if (memchr(local, 0, (size_t)n)) return Xtl_SetError(ip, "address contains NUL");
+        } else if (!strcmp(flag, "-myport")) {
+            if (Tcl_GetIntFromObj(ip, objv[i++], &localport) != TCL_OK) return XTL_ERROR;
+        } else return Xtl_SetError(ip, "unknown socket option %s", flag);
+    }
+    if (objc - i != 2) return Xtl_WrongArgs(ip, "socket ?-myaddr addr? ?-myport port? host port");
+    int n; const char *host = Xtl_GetStringFromObj(objv[i], &n);
+    if (memchr(host, 0, (size_t)n)) return Xtl_SetError(ip, "host contains NUL");
+    if (Tcl_GetIntFromObj(ip, objv[i+1], &port) != TCL_OK) return XTL_ERROR;
+    Tcl_Channel ch = Tcl_OpenTcpClient(ip, port, host, local, localport, 0);
+    if (!ch) return XTL_ERROR;
+    Tcl_RegisterChannel(ip, ch);
+    if (!Tcl_IsChannelRegistered(ip, ch)) { Tcl_Close(NULL, ch); return Xtl_SetError(ip, "could not register channel"); }
+    Tcl_SetObjResult(ip, Tcl_NewStringObj(Tcl_GetChannelName(ch), -1));
+    return XTL_OK;
+}
+
 static int open_cmd(void *data, Xtl_Interp *ip, int objc, Xtl_Obj *const *objv)
 {
     (void)data;
@@ -333,6 +362,7 @@ int Xtl_ChannelsCmdInit(Xtl_Interp *ip)
         {"fileevent", OP_EVENT}
     };
     if (Xtl_CreateObjCommand(ip, "open", open_cmd, NULL, NULL) != XTL_OK ||
+        Xtl_CreateObjCommand(ip, "socket", socket_cmd, NULL, NULL) != XTL_OK ||
         Xtl_CreateObjCommand(ip, "pid", pid_cmd, NULL, NULL) != XTL_OK ||
         Xtl_CreateObjCommand(ip, "chan", chan_cmd, NULL, NULL) != XTL_OK) return XTL_ERROR;
     for (size_t i = 0; i < sizeof(commands)/sizeof(commands[0]); ++i) {
