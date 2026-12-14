@@ -3,8 +3,9 @@
 An **opt-in provider registry** for [`mulib-yantlr.h`](../../kernels/mulib-yantlr.h).
 It uses only public MuLIB APIs, adds no third-party dependencies, and leaves the
 core's explicit linking, immutable values and transactional artifact rules intact.
-It does not implement the proposed compiler services in `Lua.y1` or `YBASIC.y1`.
-Those specifications still fail with unresolved services, not dummy successes.
+See [compiler providers and Lua services](COMPILER.md) for executable code
+generation and Mune integration. Lua.y1 and YBASIC.y1 describe larger languages
+using explicit specificationOnly records.
 
 ## Integration
 
@@ -159,8 +160,7 @@ operation budget, not a global work quota; use the core's limits as well.
 Emit only stages UTF-8 string bytes, using the core's canonical path validation,
 duplicate detection and aggregate artifact budget. The caller publishes artifacts
 after successful evaluation. There is no filesystem read service, ambient import
-search, process execution, network access, diagnostic sink, compiler toolchain,
-or registration of unimplemented `Gen[Language]`/semantic/IR services.
+search, process execution, network access, diagnostic sink or implicit toolchain execution.
 
 Tests: `tests/test_yantlr_stdlib.c` covers real registry evaluation, the shipped
 `.y1` example, currying/closures, binary-safe text, parsing, failures and limits;

@@ -1,17 +1,10 @@
-// YBASIC language-generator design, revision 1.
-// Uses the YANTLR intermediary/set/application/qualified-service surface.
-// STANDARD LIBRARY STATUS: Services[Diag] and Services[IO] are attested in the
-// owner's sample. The other service paths below are proposed interface bindings,
-// pending the actual YANTLR standard-library API. They are not verified exports.
-// Constructor records follow the proposed profile used by Lua.y1.
-// Rule strings are declarative input to the named service, never shell commands.
-// This is a generator specification. No YANTLR evaluator or YBASIC runtime was
-// supplied; structural validation does not establish that this file can execute.
+// Descriptive profile. Providers index these records without executing prose.
 intermediary "YBASIC";
 
 set DiagnosticsFilter \l -> l.code `geq` Services[Diag]::Levels::Warning!Numeric;
 
 set StandardLibrary Services[Language]::Dependencies!{
+  "specificationOnly": true,
   "status": "Proposed adapter contract; resolve against the actual YANTLR standard library before generation.",
   "services": {
     "Services[Diag]": "Diagnostic severity, source spans, related locations, text and SARIF sinks. Known namespace; detailed sink API unresolved.",
@@ -35,6 +28,7 @@ set StandardLibrary Services[Language]::Dependencies!{
 };
 
 set Language Services[Language]::Define!{
+  "specificationOnly": true,
   "name": "YBASIC",
   "version": "1.0-design",
   "extension": ".yb",
@@ -58,6 +52,7 @@ set Language Services[Language]::Define!{
 };
 
 set Tokens Services[Lex]::Define!{
+  "specificationOnly": true,
   "input": "UTF-8 source. ASCII syntax and identifiers; non-ASCII is accepted within strings and comments only.",
   "span": "Stable source ID plus zero-based half-open UTF-8 byte range; diagnostics derive line/column from the original source.",
   "normalize": "Recognize CRLF and LF as one NEWLINE; normalize identifiers to ASCII uppercase. Preserve literal bytes.",
@@ -123,6 +118,7 @@ set Tokens Services[Lex]::Define!{
 };
 
 set Syntax Services[Parse]::Define!{
+  "specificationOnly": true,
   "tokens": "Tokens",
   "entry": "unit",
   "formalism": "Predictive recursive descent. Expression levels use the explicit precedence rules below.",
@@ -173,6 +169,7 @@ set Syntax Services[Parse]::Define!{
 };
 
 set Tree Services[AST]::Schema!{
+  "specificationOnly": true,
   "common": [
     "NodeID",
     "Span"
@@ -194,6 +191,7 @@ set Tree Services[AST]::Schema!{
 };
 
 set Names Services[Semantic]::Resolve!{
+  "specificationOnly": true,
   "tree": "Tree",
   "builtins": "Runtime",
   "modules": "Modules",
@@ -220,6 +218,7 @@ set Names Services[Semantic]::Resolve!{
 };
 
 set Types Services[Semantic]::Types!{
+  "specificationOnly": true,
   "types": [
     "INTEGER:i64",
     "REAL:f64",
@@ -247,6 +246,7 @@ set Types Services[Semantic]::Types!{
 };
 
 set Flow Services[Semantic]::Flow!{
+  "specificationOnly": true,
   "scope": "procedure CFG after structured lowering",
   "algorithm": "Reachability worklist with explicit loop and return edges",
   "return": "Every reachable FUNCTION exit must execute RETURN with a value. SUB and PROGRAM fallthrough return normally. Warn on unreachable statements.",
@@ -258,6 +258,7 @@ set Flow Services[Semantic]::Flow!{
 };
 
 set Machine Services[IR]::Machine!{
+  "specificationOnly": true,
   "name": "YBAM",
   "form": "Typed basic-block CFG with SSA temporaries, explicit local slots before promotion, memory/effect block parameters and source spans.",
   "values": [
@@ -304,6 +305,7 @@ set Machine Services[IR]::Machine!{
 };
 
 set Lower Services[IR]::Lowering!{
+  "specificationOnly": true,
   "input": "typed Tree",
   "output": "Machine",
   "rules": [
@@ -322,6 +324,7 @@ set Lower Services[IR]::Lowering!{
 };
 
 set Ownership Services[Analysis]::Ownership!{
+  "specificationOnly": true,
   "input": "Machine",
   "domain": "Each str SSA value is borrowed, immortal or owned; each array is one local owner.",
   "rules": [
@@ -337,6 +340,7 @@ set Ownership Services[Analysis]::Ownership!{
 };
 
 set Analyses Services[Analysis]::Bundle!{
+  "specificationOnly": true,
   "key": "artifact identity + revision + target semantics + analysis version",
   "items": [
     {
@@ -391,6 +395,7 @@ set Analyses Services[Analysis]::Bundle!{
 };
 
 set Optimize Services[Rewrite]::Pipeline!{
+  "specificationOnly": true,
   "on": "Machine",
   "analyses": "Analyses",
   "verification": "Machine verifier after each mutating pass",
@@ -429,6 +434,7 @@ set Optimize Services[Rewrite]::Pipeline!{
 };
 
 set Runtime Services[Language]::RuntimeLibrary!{
+  "specificationOnly": true,
   "abi": "yb_runtime.h / libyb_rt.a, ABI version 1",
   "representation": {
     "INTEGER": "int64_t",
@@ -487,6 +493,7 @@ set Runtime Services[Language]::RuntimeLibrary!{
 };
 
 set Modules Services[Module]::Define!{
+  "specificationOnly": true,
   "syntax": "IMPORT \"math/geometry.yb\" AS Geo; calls use Geo.Area(...)",
   "resolution": "Resolve relative to importing file then explicit source roots. Normalize canonical path; read each source once per build snapshot. Declared MODULE name is metadata, alias is local.",
   "exports": "Only EXPORT FUNCTION and EXPORT SUB appear in generated interface. Constants are unit-private. Imported signatures include scalar types, ownership ABI and runtime version.",
@@ -497,6 +504,7 @@ set Modules Services[Module]::Define!{
 };
 
 set CInterop Services[FFI]::C!{
+  "specificationOnly": true,
   "declarations": "CIMPORT \"header.h\" enables a header. CFUNCTION/CSUB FROM header AS symbol must name an enabled header and match its parsed declaration.",
   "importer": "Use YANTLR standard-library C declaration importer with target sysroot and preprocessor configuration. Import declarations and types only; C headers never become raw grammar fragments.",
   "types": {
@@ -519,6 +527,7 @@ set CInterop Services[FFI]::C!{
 };
 
 set CBackend Services[Native]::C11!{
+  "specificationOnly": true,
   "input": "verified optimized Machine with Ownership inserted",
   "output": "C11 translation unit and source-map table",
   "strategy": "Emit a function per YBASIC procedure, one C label per CFG block and typed C temporary per SSA definition. Gotos implement edges. This target compiles to native machine code through NativeToolchain.",
@@ -583,6 +592,7 @@ set CBackend Services[Native]::C11!{
 };
 
 set NativeToolchain Services[Native]::Toolchain!{
+  "specificationOnly": true,
   "provider": "configured GCC C11 toolchain for initial target",
   "reference": "https://gcc.gnu.org/onlinedocs/gcc/Optimize-Options.html",
   "invocation": "Process execution uses an executable path plus an argv vector. Source paths, sysroot and options are separate arguments.",
@@ -646,6 +656,7 @@ set NativeToolchain Services[Native]::Toolchain!{
 };
 
 set Build Services[Build]::Pipeline!{
+  "specificationOnly": true,
   "stages": [
     [
       "ResolveServices",
@@ -749,6 +760,7 @@ set Build Services[Build]::Pipeline!{
 };
 
 set Examples Services[Test]::Suite!{
+  "specificationOnly": true,
   "status": "Expected behaviors specified here; execution requires the unresolved YANTLR services and runtime provider.",
   "program": "PROGRAM Demo\nFUNCTION Sum(n AS INTEGER) AS INTEGER\n  DIM total AS INTEGER = 0\n  DIM i AS INTEGER\n  FOR i = 1 TO n\n    total = total + i\n  NEXT i\n  RETURN total\nEND FUNCTION\nDIM values[3] AS INTEGER\nvalues[0] = Sum(10)\nDIM greeting AS STRING = \"Hello \" + \"YBASIC\"\nPRINT greeting, values[0]\nIF values[0] = 55 AND LEN(greeting) > 0 THEN\n  PRINT TRUE\nELSE\n  PRINT FALSE\nEND IF\nEND PROGRAM\n",
   "program_stdout": "Hello YBASIC 55\nTRUE\n",

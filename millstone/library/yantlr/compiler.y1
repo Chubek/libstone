@@ -1,0 +1,20 @@
+intermediary "Sum";
+set Input "x+40+2";
+set Syntax "sum <- term ('+' term)*; term <- input / number; input <- 'x'; number <- [0-9]+;";
+set Grammar Services[Parse]::PEG!Syntax;
+set Tree Services[Parse]::Run Grammar Input;
+set Spec Services[Sum]::Lower Input Tree;
+set Image Services[Compiler]::Compile!Spec;
+set Parser Services[Parser]::Generate!{"name":"sum","grammar":Syntax};
+set Lexer Services[Lexer]::Generate!{"name":"sum","grammar":"token <- [0-9]+ / 'x' / '+';"};
+set AST Services[AST]::Schema!{"name":"sum","nodes":[
+  ["Input","U32",[]],["Number","U32",[]],["Add","U32",["U32","U32"]]
+]};
+set EmitLexer Services[IO]::Emit "sum_lexer.c" Lexer;
+set EmitParser Services[IO]::Emit "sum_parser.c" Parser;
+set EmitAST Services[IO]::Emit "sum_ast.h" AST;
+set EmitC Services[IO]::Emit "sum.c" Image.c11;
+set EmitVM Services[IO]::Emit "sum_vm.c" Image.vm;
+set EmitABI Services[IO]::Emit "sum.h" Image.header;
+set EmitAsm Services[IO]::Emit "sum.s" Image.amd64;
+set EmitRuntime Services[IO]::Emit "sum_runtime.c" Image.runtime;

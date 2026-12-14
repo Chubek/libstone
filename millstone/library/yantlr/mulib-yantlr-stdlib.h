@@ -1,6 +1,6 @@
 /**
  * @file mulib-yantlr-stdlib.h
- * @brief Opt-in YANTLR value, diagnostic, artifact and PEG services (version 1).
+ * @brief Opt-in YANTLR value, diagnostic, artifact, compiler and PEG services (version 1).
  * Define MULIB_IMPL_YANTLR_STDLIB once. Implement YANTLR and its dependencies
  * explicitly; this header never installs services in the core implicitly.
  */
@@ -65,7 +65,48 @@ extern "C" {
   X(ASSERT, "Services[Diag]::Assert", 2) X(FAIL, "Services[Diag]::Fail", 1) \
   X(EMIT, "Services[IO]::Emit", 2) \
   X(PEG, "Services[Parse]::PEG", 1) X(EBNF, "Services[Parse]::EBNF", 1) \
-  X(RUN, "Services[Parse]::Run", 2)
+  X(RUN, "Services[Parse]::Run", 2) \
+  X(GEN_LANGUAGE_PROFILE, "Gen[Language]::Profile", 1) \
+  X(GEN_LANGUAGE_LEXER, "Gen[Language]::Lexer", 1) \
+  X(GEN_LANGUAGE_PARSER, "Gen[Language]::Parser", 1) \
+  X(GEN_LANGUAGE_SEMANTICS, "Gen[Language]::Semantics", 1) \
+  X(GEN_LANGUAGE_MACHINE, "Gen[Language]::Machine", 1) \
+  X(GEN_LANGUAGE_ANALYSIS, "Gen[Language]::Analysis", 1) \
+  X(GEN_LANGUAGE_REWRITE, "Gen[Language]::Rewrite", 1) \
+  X(GEN_LANGUAGE_VM, "Gen[Language]::VM", 1) \
+  X(GEN_LANGUAGE_NATIVE, "Gen[Language]::Native", 1) \
+  X(GEN_LANGUAGE_RUNTIME, "Gen[Language]::Runtime", 1) \
+  X(GEN_LANGUAGE_INTEROP, "Gen[Language]::Interop", 1) \
+  X(GEN_LANGUAGE_PIPELINE, "Gen[Language]::Pipeline", 1) \
+  X(GEN_LANGUAGE_CASES, "Gen[Language]::Cases", 1) \
+  X(SERVICES_LANGUAGE_DEPENDENCIES, "Services[Language]::Dependencies", 1) \
+  X(SERVICES_LANGUAGE_DEFINE, "Services[Language]::Define", 1) \
+  X(SERVICES_LEX_DEFINE, "Services[Lex]::Define", 1) \
+  X(SERVICES_PARSE_DEFINE, "Services[Parse]::Define", 1) \
+  X(SERVICES_AST_SCHEMA, "Services[AST]::Schema", 1) \
+  X(SERVICES_SEMANTIC_RESOLVE, "Services[Semantic]::Resolve", 1) \
+  X(SERVICES_SEMANTIC_TYPES, "Services[Semantic]::Types", 1) \
+  X(SERVICES_SEMANTIC_FLOW, "Services[Semantic]::Flow", 1) \
+  X(SERVICES_IR_MACHINE, "Services[IR]::Machine", 1) \
+  X(SERVICES_IR_LOWERING, "Services[IR]::Lowering", 1) \
+  X(SERVICES_ANALYSIS_OWNERSHIP, "Services[Analysis]::Ownership", 1) \
+  X(SERVICES_ANALYSIS_BUNDLE, "Services[Analysis]::Bundle", 1) \
+  X(SERVICES_REWRITE_PIPELINE, "Services[Rewrite]::Pipeline", 1) \
+  X(SERVICES_LANGUAGE_RUNTIMELIBRARY, "Services[Language]::RuntimeLibrary", 1) \
+  X(SERVICES_MODULE_DEFINE, "Services[Module]::Define", 1) \
+  X(SERVICES_FFI_C, "Services[FFI]::C", 1) \
+  X(SERVICES_NATIVE_C11, "Services[Native]::C11", 1) \
+  X(SERVICES_NATIVE_TOOLCHAIN, "Services[Native]::Toolchain", 1) \
+  X(SERVICES_BUILD_PIPELINE, "Services[Build]::Pipeline", 1) \
+  X(SERVICES_TEST_SUITE, "Services[Test]::Suite", 1) \
+  X(SERVICES_VM_GENERATE, "Services[VM]::Generate", 1) \
+  X(SERVICES_REGISTER_ALLOCATE, "Services[Register]::Allocate", 1) \
+  X(SERVICES_INSTRUCTION_SCHEDULE, "Services[Instruction]::Schedule", 1) \
+  X(SERVICES_NATIVE_AMD64, "Services[Native]::AMD64", 1) \
+  X(SERVICES_COMPILER_COMPILE, "Services[Compiler]::Compile", 1) \
+  X(SERVICES_LEXER_GENERATE, "Services[Lexer]::Generate", 1) \
+  X(SERVICES_PARSER_GENERATE, "Services[Parser]::Generate", 1) \
+  X(SERVICES_RUNTIME_GENERATE, "Services[Runtime]::Generate", 1)
 typedef enum mulib_yantlr_stdlib_op_ {
 #define MULIB_YANTLR_STDLIB_ENUM_(id, name, arity) MULIB_Y1S_##id##_,
   MULIB_YANTLR_STDLIB_EXPORTS_(MULIB_YANTLR_STDLIB_ENUM_)
@@ -208,6 +249,7 @@ static int mulib_yantlr_stdlib_check_json_(mulib_yantlr_run_t *r, const mulib_js
     if (!mulib_yantlr_stdlib_check_json_(r, mulib_json_at(j, i), o, depth + 1, items)) return 0;
   return 1;
 }
+#include "mulib-yantlr-compiler.h"
 static void mulib_yantlr_stdlib_grammar_destroy_(void *p) { mulib_peg_destroy((mulib_peg_t *)p); }
 static int mulib_yantlr_stdlib_call_(mulib_yantlr_run_t *r,
     const mulib_yantlr_value_t *const *a, size_t argc, const mulib_yantlr_value_t **out, void *user) {
@@ -222,6 +264,8 @@ static int mulib_yantlr_stdlib_call_(mulib_yantlr_run_t *r,
   mulib_strbuf_t buffer;
   (void)argc;
   *out = NULL;
+  if (op >= MULIB_Y1S_GEN_LANGUAGE_PROFILE_)
+    return y1c_dispatch_(r, e->library->bindings[op].name, a[0], o, out);
   if (op >= MULIB_Y1S_ADD_ && op <= MULIB_Y1S_MOD_) {
     if (!mulib_yantlr_stdlib_type_(r, a[0], MULIB_YANTLR_NUMBER) ||
         !mulib_yantlr_stdlib_type_(r, a[1], MULIB_YANTLR_NUMBER)) return 0;

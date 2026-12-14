@@ -44,6 +44,11 @@ if(NOT WIN32)
   target_link_libraries(mulib_yantlr_stdlib INTERFACE m)
 endif()
 
+if(MULIB_BUILD_TOOLS)
+  add_executable(mulib_ly1 library/yantlr/ly1.c library/yantlr/mune-runtime.c)
+  target_link_libraries(mulib_ly1 PRIVATE mulib_yantlr_stdlib ${CMAKE_DL_LIBS})
+endif()
+
 option(MULIB_BUILD_VIRTIO "Build separately compiled VMM Virtio frontend/backend libraries" ON)
 if(MULIB_BUILD_VIRTIO)
   add_library(mulib_virtio_protocol STATIC library/virtio-os/protocol.c)

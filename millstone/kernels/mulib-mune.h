@@ -3700,6 +3700,27 @@ extern "C"
     const char *op = (const char *)user;
     mulib_mune_value_t a = mulib_mune_rt_arg_ (args, n, 0), b = mulib_mune_rt_arg_ (args, n, 1), v;
     size_t k;
+    if (!strcmp (op, "ly1.define"))
+      {
+        mulib_mune_value_t lib = mulib_mune_rt_field_ (s->globals, "ly1", 3);
+        mulib_mune_value_t registry;
+        mulib_mune_object_t *entry;
+        size_t length = 0;
+        const char *name = mulib_mune_value_string (a, &length);
+        if (lib.type != MULIB_MUNE_TABLE || n != 3 || !name || !length || memchr (name, 0, length)
+            || b.type != MULIB_MUNE_INTEGER || b.as.integer < 1 || b.as.integer > 256
+            || args[2].type != MULIB_MUNE_FUNCTION)
+          return mulib_mune_rt_error_ (s, MULIB_MUNE_RUNTIME, "expected ly1.define(name, arity 1..256, function)");
+        registry = mulib_mune_rt_field_ (lib.as.object, "services", 8);
+        if (registry.type != MULIB_MUNE_TABLE || mulib_mune_rt_rawget_ (registry.as.object, a).type != MULIB_MUNE_NIL)
+          return mulib_mune_rt_error_ (s, MULIB_MUNE_RUNTIME, "invalid or duplicate ly1 service");
+        entry = mulib_mune_rt_allocate_ (s, MULIB_MUNE_TABLE, 0);
+        if (!entry || !mulib_mune_rt_rawset_ (s, registry.as.object, a, mulib_mune_rt_object_ (entry))
+            || !mulib_mune_rt_setfield_ (s, entry, "arity", 5, b)
+            || !mulib_mune_rt_setfield_ (s, entry, "fn", 2, args[2])) return s->status;
+        (void)mulib_mune_result_push (out, args[2]);
+        return s->status;
+      }
     if (!strncmp (op, "string.arith.", 13))
       {
         mulib_mune_value_t x, y, method;
@@ -3946,6 +3967,7 @@ extern "C"
   {
     static const char *const base[] = { "assert", "error", "type", "tostring", "tonumber", "select", "rawequal", "rawget", "rawset", "rawlen", "getmetatable", "setmetatable", "next", "pairs", "ipairs", "pcall", "xpcall", "print", "warn", "collectgarbage", "load", "loadfile", "dofile" };
     static const char *const methods[] = {
+      "ly1.define",
       "math.abs", "math.acos", "math.asin", "math.atan", "math.ceil", "math.cos", "math.deg", "math.exp", "math.floor", "math.fmod", "math.log", "math.max", "math.min", "math.modf", "math.rad", "math.random", "math.randomseed", "math.sin", "math.sqrt", "math.tan", "math.tointeger", "math.type", "math.ult",
       "table.concat", "table.insert", "table.move", "table.pack", "table.remove", "table.sort", "table.unpack",
       "string.byte", "string.char", "string.len", "string.lower", "string.upper", "string.rep", "string.reverse", "string.sub", "string.format", "string.find", "string.match", "string.gmatch", "string.gsub", "string.pack", "string.packsize", "string.unpack", "string.dump",
@@ -3974,6 +3996,14 @@ extern "C"
         if (!mulib_mune_rt_install_ (s, table.as.object, dot + 1, methods[k])) return 0;
       }
     {
+      mulib_mune_value_t ly = mulib_mune_rt_field_ (s->globals, "ly1", 3);
+      static const char *const fields[] = { "services", "null", "array" };
+      if (ly.type != MULIB_MUNE_TABLE) return 0;
+      for (k = 0; k < 3; ++k)
+        {
+          mulib_mune_object_t *obj = mulib_mune_rt_allocate_ (s, MULIB_MUNE_TABLE, 0);
+          if (!obj || !mulib_mune_rt_setfield_ (s, ly.as.object, fields[k], strlen (fields[k]), mulib_mune_rt_object_ (obj))) return 0;
+        }
       mulib_mune_value_t math = mulib_mune_rt_field_ (s->globals, "math", 4), string = mulib_mune_rt_field_ (s->globals, "string", 6);
       mulib_mune_object_t *meta = mulib_mune_rt_allocate_ (s, MULIB_MUNE_TABLE, 0); if (!meta) return 0;
       s->type_metatables[MULIB_MUNE_STRING] = meta;
