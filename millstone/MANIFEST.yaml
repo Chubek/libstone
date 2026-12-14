@@ -9163,6 +9163,13 @@ modules:
   dependencies: [sandbox-profile]
   status: implemented
   example: examples/modules/sandbox-process.c
+- name: namespace-exec
+  header: kernels/mulib-namespace-exec.h
+  manual: manual/mulib-namespace-exec.md
+  macro: MULIB_IMPL_NAMESPACE_EXEC
+  purpose: Native Linux program launch in a restricted mount and PID namespace.
+  dependencies: []
+  status: implemented
 - name: cgroup2
   header: kernels/mulib-cgroup2.h
   manual: manual/mulib-cgroup2.md
