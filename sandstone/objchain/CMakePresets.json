@@ -1,0 +1,12 @@
+{
+  "version": 3,
+  "configurePresets": [
+    {"name":"core","generator":"Unix Makefiles","binaryDir":"${sourceDir}/build/core",
+     "cacheVariables":{"OBJCHAIN_WITH_XTL":"OFF","OBJCHAIN_BUILD_TESTS":"ON"}},
+    {"name":"xtl","inherits":"core","binaryDir":"${sourceDir}/build/xtl",
+     "cacheVariables":{"OBJCHAIN_WITH_XTL":"ON"}}
+  ],
+  "buildPresets":[{"name":"core","configurePreset":"core"},{"name":"xtl","configurePreset":"xtl"}],
+  "testPresets":[{"name":"core","configurePreset":"core","output":{"outputOnFailure":true}},
+                 {"name":"xtl","configurePreset":"xtl","output":{"outputOnFailure":true}}]
+}

@@ -24,6 +24,16 @@ add_compile_options(-Wall -Wextra -Wpedantic -Wno-unused-parameter)
 add_compile_definitions(_GNU_SOURCE _DEFAULT_SOURCE _POSIX_C_SOURCE=200809L)
 
 set(XTL_THIRD_PARTY "${CMAKE_CURRENT_SOURCE_DIR}/../../third_party")
+set(_xtl_qbfd "${CMAKE_CURRENT_SOURCE_DIR}/../../yellowstone/qbfd")
+set(_xtl_ffi_default OFF)
+if(EXISTS "${_xtl_qbfd}/qBFD.hpp")
+    set(_xtl_ffi_default ON)
+endif()
+option(XTL_USE_FFI "Enable qBFD-backed foreign loading and dyncall" ${_xtl_ffi_default})
+if(XTL_USE_FFI AND NOT EXISTS "${_xtl_qbfd}/qBFD.hpp")
+    message(FATAL_ERROR "XTL_USE_FFI requires the retired qBFD headers; set XTL_USE_FFI=OFF")
+endif()
+if(XTL_USE_FFI)
 set(XTL_DYNCALL_DIR "${XTL_THIRD_PARTY}/termlib/third_party/dyncall/dyncall")
 add_library(xtl_dyncall OBJECT
     ${XTL_DYNCALL_DIR}/dyncall_call.S
@@ -36,9 +46,9 @@ add_library(xtl_dyncall OBJECT
 )
 set_target_properties(xtl_dyncall PROPERTIES POSITION_INDEPENDENT_CODE ON)
 set_source_files_properties(${XTL_DYNCALL_DIR}/dyncall_call.S PROPERTIES LANGUAGE ASM)
+endif()
 
 add_library(xtl STATIC
-    $<TARGET_OBJECTS:xtl_dyncall>
     src/api/xtl.c
     src/api/il_api.c
     src/frontend/liblr_bridge.cpp
@@ -82,9 +92,6 @@ add_library(xtl STATIC
     src/il/typeinfer.c
     src/vm/execute.c
     src/vm/trace_jit.cpp
-    src/interop/ffi.c
-    src/interop/dynalo_loader.cpp
-    ${CMAKE_CURRENT_SOURCE_DIR}/../../tourchstone/dynload/dynload.cpp
     src/interop/tcl_compat.c
     src/interop/tcl_async.c
     src/interop/tcl_format.c
@@ -115,17 +122,23 @@ else()
         src/platform/unix/socket.c
     )
 endif()
-set_source_files_properties(src/runtime/builtins.c PROPERTIES COMPILE_DEFINITIONS Xtl_RegisterBuiltins=Xtl_RegisterBuiltins_Base)
+if(XTL_USE_FFI)
+    target_sources(xtl PRIVATE
+        $<TARGET_OBJECTS:xtl_dyncall>
+        src/interop/ffi.c src/interop/dynalo_loader.cpp
+        ${CMAKE_CURRENT_SOURCE_DIR}/../../tourchstone/dynload/dynload.cpp)
+    target_include_directories(xtl SYSTEM PRIVATE "${XTL_DYNCALL_DIR}"
+        "${CMAKE_CURRENT_SOURCE_DIR}/../../tourchstone" "${_xtl_qbfd}")
+    set_source_files_properties(src/runtime/builtins.c PROPERTIES
+        COMPILE_DEFINITIONS Xtl_RegisterBuiltins=Xtl_RegisterBuiltins_Base)
+endif()
 target_include_directories(xtl PUBLIC
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
     $<INSTALL_INTERFACE:${CMAKE_INSTALL_INCLUDEDIR}>
 )
 target_include_directories(xtl PRIVATE src src/frontend src/il src/runtime src/vm)
 target_include_directories(xtl SYSTEM PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../../firestone")
-target_include_directories(xtl SYSTEM PRIVATE "${XTL_DYNCALL_DIR}"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../tourchstone"
-    "${CMAKE_CURRENT_SOURCE_DIR}/../../yellowstone/qbfd"
-    "${XTL_THIRD_PARTY}/metatk/DSLtk")
+target_include_directories(xtl SYSTEM PRIVATE "${XTL_THIRD_PARTY}/metatk/DSLtk")
 target_link_libraries(xtl PRIVATE ${CMAKE_DL_LIBS} PkgConfig::XTL_TOMMATH PkgConfig::XTL_PCRE2 ZLIB::ZLIB)
 set(XTL_PC_PRIVATE_LIBS "")
 if(UNIX)

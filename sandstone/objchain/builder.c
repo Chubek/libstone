@@ -1,5 +1,6 @@
 #include "objchain.h"
 #include <stdlib.h>
+#include <string.h>
 void oc_free(OcObject *o) {
     for(size_t i=0;i<o->ns;++i) { free(o->sec[i].name); free(o->sec[i].b.p); }
     for(size_t i=0;i<o->ny;++i) free(o->sym[i].name);
@@ -8,9 +9,12 @@ void oc_free(OcObject *o) {
 int oc_symbol(OcObject *o,OcSymbol s,uint32_t *id,OcError *e) {
     if(!s.name || (s.section>=o->ns && s.section!=OC_ABS && s.section!=OC_UNDEF))
         return oc_error(e,"invalid symbol");
+    size_t name_size=strlen(s.name)+1;
+    if(name_size>OC_MAX-o->name_total) return oc_error(e,"object name budget exceeded");
     void *v=oc_reserve(o->sym,&o->cy,o->ny+1,sizeof *o->sym,e);
     if(!v) return -1;
     o->sym=v; s.name=oc_string(s.name,e); if(!s.name) return -1;
+    o->name_total+=name_size;
     *id=(uint32_t)o->ny; o->sym[o->ny++]=s; return 0;
 }
 int oc_reloc(OcObject *o,OcReloc r,OcError *e) {

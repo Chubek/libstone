@@ -24,3 +24,9 @@ namespace eval obj {
         __objchain reloc $offset [dict get $relocations $kind] $symbol $addend
     }
 }
+
+namespace eval link {
+    proc mode {kind} { __objchain_link mode $kind }
+    proc input {path} { __objchain_link input $path }
+    proc entry {symbol} { __objchain_link entry $symbol }
+}

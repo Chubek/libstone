@@ -16,6 +16,7 @@ typedef struct {
     OcSection *sec; size_t ns,cs;
     OcSymbol *sym; size_t ny,cy;
     OcReloc *rel; size_t nr,cr;
+    size_t contents_total, name_total;
 } OcObject;
 typedef struct { const char *name; uint32_t value; } OcEntry;
 typedef struct { OcEntry *p; size_t n,cap; } OcIndex;
@@ -48,6 +49,8 @@ int oc_dump(FILE *,const OcObject *);
 int oc_sexp_write(FILE *,const OcObject *);
 int oc_sexp_read(const char *,OcObject *,OcError *);
 int oc_spec_read(const char *,OcObject *,OcError *);
+int oc_link_spec(const char *,const char *,OcError *);
+char *oc_plan_path(const char *,const char *,OcError *);
 int oc_combine(OcObject *,const char *const *,size_t,OcError *);
 int oc_static(const char *,const char *,const char *const *,size_t,OcError *);
 int oc_write_mode(const char *,const void *,size_t,unsigned,OcError *);

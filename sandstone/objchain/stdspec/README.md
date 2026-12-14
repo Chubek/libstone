@@ -19,3 +19,12 @@ choose final virtual addresses or invoke a linker.
 Numeric operands to the native builder are decimal; use Tcl `expr` for
 arithmetic or hexadecimal constants. Script errors or invalid object records
 abort emission. Programs are trusted Tcl, **not sandboxed configurations**.
+
+## Link plans
+
+Use a separate script with `objchain link-spec PLAN.txl OUTPUT`. Declare
+`link::mode static` or `link::mode relocatable`, then one or more
+`link::input path` commands. Relative paths start at the plan directory and
+input order is preserved. Static mode accepts one optional `link::entry name`
+(default `_start`). The output path is supplied by the CLI, not the script.
+A plan is fully evaluated before any linker output is written.

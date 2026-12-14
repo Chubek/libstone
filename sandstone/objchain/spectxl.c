@@ -116,3 +116,75 @@ int oc_spec_read(const char *path,OcObject *o,OcError *e) {
     return oc_error(e,"Xtl support is not built; configure with OBJCHAIN_WITH_XTL=ON");
 }
 #endif
+
+#ifdef OBJCHAIN_WITH_XTL
+typedef struct {
+    const char *path;
+    char *entry;
+    char **inputs;
+    size_t n,cap;
+    int mode;
+    OcError err;
+} LinkPlan;
+static int plan_command(void *ctx,Xtl_Interp *i,int n,Xtl_Obj *const *v) {
+    LinkPlan *p=ctx;
+    const char *error="expected a link command and one argument";
+    if(n==3) {
+        int len;
+        const char *cmd=Xtl_GetString(v[1]), *arg=Xtl_GetStringFromObj(v[2],&len);
+        error="invalid argument or repeated link option";
+        if(arg && len>0 && !memchr(arg,0,(size_t)len)) {
+            if(!strcmp(cmd,"mode") && !p->mode) {
+                if(!strcmp(arg,"relocatable")) p->mode=1;
+                else if(!strcmp(arg,"static")) p->mode=2;
+                else goto fail;
+            } else if(!strcmp(cmd,"entry") && !p->entry) {
+                p->entry=oc_string(arg,&p->err);
+                if(!p->entry) { error=p->err.text; goto fail; }
+            } else if(!strcmp(cmd,"input")) {
+                void *v2=oc_reserve(p->inputs,&p->cap,p->n+1,sizeof *p->inputs,&p->err);
+                if(!v2) { error=p->err.text; goto fail; }
+                p->inputs=v2;
+                char *path=oc_plan_path(p->path,arg,&p->err);
+                if(!path) { error=p->err.text; goto fail; }
+                p->inputs[p->n++]=path;
+            } else goto fail;
+            Xtl_ResetResult(i); return XTL_OK;
+        }
+    }
+fail: {
+        Xtl_Obj *msg=Xtl_NewStringObj(error,-1);
+        if(msg) { Xtl_SetObjResult(i,msg); Xtl_DecrRefCount(msg); }
+        return XTL_ERROR;
+    }
+}
+int oc_link_spec(const char *script,const char *output,OcError *e) {
+    LinkPlan p={.path=script};
+    OcBytes input={0}; int rc=-1; Xtl_Interp *i=NULL;
+    if(oc_read(script,&input,e)) goto end;
+    if(input.n && memchr(input.p,0,input.n)) { oc_error(e,"%s: embedded NUL",script); goto end; }
+    i=Xtl_CreateInterp();
+    if(!i) { oc_error(e,"cannot create Xtl interpreter"); goto end; }
+    if(Xtl_CreateObjCommand(i,"__objchain_link",plan_command,&p,NULL)!=XTL_OK ||
+       Xtl_Eval(i,(const char *)oc_stdspec)!=XTL_OK) {
+        oc_error(e,"ObjChain link stdspec: %s",Xtl_GetStringResult(i)); goto end;
+    }
+    if(input.n && Xtl_EvalEx(i,(const char *)input.p,(int)input.n,0)!=XTL_OK) {
+        oc_error(e,"%s:%d: %s",script,Xtl_GetErrorLine(i),Xtl_GetStringResult(i)); goto end;
+    }
+    if(!p.mode || !p.n || (p.mode==1 && p.entry)) {
+        oc_error(e,"link plan requires mode and inputs; entry is static-only"); goto end;
+    }
+    if(p.mode==1) rc=oc_partial(output,(const char *const *)p.inputs,p.n,e);
+    else rc=oc_static(output,p.entry?p.entry:"_start",(const char *const *)p.inputs,p.n,e);
+end:
+    if(i) Xtl_DeleteInterp(i);
+    for(size_t k=0;k<p.n;++k) free(p.inputs[k]);
+    free(p.inputs); free(p.entry); free(input.p); return rc;
+}
+#else
+int oc_link_spec(const char *script,const char *output,OcError *e) {
+    (void)script; (void)output;
+    return oc_error(e,"Xtl support is not built; configure with OBJCHAIN_WITH_XTL=ON");
+}
+#endif

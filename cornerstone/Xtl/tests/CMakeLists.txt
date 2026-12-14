@@ -115,35 +115,37 @@ if(XTL_USE_MEMTKX)
   add_test(NAME xtlmt COMMAND test_xtlmt)
 endif()
 
-add_library(testffi SHARED ffi_sample.c)
-set_target_properties(testffi PROPERTIES
-    PREFIX ""
-    OUTPUT_NAME "testffi"
-)
+if(XTL_USE_FFI)
+  add_library(testffi SHARED ffi_sample.c)
+  set_target_properties(testffi PROPERTIES
+      PREFIX ""
+      OUTPUT_NAME "testffi"
+  )
 
-add_executable(test_ffi test_ffi.c)
-target_link_libraries(test_ffi PRIVATE xtl)
-add_dependencies(test_ffi testffi)
-add_test(NAME ffi COMMAND test_ffi $<TARGET_FILE:testffi>)
+  add_executable(test_ffi test_ffi.c)
+  target_link_libraries(test_ffi PRIVATE xtl)
+  add_dependencies(test_ffi testffi)
+  add_test(NAME ffi COMMAND test_ffi $<TARGET_FILE:testffi>)
 
-add_library(test_ffi_loader_fixture SHARED ffi_loader_fixture.c)
-add_executable(test_ffi_loader test_ffi_loader.cpp)
-target_link_libraries(test_ffi_loader PRIVATE xtl)
-add_test(NAME ffi_loader COMMAND test_ffi_loader $<TARGET_FILE:test_ffi_loader_fixture>)
+  add_library(test_ffi_loader_fixture SHARED ffi_loader_fixture.c)
+  add_executable(test_ffi_loader test_ffi_loader.cpp)
+  target_link_libraries(test_ffi_loader PRIVATE xtl)
+  add_test(NAME ffi_loader COMMAND test_ffi_loader $<TARGET_FILE:test_ffi_loader_fixture>)
 
-add_library(compatsample SHARED compat_sample.c)
-target_include_directories(compatsample PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
-set_target_properties(compatsample PROPERTIES
-    PREFIX ""
-    OUTPUT_NAME "compat_sample"
-)
+  add_library(compatsample SHARED compat_sample.c)
+  target_include_directories(compatsample PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
+  set_target_properties(compatsample PROPERTIES
+      PREFIX ""
+      OUTPUT_NAME "compat_sample"
+  )
 
-add_executable(test_compat test_compat.c)
-target_link_libraries(test_compat PRIVATE xtl ${CMAKE_DL_LIBS})
-# Extension .so resolves Tcl_* against this executable.
-set_target_properties(test_compat PROPERTIES ENABLE_EXPORTS ON)
-add_dependencies(test_compat compatsample)
-add_test(NAME compat COMMAND test_compat $<TARGET_FILE:compatsample>)
+  add_executable(test_compat test_compat.c)
+  target_link_libraries(test_compat PRIVATE xtl ${CMAKE_DL_LIBS})
+  # Extension .so resolves Tcl_* against this executable.
+  set_target_properties(test_compat PROPERTIES ENABLE_EXPORTS ON)
+  add_dependencies(test_compat compatsample)
+  add_test(NAME compat COMMAND test_compat $<TARGET_FILE:compatsample>)
+endif()
 
 add_executable(test_tcl_values test_tcl_values.c)
 target_link_libraries(test_tcl_values PRIVATE xtl)
