@@ -17,6 +17,12 @@ merged/
 # ComandCode
 .commandcode
 .opencode
+# Track the shared Xtl skill without exposing other local OpenCode files.
+!/.opencode/
+/.opencode/*
+!/.opencode/skills/
+/.opencode/skills/*
+!/.opencode/skills/xtl-implementation/
 
 # Binutils
 binutils/
