@@ -17,6 +17,10 @@ typedef struct {
     OcSymbol *sym; size_t ny,cy;
     OcReloc *rel; size_t nr,cr;
 } OcObject;
+typedef struct { const char *name; uint32_t value; } OcEntry;
+typedef struct { OcEntry *p; size_t n,cap; } OcIndex;
+int oc_find(const OcIndex *,const char *,uint32_t *);
+int oc_index(OcIndex *,const char *,uint32_t,OcError *);
 int oc_error(OcError *,const char *,...);
 void *oc_reserve(void *,size_t *,size_t,size_t,OcError *);
 int oc_add(OcBytes *,const void *,size_t,OcError *);
@@ -44,5 +48,6 @@ int oc_dump(FILE *,const OcObject *);
 int oc_sexp_write(FILE *,const OcObject *);
 int oc_sexp_read(const char *,OcObject *,OcError *);
 int oc_spec_read(const char *,OcObject *,OcError *);
+int oc_partial(const char *,const char *const *,size_t,OcError *);
 int oc_host_link(const char *,char *const *,OcError *);
 #endif
