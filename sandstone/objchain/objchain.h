@@ -9,7 +9,7 @@
 #define OC_ABS (UINT32_MAX - 1u)
 typedef struct { char text[256]; } OcError;
 typedef struct { unsigned char *p; size_t n, cap; } OcBytes;
-typedef struct { char *name; uint32_t type; uint64_t flags, align, size; OcBytes b; } OcSection;
+typedef struct { char *name; uint32_t type; uint64_t flags, align, size, entsize; OcBytes b; } OcSection;
 typedef struct { char *name; uint32_t section; uint64_t value,size; unsigned char info,vis; } OcSymbol;
 typedef struct { uint32_t section,symbol,type; uint64_t offset; int64_t addend; } OcReloc;
 typedef struct {
