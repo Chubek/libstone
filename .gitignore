@@ -1,7 +1,6 @@
 # Patches
 .patch
 .cursor
-.aux/sources-of-truth
 
 # Blotter
 blotter/
