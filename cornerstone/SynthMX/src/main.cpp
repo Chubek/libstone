@@ -4,12 +4,46 @@
 
 namespace
 {
+void emit_cli(const smx::Spec& spec)
+{
+    if (!spec.cli)
+    {
+        const auto source = spec.source == smx::Source::directory ? "directory" : "stdin_bytes";
+        std::cout << "smx::Source::" << source;
+        return;
+    }
+
+    const auto& cli = *spec.cli;
+    std::cout << "smx::Cli{" << smx::cpp_bytes(cli.name) << ", "
+              << (cli.stdin_enabled ? "true" : "false") << ", ";
+    if (cli.directory)
+    {
+        const auto& directory = *cli.directory;
+        std::cout << "smx::DirectoryArgument{" << smx::cpp_bytes(directory.name) << ", "
+                  << (directory.default_path ? smx::cpp_bytes(*directory.default_path)
+                                             : "std::nullopt")
+                  << '}';
+    }
+    else
+        std::cout << "std::nullopt";
+
+    std::cout << ", {";
+    for (std::size_t i = 0; i < cli.all_options.size(); ++i)
+    {
+        if (i != 0)
+            std::cout << ", ";
+        std::cout << smx::cpp_bytes(cli.all_options[i]);
+    }
+    std::cout << "}}";
+}
+
 void emit(const smx::Spec& spec, const smx::Term& term)
 {
-    const auto source = spec.source == smx::Source::directory ? "directory" : "stdin_bytes";
     std::cout << "#include <synthmx/runtime.hpp>\n\n"
               << "int main(int argc, char** argv)\n{\n"
-              << "    return smx::cli(smx::Source::" << source << ", argc, argv,\n"
+              << "    return smx::cli(";
+    emit_cli(spec);
+    std::cout << ", argc, argv,\n"
               << "        []([[maybe_unused]] const smx::Input& in) { return "
               << smx::expression(term, true) << "; });\n}\n";
     std::cout.flush();
@@ -48,8 +82,12 @@ int main(int argc, char** argv)
         }
         const auto& term = *result.candidate;
         if (command == "run")
-            return smx::cli(spec.source, argc - 2, argv + 2,
-                            [&](const smx::Input& in) { return smx::execute(term, in); });
+        {
+            const auto run = [&](const smx::Input& in) { return smx::execute(term, in); };
+            if (spec.cli)
+                return smx::cli(*spec.cli, argc - 2, argv + 2, run);
+            return smx::cli(spec.source, argc - 2, argv + 2, run);
+        }
         if (command == "emit")
             emit(spec, term);
         else

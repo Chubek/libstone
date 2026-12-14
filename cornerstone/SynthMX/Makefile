@@ -14,6 +14,8 @@ synthmx: $(SOURCES) $(HEADERS)
 
 test: synthmx
 	CXX="$(CXX)" sh tests/frontend.sh
+	CXX="$(CXX)" sh tests/cli.sh
+	CXX="$(CXX)" sh tests/effects.sh
 
 clean:
 	$(RM) synthmx

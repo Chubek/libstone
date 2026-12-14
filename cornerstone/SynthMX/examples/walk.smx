@@ -1,0 +1,27 @@
+version 2;
+program walk_names {
+    cli { directory path = "tree"; }
+    capabilities { traversal; }
+
+    grammar {
+        paths: Names = entries() | walk();
+        output: Bytes = listing(paths);
+    }
+    synthesize output;
+
+    fixture nested {
+        filesystem {
+            directory "tree" = ["z", "loop", "sub"];
+            file "tree/z" = 2;
+            symlink "tree/loop";
+            directory "tree/sub" = ["leaf"];
+            file "tree/sub/leaf" = 3;
+        }
+        stdout: "loop\nsub\nsub/leaf\nz\n";
+    }
+    fixture empty {
+        args: ["empty"];
+        filesystem { directory "empty" = []; }
+        stdout: "";
+    }
+}

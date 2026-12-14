@@ -1,5 +1,6 @@
 #include "model.hpp"
 
+#include <algorithm>
 #include <charconv>
 #include <limits>
 #include <unordered_set>
@@ -9,12 +10,23 @@ namespace smx
 {
 namespace
 {
-bool alpha(char c)
+bool ascii_letter(char c)
 {
-    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_';
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z');
 }
 
+bool alpha(char c) { return ascii_letter(c) || c == '_'; }
 bool digit(char c) { return c >= '0' && c <= '9'; }
+bool ascii_alphanumeric(char c) { return ascii_letter(c) || digit(c); }
+
+bool valid_option_alias(std::string_view alias)
+{
+    if (alias.size() == 2 && alias.front() == '-')
+        return ascii_alphanumeric(alias[1]);
+    return alias.size() >= 3 && alias.starts_with("--") && ascii_alphanumeric(alias[2]) &&
+           std::all_of(alias.begin() + 3, alias.end(),
+                       [](char c) { return ascii_alphanumeric(c) || c == '-'; });
+}
 
 enum class Kind { word, number, string, symbol, newline, end };
 
@@ -135,11 +147,16 @@ public:
 struct Fixture
 {
     Scenario row;
+    Invocation invocation;
     Span end;
     std::optional<Span> input;
     std::optional<Span> all;
     std::optional<Span> names;
     std::optional<Span> output;
+    std::optional<Span> args;
+    std::optional<Span> filesystem;
+    std::optional<Span> stderr_output;
+    std::optional<Span> status;
 };
 
 class Parser
@@ -151,6 +168,7 @@ class Parser
     bool has_depth = false;
     bool has_budget = false;
     bool has_grammar = false;
+    std::optional<Span> capabilities_span;
     std::unordered_set<std::string> fixture_names;
     std::vector<Fixture> fixtures;
 
@@ -201,15 +219,15 @@ class Parser
     Token bytes(std::string_view context = {}) { return require(Kind::string, "string", context); }
 
     template <class Integer>
-    Integer number_at_most(Integer maximum)
+    Integer number_at_most(Integer maximum, std::string_view context = {})
     {
-        auto token = require(Kind::number, "unsigned integer");
+        auto token = require(Kind::number, "unsigned integer", context);
         Integer value = 0;
         const auto result = std::from_chars(token.text.data(),
                                             token.text.data() + token.text.size(), value);
         if (result.ec != std::errc{} || value > maximum)
             error_at(token.span, "expected an unsigned integer at most " +
-                                     std::to_string(maximum));
+                                     std::to_string(maximum) + std::string(context));
         return value;
     }
 
@@ -221,27 +239,45 @@ class Parser
         return pop().text == "true";
     }
 
-    Names names(bool directory, std::string_view context = {})
+    template <class Validate>
+    Names string_list(Validate validate, std::string_view context = {})
     {
         Names value;
-        if (directory)
-            value = {".", ".."};
         require("[", context);
         if (!take("]"))
         {
             do
             {
-                auto name = bytes(context);
-                if (directory &&
-                    (name.text.empty() || name.text.find('/') != Bytes::npos ||
-                     name.text.find('\0') != Bytes::npos ||
-                     std::find(value.begin(), value.end(), name.text) != value.end()))
-                    error_at(name.span, "invalid or duplicate directory name" + std::string(context));
-                value.push_back(std::move(name.text));
+                auto item = bytes(context);
+                validate(item, value);
+                value.push_back(std::move(item.text));
             } while (take(","));
             require("]", context);
         }
         return value;
+    }
+
+    Names directory_names(bool include_dot_entries, std::string_view context = {})
+    {
+        auto value = string_list([&](const Token& name, const Names& seen)
+        {
+            if (name.text.empty() || name.text == "." || name.text == ".." ||
+                name.text.find('/') != Bytes::npos || name.text.find('\0') != Bytes::npos ||
+                std::find(seen.begin(), seen.end(), name.text) != seen.end())
+                error_at(name.span, "invalid or duplicate directory name" + std::string(context));
+        }, context);
+        if (include_dot_entries)
+            value.insert(value.begin(), {".", ".."});
+        return value;
+    }
+
+    Token directory_path(std::string_view context = {})
+    {
+        auto path = bytes(context);
+        if (path.text.empty() || path.text.find('\0') != Bytes::npos)
+            error_at(path.span, "directory path must be nonempty and contain no NUL" +
+                                std::string(context));
+        return path;
     }
 
     Type parse_type(const Token& name)
@@ -279,7 +315,7 @@ class Parser
         else if (token.kind == Kind::number)
             rule.literal = number_at_most(std::numeric_limits<Count>::max());
         else if (token.kind == Kind::symbol && token.text == "[")
-            rule.literal = names(false);
+            rule.literal = string_list([](const Token&, const Names&) {});
         else if (token.kind == Kind::word)
         {
             auto name = pop();
@@ -326,11 +362,45 @@ class Parser
         else
         {
             row.input.all = flag();
-            row.input.names = names(true);
+            row.input.names = directory_names(true);
         }
         require("=>");
-        row.stdout_bytes = bytes().text;
+        row.expected.stdout_bytes = bytes().text;
         spec.cases.push_back(std::move(row));
+    }
+
+    void parse_filesystem(Invocation& invocation, const std::string& context)
+    {
+        while (!take("}"))
+        {
+            const auto entry = require(Kind::word, "filesystem entry or '}'", context);
+            if (entry.text != "directory" && entry.text != "file" && entry.text != "symlink")
+                error_at(entry.span, "expected 'directory', 'file', or 'symlink' in filesystem" +
+                                     context);
+            auto path = bytes(context);
+            if (path.text.empty() || path.text.find('\0') != Bytes::npos)
+                error_at(path.span, "filesystem path must be nonempty and contain no NUL" + context);
+            if (entry.text == "directory" && invocation.directories.contains(path.text))
+                error_at(path.span, "duplicate directory path" + context);
+            if (invocation.files.contains(path.text) || invocation.symlinks.contains(path.text) ||
+                invocation.directories.contains(path.text))
+                error_at(path.span, "duplicate filesystem path" + context);
+            if (entry.text == "directory")
+            {
+                require("=", context);
+                auto names = directory_names(false, context);
+                invocation.directories.emplace(std::move(path.text), std::move(names));
+            }
+            else if (entry.text == "file")
+            {
+                require("=", context);
+                const auto size = number_at_most(std::numeric_limits<Count>::max(), context);
+                invocation.files.emplace(std::move(path.text), size);
+            }
+            else
+                invocation.symlinks.insert(std::move(path.text));
+            require(";", context);
+        }
     }
 
     void parse_fixture()
@@ -351,12 +421,12 @@ class Parser
             if (field.text == "input")
             {
                 begin_field(fixture.input, field, context);
-                fixture.row.input.bytes = bytes(context).text;
+                fixture.invocation.stdin_bytes = bytes(context).text;
             }
             else if (field.text == "stdout")
             {
                 begin_field(fixture.output, field, context);
-                fixture.row.stdout_bytes = bytes(context).text;
+                fixture.row.expected.stdout_bytes = bytes(context).text;
             }
             else if (field.text == "all")
             {
@@ -366,7 +436,32 @@ class Parser
             else if (field.text == "names")
             {
                 begin_field(fixture.names, field, context);
-                fixture.row.input.names = names(true, context);
+                fixture.row.input.names = directory_names(true, context);
+            }
+            else if (field.text == "args")
+            {
+                begin_field(fixture.args, field, context);
+                fixture.invocation.args = string_list([&](const Token& arg, const Names&)
+                {
+                    if (arg.text.find('\0') != Bytes::npos)
+                        error_at(arg.span, "argument must contain no NUL" + context);
+                }, context);
+            }
+            else if (field.text == "filesystem")
+            {
+                begin_field(fixture.filesystem, field, context, "{");
+                parse_filesystem(fixture.invocation, context);
+                continue;
+            }
+            else if (field.text == "stderr")
+            {
+                begin_field(fixture.stderr_output, field, context);
+                fixture.row.expected.stderr_bytes = bytes(context).text;
+            }
+            else if (field.text == "status")
+            {
+                begin_field(fixture.status, field, context);
+                fixture.row.expected.status = number_at_most(255, context);
             }
             else
                 error_at(field.span, "unknown fixture field " + field.text + context);
@@ -376,12 +471,62 @@ class Parser
         fixtures.push_back(std::move(fixture));
     }
 
-    void begin_field(std::optional<Span>& location, const Token& field, const std::string& context)
+    void begin_field(std::optional<Span>& location, const Token& field, const std::string& context,
+                     std::string_view separator = ":")
     {
         if (location)
             error_at(field.span, "duplicate fixture field " + field.text + context);
         location = field.span;
-        require(":", context);
+        require(separator, context);
+    }
+
+    void finish_cli_fixture(Fixture& fixture, const std::string& context)
+    {
+        if (fixture.all)
+            error_at(*fixture.all, "all field requires a directory source" + context);
+        if (fixture.names)
+            error_at(*fixture.names, "names field requires a directory source" + context);
+        if (fixture.input && !spec.cli->stdin_enabled)
+            error_at(*fixture.input, "input field requires stdin in cli" + context);
+        if (fixture.filesystem && !spec.cli->directory)
+            error_at(*fixture.filesystem, "filesystem field requires directory in cli" + context);
+        if (!fixture.output && !fixture.stderr_output && !fixture.status)
+            error_at(fixture.end, "fixture requires at least one of stdout, stderr, or status" +
+                                  context);
+        fixture.row.invocation = std::move(fixture.invocation);
+    }
+
+    void finish_source_fixture(Fixture& fixture, const std::string& context)
+    {
+        if (fixture.args)
+            error_at(*fixture.args, "args field requires cli" + context);
+        if (fixture.filesystem)
+            error_at(*fixture.filesystem, "filesystem field requires cli" + context);
+        if (fixture.stderr_output)
+            error_at(*fixture.stderr_output, "stderr field requires cli" + context);
+        if (fixture.status)
+            error_at(*fixture.status, "status field requires cli" + context);
+        if (spec.source == Source::stdin_bytes)
+        {
+            if (fixture.all)
+                error_at(*fixture.all, "all field requires a directory source" + context);
+            if (fixture.names)
+                error_at(*fixture.names, "names field requires a directory source" + context);
+            if (!fixture.input)
+                error_at(fixture.end, "missing fixture field input" + context);
+            fixture.row.input.bytes = std::move(fixture.invocation.stdin_bytes);
+        }
+        else
+        {
+            if (fixture.input)
+                error_at(*fixture.input, "input field requires a stdin source" + context);
+            if (!fixture.all)
+                error_at(fixture.end, "missing fixture field all" + context);
+            if (!fixture.names)
+                error_at(fixture.end, "missing fixture field names" + context);
+        }
+        if (!fixture.output)
+            error_at(fixture.end, "missing fixture field stdout" + context);
     }
 
     void finish_fixtures()
@@ -389,26 +534,10 @@ class Parser
         for (auto& fixture : fixtures)
         {
             const auto context = " (fixture " + fixture.row.name + ")";
-            if (spec.source == Source::stdin_bytes)
-            {
-                if (fixture.all)
-                    error_at(*fixture.all, "all field requires a directory source" + context);
-                if (fixture.names)
-                    error_at(*fixture.names, "names field requires a directory source" + context);
-                if (!fixture.input)
-                    error_at(fixture.end, "missing fixture field input" + context);
-            }
+            if (spec.cli)
+                finish_cli_fixture(fixture, context);
             else
-            {
-                if (fixture.input)
-                    error_at(*fixture.input, "input field requires a stdin source" + context);
-                if (!fixture.all)
-                    error_at(fixture.end, "missing fixture field all" + context);
-                if (!fixture.names)
-                    error_at(fixture.end, "missing fixture field names" + context);
-            }
-            if (!fixture.output)
-                error_at(fixture.end, "missing fixture field stdout" + context);
+                finish_source_fixture(fixture, context);
             spec.cases.push_back(std::move(fixture.row));
         }
     }
@@ -419,11 +548,86 @@ class Parser
             error_at(command.span, "duplicate " + command.text + " declaration");
     }
 
+    void parse_capabilities(const Token& command)
+    {
+        reject_duplicate(capabilities_span.has_value(), command);
+        capabilities_span = command.span;
+        require("{");
+        while (!take("}"))
+        {
+            if (peek().kind == Kind::end)
+                error_at(peek().span, "expected '}' to close capabilities");
+            const auto name = word();
+            Effect effect;
+            if (name.text == "metadata")
+                effect = Effect::metadata;
+            else if (name.text == "traversal")
+                effect = Effect::traversal;
+            else
+                error_at(name.span, "unknown capability " + name.text);
+            if (!spec.capabilities.insert(effect).second)
+                error_at(name.span, "duplicate capability " + name.text);
+            require(";");
+        }
+    }
+
+    void parse_cli(const Token& command)
+    {
+        reject_duplicate(spec.cli.has_value(), command);
+        if (has_source)
+            error_at(command.span, "source and cli declarations are mutually exclusive");
+        auto& cli = spec.cli.emplace();
+        cli.name = spec.name;
+        require("{");
+        while (!take("}"))
+        {
+            if (peek().kind == Kind::end)
+                error_at(peek().span, "expected '}' to close cli");
+            const auto declaration = word();
+            if (declaration.text == "stdin")
+            {
+                reject_duplicate(cli.stdin_enabled, declaration);
+                cli.stdin_enabled = true;
+            }
+            else if (declaration.text == "directory")
+            {
+                reject_duplicate(cli.directory.has_value(), declaration);
+                auto& directory = cli.directory.emplace();
+                directory.name = word().text;
+                if (take("="))
+                    directory.default_path = directory_path().text;
+            }
+            else if (declaration.text == "option")
+            {
+                const auto option = word();
+                if (option.text != "all")
+                    error_at(option.span, "expected all option");
+                reject_duplicate(!cli.all_options.empty(), option);
+                require("=");
+                const auto list_span = peek().span;
+                cli.all_options = string_list([](const Token& alias, const Names& seen)
+                {
+                    if (!valid_option_alias(alias.text))
+                        error_at(alias.span, "invalid option alias");
+                    if (std::find(seen.begin(), seen.end(), alias.text) != seen.end())
+                        error_at(alias.span, "duplicate option alias");
+                });
+                if (cli.all_options.empty())
+                    error_at(list_span, "expected at least one option alias");
+            }
+            else
+                error_at(declaration.span, "unexpected cli declaration " + declaration.text);
+            require(";");
+        }
+    }
+
     bool parse_setting(const Token& command)
     {
         if (command.text == "source")
         {
             reject_duplicate(has_source, command);
+            if (spec.cli)
+                error_at(command.span, "source and cli declarations are mutually exclusive");
             const auto name = word();
             if (name.text == "directory")
                 spec.source = Source::directory;
@@ -515,6 +719,10 @@ class Parser
             }
             else if (command.text == "fixture")
                 parse_fixture();
+            else if (command.text == "cli")
+                parse_cli(command);
+            else if (command.text == "capabilities")
+                parse_capabilities(command);
             else if (parse_setting(command))
                 require(";");
             else
@@ -529,10 +737,12 @@ class Parser
             reject_duplicate(true, peek());
         if (peek().kind != Kind::end)
             error_at(peek().span, "unexpected trailing text");
-        if (!has_source)
-            error_at(peek().span, "missing source declaration");
+        if (!has_source && !spec.cli)
+            error_at(peek().span, "missing source or cli declaration");
         if (!has_grammar)
             error_at(peek().span, "missing grammar declaration");
+        if (capabilities_span && (!spec.cli || !spec.cli->directory))
+            error_at(*capabilities_span, "capabilities require a cli directory binding");
         finish_fixtures();
     }
 
@@ -559,7 +769,7 @@ public:
 
         if (spec.name.empty())
             error_at(peek().span, "missing program declaration");
-        if (!has_source)
+        if (!has_source && !spec.cli)
             error_at(peek().span, "missing source declaration");
         if (spec.root.empty())
             error_at(peek().span, "missing synthesize declaration");

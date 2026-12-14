@@ -1,0 +1,44 @@
+version 2;
+program list_names {
+    cli {
+        directory path = ".";
+        option all = ["-A", "--everything"];
+    }
+
+    grammar {
+        raw: Names = entries();
+        include_hidden: Flag = false | true | all();
+        selected: Names = visible(raw, include_hidden);
+        ordered: Names = sort(selected);
+        output: Bytes = listing(selected) | listing(ordered);
+    }
+    synthesize output;
+
+    fixture default_path {
+        filesystem { directory "." = ["z", ".hidden", "a"]; }
+        stdout: "a\nz\n";
+    }
+    fixture custom_alias {
+        args: ["photos", "--everything"];
+        filesystem {
+            directory "." = ["wrong-directory"];
+            directory "photos" = ["z", ".hidden", "a"];
+        }
+        stdout: ".\n..\n.hidden\na\nz\n";
+    }
+    fixture end_of_options {
+        args: ["--", "--everything"];
+        filesystem { directory "--everything" = ["photo"]; }
+        stdout: "photo\n";
+    }
+    fixture missing_path {
+        args: ["absent"];
+        stderr: "list_names: directory not found: absent\n";
+        status: 1;
+    }
+    fixture invalid_option {
+        args: ["--all", "absent"];
+        stderr: "list_names: unknown option --all\n";
+        status: 2;
+    }
+}

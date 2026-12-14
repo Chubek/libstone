@@ -25,6 +25,16 @@ fixtures distinguish two applications of `newline` from one application and
 from constant output. `make test` checks both syntax versions through the
 compiler driver, including native output from emitted C++.
 
+For a declared command line and filesystem scenarios, try
+`./synthmx run examples/list-cli.smx --everything .`. The spec declares a
+default path and its own option aliases; its fixtures check sorted output,
+hidden entries, and the stderr and status for invalid options or missing
+directories. The parity tests also use filenames containing unusual bytes.
+
+For recursive traversal, `./synthmx synth examples/walk.smx` finds a term
+that lists descendants without following symlinks. Run it on a chosen
+directory with `./synthmx run examples/walk.smx examples`.
+
 See [the language reference](docs/Language.md) for grammar, operations and
 budget semantics. See [the implementation guide](docs/Implementation.md)
 and [AGENTS.md](AGENTS.md) for the continuation plan.

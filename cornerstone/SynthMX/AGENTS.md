@@ -12,14 +12,15 @@ Use the C++20 Makefile and the existing independent headers in
    named fixtures, typed literals and structured syntax over the current AST.
    The unversioned syntax remains supported. Run `make test` for frontend
    diagnostics and interpreted/native parity.
-2. **CLI interface and scenarios.** Replace the fixed input modes with declared
-   arguments and options. Add in-memory filesystem fixtures and a result type
-   with stdout, stderr and exit status. Add executable parity checks for
-   missing paths, invalid options and filenames with unusual bytes.
-3. **Components and effects.** Give registry entries typed effects and a
-   capability check. Inject platform operations into the interpreter. Add
-   file metadata and traversal as explicit operations, with fixture counterparts
-   and rules for symlinks, errors and resource ownership.
+2. **CLI interface and scenarios (complete).** Version 2 supports declared
+   arguments, option aliases, and invocation fixtures with an in-memory
+   filesystem and exact stdout, stderr, and exit status. `make test` checks
+   executable parity for missing paths, invalid options, and filenames with
+   unusual bytes.
+3. **Components and effects (complete).** Registry effects are checked
+   against declared capabilities. Metadata and traversal use an injected
+   host or fixture filesystem. `make test` checks both runtime paths,
+   including symlinks and filesystem errors.
 4. **Sketches and composition.** Add named typed holes, helper definitions
    and a checked implementation IR. Synthesize visibility, ordering and
    formatting independently and check the composed CLI against full scenarios.

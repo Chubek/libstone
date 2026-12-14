@@ -5,12 +5,14 @@
 
 #include <functional>
 #include <optional>
+#include <set>
 #include <span>
 #include <variant>
 
 namespace smx
 {
 enum class Type { bytes, count, names, flag };
+enum class Effect { pure, stdin_read, directory_read, option_read, metadata, traversal };
 using Value = std::variant<Bytes, Count, Names, bool>;
 
 struct Span
@@ -33,13 +35,21 @@ struct Diagnostic : std::runtime_error
     throw Diagnostic(span, message);
 }
 
+struct CppOperation
+{
+    enum class Form { call, input_member, input_call };
+    std::string_view spelling;
+    Form form = Form::call;
+};
+
 struct Operation
 {
     std::string_view name;
     Type result;
     std::vector<Type> operands;
     std::function<Value(const Input&, std::span<const Value>)> evaluate;
-    std::string_view cpp;
+    CppOperation cpp;
+    Effect effect;
 };
 
 const Operation* operation(std::string_view name);
@@ -60,9 +70,10 @@ struct Rule
 struct Scenario
 {
     Input input;
-    Bytes stdout_bytes;
+    Result expected;
     std::string name;
     Span span;
+    std::optional<Invocation> invocation;
 };
 
 struct Spec
@@ -78,6 +89,8 @@ struct Spec
     std::vector<Scenario> cases;
     Span root_span;
     bool structured = false;
+    std::optional<Cli> cli;
+    std::set<Effect> capabilities;
 };
 
 Spec parse(std::istream& source);

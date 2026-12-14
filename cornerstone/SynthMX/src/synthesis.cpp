@@ -85,6 +85,38 @@ void check_productivity(const Spec& spec)
                              ": no finite derivation");
 }
 
+std::string_view effect_requirement(Effect effect, const Spec& spec)
+{
+    const bool has_directory = spec.cli ? spec.cli->directory.has_value()
+                                         : spec.source == Source::directory;
+    switch (effect)
+    {
+    case Effect::pure:
+        return {};
+    case Effect::stdin_read:
+        if (spec.cli ? spec.cli->stdin_enabled : spec.source == Source::stdin_bytes)
+            return {};
+        return "requires input source stdin";
+    case Effect::directory_read:
+        if (has_directory)
+            return {};
+        return "requires a directory input";
+    case Effect::option_read:
+        if (spec.cli ? !spec.cli->all_options.empty() : has_directory)
+            return {};
+        return "requires an all option";
+    case Effect::metadata:
+    case Effect::traversal:
+        if (!spec.capabilities.contains(effect))
+            return effect == Effect::metadata ? "requires capability metadata"
+                                              : "requires capability traversal";
+        if (!spec.cli || !has_directory)
+            return "requires a directory input declared in cli";
+        return {};
+    }
+    throw std::logic_error("invalid SynthMX effect");
+}
+
 Types validate(const Spec& spec)
 {
     Types types;
@@ -117,10 +149,9 @@ Types validate(const Spec& spec)
                 error_at(rule.rhs_span, "arity mismatch for " + name + ": expected " +
                                         std::to_string(arity) + " operands, got " +
                                         std::to_string(rule.operands.size()));
-            if (name == "stdin" && spec.source != Source::stdin_bytes)
-                error_at(rule.rhs_span, "operation stdin requires input source stdin");
-            if ((name == "entries" || name == "all") && spec.source != Source::directory)
-                error_at(rule.rhs_span, "operation " + name + " requires input source directory");
+            const auto requirement = effect_requirement(rule.op->effect, spec);
+            if (!requirement.empty())
+                error_at(rule.rhs_span, "operation " + name + " " + std::string(requirement));
         }
         if (spec.structured)
         {
@@ -247,19 +278,30 @@ Bytes execute(const Term& term, const Input& input)
     return std::get<Bytes>(evaluate(term, input));
 }
 
+std::string cpp_bytes(const Bytes& bytes)
+{
+    return bytes_expression(bytes, true);
+}
+
 std::string expression(const Term& term, bool cpp)
 {
     if (term->literal)
         return literal_expression(*term->literal, cpp);
-    std::string out(cpp ? term->op->cpp : term->op->name);
-    if (cpp && term->op->cpp.starts_with("in."))
+    const auto& lowering = term->op->cpp;
+    using enum CppOperation::Form;
+    std::string out(cpp ? lowering.spelling : term->op->name);
+    if (cpp && lowering.form == input_member)
         return out;
     out += '(';
-    for (std::size_t i = 0; i < term->args.size(); ++i)
+    bool needs_separator = cpp && lowering.form == input_call;
+    if (needs_separator)
+        out += "in";
+    for (const auto& arg : term->args)
     {
-        if (i)
+        if (needs_separator)
             out += ", ";
-        out += expression(term->args[i], cpp);
+        out += expression(arg, cpp);
+        needs_separator = true;
     }
     return out + ')';
 }
@@ -309,9 +351,15 @@ Outcome<Term> solve(const Spec& spec)
     // terminates using the finite input supplied by the scenario.
     auto accepts = [&](const Term& term)
     {
+        const auto run = [&](const Input& input) { return execute(term, input); };
         for (const auto& scenario : spec.cases)
-            if (execute(term, scenario.input) != scenario.stdout_bytes)
+        {
+            const auto actual = spec.cli
+                ? simulate(*spec.cli, scenario.invocation.value(), run)
+                : Result{run(scenario.input), {}, 0};
+            if (actual != scenario.expected)
                 return false;
+        }
         return true;
     };
     return synth::grammar::synthesize(

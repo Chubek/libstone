@@ -25,5 +25,6 @@ Outcome<Term> solve(const Spec& spec);
 void check(const Spec& spec);
 Bytes execute(const Term& term, const Input& input);
 std::string expression(const Term& term, bool cpp);
+std::string cpp_bytes(const Bytes& bytes);
 }
 #endif
